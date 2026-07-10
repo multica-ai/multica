@@ -62,6 +62,18 @@ func TestMigrationFilesHaveMatchingDirections(t *testing.T) {
 	}
 }
 
+func TestMigrationsAvoidUnsupportedIsFiniteOnDoublePrecision(t *testing.T) {
+	for _, file := range migrationFilesForLint(t, "*.sql") {
+		contents, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", file, err)
+		}
+		if strings.Contains(string(contents), "isfinite(") {
+			t.Errorf("migration %s uses isfinite(...), which is not portable for double precision in our Postgres environments", filepath.Base(file))
+		}
+	}
+}
+
 func migrationFilesForLint(t *testing.T, pattern string) []string {
 	t.Helper()
 
