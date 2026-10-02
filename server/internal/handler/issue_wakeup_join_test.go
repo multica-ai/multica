@@ -1387,8 +1387,12 @@ func TestWakeupJoinedRetryChainRebuiltCappedAtLimit(t *testing.T) {
 		fullChain = append(fullChain, up, wid)
 	}
 	// Total base (1) + 16*2 (32) = 33 entries; attempt 1 keeps trailing 32.
+	// Production dispatch stamps wakeup_revision alongside wakeup_id
+	// (IssueWakeupService.Create); CheckClaim refuses tasks without it, so the
+	// retry-time gate may rely on the pair.
 	ctxJSON, _ := json.Marshal(map[string]any{
 		"wakeup_id":         baseRuleID,
+		"wakeup_revision":   1,
 		"wakeup_base_chain": []string{baseRuleID},
 		"wakeup_joined":     joined,
 		"wakeup_chain":      fullChain[len(fullChain)-32:],
