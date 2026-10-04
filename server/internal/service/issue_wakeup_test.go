@@ -379,6 +379,8 @@ func TestIssueWakeupRetryOfDisabledOrEditedRuleIsNotCreated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Release the parent’s unique queue slot so a conflict cannot mask a missing retry guard.
+			f.Exec(t, "UPDATE agent_task_queue SET status='failed',completed_at=now() WHERE id=$1", task.ID)
 			mutate(f.Fixture, w.ID)
 			if _, err := f.q.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: task.ID}); !errors.Is(err, pgx.ErrNoRows) {
 				t.Fatalf("retry of a rule that can never be claimed again: want pgx.ErrNoRows, got %v", err)
