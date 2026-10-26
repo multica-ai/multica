@@ -68,6 +68,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"daemon_connection":                  workspaceDelete,
 	"daemon_token":                       workspaceDelete,
 	"dashboard_range_view":               workspaceDelete,
+	"deleted_issue":                      workspaceDelete,
 	"dingtalk_group_presence":            workspaceDelete,
 	"dingtalk_bot_identity":              workspaceDelete,
 	"dingtalk_group_route":               workspaceDelete,
