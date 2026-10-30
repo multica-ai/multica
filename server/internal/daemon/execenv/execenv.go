@@ -714,11 +714,11 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// follow-up can be claimed the instant the prior task completes — before
 	// the prior handler writes .gc_meta.json — so reuse eligibility must be
 	// provable from an artifact that exists the moment the env is created. Only
-	// managed issue, chat and doc discussion envs, including local worktrees,
-	// get this marker; in-place local directories do not. Non-fatal: a write failure
-	// only costs the next follow-up its session reuse (it falls back to a fresh
-	// session), which must never block dispatching this task.
-	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
+	// managed issue, chat, doc discussion and autopilot envs, including local
+	// worktrees, get this marker; in-place local directories do not. Non-fatal:
+	// a write failure only costs the next follow-up its session reuse (it falls
+	// back to a fresh session), which must never block dispatching this task.
+	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "" || params.Task.AutopilotID != "") {
 		var localWorktreeSource string
 		if localWorktree != nil {
 			localWorktreeSource = localWorktree.SourcePath
@@ -728,6 +728,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 			IssueID:             params.Task.IssueID,
 			ChatSessionID:       params.Task.ChatSessionID,
 			DocID:               params.Task.DocID,
+			AutopilotID:         params.Task.AutopilotID,
 			AgentID:             params.Task.AgentID,
 			LocalWorktreeSource: localWorktreeSource,
 		}); err != nil && logger != nil {
@@ -1368,6 +1369,7 @@ type ManagedEnvProvenance struct {
 	IssueID       string `json:"issue_id,omitempty"`
 	ChatSessionID string `json:"chat_session_id,omitempty"`
 	DocID         string `json:"doc_id,omitempty"`
+	AutopilotID   string `json:"autopilot_id,omitempty"`
 	AgentID       string `json:"agent_id"`
 	// LocalWorktreeSource records the canonical local_directory path for
 	// worktree-mode tasks. It distinguishes a local-worktree env root from a
