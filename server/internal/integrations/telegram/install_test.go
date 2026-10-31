@@ -19,6 +19,8 @@ import (
 )
 
 type fakeTelegramInstallQueries struct {
+	members      []db.ListTelegramMenuMembersRow
+	menuWrites   int
 	upsertCalled bool
 	upsert       db.UpsertChannelInstallationParams
 	rowID        pgtype.UUID
@@ -247,4 +249,25 @@ func TestLiveBotOwnerConflictIsClassified(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (f *fakeTelegramInstallQueries) ListTelegramMenuMembers(_ context.Context, _ db.ListTelegramMenuMembersParams) ([]db.ListTelegramMenuMembersRow, error) {
+	return f.members, nil
+}
+func (f *fakeTelegramInstallQueries) LockTelegramMenuInstallation(_ context.Context, _ db.LockTelegramMenuInstallationParams) (db.ChannelInstallation, error) {
+	if len(f.listed) > 0 {
+		return f.listed[0], nil
+	}
+	if !f.got.ID.Valid {
+		return db.ChannelInstallation{}, pgx.ErrNoRows
+	}
+	return f.got, nil
+}
+func (f *fakeTelegramInstallQueries) SetTelegramMenu(_ context.Context, p db.SetTelegramMenuParams) error {
+	f.menuWrites++
+	var cfg map[string]json.RawMessage
+	_ = json.Unmarshal(f.got.Config, &cfg)
+	cfg["menu"] = p.Menu
+	f.got.Config, _ = json.Marshal(cfg)
+	return nil
 }

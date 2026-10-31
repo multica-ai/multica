@@ -58,6 +58,9 @@ var (
 // interface-shaped so tests inject a fake (same adapter pattern as Slack).
 type installQueries interface {
 	WithTx(tx pgx.Tx) installQueries
+	LockTelegramMenuInstallation(context.Context, db.LockTelegramMenuInstallationParams) (db.ChannelInstallation, error)
+	ListTelegramMenuMembers(context.Context, db.ListTelegramMenuMembersParams) ([]db.ListTelegramMenuMembersRow, error)
+	SetTelegramMenu(context.Context, db.SetTelegramMenuParams) error
 	UpsertChannelInstallation(ctx context.Context, arg db.UpsertChannelInstallationParams) (db.ChannelInstallation, error)
 	ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg db.ReclaimDeadChannelInstallationByAppIDParams) (pgtype.UUID, error)
 	GetChannelInstallationOwnerByAppID(ctx context.Context, arg db.GetChannelInstallationOwnerByAppIDParams) (db.GetChannelInstallationOwnerByAppIDRow, error)
@@ -121,6 +124,8 @@ func newInstallService(q installQueries, tx engine.TxStarter, box *secretbox.Box
 // RegisterParams are the inputs for a bot install: the agent this bot
 // represents, who is installing, and the pasted BotFather token.
 type RegisterParams struct {
+	Menu        *MenuConfig
+	MenuPresent bool
 	WorkspaceID pgtype.UUID
 	AgentID     pgtype.UUID
 	InitiatorID pgtype.UUID
@@ -132,6 +137,9 @@ type RegisterParams struct {
 // detection), encrypt the token at rest, and persist the installation keyed
 // by (workspace, agent) with the bot id in the routing slot.
 func (s *InstallService) Register(ctx context.Context, p RegisterParams) (db.ChannelInstallation, error) {
+	if err := ValidateMenuConfig(p.Menu); err != nil {
+		return db.ChannelInstallation{}, err
+	}
 	token := strings.TrimSpace(p.BotToken)
 	botID, err := parseBotID(token)
 	if err != nil {
@@ -158,6 +166,7 @@ func (s *InstallService) Register(ctx context.Context, p RegisterParams) (db.Cha
 		return db.ChannelInstallation{}, fmt.Errorf("encrypt telegram bot token: %w", err)
 	}
 	cfgJSON, err := json.Marshal(installConfig{
+		Menu:              p.Menu,
 		AppID:             botID,
 		BotUsername:       me.Username,
 		BotTokenEncrypted: base64.StdEncoding.EncodeToString(sealed),
@@ -166,11 +175,12 @@ func (s *InstallService) Register(ctx context.Context, p RegisterParams) (db.Cha
 		return db.ChannelInstallation{}, fmt.Errorf("encode telegram installation config: %w", err)
 	}
 	return s.persistInstall(ctx, installPersist{
-		wsID:        p.WorkspaceID,
-		agentID:     p.AgentID,
-		installerID: p.InitiatorID,
-		appIDKey:    botID,
-		configJSON:  cfgJSON,
+		wsID:         p.WorkspaceID,
+		agentID:      p.AgentID,
+		installerID:  p.InitiatorID,
+		appIDKey:     botID,
+		configJSON:   cfgJSON,
+		preserveMenu: !p.MenuPresent && p.Menu == nil,
 	})
 }
 
@@ -188,11 +198,12 @@ func classifyCredentialVerificationError(err error) error {
 
 // installPersist carries the resolved fields persistInstall writes.
 type installPersist struct {
-	wsID        pgtype.UUID
-	agentID     pgtype.UUID
-	installerID pgtype.UUID
-	appIDKey    string
-	configJSON  []byte
+	wsID         pgtype.UUID
+	agentID      pgtype.UUID
+	installerID  pgtype.UUID
+	appIDKey     string
+	configJSON   []byte
+	preserveMenu bool
 }
 
 const pgUniqueViolation = "23505"
@@ -215,6 +226,28 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.q.WithTx(tx)
+
+	// Serialize menu edits with reconnects and preserve an omitted menu.
+	previous, err := qtx.LockTelegramMenuInstallation(ctx, db.LockTelegramMenuInstallationParams{WorkspaceID: p.wsID, AgentID: p.agentID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return db.ChannelInstallation{}, err
+	}
+	if p.preserveMenu && err == nil {
+		var old, next map[string]json.RawMessage
+		if err := json.Unmarshal(previous.Config, &old); err != nil {
+			return db.ChannelInstallation{}, err
+		}
+		if err := json.Unmarshal(p.configJSON, &next); err != nil {
+			return db.ChannelInstallation{}, err
+		}
+		if menu, ok := old["menu"]; ok {
+			next["menu"] = menu
+		}
+		p.configJSON, err = json.Marshal(next)
+		if err != nil {
+			return db.ChannelInstallation{}, err
+		}
+	}
 
 	// Free the routing slot from any DEAD prior owner before the upsert.
 	if _, err := qtx.ReclaimDeadChannelInstallationByAppID(ctx, db.ReclaimDeadChannelInstallationByAppIDParams{
