@@ -44,6 +44,8 @@ func TestTelegramMutationHandlersRejectUnconfiguredDeployment(t *testing.T) {
 		body   string
 		run    func(*Handler, http.ResponseWriter, *http.Request)
 	}{
+		{name: "get menu", method: http.MethodGet, path: "/api/workspaces/x/telegram/installations/y/menu", run: (*Handler).TelegramMenu},
+		{name: "update menu", method: http.MethodPatch, path: "/api/workspaces/x/telegram/installations/y/menu", body: `{"menu":null}`, run: (*Handler).TelegramMenu},
 		{
 			name:   "register",
 			method: http.MethodPost,

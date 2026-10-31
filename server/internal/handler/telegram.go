@@ -82,7 +82,8 @@ func (h *Handler) ListTelegramInstallations(w http.ResponseWriter, r *http.Reque
 // RegisterTelegramRequest is the body for a bot install: the token the user
 // pasted from @BotFather.
 type RegisterTelegramRequest struct {
-	BotToken string `json:"bot_token"`
+	BotToken string          `json:"bot_token"`
+	Menu     json.RawMessage `json:"menu,omitempty"`
 }
 
 // RegisterTelegramBot (POST /api/workspaces/{id}/telegram/install?agent_id=…)
@@ -127,7 +128,14 @@ func (h *Handler) RegisterTelegramBot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	menu, err := telegram.DecodeMenuInput(body.Menu)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	row, err := h.TelegramInstall.Register(r.Context(), telegram.RegisterParams{
+		Menu:        menu,
+		MenuPresent: len(body.Menu) > 0,
 		WorkspaceID: wsUUID,
 		AgentID:     agentUUID,
 		InitiatorID: initiatorUUID,
@@ -135,7 +143,7 @@ func (h *Handler) RegisterTelegramBot(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, telegram.ErrInvalidBotToken):
+		case errors.Is(err, telegram.ErrInvalidBotToken), errors.Is(err, telegram.ErrInvalidMenuConfig):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, telegram.ErrCredentialsRejected):
 			writeError(w, http.StatusBadRequest, "Telegram rejected this bot token — generate a current token in @BotFather and try again")
@@ -262,4 +270,53 @@ func (h *Handler) RedeemTelegramBindingToken(w http.ResponseWriter, r *http.Requ
 		InstallationID: uuidToString(redeemed.InstallationID),
 		TelegramUserID: redeemed.TelegramUserID,
 	})
+}
+
+// TelegramMenu is admin + human only at the same routing boundary as install.
+func (h *Handler) TelegramMenu(w http.ResponseWriter, r *http.Request) {
+	if h.TelegramInstall == nil {
+		writeFeatureDisabled(w, "telegram_not_configured", "telegram integration not configured")
+		return
+	}
+	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "installationId"), "installation id")
+	if !ok {
+		return
+	}
+	var out telegram.MenuSettings
+	var err error
+	if r.Method == http.MethodPatch {
+		var body struct {
+			Menu json.RawMessage `json:"menu"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		menu, decodeErr := telegram.DecodeMenuInput(body.Menu)
+		if decodeErr != nil {
+			writeError(w, http.StatusBadRequest, decodeErr.Error())
+			return
+		}
+		out, err = h.TelegramInstall.UpdateMenu(r.Context(), id, wsID, menu, len(body.Menu) > 0)
+	} else {
+		out, err = h.TelegramInstall.GetMenu(r.Context(), id, wsID)
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, telegram.ErrInstallationNotFound):
+			writeError(w, http.StatusNotFound, "telegram installation not found")
+		case errors.Is(err, telegram.ErrInvalidMenuConfig):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "could not update telegram menu")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
