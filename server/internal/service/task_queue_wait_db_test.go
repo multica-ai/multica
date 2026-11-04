@@ -259,7 +259,7 @@ func TestQueueWaitDBBatchClaimAttribution(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	first, err := f.svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{f.runtimeID}, 2)
+	first, _, err := f.svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{f.runtimeID}, 2)
 	if err != nil {
 		t.Fatalf("first batch claim: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestQueueWaitDBBatchClaimAttribution(t *testing.T) {
 	wantReason(t, f.pool, head, "")
 	wantReason(t, f.pool, tail, "")
 
-	second, err := f.svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{f.runtimeID}, 2)
+	second, _, err := f.svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{f.runtimeID}, 2)
 	if err != nil {
 		t.Fatalf("second batch claim: %v", err)
 	}
