@@ -207,10 +207,10 @@ Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tut
 
 ---
 
-## Supported agent CLIs (31)
+## Supported agent CLIs (32)
 
 Multica does not ship a model. It drives the agent CLIs you already have installed and
-authenticated — 31 of them — so switching providers is a dropdown, not a migration. The daemon
+authenticated — 32 of them — so switching providers is a dropdown, not a migration. The daemon
 detects every supported CLI on a machine, and different agents in one workspace can use different CLIs.
 
 | Provider | CLI | Provider | CLI |
@@ -230,7 +230,7 @@ detects every supported CLI on a machine, and different agents in one workspace 
 | Huawei Cloud CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | | |
+| ZCode | `zcode` / ZCode Desktop | Tomcat | `tomcat` |
 
 Gemini CLI is not supported; it was removed from the built-in tools.
 
