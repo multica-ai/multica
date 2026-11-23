@@ -40,7 +40,7 @@ func (h *Handler) ClaimStarPromptShowing(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to claim star prompt")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.userToResponse(user))
+	writeJSON(w, http.StatusOK, h.userToResponse(r.Context(), user))
 }
 
 // MarkStarPromptStarred records a confirmed GitHub star, retiring the prompt
@@ -59,7 +59,7 @@ func (h *Handler) MarkStarPromptStarred(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to update star prompt")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.userToResponse(user))
+	writeJSON(w, http.StatusOK, h.userToResponse(r.Context(), user))
 }
 
 // DismissStarPrompt permanently retires the prompt when the user explicitly
