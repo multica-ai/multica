@@ -176,13 +176,10 @@ backend:
     # [::1]) by default. Set true only on a trusted LAN when the browser and
     # CLI run on different machines and use RFC 1918 IPv4 callback addresses.
     allowPrivateCliCallback: false
-    # Self-host gate (#3433): set true to make POST /api/workspaces 403 for
-    # every caller. Bootstrap the workspace with this false, then flip to
-    # true so users can only join via invitation.
+    # Verified account emails allowed to manage this self-hosted instance.
+    platformAdminEmails: ""
+    # Deployment defaults for self-service workspace creation.
     disableWorkspaceCreation: false
-    # Self-host allowlist (#9400): comma-separated exact emails allowed to
-    # create workspaces. Empty = every signed-in user may create one.
-    # disableWorkspaceCreation=true still blocks everyone.
     workspaceCreationAllowedEmails: ""
     # Comma-separated accounts allowed to sign in and call the API: exact
     # addresses (alice@example.com) or whole domains (*@example.com).
