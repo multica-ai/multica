@@ -1403,30 +1403,40 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 
 	// mcp_config redaction (custom_env was removed from this response shape
 	// in MUL-2600; secrets are now fetched via GET /api/agents/{id}/env).
-	ws, err := h.Queries.GetWorkspace(r.Context(), agent.WorkspaceID)
-	if err != nil {
+	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, &resp); err != nil {
 		slog.Warn("GetWorkspace failed for redact check", "workspace_id", uuidToString(agent.WorkspaceID), "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// redactAgentSecretsForViewer applies the single-agent read rules for
+// mcp_config and composio_toolkit_allowlist to resp.
+func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, actorType, userID string, resp *AgentResponse) error {
+	ctx := r.Context()
+	ws, err := h.Queries.GetWorkspace(ctx, agent.WorkspaceID)
+	if err != nil {
+		return err
+	}
 	alwaysRedact := workspaceAlwaysRedactSecrets(ws.Settings)
 	// Agent actors NEVER see mcp_config (see ListAgents for the rationale).
 	if actsAsAgent(r, actorType) || alwaysRedact {
-		redactMcpConfig(&resp)
-	} else if member, ok := ctxMember(r.Context()); ok {
+		redactMcpConfig(resp)
+	} else if member, ok := ctxMember(ctx); ok {
 		if !canViewAgentSecrets(agent, userID, member.Role) {
-			redactMcpConfig(&resp)
+			redactMcpConfig(resp)
 		}
 	}
 	// composio_toolkit_allowlist visibility is strictly owner-only (see
 	// ListAgents for the rationale). No workspace owner/admin bypass.
-	if !h.composioMCPAppsEnabled(r.Context()) {
-		suppressComposioToolkitAllowlist(&resp)
+	if !h.composioMCPAppsEnabled(ctx) {
+		suppressComposioToolkitAllowlist(resp)
 	} else if actsAsAgent(r, actorType) || uuidToString(agent.OwnerID) != userID {
-		redactComposioToolkitAllowlist(&resp)
+		redactComposioToolkitAllowlist(resp)
 	}
-
-	writeJSON(w, http.StatusOK, resp)
+	return nil
 }
 
 type CreateAgentRequest struct {

@@ -1558,7 +1558,9 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) runtimeHasActiveAgentsResponse(agents []db.Agent) map[string]any {
 	resp := make([]AgentResponse, len(agents))
 	for i, a := range agents {
-		resp[i] = h.agentToResponse(a)
+		// Owning a runtime does not grant access to a teammate's agent
+		// secrets; the dialog only needs the agents' identity.
+		resp[i] = broadcastAgentResponse(h.agentToResponse(a))
 	}
 	return map[string]any{
 		"error":         "cannot delete runtime: it has active agents bound to it. Reassign them or confirm unbinding them first.",
