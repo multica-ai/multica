@@ -455,6 +455,9 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtyp
 	if h.TaskService != nil {
 		h.TaskService.BroadcastCancelledTasks(ctx, workspaceID, deleted.Cancelled, deleted.ReactionTargets)
 	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelled(ctx, deleted.CancelledAppRequests...)
+	}
 	return nil
 }
 
