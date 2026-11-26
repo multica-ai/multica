@@ -63,6 +63,8 @@ Envie uma mensagem diretamente ao bot. Mensagens consecutivas permanecem na mesm
 
 Adicione o bot ao grupo primeiro, depois digite `@Bot` e descreva o que precisa. O bot responde apenas a mensagens que o mencionam explicitamente com `@`, e cada execução inclui as mensagens mais recentes do grupo como contexto. O agente executa em seu [runtime](/daemon-runtimes) e responde no grupo ou tópico original; para trabalhos que você deseja acompanhar no quadro, crie uma tarefa com `/issue` conforme descrito abaixo.
 
+Em um grupo, a resposta do bot @menciona quem fez o pedido. Quando o agente repassa o trabalho e promete [voltar com o resultado depois](/chat#follow-up-later), essa primeira resposta não menciona ninguém; o relatório menciona.
+
 Tanto em mensagens diretas quanto em chats em grupo, o prompt de cada execução também lista os IDs do Feishu da mensagem respondida: `chat_id`, `chat_type`, `message_id`, o `thread_id` do tópico quando a mensagem está em um tópico e `sender_open_id` (o `open_id` do remetente). Esses são IDs do Feishu, não do Multica, permitindo que um agente com acesso próprio ao Feishu consulte a mensagem ou conversa original. O `open_id` é específico do app do bot conectado. IDs não registrados pelo Multica são omitidos.
 
 Quando várias mensagens são combinadas em uma única execução, `message_id` identifica a última mensagem desse lote e `sender_open_id` identifica o remetente dessa mensagem. Uma execução recuperada de um tópico mais antigo pode incluir `thread_id` sem `message_id`.
