@@ -699,7 +699,9 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 			Name:        m.UserName,
 			Email:       m.UserEmail,
 			AvatarURL:   h.resolveAvatarURLPtr(textToPtr(m.UserAvatarUrl)),
-			TotpEnabled: m.UserTotpEnabled,
+			// Whether a member has an authenticator is a security detail of
+			// the account, kept from guests like everyone's project grants.
+			TotpEnabled: m.UserTotpEnabled && !requesterIsGuest,
 		}
 		if guest && !requesterIsGuest {
 			item.ProjectIDs = visibleProjectIDs(requesterHidden, guestProjects[m.UserID.Bytes])

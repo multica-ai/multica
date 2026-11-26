@@ -632,3 +632,30 @@ func TestTOTPDisable_PublishesMemberUpdated(t *testing.T) {
 		t.Fatal("member:updated still reports totp_enabled after disable")
 	}
 }
+
+func TestListMembers_HidesTOTPStatusFromGuests(t *testing.T) {
+	f := newGuestFixture(t)
+	enrolled := createPlainMember(t, f.marker+"-totp@multica.test")
+	dbfx.Exec(t, `UPDATE "user" SET totp_enabled_at = now() WHERE id = $1`, enrolled)
+
+	totpShown := func(t *testing.T, requester string) bool {
+		t.Helper()
+		var members []MemberWithUserResponse
+		guestRequest(t, testHandler.ListMembersWithUser, requester, http.MethodGet,
+			"/api/workspaces/"+testWorkspaceID+"/members", nil, "id", testWorkspaceID).
+			Want(http.StatusOK).JSON(&members)
+		for _, m := range members {
+			if m.UserID == enrolled {
+				return m.TotpEnabled
+			}
+		}
+		t.Fatalf("enrolled member missing from the list")
+		return false
+	}
+	if !totpShown(t, testUserID) {
+		t.Error("owner does not see totp_enabled of an enrolled member")
+	}
+	if totpShown(t, f.guest) {
+		t.Error("guest sees totp_enabled of an enrolled member")
+	}
+}
