@@ -59,8 +59,8 @@ func (o *Outbound) replyParts(ctx context.Context, workspaceID, content string) 
 	for i, span := range spans {
 		plain := content[span.start:span.end]
 		parts[i] = replyPart{
-			text:    channel.ApplyReferenceLinks(plain, span.start, links),
-			plain:   plain,
+			text:    span.reopen + channel.ApplyReferenceLinks(plain, span.start, links),
+			plain:   span.reopen + plain,
 			preview: partPreview(span, links, urls),
 		}
 	}

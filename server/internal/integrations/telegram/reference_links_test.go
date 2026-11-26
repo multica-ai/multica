@@ -326,3 +326,22 @@ func TestFinalReplyPreviewSkipsALinkCutByABoundary(t *testing.T) {
 		t.Errorf("part 2 preview = %q, want Telegram's default", got)
 	}
 }
+
+// A code block cut by a part boundary is reopened in the next part, and the
+// reference after it still gets its link while the one in the code does not.
+func TestFinalReplyLinksReferencesAfterAReopenedCodeBlock(t *testing.T) {
+	const page = "https://app.example/acme/issues/MUL-12"
+	o, _, requests := newReferenceLinkOutbound(t)
+	content := "```sh\n" + strings.Repeat("echo one\n", 400) + "echo MUL-12\n```\nMUL-12 done"
+	if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(content)); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 2 {
+		t.Fatalf("requests = %d, want 2 parts", len(*requests))
+	}
+	text, _ := (*requests)[1].body["text"].(string)
+	want := "echo MUL-12</code></pre>\n<a href=\"" + page + "\">MUL-12</a> done"
+	if !strings.HasPrefix(text, `<pre><code class="language-sh">echo one`) || !strings.HasSuffix(text, want) {
+		t.Errorf("part 2 = %q, want a reopened code block ending in %q", text, want)
+	}
+}
