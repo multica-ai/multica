@@ -256,10 +256,13 @@ func (n *Notifier) processEvent(e events.Event) {
 		slug = ""
 	}
 
+	docID, docThreadID := docDestination(item["details"])
 	out := n.cfg.Renderer.Render(RenderInput{
 		NotifType:     notifType,
 		IssueTitle:    issueTitle,
 		IssueID:       issueID,
+		DocID:         docID,
+		DocThreadID:   docThreadID,
 		WorkspaceSlug: slug,
 	})
 
@@ -346,4 +349,24 @@ func stringOrPtr(v any) string {
 	default:
 		return ""
 	}
+}
+
+// docDestination reads a doc notification's doc and discussion from the
+// item's details. inbox.Deliver publishes details as raw JSON; a decoded
+// map is accepted too so a serializer change does not drop the link.
+func docDestination(v any) (docID, threadID string) {
+	var details map[string]any
+	switch d := v.(type) {
+	case map[string]any:
+		details = d
+	case json.RawMessage:
+		_ = json.Unmarshal(d, &details)
+	case []byte:
+		_ = json.Unmarshal(d, &details)
+	case string:
+		_ = json.Unmarshal([]byte(d), &details)
+	}
+	docID, _ = details["doc_id"].(string)
+	threadID, _ = details["thread_id"].(string)
+	return docID, threadID
 }

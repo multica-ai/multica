@@ -104,3 +104,21 @@ func TestActionVerb_CoversEveryInboxType(t *testing.T) {
 		}
 	}
 }
+
+func TestRender_DocNotificationLinksToTheDiscussion(t *testing.T) {
+	r := NewRenderer("https://app.example.com")
+	out := r.Render(RenderInput{
+		NotifType:     "doc_comment",
+		IssueTitle:    "Launch plan",
+		DocID:         "22222222-2222-2222-2222-222222222222",
+		DocThreadID:   "33333333-3333-3333-3333-333333333333",
+		WorkspaceSlug: "acme",
+	})
+	const want = "https://app.example.com/acme/docs/22222222-2222-2222-2222-222222222222?thread=33333333-3333-3333-3333-333333333333"
+	if !strings.Contains(out.Text, "View doc: "+want) {
+		t.Errorf("text missing doc link: %q", out.Text)
+	}
+	if !strings.Contains(out.HTML, `<a href="`+want+`">View doc</a>`) {
+		t.Errorf("html missing doc link: %q", out.HTML)
+	}
+}

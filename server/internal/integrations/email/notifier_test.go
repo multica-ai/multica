@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -697,5 +698,44 @@ func TestNotifier_SkipsIssuesHiddenFromRecipient(t *testing.T) {
 
 	if calls := sender.Calls(); len(calls) != 0 {
 		t.Fatalf("expected no email for a hidden issue, got %d", len(calls))
+	}
+}
+
+// Doc notifications carry no issue; inbox.Deliver publishes their doc and
+// discussion in the item's raw JSON details.
+func TestNotifier_DocNotificationLinksToTheDoc(t *testing.T) {
+	const alice = `"11111111-1111-1111-1111-111111111111"`
+	q := &fakeQueries{
+		emails:        map[string]string{alice: "alice@example.com"},
+		workspaceSlug: "acme",
+	}
+	bus := events.New()
+	sender := &fakeSender{}
+	n := NewNotifier(q, sender, NotifierConfig{Renderer: NewRenderer("https://app.example.com")})
+	n.Register(bus)
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventInboxNew,
+		WorkspaceID: "22222222-2222-2222-2222-222222222222",
+		Payload: map[string]any{
+			"item": map[string]any{
+				"recipient_type": "member",
+				"recipient_id":   "11111111-1111-1111-1111-111111111111",
+				"type":           "doc_mentioned",
+				"title":          "Launch plan",
+				"issue_id":       (*string)(nil),
+				"details":        json.RawMessage(`{"doc_id":"44444444-4444-4444-4444-444444444444","thread_id":"55555555-5555-5555-5555-555555555555"}`),
+			},
+		},
+	})
+	n.WaitInflight()
+
+	calls := sender.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 email, got %d", len(calls))
+	}
+	const want = "https://app.example.com/acme/docs/44444444-4444-4444-4444-444444444444?thread=55555555-5555-5555-5555-555555555555"
+	if !strings.Contains(calls[0].Text, want) {
+		t.Fatalf("email missing doc link %q: %q", want, calls[0].Text)
 	}
 }

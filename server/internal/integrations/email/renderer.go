@@ -3,14 +3,18 @@ package email
 import (
 	"fmt"
 	"html"
+	"net/url"
 	"strings"
 )
 
 // RenderInput is the structured input to email rendering.
 type RenderInput struct {
-	NotifType     string // matches notif_type written by notification_listeners.go
-	IssueTitle    string
-	IssueID       string
+	NotifType  string // matches notif_type written by notification_listeners.go
+	IssueTitle string
+	IssueID    string
+	// DocID and DocThreadID locate a doc notification, which has no issue.
+	DocID         string
+	DocThreadID   string
 	WorkspaceSlug string
 }
 
@@ -35,14 +39,17 @@ func NewRenderer(baseURL string) *Renderer {
 
 func (r *Renderer) Render(in RenderInput) RenderOutput {
 	verb := actionVerb(in.NotifType)
-	link := r.issueURL(in.WorkspaceSlug, in.IssueID)
+	link, linkLabel := r.issueURL(in.WorkspaceSlug, in.IssueID), "View issue"
+	if in.IssueID == "" && in.DocID != "" {
+		link, linkLabel = r.docURL(in.WorkspaceSlug, in.DocID, in.DocThreadID), "View doc"
+	}
 	titleSafe := html.EscapeString(in.IssueTitle)
 
 	subject := fmt.Sprintf("[Multica] %s: %s", verb, in.IssueTitle)
 
 	text := fmt.Sprintf("%s on \"%s\".", verb, in.IssueTitle)
 	if link != "" {
-		text += "\n\nView issue: " + link
+		text += "\n\n" + linkLabel + ": " + link
 	}
 	text += "\n\n— Multica\n(You're receiving this because email notifications are enabled in your workspace settings.)\n"
 
@@ -50,7 +57,7 @@ func (r *Renderer) Render(in RenderInput) RenderOutput {
 <html><body style="font-family:-apple-system,Segoe UI,sans-serif;color:#111">
 <p>%s on &ldquo;%s&rdquo;.</p>`, html.EscapeString(verb), titleSafe)
 	if link != "" {
-		htmlBody += fmt.Sprintf(`<p><a href="%s">View issue</a></p>`, html.EscapeString(link))
+		htmlBody += fmt.Sprintf(`<p><a href="%s">%s</a></p>`, html.EscapeString(link), linkLabel)
 	}
 	htmlBody += `<hr style="border:none;border-top:1px solid #eee;margin:24px 0">
 <p style="font-size:12px;color:#666">You're receiving this because email notifications are enabled in your workspace settings.</p>
@@ -64,6 +71,19 @@ func (r *Renderer) issueURL(slug, issueID string) string {
 		return ""
 	}
 	return r.baseURL + "/" + slug + "/issues/" + issueID
+}
+
+// docURL matches the inbox's "Open doc" link: the doc, scrolled to the
+// discussion when there is one.
+func (r *Renderer) docURL(slug, docID, threadID string) string {
+	if r.baseURL == "" || slug == "" || docID == "" {
+		return ""
+	}
+	u := r.baseURL + "/" + slug + "/docs/" + url.PathEscape(docID)
+	if threadID != "" {
+		u += "?thread=" + url.QueryEscape(threadID)
+	}
+	return u
 }
 
 func actionVerb(notifType string) string {
