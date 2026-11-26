@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -21,9 +23,12 @@ type SubscriberResponse struct {
 	Reason    string `json:"reason"`
 	CreatedAt string `json:"created_at"`
 	// ProjectCovered marks a direct row whose member also subscribes to the
-	// issue's project. The project path delivers every event regardless of the
-	// direct reason, so clients must not read that reason as a reduced tier.
+	// issue's project. Delivery already accounts for it; clients that predate
+	// Delivery still read it.
 	ProjectCovered bool `json:"project_covered,omitempty"`
+	// Delivery is how much of this issue the member actually receives, as the
+	// notification fanout decides it. Absent on agent rows, which get no inbox.
+	Delivery inbox.Delivery `json:"delivery,omitempty"`
 }
 
 func subscriberToResponse(s db.IssueSubscriber) SubscriberResponse {
@@ -64,6 +69,28 @@ func (h *Handler) ListIssueSubscribers(w http.ResponseWriter, r *http.Request) {
 		projectCovered[uuidToString(ps.UserID)] = true
 	}
 
+	var memberIDs []pgtype.UUID
+	for _, s := range subscribers {
+		if s.UserType == "member" {
+			memberIDs = append(memberIDs, s.UserID)
+		}
+	}
+	prefs := inbox.LoadPreferences(r.Context(), h.Queries, issue.WorkspaceID, memberIDs)
+	ownerLoaded := false
+	var owner inbox.IssueOwner
+	var ownerErr error
+	// Fails open like the fanout: an unreadable owner delivers every event.
+	isSomeoneElses := func(userID string) bool {
+		if !ownerLoaded {
+			ownerLoaded = true
+			owner, ownerErr = inbox.LoadIssueOwner(r.Context(), h.Queries, issue)
+			if ownerErr != nil {
+				slog.Warn("resolve issue owner for subscriber delivery", "issue_id", issueID, "error", ownerErr)
+			}
+		}
+		return ownerErr == nil && owner.IsSomeoneElses(userID)
+	}
+
 	resp := make([]SubscriberResponse, 0, len(subscribers)+len(projectSubscribers))
 	direct := make(map[string]bool, len(subscribers))
 	for _, s := range subscribers {
@@ -71,6 +98,15 @@ func (h *Handler) ListIssueSubscribers(w http.ResponseWriter, r *http.Request) {
 		if s.UserType == "member" {
 			direct[row.UserID] = true
 			row.ProjectCovered = projectCovered[row.UserID]
+			// The project fanout delivers every event to a project watcher on
+			// top of whatever the direct row narrows to.
+			if row.ProjectCovered {
+				row.Delivery = inbox.DeliveryAll
+			} else {
+				userID := row.UserID
+				row.Delivery = inbox.SubscriptionDelivery(s.Reason, prefs[userID],
+					func() bool { return isSomeoneElses(userID) })
+			}
 		}
 		resp = append(resp, row)
 	}
@@ -85,6 +121,7 @@ func (h *Handler) ListIssueSubscribers(w http.ResponseWriter, r *http.Request) {
 			UserID:    userID,
 			Reason:    subscriberReasonProject,
 			CreatedAt: timestampToString(ps.CreatedAt),
+			Delivery:  inbox.DeliveryAll,
 		})
 	}
 
@@ -162,6 +199,9 @@ func (h *Handler) SubscribeToIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "target user is not a member of this workspace")
 		return
 	}
+	if h.refuseGuestForOthers(w, r, workspaceID, callerActorType, callerActorID, targetUserType, targetUserID) {
+		return
+	}
 
 	// Explicit action, so this CLEARS any earlier opt-out tombstone — the user
 	// is overriding their own unsubscribe. Rule-driven subscribes deliberately
@@ -185,6 +225,22 @@ func (h *Handler) SubscribeToIssue(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"subscribed": true})
+}
+
+// refuseGuestForOthers writes a 403 when a guest targets a subscription other
+// than its own. Subscribing a member notifies them and unsubscribing one hides
+// replies and mentions from them, and a subtree may reach past the guest's
+// projects: none of that is a guest's to decide for someone else. Both ids
+// must already have passed isWorkspaceEntity, as parseUUID panics otherwise.
+func (h *Handler) refuseGuestForOthers(w http.ResponseWriter, r *http.Request, workspaceID, callerType, callerID, targetType, targetID string) bool {
+	if targetType == callerType && uuidToString(parseUUID(targetID)) == uuidToString(parseUUID(callerID)) {
+		return false
+	}
+	if !h.isGuest(r, workspaceID, requestUserID(r)) {
+		return false
+	}
+	writeError(w, http.StatusForbidden, "guests can only change their own subscription")
+	return true
 }
 
 // UnsubscribeFromIssue removes a user's subscription from an issue.
@@ -247,6 +303,10 @@ func (h *Handler) unsubscribeFromIssue(w http.ResponseWriter, r *http.Request, s
 	// differently from the delegated rule's canonical form
 	// (MUL-5483 review round 8).
 	targetUserID = uuidToString(parseUUID(targetUserID))
+
+	if h.refuseGuestForOthers(w, r, workspaceID, callerActorType, callerActorID, targetUserType, targetUserID) {
+		return
+	}
 
 	// Every issue this call actually left. The subtree variant reports the whole
 	// set so each one gets its own broadcast: a client with a CHILD issue open

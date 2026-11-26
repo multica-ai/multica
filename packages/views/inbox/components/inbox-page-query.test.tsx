@@ -15,14 +15,15 @@ import { InboxPage } from "./inbox-page";
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 let workspaceId = "workspace-1";
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => workspaceId }));
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
 }));
-vi.mock("../../modals/use-issue-limit-upgrade-prompt", () => ({
-  useIssueLimitUpgradePrompt: () => vi.fn(),
+vi.mock("../../modals/use-limit-recovery-prompt", () => ({
+  useLimitRecoveryPrompt: () => vi.fn(),
 }));
 
 const detailUnmounted = vi.hoisted(() => vi.fn());
@@ -34,9 +35,10 @@ vi.mock("../../issues/components/issue-detail", () => ({
   issueHighlightMementoKey: (issueId: string) => `highlight:${issueId}`,
 }));
 const replace = vi.fn();
+const push = vi.fn();
 let searchParams = new URLSearchParams();
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ searchParams, replace }),
+  useNavigation: () => ({ searchParams, replace, push }),
   useReportNavigating: () => {},
 }));
 vi.mock("@multica/ui/hooks/use-mobile", () => ({ useIsCompact: () => true }));
@@ -61,7 +63,7 @@ vi.mock("./inbox-context-menu", () => ({
 vi.mock("./inbox-detail-label", () => ({ useTypeLabels: () => ({}) }));
 vi.mock("../../i18n", () => {
   const t = () => "Inbox";
-  return { useT: () => ({ t }) };
+  return { useT: () => ({ t }), useLocale: () => "en" };
 });
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
@@ -85,6 +87,7 @@ beforeEach(() => {
   } });
   searchParams = new URLSearchParams();
   replace.mockClear();
+  push.mockClear();
   detailUnmounted.mockClear();
   filterMenuUnmounted.mockClear();
   useInboxFilterStore.setState({ filtersByWorkspace: {} });
@@ -401,3 +404,18 @@ it("keeps the archived list and its filter menu mounted while a new filter loads
   expect(screen.getByTestId("filter-menu")).toBe(menu);
   expect(filterMenuUnmounted).not.toHaveBeenCalled();
 });
+
+it("lets the open notification go once its issue is deleted, rather than keep it in place", async () => {
+  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {} });
+  searchParams = new URLSearchParams("issue=issue-a");
+  let rows = [item({ read: true })];
+  setApiInstance({ listInbox: async () => rows, getInboxUnreadSummary: async () => [] } as unknown as ApiClient);
+  renderPage();
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-a");
+  rows = [];
+  await act(async () => { await onInboxIssueDeleted(qc, "workspace-1", "issue-a"); });
+  await waitFor(() => expect(screen.queryByTestId("detail")).not.toBeInTheDocument());
+  expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+});
+
