@@ -72,6 +72,13 @@ WHERE agent_id = (
     WHERE a.id = $1 AND a.kind = 'system' AND a.system_key LIKE 'agent_builder:%'
 );
 
+-- name: RemoveLabelFromAutopilots :exec
+-- Autopilot default labels live in an array column rather than a junction
+-- table. updated_at is left alone: this is catalog cleanup, not an edit, and
+-- an open editor drops unknown ids before it saves.
+UPDATE autopilot SET label_ids = array_remove(label_ids, @label_id::uuid)
+WHERE workspace_id = @workspace_id AND @label_id::uuid = ANY(label_ids);
+
 -- name: DeleteSkillLabelAssignmentsBySkill :exec
 DELETE FROM skill_to_label WHERE skill_id = $1;
 
