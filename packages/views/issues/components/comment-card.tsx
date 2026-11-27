@@ -401,11 +401,15 @@ function useEditAttachmentState(
   issueId: string,
   entry: TimelineEntry,
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>,
+  onDone: () => void,
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
-  const [editing, setEditing] = useState(false);
-  const [initialValue, setInitialValue] = useState(entry.content ?? "");
+  // Uploads for this edit session (MUL-5181) — coordinator-owned, persisted in
+  // the draft store keyed by the edit draft so scroll-out/close no longer drops
+  // an in-flight upload.
+  const draftKey = `edit:${issueId}:${entry.id}` as const;
+  const [initialValue] = useState(() => useCommentDraftStore.getState().getDraft(draftKey) ?? entry.content ?? "");
   const [initialContentBase, setInitialContentBase] = useState(entry.content ?? "");
   const [revisionConflict, setRevisionConflict] = useState(false);
   const editorRef = useRef<ContentEditorRef>(null);
@@ -413,21 +417,17 @@ function useEditAttachmentState(
   // pasted in — same failure as posting a new comment.
   const uploadGate = useUploadGate(editorRef);
   const cancelledRef = useRef(false);
-  const [content, setContent] = useState(entry.content ?? "");
-  // Uploads for this edit session (MUL-5181) — coordinator-owned, persisted in
-  // the draft store keyed by the edit draft so scroll-out/close no longer drops
-  // an in-flight upload.
-  const draftKey = `edit:${issueId}:${entry.id}` as const;
+  const [content, setContent] = useState(initialValue);
   // `gate` widens the editor gate with coordinator-owned placeholders — see
   // CommentInput.
   const { uploads, attachments: pendingAttachments, handleUpload, removeUpload, gate, storageRefusal, dismissStorageRefusal } =
     useCommentUploads(draftKey, { issueId }, uploadGate, editorRef);
-  const [retainedStandaloneIds, setRetainedStandaloneIds] = useState<Set<string> | null>(null);
+  const [retainedStandaloneIds, setRetainedStandaloneIds] = useState<Set<string> | null>(() => initialStandaloneAttachmentIds(entry));
   const triggerPreview = useCommentTriggerPreview({
     issueId,
     parentId: entry.parent_id ?? undefined,
     editingCommentId: entry.id,
-    content: editing ? content : "",
+    content,
   });
   // An edit neither steers nor stops a run: it can only skip a recipient.
   const { recipients, routing, setAction: setRecipientAction, reset: resetRecipients } = useRecipientActions({
@@ -448,10 +448,9 @@ function useEditAttachmentState(
 
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: (files) => files.forEach((f) => editorRef.current?.uploadFile(f)),
-    enabled: editing,
+    enabled: true,
   });
 
-  const getDraft = useCommentDraftStore.getState().getDraft;
   const setDraft = useCommentDraftStore((s) => s.setDraft);
   const clearDraft = useCommentDraftStore((s) => s.clearDraft);
 
@@ -460,23 +459,13 @@ function useEditAttachmentState(
   );
 
   const resetState = () => {
-    setEditing(false);
     setRevisionConflict(false);
     setContent(entry.content ?? "");
     resetRecipients();
     setRetainedStandaloneIds(null);
     // clearDraft drops both the edit text and its pending attachments.
     clearDraft(draftKey);
-  };
-
-  const startEdit = () => {
-    cancelledRef.current = false;
-    const draft = getDraft(draftKey) ?? entry.content ?? "";
-    setInitialValue(draft);
-    setInitialContentBase(entry.content ?? "");
-    setContent(draft);
-    setRetainedStandaloneIds(initialStandaloneAttachmentIds(entry));
-    setEditing(true);
+    onDone();
   };
 
   const cancelEdit = () => {
@@ -579,7 +568,6 @@ function useEditAttachmentState(
   });
 
   return {
-    editing,
     saving,
     uploading: gate.uploading,
     onUploadingChange: gate.onUploadingChange,
@@ -605,12 +593,165 @@ function useEditAttachmentState(
     standaloneEditAttachments,
     retainedStandaloneIds,
     setRetainedStandaloneIds,
-    startEdit,
     cancelEdit,
     saveEdit,
     revisionConflict,
     adoptServerVersion,
   };
+}
+
+/**
+ * Isolated edit form mounted strictly while a comment is being edited so
+ * read-only rows skip mounting trigger previews, recipient routing, upload
+ * gates, drop zones, and draft subscriptions.
+ */
+function CommentEditForm({
+  issueId,
+  entry,
+  onEdit,
+  onDone,
+  variant,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+  onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
+  onDone: () => void;
+  variant: "reply" | "root";
+}) {
+  const { t } = useT("issues");
+  const edit = useEditAttachmentState(issueId, entry, onEdit, onDone);
+  const isReply = variant === "reply";
+
+  return (
+    <div
+      {...edit.dropZoneProps}
+      className={isReply ? cn("relative pt-1", REPLY_BODY_INSET) : cn("relative", ROOT_BODY_INDENT)}
+      onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
+    >
+      <div className="text-body leading-relaxed">
+        <ContentEditor
+          ref={edit.editorRef}
+          defaultValue={edit.initialValue}
+          placeholder={t(($) => $.comment.edit_placeholder)}
+          onUpdate={(md) => {
+            edit.setContent(md);
+            if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
+            else edit.clearDraft(edit.draftKey);
+          }}
+          onSubmit={edit.saveEdit}
+          onUploadFile={edit.handleUpload}
+          onUploadingChange={edit.onUploadingChange}
+          debounceMs={100}
+          currentIssueId={issueId}
+          attachments={edit.editorAttachments}
+        />
+      </div>
+      {edit.storageRefusal && (
+        <StorageLimitNotice refusal={edit.storageRefusal} onDismiss={edit.dismissStorageRefusal} className="mt-2" />
+      )}
+      {edit.revisionConflict ? (
+        <CommentRevisionConflict
+          serverContent={entry.content ?? ""}
+          localContent={edit.content}
+          onKeepLocal={() => void edit.saveEdit()}
+          onUseServer={edit.adoptServerVersion}
+          saving={edit.saving}
+        />
+      ) : null}
+      {isReply ? (
+        <>
+          {edit.standaloneEditAttachments.length > 0 && (
+            <AttachmentList
+              attachments={edit.standaloneEditAttachments}
+              className="mt-2 max-w-full"
+              onRemove={(attachmentId) =>
+                edit.setRetainedStandaloneIds((ids) => {
+                  const next = new Set(ids ?? []);
+                  next.delete(attachmentId);
+                  return next;
+                })
+              }
+            />
+          )}
+          <div className="flex items-center justify-between gap-2 mt-2">
+            <div className="min-w-0 flex-1">
+              <CommentTriggerChips
+                recipients={edit.recipients}
+                blocked={edit.triggerPreview.blocked}
+                hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
+                draftContent={edit.content}
+                onActionChange={edit.setRecipientAction}
+              />
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <FileUploadButton
+                size="sm"
+                multiple
+                onSelect={(file) => edit.editorRef.current?.uploadFile(file)}
+              />
+              <Button size="sm" variant="ghost" onClick={edit.cancelEdit} disabled={edit.saving}>{t(($) => $.comment.cancel_edit)}</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={edit.saveEdit}
+                disabled={edit.saving || edit.uploading}
+                aria-disabled={edit.uploading || undefined}
+                aria-busy={edit.uploading || undefined}
+              >
+                {edit.saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                {edit.uploading ? edit.uploadingLabel : t(($) => $.comment.save_action)}
+              </Button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="flex items-center justify-between mt-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            {edit.standaloneEditAttachments.length > 0 && (
+              <AttachmentList
+                attachments={edit.standaloneEditAttachments}
+                className="max-w-full"
+                onRemove={(attachmentId) =>
+                  edit.setRetainedStandaloneIds((ids) => {
+                    const next = new Set(ids ?? []);
+                    next.delete(attachmentId);
+                    return next;
+                  })
+                }
+              />
+            )}
+            <CommentTriggerChips
+              recipients={edit.recipients}
+              blocked={edit.triggerPreview.blocked}
+              hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
+              draftContent={edit.content}
+              onActionChange={edit.setRecipientAction}
+            />
+            <FileUploadButton
+              size="sm"
+              multiple
+              onSelect={(file) => edit.editorRef.current?.uploadFile(file)}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={edit.cancelEdit} disabled={edit.saving}>{t(($) => $.comment.cancel_edit)}</Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={edit.saveEdit}
+              disabled={edit.saving || edit.uploading}
+              aria-disabled={edit.uploading || undefined}
+              aria-busy={edit.uploading || undefined}
+            >
+              {edit.saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+              {edit.uploading ? edit.uploadingLabel : t(($) => $.comment.save_action)}
+            </Button>
+          </div>
+        </div>
+      )}
+      {edit.isDragOver && <FileDropOverlay />}
+    </div>
+  );
 }
 
 function CommentRevisionConflict({
@@ -874,7 +1015,7 @@ function PinnedMarker({ entry }: { entry: TimelineEntry }) {
   );
 }
 
-function CommentRow({
+const CommentRow = memo(function CommentRow({
   runHeader,
   runMetadata,
   replyTo,
@@ -940,10 +1081,10 @@ function CommentRow({
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
   const rowElRef = useRef<HTMLDivElement | null>(null);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit);
+  const [editing, setEditing] = useState(false);
   const showHeaderCollapse =
     autoFoldEnabled &&
-    !edit.editing &&
+    !editing &&
     isFoldableBody &&
     (isBodyExpanded || ((hasDraftAnnotations || exemptFromAutoFold) && !isBodyManuallyCollapsed));
 
@@ -967,21 +1108,21 @@ function CommentRow({
   const afterClose = useAfterMenuClose();
   const menuGroups = useCommentMenuGroups({
     entry,
-    editing: edit.editing,
+    editing,
     canEdit: canEditEntry,
     canDelete: canDeleteEntry,
     resolve: onResolveToggle && (isResolution
       ? { icon: <RotateCcw className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.unresolve_action), onSelect: () => onResolveToggle(entry.id, false) }
       : { icon: <CheckCircle2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.resolve_with_comment_action), onSelect: () => onResolveToggle(entry.id, true) }),
     onPinToggle,
-    onStartEdit: edit.startEdit,
+    onStartEdit: () => setEditing(true),
     onReply: onFocusReply && afterClose.schedule(onFocusReply),
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
     onDelete: () => setConfirmDelete(true),
   });
-  const scopeRef = useCommentScope(entry, edit.editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
+  const scopeRef = useCommentScope(entry, editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
   const attachRowRef = useCallback((node: HTMLDivElement | null) => {
     rowElRef.current = node;
     scopeRef(node);
@@ -1003,7 +1144,7 @@ function CommentRow({
       data-optimistic-status={entry.optimistic_status}
       className={cn("pb-[var(--comment-card-padding-y,0.75rem)]", isPendingEntry && "opacity-70")}
       onContextMenu={(e) => {
-        if (edit.editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
+        if (editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
         rowMenu.openAtPointer(e);
       }}
     >
@@ -1085,7 +1226,7 @@ function CommentRow({
               }
             />
           )}
-          {!edit.editing && <QuickEmojiPicker
+          {!editing && <QuickEmojiPicker
             onSelect={(emoji) => onToggleReaction(entry.id, emoji)}
             ariaLabel={t(($) => $.comment.add_reaction)}
             align="end"
@@ -1120,97 +1261,26 @@ function CommentRow({
               <MenuActionGroups groups={menuGroups} primitives={dropdownPrimitives} />
             </DropdownMenuContent>
           </DropdownMenu>
-          <DeleteCommentDialog
-            open={confirmDelete}
-            onOpenChange={setConfirmDelete}
-            onConfirm={() => onDelete(entry.id)}
-            hasReplies={hasReplies}
-          />
+          {confirmDelete && (
+            <DeleteCommentDialog
+              open
+              onOpenChange={setConfirmDelete}
+              onConfirm={() => onDelete(entry.id)}
+              hasReplies={hasReplies}
+            />
+          )}
         </div>}
       </StickyHeaderShell>
       {replyTo && <div className={cn(REPLY_BODY_INSET, "pb-1.5")}>{replyTo}</div>}
 
-      {edit.editing ? (
-        <div
-          {...edit.dropZoneProps}
-          className={cn("relative pt-1", REPLY_BODY_INSET)}
-          onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
-        >
-          <div className="text-body leading-relaxed">
-            <ContentEditor
-              ref={edit.editorRef}
-              defaultValue={edit.initialValue}
-              placeholder={t(($) => $.comment.edit_placeholder)}
-              onUpdate={(md) => {
-                edit.setContent(md);
-                if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
-                else edit.clearDraft(edit.draftKey);
-              }}
-              onSubmit={edit.saveEdit}
-              onUploadFile={edit.handleUpload}
-              onUploadingChange={edit.onUploadingChange}
-              debounceMs={100}
-              currentIssueId={issueId}
-              attachments={edit.editorAttachments}
-            />
-          </div>
-          {edit.storageRefusal && (
-            <StorageLimitNotice refusal={edit.storageRefusal} onDismiss={edit.dismissStorageRefusal} className="mt-2" />
-          )}
-          {edit.revisionConflict ? (
-            <CommentRevisionConflict
-              serverContent={entry.content ?? ""}
-              localContent={edit.content}
-              onKeepLocal={() => void edit.saveEdit()}
-              onUseServer={edit.adoptServerVersion}
-              saving={edit.saving}
-            />
-          ) : null}
-          {edit.standaloneEditAttachments.length > 0 && (
-            <AttachmentList
-              attachments={edit.standaloneEditAttachments}
-              className="mt-2 max-w-full"
-              onRemove={(attachmentId) =>
-                edit.setRetainedStandaloneIds((ids) => {
-                  const next = new Set(ids ?? []);
-                  next.delete(attachmentId);
-                  return next;
-                })
-              }
-            />
-          )}
-          <div className="flex items-center justify-between gap-2 mt-2">
-            <div className="min-w-0 flex-1">
-              <CommentTriggerChips
-                recipients={edit.recipients}
-                blocked={edit.triggerPreview.blocked}
-                hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
-                draftContent={edit.content}
-                onActionChange={edit.setRecipientAction}
-              />
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <FileUploadButton
-                size="sm"
-                multiple
-                onSelect={(file) => edit.editorRef.current?.uploadFile(file)}
-              />
-              <Button size="sm" variant="ghost" onClick={edit.cancelEdit} disabled={edit.saving}>{t(($) => $.comment.cancel_edit)}</Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={edit.saveEdit}
-                disabled={edit.saving || edit.uploading}
-                aria-disabled={edit.uploading || undefined}
-                aria-busy={edit.uploading || undefined}
-              >
-                {edit.saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
-                {edit.uploading ? edit.uploadingLabel : t(($) => $.comment.save_action)}
-              </Button>
-            </div>
-          </div>
-          {edit.isDragOver && <FileDropOverlay />}
-        </div>
+      {editing ? (
+        <CommentEditForm
+          issueId={issueId}
+          entry={entry}
+          onEdit={onEdit}
+          onDone={() => setEditing(false)}
+          variant="reply"
+        />
       ) : (
         <>
           <CollapsibleCommentBody
@@ -1252,7 +1322,7 @@ function CommentRow({
         </>
       )}
       <div className={REPLY_BODY_INSET}>{runMetadata}</div>
-      {!edit.editing && !isOptimisticEntry && <ReactionBar
+      {!editing && !isOptimisticEntry && <ReactionBar
         reactions={reactions}
         showPicker={false}
         currentUserId={currentUserId}
@@ -1262,7 +1332,7 @@ function CommentRow({
       />}
     </div>
   );
-}
+});
 
 /** Names the input a run answers once other rows separate the two (MUL-7628). */
 function ReplyToQuote({ entry, onJump }: { entry: TimelineEntry; onJump?: (commentId: string) => void }) {
@@ -1463,7 +1533,7 @@ function CommentCardImpl({
     return () => { anim?.cancel(); };
   }, [open]);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit);
+  const [editing, setEditing] = useState(false);
 
   const isPendingEntry = entry.optimistic_status === "pending";
   const isFailedEntry = entry.optimistic_status === "failed";
@@ -1490,21 +1560,21 @@ function CommentCardImpl({
   };
   const menuGroups = useCommentMenuGroups({
     entry,
-    editing: edit.editing,
+    editing,
     canEdit: canEditEntry,
     canDelete: canDeleteEntry,
     resolve: onResolveToggle && (entry.resolved_at
       ? { icon: <RotateCcw className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.unresolve_thread_action), onSelect: () => onResolveToggle(entry.id, false) }
       : { icon: <CheckCircle2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.resolve_thread_action), onSelect: () => onResolveToggle(entry.id, true) }),
     onPinToggle,
-    onStartEdit: edit.startEdit,
+    onStartEdit: () => setEditing(true),
     onReply: currentUserId ? afterClose.schedule(focusReply) : undefined,
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
     onDelete: () => setConfirmDelete(true),
   });
-  const rootScopeRef = useCommentScope(entry, !open || isDeletedComment(entry) || edit.editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
+  const rootScopeRef = useCommentScope(entry, !open || isDeletedComment(entry) || editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
   // Selected text gets the same "Add to reply" as the selection bubble.
   const threadScopeRef = useContextMenuScope(() => currentUserId ? {
     selectionActions: () => [
@@ -1716,7 +1786,7 @@ function CommentCardImpl({
           // Same right-click as a reply's; only while the thread is open, since
           // the menu lives in the open header.
           onContextMenu={(e) => {
-            if (!open || deleted || edit.editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
+            if (!open || deleted || editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
             rowMenu.openAtPointer(e);
           }}
         >
@@ -1797,7 +1867,7 @@ function CommentCardImpl({
 
               {!isOptimisticEntry && <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
                 {open && !deleted && <>
-                  {autoFoldEnabled && !edit.editing && !noticeRun && isRootFoldableBody && (isRootBodyExpanded || ((rootHasDraftAnnotations || rootExemptFromAutoFold) && !isRootBodyManuallyCollapsed)) && (
+                  {autoFoldEnabled && !editing && !noticeRun && isRootFoldableBody && (isRootBodyExpanded || ((rootHasDraftAnnotations || rootExemptFromAutoFold) && !isRootBodyManuallyCollapsed)) && (
                     <DeferredTooltip
                       content={t(($) => $.comment.fold.collapse_body)}
                       trigger={
@@ -1817,7 +1887,7 @@ function CommentCardImpl({
                       }
                     />
                   )}
-                  {!edit.editing && <QuickEmojiPicker
+                  {!editing && <QuickEmojiPicker
                     onSelect={(emoji) => onToggleReaction(entry.id, emoji)}
                     ariaLabel={t(($) => $.comment.add_reaction)}
                     align="end"
@@ -1852,12 +1922,14 @@ function CommentCardImpl({
                       <MenuActionGroups groups={menuGroups} primitives={dropdownPrimitives} />
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <DeleteCommentDialog
-                    open={confirmDelete}
-                    onOpenChange={setConfirmDelete}
-                    onConfirm={() => onDelete(entry.id)}
-                    hasReplies={replyCount > 0}
-                  />
+                  {confirmDelete && (
+                    <DeleteCommentDialog
+                      open
+                      onOpenChange={setConfirmDelete}
+                      onConfirm={() => onDelete(entry.id)}
+                      hasReplies={replyCount > 0}
+                    />
+                  )}
                 </>}
                 <DeferredTooltip
                   content={toggleLabel}
@@ -1888,87 +1960,14 @@ function CommentCardImpl({
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
           <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className={cn(COMMENT_CARD_PX, "pb-[var(--comment-card-padding-y,0.75rem)]")}>
-            {edit.editing ? (
-              <div
-                {...edit.dropZoneProps}
-                className={cn("relative", ROOT_BODY_INDENT)}
-                onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
-              >
-                <div className="text-body leading-relaxed">
-                  <ContentEditor
-                    ref={edit.editorRef}
-                    defaultValue={edit.initialValue}
-                    placeholder={t(($) => $.comment.edit_placeholder)}
-                    onUpdate={(md) => {
-                      edit.setContent(md);
-                      if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
-                      else edit.clearDraft(edit.draftKey);
-                    }}
-                    onSubmit={edit.saveEdit}
-                    onUploadFile={edit.handleUpload}
-                    onUploadingChange={edit.onUploadingChange}
-                    debounceMs={100}
-                    currentIssueId={issueId}
-                    attachments={edit.editorAttachments}
-                  />
-                </div>
-                {edit.storageRefusal && (
-                  <StorageLimitNotice refusal={edit.storageRefusal} onDismiss={edit.dismissStorageRefusal} className="mt-2" />
-                )}
-                {edit.revisionConflict ? (
-                  <CommentRevisionConflict
-                    serverContent={entry.content ?? ""}
-                    localContent={edit.content}
-                    onKeepLocal={() => void edit.saveEdit()}
-                    onUseServer={edit.adoptServerVersion}
-                    saving={edit.saving}
-                  />
-                ) : null}
-                <div className="flex items-center justify-between mt-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    {edit.standaloneEditAttachments.length > 0 && (
-                      <AttachmentList
-                        attachments={edit.standaloneEditAttachments}
-                        className="max-w-full"
-                        onRemove={(attachmentId) =>
-                          edit.setRetainedStandaloneIds((ids) => {
-                            const next = new Set(ids ?? []);
-                            next.delete(attachmentId);
-                            return next;
-                          })
-                        }
-                        />
-                      )}
-                    <CommentTriggerChips
-                      recipients={edit.recipients}
-                      blocked={edit.triggerPreview.blocked}
-                      hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
-                      draftContent={edit.content}
-                      onActionChange={edit.setRecipientAction}
-                    />
-                    <FileUploadButton
-                      size="sm"
-                      multiple
-                      onSelect={(file) => edit.editorRef.current?.uploadFile(file)}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="ghost" onClick={edit.cancelEdit} disabled={edit.saving}>{t(($) => $.comment.cancel_edit)}</Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={edit.saveEdit}
-                      disabled={edit.saving || edit.uploading}
-                      aria-disabled={edit.uploading || undefined}
-                      aria-busy={edit.uploading || undefined}
-                    >
-                      {edit.saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
-                      {edit.uploading ? edit.uploadingLabel : t(($) => $.comment.save_action)}
-                    </Button>
-                  </div>
-                </div>
-                {edit.isDragOver && <FileDropOverlay />}
-              </div>
+            {editing ? (
+              <CommentEditForm
+                issueId={issueId}
+                entry={entry}
+                onEdit={onEdit}
+                onDone={() => setEditing(false)}
+                variant="root"
+              />
             ) : !noticeRun && (
               <>
                 <CollapsibleCommentBody
@@ -2010,7 +2009,7 @@ function CommentCardImpl({
               </>
             )}
             <div className={ROOT_BODY_INDENT}>{renderRuns(entry.id)}</div>
-            {!edit.editing && !isOptimisticEntry && <ReactionBar
+            {!editing && !isOptimisticEntry && <ReactionBar
               reactions={reactions}
               showPicker={false}
               currentUserId={currentUserId}
