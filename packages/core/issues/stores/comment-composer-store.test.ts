@@ -25,6 +25,7 @@ describe("comment composer store", () => {
   beforeEach(() => {
     useCommentComposerStore.setState({
       sticky: true,
+      stickyOnSmallScreens: false,
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
       autoFoldLongComments: false,
@@ -51,10 +52,18 @@ describe("comment composer store", () => {
     await useCommentComposerStore.persist.rehydrate();
     expect(useCommentComposerStore.getState()).toMatchObject({
       sticky: false,
+      stickyOnSmallScreens: false,
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
       autoFoldLongComments: false,
     });
+  });
+
+  it("leaves small screens unpinned by default and remembers opting in", () => {
+    expect(useCommentComposerStore.getState().stickyOnSmallScreens).toBe(false);
+    useCommentComposerStore.getState().setStickyOnSmallScreens(true);
+    expect(useCommentComposerStore.getState().stickyOnSmallScreens).toBe(true);
+    expect(JSON.parse(localStorage.getItem("multica_comment_composer")!).state.stickyOnSmallScreens).toBe(true);
   });
 
   it("shows comment images as thumbnails by default and remembers full size", () => {
