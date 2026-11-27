@@ -2257,6 +2257,14 @@ type VerificationCode struct {
 	Used      bool               `json:"used"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	Attempts  int32              `json:"attempts"`
+	CodeHash  string             `json:"code_hash"`
+}
+
+type VerificationCodeLockout struct {
+	Email               string             `json:"email"`
+	ConsecutiveFailures int32              `json:"consecutive_failures"`
+	LockedUntil         pgtype.Timestamptz `json:"locked_until"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 }
 
 type WebhookDelivery struct {

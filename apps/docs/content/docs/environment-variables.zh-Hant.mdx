@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 還需要選擇一種郵件服務，否則驗證碼和邀請只會寫入服務端日誌。
 
 <Callout type="warning">
-`JWT_SECRET` 在生產環境為必填：當 `APP_ENV=production` 時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
+除白名單開發/測試環境（`development`、`dev`、`local`、`test`）外，`JWT_SECRET` 均為必填：當 `APP_ENV` 為空、`production`、`prod`、`staging` 或其他任何值時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
 </Callout>
 
 ## API 與資料庫
@@ -42,7 +42,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 啟動期間單次資料庫連線的兜底超時；pgx 原生 `connect_timeout`、`PGCONNECT_TIMEOUT` 或 service 配置優先 |
 | `PORT` | `8080` | API 監聽埠 |
 | `JWT_SECRET` | 生產環境必填 | 登入 JWT、部分簽名流程使用的金鑰；生產環境對空值或已知佔位值拒絕啟動 |
-| `APP_ENV` | 空 | 生產環境設為 `production` |
+| `APP_ENV` | 空（按生產處理） | 僅 `development`、`dev`、`local`、`test` 允許開發回退（預設 `JWT_SECRET` 與固定驗證碼）；為空或其他任何值（含 `production`、`prod`、`staging`）均按生產處理 |
 | `AUTH_TOKEN_TTL` | `720h`（30 天） | 瀏覽器 JWT 與 cookie 有效期；接受 Go duration 或正整數秒數。會話會滑動續期：剩餘有效期過半後，持續使用的會話會被續期而不是到期。低於 `60s` 的取值會按 `60s` 處理 |
 | `LOG_LEVEL` | 應用預設 | 日誌級別 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到終止訊號後，開始優雅退出前等待多久 |
@@ -118,7 +118,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DISABLE_WORKSPACE_CREATION` | `false` | 禁止所有使用者新建工作區；沒有 owner/admin 例外 |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | 允許新建工作區的完整信箱地址，逗號分隔。設定後其他使用者新建會返回 403。`DISABLE_WORKSPACE_CREATION=true` 優先。不授予訪問其他工作區的權限 |
 | `ACCESS_ALLOWED_EMAILS` | 空 | 允許登入和呼叫 API 的帳號，逗號分隔：完整信箱（`alice@example.com`）或整個網域（`*@example.com`）。設定後其他帳號的所有請求返回 403，既有帳號和受邀使用者也不例外。條目格式錯誤時後端無法啟動 |
-| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 非 production 環境使用的固定 6 位測試驗證碼 |
+| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 位測試驗證碼；僅當 `APP_ENV` 為 `development`、`dev`、`local` 或 `test` 時生效 |
 
 白名單的準確判斷順序見[登入與註冊](/auth-setup#註冊範圍控制)。
 

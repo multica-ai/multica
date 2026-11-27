@@ -169,6 +169,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"vcs_connection":                     workspaceDelete,
 	"vcs_pull_request":                   workspaceDelete,
 	"verification_code":                  workspaceDeleteKeep,
+	"verification_code_lockout":          workspaceDeleteKeep,
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

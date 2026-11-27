@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-認証コードは 6 桁の数字である必要があります。`APP_ENV=production` のときは固定コードは無視されます。
+認証コードは 6 桁の数字である必要があります。固定コードは `APP_ENV` が `development`、`dev`、`local`、`test` のいずれかに明示的に設定されている場合のみ有効で、空の値・`production`・`prod`・`staging`・その他の値では無視されます。
 
 <Callout type="warning">
 公開インスタンスで固定認証コードを有効にしないでください。プロダクションの組み合わせは `APP_ENV=production` と空の `MULTICA_DEV_VERIFICATION_CODE` です。

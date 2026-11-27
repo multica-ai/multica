@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-인증 코드는 6자리 숫자여야 합니다. `APP_ENV=production`에서는 고정 코드가 무시됩니다.
+인증 코드는 6자리 숫자여야 합니다. 고정 코드는 `APP_ENV`가 `development`, `dev`, `local`, `test` 중 하나로 명시된 경우에만 적용되며, 비어 있는 값·`production`·`prod`·`staging` 및 그 외의 모든 값에서는 무시됩니다.
 
 <Callout type="warning">
 공개 인터넷에 노출된 인스턴스에서 고정 인증 코드를 사용하지 마세요. 프로덕션 환경에서는 `APP_ENV=production`을 사용하고 `MULTICA_DEV_VERIFICATION_CODE`를 비워 둡니다.

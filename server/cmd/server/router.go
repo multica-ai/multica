@@ -288,6 +288,9 @@ type RouterOptions struct {
 	// than read here, for the same fail-the-boot-in-main-only reason: the raw
 	// value is validated by parseLLMDisableThinking before the router exists.
 	LLMDisableThinking bool
+	// EmailService optionally overrides the default service.NewEmailService()
+	// instance (primarily for integration tests capturing verification codes).
+	EmailService *service.EmailService
 }
 
 func buildChannelSupervisor(
@@ -430,7 +433,10 @@ func seatCapacityExecutor(cloudURL string) seatcapacity.Executor {
 // NewRouter shim) discard the second value.
 func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analyticsClient analytics.Client, rdb redis.UniversalClient, opts RouterOptions) (chi.Router, *handler.Handler) {
 	queries := db.New(pool)
-	emailSvc := service.NewEmailService()
+	emailSvc := opts.EmailService
+	if emailSvc == nil {
+		emailSvc = service.NewEmailService()
+	}
 	daemonHub := opts.DaemonHub
 	if daemonHub == nil {
 		daemonHub = daemonws.NewHub()
@@ -1694,13 +1700,31 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// version, surface and one bridge challenge.
 	r.Get("/plugin-surfaces/{token}", h.ServePluginSurface)
 
-	// Auth (public) — per-IP rate limiting.
-	if rdb == nil {
-		slog.Warn("auth rate limiting disabled: REDIS_URL not configured")
-	}
+	// Auth (public) — per-IP rate limiting (IPv6 aggregated by /64).
+	// When Redis is configured (or REDIS_URL is set), auth routes fail closed
+	// with 503 if Redis is unavailable so an outage cannot disable brute-force
+	// protection. When REDIS_URL is unset (single-node self-host or local dev),
+	// fall back to a bounded in-memory per-IP limiter instead of a no-op.
 	trustedProxies := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
-	authRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_AUTH", 5), time.Minute, trustedProxies)
-	authVerifyRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_AUTH_VERIFY", 20), time.Minute, trustedProxies)
+	redisConfigured := strings.TrimSpace(os.Getenv("REDIS_URL")) != ""
+	if rdb == nil {
+		if redisConfigured {
+			slog.Error("auth rate limiting failing closed: REDIS_URL is set but Redis client is unavailable")
+		} else {
+			slog.Info("auth rate limiting using in-memory per-IP limiter: REDIS_URL not configured")
+		}
+	}
+	authRateLimiter := func(limit int, window time.Duration) func(http.Handler) http.Handler {
+		if rdb != nil {
+			return middleware.RateLimitFailClosed(rdb, limit, window, trustedProxies)
+		}
+		if redisConfigured {
+			return middleware.RateLimitFailClosed(nil, limit, window, trustedProxies)
+		}
+		return middleware.MemoryRateLimit(limit, window, trustedProxies)
+	}
+	authRL := authRateLimiter(envPositiveInt("RATE_LIMIT_AUTH", 5), time.Minute)
+	authVerifyRL := authRateLimiter(envPositiveInt("RATE_LIMIT_AUTH_VERIFY", 20), time.Minute)
 	contactSalesRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_CONTACT_SALES", 5), time.Hour, trustedProxies)
 	siteStarReadRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_SITE_STAR_READ", 30), time.Minute, trustedProxies)
 	siteStarSpinRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_SITE_STAR_SPIN", 40), time.Minute, trustedProxies)

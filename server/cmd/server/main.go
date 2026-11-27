@@ -296,16 +296,12 @@ func backgroundServices(h *handler.Handler) (*service.TaskService, *service.Auto
 }
 
 // jwtSecretBootError returns a non-nil error when the combination of
-// JWT_SECRET and APP_ENV is unsafe to boot with: production must never run
-// on an empty or publicly-known default secret (auth.ValidateJWTSecret).
-// Non-production keeps the historical dev fallback (see auth.JWTSecret)
-// and only warns.
+// JWT_SECRET and APP_ENV is unsafe to boot with: only explicitly allowlisted
+// dev/test environments ("development", "dev", "local", "test") may use an
+// empty or publicly-known default secret; every other value (including empty
+// or "prod") is treated as production (fail-closed).
 func jwtSecretBootError(jwtSecret, appEnv string) error {
-	isProduction := strings.EqualFold(strings.TrimSpace(appEnv), "production")
-	if !isProduction {
-		return nil
-	}
-	return auth.ValidateJWTSecret(jwtSecret)
+	return auth.ValidateJWTSecretForEnv(jwtSecret, appEnv)
 }
 
 // newMainHTTPServer builds the public HTTP server with the production timeout
@@ -341,14 +337,14 @@ func main() {
 		os.Exit(1)
 	}
 	if os.Getenv("JWT_SECRET") == "" {
-		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is not production).")
+		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is a dev/test environment).", "app_env", os.Getenv("APP_ENV"))
 	}
 	if os.Getenv("RESEND_API_KEY") == "" && strings.TrimSpace(os.Getenv("SMTP_HOST")) == "" {
 		slog.Warn("no email backend configured (RESEND_API_KEY and SMTP_HOST both empty) — verification codes will be printed to the log instead of emailed.")
 	}
 	if os.Getenv("MULTICA_DEV_VERIFICATION_CODE") != "" {
-		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
-			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is set but ignored because APP_ENV=production.")
+		if !auth.IsDevEnv(os.Getenv("APP_ENV")) {
+			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is set but ignored outside development/local/test environments.", "app_env", os.Getenv("APP_ENV"))
 		} else {
 			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is enabled. Use it only for local development or private test instances.")
 		}

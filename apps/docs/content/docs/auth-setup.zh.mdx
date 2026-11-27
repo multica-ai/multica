@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-验证码必须是 6 位数字。`APP_ENV=production` 时固定验证码会被忽略。
+验证码必须是 6 位数字。固定验证码仅在 `APP_ENV` 明确设为 `development`、`dev`、`local` 或 `test` 时生效；`APP_ENV` 为空、`production`、`prod`、`staging` 或其他任何值时均会被忽略。
 
 <Callout type="warning">
 不要在公网实例中启用固定验证码。生产环境的组合是 `APP_ENV=production` 加空的 `MULTICA_DEV_VERIFICATION_CODE`。

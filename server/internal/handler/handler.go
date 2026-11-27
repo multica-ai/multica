@@ -302,6 +302,10 @@ type Handler struct {
 	CloudRuntime                 cloudRuntimeProxy
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
+	// Optional overrides for per-email verification code lockout policy. Zero
+	// values select the production defaults (10 consecutive failures → 15m).
+	VerificationLockoutThreshold int
+	VerificationLockoutDuration  time.Duration
 	// Lark integration. All three are nil when the Lark master key
 	// (MULTICA_LARK_SECRET_KEY) is unset; the corresponding HTTP
 	// handlers return 403 in that case so a misconfigured self-host

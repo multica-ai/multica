@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 You also need to pick an email service, otherwise verification codes and invitations are only written to the server log.
 
 <Callout type="warning">
-`JWT_SECRET` is required in production: with `APP_ENV=production` the backend refuses to boot if it is empty or a known placeholder (generate one with `openssl rand -hex 32`). Do not set `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` is required outside allowlisted dev/test environments (`development`, `dev`, `local`, `test`): when `APP_ENV` is empty, `production`, `prod`, `staging`, or any other value, the backend refuses to boot if `JWT_SECRET` is empty or a known placeholder (generate one with `openssl rand -hex 32`). Do not set `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API and database
@@ -42,7 +42,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Fallback timeout for each startup connection attempt; native pgx `connect_timeout`, `PGCONNECT_TIMEOUT`, or service settings take precedence |
 | `PORT` | `8080` | API listen port |
 | `JWT_SECRET` | required in production | Secret for sign-in JWTs and some signing flows; production refuses to boot on empty or known placeholders |
-| `APP_ENV` | empty | Set to `production` in production |
+| `APP_ENV` | empty (treated as production) | Only `development`, `dev`, `local`, and `test` enable dev fallbacks (`JWT_SECRET` default and `MULTICA_DEV_VERIFICATION_CODE`); empty or any other value (including `production`, `prod`, `staging`) is treated as production |
 | `AUTH_TOKEN_TTL` | `720h` (30 days) | Lifetime of browser JWTs and cookies; accepts a Go duration or a positive integer of seconds. Sessions slide: one in continuous use is re-issued rather than expiring, from the halfway point of its lifetime onward. Values below `60s` are clamped to `60s` |
 | `LOG_LEVEL` | application default | Log level |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | How long to wait after a termination signal before graceful shutdown begins |
@@ -118,7 +118,7 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `DISABLE_WORKSPACE_CREATION` | `false` | Blocks all users from creating workspaces; no owner/admin exception |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | empty | Full email addresses allowed to create workspaces, comma-separated. When set, all other users get 403. `DISABLE_WORKSPACE_CREATION=true` takes precedence. Grants no access to other workspaces |
 | `ACCESS_ALLOWED_EMAILS` | empty | Accounts allowed to sign in and call the API, comma-separated: exact addresses (`alice@example.com`) or whole domains (`*@example.com`). When set, everyone else gets 403, including existing accounts and invited users. An invalid entry stops the backend from starting |
-| `MULTICA_DEV_VERIFICATION_CODE` | empty | Fixed 6-digit test code for non-production environments |
+| `MULTICA_DEV_VERIFICATION_CODE` | empty | Fixed 6-digit test code; takes effect only when `APP_ENV` is `development`, `dev`, `local`, or `test` |
 
 For the exact allowlist evaluation order, see [Sign-in and signup](/auth-setup#signup-restrictions).
 

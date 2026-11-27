@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-The code must be 6 digits. The fixed code is ignored when `APP_ENV=production`.
+The code must be 6 digits. The fixed code only takes effect when `APP_ENV` is explicitly set to `development`, `dev`, `local`, or `test`; it is ignored for empty `APP_ENV`, `production`, `prod`, `staging`, or any other value.
 
 <Callout type="warning">
 Do not enable a fixed code on a publicly reachable instance. The production combination is `APP_ENV=production` with an empty `MULTICA_DEV_VERIFICATION_CODE`.
