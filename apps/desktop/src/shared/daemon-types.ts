@@ -86,11 +86,25 @@ export interface DaemonStatus {
   externallyManaged?: boolean;
 }
 
+export const PREVENT_SLEEP_MODES = ["on", "agent", "off"] as const;
+
+/**
+ * When Desktop blocks system idle sleep: always ("on"), only while the local
+ * daemon has tasks in flight ("agent"), or never ("off").
+ */
+export type PreventSleepMode = (typeof PREVENT_SLEEP_MODES)[number];
+
 export interface DaemonPrefs {
   autoStart: boolean;
   autoStop: boolean;
   /** macOS menu bar: show active task count beside the icon. Defaults to false. */
   showTrayTaskCount?: boolean;
+  preventSleep: PreventSleepMode;
+}
+
+/** Falls back to "off" for a missing or unrecognized stored value. */
+export function normalizePreventSleepMode(value: unknown): PreventSleepMode {
+  return PREVENT_SLEEP_MODES.find((mode) => mode === value) ?? "off";
 }
 
 export type LocalRuntimeProbe =
