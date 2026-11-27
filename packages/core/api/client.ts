@@ -1517,6 +1517,42 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Resolve which user a candidate bearer token belongs to without mutating
+   * this client's active token or invoking `onUnauthorized` on 401. Used by
+   * Desktop to inspect a deep-link token before asking the user whether to
+   * switch accounts.
+   */
+  async getMeWithToken(token: string): Promise<User> {
+    const id = this.options.identity;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      "X-Request-ID": createRequestId(),
+    };
+    if (id?.platform) headers["X-Client-Platform"] = id.platform;
+    if (id?.version) headers["X-Client-Version"] = id.version;
+    if (id?.os) headers["X-Client-OS"] = id.os;
+
+    const res = await fetch(`${this.baseUrl}/api/me`, {
+      method: "GET",
+      headers,
+      credentials: "omit",
+    });
+    if (!res.ok) {
+      const { message, body } = await this.parseErrorBody(
+        res,
+        `Request failed: ${res.status}`,
+      );
+      throw new ApiError(message, res.status, res.statusText, body);
+    }
+    const raw: unknown = await res.json();
+    const parsed = UserSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.id || !parsed.data.email) {
+      throw new Error("Invalid user response");
+    }
+    return parsed.data;
+  }
+
   async markOnboardingComplete(payload?: {
     completion_path?: OnboardingCompletionPath;
     workspace_id?: string;

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CoreProvider } from "@multica/core/platform";
 import { pickLocale, type SupportedLocale } from "@multica/core/i18n";
@@ -14,6 +14,7 @@ import { Toaster } from "@multica/ui/components/ui/sonner";
 import { DesktopLoginPage } from "./pages/login";
 import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
+import { DesktopAccountSwitchDialog } from "./components/account-switch-dialog";
 import { UpdateNotification } from "./components/update-notification";
 import { NativeContextMenu } from "./components/native-context-menu";
 import { IssueWindow } from "./components/issue-window";
@@ -135,6 +136,12 @@ function AppContent() {
   // finishes, so IndexRedirect gets a definitive workspace state on
   // first render.
   const [bootstrapping, setBootstrapping] = useState(false);
+  const [pendingAccountSwitch, setPendingAccountSwitch] = useState<{
+    token: string;
+    currentEmail: string;
+    targetEmail: string;
+  } | null>(null);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
 
   const runtimeConfig = window.desktopAPI.runtimeConfig.ok
     ? window.desktopAPI.runtimeConfig.config
@@ -158,13 +165,16 @@ function AppContent() {
     });
   }, []);
 
-  // Listen for auth token delivered via deep link (multica://auth/callback?token=...).
-  // daemonAPI.syncToken is handled separately by the [user] effect below, which
-  // fires whenever a user logs in (deep link, session restore, account switch).
-  useEffect(() => {
-    return window.desktopAPI.onAuthToken(async (token) => {
+  const applyDeepLinkToken = useCallback(
+    async (token: string, isAccountSwitch: boolean) => {
       setBootstrapping(true);
       try {
+        if (isAccountSwitch) {
+          useTabStore.getState().reset();
+          useWindowOverlayStore.getState().close();
+          setCurrentWorkspace(null, null);
+          qc.clear();
+        }
         await useAuthStore.getState().loginWithToken(token);
         // Seed React Query cache with the workspace list so the index-route
         // redirect (routes.tsx `IndexRedirect`) can resolve the initial
@@ -174,12 +184,80 @@ function AppContent() {
         const wsList = await api.listWorkspaces();
         qc.setQueryData(workspaceKeys.list(), wsList);
       } catch {
-        // Token invalid or expired — user stays on login page
+        // Token invalid or expired — keep existing state or stay on login page
       } finally {
         setBootstrapping(false);
       }
+    },
+    [qc],
+  );
+
+  // Listen for auth token delivered via deep link (multica://auth/callback?token=...&nonce=...).
+  // Main process verifies the one-time nonce before dispatching here. As a
+  // second layer of defense, if Desktop is already signed in, we probe the
+  // target account's email without mutating the active session or daemon and
+  // require explicit user confirmation before switching accounts.
+  useEffect(() => {
+    let disposed = false;
+
+    const waitForAuthSettled = (): Promise<void> => {
+      const current = useAuthStore.getState();
+      if (current.status !== "authenticating") return Promise.resolve();
+      if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
+      return new Promise((resolve) => {
+        const unsub = useAuthStore.subscribe((next) => {
+          if (next.status !== "authenticating") {
+            unsub();
+            resolve();
+          }
+        });
+      });
+    };
+
+    const unsub = window.desktopAPI.onAuthToken(async (token) => {
+      await waitForAuthSettled();
+      if (disposed) return;
+
+      const currentUser = useAuthStore.getState().user;
+      if (currentUser) {
+        try {
+          const targetUser = await api.getMeWithToken(token);
+          if (disposed) return;
+          if (targetUser.id === currentUser.id) {
+            // Already signed in to this account — no switch or daemon restart needed.
+            return;
+          }
+          setPendingAccountSwitch({
+            token,
+            currentEmail: currentUser.email,
+            targetEmail: targetUser.email,
+          });
+        } catch {
+          // Invalid or unreachable token — ignore without disturbing the current session.
+        }
+        return;
+      }
+
+      await applyDeepLinkToken(token, false);
     });
-  }, [qc]);
+
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }, [applyDeepLinkToken]);
+
+  const handleConfirmAccountSwitch = async () => {
+    if (!pendingAccountSwitch || switchingAccount) return;
+    const { token } = pendingAccountSwitch;
+    setSwitchingAccount(true);
+    setPendingAccountSwitch(null);
+    try {
+      await applyDeepLinkToken(token, true);
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
 
   // Sync token and start the daemon whenever the user logs in. The ordering
   // inside syncDaemonOnLogin is load-bearing — see that module.
@@ -359,7 +437,23 @@ function AppContent() {
     );
   }
 
-  return user ? <DesktopShell /> : <DesktopLoginPage />;
+  return (
+    <>
+      {user ? <DesktopShell /> : <DesktopLoginPage />}
+      {pendingAccountSwitch && (
+        <DesktopAccountSwitchDialog
+          open
+          currentEmail={pendingAccountSwitch.currentEmail}
+          targetEmail={pendingAccountSwitch.targetEmail}
+          switching={switchingAccount}
+          onCancel={() => setPendingAccountSwitch(null)}
+          onConfirm={() => {
+            void handleConfirmAccountSwitch();
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 function BlockingRuntimeConfigError({

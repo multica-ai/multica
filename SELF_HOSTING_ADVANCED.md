@@ -205,6 +205,7 @@ If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN`
 | `METRICS_ADDR` | empty | Optional Prometheus metrics listener, for example `127.0.0.1:9090` |
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
@@ -396,14 +397,17 @@ These are configured on each user's machine, not on the server:
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
 
-Browser login callbacks accept only `localhost`, `127.0.0.1`, and RFC 1918
-IPv4 addresses. If route detection selects an unsupported virtual-adapter
-address (for example `198.18.0.1`), login stops before opening the browser.
-When the browser and CLI run on the same machine, retry with
-`multica login --callback-host 127.0.0.1`. For a browser on another LAN machine,
-use `--callback-host <CLI-machine-LAN-IPv4>`; SSH-only machines can use token
-login or the printed SSH tunnel instructions. The login page reports invalid
-callback links instead of treating them as ordinary web sign-ins.
+Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
+`[::1]`) by default. For a browser on another LAN machine, enable
+`ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
+strictly parsed RFC 1918 IPv4 literals) and run
+`multica login --callback-host <CLI-machine-LAN-IPv4>`. If route detection
+selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
+stops before opening the browser. When the browser and CLI run on the same
+machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
+can use token login (`multica login --token`) or the printed SSH tunnel
+instructions. The login page reports invalid callback links instead of treating
+them as ordinary web sign-ins.
 
 Agent-specific overrides:
 

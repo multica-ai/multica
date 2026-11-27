@@ -20,6 +20,7 @@ data:
   ALLOW_SIGNUP: {{ .Values.backend.config.allowSignup | quote }}
   ALLOWED_EMAILS: {{ .Values.backend.config.allowedEmails | quote }}
   ALLOWED_EMAIL_DOMAINS: {{ .Values.backend.config.allowedEmailDomains | quote }}
+  ALLOW_PRIVATE_CLI_CALLBACK: {{ .Values.backend.config.allowPrivateCliCallback | quote }}
   DISABLE_WORKSPACE_CREATION: {{ .Values.backend.config.disableWorkspaceCreation | quote }}
   WORKSPACE_CREATION_ALLOWED_EMAILS: {{ .Values.backend.config.workspaceCreationAllowedEmails | quote }}
   ACCESS_ALLOWED_EMAILS: {{ .Values.backend.config.accessAllowedEmails | quote }}

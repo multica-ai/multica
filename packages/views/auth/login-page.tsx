@@ -24,14 +24,26 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
 import { useT } from "../i18n";
+import {
+  validateCliCallback,
+  formatCliCallbackHost,
+  redirectToCliCallback,
+} from "./cli-callback";
+import { CliAuthorizeCard } from "./cli-authorize-card";
+import {
+  createGoogleOAuthState,
+  type GoogleOAuthStateMetadata,
+} from "./google-oauth-state";
+
+export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
 
 // Types
 
 interface GoogleAuthConfig {
   clientId: string;
   redirectUri: string;
-  /** Opaque state passed through Google OAuth (e.g. "platform:desktop"). */
-  state?: string;
+  /** Metadata stored in browser sessionStorage bound to the random OAuth CSRF state. */
+  statePayload?: GoogleOAuthStateMetadata;
 }
 
 interface CliCallbackConfig {
@@ -62,35 +74,6 @@ interface LoginPageProps {
   extra?: ReactNode;
 }
 
-// Helpers
-
-export function redirectToCliCallback(url: string, token: string, state: string) {
-  const separator = url.includes("?") ? "&" : "?";
-  // eslint-disable-next-line no-restricted-syntax -- CLI login runs in the web app only; the token must reach the CLI's local listener in this tab
-  window.location.href = `${url}${separator}token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`;
-}
-
-/**
- * Validate that a CLI callback URL points to a safe host over HTTP.
- * Allows localhost and private/LAN IPs (RFC 1918) to support self-hosted setups
- * on local VMs while blocking arbitrary public hosts.
- */
-export function validateCliCallback(cliCallback: string): boolean {
-  try {
-    const cbUrl = new URL(cliCallback);
-    if (cbUrl.protocol !== "http:") return false;
-    const h = cbUrl.hostname;
-    if (h === "localhost" || h === "127.0.0.1") return true;
-    // Allow RFC 1918 private IPs: 10.x.x.x, 172.16-31.x.x, 192.168.x.x
-    if (/^10\./.test(h)) return true;
-    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-    if (/^192\.168\./.test(h)) return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
-
 // Component
 
 export function LoginPage({
@@ -111,9 +94,11 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [existingUser, setExistingUser] = useState<User | null>(null);
-  // Tracks how the existing session was detected so handleCliAuthorize
-  // uses the matching token source (cookie → issueCliToken, localStorage → direct).
-  const authSourceRef = useRef<"cookie" | "localStorage">("cookie");
+  // Tracks how the session was detected so handleCliAuthorize uses the matching
+  // token source (cookie → issueCliToken, localStorage → stored token,
+  // verified → freshly verified OTP token awaiting explicit CLI confirmation).
+  const authSourceRef = useRef<"cookie" | "localStorage" | "verified">("cookie");
+  const pendingCliTokenRef = useRef<string | null>(null);
   // The last session ended because the server rejected its credential, not
   // because the user asked to leave. Without saying so, landing here reads as
   // the app having lost their work for no reason.
@@ -203,12 +188,17 @@ export function LoginPage({
       setError("");
       try {
         if (cliCallback) {
-          // CLI path: get token directly for the redirect URL
-          const { token } = await api.verifyCode(email, value);
+          // CLI path: verify credentials, then require an explicit confirmation
+          // step showing the target callback host before redirecting the token.
+          const { token, user } = await api.verifyCode(email, value);
           localStorage.setItem("multica_token", token);
           api.setToken(token);
           onTokenObtained?.();
-          redirectToCliCallback(cliCallback.url, token, cliCallback.state);
+          pendingCliTokenRef.current = token;
+          authSourceRef.current = "verified";
+          setExistingUser(user ?? ({ id: "", email, name: "" } as User));
+          setStep("cli_confirm");
+          setLoading(false);
           return;
         }
 
@@ -254,7 +244,11 @@ export function LoginPage({
     try {
       let token: string;
 
-      if (authSourceRef.current === "localStorage") {
+      if (authSourceRef.current === "verified") {
+        const verifiedToken = pendingCliTokenRef.current;
+        if (!verifiedToken) throw new Error("token missing");
+        token = verifiedToken;
+      } else if (authSourceRef.current === "localStorage") {
         // Session was detected via localStorage — reuse that token directly.
         const stored = localStorage.getItem("multica_token");
         if (!stored) throw new Error("token missing");
@@ -268,6 +262,7 @@ export function LoginPage({
       onTokenObtained?.();
       redirectToCliCallback(cliCallback.url, token, cliCallback.state);
     } catch {
+      pendingCliTokenRef.current = null;
       setError(t(($) => $.errors.cli_auth_failed));
       setExistingUser(null);
       setStep("email");
@@ -281,6 +276,7 @@ export function LoginPage({
       return;
     }
     if (!google) return;
+    const state = createGoogleOAuthState(google.statePayload);
     const params = new URLSearchParams({
       client_id: google.clientId,
       redirect_uri: google.redirectUri,
@@ -288,51 +284,31 @@ export function LoginPage({
       scope: "openid email profile",
       access_type: "offline",
       prompt: "select_account",
+      state,
     });
-    if (google.state) params.set("state", google.state);
     // eslint-disable-next-line no-restricted-syntax -- web OAuth redirect; Desktop passes onGoogleLogin and returns above
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
   };
 
   // CLI confirm step
 
-  if (step === "cli_confirm" && existingUser) {
+  if (step === "cli_confirm" && existingUser && cliCallback) {
     return (
-      <div className="flex min-h-svh items-center justify-center">
-        <Card className="w-full max-w-sm">
-          <CardHeader className="text-center">
-            {logo && <div className="mx-auto mb-4">{logo}</div>}
-            <CardTitle className="text-display-sm">
-              {t(($) => $.cli.title)}
-            </CardTitle>
-            <CardDescription>
-              {t(($) => $.cli.description, { email: existingUser.email })}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <Button
-              onClick={handleCliAuthorize}
-              disabled={loading}
-              className="w-full"
-              size="lg"
-            >
-              {loading
-                ? t(($) => $.cli.authorizing)
-                : t(($) => $.cli.authorize)}
-            </Button>
-            <Button
-              variant="ghost"
-              className="w-full"
-              onClick={() => {
-                setExistingUser(null);
-                setStep("email");
-              }}
-            >
-              {t(($) => $.cli.different_account)}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <CliAuthorizeCard
+        logo={logo}
+        email={existingUser.email}
+        callbackUrl={cliCallback.url}
+        loading={loading}
+        error={error}
+        onAuthorize={handleCliAuthorize}
+        secondaryLabel={t(($) => $.cli.different_account)}
+        onSecondaryAction={() => {
+          pendingCliTokenRef.current = null;
+          setExistingUser(null);
+          setError("");
+          setStep("email");
+        }}
+      />
     );
   }
 

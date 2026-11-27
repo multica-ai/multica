@@ -212,6 +212,10 @@ const desktopAPI = {
     subscribeToMainRendererChannel("issue:open", callback),
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
+  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
+  startBrowserLogin: (): Promise<
+    { ok: true } | { ok: false; reason: "no_runtime_config" }
+  > => ipcRenderer.invoke("auth:start-browser-login"),
   /** Download a file by URL through Electron's native download system.
    *  Shows a save dialog and saves to disk. Unlike openExternal, this
    *  avoids browser rendering of HTML files on Linux.
