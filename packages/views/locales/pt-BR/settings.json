@@ -162,7 +162,8 @@
       "empty": "Nenhum fuso horário correspondente"
     },
     "sticky_comment_bar": {
-      "title": "Fixar barra de comentários na parte inferior"
+      "title": "Fixar barra de comentários na parte inferior",
+      "small_screens": "Fixar também em telas pequenas"
     },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
