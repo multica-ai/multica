@@ -700,6 +700,9 @@ export function ChatThreadList({
       project,
       sessions: historySessions.filter((session) => session.project_id === project.id),
     }));
+  // Project groups are the workspace-level index; keep them above the long
+  // tail of ad-hoc chats so a deployment's new grouping is visible on open.
+  const hasProjectGroups = groupedSessions.length > 0;
 
   if (historySessions.length === 0 && activeProjects.length === 0) {
     return (
@@ -714,26 +717,42 @@ export function ChatThreadList({
 
   return (
     <>
-      {ungroupedSessions.length > 0 && <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />}
-      {groupedSessions.map(({ project, sessions }) => {
-        const collapsed = collapsedProjects[project.id] ?? sessions.length > 5;
-        return (
-          <section key={project.id} className="mt-2">
-            <div className="flex items-center gap-1 px-2">
-              <button
-                type="button"
-                aria-expanded={!collapsed}
-                onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
-                className="min-w-0 flex-1 truncate rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-              >
-                {project.icon ?? "📁"} {project.title} <span className="font-normal">({sessions.length})</span>
-              </button>
-              {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
+      {hasProjectGroups && (
+        <section data-chat-section="projects" className="mt-1">
+          <div className="px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+            {tLayout(($) => $.nav.projects)}
+          </div>
+          {groupedSessions.map(({ project, sessions }) => {
+            const collapsed = collapsedProjects[project.id] ?? sessions.length > 5;
+            return (
+              <section key={project.id} className="mt-1">
+                <div className="flex items-center gap-1 px-2">
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed}
+                    onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
+                    className="min-w-0 flex-1 truncate rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                  >
+                    {project.icon ?? "📁"} {project.title} <span className="font-normal">({sessions.length})</span>
+                  </button>
+                  {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
+                </div>
+                {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
+              </section>
+            );
+          })}
+        </section>
+      )}
+      {ungroupedSessions.length > 0 && (
+        <section data-chat-section="history" className={cn(hasProjectGroups && "mt-3")}>
+          {hasProjectGroups && (
+            <div className="px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+              {t(($) => $.window.history_group)}
             </div>
-            {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
-          </section>
-        );
-      })}
+          )}
+          <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
+        </section>
+      )}
       {archivedEntry}
       {rowContextMenu}
     </>

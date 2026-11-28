@@ -34,6 +34,7 @@ import { ChatInput } from "./components/chat-input";
 import { ChatQueue } from "./components/chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
+import { AppVersionBadge } from "./components/app-version-badge";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
@@ -48,6 +49,10 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+
+// The release workflow injects the git tag at build time, so this is the
+// version users can compare against the tag shown in the app after an update.
+const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION?.trim() ?? "";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -317,7 +322,12 @@ export function ChatPage() {
   );
 
   const listHeader = (
-    <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
+    <PanelHeader
+      as="h1"
+      title={t(($) => $.page.title)}
+      leading={<CollapsedNavTrigger />}
+      meta={<AppVersionBadge version={APP_VERSION} />}
+    >
       {newChatButton}
     </PanelHeader>
   );

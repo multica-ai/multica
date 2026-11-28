@@ -6,6 +6,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession, Project } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
+import enLayout from "../../locales/en/layout.json";
 
 // --- Mocks ------------------------------------------------------------------
 // The list no longer owns the archive-advance behavior — the parent (ChatPage)
@@ -64,7 +65,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 import { ChatThreadList } from "./chat-thread-list";
 import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
-const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
+const TEST_RESOURCES = {
+  en: { chat: enChat, issues: enIssues, layout: enLayout },
+};
 
 function makeSession(overrides: Partial<ChatSession> & Pick<ChatSession, "id">): ChatSession {
   return {
@@ -243,6 +246,32 @@ describe("ChatThreadList project groups", () => {
     ).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByRole("button", { name: "New chat · Empty" }));
     expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
+  });
+
+  it("puts project groups above the long history tail", () => {
+    renderList(null, {
+      renderedSessions: [
+        makeSession({
+          id: "project-chat",
+          project_id: "project-alpha",
+          updated_at: "2026-07-08T01:00:00Z",
+        }),
+        makeSession({
+          id: "loose-chat",
+          updated_at: "2026-07-08T03:00:00Z",
+        }),
+      ],
+      projects: [projects[0]!],
+    });
+
+    const projectsLabel = screen.getByText("Projects");
+    const historyLabel = screen.getByText("Chat history");
+    expect(
+      projectsLabel.compareDocumentPosition(historyLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("Chat project-chat")).toBeInTheDocument();
+    expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
   });
 });
 
