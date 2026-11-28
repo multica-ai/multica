@@ -3013,6 +3013,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// to leader role; the quick-create branch below re-populates resp.SquadID
 	// exclusively when qc.SquadID is present.
 	resp.SquadID = ""
+	if task.OriginatorUserID.Valid {
+		originatorID := uuidToString(task.OriginatorUserID)
+		if err := auth.CheckAccountAccess(r.Context(), originatorID, ""); err != nil {
+			switch {
+			case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+				return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, auth.TemporarilyDisabledUserError, taskfailure.ReasonInvalidTaskIdentity, "account_disabled", http.StatusConflict, auth.TemporarilyDisabledUserError)
+			case errors.Is(err, auth.ErrAccessNotAllowed):
+				return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, auth.AccessNotAllowedError, taskfailure.ReasonInvalidTaskIdentity, auth.AccessNotAllowedCode, http.StatusConflict, auth.AccessNotAllowedError)
+			default:
+				return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "access_allowlist", originatorID)
+			}
+		}
+	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
