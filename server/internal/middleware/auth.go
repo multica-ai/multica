@@ -224,7 +224,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				// treated as the owner having approved an account-
 				// level action.
 				r.Header.Set("X-Actor-Source", "cloud_pat")
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(withCloudNode(r.Context(), identity.OwnerID)))
 				return
 			}
 

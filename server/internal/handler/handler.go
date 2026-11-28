@@ -1051,12 +1051,9 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return member, err
 	}
-	// A task token authenticates as its runtime owner; its role is capped at
-	// the lowest of the people behind the run.
-	if run, ok := middleware.TaskRunFromContext(ctx); ok {
-		return run.CapRole(ctx, h.Queries, member)
-	}
-	return member, nil
+	// A machine credential authenticates as its owner; its role is capped at
+	// what the people behind it could do.
+	return middleware.CapMachineRole(ctx, h.Queries, member)
 }
 
 func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string) (db.Member, bool) {

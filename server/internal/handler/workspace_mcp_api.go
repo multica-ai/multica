@@ -129,7 +129,7 @@ func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return false
 	}
-	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actsAsAgent(r, actorType) {
 		writeError(w, http.StatusForbidden, "agents cannot modify the workspace MCP servers")
 		return false
 	}
@@ -370,7 +370,7 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 		return db.Agent{}, false
 	}
 	workspaceID := uuidToString(agent.WorkspaceID)
-	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actsAsAgent(r, actorType) {
 		writeError(w, http.StatusForbidden, "agents cannot modify MCP server assignments")
 		return db.Agent{}, false
 	}

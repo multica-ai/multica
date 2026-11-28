@@ -22,6 +22,13 @@ func RequireHumanActor(next http.Handler) http.Handler {
 	})
 }
 
+// actsAsAgent reports whether r is held to the agent rules that guard secrets
+// (custom_env, mcp_config, agent MCP bindings). resolveActor attributes a
+// cloud-node credential to its owner, so actorType alone misses it.
+func actsAsAgent(r *http.Request, actorType string) bool {
+	return actorType == "agent" || isMachineCredentialActor(r)
+}
+
 // isMachineCredentialActor centralizes the authoritative actor-source check so
 // sensitive handlers can keep a fail-closed backstop in addition to their
 // router middleware. Unknown actor sources intentionally remain human-equivalent

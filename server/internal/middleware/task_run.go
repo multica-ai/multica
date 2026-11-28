@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -93,6 +94,8 @@ type memberGetter interface {
 // CapRole lowers member.Role to the lowest workspace role among the people
 // behind the run. It applies only to the runtime owner's membership, the one
 // the token authenticates as; any other member row is returned unchanged.
+// A run no human triggered acts on its trigger's payload (a webhook body, a
+// system event), so it never holds more than the member role.
 func (run TaskRun) CapRole(ctx context.Context, q memberGetter, member db.Member) (db.Member, error) {
 	if member.UserID != run.RuntimeOwnerID {
 		return member, nil
@@ -104,7 +107,42 @@ func (run TaskRun) CapRole(ctx context.Context, q memberGetter, member db.Member
 	if others != "" && roleRank(others) < roleRank(member.Role) {
 		member.Role = others
 	}
+	if !run.OriginatorID.Valid {
+		member = capAtMember(member)
+	}
 	return member, nil
+}
+
+type cloudNodeContextKey struct{}
+
+// withCloudNode marks a request a cloud-node credential authenticated as
+// ownerID. Nobody triggers what a node does, so it is judged like a run no
+// human triggered.
+func withCloudNode(ctx context.Context, ownerID string) context.Context {
+	return context.WithValue(ctx, cloudNodeContextKey{}, ownerID)
+}
+
+// CapMachineRole lowers member.Role for a request a machine credential
+// authenticated: a task token to the cap of the people behind its run, a
+// cloud-node credential to the member role. Other requests are unchanged.
+func CapMachineRole(ctx context.Context, q memberGetter, member db.Member) (db.Member, error) {
+	if run, ok := TaskRunFromContext(ctx); ok {
+		return run.CapRole(ctx, q, member)
+	}
+	if ownerID, ok := ctx.Value(cloudNodeContextKey{}).(string); ok {
+		// An owner id that does not parse caps every row rather than none.
+		if owner, err := util.ParseUUID(ownerID); err != nil || member.UserID == owner {
+			return capAtMember(member), nil
+		}
+	}
+	return member, nil
+}
+
+func capAtMember(member db.Member) db.Member {
+	if roleRank(member.Role) > roleRank("member") {
+		member.Role = "member"
+	}
+	return member
 }
 
 func (run TaskRun) lowestOtherRole(ctx context.Context, q memberGetter, workspaceID pgtype.UUID) (string, error) {

@@ -1998,8 +1998,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Admin-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
-					r.Put("/", h.UpdateWorkspace)
-					r.Patch("/", h.UpdateWorkspace)
+					// Workspace settings, the shared MCP library and runtime
+					// profiles decide what every agent runs, so only a human
+					// changes them: a run of an admin's own agent may be
+					// steered by the content it works on.
+					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
+					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					// Who belongs to the workspace, and with what role, is decided by a
 					// human: an agent run would otherwise manage members with its
 					// runtime owner's authority.
@@ -2014,22 +2018,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Curating the shared MCP library is an admin action.
 					// Creating an entry binds it to no agent; an agent owner
 					// adds it to their own agent through the agent routes.
-					r.Post("/mcp-servers", h.CreateWorkspaceMcpServer)
-					r.Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
-					r.Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
+					r.With(handler.RequireHumanActor).Post("/mcp-servers", h.CreateWorkspaceMcpServer)
+					r.With(handler.RequireHumanActor).Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
+					r.With(handler.RequireHumanActor).Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
 					// Custom runtime profile mutations (admin-only).
-					r.Post("/runtime-profiles", h.CreateRuntimeProfile)
-					r.Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.Put("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.Delete("/runtime-profiles/{profileId}", h.DeleteRuntimeProfile)
+					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
+					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
+					r.With(handler.RequireHumanActor).Put("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
+					r.With(handler.RequireHumanActor).Delete("/runtime-profiles/{profileId}", h.DeleteRuntimeProfile)
 					// Publishing. The author uploads an artifact bundle and we
 					// store it; a version is immutable once published, so
 					// there is no update route here by design.
 					r.Get("/plugins/packages", h.ListPluginPackages)
-					// Machine credentials inherit their owner's role, but
+					// A run keeps the role of the people behind it, but
 					// plugin consent also requires a human credential.
 					r.With(handler.RequireHumanActor).Post("/plugins/packages", h.PublishPluginPackage)
 					r.With(handler.RequireHumanActor).Post("/plugins/packages/local", h.PublishLocalPluginPackage)
@@ -2063,6 +2067,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// above so non-admins can see the workspace's connection state.
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					// Connecting a code host hands the workspace its credentials
+					// and webhooks; only a human does that.
+					r.Use(handler.RequireHumanActor)
 					r.Get("/github/connect", h.GitHubConnect)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)

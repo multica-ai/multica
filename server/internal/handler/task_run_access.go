@@ -51,7 +51,8 @@ func isTaskTokenRequest(r *http.Request) bool {
 // something because the caller owns it. A task token authenticates as its
 // runtime owner whoever triggered the run, so it qualifies only when the
 // runtime owner, the agent's owner and the triggering human are all userID.
-// A cloud-node credential keeps its owner's identity.
+// A cloud-node credential never qualifies: no human triggers what a node
+// does, so, like such a run, it acts as nobody.
 func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if !userID.Valid {
 		return false
@@ -59,7 +60,7 @@ func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if run, ok := h.taskRun(r); ok {
 		return run.ActsAs(userID)
 	}
-	if isTaskTokenRequest(r) {
+	if isTaskTokenRequest(r) || r.Header.Get("X-Actor-Source") == "cloud_pat" {
 		return false
 	}
 	return requestUserID(r) == uuidToString(userID)

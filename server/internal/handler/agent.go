@@ -1344,7 +1344,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		// agent running under an owner's daemon could read other agents'
 		// MCP configs (which routinely embed third-party API tokens) — the
 		// same lateral-movement vector MUL-2600 closed for custom_env.
-		if actorType == "agent" || alwaysRedact || !canViewAgentSecrets(a, userID, member.Role) {
+		if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(a, userID, member.Role) {
 			redactMcpConfig(&resp)
 		}
 		// composio_toolkit_allowlist is owner-only — not because the slugs
@@ -1358,7 +1358,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		// lateral-movement reasoning as mcp_config).
 		if !h.composioMCPAppsEnabled(r.Context()) {
 			suppressComposioToolkitAllowlist(&resp)
-		} else if actorType == "agent" || uuidToString(a.OwnerID) != userID {
+		} else if actsAsAgent(r, actorType) || uuidToString(a.OwnerID) != userID {
 			redactComposioToolkitAllowlist(&resp)
 		}
 		visible = append(visible, resp)
@@ -1419,7 +1419,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	alwaysRedact := workspaceAlwaysRedactSecrets(ws.Settings)
 	// Agent actors NEVER see mcp_config (see ListAgents for the rationale).
-	if actorType == "agent" || alwaysRedact {
+	if actsAsAgent(r, actorType) || alwaysRedact {
 		redactMcpConfig(&resp)
 	} else if member, ok := ctxMember(r.Context()); ok {
 		if !canViewAgentSecrets(agent, userID, member.Role) {
@@ -1430,7 +1430,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	// ListAgents for the rationale). No workspace owner/admin bypass.
 	if !h.composioMCPAppsEnabled(r.Context()) {
 		suppressComposioToolkitAllowlist(&resp)
-	} else if actorType == "agent" || uuidToString(agent.OwnerID) != userID {
+	} else if actsAsAgent(r, actorType) || uuidToString(agent.OwnerID) != userID {
 		redactComposioToolkitAllowlist(&resp)
 	}
 
@@ -1842,7 +1842,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		isFirstAgent,
 	))
 
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	if !h.composioMCPAppsEnabled(r.Context()) {
 		suppressComposioToolkitAllowlist(&resp)
 	}
@@ -2054,8 +2054,8 @@ func normaliseComposioToolkitAllowlist(in []string) []string {
 // composio_toolkit_allowlist is redacted under the same logic: an agent
 // runs with its host owner's PAT, so a mutation against a sibling agent
 // could otherwise return the sibling owner's allowlist in the response.
-func redactAgentResponseForActor(resp *AgentResponse, actorType string) {
-	if actorType == "agent" {
+func redactAgentResponseForActor(resp *AgentResponse, r *http.Request, actorType string) {
+	if actsAsAgent(r, actorType) {
 		redactMcpConfig(resp)
 		redactComposioToolkitAllowlist(resp)
 	}
@@ -2107,6 +2107,20 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if _, ok := rawFields["custom_env"]; ok {
 		writeError(w, http.StatusBadRequest, "custom_env is no longer accepted on this endpoint; use PUT /api/agents/{id}/env (or `multica agent env set`)")
 		return
+	}
+	// What an agent executes is set by a person. An agent run, even one its
+	// owner started, may be steered by the content it works on.
+	// encoding/json matches keys case-insensitively, so a field counts as sent
+	// under any casing of its name.
+	if isMachineCredentialActor(r) {
+		sent := req.McpConfig != nil || req.CustomArgs != nil
+		for key := range rawFields {
+			sent = sent || strings.EqualFold(key, "mcp_config") || strings.EqualFold(key, "custom_args")
+		}
+		if sent {
+			writeError(w, http.StatusForbidden, "mcp_config and custom_args can only be changed by a person, not by an agent run")
+			return
+		}
 	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
@@ -2305,10 +2319,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	var resolvedPerm resolvedPermission
 	if permissionTouched {
 		isAgentOwner := h.requestIsUser(r, existing.OwnerID)
-		if !isAgentOwner {
+		machine := isMachineCredentialActor(r)
+		if !isAgentOwner || machine {
 			changed, permErr := h.permissionInputChangesAgent(r.Context(), existing, req, hasPermissionMode, hasTargets)
 			if permErr != nil {
 				writeError(w, http.StatusInternalServerError, "failed to evaluate invocation permission change")
+				return
+			}
+			if changed && machine {
+				writeError(w, http.StatusForbidden, "access (permission_mode / invocation_targets) can only be changed by a person, not by an agent run")
 				return
 			}
 			if changed {
@@ -2724,7 +2743,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(updated.WorkspaceID))
 	h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	// Workspace admins / non-owner members pass canManageAgent for legitimate
 	// admin actions (e.g. bulk reassigning agents off a leaving member's
 	// runtime), but they must not learn the agent owner's composio allowlist
@@ -3017,7 +3036,7 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	actorType, actorID := h.resolveActor(r, userID, wsID)
 	h.publish(protocol.EventAgentArchived, wsID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -3053,7 +3072,7 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, wsID)
 	h.publish(protocol.EventAgentRestored, wsID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	writeJSON(w, http.StatusOK, resp)
 }
 

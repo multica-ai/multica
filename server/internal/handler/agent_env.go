@@ -89,7 +89,7 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 	// the task belongs to that agent — so this guard is precise and
 	// cannot be tricked by a member-supplied header.
 	actorType, _ := h.resolveActor(r, userID, workspaceID)
-	if actorType == "agent" {
+	if actsAsAgent(r, actorType) {
 		writeError(w, http.StatusForbidden, "agents may not access env management endpoints")
 		return db.Agent{}, db.Member{}, false
 	}
