@@ -167,7 +167,7 @@ func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) fun
 			return allowed
 		}
 		rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
-		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && canUseRuntimeForAgent(member, rt)
+		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && h.canUseRuntimeForAgent(r, member, rt)
 		memo[key] = allowed
 		return allowed
 	}
@@ -191,7 +191,7 @@ func (h *Handler) environmentRuntime(w http.ResponseWriter, r *http.Request, iss
 		if !ok {
 			return db.AgentRuntime{}, false
 		}
-		if !canUseRuntimeForAgent(member, rt) {
+		if !h.canUseRuntimeForAgent(r, member, rt) {
 			writeError(w, http.StatusForbidden, "you cannot use this machine")
 			return db.AgentRuntime{}, false
 		}

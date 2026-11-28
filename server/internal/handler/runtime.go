@@ -544,7 +544,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only edit your own runtimes")
 		return
 	}
@@ -591,7 +591,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		if runtimeShareRequestMayAdd(req) {
 			sharing = h.paidFeature(r.Context(), rt.WorkspaceID, entitlement.FeatureRuntimeMemberSharing)
 		}
-		updated, plan, didChange, admission, err := h.updateRuntimeAccessIfNoDependencies(r.Context(), rt, member, req, sharing)
+		updated, plan, didChange, admission, err := h.updateRuntimeAccessIfNoDependencies(r.Context(), rt, member, h.requestIsUser(r, member.UserID), req, sharing)
 		if err != nil {
 			if writeRuntimeRevocationBusy(w, err) {
 				return
@@ -726,11 +726,11 @@ func (h *Handler) updateRuntimeMaxConcurrentTasks(ctx context.Context, runtimeID
 	return updated, nil
 }
 
-func canEditRuntime(member db.Member, rt db.AgentRuntime) bool {
+func (h *Handler) canEditRuntime(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	return rt.OwnerID.Valid && uuidToString(rt.OwnerID) == uuidToString(member.UserID)
+	return rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
 }
 
 // getAgentRuntime reads one agent_runtime row by id and attributes the read to
@@ -793,8 +793,10 @@ func (p runtimeWorkspaceAccessRevocationPlan) hasDependencies() bool {
 //
 // sharing is runtime_member_sharing read before the lock. An addition is
 // decided against the locked row, after the owner check; an admitted one is
-// returned for the caller to record once committed.
-func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db.AgentRuntime, member db.Member, req UpdateAgentRuntimeRequest, sharing paidFeature) (db.AgentRuntime, runtimeWorkspaceAccessRevocationPlan, bool, featureAdmission, error) {
+// returned for the caller to record once committed. actsAsMember is whether
+// the request acts as member alone (requestIsUser); an agent run another
+// person triggered never changes its runtime owner's consent.
+func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db.AgentRuntime, member db.Member, actsAsMember bool, req UpdateAgentRuntimeRequest, sharing paidFeature) (db.AgentRuntime, runtimeWorkspaceAccessRevocationPlan, bool, featureAdmission, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("begin transaction: %w", err)
@@ -813,7 +815,7 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	if sameRuntimeAccess(lockedRuntime, next) {
 		return lockedRuntime, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, nil
 	}
-	if !canSetRuntimeVisibility(member, lockedRuntime) {
+	if !actsAsMember || !lockedRuntime.OwnerID.Valid || lockedRuntime.OwnerID != member.UserID {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeOwnerChanged
 	}
 	managed, err := h.qoderManagesRuntime(ctx, lockedRuntime)
@@ -923,7 +925,7 @@ func (h *Handler) requireRuntimeReadAccess(w http.ResponseWriter, r *http.Reques
 	}
 
 	member, ok := h.requireWorkspaceMember(w, r, uuidToString(rt.WorkspaceID), "runtime not found")
-	if !ok || !canUseRuntimeForAgent(member, rt) {
+	if !ok || !h.canUseRuntimeForAgent(r, member, rt) {
 		if ok {
 			writeError(w, http.StatusNotFound, "runtime not found")
 		}
@@ -1114,9 +1116,22 @@ func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID 
 // canUseRuntimeForAgent checks runtime-owner consent after workspace membership.
 // Private runtimes admit their owner and SharedWith recipients; public runtimes
 // admit every workspace member. Workspace roles never override this decision.
-// An ownerless runtime cannot mint task tokens and remains unusable.
-func canUseRuntimeForAgent(member db.Member, rt db.AgentRuntime) bool {
-	return service.RuntimeAllowsUser(rt, member.UserID)
+// An ownerless runtime cannot mint task tokens and remains unusable. An agent
+// run acting as its runtime owner needs the consent of every person behind it.
+func (h *Handler) canUseRuntimeForAgent(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
+	if !service.RuntimeAllowsUser(rt, member.UserID) {
+		return false
+	}
+	run, ok := h.taskRun(r)
+	if !ok || run.RuntimeOwnerID != member.UserID {
+		return true
+	}
+	for _, person := range run.People() {
+		if !service.RuntimeAllowsUser(rt, person) {
+			return false
+		}
+	}
+	return true
 }
 
 // canSetRuntimeVisibility reports whether a member may flip this runtime
@@ -1126,8 +1141,8 @@ func canUseRuntimeForAgent(member db.Member, rt db.AgentRuntime) bool {
 // canUseRuntimeForAgent removed. Admins keep canEditRuntime for the
 // organisational actions — rename, delete — that do not hand anyone else's
 // credentials out.
-func canSetRuntimeVisibility(member db.Member, rt db.AgentRuntime) bool {
-	return rt.OwnerID.Valid && uuidToString(rt.OwnerID) == uuidToString(member.UserID)
+func (h *Handler) canSetRuntimeVisibility(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
+	return rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
 }
 
 type revokeRuntimeWorkspaceAccessRequest struct {
@@ -1183,7 +1198,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if !canSetRuntimeVisibility(member, rt) {
+	if !h.canSetRuntimeVisibility(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 		return
 	}
@@ -1210,7 +1225,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
 		return
 	}
-	if !canSetRuntimeVisibility(member, lockedRuntime) {
+	if !h.canSetRuntimeVisibility(r, member, lockedRuntime) {
 		writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 		return
 	}
@@ -1402,7 +1417,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Permission: owner/admin can delete any runtime; members can only delete their own.
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
@@ -1623,7 +1638,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}

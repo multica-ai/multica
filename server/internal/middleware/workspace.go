@@ -245,6 +245,17 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusNotFound, "workspace not found")
 				return
 			}
+			if run, ok := TaskRunFromContext(r.Context()); ok {
+				member, err = run.CapRole(r.Context(), queries, member)
+				if errors.Is(err, ErrTaskRunPersonNotMember) {
+					writeError(w, http.StatusForbidden, err.Error())
+					return
+				}
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to resolve workspace role")
+					return
+				}
+			}
 			if member.Role == "guest" && !GuestMayRequest(r) {
 				RefuseGuest(w, r)
 				return

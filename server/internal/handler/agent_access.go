@@ -250,9 +250,9 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 // requestRepresentsUser reports whether a request may reach data private to
 // userID. Human credentials (JWT, mul_ PAT) carry no X-Actor-Source and always
 // do. A task token carries its runtime owner's user id whoever triggered the
-// run, so it qualifies only for a live task that this same user started, on a
-// runtime they still own. A cloud-node PAT has no task binding or human trigger
-// and never qualifies.
+// run, so it qualifies only for a live task that this same user started, with
+// an agent they own, on a runtime they still own. A cloud-node PAT has no task
+// binding or human trigger and never qualifies.
 //
 // A missing task or runtime is a plain (false, nil); any other lookup error is
 // returned so the caller can tell an outage from a denial.
@@ -281,6 +281,9 @@ func (h *Handler) requestRepresentsUser(r *http.Request, userID string, workspac
 	if isTerminalTaskStatus(task.Status) ||
 		!task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID ||
 		uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") {
+		return false, nil
+	}
+	if run, ok := h.taskRun(r); !ok || !run.ActsAs(task.OriginatorUserID) {
 		return false, nil
 	}
 	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
