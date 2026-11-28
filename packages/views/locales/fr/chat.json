@@ -260,6 +260,8 @@
     "waiting": "En attente de réponse",
     "pin": "Épingler",
     "unpin": "Détacher",
+    "pin_project": "Épingler en haut",
+    "unpin_project": "Détacher du haut",
     "pinned": "Épinglé",
     "archive": "Archiver",
     "unarchive": "Désarchiver",

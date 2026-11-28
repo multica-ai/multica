@@ -260,6 +260,8 @@
     "waiting": "Esperando respuesta",
     "pin": "Fijar",
     "unpin": "Dejar de fijar",
+    "pin_project": "Fijar arriba",
+    "unpin_project": "Quitar de arriba",
     "pinned": "Fijado",
     "archive": "Archivar",
     "unarchive": "Desarchivar",

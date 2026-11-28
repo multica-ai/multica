@@ -260,6 +260,8 @@
     "waiting": "Waiting for reply",
     "pin": "Pin",
     "unpin": "Unpin",
+    "pin_project": "Pin to top",
+    "unpin_project": "Unpin from top",
     "pinned": "Pinned",
     "archive": "Archive",
     "unarchive": "Unarchive",

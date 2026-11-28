@@ -152,6 +152,8 @@ export function ProjectRowActions({
   triggerHidden,
   finalFocus,
   triggerClassName,
+  pinLabel,
+  unpinLabel,
 }: {
   project: Project;
   pinned: boolean;
@@ -162,6 +164,8 @@ export function ProjectRowActions({
   triggerHidden?: boolean;
   finalFocus?: () => boolean;
   triggerClassName?: string;
+  pinLabel?: string;
+  unpinLabel?: string;
 }) {
   const { t } = useT("projects");
   const { t: tCommon } = useT("common");
@@ -242,7 +246,9 @@ export function ProjectRowActions({
           ) : (
             <Pin className="size-3.5" />
           )}
-          {pinned ? t(($) => $.page.unpin) : t(($) => $.page.pin)}
+          {pinned
+            ? (unpinLabel ?? t(($) => $.page.unpin))
+            : (pinLabel ?? t(($) => $.page.pin))}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void copyLink()}>
           <Link2 className="size-3.5" />
@@ -298,6 +304,8 @@ export function ProjectMenu({
   triggerHidden,
   finalFocus,
   triggerClassName,
+  pinLabel,
+  unpinLabel,
 }: {
   project: Project;
   leading?: ReactNode;
@@ -305,6 +313,8 @@ export function ProjectMenu({
   triggerHidden?: boolean;
   finalFocus?: () => boolean;
   triggerClassName?: string;
+  pinLabel?: string;
+  unpinLabel?: string;
 }) {
   const wsId = useWorkspaceId();
   const userId = useAuthStore((s) => s.user?.id ?? null);
@@ -327,6 +337,8 @@ export function ProjectMenu({
       triggerHidden={triggerHidden}
       finalFocus={finalFocus}
       triggerClassName={triggerClassName}
+      pinLabel={pinLabel}
+      unpinLabel={unpinLabel}
     />
   );
 }

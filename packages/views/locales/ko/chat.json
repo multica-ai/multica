@@ -255,6 +255,8 @@
     "waiting": "답장 대기 중",
     "pin": "고정",
     "unpin": "고정 해제",
+    "pin_project": "상단에 고정",
+    "unpin_project": "고정 해제",
     "pinned": "고정됨",
     "archive": "보관",
     "unarchive": "보관 해제",

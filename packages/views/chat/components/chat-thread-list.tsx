@@ -1087,6 +1087,8 @@ export function ChatThreadList({
           <ProjectMenu
             project={project}
             triggerClassName="opacity-100"
+            pinLabel={t(($) => $.list.pin_project)}
+            unpinLabel={t(($) => $.list.unpin_project)}
             leading={
               onNewProjectChat ? (
                 <DropdownMenuItem

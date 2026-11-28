@@ -110,8 +110,20 @@ vi.mock("../../extensions", () => ({
 }));
 
 vi.mock("../../projects/components/project-row-actions", () => ({
-  ProjectMenu: ({ leading }: { leading?: { props?: { onClick?: () => void } } }) => (
-    <span data-testid="project-menu">
+  ProjectMenu: ({
+    leading,
+    pinLabel,
+    unpinLabel,
+  }: {
+    leading?: { props?: { onClick?: () => void } };
+    pinLabel?: string;
+    unpinLabel?: string;
+  }) => (
+    <span
+      data-testid="project-menu"
+      data-pin-label={pinLabel}
+      data-unpin-label={unpinLabel}
+    >
       {leading && (
         <button type="button" onClick={leading.props?.onClick}>
           New chat
@@ -382,6 +394,19 @@ describe("ChatThreadList project groups", () => {
       screen.queryByRole("button", { name: "New project" }),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("project-menu")).toBeInTheDocument();
+  });
+
+  it("labels project pinning as placement at the top", () => {
+    renderList(null, { projects: [projects[0]!] });
+
+    expect(screen.getByTestId("project-menu")).toHaveAttribute(
+      "data-pin-label",
+      enChat.list.pin_project,
+    );
+    expect(screen.getByTestId("project-menu")).toHaveAttribute(
+      "data-unpin-label",
+      enChat.list.unpin_project,
+    );
   });
 
   it("can collapse the history section independently", () => {

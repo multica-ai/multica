@@ -255,6 +255,8 @@
     "waiting": "返信待ち",
     "pin": "ピン留め",
     "unpin": "ピン留めを解除",
+    "pin_project": "上部に固定",
+    "unpin_project": "固定を解除",
     "pinned": "ピン留め済み",
     "archive": "アーカイブ",
     "unarchive": "アーカイブ解除",

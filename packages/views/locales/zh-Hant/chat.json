@@ -255,6 +255,8 @@
     "waiting": "等待回覆",
     "pin": "置頂",
     "unpin": "取消置頂",
+    "pin_project": "固定到頂部",
+    "unpin_project": "取消固定",
     "pinned": "已置頂",
     "archive": "歸檔",
     "unarchive": "取消歸檔",
