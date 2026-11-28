@@ -58,6 +58,7 @@ export function SessionHistoryList({
   maxHeight,
   estimatedRowHeight = 56,
   animateExit = false,
+  scrollable = true,
 }: {
   sessions: ChatSession[];
   renderRow: (session: ChatSession) => ReactNode;
@@ -66,6 +67,8 @@ export function SessionHistoryList({
   estimatedRowHeight?: number;
   /** Smoothly collapse rows as they leave the list (for small/medium lists). */
   animateExit?: boolean;
+  /** Let a parent group own scrolling when several sections share one list. */
+  scrollable?: boolean;
 }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const height =
@@ -79,10 +82,10 @@ export function SessionHistoryList({
       <div
         ref={setScrollEl}
         data-chat-session-scroller=""
-        className="overflow-y-auto"
-        style={{ height }}
+        className={scrollable ? "overflow-y-auto" : "overflow-visible"}
+        style={{ height: scrollable ? height : "auto" }}
       >
-        {virtualize ? (
+        {virtualize && scrollable ? (
           scrollEl ? (
             <Virtuoso
               customScrollParent={scrollEl}

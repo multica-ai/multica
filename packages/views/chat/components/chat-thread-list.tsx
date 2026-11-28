@@ -63,7 +63,7 @@ import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
 import { ProjectMenu } from "../../projects/components/project-row-actions";
-import { SessionHistoryList } from "./session-history-list";
+import { SESSION_LIST_VIRTUALIZE_AFTER, SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
 const apiLogger = createLogger("chat.api");
@@ -777,14 +777,12 @@ export function ChatThreadList({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {hasProjectGroups && (
-        <section
-          data-chat-section="projects"
-          className={cn(
-            "scrollbar-slim overflow-y-auto pt-1",
-            ungroupedSessions.length > 0 ? "max-h-[45%] shrink-0" : "min-h-0 flex-1",
-          )}
-        >
+      <div
+        data-testid="chat-groups-scroll"
+        className="scrollbar-slim min-h-0 flex-1 overflow-y-auto pt-1"
+      >
+        {hasProjectGroups && (
+          <section data-testid="chat-section-projects" data-chat-section="projects">
           <div className="flex items-center justify-between px-3 pb-1">
             <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
               {tLayout(($) => $.nav.projects)}
@@ -887,19 +885,24 @@ export function ChatThreadList({
                     }
                   />
                 </div>
-                {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
+                {!collapsed && (
+                  <SessionHistoryList
+                    sessions={sessions}
+                    renderRow={renderRow}
+                    animateExit
+                    scrollable={sessions.length > SESSION_LIST_VIRTUALIZE_AFTER}
+                  />
+                )}
               </section>
             );
           })}
-        </section>
-      )}
-      {(ungroupedSessions.length > 0 || hasProjectGroups) && (
+          </section>
+        )}
+        {(ungroupedSessions.length > 0 || hasProjectGroups) && (
         <section
+          data-testid="chat-section-history"
           data-chat-section="history"
-          className={cn(
-            "flex min-h-0 flex-1 flex-col",
-            hasProjectGroups && "mt-3",
-          )}
+          className={cn("mt-3", !hasProjectGroups && "mt-0")}
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes("application/x-multica-chat-session")) return;
             e.preventDefault();
@@ -927,12 +930,17 @@ export function ChatThreadList({
             </button>
           )}
           {!historyCollapsed && (
-            <div className="min-h-0 flex-1">
-              <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
-            </div>
+            <SessionHistoryList
+              key="history"
+              sessions={ungroupedSessions}
+              renderRow={renderRow}
+              animateExit
+              scrollable={ungroupedSessions.length > SESSION_LIST_VIRTUALIZE_AFTER}
+            />
           )}
         </section>
-      )}
+        )}
+      </div>
       {archivedEntry && <div className="shrink-0">{archivedEntry}</div>}
       {rowContextMenu}
     </div>

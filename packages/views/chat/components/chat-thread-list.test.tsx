@@ -345,6 +345,23 @@ describe("ChatThreadList project groups", () => {
     expect(screen.queryByText("Chat history-chat")).not.toBeInTheDocument();
   });
 
+  it("keeps projects and history in one scrolling group list", () => {
+    renderList(null, {
+      renderedSessions: [
+        makeSession({ id: "history-chat", project_id: null }),
+        makeSession({ id: "project-chat", project_id: "project-alpha" }),
+      ],
+      projects: [projects[0]!],
+    });
+
+    const scrollGroup = screen.getByTestId("chat-groups-scroll");
+    const projectsSection = screen.getByTestId("chat-section-projects");
+    const historySection = screen.getByTestId("chat-section-history");
+    expect(scrollGroup).toContainElement(projectsSection);
+    expect(scrollGroup).toContainElement(historySection);
+    expect(historySection).not.toHaveClass("flex-1");
+  });
+
   it("files a dragged chat into a project and can move it back to history", () => {
     setProjectMutate.mockClear();
     renderList(null, { projects: [projects[0]!] });
