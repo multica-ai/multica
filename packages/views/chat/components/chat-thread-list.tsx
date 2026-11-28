@@ -1228,7 +1228,7 @@ export function ChatThreadList({
                       }}
                       className={cn(
                         "flex min-w-0 flex-1 cursor-grab items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground active:cursor-grabbing",
-                        draggingFolderId === folder.id && "opacity-60",
+                        draggingFolderId === folder.id && "text-faint-foreground",
                       )}
                     >
                       <ChevronRight
