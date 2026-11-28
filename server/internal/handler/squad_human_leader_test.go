@@ -352,3 +352,76 @@ func TestDeleteMember_BlocksSquadLeader(t *testing.T) {
 	}
 	_ = ctx
 }
+
+// Commenting on a member-led squad's issue merges into the leader's live
+// dispatch request instead of waking an Agent run: the cascade yields no
+// issue-assignee squad trigger, one request row stands after repeated
+// comments, and the leader's own comments add nothing.
+func TestCommentTrigger_MemberLedSquadNotifiesLeader(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	human := createPlainMember(t, "human-leader-comment@multica.test")
+	squad := createSquadAsLeader(t, "", "Human Led Comment Squad", human, "member")
+	issueID := dbfx.Issue(t, "Human led comment issue", testutil.Cols{
+		"assignee_type": "squad",
+		"assignee_id":   squad.ID,
+	})
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
+	})
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+
+	commenter := createPlainMember(t, "human-leader-commenter@multica.test")
+
+	// A member comment routes to nobody and delivers the leader's request.
+	triggers, _ := testHandler.computeCommentAgentTriggers(ctx, issue, "please take a look", nil, "member", commenter, commentTriggerComputeOptions{})
+	if triggersContainIssueAssigneeSquadLeader(triggers) {
+		t.Fatal("member-led squad must not produce an issue-assignee squad trigger")
+	}
+	var n int
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FROM inbox_item WHERE type = 'squad_dispatch_requested' AND issue_id = $1`,
+		issueID).Scan(&n); err != nil {
+		t.Fatalf("count dispatch requests: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("dispatch request rows = %d, want 1 after member comment", n)
+	}
+
+	// Repeated comments merge into the same row.
+	_, _ = testHandler.computeCommentAgentTriggers(ctx, issue, "still waiting", nil, "member", commenter, commentTriggerComputeOptions{})
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FROM inbox_item WHERE type = 'squad_dispatch_requested' AND issue_id = $1`,
+		issueID).Scan(&n); err != nil {
+		t.Fatalf("recount dispatch requests: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("dispatch request rows = %d, want 1 after repeat comment", n)
+	}
+
+	// The leader's own comment does not notify itself.
+	_, _ = testHandler.computeCommentAgentTriggers(ctx, issue, "on it", nil, "member", human, commentTriggerComputeOptions{})
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FROM inbox_item WHERE type = 'squad_dispatch_requested' AND issue_id = $1`,
+		issueID).Scan(&n); err != nil {
+		t.Fatalf("recount dispatch requests: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("dispatch request rows = %d, want 1 after leader comment", n)
+	}
+
+	// No agent task was created for the comment.
+	var tasks int
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issueID).Scan(&tasks); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if tasks != 0 {
+		t.Fatalf("agent tasks = %d, want 0 for member-led squad comments", tasks)
+	}
+}

@@ -115,6 +115,7 @@
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
     "app_action_result": "應用操作結果",
+    "squad_dispatch_requested": "待派活",
     "doc_comment": "文件有新評論",
     "doc_mentioned": "在文件中提到了你",
     "blockers_done": "等待的任務已結束"

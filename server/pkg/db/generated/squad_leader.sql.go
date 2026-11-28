@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const hasUnreadSquadDispatchItem = `-- name: HasUnreadSquadDispatchItem :one
+SELECT EXISTS (
+    SELECT 1
+      FROM inbox_item
+     WHERE workspace_id = $1
+       AND recipient_type = 'member'
+       AND recipient_id = $2
+       AND type = 'squad_dispatch_requested'
+       AND issue_id = $3
+       AND read = false
+       AND archived = false
+)::bool
+`
+
+type HasUnreadSquadDispatchItemParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// Merge key for dispatch requests: one live (unread, unarchived) row per
+// (member leader, squad issue). Re-triggers merge into it instead of
+// stacking duplicates.
+func (q *Queries) HasUnreadSquadDispatchItem(ctx context.Context, arg HasUnreadSquadDispatchItemParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnreadSquadDispatchItem, arg.WorkspaceID, arg.RecipientID, arg.IssueID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listSquadsLedByUser = `-- name: ListSquadsLedByUser :many
 SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, leader_type FROM squad
 WHERE workspace_id = $1
@@ -60,4 +90,28 @@ func (q *Queries) ListSquadsLedByUser(ctx context.Context, arg ListSquadsLedByUs
 		return nil, err
 	}
 	return items, nil
+}
+
+const markSquadDispatchItemsRead = `-- name: MarkSquadDispatchItemsRead :execrows
+UPDATE inbox_item
+SET read = true
+WHERE workspace_id = $1
+  AND type = 'squad_dispatch_requested'
+  AND issue_id = $2
+  AND read = false
+`
+
+type MarkSquadDispatchItemsReadParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// The dispatch loop closes when the issue leaves the squad (leader dispatched
+// it or took it directly); the live request rows complete at that point.
+func (q *Queries) MarkSquadDispatchItemsRead(ctx context.Context, arg MarkSquadDispatchItemsReadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSquadDispatchItemsRead, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -117,6 +117,7 @@
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
+    "squad_dispatch_requested": "Répartition en attente",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
     "blockers_done": "Les tâches attendues sont terminées"

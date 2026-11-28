@@ -20,7 +20,6 @@ type ActivityLog struct {
 	Action      string             `json:"action"`
 	Details     []byte             `json:"details"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
 }
 
 type Agent struct {
@@ -909,7 +908,6 @@ type Doc struct {
 	UpdatedByID   pgtype.UUID        `json:"updated_by_id"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-	ProjectID     pgtype.UUID        `json:"project_id"`
 }
 
 type DocCollabState struct {
@@ -1794,34 +1792,6 @@ type Project struct {
 	FolderID       pgtype.UUID        `json:"folder_id"`
 }
 
-type ProjectDecision struct {
-	ID              pgtype.UUID        `json:"id"`
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	ProjectID       pgtype.UUID        `json:"project_id"`
-	Number          int32              `json:"number"`
-	Title           string             `json:"title"`
-	Context         string             `json:"context"`
-	Options         []byte             `json:"options"`
-	Decision        string             `json:"decision"`
-	Consequences    pgtype.Text        `json:"consequences"`
-	Status          string             `json:"status"`
-	SupersededBy    pgtype.UUID        `json:"superseded_by"`
-	EvidenceRefs    []byte             `json:"evidence_refs"`
-	DraftedByType   string             `json:"drafted_by_type"`
-	DraftedByID     pgtype.UUID        `json:"drafted_by_id"`
-	DecidedByType   pgtype.Text        `json:"decided_by_type"`
-	DecidedByID     pgtype.UUID        `json:"decided_by_id"`
-	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
-	RejectReason    pgtype.Text        `json:"reject_reason"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-	ConsensusScope  pgtype.Text        `json:"consensus_scope"`
-	SupersedeReason pgtype.Text        `json:"supersede_reason"`
-	SupersededAt    pgtype.Timestamptz `json:"superseded_at"`
-	UpdatedByType   pgtype.Text        `json:"updated_by_type"`
-	UpdatedByID     pgtype.UUID        `json:"updated_by_id"`
-}
-
 type ProjectFolder struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -1838,16 +1808,6 @@ type ProjectMember struct {
 	UserID      pgtype.UUID        `json:"user_id"`
 	AddedBy     pgtype.UUID        `json:"added_by"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-}
-
-type ProjectMemoryState struct {
-	ProjectID       pgtype.UUID        `json:"project_id"`
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	CursorCreatedAt pgtype.Timestamptz `json:"cursor_created_at"`
-	State           string             `json:"state"`
-	LastDistilledAt pgtype.Timestamptz `json:"last_distilled_at"`
-	LastEventsCount int32              `json:"last_events_count"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
 type ProjectResource struct {
