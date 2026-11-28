@@ -529,21 +529,11 @@ const maxRuntimeCustomNameLen = 100
 // `visibility` carries the narrower owner-only gate on top (MUL-6126).
 func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
-	member, ok := h.requireWorkspaceMember(w, r, uuidToString(rt.WorkspaceID), "runtime not found")
-	if !ok {
-		return
-	}
+	runtimeUUID := rt.ID
 	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only edit your own runtimes")
 		return
@@ -575,6 +565,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.MaxConcurrentTasks != nil {
+		var err error
 		req.maxConcurrentTasks, err = parseRuntimeMaxConcurrentTasks(req.MaxConcurrentTasks)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -898,6 +889,44 @@ func (h *Handler) runtimeWorkspaceAccessRevocationResponse(plan runtimeWorkspace
 	}
 }
 
+// loadRuntimeForRequest parses runtimeID and delegates to
+// loadRuntimeByUUIDForRequest.
+func (h *Handler) loadRuntimeForRequest(w http.ResponseWriter, r *http.Request, source, runtimeID string) (db.AgentRuntime, db.Member, bool) {
+	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	if !ok {
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+	return h.loadRuntimeByUUIDForRequest(w, r, source, runtimeUUID)
+}
+
+// loadRuntimeByUUIDForRequest loads a runtime by ID and authorizes the caller
+// in the runtime's workspace. When the request is already scoped to a
+// workspace by middleware (ctxWorkspaceID) or by a task token
+// (requireWorkspaceMember), a runtime belonging to any other workspace answers
+// 404 so cross-workspace runtime IDs are neither reachable nor enumerable.
+func (h *Handler) loadRuntimeByUUIDForRequest(w http.ResponseWriter, r *http.Request, source string, runtimeUUID pgtype.UUID) (db.AgentRuntime, db.Member, bool) {
+	rt, err := h.getAgentRuntime(r.Context(), source, runtimeUUID)
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return db.AgentRuntime{}, db.Member{}, false
+		}
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+
+	wsID := uuidToString(rt.WorkspaceID)
+	if reqWS := ctxWorkspaceID(r.Context()); reqWS != "" && reqWS != wsID {
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+
+	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	if !ok {
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+	return rt, member, true
+}
+
 // requireRuntimeReadAccess protects runtime data and machine-triggering
 // capabilities. Governance access is deliberately separate: workspace owners
 // and admins may list, rename, or delete another member's private runtime,
@@ -910,25 +939,12 @@ func (h *Handler) runtimeWorkspaceAccessRevocationResponse(plan runtimeWorkspace
 // several 500ms browser poll loops, and counting them together would hide the
 // polling the metric exists to measure.
 func (h *Handler) requireRuntimeReadAccess(w http.ResponseWriter, r *http.Request, source, runtimeID string) (db.AgentRuntime, db.Member, bool) {
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, source, runtimeID)
 	if !ok {
 		return db.AgentRuntime{}, db.Member{}, false
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), source, runtimeUUID)
-	if err != nil {
-		if writeQueryCancellation(w, r, err) {
-			return db.AgentRuntime{}, db.Member{}, false
-		}
+	if !h.canUseRuntimeForAgent(r, member, rt) {
 		writeError(w, http.StatusNotFound, "runtime not found")
-		return db.AgentRuntime{}, db.Member{}, false
-	}
-
-	member, ok := h.requireWorkspaceMember(w, r, uuidToString(rt.WorkspaceID), "runtime not found")
-	if !ok || !h.canUseRuntimeForAgent(r, member, rt) {
-		if ok {
-			writeError(w, http.StatusNotFound, "runtime not found")
-		}
 		return db.AgentRuntime{}, db.Member{}, false
 	}
 
@@ -1188,16 +1204,11 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	rt, member, ok := h.loadRuntimeByUUIDForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
 	if !ok {
 		return
 	}
+	wsID := uuidToString(rt.WorkspaceID)
 	if !h.canSetRuntimeVisibility(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 		return
@@ -1399,22 +1410,11 @@ func (h *Handler) publishRuntimeTeardown(ctx context.Context, res service.Runtim
 
 func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
 	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
-	if !ok {
-		return
-	}
 
 	// Permission: owner/admin can delete any runtime; members can only delete their own.
 	if !h.canEditRuntime(r, member, rt) {
@@ -1627,17 +1627,11 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
-	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	rt, member, ok := h.loadRuntimeByUUIDForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
 	if !ok {
 		return
 	}
+	wsID := uuidToString(rt.WorkspaceID)
 	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
