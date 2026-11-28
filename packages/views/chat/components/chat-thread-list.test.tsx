@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach, type Mock } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession, Project } from "@multica/core/types";
+import { useChatOrderStore } from "@multica/core/chat/order-store";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
 import enLayout from "../../locales/en/layout.json";
@@ -23,6 +24,10 @@ const archiveMutate = vi.fn();
 const setProjectMutate = vi.fn();
 const openModal = vi.fn();
 const updateProjectPrefs = vi.fn();
+let pinnedItems: Array<{ item_type: string; item_id: string }> = [];
+let testFolders: Array<{ id: string; name: string }> = [];
+let testFolderOf = new Map<string, string>();
+const moveProject = vi.fn();
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
@@ -32,6 +37,11 @@ vi.mock("../../common/actor-avatar", () => ({
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: "user-1" } }),
 }));
 
 vi.mock("@multica/core/agents", () => ({
@@ -64,6 +74,41 @@ vi.mock("@multica/core/modals", () => ({
   useModalStore: { getState: () => ({ open: openModal }) },
 }));
 
+vi.mock("../../extensions", () => ({
+  useProjectFolders: () => ({
+    folders: testFolders,
+    folderOf: testFolderOf,
+    canFile: true,
+    moveProject,
+    labels: {
+      group: "Folder",
+      noFolder: "No folder",
+      empty: "No projects yet",
+      newProjectIn: (name: string) => `New project in ${name}`,
+    },
+  }),
+  getProjectFoldersExtension: () => ({
+    AddMenuItems: () => (
+      <div data-testid="add-folder-menu-item">New folder</div>
+    ),
+    FolderMenu: ({
+      folder,
+      showTrigger,
+    }: {
+      folder: { id: string; name: string };
+      showTrigger?: boolean;
+    }) => (
+      <button
+        type="button"
+        aria-label={`Folder actions ${folder.name}`}
+        data-show-trigger={showTrigger ? "true" : undefined}
+      >
+        …
+      </button>
+    ),
+  }),
+}));
+
 vi.mock("../../projects/components/project-row-actions", () => ({
   ProjectMenu: ({ leading }: { leading?: { props?: { onClick?: () => void } } }) => (
     <span data-testid="project-menu">
@@ -81,7 +126,11 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return {
     ...actual,
     useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      queryKey.includes("my-wakeups") ? { data: [] } : { data: { tasks: [] } },
+      queryKey.includes("pins")
+        ? { data: pinnedItems }
+        : queryKey.includes("my-wakeups")
+          ? { data: [] }
+          : { data: { tasks: [] } },
     useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
   };
 });
@@ -170,6 +219,13 @@ function renderList(
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
+
+beforeEach(() => {
+  pinnedItems = [];
+  testFolders = [];
+  testFolderOf = new Map();
+  moveProject.mockClear();
+});
 
 function createDataTransfer() {
   const data = new Map<string, string>();
@@ -319,11 +375,15 @@ describe("ChatThreadList project groups", () => {
     expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
   });
 
-  it("offers inline project creation and a project row menu", () => {
+  it("offers inline project creation and a project row menu", async () => {
     openModal.mockClear();
     renderList(null, { projects: [projects[0]!] });
 
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    expect(openModal).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "New project" }),
+    );
     expect(openModal).toHaveBeenCalledWith("create-project");
     expect(screen.getByTestId("project-menu")).toBeInTheDocument();
   });
@@ -407,6 +467,131 @@ describe("ChatThreadList project groups", () => {
       projectOrder: ["project-beta", "project-alpha"],
       projectSettings: { ordering: "manual" },
     });
+  });
+});
+
+describe("ChatThreadList manual order, pins and folders", () => {
+  beforeEach(() => {
+    useChatOrderStore.setState({ order: [] });
+    setProjectMutate.mockClear();
+    updateProjectPrefs.mockClear();
+  });
+
+  const rowIds = () =>
+    Array.from(
+      document.querySelectorAll("[data-chat-thread-row]"),
+      (element) => element.getAttribute("data-chat-thread-row"),
+    );
+
+  it("reorders chats by dropping one row onto another", () => {
+    renderList(null);
+
+    const source = screen.getByText("Chat s3").closest("[data-chat-thread-row]")!;
+    const target = screen.getByText("Chat s1").closest("[data-chat-thread-row]")!;
+    const dt = createDataTransfer();
+
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target).toHaveAttribute("data-chat-session-drop-target", "true");
+    fireEvent.drop(target, { dataTransfer: dt });
+
+    expect(useChatOrderStore.getState().order).toEqual(["s3", "s1", "s2"]);
+    expect(rowIds()).toEqual(["s3", "s1", "s2"]);
+  });
+
+  it("moves a chat to the target chat's project while reordering it", () => {
+    const projectSessions = [
+      makeSession({
+        id: "alpha-1",
+        project_id: "project-alpha",
+        updated_at: "2026-07-08T03:00:00Z",
+      }),
+      makeSession({
+        id: "alpha-2",
+        project_id: "project-alpha",
+        updated_at: "2026-07-08T02:00:00Z",
+      }),
+      makeSession({
+        id: "beta-1",
+        project_id: "project-beta",
+        updated_at: "2026-07-08T01:00:00Z",
+      }),
+    ];
+    renderList(null, {
+      renderedSessions: projectSessions,
+      projects: [
+        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
+        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
+      ] as unknown as Project[],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Alpha \(2\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Beta \(1\)/ }));
+    const source = screen.getByText("Chat beta-1").closest("[data-chat-thread-row]")!;
+    const target = screen.getByText("Chat alpha-1").closest("[data-chat-thread-row]")!;
+    const dt = createDataTransfer();
+
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.drop(target, { dataTransfer: dt });
+
+    expect(setProjectMutate).toHaveBeenCalledWith({
+      sessionId: "beta-1",
+      projectId: "project-alpha",
+    });
+    expect(useChatOrderStore.getState().order).toEqual([
+      "beta-1",
+      "alpha-1",
+      "alpha-2",
+    ]);
+  });
+
+  it("sorts pinned projects above unpinned projects", () => {
+    pinnedItems = [{ item_type: "project", item_id: "project-beta" }];
+    renderList(null, {
+      projects: [
+        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
+        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
+      ] as unknown as Project[],
+    });
+
+    const alpha = screen.getByRole("button", { name: /Alpha \(0\)/ });
+    const beta = screen.getByRole("button", { name: /Beta \(0\)/ });
+    expect(
+      beta.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(beta).getByLabelText(enChat.list.pinned)).toBeInTheDocument();
+  });
+
+  it("renders folders and files a dragged project into one", () => {
+    testFolders = [{ id: "folder-1", name: "Growth" }];
+    testFolderOf = new Map([["project-alpha", "folder-1"]]);
+    renderList(null, {
+      projects: [
+        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
+        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
+      ] as unknown as Project[],
+    });
+
+    const folderHeader = screen
+      .getByRole("button", { name: /Growth \(1\)/ })
+      .parentElement!;
+    expect(
+      screen.getByRole("button", { name: "Folder actions Growth" }),
+    ).toHaveAttribute("data-show-trigger", "true");
+    expect(screen.getByRole("button", { name: /Alpha \(0\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Beta \(0\)/ })).toBeInTheDocument();
+
+    const source = screen.getByRole("button", { name: /Beta \(0\)/ });
+    const dt = createDataTransfer();
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(folderHeader, { dataTransfer: dt });
+    expect(folderHeader).toHaveAttribute("data-chat-folder-drop-target", "true");
+    fireEvent.drop(folderHeader, { dataTransfer: dt });
+
+    expect(moveProject).toHaveBeenCalledWith("project-beta", "folder-1");
+    expect(updateProjectPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({ projectSettings: { ordering: "manual" } }),
+    );
   });
 });
 

@@ -32,7 +32,7 @@ export interface ProjectFoldersExtension {
   /** Items after "New project" in the sidebar Projects section's add menu. */
   AddMenuItems: ComponentType;
   /** A folder row's menu, opened at the pointer inside a CollectionRowContext. */
-  FolderMenu: ComponentType<{ folder: SidebarFolder }>;
+  FolderMenu: ComponentType<{ folder: SidebarFolder; showTrigger?: boolean }>;
   /** Items in a project's row menu. */
   ProjectMenuItems: ComponentType<{ project: Project }>;
   /** The new-project dialog's folder choice; the dialog files the project after creating it. */

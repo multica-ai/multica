@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Folder,
+  FolderOpen,
   FolderKanban,
   Link2,
   Loader2,
@@ -20,10 +22,13 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -33,7 +38,9 @@ import { useSidebarProjectPrefs, useUpdateSidebarProjectPrefs } from "@multica/c
 import { useModalStore } from "@multica/core/modals";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
+import { pinListOptions } from "@multica/core/pins";
 import {
   pendingChatTasksOptions,
   chatKeys,
@@ -48,6 +55,7 @@ import {
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
+import { useChatOrderStore } from "@multica/core/chat/order-store";
 import type { Agent, ChatSession, PendingChatTasksResponse, Project } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
@@ -63,6 +71,7 @@ import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
 import { ProjectMenu } from "../../projects/components/project-row-actions";
+import { getProjectFoldersExtension, useProjectFolders } from "../../extensions";
 import { SESSION_LIST_VIRTUALIZE_AFTER, SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -88,6 +97,31 @@ function toPreview(content: string): string {
     .replace(/[#*`>~]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Pinned chats stay above everything else; within each group the user's drag
+ * order wins, and ids they have never dragged keep the server's activity order.
+ */
+function orderChatSessions(sessions: ChatSession[], manualOrder: readonly string[]): ChatSession[] {
+  const ranked = sortChatSessions(sessions);
+  if (manualOrder.length === 0) return ranked;
+  const rank = new Map(manualOrder.map((id, index) => [id, index]));
+  return ranked
+    .map((session, index) => ({ session, index }))
+    .sort((a, b) => {
+      const pinned = Number(!!b.session.pinned) - Number(!!a.session.pinned);
+      if (pinned !== 0) return pinned;
+      const aRank = rank.get(a.session.id);
+      const bRank = rank.get(b.session.id);
+      if (aRank !== undefined || bRank !== undefined) {
+        if (aRank === undefined) return 1;
+        if (bRank === undefined) return -1;
+        if (aRank !== bRank) return aRank - bRank;
+      }
+      return a.index - b.index;
+    })
+    .map(({ session }) => session);
 }
 
 /**
@@ -145,14 +179,15 @@ export function ChatThreadList({
   const openInNewTab = navigation?.openInNewTab;
   const getShareableUrl = navigation?.getShareableUrl;
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  const { order: chatOrder, setOrder: setChatOrder } = useChatOrderStore();
 
   // Split the flat cache locally: active chats fill the default history view,
   // archived chats fill the "Archived" view. Both sorted pinned-first (then by
   // activity) so the list stays ordered even after an optimistic pin/archive or
   // a WS patch mutates the flat cache in place.
   const historySessions = useMemo(
-    () => sortChatSessions(sessions.filter((s) => s.status !== "archived")),
-    [sessions],
+    () => orderChatSessions(sessions.filter((s) => s.status !== "archived"), chatOrder),
+    [sessions, chatOrder],
   );
   const archivedSessions = useMemo(
     () => sortChatSessions(sessions.filter((s) => s.status === "archived")),
@@ -164,6 +199,7 @@ export function ChatThreadList({
   // archive.
   const [view, setView] = useState<"history" | "archived">("history");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   useEffect(() => {
     if (view === "archived" && archivedSessions.length === 0) setView("history");
@@ -186,11 +222,30 @@ export function ChatThreadList({
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const { projectOrder } = useSidebarProjectPrefs(wsId);
   const updateProjectPrefs = useUpdateSidebarProjectPrefs(wsId);
+  const folders = useProjectFolders(wsId);
+  const foldersExtension = getProjectFoldersExtension();
+  const { data: pins = [] } = useQuery({
+    ...pinListOptions(wsId, userId ?? ""),
+    enabled: !!wsId && !!userId,
+  });
+  const pinnedProjectSet = useMemo(
+    () =>
+      new Set(
+        pins
+          .filter((pin) => pin.item_type === "project")
+          .map((pin) => pin.item_id),
+      ),
+    [pins],
+  );
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
+  const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
   const [dropProjectId, setDropProjectId] = useState<string | null>(null);
+  const [dropSessionId, setDropSessionId] = useState<string | null>(null);
+  const [dropFolderId, setDropFolderId] = useState<string | null>(null);
 
   const { data: pending } = useQuery(pendingChatTasksOptions(wsId));
   const { data: myWakeups } = useQuery(myChatWakeupsOptions(wsId));
@@ -464,6 +519,42 @@ export function ChatThreadList({
         onDragEnd={() => {
           setDraggingSessionId(null);
           setDropProjectId(null);
+          setDropSessionId(null);
+          setDropFolderId(null);
+        }}
+        onDragOver={(e) => {
+          if (
+            !e.dataTransfer.types.includes("application/x-multica-chat-session") ||
+            draggingSessionId === session.id
+          ) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "move";
+          setDropSessionId(session.id);
+        }}
+        onDragLeave={() =>
+          setDropSessionId((current) =>
+            current === session.id ? null : current,
+          )
+        }
+        onDrop={(e) => {
+          const sourceId = e.dataTransfer.getData(
+            "application/x-multica-chat-session",
+          );
+          if (!sourceId || sourceId === session.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const source = historySessions.find((item) => item.id === sourceId);
+          if (!source) return;
+          if ((source.project_id ?? null) !== (session.project_id ?? null)) {
+            setProject.mutate({
+              sessionId: sourceId,
+              projectId: session.project_id ?? null,
+            });
+          }
+          reorderSession(sourceId, session.id);
         }}
         onPointerEnter={() => {
           if (!isConfirmingAction) onPrefetchSession?.(session.id);
@@ -518,7 +609,11 @@ export function ChatThreadList({
           isCurrent ? "bg-accent" : "hover:bg-accent/50",
           isConfirmingAction && "bg-destructive/5 hover:bg-destructive/5",
           draggingSessionId === session.id && "opacity-60",
+          dropSessionId === session.id &&
+            draggingSessionId !== session.id &&
+            "bg-brand/10 ring-1 ring-brand/40",
         )}
+        data-chat-session-drop-target={dropSessionId === session.id ? "true" : undefined}
       >
         {/* Thin ring keeps photo + fallback avatars reading as the same circle
             (the fallback's faint bg otherwise looks smaller). */}
@@ -712,27 +807,31 @@ export function ChatThreadList({
 
   const activeProjects = (() => {
     const active = projects.filter((project) => !project.archived_at);
-    if (projectOrder.length === 0) return active;
     const rank = new Map(projectOrder.map((id, index) => [id, index]));
-    return [...active].sort(
-      (a, b) =>
+    return [...active].sort((a, b) => {
+      const pinned = Number(pinnedProjectSet.has(b.id)) - Number(pinnedProjectSet.has(a.id));
+      if (pinned !== 0) return pinned;
+      return (
         (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-        (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-    );
+        (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
+    });
   })();
   const activeProjectIds = new Set(activeProjects.map((project) => project.id));
   const ungroupedSessions = historySessions.filter(
     (session) =>
       !session.project_id || !activeProjectIds.has(session.project_id),
   );
-  const groupedSessions = activeProjects
-    .map((project) => ({
-      project,
-      sessions: historySessions.filter((session) => session.project_id === project.id),
+  const folderSections = folders.folders
+    .map((folder) => ({
+      folder,
+      projects: activeProjects.filter((project) => folders.folderOf.get(project.id) === folder.id),
     }));
+  const looseProjects = activeProjects.filter((project) => !folders.folderOf.has(project.id));
   // Project groups are the workspace-level index; keep them above the long
   // tail of ad-hoc chats so a deployment's new grouping is visible on open.
-  const hasProjectGroups = groupedSessions.length > 0;
+  const hasProjectGroups =
+    activeProjects.length > 0 || folders.folders.length > 0;
 
   // Dropping a chat on a project header files it into that project. The
   // project list order is the same user preference the sidebar writes, so a
@@ -744,6 +843,53 @@ export function ChatThreadList({
     }
     setDraggingSessionId(null);
     setDropProjectId(null);
+    setDropSessionId(null);
+    setDropFolderId(null);
+  };
+
+  const reorderSession = (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) return;
+    const ids = historySessions.map((session) => session.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    const [moved] = ids.splice(from, 1);
+    if (!moved) return;
+    const nextTarget = ids.indexOf(targetId);
+    ids.splice(nextTarget < 0 ? ids.length : nextTarget, 0, moved);
+    setChatOrder([...ids, ...chatOrder.filter((id) => !ids.includes(id))]);
+    setDraggingSessionId(null);
+    setDropSessionId(null);
+  };
+
+  // Replace only the project slots in the shared manual order. Folder rows
+  // keep their existing place, so reordering projects here cannot scramble a
+  // folder arrangement the user made in the Work sidebar.
+  const mergeProjectOrder = (nextProjectIds: string[]) => {
+    const next: string[] = [];
+    const seen = new Set<string>();
+    let cursor = 0;
+    for (const id of projectOrder) {
+      if (!activeProjectIds.has(id)) {
+        if (!seen.has(id)) {
+          next.push(id);
+          seen.add(id);
+        }
+        continue;
+      }
+      const replacement = nextProjectIds[cursor++];
+      if (!replacement || seen.has(replacement)) continue;
+      next.push(replacement);
+      seen.add(replacement);
+    }
+    while (cursor < nextProjectIds.length) {
+      const id = nextProjectIds[cursor++];
+      if (id && !seen.has(id)) {
+        next.push(id);
+        seen.add(id);
+      }
+    }
+    return next;
   };
 
   const reorderProject = (sourceId: string, targetId: string) => {
@@ -754,17 +900,228 @@ export function ChatThreadList({
     if (from < 0 || to < 0) return;
     const [moved] = ids.splice(from, 1);
     if (!moved) return;
-    ids.splice(to, 0, moved);
+    const nextTarget = ids.indexOf(targetId);
+    ids.splice(nextTarget < 0 ? ids.length : nextTarget, 0, moved);
     updateProjectPrefs({
-      projectOrder: [
-        ...ids,
-        ...projectOrder.filter((id) => !ids.includes(id)),
-      ],
+      projectOrder: mergeProjectOrder(ids),
       projectSettings: { ordering: "manual" },
     });
+    setDraggingProjectId(null);
+    setDropProjectId(null);
+    setDropFolderId(null);
   };
 
-  if (historySessions.length === 0 && activeProjects.length === 0) {
+  const moveProjectToFolder = (
+    projectId: string,
+    folderId: string | null,
+    beforeProjectId?: string,
+  ) => {
+    if ((folders.folderOf.get(projectId) ?? null) !== folderId) {
+      folders.moveProject(projectId, folderId);
+    }
+    if (folderId) {
+      setCollapsedFolders((current) => ({ ...current, [folderId]: false }));
+    }
+    if (beforeProjectId && beforeProjectId !== projectId) {
+      reorderProject(projectId, beforeProjectId);
+    } else {
+      setDraggingProjectId(null);
+      setDropProjectId(null);
+      setDropFolderId(null);
+    }
+  };
+
+  const reorderFolder = (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) return;
+    const ids = folders.folders.map((folder) => folder.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    const [moved] = ids.splice(from, 1);
+    if (!moved) return;
+    const nextTarget = ids.indexOf(targetId);
+    ids.splice(nextTarget < 0 ? ids.length : nextTarget, 0, moved);
+    const folderSet = new Set(ids);
+    const hasFolderOrder = projectOrder.some((id) => folderSet.has(id));
+    if (!hasFolderOrder) {
+      updateProjectPrefs({
+        projectOrder: [
+          ...ids,
+          ...projectOrder.filter((id) => !folderSet.has(id)),
+        ],
+        projectSettings: { ordering: "manual" },
+      });
+      setDraggingFolderId(null);
+      setDropFolderId(null);
+      return;
+    }
+    const next: string[] = [];
+    let cursor = 0;
+    for (const id of projectOrder) {
+      if (folderSet.has(id)) {
+        const replacement = ids[cursor++];
+        if (replacement && !next.includes(replacement)) next.push(replacement);
+      } else if (!next.includes(id)) {
+        next.push(id);
+      }
+    }
+    while (cursor < ids.length) {
+      const id = ids[cursor++];
+      if (id && !next.includes(id)) next.push(id);
+    }
+    updateProjectPrefs({
+      projectOrder: next,
+      projectSettings: { ordering: "manual" },
+    });
+    setDraggingFolderId(null);
+    setDropFolderId(null);
+  };
+
+  const renderProjectGroup = (project: Project) => {
+    const projectSessions = historySessions.filter(
+      (session) => session.project_id === project.id,
+    );
+    const collapsed =
+      collapsedProjects[project.id] ?? projectSessions.length > 0;
+    const pinned = pinnedProjectSet.has(project.id);
+
+    return (
+      <section
+        key={project.id}
+        className="mt-1"
+        data-chat-project-group={project.id}
+      >
+        <div
+          className={cn(
+            "group/row flex items-center gap-1 rounded-md px-2",
+            dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
+          )}
+          onDragOver={(e) => {
+            const types = e.dataTransfer.types;
+            const isSession = types.includes(
+              "application/x-multica-chat-session",
+            );
+            const isProject = types.includes("application/x-multica-project");
+            if (!isSession && !isProject) return;
+            if (isProject && draggingProjectId === project.id) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setDropProjectId(project.id);
+          }}
+          onDragLeave={() =>
+            setDropProjectId((current) =>
+              current === project.id ? null : current,
+            )
+          }
+          onDrop={(e) => {
+            const sessionId = e.dataTransfer.getData(
+              "application/x-multica-chat-session",
+            );
+            if (sessionId) {
+              e.preventDefault();
+              moveSessionToProject(sessionId, project.id);
+              return;
+            }
+            const sourceProjectId = e.dataTransfer.getData(
+              "application/x-multica-project",
+            );
+            if (sourceProjectId && sourceProjectId !== project.id) {
+              e.preventDefault();
+              moveProjectToFolder(
+                sourceProjectId,
+                folders.folderOf.get(project.id) ?? null,
+                project.id,
+              );
+            }
+          }}
+          data-chat-project-row={project.id}
+          data-chat-project-drop-target={
+            dropProjectId === project.id ? "true" : undefined
+          }
+        >
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() =>
+              setCollapsedProjects((current) => ({
+                ...current,
+                [project.id]: !collapsed,
+              }))
+            }
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation();
+              e.dataTransfer.setData(
+                "application/x-multica-project",
+                project.id,
+              );
+              e.dataTransfer.effectAllowed = "move";
+              setDraggingProjectId(project.id);
+            }}
+            onDragEnd={() => {
+              setDraggingProjectId(null);
+              setDropProjectId(null);
+              setDropFolderId(null);
+            }}
+            className={cn(
+              "flex min-w-0 flex-1 cursor-grab items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground active:cursor-grabbing",
+              dropProjectId === project.id &&
+                draggingProjectId !== project.id &&
+                "bg-brand/10 ring-1 ring-brand/40",
+            )}
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-3.5 shrink-0 transition-transform",
+                !collapsed && "rotate-90",
+              )}
+            />
+            {pinned && (
+              <Pin
+                aria-label={t(($) => $.list.pinned)}
+                className="size-3 shrink-0 -rotate-45 fill-current"
+              />
+            )}
+            <span className="min-w-0 truncate">
+              {project.icon ?? "📁"} {project.title}{" "}
+              <span className="font-normal">({projectSessions.length})</span>
+            </span>
+          </button>
+          <ProjectMenu
+            project={project}
+            triggerClassName="opacity-100"
+            leading={
+              onNewProjectChat ? (
+                <DropdownMenuItem
+                  onClick={() => onNewProjectChat(project.id)}
+                >
+                  <Plus className="size-3.5" />
+                  {t(($) => $.window.new_chat_tooltip)}
+                </DropdownMenuItem>
+              ) : undefined
+            }
+          />
+        </div>
+        {!collapsed && (
+          <SessionHistoryList
+            sessions={projectSessions}
+            renderRow={renderRow}
+            animateExit
+            scrollable={
+              projectSessions.length > SESSION_LIST_VIRTUALIZE_AFTER
+            }
+          />
+        )}
+      </section>
+    );
+  };
+
+  if (
+    historySessions.length === 0 &&
+    activeProjects.length === 0 &&
+    folders.folders.length === 0
+  ) {
     return (
       <>
         <div className="px-3 py-1.5 text-caption text-muted-foreground">
@@ -783,119 +1140,179 @@ export function ChatThreadList({
       >
         {hasProjectGroups && (
           <section data-testid="chat-section-projects" data-chat-section="projects">
-          <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
-              {tLayout(($) => $.nav.projects)}
-            </span>
-            <button
-              type="button"
-              aria-label={tLayout(($) => $.panels.work.new_project)}
-              title={tLayout(($) => $.panels.work.new_project)}
-              onClick={() => useModalStore.getState().open("create-project")}
-              className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </div>
-          {groupedSessions.map(({ project, sessions }) => {
-            // Start collapsed so every project header fits at once. Each header
-            // carries its chat count, so nothing looks lost while folded; one
-            // click opens that project's chats.
-            const collapsed = collapsedProjects[project.id] ?? sessions.length > 0;
-            return (
-              <section key={project.id} className="mt-1">
-                <div
-                  className={cn(
-                    "group/row flex items-center gap-1 rounded-md px-2",
-                    dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
-                  )}
-                  onDragOver={(e) => {
-                    const types = e.dataTransfer.types;
-                    const isSession = types.includes("application/x-multica-chat-session");
-                    const isProject = types.includes("application/x-multica-project");
-                    if (!isSession && !isProject) return;
-                    if (isProject && draggingProjectId === project.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setDropProjectId(project.id);
-                  }}
-                  onDragLeave={() =>
-                    setDropProjectId((current) => (current === project.id ? null : current))
-                  }
-                  onDrop={(e) => {
-                    const sessionId = e.dataTransfer.getData("application/x-multica-chat-session");
-                    if (sessionId) {
-                      e.preventDefault();
-                      moveSessionToProject(sessionId, project.id);
-                      return;
+            <div className="flex items-center justify-between px-3 pb-1">
+              <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+                {tLayout(($) => $.nav.projects)}
+              </span>
+              {foldersExtension ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={tLayout(($) => $.panels.work.new_project)}
+                        title={tLayout(($) => $.panels.work.new_project)}
+                        className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                      >
+                        <Plus className="size-3.5" />
+                      </button>
                     }
-                    const sourceProjectId = e.dataTransfer.getData("application/x-multica-project");
-                    if (sourceProjectId) {
-                      e.preventDefault();
-                      reorderProject(sourceProjectId, project.id);
-                      setDraggingProjectId(null);
-                      setDropProjectId(null);
-                    }
-                  }}
-                  data-chat-project-row={project.id}
-                  data-chat-project-drop-target={dropProjectId === project.id ? "true" : undefined}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={!collapsed}
-                    onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
-                    draggable
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      e.dataTransfer.setData("application/x-multica-project", project.id);
-                      e.dataTransfer.effectAllowed = "move";
-                      setDraggingProjectId(project.id);
-                    }}
-                    onDragEnd={() => {
-                      setDraggingProjectId(null);
-                      setDropProjectId(null);
-                    }}
-                    className={cn(
-                      "flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                      dropProjectId === project.id && draggingProjectId !== project.id && "bg-brand/10 ring-1 ring-brand/40",
-                    )}
+                  />
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-auto min-w-44"
                   >
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={cn(
-                        "size-3.5 shrink-0 transition-transform",
-                        !collapsed && "rotate-90",
-                      )}
-                    />
-                    <span className="min-w-0 truncate">
-                      {project.icon ?? "📁"} {project.title}{" "}
-                      <span className="font-normal">({sessions.length})</span>
-                    </span>
-                  </button>
-                  <ProjectMenu
-                    project={project}
-                    triggerClassName="opacity-100"
-                    leading={
-                      onNewProjectChat ? (
-                        <DropdownMenuItem onClick={() => onNewProjectChat(project.id)}>
-                          <Plus className="size-3.5" />
-                          {t(($) => $.window.new_chat_tooltip)}
-                        </DropdownMenuItem>
-                      ) : undefined
+                    <DropdownMenuItem
+                      onClick={() =>
+                        useModalStore.getState().open("create-project")
+                      }
+                    >
+                      <FolderKanban className="size-3.5" />
+                      {tLayout(($) => $.panels.work.new_project)}
+                    </DropdownMenuItem>
+                    <foldersExtension.AddMenuItems />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={tLayout(($) => $.panels.work.new_project)}
+                  title={tLayout(($) => $.panels.work.new_project)}
+                  onClick={() =>
+                    useModalStore.getState().open("create-project")
+                  }
+                  className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              )}
+            </div>
+            {folderSections.map(({ folder, projects: folderProjects }) => {
+              const collapsed = collapsedFolders[folder.id] ?? false;
+              return (
+                <section
+                  key={folder.id}
+                  className="mt-1"
+                  data-chat-folder={folder.id}
+                >
+                  <div
+                    className={cn(
+                      "group/row flex items-center gap-1 rounded-md px-2",
+                      dropFolderId === folder.id &&
+                        "bg-brand/10 ring-1 ring-brand/40",
+                    )}
+                    onDragOver={(e) => {
+                      const types = e.dataTransfer.types;
+                      if (
+                        !types.includes("application/x-multica-project") &&
+                        !types.includes("application/x-multica-folder")
+                      ) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setDropFolderId(folder.id);
+                    }}
+                    onDragLeave={() =>
+                      setDropFolderId((current) =>
+                        current === folder.id ? null : current,
+                      )
                     }
-                  />
-                </div>
-                {!collapsed && (
-                  <SessionHistoryList
-                    sessions={sessions}
-                    renderRow={renderRow}
-                    animateExit
-                    scrollable={sessions.length > SESSION_LIST_VIRTUALIZE_AFTER}
-                  />
-                )}
-              </section>
-            );
-          })}
+                    onDrop={(e) => {
+                      const sourceFolderId = e.dataTransfer.getData(
+                        "application/x-multica-folder",
+                      );
+                      if (
+                        sourceFolderId &&
+                        sourceFolderId !== folder.id
+                      ) {
+                        e.preventDefault();
+                        reorderFolder(sourceFolderId, folder.id);
+                        return;
+                      }
+                      const sourceProjectId = e.dataTransfer.getData(
+                        "application/x-multica-project",
+                      );
+                      if (sourceProjectId) {
+                        e.preventDefault();
+                        moveProjectToFolder(
+                          sourceProjectId,
+                          folder.id,
+                          folderProjects[0]?.id,
+                        );
+                      }
+                    }}
+                    data-chat-folder-drop-target={
+                      dropFolderId === folder.id ? "true" : undefined
+                    }
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={!collapsed}
+                      onClick={() =>
+                        setCollapsedFolders((current) => ({
+                          ...current,
+                          [folder.id]: !collapsed,
+                        }))
+                      }
+                      draggable
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        e.dataTransfer.setData(
+                          "application/x-multica-folder",
+                          folder.id,
+                        );
+                        e.dataTransfer.effectAllowed = "move";
+                        setDraggingFolderId(folder.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingFolderId(null);
+                        setDropFolderId(null);
+                        setDropProjectId(null);
+                      }}
+                      className={cn(
+                        "flex min-w-0 flex-1 cursor-grab items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground active:cursor-grabbing",
+                        draggingFolderId === folder.id && "opacity-60",
+                      )}
+                    >
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 transition-transform",
+                          !collapsed && "rotate-90",
+                        )}
+                      />
+                      {collapsed ? (
+                        <Folder className="size-3.5 shrink-0" />
+                      ) : (
+                        <FolderOpen className="size-3.5 shrink-0" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        {folder.name}{" "}
+                        <span className="font-normal">
+                          ({folderProjects.length})
+                        </span>
+                      </span>
+                    </button>
+                    {foldersExtension && (
+                      <foldersExtension.FolderMenu
+                        folder={folder}
+                        showTrigger
+                      />
+                    )}
+                  </div>
+                  {!collapsed &&
+                    (folderProjects.length > 0 ? (
+                      folderProjects.map(renderProjectGroup)
+                    ) : (
+                      <div className="px-5 py-1 text-caption text-faint-foreground">
+                        {folders.labels.empty}
+                      </div>
+                    ))}
+                </section>
+              );
+            })}
+            {looseProjects.map(renderProjectGroup)}
           </section>
         )}
         {(ungroupedSessions.length > 0 || hasProjectGroups) && (

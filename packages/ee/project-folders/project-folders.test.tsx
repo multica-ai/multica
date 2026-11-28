@@ -156,6 +156,38 @@ it("creates a folder from the add menu", async () => {
   );
 });
 
+it("files a project into the folder created from its move menu", async () => {
+  const user = userEvent.setup();
+  renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <Host />
+    </QueryClientProvider>,
+  );
+  act(() =>
+    useFolderDialogStore
+      .getState()
+      .open({ kind: "create", fileProjectId: "p1" }),
+  );
+  await user.type(
+    await screen.findByRole("textbox", { name: "Folder name" }),
+    "Partners",
+  );
+  await user.click(screen.getByRole("button", { name: "Create folder" }));
+
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("/api/project-folders", {
+      method: "POST",
+      body: JSON.stringify({ name: "Partners" }),
+    }),
+  );
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("/api/project-folders/file", {
+      method: "POST",
+      body: JSON.stringify({ project_id: "p1", folder_id: "f3" }),
+    }),
+  );
+});
+
 it("moves a project out of its folder", async () => {
   const user = userEvent.setup();
   renderInMenu(<ProjectMenuItems project={project} />);
