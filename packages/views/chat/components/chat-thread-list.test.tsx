@@ -65,7 +65,15 @@ vi.mock("@multica/core/modals", () => ({
 }));
 
 vi.mock("../../projects/components/project-row-actions", () => ({
-  ProjectMenu: () => <span data-testid="project-menu" />,
+  ProjectMenu: ({ leading }: { leading?: { props?: { onClick?: () => void } } }) => (
+    <span data-testid="project-menu">
+      {leading && (
+        <button type="button" onClick={leading.props?.onClick}>
+          New chat
+        </button>
+      )}
+    </span>
+  ),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -265,7 +273,8 @@ describe("ChatThreadList project groups", () => {
     expect(
       screen.queryByRole("button", { name: /Archived project/ }),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "New chat · Empty" }));
+    const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
+    fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
     expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
   });
 
@@ -278,7 +287,8 @@ describe("ChatThreadList project groups", () => {
     expect(
       screen.getByRole("button", { name: /Empty \(0\)/ }),
     ).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(screen.getByRole("button", { name: "New chat · Empty" }));
+    const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
+    fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
     expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
   });
 
@@ -316,6 +326,23 @@ describe("ChatThreadList project groups", () => {
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
     expect(openModal).toHaveBeenCalledWith("create-project");
     expect(screen.getByTestId("project-menu")).toBeInTheDocument();
+  });
+
+  it("can collapse the history section independently", () => {
+    renderList(null, {
+      renderedSessions: [
+        makeSession({ id: "history-chat", project_id: null }),
+        makeSession({ id: "project-chat", project_id: "project-alpha" }),
+      ],
+      projects: [projects[0]!],
+    });
+
+    const historyHeader = screen.getByRole("button", { name: "Chat history" });
+    expect(historyHeader).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Chat history-chat")).toBeInTheDocument();
+    fireEvent.click(historyHeader);
+    expect(historyHeader).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Chat history-chat")).not.toBeInTheDocument();
   });
 
   it("files a dragged chat into a project and can move it back to history", () => {

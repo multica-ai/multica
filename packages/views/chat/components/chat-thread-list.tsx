@@ -164,6 +164,7 @@ export function ChatThreadList({
   // archive.
   const [view, setView] = useState<"history" | "archived">("history");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
   useEffect(() => {
     if (view === "archived" && archivedSessions.length === 0) setView("history");
   }, [view, archivedSessions.length]);
@@ -807,7 +808,7 @@ export function ChatThreadList({
               <section key={project.id} className="mt-1">
                 <div
                   className={cn(
-                    "group/row sticky top-0 z-10 flex items-center gap-1 rounded-md bg-background/95 px-2 backdrop-blur",
+                    "group/row flex items-center gap-1 rounded-md px-2",
                     dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
                   )}
                   draggable
@@ -865,8 +866,18 @@ export function ChatThreadList({
                       <span className="font-normal">({sessions.length})</span>
                     </span>
                   </button>
-                  {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
-                  <ProjectMenu project={project} />
+                  <ProjectMenu
+                    project={project}
+                    triggerClassName="opacity-100"
+                    leading={
+                      onNewProjectChat ? (
+                        <DropdownMenuItem onClick={() => onNewProjectChat(project.id)}>
+                          <Plus className="size-3.5" />
+                          {t(($) => $.window.new_chat_tooltip)}
+                        </DropdownMenuItem>
+                      ) : undefined
+                    }
+                  />
                 </div>
                 {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
               </section>
@@ -894,13 +905,24 @@ export function ChatThreadList({
           }}
         >
           {hasProjectGroups && (
-            <div className="shrink-0 px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+            <button
+              type="button"
+              aria-expanded={!historyCollapsed}
+              onClick={() => setHistoryCollapsed((current) => !current)}
+              className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-left text-micro font-semibold uppercase tracking-wide text-faint-foreground hover:bg-accent/50 hover:text-foreground"
+            >
+              <ChevronRight
+                aria-hidden="true"
+                className={cn("size-3.5 transition-transform", !historyCollapsed && "rotate-90")}
+              />
               {t(($) => $.window.history_group)}
+            </button>
+          )}
+          {!historyCollapsed && (
+            <div className="min-h-0 flex-1">
+              <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
             </div>
           )}
-          <div className="min-h-0 flex-1">
-            <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
-          </div>
         </section>
       )}
       {archivedEntry && <div className="shrink-0">{archivedEntry}</div>}
