@@ -1259,7 +1259,9 @@ export function ChatThreadList({
                   </div>
                   {!collapsed &&
                     (folderProjects.length > 0 ? (
-                      folderProjects.map(renderProjectGroup)
+                      <div className="ml-2">
+                        {folderProjects.map(renderProjectGroup)}
+                      </div>
                     ) : (
                       <div className="px-5 py-1 text-caption text-faint-foreground">
                         {folders.labels.empty}

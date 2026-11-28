@@ -601,6 +601,10 @@ describe("ChatThreadList manual order, pins and folders", () => {
     ).toHaveAttribute("data-show-trigger", "true");
     expect(screen.getByRole("button", { name: /Alpha \(0\)/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Beta \(0\)/ })).toBeInTheDocument();
+    const filedProject = screen
+      .getByTestId("chat-section-projects")
+      .querySelector('[data-chat-project-group="project-alpha"]');
+    expect(filedProject?.parentElement).toHaveClass("ml-2");
 
     const source = screen.getByRole("button", { name: /Beta \(0\)/ });
     const dt = createDataTransfer();
