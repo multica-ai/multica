@@ -123,6 +123,7 @@
     "cancel_dialog_confirm": "すべての実行をキャンセル",
     "archive_dialog_title": "\"{{name}}\" をアーカイブしますか？",
     "archive_dialog_description": "このエージェントは割り当てやメンションができなくなり、アクティブな実行はすべてキャンセルされます。履歴はすべて保持され、後で復元できます。",
+    "archive_dialog_mika_note": "Mika を復元するまで「Mika と始める」は表示されなくなります。",
     "archive_dialog_cancel": "キャンセル",
     "archive_dialog_confirm": "アーカイブ",
     "set_access_applies_to_other": "{{count}} 件の agent に適用します。"
@@ -710,7 +711,10 @@
     "owner_only_readonly": "このエージェントを実行できる相手は、オーナーのみが変更できます。",
     "members_empty": "選択できるワークスペースメンバーがいません",
     "composio_switch_hint": "注意: このエージェントでは連携アプリが有効になっています。共有すると、アクセス権を持つメンバーがこのエージェント経由でそれらのアプリを利用できるようになります。",
-    "trigger_members_count_other": "{{count}} 人"
+    "trigger_members_count_other": "{{count}} 人",
+    "run_logs_title": "実行ログ",
+    "restrict_tool_details_label": "ツールの詳細を制限",
+    "restrict_tool_details_desc": "実行中のツールの入力と出力は、エージェントのオーナーとワークスペース管理者のみが閲覧できます。他のメンバーには、実行されたツールと所要時間のみが表示されます。"
   },
   "profile_card": {
     "unavailable": "エージェントを利用できません",
@@ -795,6 +799,14 @@
     "search_placeholder": "この実行を検索…",
     "no_matches": "一致するステップはありません。",
     "more_actions": "その他",
+    "purge_log": "実行ログを消去",
+    "purge_confirm_title": "この実行のログを消去しますか？",
+    "purge_confirm_body": "すべてのステップ、ツールの入力と出力、エージェントの最終出力が削除され、誰も閲覧できなくなります。実行のステータス、所要時間、使用量は残ります。この操作は元に戻せません。",
+    "purge_confirm_action": "ログを消去",
+    "purge_cancel": "キャンセル",
+    "purge_done": "実行ログを消去しました",
+    "purge_failed": "実行ログを消去できませんでした",
+    "purged_by": "{{name}} が実行ログを消去しました · {{time}}",
     "kind_text": "エージェント",
     "kind_tool": "ツール",
     "kind_thinking": "思考",
@@ -853,7 +865,12 @@
     "context_receipt_package": "パッケージ",
     "context_receipt_instruction_file_bytes": "指示ファイル：{{size}}",
     "context_receipt_skill_package_bytes": "スキルパッケージ：{{size}}",
-    "context_receipt_other_file_bytes": "その他のファイル：{{size}}"
+    "context_receipt_other_file_bytes": "その他のファイル：{{size}}",
+    "tool_details_hidden_value": "非表示",
+    "tool_details_hidden_title": "ツールの入力と出力は非表示です",
+    "tool_details_hidden_body": "このエージェントのオーナーとワークスペース管理者のみが閲覧できます。",
+    "tool_details_hidden_toolbar": "ツールの詳細は非表示",
+    "tool_details_restricted_toolbar": "ツールの詳細はオーナーと管理者のみに表示"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",
@@ -1107,5 +1124,9 @@
     "new_app": "このエージェントの新しいアプリ",
     "adds_app_note": "応答すると、今後の実行で {{agent}} が {{app}} を使えるようになります。",
     "add_to_agent": "{{app}} を {{agent}} に追加"
+  },
+  "lifecycle": {
+    "danger_zone": "危険な操作",
+    "restore_label": "エージェントを復元"
   }
 }
