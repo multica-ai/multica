@@ -82,6 +82,7 @@
     "member_menu": "Действия для {{name}}",
     "working_on": "Работает над",
     "not_found_description": "Возможно, она удалена или у вас нет доступа.",
+    "pending_dispatch": "{{count}} ждут распределения",
     "back_to_list": "Все команды"
   },
   "details": {

@@ -75,6 +75,7 @@
     "link_copied": "Link copied",
     "not_found": "Squad not found",
     "not_found_description": "It may have been deleted or you may not have access.",
+    "pending_dispatch": "{{count}} awaiting dispatch",
     "back_to_list": "All squads",
     "instructions": "Instructions",
     "edit": "Edit",

@@ -443,11 +443,21 @@ export function SquadDetailPage() {
             )
           }
           trailing={
-            archived ? (
-              <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
-                {t(($) => $.profile_card.archived)}
-              </span>
-            ) : undefined
+            <>
+              {leaderType === "member" && !archived && (recentWork?.issues?.length ?? 0) > 0 && (
+                <span
+                  className="shrink-0 rounded-sm border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-caption font-medium text-warning"
+                  title={t(($) => $.detail.pending_dispatch, { count: recentWork?.issues?.length ?? 0 })}
+                >
+                  {t(($) => $.detail.pending_dispatch, { count: recentWork?.issues?.length ?? 0 })}
+                </span>
+              )}
+              {archived ? (
+                <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
+                  {t(($) => $.profile_card.archived)}
+                </span>
+              ) : undefined}
+            </>
           }
         />
 

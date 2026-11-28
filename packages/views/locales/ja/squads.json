@@ -75,6 +75,7 @@
     "link_copied": "リンクをコピーしました",
     "not_found": "スクワッドが見つかりません",
     "not_found_description": "削除されたか、アクセス権がない可能性があります。",
+    "pending_dispatch": "{{count}}件の割り当て待ち",
     "back_to_list": "すべてのスクワッド",
     "instructions": "指示",
     "edit": "編集",

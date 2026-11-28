@@ -132,6 +132,7 @@
     "link_copied": "Enlace copiado",
     "not_found": "Squad no encontrado",
     "not_found_description": "Puede haberse eliminado o puede que no tengas acceso.",
+    "pending_dispatch": "{{count}} pendientes de reparto",
     "back_to_list": "Todos los squads",
     "instructions": "Instrucciones",
     "edit": "Editar",

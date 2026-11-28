@@ -75,6 +75,7 @@
     "link_copied": "Lien copié",
     "not_found": "Squad introuvable",
     "not_found_description": "Il a peut-être été supprimé, ou vous n'y avez pas accès.",
+    "pending_dispatch": "{{count}} en attente de répartition",
     "back_to_list": "Tous les squads",
     "instructions": "Instructions",
     "edit": "Modifier",

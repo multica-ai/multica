@@ -491,8 +491,8 @@
     "agents_group": "AI 代理",
     "squads_group": "小隊",
     "agent_runtime_required": "請先為該 AI 代理繫結執行時",
-    "squad_runtime_required": "請先為該小隊的負責人繫結執行時"
-  },
+    "squad_runtime_required": "請先為該小隊的負責人繫結執行時",
+    "squad_human_leader": "人的隊長小隊：無法使用自動派活"},
   "timezone_picker": {
     "search_placeholder": "搜尋時區..."
   },
