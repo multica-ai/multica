@@ -184,7 +184,7 @@ describe("ChatThreadList project groups", () => {
     },
   ] as unknown as Project[];
 
-  it("keeps 0–5 chats expanded, collapses 6+, and can start a chat in an empty project", () => {
+  it("collapses populated groups so every project remains visible, and can start a chat in an empty project", () => {
     const projectSessions = [
       ...Array.from({ length: 5 }, (_, index) =>
         makeSession({
@@ -211,9 +211,11 @@ describe("ChatThreadList project groups", () => {
       projects,
     });
 
-    expect(
-      screen.getByRole("button", { name: /Alpha \(5\)/ }),
-    ).toHaveAttribute("aria-expanded", "true");
+    const alphaHeader = screen.getByRole("button", { name: /Alpha \(5\)/ });
+    expect(alphaHeader).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Chat alpha-0")).not.toBeInTheDocument();
+    fireEvent.click(alphaHeader);
+    expect(alphaHeader).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Chat alpha-0")).toBeInTheDocument();
 
     const betaHeader = screen.getByRole("button", { name: /Beta \(6\)/ });
@@ -270,6 +272,7 @@ describe("ChatThreadList project groups", () => {
       projectsLabel.compareDocumentPosition(historyLabel) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Alpha \(1\)/ }));
     expect(screen.getByText("Chat project-chat")).toBeInTheDocument();
     expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
   });

@@ -729,7 +729,7 @@ export function ChatThreadList({
             {tLayout(($) => $.nav.projects)}
           </div>
           {groupedSessions.map(({ project, sessions }) => {
-            const collapsed = collapsedProjects[project.id] ?? sessions.length > 5;
+            const collapsed = collapsedProjects[project.id] ?? sessions.length > 0;
             return (
               <section key={project.id} className="mt-1">
                 <div className="flex items-center gap-1 px-2">
@@ -737,9 +737,19 @@ export function ChatThreadList({
                     type="button"
                     aria-expanded={!collapsed}
                     onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
-                    className="min-w-0 flex-1 truncate rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                    className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                   >
-                    {project.icon ?? "📁"} {project.title} <span className="font-normal">({sessions.length})</span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform",
+                        !collapsed && "rotate-90",
+                      )}
+                    />
+                    <span className="min-w-0 truncate">
+                      {project.icon ?? "📁"} {project.title}{" "}
+                      <span className="font-normal">({sessions.length})</span>
+                    </span>
                   </button>
                   {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
                 </div>
