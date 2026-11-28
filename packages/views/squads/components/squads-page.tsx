@@ -106,15 +106,24 @@ function SquadAvatar({ squad }: { squad: Squad }) {
 
 function LeaderCell({
   leaderId,
+  leaderType,
   leader,
+  leaderMember,
 }: {
   leaderId: string;
+  leaderType: Squad["leader_type"];
   leader: Agent | undefined;
+  leaderMember: MemberWithUser | undefined;
 }) {
+  const actorType = leaderType === "member" ? "member" : "agent";
+  const name =
+    actorType === "member"
+      ? leaderMember?.name ?? leaderId.slice(0, 8)
+      : leader?.name ?? leaderId.slice(0, 8);
   return (
     <>
-      <ActorAvatar actorType="agent" actorId={leaderId} size="sm" />
-      <span className="min-w-0 truncate">{leader?.name ?? leaderId.slice(0, 8)}</span>
+      <ActorAvatar actorType={actorType} actorId={leaderId} size="sm" />
+      <span className="min-w-0 truncate">{name}</span>
     </>
   );
 }
@@ -515,7 +524,12 @@ export function SquadsPage() {
         width: 160,
         core: true,
         cell: (squad) => (
-          <LeaderCell leaderId={squad.leader_id} leader={agentsById.get(squad.leader_id)} />
+          <LeaderCell
+            leaderId={squad.leader_id}
+            leaderType={squad.leader_type}
+            leader={agentsById.get(squad.leader_id)}
+            leaderMember={membersById.get(squad.leader_id)}
+          />
         ),
       },
       {

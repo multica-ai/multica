@@ -125,6 +125,7 @@ const SQUAD: Squad = {
   instructions: "Start with a failing test.",
   avatar_url: null,
   leader_id: "agent-lead",
+  leader_type: "agent",
   creator_id: "creator",
   created_at: "2026-10-01T00:00:00Z",
   updated_at: "2026-10-02T00:00:00Z",
@@ -286,7 +287,10 @@ describe("SquadDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Actions for Kappa" }));
     await user.click(await screen.findByRole("menuitem", { name: "Make squad leader" }));
-    expect(mocks.api.updateSquad).toHaveBeenCalledWith("sq-1", { leader_id: "agent-2" });
+    expect(mocks.api.updateSquad).toHaveBeenCalledWith("sq-1", {
+      leader_id: "agent-2",
+      leader_type: "agent",
+    });
 
     await user.click(screen.getByRole("button", { name: "Actions for Kappa" }));
     await user.click(await screen.findByRole("menuitem", { name: "Open agent detail" }));

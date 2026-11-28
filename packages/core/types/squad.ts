@@ -1,5 +1,7 @@
 export type SquadMemberType = "agent" | "member";
 
+export type SquadLeaderType = "agent" | "member";
+
 export type SquadActivityOutcome = "action" | "no_action" | "failed";
 
 /**
@@ -27,6 +29,7 @@ export interface Squad {
   instructions: string;
   avatar_url: string | null;
   leader_id: string;
+  leader_type: SquadLeaderType;
   creator_id: string;
   created_at: string;
   updated_at: string;
@@ -61,6 +64,7 @@ export interface CreateSquadRequest {
   name: string;
   description?: string;
   leader_id: string;
+  leader_type: SquadLeaderType;
   avatar_url?: string;
 }
 
@@ -69,6 +73,7 @@ export interface UpdateSquadRequest {
   description?: string;
   instructions?: string;
   leader_id?: string;
+  leader_type?: SquadLeaderType;
   avatar_url?: string;
   handoff_mode?: SquadHandoffMode;
 }

@@ -103,6 +103,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
           members={memberPreview}
           memberCount={memberCount}
           leaderId={squad.leader_id}
+          leaderType={squad.leader_type ?? "agent"}
           agents={agents}
           wsMembers={wsMembers}
         />
@@ -115,12 +116,14 @@ function MembersList({
   members,
   memberCount,
   leaderId,
+  leaderType,
   agents,
   wsMembers,
 }: {
   members: SquadMemberPreview[];
   memberCount: number;
   leaderId: string;
+  leaderType: "agent" | "member";
   agents: { id: string; name: string }[];
   wsMembers: { user_id: string; name: string; role: string }[];
 }) {
@@ -137,8 +140,7 @@ function MembersList({
       </span>
       <div className="flex flex-col gap-0.5">
         {visible.map((m) => {
-          const isLeader =
-            m.member_type === "agent" && m.member_id === leaderId;
+          const isLeader = m.member_type === leaderType && m.member_id === leaderId;
           const name =
             m.member_type === "agent"
               ? agents.find((a) => a.id === m.member_id)?.name ??

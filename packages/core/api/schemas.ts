@@ -3014,6 +3014,7 @@ export const EMPTY_SQUAD: Squad = {
   id: "",
   workspace_id: "",
   name: "",
+  leader_type: "agent",
   description: "",
   instructions: "",
   avatar_url: null,

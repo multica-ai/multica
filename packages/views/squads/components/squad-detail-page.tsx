@@ -227,7 +227,8 @@ export function SquadDetailPage() {
   });
 
   const setLeaderMut = useMutation({
-    mutationFn: (agentId: string) => api.updateSquad(squadId, { leader_id: agentId }),
+    mutationFn: (m: SquadMember) =>
+      api.updateSquad(squadId, { leader_id: m.member_id, leader_type: m.member_type }),
     onSuccess: () => {
       refetchSquad();
       refetchMembers();
@@ -297,7 +298,8 @@ export function SquadDetailPage() {
 
   const availableAgents = agents.filter((a: Agent) => !a.archived_at && !members.some((m) => m.member_type === "agent" && m.member_id === a.id));
   const availableMembers = wsMembers.filter((m) => !members.some((sm) => sm.member_type === "member" && sm.member_id === m.user_id));
-  const isLeader = (m: SquadMember) => m.member_type === "agent" && squad.leader_id === m.member_id;
+  const leaderType = squad.leader_type ?? "agent";
+  const isLeader = (m: SquadMember) => m.member_type === leaderType && squad.leader_id === m.member_id;
   const isArchived = (m: SquadMember) =>
     m.member_type === "agent" && !!agents.find((a: Agent) => a.id === m.member_id)?.archived_at;
   const archived = !!squad.archived_at;
@@ -389,7 +391,7 @@ export function SquadDetailPage() {
             canManage={canManage && !archived}
             isArchived={isArchived}
             getEntityName={getEntityName}
-            onSetLeader={(id) => setLeaderMut.mutate(id)}
+            onSetLeader={(m) => setLeaderMut.mutate(m)}
             setLeaderPending={setLeaderMut.isPending}
           />
         </ObjectPanelSection>
@@ -457,7 +459,7 @@ export function SquadDetailPage() {
           isArchived={isArchived}
           getEntityName={getEntityName}
           onAddMemberClick={() => setShowAddMember(true)}
-          onSetLeader={(id) => setLeaderMut.mutate(id)}
+          onSetLeader={(m) => setLeaderMut.mutate(m)}
           onRemoveMember={(m) => removeMemberMut.mutate(m)}
           onUpdateRole={async (m, role) => { await updateRoleMut.mutateAsync({ member: m, role }); }}
           setLeaderPending={setLeaderMut.isPending}
@@ -465,7 +467,7 @@ export function SquadDetailPage() {
 
         <SquadHandoffSection
           squad={squad}
-          leaderName={getEntityName("agent", squad.leader_id)}
+          leaderName={getEntityName(leaderType, squad.leader_id)}
           canManage={canManage && !archived}
           pending={updateSquadMut.isPending}
           onChange={(mode) => updateSquadMut.mutate({ handoff_mode: mode }, { onSuccess: () => toast.success(t(($) => $.handoff.saved)) })}
@@ -613,7 +615,7 @@ function SquadMembersSection({
   isArchived: (m: SquadMember) => boolean;
   getEntityName: (type: string, id: string) => string;
   onAddMemberClick: () => void;
-  onSetLeader: (agentId: string) => void;
+  onSetLeader: (m: SquadMember) => void;
   onRemoveMember: (m: SquadMember) => void;
   onUpdateRole: (m: SquadMember, role: string) => Promise<void>;
   setLeaderPending: boolean;
@@ -649,7 +651,7 @@ function SquadMembersSection({
             const activeIssues = status?.active_issues ?? [];
             const primaryIssue = activeIssues[0];
             const extraIssueCount = Math.max(0, activeIssues.length - 1);
-            const canMakeLeader = canManage && m.member_type === "agent" && !leader && !isArchived(m);
+            const canMakeLeader = canManage && !leader && !isArchived(m);
             const canRemove = canManage && !leader;
             const hasMenu = m.member_type === "agent" || canMakeLeader || canRemove;
             return (
@@ -736,7 +738,7 @@ function SquadMembersSection({
                         </DropdownMenuItem>
                       )}
                       {canMakeLeader && (
-                        <DropdownMenuItem disabled={setLeaderPending} onClick={() => onSetLeader(m.member_id)}>
+                        <DropdownMenuItem disabled={setLeaderPending} onClick={() => onSetLeader(m)}>
                           <Crown className="size-3.5" />
                           {t(($) => $.members_tab.make_leader_tooltip)}
                         </DropdownMenuItem>
@@ -939,17 +941,18 @@ function SquadProperties({
   canManage: boolean;
   isArchived: (m: SquadMember) => boolean;
   getEntityName: (type: string, id: string) => string;
-  onSetLeader: (agentId: string) => void;
+  onSetLeader: (m: SquadMember) => void;
   setLeaderPending: boolean;
 }) {
   const { t } = useT("squads");
   const locale = useLocale();
   const timeAgo = useTimeAgo();
-  const leaderName = getEntityName("agent", squad.leader_id);
-  const leaderCandidates = members.filter((m) => m.member_type === "agent" && !isArchived(m));
+  const leaderType = squad.leader_type ?? "agent";
+  const leaderName = getEntityName(leaderType, squad.leader_id);
+  const leaderCandidates = members.filter((m) => !isArchived(m));
   const leaderValue = (
     <>
-      <ActorAvatar actorType="agent" actorId={squad.leader_id} size="xs" />
+      <ActorAvatar actorType={leaderType} actorId={squad.leader_id} size="xs" />
       <span className="truncate">{leaderName}</span>
     </>
   );
@@ -974,13 +977,14 @@ function SquadProperties({
               <DropdownMenuRadioGroup
                 value={squad.leader_id}
                 onValueChange={(id) => {
-                  if (id !== squad.leader_id) onSetLeader(id as string);
+                  const next = leaderCandidates.find((m) => m.member_id === id);
+                  if (next && id !== squad.leader_id) onSetLeader(next);
                 }}
               >
                 {leaderCandidates.map((m) => (
                   <DropdownMenuRadioItem key={m.member_id} value={m.member_id}>
-                    <ActorAvatar actorType="agent" actorId={m.member_id} size="xs" />
-                    <span className="truncate">{getEntityName("agent", m.member_id)}</span>
+                    <ActorAvatar actorType={m.member_type} actorId={m.member_id} size="xs" />
+                    <span className="truncate">{getEntityName(m.member_type, m.member_id)}</span>
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>

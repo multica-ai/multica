@@ -219,6 +219,7 @@ function makeSquad(overrides: Partial<Squad> = {}): Squad {
     instructions: "",
     avatar_url: null,
     leader_id: "agent-mine-1",
+    leader_type: "agent",
     creator_id: ME,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
@@ -341,6 +342,35 @@ describe("CreateSquadModal", () => {
     expect(myIdx).toBeLessThan(wsIdx);
   });
 
+  it("picks a workspace member as leader and submits leader_type: member", async () => {
+    renderModal();
+
+    // The leader picker lists members under a Members section; the first
+    // occurrence is the leader picker's row (it renders before the
+    // additional-members picker).
+    fireEvent.click(firstMatch("Workspace Pal"));
+
+    // The trigger reflects the member leader.
+    await waitFor(() => {
+      expect(screen.getAllByText("Workspace Pal").length).toBeGreaterThanOrEqual(2);
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Frontend Team/i), {
+      target: { value: "People Squad" },
+    });
+    mocks.createSquad.mockResolvedValue(
+      makeSquad({ leader_id: OTHER, leader_type: "member" }),
+    );
+    fireEvent.click(getSubmitButton());
+
+    await waitFor(() => {
+      expect(mocks.createSquad).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.createSquad).toHaveBeenCalledWith(
+      expect.objectContaining({ leader_id: OTHER, leader_type: "member" }),
+    );
+  });
+
   it("auto-clears an additional-members entry when the same agent is picked as leader", async () => {
     renderModal();
     // Find the "MineAgentTwo" row inside the additional-members picker (the
@@ -404,6 +434,7 @@ describe("CreateSquadModal", () => {
         name: "Swap Squad",
         description: undefined,
         leader_id: "agent-mine-1",
+        leader_type: "agent",
         avatar_url: undefined,
       });
     });
@@ -427,6 +458,7 @@ describe("CreateSquadModal", () => {
         name: "Solo Squad",
         description: undefined,
         leader_id: "agent-mine-1",
+        leader_type: "agent",
         avatar_url: undefined,
       });
     });
