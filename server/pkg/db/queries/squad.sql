@@ -1,6 +1,6 @@
 -- name: CreateSquad :one
-INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO squad (workspace_id, name, description, leader_id, leader_type, creator_id, avatar_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING *;
 
 -- name: GetSquad :one
@@ -60,14 +60,20 @@ ORDER BY
     sm.created_at ASC;
 
 -- name: ListInvolvedSquadIDs :many
--- Squads whose issues count as the user's agents' work: squads led by an agent
--- the user owns. Must match the squad branch of issueTableInvolvedPredicate.
+-- Squads whose issues count as the user's work: squads led by an agent the
+-- user owns, or squads the user leads themselves. Must match the squad branch
+-- of the issue involved predicates.
 SELECT s.id
   FROM squad s
-  JOIN agent a ON a.id = s.leader_id
+  LEFT JOIN agent a ON a.id = s.leader_id
  WHERE s.workspace_id = sqlc.arg(workspace_id)
-   AND a.workspace_id = sqlc.arg(workspace_id)
-   AND a.owner_id     = sqlc.arg(user_id);
+   AND (
+     (s.leader_type = 'agent'
+       AND a.workspace_id = sqlc.arg(workspace_id)
+       AND a.owner_id     = sqlc.arg(user_id))
+     OR (s.leader_type = 'member'
+       AND s.leader_id    = sqlc.arg(user_id))
+   );
 
 -- name: ListAllSquads :many
 SELECT * FROM squad WHERE workspace_id = $1 ORDER BY created_at ASC;
@@ -77,6 +83,7 @@ UPDATE squad SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     leader_id = COALESCE(sqlc.narg('leader_id'), leader_id),
+    leader_type = COALESCE(sqlc.narg('leader_type'), leader_type),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),
     instructions = COALESCE(sqlc.narg('instructions'), instructions),
     handoff_mode = COALESCE(sqlc.narg('handoff_mode'), handoff_mode),
@@ -140,6 +147,12 @@ ORDER BY s.created_at ASC;
 -- name: TransferSquadAssignees :exec
 -- Transfer all issues assigned to a squad to the squad's leader agent.
 UPDATE issue SET assignee_type = 'agent', assignee_id = $2, revision = revision + 1, updated_at = now()
+WHERE assignee_type = 'squad' AND assignee_id = $1;
+
+-- name: TransferSquadAssigneesToMember :exec
+-- Human-leader variant of TransferSquadAssignees: archiving a member-led
+-- squad hands its issues to the leader as a direct member assignee.
+UPDATE issue SET assignee_type = 'member', assignee_id = $2, revision = revision + 1, updated_at = now()
 WHERE assignee_type = 'squad' AND assignee_id = $1;
 
 -- name: TransferSquadAutopilotsToLeader :exec

@@ -209,6 +209,11 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
+		// A human leader dispatches work manually; no Agent run is created
+		// here. The notification-driven dispatch flow owns the issue.
+		if squad.LeaderType == "member" {
+			return declineRun(dispatch.ReasonSquadLeaderNotRunnable)
+		}
 		leader, err := s.Queries.GetAgent(ctx, squad.LeaderID)
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)

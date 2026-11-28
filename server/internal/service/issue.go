@@ -1087,6 +1087,11 @@ func (s *IssueService) enqueueSquadLeaderTask(ctx context.Context, issue db.Issu
 	if err != nil {
 		return
 	}
+	// Human leaders dispatch manually; the trigger gate already declines
+	// member-led squads, so this enqueue path is a no-op for them.
+	if squad.LeaderType == "member" {
+		return
+	}
 	hasPending, err := s.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
 		IssueID: issue.ID,
 		AgentID: squad.LeaderID,

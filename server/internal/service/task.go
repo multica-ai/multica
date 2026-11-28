@@ -6319,6 +6319,11 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			if err != nil {
 				return nil, fmt.Errorf("issue is assigned to a squad but squad not found")
 			}
+			// A human leader has no Agent task to rerun; the human dispatch
+			// flow owns the issue.
+			if squad.LeaderType == "member" {
+				return nil, fmt.Errorf("squad leader is a human member; dispatch this issue manually")
+			}
 			agentID = squad.LeaderID
 			isLeader = true
 			squadID = issue.AssigneeID

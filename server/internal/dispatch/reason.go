@@ -26,6 +26,10 @@ const (
 	// target under the invocation-permission model. Deliberately generic — it
 	// does not distinguish "target is private" from "target does not exist".
 	ReasonInvocationNotAllowed ReasonCode = "invocation_not_allowed"
+	// ReasonSquadLeaderNotRunnable: the target squad's leader is a human
+	// member, so no Agent run can be created. A human dispatch flow owns the
+	// issue instead.
+	ReasonSquadLeaderNotRunnable ReasonCode = "squad_leader_not_runnable"
 	// ReasonTargetUnavailable: the target cannot run (archived agent, deleted /
 	// archived squad, unresolvable leader, or no assignee).
 	ReasonTargetUnavailable ReasonCode = "target_unavailable"

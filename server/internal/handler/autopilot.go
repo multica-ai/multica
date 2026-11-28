@@ -1932,6 +1932,13 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 			writeError(w, http.StatusUnprocessableEntity, "squad is archived; pick a different squad")
 			return false
 		}
+		// Autopilot dispatch resolves to the leader's Agent run, so a squad
+		// with a human leader cannot host one. Rotate the leader to an agent
+		// first, or target an agent-led squad.
+		if squad.LeaderType == "member" {
+			writeError(w, http.StatusUnprocessableEntity, "squad leader is a human member; pick an agent-led squad")
+			return false
+		}
 		leader, err := q.LockAgentForAutopilotAssignment(r.Context(), db.LockAgentForAutopilotAssignmentParams{
 			ID:          squad.LeaderID,
 			WorkspaceID: workspaceID,

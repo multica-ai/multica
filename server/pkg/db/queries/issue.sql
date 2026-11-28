@@ -37,10 +37,17 @@ WHERE i.workspace_id = $1
     OR (i.assignee_type = 'squad' AND i.assignee_id IN (
           SELECT s.id
             FROM squad s
-            JOIN agent a ON a.id = s.leader_id
+            LEFT JOIN agent a ON a.id = s.leader_id
            WHERE s.workspace_id = $1
-             AND a.workspace_id = $1
-             AND a.owner_id     = sqlc.narg('involves_user_id')::uuid
+             AND (
+               -- Agent-led squads involve the leader agent's owner;
+               -- member-led squads involve the leader themselves.
+               (s.leader_type = 'agent'
+                 AND a.workspace_id = $1
+                 AND a.owner_id     = sqlc.narg('involves_user_id')::uuid)
+               OR (s.leader_type = 'member'
+                 AND s.leader_id    = sqlc.narg('involves_user_id')::uuid)
+             )
     ))
   )
 ORDER BY i.position ASC, i.created_at DESC
@@ -602,10 +609,17 @@ WHERE i.workspace_id = $1
     OR (i.assignee_type = 'squad' AND i.assignee_id IN (
           SELECT s.id
             FROM squad s
-            JOIN agent a ON a.id = s.leader_id
+            LEFT JOIN agent a ON a.id = s.leader_id
            WHERE s.workspace_id = $1
-             AND a.workspace_id = $1
-             AND a.owner_id     = sqlc.narg('involves_user_id')::uuid
+             AND (
+               -- Agent-led squads involve the leader agent's owner;
+               -- member-led squads involve the leader themselves.
+               (s.leader_type = 'agent'
+                 AND a.workspace_id = $1
+                 AND a.owner_id     = sqlc.narg('involves_user_id')::uuid)
+               OR (s.leader_type = 'member'
+                 AND s.leader_id    = sqlc.narg('involves_user_id')::uuid)
+             )
     ))
   )
 ORDER BY i.position ASC, i.created_at DESC;
@@ -635,10 +649,17 @@ WHERE i.workspace_id = $1
     OR (i.assignee_type = 'squad' AND i.assignee_id IN (
           SELECT s.id
             FROM squad s
-            JOIN agent a ON a.id = s.leader_id
+            LEFT JOIN agent a ON a.id = s.leader_id
            WHERE s.workspace_id = $1
-             AND a.workspace_id = $1
-             AND a.owner_id     = sqlc.narg('involves_user_id')::uuid
+             AND (
+               -- Agent-led squads involve the leader agent's owner;
+               -- member-led squads involve the leader themselves.
+               (s.leader_type = 'agent'
+                 AND a.workspace_id = $1
+                 AND a.owner_id     = sqlc.narg('involves_user_id')::uuid)
+               OR (s.leader_type = 'member'
+                 AND s.leader_id    = sqlc.narg('involves_user_id')::uuid)
+             )
     ))
   );
 

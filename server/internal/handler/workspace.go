@@ -887,6 +887,19 @@ func (h *Handler) updateMemberRoleFrom(ctx context.Context, target db.Member, ro
 	return updated, nil
 }
 
+// memberLeadsActiveSquads reports the active squads the user leads as a
+// member leader. Member removal and workspace leave are blocked while this
+// is non-empty: a squad without a runnable leadership chain strands its
+// assigned issues. The check is a plain read; leadership rotation concurrent
+// with removal is guarded by the squad leader-update lock inside the revoke
+// transaction (see squad handler UpdateSquad).
+func (h *Handler) memberLeadsActiveSquads(ctx context.Context, workspaceID pgtype.UUID, userID pgtype.UUID) ([]db.Squad, error) {
+	return h.Queries.ListSquadsLedByUser(ctx, db.ListSquadsLedByUserParams{
+		WorkspaceID: workspaceID,
+		LeaderID:    userID,
+	})
+}
+
 func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "id")
 	requester, ok := h.workspaceMember(w, r, workspaceID)
@@ -920,6 +933,21 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "workspace must have at least one owner")
 			return
 		}
+	}
+
+	ledSquads, err := h.memberLeadsActiveSquads(r.Context(), target.WorkspaceID, target.UserID)
+	if err != nil {
+		slog.Warn("list squads led by user failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete member")
+		return
+	}
+	if len(ledSquads) > 0 {
+		names := make([]string, len(ledSquads))
+		for i, sq := range ledSquads {
+			names[i] = sq.Name
+		}
+		writeError(w, http.StatusBadRequest, "member still leads squads; rotate the leader first: "+strings.Join(names, ", "))
+		return
 	}
 
 	requesterUserID := requestUserID(r)
@@ -970,6 +998,21 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "workspace must have at least one owner")
 			return
 		}
+	}
+
+	ledSquads, err := h.memberLeadsActiveSquads(r.Context(), member.WorkspaceID, member.UserID)
+	if err != nil {
+		slog.Warn("list squads led by user failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to leave workspace")
+		return
+	}
+	if len(ledSquads) > 0 {
+		names := make([]string, len(ledSquads))
+		for i, sq := range ledSquads {
+			names[i] = sq.Name
+		}
+		writeError(w, http.StatusBadRequest, "you still lead squads; rotate the leader first: "+strings.Join(names, ", "))
+		return
 	}
 
 	result, err := h.revokeAndRemoveMember(r.Context(), member.WorkspaceID, member.UserID, member.ID, member.UserID)

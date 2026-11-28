@@ -673,6 +673,38 @@ func (q *Queries) TransferSquadWorkflowStepsToLeader(ctx context.Context, arg Tr
 	return result.RowsAffected(), nil
 }
 
+const transferSquadWorkflowStepsToMember = `-- name: TransferSquadWorkflowStepsToMember :execrows
+UPDATE issue_workflow SET
+    steps = (
+        SELECT jsonb_agg(
+            CASE WHEN step->'handler' @> jsonb_build_object('type', 'squad', 'id', $1::text)
+                THEN jsonb_set(step, '{handler}', jsonb_build_object('type', 'member', 'id', $2::text))
+                ELSE step
+            END ORDER BY ord)
+        FROM jsonb_array_elements(steps) WITH ORDINALITY AS s(step, ord)
+    ),
+    updated_at = now()
+WHERE workspace_id = $3::uuid
+  AND steps @> jsonb_build_array(jsonb_build_object('handler', jsonb_build_object('type', 'squad', 'id', $1::text)))
+`
+
+type TransferSquadWorkflowStepsToMemberParams struct {
+	SquadID     string      `json:"squad_id"`
+	LeaderID    string      `json:"leader_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Human-leader variant of TransferSquadWorkflowStepsToLeader: member is a
+// valid handoff handler type, so steps of archived member-led squads hand
+// off to the leader user directly.
+func (q *Queries) TransferSquadWorkflowStepsToMember(ctx context.Context, arg TransferSquadWorkflowStepsToMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, transferSquadWorkflowStepsToMember, arg.SquadID, arg.LeaderID, arg.WorkspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateIssueWorkflow = `-- name: UpdateIssueWorkflow :one
 UPDATE issue_workflow SET
     name = $1::text,
