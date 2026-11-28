@@ -22,20 +22,16 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useSidebarProjectPrefs, useUpdateSidebarProjectPrefs } from "@multica/core/issues/sidebar-project-prefs";
-import { useModalStore } from "@multica/core/modals";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
@@ -1140,52 +1136,10 @@ export function ChatThreadList({
       >
         {hasProjectGroups && (
           <section data-testid="chat-section-projects" data-chat-section="projects">
-            <div className="flex items-center justify-between px-3 pb-1">
+            <div className="flex items-center px-3 pb-1">
               <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
                 {tLayout(($) => $.nav.projects)}
               </span>
-              {foldersExtension ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={tLayout(($) => $.panels.work.new_project)}
-                        title={tLayout(($) => $.panels.work.new_project)}
-                        className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                      >
-                        <Plus className="size-3.5" />
-                      </button>
-                    }
-                  />
-                  <DropdownMenuContent
-                    align="end"
-                    className="w-auto min-w-44"
-                  >
-                    <DropdownMenuItem
-                      onClick={() =>
-                        useModalStore.getState().open("create-project")
-                      }
-                    >
-                      <FolderKanban className="size-3.5" />
-                      {tLayout(($) => $.panels.work.new_project)}
-                    </DropdownMenuItem>
-                    <foldersExtension.AddMenuItems />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={tLayout(($) => $.panels.work.new_project)}
-                  title={tLayout(($) => $.panels.work.new_project)}
-                  onClick={() =>
-                    useModalStore.getState().open("create-project")
-                  }
-                  className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              )}
             </div>
             {folderSections.map(({ folder, projects: folderProjects }) => {
               const collapsed = collapsedFolders[folder.id] ?? false;

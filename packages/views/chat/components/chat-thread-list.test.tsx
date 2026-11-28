@@ -375,16 +375,12 @@ describe("ChatThreadList project groups", () => {
     expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
   });
 
-  it("offers inline project creation and a project row menu", async () => {
-    openModal.mockClear();
+  it("keeps project creation out of the section heading while retaining row actions", () => {
     renderList(null, { projects: [projects[0]!] });
 
-    fireEvent.click(screen.getByRole("button", { name: "New project" }));
-    expect(openModal).not.toHaveBeenCalled();
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "New project" }),
-    );
-    expect(openModal).toHaveBeenCalledWith("create-project");
+    expect(
+      screen.queryByRole("button", { name: "New project" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId("project-menu")).toBeInTheDocument();
   });
 

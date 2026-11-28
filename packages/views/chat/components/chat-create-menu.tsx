@@ -46,7 +46,7 @@ export function ChatCreateMenu({
   };
 
   return (
-    <>
+    <span className="relative inline-flex">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -79,11 +79,16 @@ export function ChatCreateMenu({
         onOpenChange={setPickerOpen}
         onSelect={onStart}
         nativeButton={false}
-        triggerRender={<span className="hidden" aria-hidden="true" />}
+        triggerRender={
+          <span
+            className="pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          />
+        }
         trigger={null}
         side={side}
         align="end"
       />
-    </>
+    </span>
   );
 }
