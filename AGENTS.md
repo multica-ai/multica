@@ -194,3 +194,27 @@ The guard intentionally does not contain credentials or tokens. It may print
 commit IDs, image names, OCI revisions, digests, volume names, and the active
 task count; do not add connection strings, `.env` contents, or secret-bearing
 logs to release evidence.
+
+## Fork Upgrade and Feature Decisions
+
+This checkout carries user-approved chat and project customizations on top of
+Multica. "Upgrade Multica" means merge official updates, preserve those
+customizations, and publish a new fork release; it does not mean replacing
+production with upstream images. Read
+[`docs/operations/multica-fork-upgrade.zh.md`](docs/operations/multica-fork-upgrade.zh.md)
+before any upstream merge, release, or production deployment.
+
+- Backend contracts, database schema, security fixes, and runtime behavior
+  follow upstream. Product-specific UI defaults to the existing fork behavior.
+- When upstream ships an equivalent user-facing feature, or a conflict changes
+  interaction, storage, permissions, or existing data, stop and present the
+  official option, the fork option, and a recommendation. Do not choose for the
+  user and do not deploy while the decision is pending.
+- Resolve only non-product conflicts automatically. Never delete a custom
+  feature, its tests, or its data-compatibility path merely to make a merge
+  clean.
+- Use monotonically increasing tags of the form `vX.Y.Z-phase1.N`. Never move,
+  overwrite, or force-push a tag that has already been released.
+- Preserve production `pgdata`, `backend_uploads`, active tasks, and local
+  directory bindings. Re-verify the custom-feature checklist after deployment.
+- Production credentials and host secrets stay outside the repository.
