@@ -20,6 +20,9 @@ import enLayout from "../../locales/en/layout.json";
 
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
+const setProjectMutate = vi.fn();
+const openModal = vi.fn();
+const updateProjectPrefs = vi.fn();
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
@@ -47,9 +50,22 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("@multica/core/chat/mutations", () => ({
   useDeleteChatSession: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
-  useSetChatSessionProject: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetChatSessionProject: () => ({ mutate: setProjectMutate, isPending: false }),
   useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
   useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("@multica/core/issues/sidebar-project-prefs", () => ({
+  useSidebarProjectPrefs: () => ({ projectOrder: [] }),
+  useUpdateSidebarProjectPrefs: () => updateProjectPrefs,
+}));
+
+vi.mock("@multica/core/modals", () => ({
+  useModalStore: { getState: () => ({ open: openModal }) },
+}));
+
+vi.mock("../../projects/components/project-row-actions", () => ({
+  ProjectMenu: () => <span data-testid="project-menu" />,
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -146,6 +162,23 @@ function renderList(
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
+
+function createDataTransfer() {
+  const data = new Map<string, string>();
+  const dt = {
+    types: [] as string[],
+    effectAllowed: "none",
+    dropEffect: "none",
+    setData(type: string, value: string) {
+      data.set(type, value);
+      if (!dt.types.includes(type)) dt.types.push(type);
+    },
+    getData(type: string) {
+      return data.get(type) ?? "";
+    },
+  };
+  return dt;
+}
 
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
@@ -275,6 +308,42 @@ describe("ChatThreadList project groups", () => {
     fireEvent.click(screen.getByRole("button", { name: /Alpha \(1\)/ }));
     expect(screen.getByText("Chat project-chat")).toBeInTheDocument();
     expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
+  });
+
+  it("offers inline project creation and a project row menu", () => {
+    openModal.mockClear();
+    renderList(null, { projects: [projects[0]!] });
+
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    expect(openModal).toHaveBeenCalledWith("create-project");
+    expect(screen.getByTestId("project-menu")).toBeInTheDocument();
+  });
+
+  it("files a dragged chat into a project and can move it back to history", () => {
+    setProjectMutate.mockClear();
+    renderList(null, { projects: [projects[0]!] });
+
+    const row = screen.getByText("Chat s1").closest("[data-chat-thread-row]")!;
+    const header = screen
+      .getByRole("button", { name: /Alpha \(0\)/ })
+      .parentElement!;
+    expect(header).toHaveAttribute("draggable", "true");
+
+    const dt = createDataTransfer();
+    fireEvent.dragStart(row, { dataTransfer: dt });
+    fireEvent.dragOver(header, { dataTransfer: dt });
+    fireEvent.drop(header, { dataTransfer: dt });
+    expect(setProjectMutate).toHaveBeenCalledWith({
+      sessionId: "s1",
+      projectId: "project-alpha",
+    });
+
+    const history = document.querySelector('[data-chat-section="history"]')!;
+    fireEvent.drop(history, { dataTransfer: dt });
+    expect(setProjectMutate).toHaveBeenLastCalledWith({
+      sessionId: "s1",
+      projectId: null,
+    });
   });
 });
 

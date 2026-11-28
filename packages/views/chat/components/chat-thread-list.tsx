@@ -29,6 +29,8 @@ import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useSidebarProjectPrefs, useUpdateSidebarProjectPrefs } from "@multica/core/issues/sidebar-project-prefs";
+import { useModalStore } from "@multica/core/modals";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
 import { api } from "@multica/core/api";
@@ -60,6 +62,7 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { ProjectMenu } from "../../projects/components/project-row-actions";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -182,6 +185,11 @@ export function ChatThreadList({
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const queryClient = useQueryClient();
+  const { projectOrder } = useSidebarProjectPrefs(wsId);
+  const updateProjectPrefs = useUpdateSidebarProjectPrefs(wsId);
+  const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
+  const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
+  const [dropProjectId, setDropProjectId] = useState<string | null>(null);
 
   const { data: pending } = useQuery(pendingChatTasksOptions(wsId));
   const { data: myWakeups } = useQuery(myChatWakeupsOptions(wsId));
@@ -445,6 +453,17 @@ export function ChatThreadList({
         data-chat-thread-row={session.id}
         aria-current={isCurrent ? "true" : undefined}
         tabIndex={0}
+        draggable={!isConfirmingAction && !isRenaming}
+        onDragStart={(e) => {
+          if (isConfirmingAction || isRenaming) return;
+          e.dataTransfer.setData("application/x-multica-chat-session", session.id);
+          e.dataTransfer.effectAllowed = "move";
+          setDraggingSessionId(session.id);
+        }}
+        onDragEnd={() => {
+          setDraggingSessionId(null);
+          setDropProjectId(null);
+        }}
         onPointerEnter={() => {
           if (!isConfirmingAction) onPrefetchSession?.(session.id);
         }}
@@ -497,6 +516,7 @@ export function ChatThreadList({
           "group/row relative flex h-14 min-w-0 cursor-default items-center gap-3 rounded-md px-2 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
           isCurrent ? "bg-accent" : "hover:bg-accent/50",
           isConfirmingAction && "bg-destructive/5 hover:bg-destructive/5",
+          draggingSessionId === session.id && "opacity-60",
         )}
       >
         {/* Thin ring keeps photo + fallback avatars reading as the same circle
@@ -689,7 +709,16 @@ export function ChatThreadList({
     </button>
   );
 
-  const activeProjects = projects.filter((project) => !project.archived_at);
+  const activeProjects = (() => {
+    const active = projects.filter((project) => !project.archived_at);
+    if (projectOrder.length === 0) return active;
+    const rank = new Map(projectOrder.map((id, index) => [id, index]));
+    return [...active].sort(
+      (a, b) =>
+        (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+        (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+    );
+  })();
   const activeProjectIds = new Set(activeProjects.map((project) => project.id));
   const ungroupedSessions = historySessions.filter(
     (session) =>
@@ -703,6 +732,36 @@ export function ChatThreadList({
   // Project groups are the workspace-level index; keep them above the long
   // tail of ad-hoc chats so a deployment's new grouping is visible on open.
   const hasProjectGroups = groupedSessions.length > 0;
+
+  // Dropping a chat on a project header files it into that project. The
+  // project list order is the same user preference the sidebar writes, so a
+  // drag here and a drag there agree.
+  const moveSessionToProject = (sessionId: string, projectId: string | null) => {
+    setProject.mutate({ sessionId, projectId });
+    if (projectId) {
+      setCollapsedProjects((current) => ({ ...current, [projectId]: false }));
+    }
+    setDraggingSessionId(null);
+    setDropProjectId(null);
+  };
+
+  const reorderProject = (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) return;
+    const ids = activeProjects.map((project) => project.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    const [moved] = ids.splice(from, 1);
+    if (!moved) return;
+    ids.splice(to, 0, moved);
+    updateProjectPrefs({
+      projectOrder: [
+        ...ids,
+        ...projectOrder.filter((id) => !ids.includes(id)),
+      ],
+      projectSettings: { ordering: "manual" },
+    });
+  };
 
   if (historySessions.length === 0 && activeProjects.length === 0) {
     return (
@@ -725,14 +784,66 @@ export function ChatThreadList({
             ungroupedSessions.length > 0 ? "max-h-[45%] shrink-0" : "min-h-0 flex-1",
           )}
         >
-          <div className="px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
-            {tLayout(($) => $.nav.projects)}
+          <div className="flex items-center justify-between px-3 pb-1">
+            <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+              {tLayout(($) => $.nav.projects)}
+            </span>
+            <button
+              type="button"
+              aria-label={tLayout(($) => $.panels.work.new_project)}
+              title={tLayout(($) => $.panels.work.new_project)}
+              onClick={() => useModalStore.getState().open("create-project")}
+              className="rounded-md p-0.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            >
+              <Plus className="size-3.5" />
+            </button>
           </div>
           {groupedSessions.map(({ project, sessions }) => {
             const collapsed = collapsedProjects[project.id] ?? sessions.length > 0;
             return (
               <section key={project.id} className="mt-1">
-                <div className="flex items-center gap-1 px-2">
+                <div
+                  className={cn(
+                    "group/row flex items-center gap-1 rounded-md px-2",
+                    dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
+                  )}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-multica-project", project.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDraggingProjectId(project.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingProjectId(null);
+                    setDropProjectId(null);
+                  }}
+                  onDragOver={(e) => {
+                    const types = e.dataTransfer.types;
+                    const isSession = types.includes("application/x-multica-chat-session");
+                    const isProject = types.includes("application/x-multica-project");
+                    if (!isSession && !isProject) return;
+                    if (isProject && draggingProjectId === project.id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (isSession) setDropProjectId(project.id);
+                  }}
+                  onDragLeave={() =>
+                    setDropProjectId((current) => (current === project.id ? null : current))
+                  }
+                  onDrop={(e) => {
+                    const sessionId = e.dataTransfer.getData("application/x-multica-chat-session");
+                    if (sessionId) {
+                      e.preventDefault();
+                      moveSessionToProject(sessionId, project.id);
+                      return;
+                    }
+                    const sourceProjectId = e.dataTransfer.getData("application/x-multica-project");
+                    if (sourceProjectId) {
+                      e.preventDefault();
+                      reorderProject(sourceProjectId, project.id);
+                    }
+                  }}
+                >
                   <button
                     type="button"
                     aria-expanded={!collapsed}
@@ -752,6 +863,7 @@ export function ChatThreadList({
                     </span>
                   </button>
                   {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
+                  <ProjectMenu project={project} />
                 </div>
                 {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
               </section>
@@ -759,13 +871,24 @@ export function ChatThreadList({
           })}
         </section>
       )}
-      {ungroupedSessions.length > 0 && (
+      {(ungroupedSessions.length > 0 || hasProjectGroups) && (
         <section
           data-chat-section="history"
           className={cn(
             "flex min-h-0 flex-1 flex-col",
             hasProjectGroups && "mt-3",
           )}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("application/x-multica-chat-session")) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+          }}
+          onDrop={(e) => {
+            const sessionId = e.dataTransfer.getData("application/x-multica-chat-session");
+            if (!sessionId) return;
+            e.preventDefault();
+            moveSessionToProject(sessionId, null);
+          }}
         >
           {hasProjectGroups && (
             <div className="shrink-0 px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
