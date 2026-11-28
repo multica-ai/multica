@@ -333,7 +333,7 @@ export function ChatPage() {
         onPrefetchSession={prefetchSession}
         projects={projects}
         onNewProjectChat={(projectId) => {
-          c.handleProjectChange(projectId);
+          c.handleProjectChange(projectId, { forceNewChat: true });
           setComposingNew(true);
         }}
       />

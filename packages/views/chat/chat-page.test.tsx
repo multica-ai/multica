@@ -539,7 +539,9 @@ describe("ChatPage project chat entry", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "new-project-chat" }));
 
-    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1");
+    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1", {
+      forceNewChat: true,
+    });
     expect(mockStartNewChat).not.toHaveBeenCalled();
   });
 });
