@@ -177,3 +177,13 @@ func IsEmailAccessAllowed(email string) bool {
 func CheckUserAccess(ctx context.Context, userID, email string) error {
 	return activeAccessAllowlist.Load().checkUser(ctx, userID, email)
 }
+
+// CheckAccountAccess enforces both the temporary disabled-user denylist and
+// ACCESS_ALLOWED_EMAILS. It returns ErrTemporarilyDisabledUser,
+// ErrAccessNotAllowed, a lookup error, or nil.
+func CheckAccountAccess(ctx context.Context, userID, email string) error {
+	if IsTemporarilyDisabledUser(userID, email) {
+		return ErrTemporarilyDisabledUser
+	}
+	return CheckUserAccess(ctx, userID, email)
+}
