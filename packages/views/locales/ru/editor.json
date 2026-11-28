@@ -159,6 +159,7 @@
     "uploading": "Загрузка {{filename}}"
   },
   "upload": {
+    "uploaded": "Загружено",
     "failed": "Не удалось загрузить {{filename}}: {{reason}}",
     "in_progress": "Загрузка…",
     "interrupted": "Загрузка прервана — файл не сохранён. Прикрепите его снова.",

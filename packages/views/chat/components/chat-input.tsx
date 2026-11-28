@@ -749,7 +749,7 @@ export function ChatInput({
   const draftUploadStatus = (upload: DraftUpload): string => {
     switch (upload.status) {
       case "uploaded":
-        return "Uploaded";
+        return tEditor(($) => $.upload.uploaded);
       case "uploading":
         return tEditor(($) => $.upload.uploading_label, { filename: upload.filename });
       case "failed":

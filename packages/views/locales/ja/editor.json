@@ -140,6 +140,7 @@
     "uploading": "{{filename}} をアップロード中"
   },
   "upload": {
+    "uploaded": "アップロード済み",
     "failed": "{{filename}} をアップロードできませんでした: {{reason}}",
     "in_progress": "アップロード中…",
     "interrupted": "アップロードが中断されました—ファイルは保存されていません。もう一度添付してください。",

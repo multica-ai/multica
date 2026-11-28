@@ -1,9 +1,9 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, type Mock } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Agent, ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, Project } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -93,15 +93,27 @@ const sessions: ChatSession[] = [
   makeSession({ id: "s3", updated_at: "2026-07-08T01:00:00Z" }),
 ];
 
+type RenderListOptions = {
+  onArchive?: Mock<(session: ChatSession) => void>;
+  onSelectSession?: Mock<(session: ChatSession) => void>;
+  onPrefetchSession?: Mock<(sessionId: string) => void>;
+  onNewProjectChat?: Mock<(projectId: string) => void>;
+  renderedSessions?: ChatSession[];
+  renderedAgents?: Agent[];
+  projects?: Project[];
+};
+
 function renderList(
   activeSessionId: string | null,
   {
     onArchive = vi.fn(),
     onSelectSession = vi.fn(),
     onPrefetchSession = vi.fn(),
+    onNewProjectChat = vi.fn(),
     renderedSessions = sessions,
     renderedAgents = [agent],
-  } = {},
+    projects = [],
+  }: RenderListOptions = {},
 ) {
   const makeUi = (list: ChatSession[], activeId: string | null) => (
     <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
@@ -113,6 +125,8 @@ function renderList(
           onSelectSession={onSelectSession}
           onArchive={onArchive}
           onPrefetchSession={onPrefetchSession}
+          projects={projects}
+          onNewProjectChat={onNewProjectChat}
         />
       </I18nProvider>
     </VirtuosoMockContext.Provider>
@@ -122,6 +136,7 @@ function renderList(
     onArchive,
     onSelectSession,
     onPrefetchSession,
+    onNewProjectChat,
     rerenderList: (list: ChatSession[], activeId: string | null = activeSessionId) =>
       view.rerender(makeUi(list, activeId)),
   };
@@ -150,6 +165,56 @@ describe("ChatThreadList windowing", () => {
     expect(screen.getByText("Chat archived-0")).toBeInTheDocument();
     expect(screen.getAllByTestId("avatar-agent-1").length).toBeLessThan(30);
     expect(screen.queryByText("Chat archived-199")).not.toBeInTheDocument();
+  });
+});
+
+describe("ChatThreadList project groups", () => {
+  const projects = [
+    { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
+    { id: "project-beta", title: "Beta", icon: null, archived_at: null },
+    { id: "project-empty", title: "Empty", icon: null, archived_at: null },
+  ] as unknown as Project[];
+
+  it("keeps 0–5 chats expanded, collapses 6+, and can start a chat in an empty project", () => {
+    const projectSessions = [
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession({
+          id: `alpha-${index}`,
+          project_id: "project-alpha",
+          updated_at: `2026-07-08T03:00:0${4 - index}Z`,
+        }),
+      ),
+      ...Array.from({ length: 6 }, (_, index) =>
+        makeSession({
+          id: `beta-${index}`,
+          project_id: "project-beta",
+          updated_at: `2026-07-08T02:00:0${5 - index}Z`,
+        }),
+      ),
+    ];
+    const { onNewProjectChat } = renderList(null, {
+      renderedSessions: projectSessions,
+      projects,
+    });
+
+    expect(
+      screen.getByRole("button", { name: /Alpha \(5\)/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Chat alpha-0")).toBeInTheDocument();
+
+    const betaHeader = screen.getByRole("button", { name: /Beta \(6\)/ });
+    expect(betaHeader).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Chat beta-0")).not.toBeInTheDocument();
+
+    fireEvent.click(betaHeader);
+    expect(betaHeader).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Chat beta-0")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: /Empty \(0\)/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "New chat · Empty" }));
+    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
   });
 });
 

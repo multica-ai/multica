@@ -696,8 +696,7 @@ export function ChatThreadList({
     .map((project) => ({
       project,
       sessions: historySessions.filter((session) => session.project_id === project.id),
-    }))
-    .filter(({ sessions }) => sessions.length > 0);
+    }));
 
   if (historySessions.length === 0) {
     return (
@@ -726,7 +725,7 @@ export function ChatThreadList({
               >
                 {project.icon ?? "📁"} {project.title} <span className="font-normal">({sessions.length})</span>
               </button>
-              {onNewProjectChat && <button type="button" aria-label={t(($) => $.window.new_chat_tooltip)} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
+              {onNewProjectChat && <button type="button" aria-label={`${t(($) => $.window.new_chat_tooltip)} · ${project.title}`} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
             </div>
             {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
           </section>
