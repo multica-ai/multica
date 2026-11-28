@@ -163,12 +163,15 @@ independent remote service.
   checkout. `/opt/multica` is the production deployment and audit directory;
   it is the only checkout whose Compose state represents the formal serving
   deployment.
-- Production must use versioned, paired OCI images from GHCR: at minimum
-  `ghcr.io/multica-ai/multica-backend:<version>` and
-  `ghcr.io/multica-ai/multica-web:<version>`, with the same exact semantic
-  version tag. `latest`, `dev`, untagged images, local images, source builds,
-  `docker-compose.selfhost.build.yml`, and Compose overrides are prohibited in
-  the production path. Optional `collab` uses the same version tag.
+- Production must use versioned, paired OCI images from one GHCR owner: at
+  minimum `ghcr.io/<owner>/multica-backend:<version>` and
+  `ghcr.io/<owner>/multica-web:<version>`, with the same exact semantic
+  version tag. Upstream releases use the `multica-ai` owner; a fork-built
+  release is allowed only when its backend and web images share that fork's
+  owner and the same version tag. `latest`, `dev`, untagged images, local
+  images, source builds, `docker-compose.selfhost.build.yml`, and Compose
+  overrides are prohibited in the production path. Optional `collab` uses the
+  same owner and version tag.
 - Before any backend or frontend recreation, record and review the source
   checkout commit, the `/opt/multica` audit checkout commit, the OCI revision
   labels, and immutable image digests. The paired images must agree on the

@@ -74,15 +74,28 @@ backend_image=$(printf '%s\n' "$images" | grep 'multica-backend:' | head -n 1)
 web_image=$(printf '%s\n' "$images" | grep 'multica-web:' | head -n 1)
 [[ -n "$backend_image" && -n "$web_image" ]] || fail "backend/web image pair is incomplete"
 
-version_re='^ghcr\.io/multica-ai/multica-(backend|web|collab):v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+version_re='^ghcr\.io/[a-z0-9][a-z0-9._-]*/multica-(backend|web|collab):v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 while IFS= read -r image; do
   [[ "$image" =~ $version_re ]] || fail "non-versioned or non-GHCR image: $image"
+done <<< "$images"
+
+image_owner() {
+  local repository=${1%:*}
+  printf '%s\n' "${repository#ghcr.io/}" | cut -d/ -f1
+}
+
+backend_owner=$(image_owner "$backend_image")
+web_owner=$(image_owner "$web_image")
+[[ "$backend_owner" == "$web_owner" ]] || fail "backend/web image owners are not paired"
+while IFS= read -r image; do
+  [[ "$(image_owner "$image")" == "$backend_owner" ]] || fail "image owners are not paired: $image"
 done <<< "$images"
 
 backend_tag=${backend_image##*:}
 web_tag=${web_image##*:}
 [[ "$backend_tag" == "$web_tag" ]] || fail "backend/web image tags are not paired"
 [[ "$backend_tag" != latest && "$backend_tag" != dev ]] || fail "latest/dev image tag is prohibited"
+note "image owner: $backend_owner"
 note "paired image tag: $backend_tag"
 
 volumes=$(
