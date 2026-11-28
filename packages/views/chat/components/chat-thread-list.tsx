@@ -689,16 +689,19 @@ export function ChatThreadList({
     </button>
   );
 
-  const projectById = new Map(projects.map((project) => [project.id, project]));
-  const ungroupedSessions = historySessions.filter((session) => !session.project_id || !projectById.has(session.project_id));
-  const groupedSessions = projects
-    .filter((project) => !project.archived_at)
+  const activeProjects = projects.filter((project) => !project.archived_at);
+  const activeProjectIds = new Set(activeProjects.map((project) => project.id));
+  const ungroupedSessions = historySessions.filter(
+    (session) =>
+      !session.project_id || !activeProjectIds.has(session.project_id),
+  );
+  const groupedSessions = activeProjects
     .map((project) => ({
       project,
       sessions: historySessions.filter((session) => session.project_id === project.id),
     }));
 
-  if (historySessions.length === 0) {
+  if (historySessions.length === 0 && activeProjects.length === 0) {
     return (
       <>
         <div className="px-3 py-1.5 text-caption text-muted-foreground">

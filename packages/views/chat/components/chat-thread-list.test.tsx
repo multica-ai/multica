@@ -173,6 +173,12 @@ describe("ChatThreadList project groups", () => {
     { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
     { id: "project-beta", title: "Beta", icon: null, archived_at: null },
     { id: "project-empty", title: "Empty", icon: null, archived_at: null },
+    {
+      id: "project-archived",
+      title: "Archived project",
+      icon: null,
+      archived_at: "2026-07-01T00:00:00Z",
+    },
   ] as unknown as Project[];
 
   it("keeps 0–5 chats expanded, collapses 6+, and can start a chat in an empty project", () => {
@@ -191,6 +197,11 @@ describe("ChatThreadList project groups", () => {
           updated_at: `2026-07-08T02:00:0${5 - index}Z`,
         }),
       ),
+      makeSession({
+        id: "archived-project-chat",
+        project_id: "project-archived",
+        updated_at: "2026-07-08T01:00:00Z",
+      }),
     ];
     const { onNewProjectChat } = renderList(null, {
       renderedSessions: projectSessions,
@@ -209,6 +220,23 @@ describe("ChatThreadList project groups", () => {
     fireEvent.click(betaHeader);
     expect(betaHeader).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Chat beta-0")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: /Empty \(0\)/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Chat archived-project-chat")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Archived project/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New chat · Empty" }));
+    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
+  });
+
+  it("keeps empty project groups available when there are no chats at all", () => {
+    const { onNewProjectChat } = renderList(null, {
+      renderedSessions: [],
+      projects: [projects[2]!],
+    });
 
     expect(
       screen.getByRole("button", { name: /Empty \(0\)/ }),
