@@ -785,9 +785,14 @@ export function ChatThreadList({
           )}
         >
           <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
-              {tLayout(($) => $.nav.projects)}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+                {tLayout(($) => $.nav.projects)}
+              </span>
+              <span className="text-micro tabular-nums text-faint-foreground">
+                {historySessions.length}
+              </span>
+            </div>
             <button
               type="button"
               aria-label={tLayout(($) => $.panels.work.new_project)}
@@ -799,12 +804,14 @@ export function ChatThreadList({
             </button>
           </div>
           {groupedSessions.map(({ project, sessions }) => {
-            const collapsed = collapsedProjects[project.id] ?? sessions.length > 0;
+            // Project chats are the working set, so they open by default. A
+            // collapsed list made the restored history look like it was gone.
+            const collapsed = collapsedProjects[project.id] ?? false;
             return (
               <section key={project.id} className="mt-1">
                 <div
                   className={cn(
-                    "group/row flex items-center gap-1 rounded-md px-2",
+                    "group/row sticky top-0 z-10 flex items-center gap-1 rounded-md bg-background/95 px-2 backdrop-blur",
                     dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
                   )}
                   draggable
