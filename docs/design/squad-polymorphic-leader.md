@@ -372,3 +372,16 @@ type LeaderResolution struct {
 - [ ] inbox 文档：新通知类型（始终投递语义）
 - [ ] issues 文档（sub-issues 相关页）：拆解面板与规划视图入口；locale 兄弟页同步
 - [ ] UI 变更附 GIF / 截图（换帅、派活、autopilot 暂停）
+
+---
+
+## 9. 相关工作与扩展点
+
+`docs/product-design/agent-template-personal-companion.md`（企业级智能体模板 + 个人 AI 伙伴）与本方案正交，已对齐的衔接点：
+
+- **Dispatch 工具边界校验（Phase 2）**：插入层在「负责人解析 → 创建 run」之间。本方案的 `ResolveSquadLeader` 收口（4.2）与 enqueue 分离（4.6）天然提供了这个中间层，落点见 `service/issue_trigger.go` 的扩展点注释与 `EnqueueTaskForSquadLeader` 文档；校验不进入解析逻辑，人的队长的路径不经过它。
+- **成员移除并行阻断（Phase 3）**：`member_leads_squads` 已抽取为可注册的 pre-removal check（`workspace.go`：`MemberRemovalCheck` + `registerMemberRemovalCheck`，种子检查在 `New()` 注册）。`member_supervises_agents` 注册后与既有阻断并列运行，多阻断合并为一条 `member_removal_blocked` 响应（结构化 `blocks` 数组，逐块带 code / items）。
+- **项目智能体成员制叠加（Phase 2）**：`projectaccess` 准入判定与模板边界校验串联，与本方案的调度链无耦合。
+- **规划视图能力边界（Phase 3 后）**：F9 负载概览可消费 `GET /api/agents` 的 `inheritance` 摘要（红线 / 工具范围），纯前端增强。
+
+`effectiveAgentMember` 的计算时判定（JOIN，不做缓存）与本方案一致，双方实时计算语义保持统一。

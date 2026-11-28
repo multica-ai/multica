@@ -244,6 +244,10 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if source == RunSourceStatus && s.hasPendingRun(ctx, issue.ID, squad.LeaderID) {
 			return declineRun(dispatch.ReasonCoalesced)
 		}
+		// Extension point: the leader here is fully resolved and admitted;
+		// cross-cutting run gates (e.g. tool-boundary checks from inherited
+		// agent templates) belong between this resolution and the caller's
+		// enqueue, not inside it.
 		return IssueRunTrigger{
 			IssueID:         issue.ID,
 			AgentID:         squad.LeaderID,

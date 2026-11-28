@@ -1495,6 +1495,9 @@ func (s *TaskService) EnqueueTaskForThreadParent(ctx context.Context, issue db.I
 }
 
 // EnqueueTaskForSquadLeader is the leader-role variant of EnqueueTaskForMention.
+// Run-gate hooks that key on the resolved leader (e.g. inherited-template
+// tool boundaries) belong ahead of this call, keeping enqueue mechanics
+// orthogonal to admission policy.
 // The resulting task carries is_leader_task=true so that downstream
 // self-trigger guards can distinguish a comment posted while the agent was
 // acting as the squad's leader (skip) from one posted while it was acting

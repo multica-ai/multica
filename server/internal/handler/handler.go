@@ -235,6 +235,10 @@ type Handler struct {
 	DaemonWorkspaceRefresh WorkspaceSetRefreshNotifier
 	DaemonRuntimeGone      RuntimeGoneNotifier
 	Bus                    *events.Bus
+	// removalChecks are the pre-removal gates run before a member is removed
+	// or leaves a workspace. Seeded with the squad-leadership block; further
+	// independent blocks register via registerMemberRemovalCheck.
+	removalChecks          []MemberRemovalCheck
 	TaskService            *service.TaskService
 	PluginService          *service.PluginService
 	IssueService           *service.IssueService
@@ -543,6 +547,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		DaemonWorkspaceRefresh:       daemonWorkspaceRefresh,
 		DaemonRuntimeGone:            daemonRuntimeGone,
 		Bus:                          bus,
+		removalChecks:                []MemberRemovalCheck{squadLeadsCheck(queries)},
 		TaskService:                  taskSvc,
 		PluginService:                service.NewPluginService(queries, txStarter),
 		IssueService:                 service.NewIssueService(queries, txStarter, bus, analyticsClient, taskSvc),
