@@ -485,7 +485,8 @@ describe("ChatInput draft upload strip", () => {
       inputDrafts: Record<string, string>;
       inputDraftAttachments: Record<string, DraftUpload[]>;
     };
-    state.inputDrafts.__draft_new__ = "send this";
+    state.inputDrafts.__draft_new__ =
+      "send this\n\n![preview.png](https://cdn.example/preview.png)";
     state.inputDraftAttachments.__draft_new__ = staged;
 
     renderInput();
@@ -509,6 +510,42 @@ describe("ChatInput draft upload strip", () => {
       "__draft_new__",
       "upload-preview",
     );
+    // Removing the strip chip must also drop the attachment node the editor
+    // rendered, otherwise the "removed" file is still sent.
+    expect(editorState.adopted.at(-1)).toBe("send this");
+    expect(state.inputDrafts.__draft_new__).toBe("send this");
+  });
+
+  it("removes a file-card attachment written with the !file syntax", () => {
+    const uploaded = makeUpload({
+      id: "att-doc",
+      link: "/api/attachments/att-doc/download",
+      filename: "doc.pdf",
+      content_type: "application/pdf",
+    });
+    const staged = [
+      {
+        clientUploadId: "upload-doc",
+        status: "uploaded",
+        filename: "doc.pdf",
+        size: 1,
+        attachment: uploaded,
+      },
+    ] as DraftUpload[];
+    const state = useChatStore.getState() as unknown as {
+      inputDrafts: Record<string, string>;
+      inputDraftAttachments: Record<string, DraftUpload[]>;
+    };
+    state.inputDrafts.__draft_new__ =
+      "before\n\n!file[doc.pdf](/api/attachments/att-doc/download)";
+    state.inputDraftAttachments.__draft_new__ = staged;
+
+    renderInput();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove doc.pdf" }));
+
+    expect(editorState.adopted.at(-1)).toBe("before");
+    expect(state.inputDrafts.__draft_new__).toBe("before");
   });
 });
 
