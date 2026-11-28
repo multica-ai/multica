@@ -130,6 +130,15 @@ it("moves a project between folders from its menu", async () => {
   );
 });
 
+it("only offers existing folders from a project's move menu", async () => {
+  const user = userEvent.setup();
+  renderInMenu(<ProjectMenuItems project={project} />);
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
+  expect(screen.queryByRole("menuitem", { name: "New folder…" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("menuitem", { name: "Sales" })).toBeInTheDocument();
+});
+
 it("lists folders in the menu in the sidebar's manual order", async () => {
   useSidebarTreeStore.setState({ projectOrder: ["p1", "f2", "f1"] });
   const user = userEvent.setup();

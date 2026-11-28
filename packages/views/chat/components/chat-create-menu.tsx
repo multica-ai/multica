@@ -14,6 +14,7 @@ import { useModalStore } from "@multica/core/modals";
 import { isAgentRuntimeBound } from "@multica/core/agents";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { getProjectFoldersExtension } from "../../extensions";
 import { AgentPicker } from "./new-chat-button";
 
 export function ChatCreateMenu({
@@ -30,6 +31,8 @@ export function ChatCreateMenu({
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const foldersExtension = getProjectFoldersExtension();
+  const AddFolderMenuItems = foldersExtension?.AddMenuItems;
   const label = t(($) => $.window.new_chat_tooltip);
 
   const startChat = () => {
@@ -65,6 +68,7 @@ export function ChatCreateMenu({
             <FolderKanban className="size-3.5" />
             {tLayout(($) => $.panels.work.new_project)}
           </DropdownMenuItem>
+          {AddFolderMenuItems && <AddFolderMenuItems />}
           <DropdownMenuItem onClick={startChat}>
             <MessageSquare className="size-3.5" />
             {label}

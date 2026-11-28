@@ -14,6 +14,11 @@ vi.mock("@multica/core/modals", () => ({
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
 }));
+vi.mock("../../extensions", () => ({
+  getProjectFoldersExtension: () => ({
+    AddMenuItems: () => <div role="menuitem">New folder</div>,
+  }),
+}));
 
 import { ChatCreateMenu } from "./chat-create-menu";
 
@@ -60,6 +65,7 @@ describe("ChatCreateMenu", () => {
   it("offers project and chat creation from the plus menu", () => {
     renderMenu([]);
     expect(screen.getByRole("menuitem", { name: enLayout.panels.work.new_project })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "New folder" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: enChat.window.new_chat_tooltip })).toBeInTheDocument();
   });
 

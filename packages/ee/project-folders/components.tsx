@@ -129,11 +129,6 @@ function ProjectMenuItems({ project }: { project: Project }) {
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="max-h-72 w-auto min-w-48 max-w-64 overflow-y-auto">
         {items}
-        {folders.length > 0 && !current && <DropdownMenuSeparator />}
-        <DropdownMenuItem onClick={() => openDialog({ kind: "create", fileProjectId: project.id })}>
-          <FolderPlus className="size-3.5" />
-          {t("new_folder_ellipsis")}
-        </DropdownMenuItem>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
