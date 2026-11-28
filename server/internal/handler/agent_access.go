@@ -83,14 +83,24 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actor
 
 	isWorkspaceMember := false
 	if effectiveUser != "" {
-		if m, err := h.getWorkspaceMember(ctx, effectiveUser, workspaceID); err == nil {
-			// Guests never run agents (MUL-9420), not even one they owned
-			// before becoming a guest.
-			if projectaccess.IsGuestRole(m.Role) {
-				return false
-			}
-			isWorkspaceMember = true
+		m, err := h.getWorkspaceMember(ctx, effectiveUser, workspaceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The human behind the chain has left the workspace. Nothing
+			// they started may trigger new runs, including a server-side
+			// replay of comments their agent posted while they were a
+			// member, so the workspace-internal exception below must not
+			// stand in for them.
+			return false
 		}
+		if err != nil {
+			return false
+		}
+		// Guests never run agents (MUL-9420), not even one they owned
+		// before becoming a guest.
+		if projectaccess.IsGuestRole(m.Role) {
+			return false
+		}
+		isWorkspaceMember = true
 	}
 
 	// The agent owner may always invoke their own agent.

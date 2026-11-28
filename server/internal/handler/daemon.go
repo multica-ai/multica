@@ -2653,6 +2653,9 @@ func (h *Handler) finalizeClaimDelivery(
 				Detail: "runtime owner missing before task delivery",
 			}
 		}
+		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
+			return err
+		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
 				"runtime_id", runtimeID,
@@ -2681,6 +2684,8 @@ func (h *Handler) finalizeClaimDelivery(
 	// Authorization rejected at the delivery boundary: settle through the
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
+	case "error_task_starter_not_member":
+		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, authzErr.Reason, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -2898,6 +2903,64 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 		}
 	}
 	return &claimBuildFailure{outcome: outcome, status: status, message: claimMessage, settled: true}
+}
+
+// requireTaskStartersAreMembers rejects delivery of a task whose initiator or
+// originator is no longer a member of the workspace. Member removal cancels
+// such tasks in its own transaction (CancelAgentTasksStartedByMember); this
+// catches any row enqueued after that sweep. It reads the member table
+// directly because the membership cache can lag a removal.
+func requireTaskStartersAreMembers(ctx context.Context, qtx *db.Queries, task *db.AgentTaskQueue, workspaceID pgtype.UUID) error {
+	starters := []pgtype.UUID{task.InitiatorUserID}
+	if task.OriginatorUserID != task.InitiatorUserID {
+		starters = append(starters, task.OriginatorUserID)
+	}
+	for _, userID := range starters {
+		if !userID.Valid {
+			continue
+		}
+		_, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      userID,
+			WorkspaceID: workspaceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &service.ClaimDeliveryAuthzError{
+				Reason: "error_task_starter_not_member",
+				Detail: "the member who started this task is no longer in the workspace",
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("check task starter membership: %w", err)
+		}
+	}
+	return nil
+}
+
+// cancelClaimedTaskBeforeLaunch cancels a claimed task the way member removal
+// would have, so it never reaches the daemon. A failed cancellation requeues
+// the claim like failClaimedTaskBeforeLaunch does; the next claim re-runs the
+// gate.
+func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, outcome, claimMessage string) *claimBuildFailure {
+	if _, err := h.TaskService.CancelTask(ctx, task.ID); err != nil {
+		slog.Error("task claim: cancel rejected task failed; requeueing claim",
+			"task_id", uuidToString(task.ID),
+			"outcome", outcome,
+			"error", err,
+		)
+		if _, requeueErr := h.TaskService.RequeueTaskAfterClaimFailure(ctx, *task); requeueErr != nil {
+			slog.Error("task claim: requeue after rejected-task cancellation failure failed; stale reclaim will recover it",
+				"task_id", uuidToString(task.ID),
+				"outcome", outcome,
+				"error", requeueErr,
+			)
+		}
+		return &claimBuildFailure{
+			outcome: outcome + "_settle",
+			status:  http.StatusInternalServerError,
+			message: "failed to settle a task rejected before launch",
+		}
+	}
+	return &claimBuildFailure{outcome: outcome, status: http.StatusForbidden, message: claimMessage, settled: true}
 }
 
 func chatSessionResumeFallbackNeeded(priorSessionID, priorWorkDir string) bool {
