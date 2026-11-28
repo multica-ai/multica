@@ -176,3 +176,145 @@ func TestNotification_SquadDispatchRequested_AgentLeaderSilent(t *testing.T) {
 		t.Fatalf("agent-led squad produced %d dispatch requests, want 0", n)
 	}
 }
+
+// Dispatching squad work to a direct assignee seats the human leader as a
+// delegated watcher, so completion handoffs and failures ride the existing
+// delegated tier instead of growing squad-specific receipt plumbing.
+func TestNotification_SquadDispatch_WatcherReceipts(t *testing.T) {
+	pool := testPool
+	bus := events.New()
+	registerSubscriberListeners(bus, pool)
+	registerNotificationListeners(bus, db.New(pool))
+
+	squadID, leaderUserID := createMemberLedListenerSquad(t, "Watcher receipts squad")
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, issueID)
+		cleanupTestIssue(t, issueID)
+	})
+
+	fx := workspaceFixture(t)
+	targetAgent := fx.Agent(t, "Watcher receipts agent", "")
+
+	newType, newID := "agent", targetAgent
+	prevType, prevID := "squad", squadID
+	issue := handler.IssueResponse{
+		ID:           issueID,
+		WorkspaceID:  testWorkspaceID,
+		Title:        "Watcher receipts issue",
+		Status:       "todo",
+		CreatorType:  "member",
+		CreatorID:    testUserID,
+		AssigneeType: &newType,
+		AssigneeID:   &newID,
+	}
+
+	// The leader dispatches: the assignee leaves the squad.
+	bus.Publish(events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "member",
+		ActorID:     testUserID,
+		Payload: map[string]any{
+			"issue":              issue,
+			"assignee_changed":   true,
+			"prev_assignee_type": &prevType,
+			"prev_assignee_id":   &prevID,
+		},
+	})
+
+	var reason string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT reason FROM issue_subscriber WHERE issue_id = $1 AND user_type = 'member' AND user_id = $2`,
+		issueID, leaderUserID).Scan(&reason); err != nil {
+		t.Fatalf("leader watcher subscription missing: %v", err)
+	}
+	if reason != "delegated" {
+		t.Fatalf("watcher reason = %q, want delegated", reason)
+	}
+
+	// A status handoff (done) reaches the leader through the delegated tier.
+	enableStatusChanges(t, leaderUserID)
+	done := "done"
+	prevStatus := "todo"
+	doneIssue := handler.IssueResponse{
+		ID:           issueID,
+		WorkspaceID:  testWorkspaceID,
+		Title:        "Watcher receipts issue",
+		Status:       done,
+		CreatorType:  "member",
+		CreatorID:    testUserID,
+		AssigneeType: &newType,
+		AssigneeID:   &newID,
+	}
+	bus.Publish(events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "agent",
+		ActorID:     targetAgent,
+		Payload: map[string]any{
+			"issue":          doneIssue,
+			"status_changed": true,
+			"prev_status":    &prevStatus,
+		},
+	})
+	var n int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'status_changed' AND recipient_id = $2`,
+		issueID, leaderUserID).Scan(&n); err != nil {
+		t.Fatalf("count receipt rows: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("leader receipt rows = %d, want 1", n)
+	}
+}
+
+// An agent-led squad's dispatch seats no watcher: the leader run coordinates.
+func TestNotification_SquadDispatch_AgentLeaderNoWatcher(t *testing.T) {
+	pool := testPool
+	bus := events.New()
+	registerSubscriberListeners(bus, pool)
+
+	fx := workspaceFixture(t)
+	agentLeader := fx.Agent(t, "Agent-led watcher leader", "")
+	squadID := fx.Squad(t, "Agent-led watcher squad", agentLeader)
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupTestIssue(t, issueID)
+	})
+
+	targetAgent := fx.Agent(t, "Agent-led watcher target", "")
+	newType, newID := "agent", targetAgent
+	prevType, prevID := "squad", squadID
+	issue := handler.IssueResponse{
+		ID:           issueID,
+		WorkspaceID:  testWorkspaceID,
+		Title:        "Agent-led watcher issue",
+		Status:       "todo",
+		CreatorType:  "member",
+		CreatorID:    testUserID,
+		AssigneeType: &newType,
+		AssigneeID:   &newID,
+	}
+	bus.Publish(events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "member",
+		ActorID:     testUserID,
+		Payload: map[string]any{
+			"issue":              issue,
+			"assignee_changed":   true,
+			"prev_assignee_type": &prevType,
+			"prev_assignee_id":   &prevID,
+		},
+	})
+	var n int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM issue_subscriber WHERE issue_id = $1 AND user_id = $2`,
+		issueID, agentLeader).Scan(&n); err != nil {
+		t.Fatalf("count subscriptions: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("agent-led squad seated %d watchers, want 0", n)
+	}
+}

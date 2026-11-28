@@ -385,3 +385,7 @@ type LeaderResolution struct {
 - **规划视图能力边界（Phase 3 后）**：F9 负载概览可消费 `GET /api/agents` 的 `inheritance` 摘要（红线 / 工具范围），纯前端增强。
 
 `effectiveAgentMember` 的计算时判定（JOIN，不做缓存）与本方案一致，双方实时计算语义保持统一。
+
+### 9.1 D3/D4 的最终形态：委派订阅而非专用回执管道
+
+接力回执（D3）与失败升级（D4）落地时复用了平台的委派订阅机制（migration 249 的 `reason='delegated'` + delegated 投递层），没有新建小队专用回执管道：人队长把小队工作派给直接负责人时（assignee 离开小队），负责人自动以 delegated 层订阅该 issue（`subscriber_listeners.go` 的 `subscribeSquadLeaderAsDelegatedWatcher`，带 `LockSubscriberWrites` 防幽灵订阅）。完工的状态移交（done / in_review）、失败（`task_failed` 恒达）、提及即由此送达负责人，静音规则与所有委派工作一致。派活请求的完结标记（notification listeners）与订阅写入是同一事件的两面。

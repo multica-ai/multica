@@ -3004,6 +3004,8 @@ export const SquadSchema = z.object({
   member_preview: z.array(SquadMemberPreviewSchema).default([]),
   // Older backends predate handoff modes; they always routed through the leader.
   handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
+  // Older backends predate member leaders; their leaders are always agents.
+  leader_type: z.enum(["agent", "member"]).catch("agent").default("agent"),
 }).loose();
 
 export const SquadListSchema = z.array(SquadSchema);
