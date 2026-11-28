@@ -811,16 +811,6 @@ export function ChatThreadList({
                     "group/row flex items-center gap-1 rounded-md px-2",
                     dropProjectId === project.id && "bg-brand/10 ring-1 ring-brand/40",
                   )}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("application/x-multica-project", project.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    setDraggingProjectId(project.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingProjectId(null);
-                    setDropProjectId(null);
-                  }}
                   onDragOver={(e) => {
                     const types = e.dataTransfer.types;
                     const isSession = types.includes("application/x-multica-chat-session");
@@ -829,7 +819,7 @@ export function ChatThreadList({
                     if (isProject && draggingProjectId === project.id) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
-                    if (isSession) setDropProjectId(project.id);
+                    setDropProjectId(project.id);
                   }}
                   onDragLeave={() =>
                     setDropProjectId((current) => (current === project.id ? null : current))
@@ -845,14 +835,32 @@ export function ChatThreadList({
                     if (sourceProjectId) {
                       e.preventDefault();
                       reorderProject(sourceProjectId, project.id);
+                      setDraggingProjectId(null);
+                      setDropProjectId(null);
                     }
                   }}
+                  data-chat-project-row={project.id}
+                  data-chat-project-drop-target={dropProjectId === project.id ? "true" : undefined}
                 >
                   <button
                     type="button"
                     aria-expanded={!collapsed}
                     onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
-                    className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                    draggable
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      e.dataTransfer.setData("application/x-multica-project", project.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      setDraggingProjectId(project.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingProjectId(null);
+                      setDropProjectId(null);
+                    }}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      dropProjectId === project.id && draggingProjectId !== project.id && "bg-brand/10 ring-1 ring-brand/40",
+                    )}
                   >
                     <ChevronRight
                       aria-hidden="true"

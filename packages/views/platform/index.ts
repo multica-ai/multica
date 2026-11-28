@@ -12,6 +12,7 @@ export { openExternal } from "./open-external";
 export {
   isDesktopShell,
   pickDirectory,
+  createLocalDirectory,
   validateLocalDirectory,
   type PickDirectoryResult,
   type ValidateLocalDirectoryResult,

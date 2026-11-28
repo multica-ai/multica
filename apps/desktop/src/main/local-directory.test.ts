@@ -10,19 +10,20 @@ const mocks = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
   stat: vi.fn(),
   access: vi.fn(),
+  mkdir: vi.fn(),
 }));
 vi.mock("electron", () => ({
   ipcMain: { handle: mocks.handle },
   dialog: { showOpenDialog: mocks.showOpenDialog },
   BrowserWindow: { fromWebContents: mocks.fromWebContents },
 }));
-vi.mock("fs/promises", () => ({ stat: mocks.stat, access: mocks.access }));
+vi.mock("fs/promises", () => ({ stat: mocks.stat, access: mocks.access, mkdir: mocks.mkdir }));
 
 const event = { sender: {} } as IpcMainInvokeEvent;
-function invoke(channel: string, path?: string) {
+function invoke(channel: string, ...args: unknown[]) {
   const handler = mocks.handle.mock.calls.find(([name]) => name === channel)?.[1];
   if (!handler) throw new Error(`Missing handler: ${channel}`);
-  return handler(event, path);
+  return handler(event, ...args);
 }
 
 beforeEach(() => {
@@ -85,5 +86,28 @@ describe("local directory validation IPC", () => {
       if (requestedMode === mode) throw new Error("Permission denied");
     });
     await expect(invoke("local-directory:validate", "/projects/demo")).resolves.toEqual({ ok: false, reason });
+  });
+});
+
+describe("local directory creation IPC", () => {
+  it("creates a child folder after validating the writable parent", async () => {
+    mocks.stat.mockResolvedValueOnce({ isDirectory: () => true });
+    mocks.access.mockResolvedValue(undefined);
+    mocks.mkdir.mockResolvedValue(undefined);
+
+    await expect(invoke("local-directory:create", "/projects", "Game Client")).resolves.toEqual({
+      ok: true,
+      path: "/projects/Game Client",
+      basename: "Game Client",
+    });
+    expect(mocks.mkdir).toHaveBeenCalledWith("/projects/Game Client");
+  });
+
+  it("rejects a path-like folder name instead of escaping the parent", async () => {
+    await expect(invoke("local-directory:create", "/projects", "../outside")).resolves.toMatchObject({
+      ok: false,
+      reason: "error",
+    });
+    expect(mocks.mkdir).not.toHaveBeenCalled();
   });
 });

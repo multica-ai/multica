@@ -353,7 +353,7 @@ describe("ChatThreadList project groups", () => {
     const header = screen
       .getByRole("button", { name: /Alpha \(0\)/ })
       .parentElement!;
-    expect(header).toHaveAttribute("draggable", "true");
+    expect(screen.getByRole("button", { name: /Alpha \(0\)/ })).toHaveAttribute("draggable", "true");
 
     const dt = createDataTransfer();
     fireEvent.dragStart(row, { dataTransfer: dt });
@@ -369,6 +369,26 @@ describe("ChatThreadList project groups", () => {
     expect(setProjectMutate).toHaveBeenLastCalledWith({
       sessionId: "s1",
       projectId: null,
+    });
+  });
+
+  it("reorders projects by dragging one project header onto another", () => {
+    updateProjectPrefs.mockClear();
+    renderList(null, { projects: [projects[0]!, projects[1]!] });
+
+    const source = screen.getByRole("button", { name: /Beta \(0\)/ });
+    const target = screen.getByRole("button", { name: /Alpha \(0\)/ }).parentElement!;
+    const dt = createDataTransfer();
+
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    expect(dt.getData("application/x-multica-project")).toBe("project-beta");
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target).toHaveAttribute("data-chat-project-drop-target", "true");
+    fireEvent.drop(target, { dataTransfer: dt });
+
+    expect(updateProjectPrefs).toHaveBeenCalledWith({
+      projectOrder: ["project-beta", "project-alpha"],
+      projectSettings: { ordering: "manual" },
     });
   });
 });

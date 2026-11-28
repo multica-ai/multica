@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragEndEvent } from "@dnd-kit/core";
 import type { IssueViewPreference } from "@multica/core/api/schemas";
@@ -116,7 +116,11 @@ function provideFolders(folders: SidebarFolder[], folderOf: Record<string, strin
   registerProjectFoldersExtension({
     useProjectFolders: () => value,
     AddMenuItems: () => <DropdownMenuItem>New folder</DropdownMenuItem>,
-    FolderMenu: () => null,
+    FolderMenu: ({ folder }: { folder: SidebarFolder }) => (
+      <button type="button" aria-label={`Folder actions for ${folder.name}`}>
+        Folder actions
+      </button>
+    ),
     ProjectMenuItems: () => null,
     CreateProjectField: () => null,
     Host: () => null,
@@ -238,7 +242,7 @@ describe("ProjectsSection", () => {
     renderSection(PROJECTS, {}, []);
     fireEvent.click(screen.getByRole("button", { name: "Growth" }));
     expect(screen.getByText("No projects")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project in Growth" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Folder actions for Growth" })).toBeInTheDocument();
   });
 
   it("hides a folder whose projects the settings hide", () => {
@@ -312,7 +316,9 @@ describe("ProjectsSection", () => {
 
   it("creates an issue in a project from its row", () => {
     renderSection();
-    fireEvent.click(screen.getByRole("button", { name: "New issue in Mobile" }));
+    const mobileRow = screen.getByRole("link", { name: "Mobile" }).closest("li")!;
+    fireEvent.click(within(mobileRow).getByRole("button", { name: "Project actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New issue in this project" }));
     expect(openCreateIssue).toHaveBeenCalledWith({ project_id: "p2" });
   });
 

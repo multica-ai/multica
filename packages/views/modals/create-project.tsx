@@ -72,6 +72,7 @@ import {
   githubRefHasError,
 } from "../projects/components/github-ref-field";
 import {
+  createLocalDirectory,
   isDesktopShell,
   pickDirectory,
   validateLocalDirectory,
@@ -224,6 +225,7 @@ export function CreateProjectModal({
   const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(null);
   const [localPickError, setLocalPickError] = useState<string | null>(null);
   const [localPicking, setLocalPicking] = useState(false);
+  const [localCreating, setLocalCreating] = useState(false);
   // Execution mode is chosen here rather than after creation: it decides
   // whether tasks edit this folder or hand back a branch, which is part of
   // what the user is setting up, not a setting to discover later.
@@ -317,6 +319,37 @@ export function CreateProjectModal({
       setLocalIsGitRepo(validation.is_git_repo);
     } finally {
       setLocalPicking(false);
+    }
+  };
+
+  const handleCreateLocalDirectory = async () => {
+    const projectName = title.trim();
+    if (!projectName || localCreating || localPicking) return;
+    setLocalPickError(null);
+    setLocalCreating(true);
+    try {
+      const parent = await pickDirectory();
+      if (!parent.ok || !parent.path) {
+        if (parent.reason && parent.reason !== "cancelled") {
+          setLocalPickError(parent.error ?? t(($) => $.create_project.local_pick_failed));
+        }
+        return;
+      }
+      const created = await createLocalDirectory(parent.path, projectName);
+      if (!created.ok || !created.path) {
+        setLocalPickError(created.error ?? t(($) => $.create_project.local_create_failed));
+        return;
+      }
+      const validation = await validateLocalDirectory(created.path);
+      if (!validation.ok) {
+        setLocalPickError(validation.error ?? t(($) => $.create_project.local_invalid_dir));
+        return;
+      }
+      setSelectedLocalPath(created.path);
+      setSelectedLocalLabel(created.basename ?? projectName);
+      setLocalIsGitRepo(validation.is_git_repo);
+    } finally {
+      setLocalCreating(false);
     }
   };
 
@@ -1096,10 +1129,24 @@ export function CreateProjectModal({
                           variant="ghost"
                           className="h-6 flex-1 min-w-0 text-caption"
                           onClick={handlePickLocalDirectory}
-                          disabled={localPicking || !daemonStatus.running}
+                          disabled={localPicking || localCreating || !daemonStatus.running}
                         >
                           <span className="truncate">
                             {t(($) => $.create_project.local_change)}
+                          </span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 flex-1 min-w-0 text-caption"
+                          onClick={handleCreateLocalDirectory}
+                          disabled={localPicking || localCreating || !title.trim() || !daemonStatus.running}
+                        >
+                          <span className="truncate">
+                            {localCreating
+                              ? t(($) => $.create_project.local_creating)
+                              : t(($) => $.create_project.local_create)}
                           </span>
                         </Button>
                       </div>
@@ -1111,12 +1158,27 @@ export function CreateProjectModal({
                       variant="outline"
                       className="w-full text-caption"
                       onClick={handlePickLocalDirectory}
-                      disabled={localPicking || !daemonStatus.running}
+                      disabled={localPicking || localCreating || !daemonStatus.running}
                     >
                       <FolderOpen className="size-3" />
                       {localPicking
                         ? t(($) => $.create_project.local_picking)
                         : t(($) => $.create_project.local_pick)}
+                    </Button>
+                  )}
+
+                  {!selectedLocalPath && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="w-full text-caption"
+                      onClick={handleCreateLocalDirectory}
+                      disabled={localPicking || localCreating || !title.trim() || !daemonStatus.running}
+                    >
+                      {localCreating
+                        ? t(($) => $.create_project.local_creating)
+                        : t(($) => $.create_project.local_create)}
                     </Button>
                   )}
 
