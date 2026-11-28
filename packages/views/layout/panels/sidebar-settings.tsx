@@ -143,8 +143,13 @@ function ProjectsGroup({
 }) {
   const { t } = useT("layout");
   const statusLabels = useProjectStatusLabels();
-  const toggleStatus = (status: ProjectStatus, on: boolean) =>
-    update({ statuses: PROJECT_STATUS_ORDER.filter((s) => (s === status ? on : settings.statuses.includes(s))) });
+  const toggleStatus = (status: ProjectStatus, on: boolean) => {
+    const next = PROJECT_STATUS_ORDER.filter((s) => (s === status ? on : settings.statuses.includes(s)));
+    // The last selected status stays on. Clearing the list used to persist
+    // `[]`, which then hid every project on every device.
+    if (next.length === 0) return;
+    update({ statuses: next });
+  };
 
   return (
     <section className="space-y-3">
@@ -173,6 +178,7 @@ function ProjectsGroup({
             <DisplayChip
               key={status}
               pressed={settings.statuses.includes(status)}
+              disabled={settings.statuses.length <= 1 && settings.statuses.includes(status)}
               onPressedChange={(on) => toggleStatus(status, on)}
             >
               <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", PROJECT_STATUS_CONFIG[status].dotColor)} />

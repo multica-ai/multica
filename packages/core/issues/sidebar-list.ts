@@ -15,7 +15,12 @@ import { assigneeTypesForActorKind } from "./surface/scope";
 import { effectiveNegatedFilters } from "./stores/view-store";
 import { issueDateFilterRange } from "./stores/date-filter";
 import { FILTER_DIMENSION_TABLE_FIELD, advancedFilterToTableQuery, advancedFilterUsesField } from "./stores/filter-tree";
-import type { SidebarIssueAssignee, SidebarIssueSettings, SidebarProjectSettings } from "./stores/sidebar-tree-store";
+import {
+  shownSidebarProjectStatuses,
+  type SidebarIssueAssignee,
+  type SidebarIssueSettings,
+  type SidebarProjectSettings,
+} from "./stores/sidebar-tree-store";
 
 /** Rows an expanded sidebar list shows before "Load more". */
 export const SIDEBAR_FIRST_PAGE = 5;
@@ -293,7 +298,7 @@ export function sidebarProjects<
   manualOrder: readonly string[],
   userId: string | undefined,
 ): P[] {
-  const statuses = new Set<string>(settings.statuses);
+  const statuses = new Set<string>(shownSidebarProjectStatuses(settings.statuses));
   const shown = projects.filter(
     (p) =>
       !p.archived_at &&

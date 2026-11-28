@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueViewPreference } from "@multica/core/api/schemas";
@@ -115,6 +115,23 @@ describe("ProjectsSectionSettings", () => {
     await act(() => qc.refetchQueries());
     expect(server.getIssueViewPreference).toHaveBeenCalled();
     expect(assignee).toHaveTextContent("Me and my agents");
+  });
+
+  it("keeps the last selected project status on", async () => {
+    openSettings();
+    const projects = within(screen.getByRole("heading", { name: "Projects" }).closest("section")!);
+    const projectChip = (name: string) => projects.getByRole("button", { name });
+
+    fireEvent.click(projectChip("Planned"));
+    await waitFor(() => expect(projectChip("Planned")).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.click(projectChip("In Progress"));
+    await waitFor(() => expect(projectChip("Paused")).toBeDisabled());
+
+    const calls = server.putIssueViewPreference.mock.calls.length;
+    fireEvent.click(projectChip("Paused"));
+    expect(server.putIssueViewPreference).toHaveBeenCalledTimes(calls);
+    expect(projectChip("Paused")).toHaveAttribute("aria-pressed", "true");
+    expect(lastSaved().projects.statuses).toEqual(["paused"]);
   });
 
   it("toggles a project status and resets everything at once", async () => {

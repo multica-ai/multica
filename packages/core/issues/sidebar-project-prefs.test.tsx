@@ -154,6 +154,32 @@ describe("sidebar project prefs", () => {
     expect(sidebarProjects([], projectSettings, projectOrder, "u1")).toEqual([]);
   });
 
+  it("restores the default statuses when the saved list is empty or names none this client knows", () => {
+    for (const statuses of [[], ["archived"]]) {
+      const prefs = sidebarProjectPrefsFromDoc({ projects: { statuses }, issues: {}, order: [] });
+      expect(prefs.projectSettings.statuses).toEqual(DEFAULT_SIDEBAR_PROJECT_SETTINGS.statuses);
+      expect(
+        sidebarProjects(
+          [
+            {
+              id: "p1",
+              title: "Home",
+              status: "in_progress",
+              lead_type: null,
+              lead_id: null,
+              created_at: "2026-10-01T00:00:00Z",
+              updated_at: "2026-10-01T00:00:00Z",
+              archived_at: null,
+            },
+          ],
+          prefs.projectSettings,
+          prefs.projectOrder,
+          "u1",
+        ).map((project) => project.id),
+      ).toEqual(["p1"]);
+    }
+  });
+
   it.each([null, "settings", 42, [1, 2]])("falls back to defaults when the document holds %j", (value) => {
     expect(sidebarProjectPrefsFromDoc({ projects: value, issues: value, order: value })).toEqual({
       projectSettings: DEFAULT_SIDEBAR_PROJECT_SETTINGS,
