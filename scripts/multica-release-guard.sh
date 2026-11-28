@@ -37,11 +37,11 @@ require_command grep
 [[ -d "$AUDIT_DIR" ]] || fail "production audit directory is missing: $AUDIT_DIR"
 [[ -f "$AUDIT_DIR/$COMPOSE_FILE" ]] || fail "Compose file is missing: $AUDIT_DIR/$COMPOSE_FILE"
 
-source_branch=$(git -C "$SOURCE_DIR" branch --show-current)
-source_commit=$(git -C "$SOURCE_DIR" rev-parse HEAD)
-[[ -z "$(git -C "$SOURCE_DIR" status --short)" ]] || fail "development source checkout is dirty"
+source_branch=$(cd "$SOURCE_DIR" && git rev-parse --abbrev-ref HEAD)
+source_commit=$(cd "$SOURCE_DIR" && git rev-parse HEAD)
+[[ -z "$(cd "$SOURCE_DIR" && git status --short)" ]] || fail "development source checkout is dirty"
 
-audit_commit=$(git -C "$AUDIT_DIR" rev-parse HEAD 2>/dev/null || true)
+audit_commit=$(cd "$AUDIT_DIR" && git rev-parse HEAD 2>/dev/null || true)
 [[ -n "$audit_commit" ]] || fail "cannot read audit checkout commit from $AUDIT_DIR"
 [[ -z "$EXPECTED_SOURCE_COMMIT" || "$source_commit" == "$EXPECTED_SOURCE_COMMIT" ]] \
   || fail "source commit does not match EXPECTED_SOURCE_COMMIT"
@@ -70,14 +70,16 @@ printf '%s\n' "$config" | grep -Eq 'docker-compose\.selfhost\.build\.yml|docker-
 
 images=$(printf '%s\n' "$config" | awk '$1 == "image:" {print $2}')
 [[ -n "$images" ]] || fail "Compose has no image services"
-backend_image=$(printf '%s\n' "$images" | grep 'multica-backend:' | head -n 1)
-web_image=$(printf '%s\n' "$images" | grep 'multica-web:' | head -n 1)
+multica_images=$(printf '%s\n' "$images" | grep -E '/multica-(backend|web|collab):')
+[[ -n "$multica_images" ]] || fail "Compose has no Multica service images"
+backend_image=$(printf '%s\n' "$multica_images" | grep 'multica-backend:' | head -n 1)
+web_image=$(printf '%s\n' "$multica_images" | grep 'multica-web:' | head -n 1)
 [[ -n "$backend_image" && -n "$web_image" ]] || fail "backend/web image pair is incomplete"
 
 version_re='^ghcr\.io/[a-z0-9][a-z0-9._-]*/multica-(backend|web|collab):v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 while IFS= read -r image; do
   [[ "$image" =~ $version_re ]] || fail "non-versioned or non-GHCR image: $image"
-done <<< "$images"
+done <<< "$multica_images"
 
 image_owner() {
   local repository=${1%:*}
@@ -89,7 +91,7 @@ web_owner=$(image_owner "$web_image")
 [[ "$backend_owner" == "$web_owner" ]] || fail "backend/web image owners are not paired"
 while IFS= read -r image; do
   [[ "$(image_owner "$image")" == "$backend_owner" ]] || fail "image owners are not paired: $image"
-done <<< "$images"
+done <<< "$multica_images"
 
 backend_tag=${backend_image##*:}
 web_tag=${web_image##*:}
@@ -111,7 +113,8 @@ for service in backend frontend; do
   container_id=$(cd "$AUDIT_DIR" && "${compose[@]}" ps -q "$service")
   [[ -n "$container_id" ]] || fail "$service is not running"
   revision=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container_id")
-  digest=$(docker inspect -f '{{join .RepoDigests "\n"}}' "$container_id" 2>/dev/null || true)
+  image_id=$(docker inspect -f '{{.Image}}' "$container_id")
+  digest=$(docker image inspect -f '{{join .RepoDigests "\n"}}' "$image_id" 2>/dev/null || true)
   [[ -n "$revision" && "$revision" != '<no value>' ]] || fail "$service OCI revision label is missing"
   [[ "$digest" == *'@sha256:'* ]] || fail "$service immutable OCI digest is missing"
   if [[ -z "$oci_revision" ]]; then
@@ -127,9 +130,13 @@ for service in backend frontend; do
   note "$service OCI digest: $digest"
 done
 
+pg_user=$("${compose[@]}" exec -T postgres printenv POSTGRES_USER 2>/dev/null | tr -d '\r' || true)
+pg_db=$("${compose[@]}" exec -T postgres printenv POSTGRES_DB 2>/dev/null | tr -d '\r' || true)
+pg_user=${pg_user:-multica}
+pg_db=${pg_db:-multica}
 active_tasks=$(
   cd "$AUDIT_DIR"
-  "${compose[@]}" exec -T postgres psql -Atqc \
+  "${compose[@]}" exec -T postgres psql -U "$pg_user" -d "$pg_db" -Atqc \
     "SELECT count(*) FROM agent_task_queue WHERE status IN ('queued','dispatched','running','waiting_local_directory','deferred');"
 )
 [[ "$active_tasks" =~ ^[0-9]+$ ]] || fail "could not read active task count"
