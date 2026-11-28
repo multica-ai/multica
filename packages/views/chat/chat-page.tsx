@@ -37,7 +37,7 @@ import { ChatThreadList } from "./components/chat-thread-list";
 import { AppVersionBadge } from "./components/app-version-badge";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
-import { NewChatButton } from "./components/new-chat-button";
+import { ChatCreateMenu } from "./components/chat-create-menu";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
@@ -313,7 +313,7 @@ export function ChatPage() {
   }, [isCurrentChatRoute, workspaceSlug, urlAgent, c.availableAgents, c.agentsSettled]);
 
   const newChatButton = (
-    <NewChatButton
+    <ChatCreateMenu
       agents={c.availableAgents}
       userId={c.user?.id}
       onStart={startNewChat}
