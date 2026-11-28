@@ -334,7 +334,7 @@ export function ChatPage() {
         projects={projects}
         onNewProjectChat={(projectId) => {
           c.handleProjectChange(projectId);
-          startNewChat(c.availableAgents[0] ?? null);
+          setComposingNew(true);
         }}
       />
     </div>
