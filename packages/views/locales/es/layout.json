@@ -167,6 +167,7 @@
       "projects_show_no_project": "Mostrar «Sin proyecto»",
       "projects_show_count": "Número de tareas abiertas",
       "projects_minimal_icons": "Solo iconos predeterminados",
+      "projects_filter_empty": "Ningún proyecto coincide con estos filtros",
       "new_view": "Nueva vista",
       "all_views": "Todas las vistas",
       "view_actions": "Acciones de {{name}}",

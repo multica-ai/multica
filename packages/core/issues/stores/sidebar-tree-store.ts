@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createWorkspaceAwareStorage, registerForWorkspaceRehydration } from "../../platform/workspace-storage";
 import { defaultStorage } from "../../platform/storage";
+import { PROJECT_STATUS_ORDER } from "../../projects/config";
 import type { ProjectStatus } from "../../types";
 
 export type SidebarIssueSort = "updated_at" | "created_at" | "priority" | "status" | "title" | "due_date";
@@ -49,6 +50,19 @@ export const DEFAULT_SIDEBAR_PROJECT_SETTINGS: SidebarProjectSettings = {
   showNoProject: true,
   minimalIcons: false,
 };
+
+const PROJECT_STATUSES = new Set<string>(PROJECT_STATUS_ORDER);
+
+/**
+ * Statuses the sidebar actually lists. A stored list that names nothing this
+ * client shows — including `[]`, which the display chips used to save — is
+ * the default set. An empty whitelist hides every project and leaves only
+ * "No project", which reads as the projects having disappeared.
+ */
+export function shownSidebarProjectStatuses(statuses: readonly string[] | undefined): ProjectStatus[] {
+  const selected = (statuses ?? []).filter((status): status is ProjectStatus => PROJECT_STATUSES.has(status));
+  return selected.length > 0 ? selected : [...DEFAULT_SIDEBAR_PROJECT_SETTINGS.statuses];
+}
 
 /** How many rows a capped sidebar section shows before "Show more". */
 export type SidebarSectionLimit = 5 | 10 | 20;
@@ -215,7 +229,11 @@ export const useSidebarTreeStore = create<SidebarTreeState>()(
           ...INITIAL,
           ...p,
           issueSettings: { ...DEFAULT_SIDEBAR_ISSUE_SETTINGS, ...p.issueSettings },
-          projectSettings: { ...DEFAULT_SIDEBAR_PROJECT_SETTINGS, ...p.projectSettings },
+          projectSettings: {
+            ...DEFAULT_SIDEBAR_PROJECT_SETTINGS,
+            ...p.projectSettings,
+            statuses: shownSidebarProjectStatuses(p.projectSettings?.statuses),
+          },
           inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, ...p.inboxSettings },
         };
       },

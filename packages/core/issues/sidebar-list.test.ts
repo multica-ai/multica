@@ -254,6 +254,12 @@ describe("sidebarProjects", () => {
     ]);
   });
 
+  it("treats an empty status list as the default set", () => {
+    expect(
+      sidebarProjects(projects, { ...DEFAULT_SIDEBAR_PROJECT_SETTINGS, statuses: [] }, [], "u1").map((p) => p.id),
+    ).toEqual(["p1", "p2", "p4"]);
+  });
+
   it("filters by status and lead, and sorts by name", () => {
     const settings: SidebarProjectSettings = {
       ...DEFAULT_SIDEBAR_PROJECT_SETTINGS,

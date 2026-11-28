@@ -163,6 +163,7 @@
       "projects_show_no_project": "「プロジェクトなし」を表示",
       "projects_show_count": "未完了タスク数",
       "projects_minimal_icons": "デフォルトのアイコンのみ",
+      "projects_filter_empty": "フィルターに一致するプロジェクトはありません",
       "new_view": "新規ビュー",
       "all_views": "すべてのビュー",
       "view_actions": "{{name}} の操作",

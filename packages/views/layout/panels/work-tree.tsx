@@ -348,6 +348,11 @@ export function ProjectsSection({
       >
         <SortableContext items={topIds} strategy={verticalListSortingStrategy}>
           <PanelList>
+            {projects.length === 0 && totalProjects > 0 ? (
+              <li className="flex h-[26px] items-center px-2 text-caption text-faint-foreground">
+                <span className="min-w-0 truncate">{t(($) => $.panels.work.projects_filter_empty)}</span>
+              </li>
+            ) : null}
             {rows.map((row) =>
               row.kind === "no_project" ? (
                 <NoProjectTreeItem
