@@ -18,6 +18,28 @@
     "agent": "Agent",
     "member": "Membre"
   },
+  "dispatch_panel": {
+    "title": "Décomposer le travail",
+    "row_placeholder": "Titre de la sous-tâche",
+    "remove_row": "Supprimer la ligne",
+    "empty_hint": "Ajoutez des lignes ou collez un plan.",
+    "run_hint": "Les sous-tâches assignées à un agent démarrent dès la sauvegarde.",
+    "paste_toggle": "Coller un plan",
+    "paste_placeholder": "Une sous-tâche par ligne. Les cases à cocher Markdown (- [ ]) fonctionnent.",
+    "parse_button": "Ajouter les lignes",
+    "paste_cancel": "Annuler",
+    "add_row": "Ajouter une ligne",
+    "cancel": "Annuler",
+    "saving": "Création…",
+    "save": "Créer les sous-tâches",
+    "unassigned": "Non assigné",
+    "picker_search_placeholder": "Rechercher des membres ou agents...",
+    "group_agents": "Agents",
+    "group_members": "Membres",
+    "toast_saved": "{{count}} sous-tâches créées",
+    "toast_partial": "{{created}} créées ; {{failed}} en échec, conservées comme brouillons",
+    "toast_failed": "Échec de la création. Vos brouillons sont conservés."
+  },
   "archive_dialog": {
     "title": "Archiver ce squad ?",
     "description": "« {{name}} » sera archivé. Les tâches actuellement assignées à ce squad seront transférées à son chef. Cette action est irréversible — créez un nouveau squad si vous avez besoin de rétablir ce routage.",

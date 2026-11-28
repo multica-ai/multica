@@ -18,6 +18,28 @@
     "agent": "Agent",
     "member": "Member"
   },
+  "dispatch_panel": {
+    "title": "Break down work",
+    "row_placeholder": "Sub-task title",
+    "remove_row": "Remove row",
+    "empty_hint": "Add rows manually or paste a plan.",
+    "run_hint": "Sub-tasks assigned to an agent start as soon as you save.",
+    "paste_toggle": "Paste a plan",
+    "paste_placeholder": "One sub-task per line. Markdown checklists (- [ ]) work too.",
+    "parse_button": "Add rows",
+    "paste_cancel": "Cancel",
+    "add_row": "Add row",
+    "cancel": "Cancel",
+    "saving": "Creating...",
+    "save": "Create sub-tasks",
+    "unassigned": "Unassigned",
+    "picker_search_placeholder": "Search members or agents...",
+    "group_agents": "Agents",
+    "group_members": "Members",
+    "toast_saved": "Created {{count}} sub-tasks",
+    "toast_partial": "Created {{created}}; {{failed}} failed and were kept as drafts",
+    "toast_failed": "Creation failed. Your drafts are kept."
+  },
   "archive_dialog": {
     "title": "Archive this squad?",
     "description": "\"{{name}}\" will be archived. Issues currently assigned to this squad will be transferred to its leader. This can't be undone — create a new squad if you need the routing back.",

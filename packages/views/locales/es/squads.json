@@ -18,6 +18,28 @@
     "agent": "Agente",
     "member": "Miembro"
   },
+  "dispatch_panel": {
+    "title": "Desglosar el trabajo",
+    "row_placeholder": "Título de la subtarea",
+    "remove_row": "Eliminar fila",
+    "empty_hint": "Añade filas manualmente o pega un plan.",
+    "run_hint": "Las subtareas asignadas a un agente comienzan al guardar.",
+    "paste_toggle": "Pegar un plan",
+    "paste_placeholder": "Una subtarea por línea. Las casillas Markdown (- [ ]) también funcionan.",
+    "parse_button": "Añadir filas",
+    "paste_cancel": "Cancelar",
+    "add_row": "Añadir fila",
+    "cancel": "Cancelar",
+    "saving": "Creando…",
+    "save": "Crear subtareas",
+    "unassigned": "Sin asignar",
+    "picker_search_placeholder": "Buscar miembros o agentes...",
+    "group_agents": "Agentes",
+    "group_members": "Miembros",
+    "toast_saved": "Se crearon {{count}} subtareas",
+    "toast_partial": "Se crearon {{created}}; {{failed}} fallaron y se conservaron como borrador",
+    "toast_failed": "Error al crear. Tus borradores se conservan."
+  },
   "archive_dialog": {
     "title": "¿Archivar este squad?",
     "description": "\"{{name}}\" se archivará. Las tareas asignadas actualmente a este squad se transferirán a su líder. Esto no se puede deshacer: crea un squad nuevo si necesitas recuperar el enrutado.",

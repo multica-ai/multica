@@ -18,6 +18,28 @@
     "agent": "에이전트",
     "member": "멤버"
   },
+  "dispatch_panel": {
+    "title": "작업 분해",
+    "row_placeholder": "하위 작업 제목",
+    "remove_row": "행 삭제",
+    "empty_hint": "행을 직접 추가하거나 계획을 붙여넣으세요.",
+    "run_hint": "에이전트에 할당된 하위 작업은 저장 즉시 시작됩니다.",
+    "paste_toggle": "계획 붙여넣기",
+    "paste_placeholder": "한 줄에 하나의 하위 작업. Markdown 체크리스트(- [ ])도 지원합니다.",
+    "parse_button": "행 추가",
+    "paste_cancel": "취소",
+    "add_row": "행 추가",
+    "cancel": "취소",
+    "saving": "생성 중…",
+    "save": "하위 작업 생성",
+    "unassigned": "미할당",
+    "picker_search_placeholder": "멤버 또는 에이전트 검색...",
+    "group_agents": "에이전트",
+    "group_members": "멤버",
+    "toast_saved": "하위 작업 {{count}}개를 생성했습니다",
+    "toast_partial": "{{created}}개 생성, {{failed}}개 실패. 실패분은 초안으로 남겨두었습니다",
+    "toast_failed": "생성에 실패했습니다. 초안은 보존됩니다."
+  },
   "archive_dialog": {
     "title": "이 스쿼드를 보관할까요?",
     "description": "\"{{name}}\"이(가) 보관됩니다. 현재 이 스쿼드에 할당된 태스크는 리더에게 이전됩니다. 이 작업은 되돌릴 수 없습니다. 라우팅을 다시 쓰려면 새 스쿼드를 만드세요.",
