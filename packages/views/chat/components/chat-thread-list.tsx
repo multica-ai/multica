@@ -716,9 +716,15 @@ export function ChatThreadList({
   }
 
   return (
-    <>
+    <div className="flex h-full min-h-0 flex-col">
       {hasProjectGroups && (
-        <section data-chat-section="projects" className="mt-1">
+        <section
+          data-chat-section="projects"
+          className={cn(
+            "scrollbar-slim overflow-y-auto pt-1",
+            ungroupedSessions.length > 0 ? "max-h-[45%] shrink-0" : "min-h-0 flex-1",
+          )}
+        >
           <div className="px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
             {tLayout(($) => $.nav.projects)}
           </div>
@@ -744,18 +750,26 @@ export function ChatThreadList({
         </section>
       )}
       {ungroupedSessions.length > 0 && (
-        <section data-chat-section="history" className={cn(hasProjectGroups && "mt-3")}>
+        <section
+          data-chat-section="history"
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            hasProjectGroups && "mt-3",
+          )}
+        >
           {hasProjectGroups && (
-            <div className="px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
+            <div className="shrink-0 px-3 pb-1 text-micro font-semibold uppercase tracking-wide text-faint-foreground">
               {t(($) => $.window.history_group)}
             </div>
           )}
-          <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
+          <div className="min-h-0 flex-1">
+            <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />
+          </div>
         </section>
       )}
-      {archivedEntry}
+      {archivedEntry && <div className="shrink-0">{archivedEntry}</div>}
       {rowContextMenu}
-    </>
+    </div>
   );
 }
 
