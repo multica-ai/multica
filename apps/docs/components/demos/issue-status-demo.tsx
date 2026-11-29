@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Sortir du Backlog", "En cours → Relecture", "Terminer"],
     caption: "Chaque statut appartient à une catégorie de cycle de vie et enregistre chaque transition dans l'historique.",
   },
+  "pt-BR": {
+    title: "Mover uma tarefa entre categorias de status",
+    chapters: ["Backlog → Ativo", "Em andamento → Em revisão", "Marcar Concluído"],
+    caption: "Cada status pertence a uma categoria de ciclo de vida (não iniciado, iniciado, concluído, encerrado) e registra as transições na linha do tempo de atividades.",
+  },
 };
 
 export function IssueStatusDemo() {

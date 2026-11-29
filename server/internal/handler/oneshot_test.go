@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -90,7 +91,30 @@ func TestOneShotSubmissionClaimAndCompletion(t *testing.T) {
 	}
 
 	testutil.Call(t, testHandler.StartTask, daemonTaskRequest(t, "/start", id, map[string]any{})).Want(200)
-	testutil.Call(t, testHandler.ReportTaskMessages, daemonTaskRequest(t, "/messages", id, TaskMessageBatchRequest{Messages: []TaskMessageRequest{{Seq: 1, Type: "text", Content: "Reviewing patch."}}})).Want(200)
+	dbfx.Exec(t, `UPDATE agent SET tool_details_visibility = 'restricted' WHERE id = $1`, queued.AgentID)
+	var messageMu sync.Mutex
+	var toolEvent events.Event
+	testHandler.Bus.Subscribe(protocol.EventTaskMessage, func(e events.Event) {
+		if e.TaskID != id {
+			return
+		}
+		payload, ok := e.Payload.(protocol.TaskMessagePayload)
+		if ok && payload.Type == "tool_use" {
+			messageMu.Lock()
+			toolEvent = e
+			messageMu.Unlock()
+		}
+	})
+	testutil.Call(t, testHandler.ReportTaskMessages, daemonTaskRequest(t, "/messages", id, TaskMessageBatchRequest{Messages: []TaskMessageRequest{
+		{Seq: 1, Type: "text", Content: "Reviewing patch."},
+		{Seq: 2, Type: "tool_use", Tool: "Read", Input: map[string]any{"path": "fixture.txt"}},
+	}})).Want(200)
+	messageMu.Lock()
+	receivedToolEvent := toolEvent
+	messageMu.Unlock()
+	if receivedToolEvent.MemberPrivateUserID != testUserID || !receivedToolEvent.ToolDetailsRestricted || !receivedToolEvent.ToolDetailReaders[testUserID] {
+		t.Fatalf("one-shot message lost owner privacy or tool audience: %+v", receivedToolEvent)
+	}
 
 	var delivered events.Event
 	testHandler.Bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {

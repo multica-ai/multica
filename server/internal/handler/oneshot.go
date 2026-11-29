@@ -89,7 +89,7 @@ func (h *Handler) CreateOneShotTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "runtime not found")
 		return
 	}
-	if !canUseRuntimeForAgent(member, runtime) {
+	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, 403, "you do not have access to this runtime")
 		return
 	}

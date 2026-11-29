@@ -1,0 +1,49 @@
+---
+title: Como o Multica funciona
+description: O Multica registra e coordena o trabalho; os computadores conectados o executam.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { RunPathDemo } from "@/components/demos/run-path-demo";
+
+Quando você atribui uma tarefa a um agente, o Multica cria uma execução que um runtime em um computador conectado assume. O runtime invoca uma ferramenta de código com IA local e grava o progresso e os resultados de volta na tarefa original.
+
+## O caminho completo de uma execução
+
+<RunPathDemo />
+
+1. **A tarefa fornece o contexto.** A tarefa reúne a descrição do trabalho, a discussão e o responsável. Quando é atribuída a um agente, o sistema usa as instruções, o modelo, as skills e a configuração de runtime desse agente.
+2. **O Multica cria uma execução.** A execução entra na fila; se nenhum runtime estiver online, ela aguarda lá.
+3. **Um runtime assume a execução.** Um runtime online em um computador conectado assume a execução e invoca a ferramenta de código com IA configurada para o agente.
+4. **A ferramenta de código com IA executa localmente.** A ferramenta lê o diretório de trabalho, executa comandos e produz os resultados.
+5. **Os resultados são gravados de volta na tarefa.** Progresso, comentários e resultados aparecem na linha do tempo e no log de execução da tarefa.
+
+Para ver a lista completa de tarefas, agentes, execuções e runtimes e como eles se relacionam, consulte [Conceitos principais](/concepts).
+
+## A fronteira entre dados e execução
+
+| Multica | Computador conectado |
+|---|---|
+| Espaços de trabalho, tarefas, comentários e status | Ferramentas de código com IA e suas credenciais |
+| Configuração de agentes e skills | Diretórios de código e arquivos locais |
+| Status, registros e resultados das execuções | Alterações reais em arquivos e execução de comandos |
+
+Essa fronteira é a mesma no Multica Cloud e em implantações auto-hospedadas.
+
+<Callout type="warning">
+Uma exceção: qualquer valor salvo no `custom_env` de um agente é armazenado no servidor do Multica e enviado ao runtime no momento da execução. Não coloque em `custom_env` segredos que nunca possam sair do seu computador.
+</Callout>
+
+## Como os agentes são acionados
+
+Os agentes nunca iniciam trabalho por conta própria — toda execução é disparada por uma ação explícita: atribuir uma tarefa, mencionar o agente com `@` em um comentário, conversar com ele diretamente no chat ou usar uma Automação. Para saber como escolher entre essas opções e conhecer as regras que elas compartilham, consulte [Coloque agentes para trabalhar](/triggering-agents).
+
+## Conclusão de uma execução e conclusão da tarefa
+
+Quando o log de execução mostra Concluído, isso significa apenas que aquela execução terminou. A tarefa ainda pode receber novas discussões, requisitos adicionais ou outro acionamento de agente; considerá-la concluída depende do progresso real do trabalho e do seu status.
+
+## Próximos passos
+
+- [Daemon e runtimes](/daemon-runtimes) — como os computadores se conectam ao Multica e o que acontece quando runtimes ficam online ou offline.
+- [Execuções](/tasks) — status das execuções, novas tentativas e regras de cancelamento.
+- [Atribuir tarefas a agentes](/assigning-issues) — a forma mais comum de colaborar.

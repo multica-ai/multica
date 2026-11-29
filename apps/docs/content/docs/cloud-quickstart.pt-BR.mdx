@@ -1,0 +1,112 @@
+---
+title: Início rápido
+description: Conecte um computador, crie seu primeiro agente e faça-o concluir sua primeira tarefa.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+<Callout type="info">
+Antes que um agente possa executar tarefas, o computador que o roda precisa ter pelo menos uma [ferramenta de código com IA suportada](/providers) instalada e conectada — por exemplo, Claude Code, Codex ou Cursor. O Multica não distribui essas ferramentas.
+</Callout>
+
+<Steps>
+<Step>
+
+## Entre e abra seu espaço de trabalho [#1-sign-in-and-open-your-workspace]
+
+Entre pela web ([multica.ai](https://multica.ai)) ou pelo [Multica Desktop](https://multica.ai/download). Tanto códigos de verificação por e-mail quanto login com Google são suportados. Se você entrar pelo Desktop, a próxima etapa pode conectar este computador automaticamente; pela web, você faz a conexão pela linha de comando.
+
+</Step>
+<Step>
+
+## Conecte um computador [#2-connect-a-computer]
+
+Os agentes executam o trabalho nos computadores que você conecta. Abra **Runtimes** em **Equipe de IA** na barra lateral:
+
+- **Com o Desktop**: o Desktop registra automaticamente este computador como um runtime e detecta as ferramentas de código com IA instaladas. Para uma ferramenta que você acabou de instalar, clique em **Atualizar** para detectá-la novamente.
+- **Com a web, ou para adicionar outro computador**: clique em **Adicionar** no canto superior direito, escolha **Outra máquina ou servidor** e execute os dois comandos exibidos no diálogo em um terminal do computador de destino:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+multica setup
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup
+```
+
+</Tab>
+</Tabs>
+
+O comando `multica setup` abre o navegador para concluir o login e deixa o daemon rodando em segundo plano. Assim que o daemon ficar online, o diálogo geralmente detecta o computador em menos de um minuto.
+
+**Verificação de sucesso**: um computador online aparece na lista de runtimes.
+
+![Diálogo para adicionar computador: dois comandos e o aviso aguardando detecção](/images/docs/quickstart-add-computer.webp)
+
+<Callout type="info">
+Os comandos de conexão mudam um pouco em instâncias auto-hospedadas — consulte o [Início rápido de auto-hospedagem](/self-host-quickstart).
+</Callout>
+
+</Step>
+<Step>
+
+## Crie um agente [#3-create-an-agent]
+
+Abra **Agentes** em **Equipe de IA** na barra lateral e clique em **Novo agente**. Escolha uma ferramenta de código com IA no computador que você acabou de conectar, informe um nome e clique em **Criar agente**. O runtime e o nome são os únicos campos obrigatórios.
+
+Se preferir não escrever a configuração manualmente, clique em **Deixar a IA escrever** na página de configuração: o Construtor de Agentes faz algumas perguntas e preenche tudo para você. Isso exige que o runtime selecionado esteja online. Todo o restante pode ser ajustado depois — consulte [Criar e configurar um agente](/agents-create).
+
+**Verificação de sucesso**: seu agente aparece na lista de agentes com status online.
+
+</Step>
+<Step>
+
+## Entregue sua primeira tarefa [#4-hand-it-your-first-issue]
+
+Clique em **Nova tarefa** no topo da barra lateral (ou pressione `C`). No modo padrão com agente:
+
+1. Em **Criada por**, selecione o agente que você acabou de criar.
+2. Descreva o trabalho em uma ou duas frases, por exemplo: "Explique como este espaço de trabalho pode ser usado."
+3. Envie. O Multica cria a tarefa, define o agente como responsável e inicia a execução imediatamente.
+
+![Diálogo de nova tarefa no modo agente: Criada por definido como Multica Assistant](/images/docs/quickstart-new-issue.webp)
+
+</Step>
+<Step>
+
+## Acompanhe o progresso e os resultados [#5-watch-progress-and-results]
+
+Após enviar, abra a tarefa: o log de execução mostra o status da execução, e o progresso e as respostas do agente aparecem na linha do tempo.
+
+**Verificação de sucesso**: o status no log de execução muda para Concluído e a resposta do agente aparece na linha do tempo. Para ver a transcrição completa, clique em **Ver transcrição**.
+
+![Resposta do agente na tarefa e log de execução concluído](/images/docs/quickstart-run-result.webp)
+
+</Step>
+</Steps>
+
+## Problemas comuns
+
+| Sintoma | O que verificar primeiro |
+|---|---|
+| Nenhum runtime encontrado | Confirme se a ferramenta de código com IA está instalada e funciona no terminal. No Desktop, clique em **Atualizar**; no fluxo via CLI, execute `multica setup` novamente. |
+| Runtime aparece offline | Mantenha o Desktop aberto; no fluxo via CLI, execute `multica daemon status` e, se não estiver em execução, `multica daemon start`. |
+| Tarefa permanece na fila | Confirme se o runtime usado pelo agente está online. Quando um runtime atinge seu limite de concorrência, novas execuções ficam na fila. |
+
+Para mais cenários, consulte [Solução de problemas](/troubleshooting).
+
+## Próximos passos
+
+- [Conceitos principais](/concepts) — conheça todos os objetos principais do Multica em três minutos.
+- [Como o Multica funciona](/how-multica-works) — como tarefas, agentes, runtimes e cada execução se relacionam.
+- [Coloque agentes para trabalhar](/triggering-agents) — além da atribuição, você pode iniciar um agente com uma @menção, um chat ou uma Automação.

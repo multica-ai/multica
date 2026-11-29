@@ -1,0 +1,26 @@
+---
+title: Coloque agentes para trabalhar
+description: Escolha como iniciar o trabalho, repassar demandas ou pedir ajuda.
+---
+
+import { TriggerChooserDemo } from "@/components/demos/trigger-chooser-demo";
+
+Comece pelo que você quer que o agente faça. Você pode dar a ele a responsabilidade por uma tarefa, pedir ajuda em uma solicitação pontual ou organizar trabalhos recorrentes.
+
+<TriggerChooserDemo />
+
+| O que você precisa | O que usar |
+|---|---|
+| Fazer um agente assumir uma tarefa | [Atribua a tarefa](/assigning-issues) a um agente ou squad. |
+| Pedir ajuda sem alterar o responsável | [Mencione um agente com @](/mentioning-agents) em um comentário ou responda ao comentário dele para continuar. |
+| Enviar o mesmo tipo de pedido com frequência | Salve uma [ação rápida](/quick-actions), como Revisão de código, e use-a a partir da tarefa. |
+| Passar o trabalho por uma sequência repetível de etapas | Escolha um [fluxo de trabalho](/workflows) de projeto e quem assume em cada etapa. |
+| Fazer uma pergunta sem criar uma tarefa | Inicie um [chat](/chat) com o agente. |
+| Iniciar trabalho recorrente por horário ou evento externo | Crie uma [automação](/autopilots). |
+| Fazer um agente voltar a uma tarefa mais tarde | Adicione um [despertar](/issue-wakeups) à tarefa com um horário ou evento para aguardar. |
+
+Você só pode acionar agentes que tem permissão para executar. Em comentários, confira a prévia de disparo antes de enviar; use `/note` quando quiser deixar uma mensagem sem acordar nenhum agente. Uma tarefa em `backlog` aguarda até que você esteja pronto para iniciá-la.
+
+## Acompanhe o progresso
+
+Acompanhe as respostas no local onde o trabalho começou: na tarefa ou no chat. Abra o [registro de execução](/tasks) para ver o progresso do agente, interrompê-lo ou tentar novamente. Se o trabalho não tiver começado, verifique se o computador do agente está online; [Solução de problemas](/troubleshooting) traz os próximos passos.

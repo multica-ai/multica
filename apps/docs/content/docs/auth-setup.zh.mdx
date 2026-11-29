@@ -1,12 +1,12 @@
 ---
 title: 登录与注册
-description: 配置邮箱验证码、Google 登录和新用户注册范围。
+description: 配置邮箱验证码、Google 登录、新用户注册范围与实例访问白名单。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica 默认使用邮箱验证码登录，也可以增加 Google OAuth。已经存在的用户始终可以再次登录；注册限制只决定是否允许创建新账号。
+Multica 默认使用邮箱验证码登录，也可以增加 Google OAuth。注册限制只决定是否允许创建新账号；除非同时配置了全实例访问白名单 `ACCESS_ALLOWED_EMAILS`，否则已有用户始终可以再次登录。
 
 ## 邮箱验证码
 
@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-验证码必须是 6 位数字。`APP_ENV=production` 时固定验证码会被忽略。
+验证码必须是 6 位数字。固定验证码仅在 `APP_ENV` 明确设为 `development`、`dev`、`local` 或 `test` 时生效；`APP_ENV` 为空、`production`、`prod`、`staging` 或其他任何值时均会被忽略。
 
 <Callout type="warning">
 不要在公网实例中启用固定验证码。生产环境的组合是 `APP_ENV=production` 加空的 `MULTICA_DEV_VERIFICATION_CODE`。
@@ -169,6 +169,24 @@ ALLOWED_EMAILS=partner@example.net
 普通受邀人无需再加入 `ALLOWED_EMAILS`，也无需重启服务器。账号创建后，仍需通过正常邀请流程接受邀请才能加入工作区。
 
 撤销邀请不会删除通过该邀请创建的账号，也不会阻止该已有账号登录。
+
+<Callout type="info">
+工作区邀请仅绕过注册限制（`ALLOW_SIGNUP`、`ALLOWED_EMAILS`、`ALLOWED_EMAIL_DOMAINS`）。当实例配置了 `ACCESS_ALLOWED_EMAILS` 时，邀请不会绕过访问白名单。
+</Callout>
+
+## 实例访问白名单
+
+如果需要限制哪些账号可以登录并使用整个实例（包括已有账号和受邀用户），可配置 `ACCESS_ALLOWED_EMAILS`。条目用逗号分隔、不区分大小写，每一项为完整邮箱或匹配整个域名的 `*@domain`：
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **默认留空**：不做全实例访问限制，仅按上述注册限制生效。
+- **登录与 API 校验**：优先于注册限制检查。邮箱验证码和 Google 登录会直接拒绝未命中名单的邮箱；未命中名单的账号发起的所有认证 API 请求都会返回 `403`（`code: "access_not_allowed"`），涵盖浏览器会话、个人访问令牌、守护进程令牌和智能体任务令牌。WebSocket 连接同样会被拒绝：通过会话 Cookie 认证的握手直接返回 `403`，在首条消息中认证的客户端会收到同样的错误后被断开。已登录的 Web 和 Desktop 会话会被退出，并在登录页显示访问受限提示。
+- **IM 渠道与排队运行**：已绑定 IM 渠道的消息和 Slack 斜杠命令会在创建对话、任务或运行前被拒绝；由名单外账号发起的排队运行会在守护进程领取时、启动前被判定为失败。
+- **域名匹配与格式校验**：`*@example.com` 只匹配 `example.com`，不会匹配 `dev.example.com` 等子域名，需单独列出；国际化域名须写成 ASCII 形式（`xn--...`）。任何格式错误的条目（如省略 `*@` 的 `example.com`）都会阻止后端启动。
+- **生效方式**：修改 `ACCESS_ALLOWED_EMAILS` 后需重启 API 服务。
 
 ## 登录有效期
 
