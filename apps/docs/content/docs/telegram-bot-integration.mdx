@@ -125,60 +125,88 @@ Without object storage, the Bot answers media with the unsupported-message notic
 
 ## Optional private-chat menus
 
-Owners/admins can include a `menu` in the existing
-`POST /api/workspaces/{id}/telegram/install?agent_id=…` request alongside
-`bot_token`. This is API configuration; the settings UI does not edit menus.
-For example, the non-secret `menu` field can be:
+Workspace owners and admins can open an agent's **Messaging** section, choose
+**Private-chat menu...** from the Telegram card's management menu, and edit pages,
+buttons and fixed requests. The shared editor is available on web and desktop.
+It validates inputs inline and lets you reorder pages and buttons. Menu preview
+is not included.
+
+Choose **Selected bound members** or **All bound members**. The member picker
+shows names, avatars and binding dates for this bot. Unbound members cannot be
+newly selected; copy the bot link and ask them to message it privately and follow
+the binding link. A previously selected member who unbinds remains visible with
+a warning and cannot use the menu. All-bound mode includes future bindings.
+Every navigation or business click rechecks binding, current workspace membership
+and permission to invoke the agent. Menus never run in groups.
+
+Saving also registers each page command with Telegram's
+[setMyCommands](https://core.telegram.org/bots/api#setmycommands), scoped to each
+member's private chat. Removing members from the audience, unbinding, leaving
+the workspace, disconnecting the installation or removing the menu clears the
+corresponding scopes with `deleteMyCommands`. Global and group scopes are untouched.
+Deleting a scope may reveal commands inherited from Telegram's broader scopes.
+
+The editor distinguishes a saved menu from failed command syncs and offers
+**Retry sync**. Results are returned per member, including rate-limit retry
+information. No sync state or persistent retry queue is stored. Bindings register
+commands automatically. Reconnecting or rotating a token preserves the menu when
+`menu` is omitted. Switching bots also synchronizes the new bot and attempts to
+clear the old bot; old-token failures are logged without blocking the switch.
+Members who have not started the new bot may see `chat not found`. Their first
+private message in the new polling connection retries command registration once;
+normal inbound messages continue even if synchronization fails.
+
+For API clients, owners/admins authenticated as humans can use
+`GET/PATCH /api/workspaces/{id}/telegram/installations/{installationId}/menu`.
+GET returns `menu` and workspace member candidates with a nullable `bound_at`;
+responses never expose bot tokens or raw Telegram user/chat IDs. PATCH replaces
+`menu`, `{ "menu": null }` removes it, and `{}` retries command synchronization
+without changing configuration. The install request accepts the same optional
+`menu`; an omitted field preserves it, while explicit `null` removes it.
 
 ```json
 {
-  "private_chat_ids": [123456789],
-  "root_text": "Choose a category",
-  "back_text": "Back",
-  "pages": [{
-    "command": "tasks",
-    "title": "Tasks",
-    "actions": [{
-      "id": "status",
-      "label": "Task status",
-      "request": "Ask which task I want to check, then wait for my answer."
+  "menu": {
+    "audience": { "mode": "all_bound" },
+    "root_text": "Choose a category",
+    "back_text": "Back",
+    "pages": [{
+      "command": "tasks",
+      "title": "Tasks",
+      "actions": [{
+        "id": "status",
+        "label": "Task status",
+        "request": "Ask which task I want to check, then wait for my answer."
+      }]
     }]
-  }]
+  }
 }
 ```
 
-Use the member's private-chat ID; do not publish it or the bot token. An omitted
-`menu` or empty `private_chat_ids` disables menus. Reinstalling/rotating a token
-replaces the config: resend the definition to retain it.
+For selected members, use `audience: { "mode": "selected", "user_ids": [...] }`
+with Multica user IDs from the candidate list. New selections must already be
+bound to this installation. An empty selected audience grants access to nobody.
+
 
 In an allowed private chat, `/tasks` shows inline buttons. Navigation edits the
-menu without running an agent. A business button sends its fixed `request` to
-the installation's agent as the clicking member, through normal permission and
-persistent deduplication checks. Navigation also checks account binding,
-workspace membership, and agent access. Menus are installation-specific and
-never enabled in groups. Requests do not grant extra permissions: parameter
-questions and business confirmations remain the agent/tool policy's responsibility.
+menu without invoking an agent. A business button submits its fixed request as
+the clicking member through normal permission and persistent deduplication checks.
+Parameter questions and business confirmations remain the agent/tool policy's
+responsibility; menus grant no additional tool permissions.
 
-Commands/action IDs use 1–24 lowercase ASCII letters, digits, or underscores;
-`root`, `new`, `clear`, and `issue` are reserved commands. Limits are 32 pages,
-32 actions per page, and 100 private chats. Titles/labels/requests are limited to
-128/64/4096 UTF-8 bytes; root/back text to 512/64 bytes. Menus expire after
-15 minutes or a polling-channel restart. A page accepts one business submission
-until the member returns to the category menu. Duplicate callbacks are
-acknowledged without resubmitting. One channel retains at most 128 menus and
-256 callback IDs per menu.
+Commands/action IDs use 1–24 lowercase ASCII letters, digits or underscores;
+`root`, `new`, `clear` and `issue` are reserved page commands. Limits are 32 pages,
+32 actions per page and 100 selected members. Titles allow 128 Unicode characters;
+labels/requests allow 64/4096 UTF-8 bytes and root/back text 512/64 bytes.
+Menus expire after 15 minutes or a polling-channel restart. Each page accepts one
+business submission until the member returns to the category menu. One channel
+retains at most 128 menus and 256 callback IDs per menu.
 
-Menu acknowledgement, edit, and notice errors are logged without restarting
-polling; later ordinary messages can still arrive. A failed acknowledgement
-does not submit the business request, and the update is acknowledged by the next
-polling offset. There is no automatic retry guarantee. A handler infrastructure
-error still reconnects the channel and loses its in-memory menu state: replayed
-clicks from the old menu are rejected rather than resubmitted. Check task status
-before opening a fresh menu and deliberately submitting another request.
-
-Register matching slash-command labels separately using Telegram's
-[setMyCommands](https://core.telegram.org/bots/api#setmycommands), with chat scope
-for particular private chats. Multica does not change global command menus.
+Menu ACK, edit and notice errors are logged without restarting polling. A failed
+ACK skips the business request and the next polling offset confirms the update;
+there is no automatic business-request retry. Handler infrastructure errors still
+reconnect the channel and discard its in-memory menus. Replayed old clicks are
+rejected. Check task status before deliberately submitting a new request.
 
 ## Manage connections
 

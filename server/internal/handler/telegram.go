@@ -28,13 +28,23 @@ type TelegramInstallationResponse struct {
 	InstalledAt     string                    `json:"installed_at"`
 	CreatedAt       string                    `json:"created_at"`
 	UpdatedAt       string                    `json:"updated_at"`
+	MenuPageCount   int                       `json:"menu_page_count"`
 	SyncResults     []telegram.MenuSyncResult `json:"sync_results,omitempty"`
 }
 
 func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstallationResponse {
 	info := telegram.DecodePublicConfig(row.Config)
+	var menu struct {
+		Menu *telegram.MenuConfig `json:"menu"`
+	}
+	_ = json.Unmarshal(row.Config, &menu)
+	pages := 0
+	if menu.Menu != nil {
+		pages = len(menu.Menu.Pages)
+	}
 	return TelegramInstallationResponse{
 		ID:              uuidToString(row.ID),
+		MenuPageCount:   pages,
 		WorkspaceID:     uuidToString(row.WorkspaceID),
 		AgentID:         uuidToString(row.AgentID),
 		BotID:           info.BotID,

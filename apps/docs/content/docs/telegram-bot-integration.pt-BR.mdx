@@ -123,6 +123,14 @@ Sem armazenamento de objetos, o bot responde a mídias com o aviso de mensagem n
 </Accordion>
 </Accordions>
 
+## Menus opcionais em conversas privadas
+
+Proprietários e administradores podem abrir **Menu privado...** no menu de gerenciamento do cartão Telegram, na página do agente. O editor compartilhado entre web e desktop permite editar e reordenar páginas e botões. Escolha membros vinculados a este bot ou todos os membros vinculados. Membros não vinculados ficam desativados; copie o link do bot para orientá-los a enviar uma mensagem privada e seguir o link de vinculação. Quem desfizer o vínculo aparece com um aviso e perde o acesso.
+
+Salvar sincroniza os comandos de cada conversa privada. Vincular, desvincular e sair do workspace também atualiza os comandos. Renovar o token preserva o menu. Trocar de bot sincroniza o novo e tenta limpar o antigo. Após `chat not found`, a primeira mensagem privada na nova conexão repete a sincronização. Falhas são exibidas por membro com opção de tentar novamente, sem fila persistente e sem interromper mensagens recebidas. Os escopos globais e de grupos não mudam.
+
+`GET/PATCH /api/workspaces/{id}/telegram/installations/{installationId}/menu` exige um administrador humano. `menu: null` remove; omitir o campo preserva a configuração; PATCH `{}` repete a sincronização. As respostas não expõem tokens nem IDs brutos do Telegram. Os botões enviam pedidos fixos como o membro que clicou, sujeitos às permissões existentes. As confirmações de negócio continuam sob responsabilidade do agente e das ferramentas. Não há prévia do menu nesta versão.
+
 ## Gerenciar conexões
 
 Abra **Configurações → Mensageria** para ver os agentes conectados agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**. Proprietários e administradores do espaço de trabalho podem desconectar o bot pelo menu de gerenciamento nesse local. Desconectar interrompe o long polling e as respostas de saída, mas preserva as conversas e os registros de auditoria no Multica.

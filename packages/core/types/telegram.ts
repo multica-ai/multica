@@ -5,6 +5,8 @@
  * future MUST default to optional so older desktop builds keep parsing the
  * response — see CLAUDE.md → API Compatibility. */
 export interface TelegramInstallation {
+  menu_page_count?: number;
+  sync_results?: TelegramMenuSyncResult[];
   id: string;
   workspace_id: string;
   agent_id: string;
@@ -36,11 +38,11 @@ export interface ListTelegramInstallationsResponse {
 export interface RegisterTelegramRequest {
   bot_token: string;
   /** Optional installation-scoped private-chat menu, configured by an admin. */
-  menu?: TelegramMenuConfig;
+  menu?: TelegramMenuConfig | null;
 }
 
 export interface TelegramMenuConfig {
-  private_chat_ids: number[];
+  audience: { mode: "selected" | "all_bound"; user_ids?: string[] };
   root_text: string;
   back_text: string;
   pages: {
@@ -56,4 +58,23 @@ export interface RedeemTelegramBindingTokenResponse {
   workspace_id: string;
   installation_id: string;
   telegram_user_id: string;
+}
+
+export interface TelegramMenuMember {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+  bound_at: string | null;
+}
+export interface TelegramMenuSyncResult {
+  user_id: string;
+  operation: string;
+  ok: boolean;
+  error?: string;
+  retry_after?: number;
+}
+export interface TelegramMenuSettings {
+  menu: TelegramMenuConfig | null;
+  members: TelegramMenuMember[];
+  sync_results: TelegramMenuSyncResult[];
 }

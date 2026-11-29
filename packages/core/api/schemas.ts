@@ -70,6 +70,7 @@ import type {
   WecomInstallStatusResponse,
   RedeemWecomBindingTokenResponse,
   TelegramInstallation,
+  TelegramMenuSettings,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
   GitHubConnectResponse,
@@ -4667,18 +4668,69 @@ export const EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE: RedeemWecomBindingTokenR
   wecom_user_id: "",
 };
 
-export const TelegramInstallationSchema = z.object({
-  id: z.string(),
-  workspace_id: z.string().default(""),
-  agent_id: z.string().default(""),
-  bot_id: z.string().default(""),
-  bot_username: z.string().default(""),
-  installer_user_id: z.string().default(""),
-  status: z.string().default("revoked"),
-  installed_at: z.string().default(""),
-  created_at: z.string().default(""),
-  updated_at: z.string().default(""),
-}).loose();
+export const TelegramMenuSyncResultSchema = z.object({
+  user_id: z.string(),
+  operation: z.string().default("unknown"),
+  ok: z.boolean().default(false),
+  error: z.string().optional(),
+  retry_after: z.number().optional(),
+});
+
+export const TelegramMenuConfigSchema = z.object({
+  audience: z.object({
+    mode: z.enum(["selected", "all_bound"]),
+    user_ids: z.array(z.string()).optional(),
+  }),
+  root_text: z.string(),
+  back_text: z.string(),
+  pages: z.array(
+    z.object({
+      command: z.string(),
+      title: z.string(),
+      actions: z.array(
+        z.object({ id: z.string(), label: z.string(), request: z.string() }),
+      ),
+    }),
+  ),
+});
+export const TelegramMenuSettingsSchema = z
+  .object({
+    menu: TelegramMenuConfigSchema.nullable(),
+    members: z
+      .array(
+        z.object({
+          user_id: z.string(),
+          name: z.string().default(""),
+          avatar_url: z.string().nullable().default(null),
+          bound_at: z.string().nullable().default(null),
+        }),
+      )
+      .default([]),
+    sync_results: z.array(TelegramMenuSyncResultSchema).default([]),
+  })
+  .loose();
+export const EMPTY_TELEGRAM_MENU_SETTINGS: TelegramMenuSettings = {
+  menu: null,
+  members: [],
+  sync_results: [],
+};
+
+export const TelegramInstallationSchema = z
+  .object({
+    menu_page_count: z.number().optional(),
+    sync_results: z.array(TelegramMenuSyncResultSchema).optional(),
+    id: z.string(),
+    workspace_id: z.string().default(""),
+    agent_id: z.string().default(""),
+    bot_id: z.string().default(""),
+    bot_username: z.string().default(""),
+    installer_user_id: z.string().default(""),
+    status: z.string().default("revoked"),
+    installed_at: z.string().default(""),
+    created_at: z.string().default(""),
+    updated_at: z.string().default(""),
+  })
+  .loose();
 
 export const EMPTY_TELEGRAM_INSTALLATION: TelegramInstallation = {
   id: "",
