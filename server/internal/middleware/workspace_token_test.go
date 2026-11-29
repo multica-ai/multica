@@ -87,6 +87,30 @@ func TestAuth_UnknownWorkspaceTokenIsRefused(t *testing.T) {
 	}
 }
 
+// A workspace token is its owner's credential, so the access allowlist applies
+// to it on both entry points as it does to every other credential.
+func TestWorkspaceToken_OwnerOutsideAccessAllowlistIsRefused(t *testing.T) {
+	setAccessAllowlist(t, "*@multica.ai", func(context.Context, string) (string, error) {
+		return "owner@example.com", nil
+	})
+	queries := db.New(&fakeTaskTokenDB{t: t})
+	for _, tc := range []struct {
+		name, path string
+		mw         func(http.Handler) http.Handler
+	}{
+		{"Auth", "/api/issues", Auth(queries, nil, nil, nil)},
+		{"DaemonAuth", "/api/daemon/workspaces", DaemonAuth(queries, nil, nil, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, seen := serveWithWorkspaceToken(t, tc.mw, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusForbidden || seen.called || !strings.Contains(rec.Body.String(), auth.AccessNotAllowedCode) {
+				t.Fatalf("status = %d, called = %v (body %s); want 403 carrying %q and no handler",
+					rec.Code, seen.called, rec.Body, auth.AccessNotAllowedCode)
+			}
+		})
+	}
+}
+
 // A cache hit must return the workspace together with the owner: the token is
 // exactly as confined as on a database read. Queries are nil, so a miss here
 // would fail instead of authenticating.
