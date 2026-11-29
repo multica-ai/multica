@@ -183,8 +183,8 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 ```
 
 - **Empty (default):** no instance-wide restriction; only the signup rules above apply.
-- **Sign-in and API enforcement:** checked before signup restrictions. Verification-code and Google sign-in refuse any unlisted email, and every authenticated API request from an unlisted account returns `403` with `code: "access_not_allowed"`. This covers browser sessions, personal access tokens, daemon tokens, agent task tokens, and WebSocket connections. Already signed-in web and Desktop sessions are ended and shown the access notice on the sign-in page.
-- **Channels and queued runs:** bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or runs. Queued runs originated by an excluded account fail before a daemon claims them.
+- **Sign-in and API enforcement:** checked before signup restrictions. Verification-code and Google sign-in refuse any unlisted email, and every authenticated API request from an unlisted account returns `403` with `code: "access_not_allowed"`. This covers browser sessions, personal access tokens, daemon tokens, and agent task tokens. WebSocket connections are refused too: a handshake authenticated by the session cookie gets `403`, and a client that authenticates in its first message receives the same error and is disconnected. Already signed-in web and Desktop sessions are ended and shown the access notice on the sign-in page.
+- **Channels and queued runs:** bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or runs. Queued runs originated by an excluded account are failed when a daemon picks them up, before they start.
 - **Domain matching and validation:** `*@example.com` matches only `example.com`, not subdomains such as `dev.example.com` (list them separately). Internationalized domains must use their ASCII (`xn--...`) form. Any malformed entry (such as `example.com` without `*@`) stops the backend from starting.
 - **Applying changes:** restart the API service after changing `ACCESS_ALLOWED_EMAILS`.
 
