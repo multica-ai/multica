@@ -933,6 +933,153 @@ func TestImportFetchErrorResponse(t *testing.T) {
 	if status, _ := importFetchErrorResponse(context.Background(), fmt.Errorf("boom")); status != http.StatusBadGateway {
 		t.Fatalf("generic error status = %d, want 502", status)
 	}
+	// RefreshSkill uses importFetchErrorResponse and must keep returning 502
+	// when a previously imported upstream disappears.
+	inputErr := wrapImportInputError(fmt.Errorf("skill not found on ClawHub: gone"))
+	if status, _ := importFetchErrorResponse(context.Background(), inputErr); status != http.StatusBadGateway {
+		t.Fatalf("refresh input error status = %d, want 502", status)
+	}
+}
+
+func TestImportSkillErrorResponse(t *testing.T) {
+	capErr := fmt.Errorf("%w: import bundle would contain 999 files", errImportCapExceeded)
+	if status, _ := importSkillErrorResponse(context.Background(), capErr); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("cap error status = %d, want 413", status)
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), context.DeadlineExceeded); status != http.StatusGatewayTimeout {
+		t.Fatalf("deadline error status = %d, want 504", status)
+	}
+	unavailErr := fmt.Errorf("%w: could not read tree", errImportSourceUnavailable)
+	if status, _ := importSkillErrorResponse(context.Background(), unavailErr); status != http.StatusServiceUnavailable {
+		t.Fatalf("source-unavailable status = %d, want 503", status)
+	}
+	wantMsg := "SKILL.md not found at the root of acme/skills@main. For multi-skill repositories, point to a specific directory using github.com/acme/skills/tree/main/<skill-dir>"
+	inputErr := wrapImportInputError(errors.New(wantMsg))
+	status, msg := importSkillErrorResponse(context.Background(), inputErr)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("input error status = %d, want 422", status)
+	}
+	if msg != wantMsg {
+		t.Fatalf("input error message = %q, want %q", msg, wantMsg)
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), fmt.Errorf("boom")); status != http.StatusBadGateway {
+		t.Fatalf("generic error status = %d, want 502", status)
+	}
+}
+
+func TestFetchFromGitHub_ErrorClassification(t *testing.T) {
+	t.Run("multi-skill repo root without SKILL.md maps to 422", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills" {
+					writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.NotFound(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills")
+		if err == nil {
+			t.Fatal("expected error for multi-skill repo root without SKILL.md")
+		}
+		status, msg := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+		if !strings.Contains(msg, "For multi-skill repositories, point to a specific directory using github.com/acme/skills/tree/main/<skill-dir>") {
+			t.Fatalf("unexpected message: %q", msg)
+		}
+	})
+
+	t.Run("missing SKILL.md in subdirectory maps to 422", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills/commits/main" {
+					writeJSON(w, http.StatusOK, map[string]any{"sha": "abc"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.NotFound(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills/tree/main/skills/missing")
+		if err == nil {
+			t.Fatal("expected error for missing SKILL.md in subdirectory")
+		}
+		status, msg := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+		if !strings.Contains(msg, "SKILL.md not found at skills/missing/SKILL.md in acme/skills@main") {
+			t.Fatalf("unexpected message: %q", msg)
+		}
+	})
+
+	t.Run("upstream 500 on raw.githubusercontent.com stays 502", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills" {
+					writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.Error(w, "upstream failure", http.StatusInternalServerError)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills")
+		if err == nil {
+			t.Fatal("expected error when upstream returns 500")
+		}
+		status, _ := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+		}
+	})
+
+	t.Run("malformed GitHub URL maps to 422", func(t *testing.T) {
+		_, err := fetchFromGitHub(context.Background(), &http.Client{}, "https://github.com/acme/skills/issues/1")
+		if err == nil {
+			t.Fatal("expected error for unsupported GitHub URL form")
+		}
+		status, _ := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+	})
+}
+
+func TestFetchFromClawHub_NotFoundMapsTo422OnImport(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	prev := clawHubAPIBase
+	clawHubAPIBase = srv.URL + "/api/v1"
+	t.Cleanup(func() { clawHubAPIBase = prev; srv.Close() })
+
+	_, err := fetchFromClawHub(context.Background(), srv.Client(), "https://clawhub.ai/acme/missing-skill")
+	if err == nil {
+		t.Fatal("expected error for missing ClawHub skill")
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), err); status != http.StatusUnprocessableEntity {
+		t.Fatalf("import status = %d, want 422 (err=%v)", status, err)
+	}
+	if status, _ := importFetchErrorResponse(context.Background(), err); status != http.StatusBadGateway {
+		t.Fatalf("refresh status = %d, want 502 (err=%v)", status, err)
+	}
 }
 
 // treeOnlySkillFixture serves the default branch, one recursive tree, the
