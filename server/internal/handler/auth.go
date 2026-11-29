@@ -503,7 +503,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	dbCode, err := h.Queries.ConsumeVerificationCodeAttempt(r.Context(), email)
 	if err != nil {
 		if isNotFound(err) {
-			h.recordVerificationFailure(r.Context(), email)
+			// No live code means nothing was guessed, so this does not count
+			// toward the email lockout: otherwise anyone who knows an address
+			// could lock its owner out without ever requesting a code.
 			writeError(w, http.StatusBadRequest, "invalid or expired code")
 			return
 		}
@@ -873,7 +875,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 // a scoped agent credential into a long-lived session.
 func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	userID, ok := requireUserID(w, r)
