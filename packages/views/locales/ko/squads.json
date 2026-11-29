@@ -40,6 +40,22 @@
     "toast_partial": "{{created}}개 생성, {{failed}}개 실패. 실패분은 초안으로 남겨두었습니다",
     "toast_failed": "생성에 실패했습니다. 초안은 보존됩니다."
   },
+  "planning": {
+    "title": "계획",
+    "queue_title": "할당 대기",
+    "queue_empty": "리더 처리를 기다리는 작업이 없습니다.",
+    "awaiting_no_plan": "미분해",
+    "awaiting_unassigned": "미할당 하위 작업 {{count}}개",
+    "tree_title": "작업 트리",
+    "empty": "진행 중인 스쿼드 작업이 없습니다.",
+    "workload_title": "작업량",
+    "workload_empty": "진행 중인 할당이 없습니다.",
+    "stage_chip": "단계 {{stage}}",
+    "blocked_by": "{{id}}에 의해 차단됨",
+    "unassigned": "미할당",
+    "picker_search_placeholder": "멤버 또는 에이전트 검색...",
+    "dispatch_failed": "담당자를 업데이트하지 못했습니다"
+  },
   "archive_dialog": {
     "title": "이 스쿼드를 보관할까요?",
     "description": "\"{{name}}\"이(가) 보관됩니다. 현재 이 스쿼드에 할당된 태스크는 리더에게 이전됩니다. 이 작업은 되돌릴 수 없습니다. 라우팅을 다시 쓰려면 새 스쿼드를 만드세요.",

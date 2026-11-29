@@ -40,6 +40,22 @@
     "toast_partial": "已创建 {{created}} 个，{{failed}} 个失败，已保留为草稿",
     "toast_failed": "创建失败，草稿已保留。"
   },
+  "planning": {
+    "title": "规划",
+    "queue_title": "待派活",
+    "queue_empty": "没有等待负责人处理的工作。",
+    "awaiting_no_plan": "尚未拆解",
+    "awaiting_unassigned": "{{count}} 个子任务待分配",
+    "tree_title": "任务树",
+    "empty": "没有进行中的小队工作。",
+    "workload_title": "负载",
+    "workload_empty": "没有进行中的指派。",
+    "stage_chip": "阶段 {{stage}}",
+    "blocked_by": "被 {{id}} 阻塞",
+    "unassigned": "待分配",
+    "picker_search_placeholder": "搜索成员或智能体...",
+    "dispatch_failed": "更新负责人失败"
+  },
   "archive_dialog": {
     "title": "归档这个小队？",
     "description": "\"{{name}}\" 将被归档，该小队当前负责的任务会转交给队长。此操作无法撤销，如需恢复路由请新建小队。",

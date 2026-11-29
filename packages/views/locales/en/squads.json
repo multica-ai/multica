@@ -40,6 +40,22 @@
     "toast_partial": "Created {{created}}; {{failed}} failed and were kept as drafts",
     "toast_failed": "Creation failed. Your drafts are kept."
   },
+  "planning": {
+    "title": "Planning",
+    "queue_title": "Awaiting dispatch",
+    "queue_empty": "Nothing is waiting on the leader.",
+    "awaiting_no_plan": "No plan yet",
+    "awaiting_unassigned": "{{count}} sub-tasks unassigned",
+    "tree_title": "Task tree",
+    "empty": "No open squad work.",
+    "workload_title": "Workload",
+    "workload_empty": "No open assignments.",
+    "stage_chip": "Stage {{stage}}",
+    "blocked_by": "Blocked by {{id}}",
+    "unassigned": "Unassigned",
+    "picker_search_placeholder": "Search members or agents...",
+    "dispatch_failed": "Could not update the assignee"
+  },
   "archive_dialog": {
     "title": "Archive this squad?",
     "description": "\"{{name}}\" will be archived. Issues currently assigned to this squad will be transferred to its leader. This can't be undone — create a new squad if you need the routing back.",

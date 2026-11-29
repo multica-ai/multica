@@ -40,6 +40,22 @@
     "toast_partial": "{{created}} créées ; {{failed}} en échec, conservées comme brouillons",
     "toast_failed": "Échec de la création. Vos brouillons sont conservés."
   },
+  "planning": {
+    "title": "Planification",
+    "queue_title": "En attente de répartition",
+    "queue_empty": "Rien n'attend le responsable.",
+    "awaiting_no_plan": "Pas encore de plan",
+    "awaiting_unassigned": "{{count}} sous-tâches non assignées",
+    "tree_title": "Arborescence",
+    "empty": "Aucun travail d'équipe en cours.",
+    "workload_title": "Charge",
+    "workload_empty": "Aucune assignation en cours.",
+    "stage_chip": "Étape {{stage}}",
+    "blocked_by": "Bloqué par {{id}}",
+    "unassigned": "Non assigné",
+    "picker_search_placeholder": "Rechercher membres ou agents...",
+    "dispatch_failed": "Impossible de mettre à jour l'assigné"
+  },
   "archive_dialog": {
     "title": "Archiver ce squad ?",
     "description": "« {{name}} » sera archivé. Les tâches actuellement assignées à ce squad seront transférées à son chef. Cette action est irréversible — créez un nouveau squad si vous avez besoin de rétablir ce routage.",

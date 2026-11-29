@@ -283,6 +283,7 @@ import type {
   RedeemTelegramBindingTokenResponse,
   Squad,
   SquadLeaderType,
+  SquadPlanningResponse,
   SquadMember,
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
@@ -397,6 +398,7 @@ import {
   EMPTY_SEARCH_PROJECTS_RESPONSE,
   EMPTY_SQUAD,
   EMPTY_SQUAD_LIST,
+  EMPTY_SQUAD_PLANNING,
   EMPTY_SQUAD_MEMBER_STATUS_LIST,
   EMPTY_TIMELINE_ENTRIES,
   EMPTY_USER,
@@ -451,6 +453,7 @@ import {
   SearchIndexManifestSchema,
   SearchIndexSnapshotPageSchema,
   SearchIndexChangesSchema,
+  SquadPlanningResponseSchema,
   SquadSchema,
   SquadListSchema,
   SquadMemberStatusListResponseSchema,
@@ -5690,6 +5693,13 @@ export class ApiClient {
 
   async removeSquadMember(squadId: string, data: { member_type: string; member_id: string }): Promise<void> {
     await this.fetch(`/api/squads/${squadId}/members`, { method: "DELETE", body: JSON.stringify(data) });
+  }
+
+  async getSquadPlanning(squadId: string): Promise<SquadPlanningResponse> {
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/planning`);
+    return parseWithFallback(raw, SquadPlanningResponseSchema, EMPTY_SQUAD_PLANNING, {
+      endpoint: "GET /api/squads/:id/planning",
+    });
   }
 
   async updateSquadMemberRole(squadId: string, data: { member_type: string; member_id: string; role: string }): Promise<SquadMember> {

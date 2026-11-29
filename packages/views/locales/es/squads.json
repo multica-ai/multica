@@ -40,6 +40,22 @@
     "toast_partial": "Se crearon {{created}}; {{failed}} fallaron y se conservaron como borrador",
     "toast_failed": "Error al crear. Tus borradores se conservan."
   },
+  "planning": {
+    "title": "Planificación",
+    "queue_title": "Pendientes de reparto",
+    "queue_empty": "Nada espera al líder.",
+    "awaiting_no_plan": "Sin plan",
+    "awaiting_unassigned": "{{count}} subtareas sin asignar",
+    "tree_title": "Árbol de tareas",
+    "empty": "No hay trabajo de equipo en curso.",
+    "workload_title": "Carga",
+    "workload_empty": "No hay asignaciones en curso.",
+    "stage_chip": "Etapa {{stage}}",
+    "blocked_by": "Bloqueado por {{id}}",
+    "unassigned": "Sin asignar",
+    "picker_search_placeholder": "Buscar miembros o agentes...",
+    "dispatch_failed": "No se pudo actualizar el asignado"
+  },
   "archive_dialog": {
     "title": "¿Archivar este squad?",
     "description": "\"{{name}}\" se archivará. Las tareas asignadas actualmente a este squad se transferirán a su líder. Esto no se puede deshacer: crea un squad nuevo si necesitas recuperar el enrutado.",

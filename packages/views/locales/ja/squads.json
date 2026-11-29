@@ -40,6 +40,22 @@
     "toast_partial": "{{created}} 件作成、{{failed}} 件失敗。失敗分は下書きとして残っています",
     "toast_failed": "作成に失敗しました。下書きは保持されています。"
   },
+  "planning": {
+    "title": "計画",
+    "queue_title": "割り当て待ち",
+    "queue_empty": "リーダーの対応待ちはありません。",
+    "awaiting_no_plan": "未計画",
+    "awaiting_unassigned": "未割り当てのサブタスク {{count}} 件",
+    "tree_title": "タスクツリー",
+    "empty": "進行中のスクワッド作業はありません。",
+    "workload_title": "負荷",
+    "workload_empty": "進行中の割り当てはありません。",
+    "stage_chip": "ステージ {{stage}}",
+    "blocked_by": "{{id}} がブロック中",
+    "unassigned": "未割り当て",
+    "picker_search_placeholder": "メンバーまたはエージェントを検索...",
+    "dispatch_failed": "担当者を更新できませんでした"
+  },
   "archive_dialog": {
     "title": "このスクワッドをアーカイブしますか？",
     "description": "\"{{name}}\" がアーカイブされます。現在このスクワッドに割り当てられているタスクはリーダーに引き継がれます。この操作は取り消せません。ルーティングを元に戻すには、新しいスクワッドを作成してください。",

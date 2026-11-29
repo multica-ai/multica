@@ -100,6 +100,7 @@ import { toast } from "sonner";
 import type { Issue, Squad, SquadHandoffMode, SquadMember, SquadMemberStatus, Agent, MemberWithUser } from "@multica/core/types";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { SquadBriefsSection, SquadHandoffSection } from "./squad-handoff-sections";
+import { SquadPlanningSection } from "./planning-section";
 
 const RECENT_WORK_LIMIT = 5;
 
@@ -474,6 +475,14 @@ export function SquadDetailPage() {
           onUpdateRole={async (m, role) => { await updateRoleMut.mutateAsync({ member: m, role }); }}
           setLeaderPending={setLeaderMut.isPending}
         />
+
+        {!archived && (
+          <SquadPlanningSection
+            squad={squad}
+            members={members}
+            getEntityName={getEntityName}
+          />
+        )}
 
         <SquadHandoffSection
           squad={squad}

@@ -119,6 +119,8 @@ import type {
   SkillVersion,
   SkillVersionSummary,
   Squad,
+  SquadPlanningNode,
+  SquadPlanningResponse,
   TimelineEntry,
   User,
   WebhookDelivery,
@@ -3065,6 +3067,50 @@ export const SquadBriefsResponseSchema = z.object({
 }).loose();
 
 export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] };
+
+export const SquadPlanningBlockerSchema = z.object({
+  number: z.number(),
+  identifier: z.string().default(""),
+  title: z.string().default(""),
+  closed: z.boolean().default(false),
+}).loose();
+
+// Recursive (children mirror their parent); the explicit annotation is the
+// standard zod recursion pattern.
+export const SquadPlanningNodeSchema: z.ZodType<SquadPlanningNode> = z.lazy(
+  () =>
+  z
+  .object({
+    id: z.string(),
+    number: z.number(),
+    identifier: z.string().default(""),
+    title: z.string().default(""),
+    status: z.string().default(""),
+    assignee_type: z.enum(["member", "agent"]).nullable().catch(null),
+    assignee_id: z.string().nullable().catch(null),
+    stage: z.number().nullable().catch(null),
+    due_date: z.string().nullable().catch(null),
+    awaiting_dispatch: z.boolean().default(false),
+    blocked_by: z.array(SquadPlanningBlockerSchema).default([]),
+    children: z.array(SquadPlanningNodeSchema).default([]),
+  })
+  .loose());
+
+export const SquadPlanningResponseSchema = z.object({
+  squad_id: z.string().default(""),
+  leader_type: z.enum(["agent", "member"]).catch("agent").default("agent"),
+  leader_id: z.string().default(""),
+  awaiting_count: z.number().default(0),
+  issues: z.array(SquadPlanningNodeSchema).default([]),
+}).loose();
+
+export const EMPTY_SQUAD_PLANNING: SquadPlanningResponse = {
+  squad_id: "",
+  leader_type: "agent",
+  leader_id: "",
+  awaiting_count: 0,
+  issues: [],
+};
 
 // Structured error body — POST /api/workspaces/:wsId/issues 409 conflict.
 //

@@ -386,6 +386,10 @@ export type {
 } from "./autopilot";
 export type {
   Squad,
+  SquadLeaderType,
+  SquadPlanningBlocker,
+  SquadPlanningNode,
+  SquadPlanningResponse,
   SquadMember,
   SquadMemberType,
   SquadMemberPreview,

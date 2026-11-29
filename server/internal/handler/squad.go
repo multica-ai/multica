@@ -1543,3 +1543,169 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
+
+// ── Squad Planning (F9) ─────────────────────────────────────────────────────
+
+type SquadPlanningBlocker struct {
+	Number     int32  `json:"number"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	Closed     bool   `json:"closed"`
+}
+
+type SquadPlanningNode struct {
+	ID               string                 `json:"id"`
+	Number           int32                  `json:"number"`
+	Identifier       string                 `json:"identifier"`
+	Title            string                 `json:"title"`
+	Status           string                 `json:"status"`
+	AssigneeType     *string                `json:"assignee_type"`
+	AssigneeID       *string                `json:"assignee_id"`
+	Stage            *int32                 `json:"stage"`
+	DueDate          *string                `json:"due_date"`
+	AwaitingDispatch bool                   `json:"awaiting_dispatch"`
+	BlockedBy        []SquadPlanningBlocker `json:"blocked_by"`
+	Children         []SquadPlanningNode    `json:"children"`
+}
+
+type SquadPlanningResponse struct {
+	SquadID       string              `json:"squad_id"`
+	LeaderType    string              `json:"leader_type"`
+	LeaderID      string              `json:"leader_id"`
+	AwaitingCount int                 `json:"awaiting_count"`
+	Issues        []SquadPlanningNode `json:"issues"`
+}
+
+// GetSquadPlanning serves the squad's planning tree: the squad's open
+// assigned issues with one level of children, blocker badges, and the
+// awaiting-dispatch flags the section header counts. Read-only; both leader
+// kinds get the same payload (agent-led squads render it read-only).
+func (h *Handler) GetSquadPlanning(w http.ResponseWriter, r *http.Request) {
+	workspaceID := workspaceIDFromURL(r, "workspaceId")
+	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+		return
+	}
+	squad, _, ok := h.loadSquadInWorkspace(w, r)
+	if !ok {
+		return
+	}
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+
+	parents, err := h.Queries.ListSquadPlanningParents(r.Context(), db.ListSquadPlanningParentsParams{
+		WorkspaceID: wsUUID,
+		AssigneeID:  squad.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning issues")
+		return
+	}
+	children, err := h.Queries.ListSquadPlanningChildren(r.Context(), db.ListSquadPlanningChildrenParams{
+		WorkspaceID: wsUUID,
+		AssigneeID:  squad.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning children")
+		return
+	}
+
+	prefix := h.getIssuePrefix(r.Context(), wsUUID)
+	identifier := func(number int32) string {
+		return prefix + "-" + strconv.Itoa(int(number))
+	}
+
+	// Children grouped under their parent; parents keep query order.
+	childrenByParent := map[pgtype.UUID][]db.ListSquadPlanningChildrenRow{}
+	for _, row := range children {
+		childrenByParent[row.ParentIssueID] = append(childrenByParent[row.ParentIssueID], row)
+	}
+
+	// Blocker badges for every issue in one query.
+	ids := make([]pgtype.UUID, 0, len(parents)+len(children))
+	for _, row := range parents {
+		ids = append(ids, row.ID)
+	}
+	for _, row := range children {
+		ids = append(ids, row.ID)
+	}
+	blockers, err := h.Queries.ListIssueBlockers(r.Context(), db.ListIssueBlockersParams{
+		WorkspaceID: wsUUID,
+		IssueIds:    ids,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning blockers")
+		return
+	}
+	blockerByIssue := map[pgtype.UUID][]SquadPlanningBlocker{}
+	for _, b := range blockers {
+		blockerByIssue[b.IssueID] = append(blockerByIssue[b.IssueID], SquadPlanningBlocker{
+			Number: b.Number, Identifier: identifier(b.Number), Title: b.Title, Closed: b.Closed.Bool,
+		})
+	}
+
+	// Awaiting rule: the issue still sits on the squad with no plan (no
+	// children) or an unassigned child. Dispatching it away drops it from
+	// this query set entirely.
+	awaitingDispatch := func(children []db.ListSquadPlanningChildrenRow) bool {
+		if len(children) == 0 {
+			return true
+		}
+		for _, c := range children {
+			if !c.AssigneeID.Valid {
+				return true
+			}
+		}
+		return false
+	}
+
+	issues := make([]SquadPlanningNode, 0, len(parents))
+	awaiting := 0
+	for _, row := range parents {
+		kids := childrenByParent[row.ID]
+		awaitingRow := awaitingDispatch(kids)
+		if awaitingRow {
+			awaiting++
+		}
+		childrenJSON := make([]SquadPlanningNode, 0, len(kids))
+		for _, c := range kids {
+			childrenJSON = append(childrenJSON, SquadPlanningNode{
+				ID:               uuidToString(c.ID),
+				Number:           c.Number,
+				Identifier:       identifier(c.Number),
+				Title:            c.Title,
+				Status:           c.Status,
+				AssigneeType:     textToPtr(c.AssigneeType),
+				AssigneeID:       uuidToPtr(c.AssigneeID),
+				Stage:            int4ToPtr(c.Stage),
+				DueDate:          dateToPtr(c.DueDate),
+				AwaitingDispatch: false,
+				BlockedBy:        blockerByIssue[c.ID],
+				Children:         []SquadPlanningNode{},
+			})
+		}
+		issues = append(issues, SquadPlanningNode{
+			ID:               uuidToString(row.ID),
+			Number:           row.Number,
+			Identifier:       identifier(row.Number),
+			Title:            row.Title,
+			Status:           row.Status,
+			AssigneeType:     textToPtr(row.AssigneeType),
+			AssigneeID:       uuidToPtr(row.AssigneeID),
+			Stage:            int4ToPtr(row.Stage),
+			DueDate:          dateToPtr(row.DueDate),
+			AwaitingDispatch: awaitingRow,
+			BlockedBy:        blockerByIssue[row.ID],
+			Children:         childrenJSON,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, SquadPlanningResponse{
+		SquadID:       uuidToString(squad.ID),
+		LeaderType:    squad.LeaderType,
+		LeaderID:      uuidToString(squad.LeaderID),
+		AwaitingCount: awaiting,
+		Issues:        issues,
+	})
+}

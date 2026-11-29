@@ -22,6 +22,8 @@ export const workspaceKeys = {
     ["workspaces", wsId, "squads", squadId, "members-status"] as const,
   squadBriefs: (wsId: string, squadId: string) =>
     ["workspaces", wsId, "squads", squadId, "briefs"] as const,
+  squadPlanning: (wsId: string, squadId: string) =>
+    ["workspaces", wsId, "squads", squadId, "planning"] as const,
   skills: (wsId: string) => ["workspaces", wsId, "skills"] as const,
   mcpServers: (wsId: string) => ["workspaces", wsId, "mcp-servers"] as const,
 };
@@ -131,6 +133,15 @@ export function squadMemberStatusOptions(wsId: string, squadId: string) {
     enabled: !!wsId && !!squadId,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: true,
+  });
+}
+
+export function squadPlanningOptions(wsId: string, squadId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.squadPlanning(wsId, squadId),
+    queryFn: () => api.getSquadPlanning(squadId),
+    enabled: !!wsId && !!squadId,
+    staleTime: 30 * 1000,
   });
 }
 
