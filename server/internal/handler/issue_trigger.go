@@ -154,7 +154,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	default:
 		return nil
 	}
-	if reason == ReasonInvocationNotAllowed {
+	if reason == ReasonInvocationNotAllowed && !suppressRun {
 		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
 	}
 	if !h.callerCanInvokeIssueAssignee(r, issue, actorType, actorID, workspaceID) {
@@ -170,7 +170,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 
 // issueRunInvocationDeniedNotice names neither the mover nor the agent's access
 // settings, so every member who can read the issue may see it.
-const issueRunInvocationDeniedNotice = "This status change did not start the assignee: whoever made it is not allowed to invoke this agent, and it will not start on its own when blockers finish. The agent's owner can start it, for example by mentioning it in a comment."
+const issueRunInvocationDeniedNotice = "This change did not start the assignee: whoever made it is not allowed to invoke it, and it will not start on its own when blockers finish. Someone allowed to invoke it can start it, for example by mentioning it in a comment."
 
 // declinedRunStatus maps a decline reason to its status, matching the comment
 // path: a run already pending or active covers the write, backlog parks it,
