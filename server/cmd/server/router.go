@@ -1918,13 +1918,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/me", h.GetMe)
 		// A task token authenticates as its runtime owner whoever triggered
-		// the run, so account writes need that owner behind the run
-		// (RequireSelf) or a human credential.
+		// the run. The profile is who the person is, so changing it needs that
+		// owner behind the run (RequireSelf) or a human credential; the other
+		// account records follow the person who started a run of their own
+		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
-		r.With(h.RequireSelf).Patch("/api/me/onboarding", h.PatchOnboarding)
-		r.With(h.RequireSelf).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
-		r.With(h.RequireSelf).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
-		r.With(h.RequireSelf).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
+		r.With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)
+		r.With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
+		r.With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
+		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
 		// Credential minting is human-only (MUL-8154): an agent task token
@@ -1976,7 +1978,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
-					r.With(h.RequireSelf).Put("/pin", h.SetWorkspacePinned)
+					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
@@ -2497,6 +2499,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// workflow's owner and workspace owners/admins (MUL-8120), and
 			// switching a project's workflow to admins and the project's lead.
 			r.Route("/api/issue-workflows", func(r chi.Router) {
+				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListIssueWorkflows)
 				r.Post("/", h.CreateIssueWorkflow)
 				r.Route("/{id}", func(r chi.Router) {
@@ -2568,7 +2571,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
 					r.Post("/restore", h.RestoreProject)
-					r.Post("/workflow", h.SetProjectWorkflow)
+					r.With(h.PreferTrigger).Post("/workflow", h.SetProjectWorkflow)
 					r.Get("/members", h.ListProjectMembers)
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)
@@ -2584,6 +2587,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Squads
 			r.Route("/api/squads", func(r chi.Router) {
+				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListSquads)
 				r.Post("/", h.CreateSquad)
 				// The squads behind the caller's "my agents" relation; backs
@@ -2635,7 +2639,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Pins
 			r.Route("/api/pins", func(r chi.Router) {
-				r.Use(h.RequireSelf)
+				r.Use(h.RequireTrigger)
 				r.Get("/", h.ListPins)
 				r.Post("/", h.CreatePin)
 				r.Put("/reorder", h.ReorderPins)
@@ -2643,11 +2647,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Saved issue views (MUL-4796).
-			r.With(h.RequireSelf).Get("/api/issue-view-preferences", h.GetIssueViewPreference)
-			r.With(h.RequireSelf).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
+			r.With(h.RequireTrigger).Get("/api/issue-view-preferences", h.GetIssueViewPreference)
+			r.With(h.RequireTrigger).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
 			r.Route("/api/issue-views", func(r chi.Router) {
+				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListIssueViews)
-				r.With(h.RequireSelf).Post("/", h.CreateIssueView)
+				r.With(h.RequireTrigger).Post("/", h.CreateIssueView)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetIssueViewByID)
 					r.Get("/issues", h.ListIssueViewIssues)
@@ -2685,7 +2690,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Agents
+			// Agents, skills, squads and workflows belong to people. A run of
+			// someone's own agent is judged and recorded as that person here
+			// (PreferTrigger), whoever owns the runtime it runs on.
 			r.Route("/api/agents", func(r chi.Router) {
+				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
 				// The workspace's built-in Chief of Staff. Server-owned: the
@@ -2744,6 +2753,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
+				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListSkills)
 				r.Post("/", h.CreateSkill)
 				r.Get("/search", h.SearchSkills)
@@ -2898,9 +2908,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/chat/my-wakeups", h.ListMyChatWakeups)
 
 			// Quick-agent bar: per-user pinned agents for one-tap new chats.
-			r.With(h.RequireSelf).Get("/api/chat/pinned-agents", h.ListChatPinnedAgents)
-			r.With(h.RequireSelf).Post("/api/chat/pinned-agents", h.PinChatAgent)
-			r.With(h.RequireSelf).Delete("/api/chat/pinned-agents/{agentId}", h.UnpinChatAgent)
+			r.With(h.RequireTrigger).Get("/api/chat/pinned-agents", h.ListChatPinnedAgents)
+			r.With(h.RequireTrigger).Post("/api/chat/pinned-agents", h.PinChatAgent)
+			r.With(h.RequireTrigger).Delete("/api/chat/pinned-agents/{agentId}", h.UnpinChatAgent)
 
 			// Agent-facing channel reads (MUL-3871). The caller's task-scoped token
 			// resolves to its own chat session; no session/channel id is passed, so
@@ -2983,7 +2993,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Notification preferences
 			r.Route("/api/notification-preferences", func(r chi.Router) {
-				r.Use(h.RequireSelf)
+				r.Use(h.RequireTrigger)
 				r.Get("/", h.GetNotificationPreferences)
 				r.Patch("/", h.PatchNotificationPreferences)
 				r.Put("/", h.UpdateNotificationPreferences)
