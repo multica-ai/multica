@@ -104,6 +104,14 @@ WORKSPACE_CREATION_ALLOWED_EMAILS=alice@example.com,bob@example.com
 3. The caller's account email matches an entry (case-insensitive) → allowed.
 4. Otherwise → 403.
 
+Things to know:
+
+- The list only controls who can create a workspace. It is not an instance-admin role: listed users get no visibility into, or management rights over, workspaces they are not a member of. Keeping new workspaces visible to the people who run the instance still depends on inviting them.
+- The UI does not hide the "Create workspace" entry points for unlisted users. They see the server's error message when they try.
+- This list is separate from `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, which only control who can sign up.
+
+> Note: setting `ALLOW_SIGNUP=false` enables invite-only account creation. A new user with a live pending workspace invitation can create an account with the invited email; users without an allowlist match or a valid invitation remain blocked. Invitations also permit emails outside configured allowlists when `ALLOW_SIGNUP=true`. Revocation does not delete accounts already created using an invitation or prevent those accounts from signing in. Combine this with `DISABLE_WORKSPACE_CREATION=true` when invitees must join an existing workspace instead of creating their own.
+
 #### Restricting the whole instance to selected accounts
 
 To let only certain people use the instance at all, set `ACCESS_ALLOWED_EMAILS`. Each entry is either an exact address or `*@domain` for every address on that domain:
@@ -113,20 +121,12 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 ```
 
 - Empty (the default) → no restriction.
-- Otherwise, sign-in (verification code and Google) is refused for any other email, and every authenticated API request from any other account returns 403 with code `access_not_allowed`. This covers browser sessions, personal access tokens, daemon tokens, agent task tokens, Connected Apps calls from agent runs started by that account, and plugin callbacks acting for that account. A browser that is already signed in is signed out and told the account is not allowed.
-- Bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or agent runs. Queued tasks originated by an excluded account are failed before a daemon claims them.
+- Otherwise, sign-in (verification code and Google) is refused for any other email, and every authenticated API request from any other account returns 403 with code `access_not_allowed`. This covers browser sessions, personal access tokens, daemon tokens, and agent task tokens. A browser that is already signed in is signed out and told the account is not allowed.
+- Bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or agent runs. Queued tasks originated by an excluded account are failed when a daemon picks them up, before they start.
 - WebSocket connections are refused too: a handshake authenticated by the session cookie gets 403, and a client that authenticates in its first message gets an error message and the connection is closed.
 - Unlike `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, it applies to existing accounts too, and an invitation does not bypass it. Removing someone from the list cuts off their API access after a restart. File-download cookies (CloudFront signed cookies, when configured) that were already issued stay valid until they expire.
 - `*@example.com` does not match subdomains such as `dev.example.com`; list them separately. Internationalized domains must be written in their ASCII form (`xn--...`).
 - A malformed entry (for example `example.com` without `*@`, or a domain containing a space) stops the backend from starting.
-
-Things to know:
-
-- The list only controls who can create a workspace. It is not an instance-admin role: listed users get no visibility into, or management rights over, workspaces they are not a member of. Keeping new workspaces visible to the people who run the instance still depends on inviting them.
-- The UI does not hide the "Create workspace" entry points for unlisted users. They see the server's error message when they try.
-- This list is separate from `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, which only control who can sign up.
-
-> Note: setting `ALLOW_SIGNUP=false` enables invite-only account creation. A new user with a live pending workspace invitation can create an account with the invited email; users without an allowlist match or a valid invitation remain blocked. Invitations also permit emails outside configured allowlists when `ALLOW_SIGNUP=true`. Revocation does not delete accounts already created using an invitation or prevent those accounts from signing in. Combine this with `DISABLE_WORKSPACE_CREATION=true` when invitees must join an existing workspace instead of creating their own.
 
 ### File Storage (Optional)
 
