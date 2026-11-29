@@ -243,7 +243,7 @@ Os logs contêm uma linha semelhante a:
 [DEV] Verification code for you@example.com: 123456
 ```
 
-Digite o código e crie seu primeiro espaço de trabalho. Depois que o Resend ou SMTP estiver configurado, os códigos passam a ser enviados por e-mail e os membros não precisam mais ler os logs do contêiner — consulte [Configuração de autenticação](/auth-setup).
+Digite o código e crie seu primeiro espaço de trabalho. Se a criação pelos próprios usuários estiver desativada, um administrador da plataforma pode atribuir um espaço de trabalho pela [administração da plataforma](/environment-variables#platform-administration). Depois que o Resend ou SMTP estiver configurado, os códigos passam a ser enviados por e-mail e os membros não precisam mais ler os logs do contêiner — consulte [Configuração de autenticação](/auth-setup).
 
 <Callout type="warning">
 Implantações auto-hospedadas usam `APP_ENV=production` por padrão, o que desativa códigos de verificação fixos. Não defina `MULTICA_DEV_VERIFICATION_CODE` em uma instância pública.

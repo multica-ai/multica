@@ -127,12 +127,21 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `ALLOW_SIGNUP` | `true` | Define se novas contas podem ser criadas quando nenhuma lista de permissão está configurada |
 | `ALLOWED_EMAILS` | vazio | Endereços de e-mail completos permitidos para cadastro, separados por vírgula |
 | `ALLOWED_EMAIL_DOMAINS` | vazio | Domínios de e-mail permitidos para cadastro, separados por vírgula |
-| `DISABLE_WORKSPACE_CREATION` | `false` | Impede todos os usuários de criarem espaços de trabalho; sem exceção para `owner`/`admin` |
-| `WORKSPACE_CREATION_ALLOWED_EMAILS` | vazio | Endereços de e-mail completos autorizados a criar espaços de trabalho, separados por vírgula. Quando definida, todos os demais usuários recebem 403. `DISABLE_WORKSPACE_CREATION=true` tem precedência. Não concede acesso a outros espaços de trabalho |
+| `MULTICA_PLATFORM_ADMIN_EMAILS` | — | Contas autenticadas que podem usar **Platform administration** em uma instância self-hosted, separadas por vírgula |
+| `DISABLE_WORKSPACE_CREATION` | `false` | Política padrão para criação de espaços de trabalho pelos próprios usuários. Administradores da plataforma ainda podem criar espaços de trabalho na página de administração |
+| `WORKSPACE_CREATION_ALLOWED_EMAILS` | — | Lista padrão de e-mails autorizados a criar espaços de trabalho. A opção que controla a criação pelos próprios usuários tem precedência |
 | `ACCESS_ALLOWED_EMAILS` | vazio | Contas autorizadas a entrar e chamar a API, separadas por vírgula: endereços exatos (`alice@example.com`) ou domínios inteiros (`*@example.com`). Quando definida, todos os demais recebem 403, incluindo contas existentes e usuários convidados. Uma entrada inválida impede o backend de iniciar |
 | `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos; tem efeito apenas quando `APP_ENV` é `development`, `dev`, `local` ou `test` |
 
 Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).
+
+### Administração da plataforma [#platform-administration]
+
+Após entrar com um endereço listado em `MULTICA_PLATFORM_ADMIN_EMAILS`, abra **Platform administration** em `/admin`. A função permite gerenciar configurações da plataforma e atribuir espaços de trabalho. O acesso ao conteúdo de um espaço de trabalho ainda exige que o usuário seja membro. Os endereços listados podem se cadastrar mesmo quando o cadastro público está fechado.
+
+A página de administração mostra o valor configurado e sua origem. Valores salvos têm precedência sobre o ambiente de implantação, as regras de flags de funcionalidade e os padrões internos. Use **Use deployment value** para remover uma substituição. Credenciais de integrações e configurações de infraestrutura permanecem no ambiente de implantação.
+
+Quando as duas opções de criação de espaços de trabalho estão desativadas, usuários sem espaço de trabalho veem **Waiting for administrator assignment**. Crie um espaço de trabalho com uma conta cadastrada como proprietária e atribua outros usuários cadastrados como membros. A criação automática fica desativada por padrão. Quando ativada, ela provisiona um espaço de trabalho pessoal durante o cadastro.
 
 ## Armazenamento de anexos [#attachment-storage]
 
