@@ -4,6 +4,10 @@ import (
 	"net/http"
 )
 
+// humanActorOnlyMessage is what an agent relays to its user when it hits a
+// human-only route, so it names who has to act.
+const humanActorOnlyMessage = "only a person signed in to Multica can do this, not an agent run or machine token; ask the user to do it themselves in Multica"
+
 // RequireHumanActor rejects machine credentials on human-only route groups.
 // Auth strips client-supplied X-Actor-Source and stamps task_token or cloud_pat;
 // that authoritative header distinguishes a machine acting for its human owner.
@@ -15,7 +19,7 @@ import (
 func RequireHumanActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMachineCredentialActor(r) {
-			writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 			return
 		}
 		next.ServeHTTP(w, r)
