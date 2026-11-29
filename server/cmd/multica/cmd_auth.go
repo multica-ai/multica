@@ -430,6 +430,9 @@ func browserLoginInstructions(loginURL, callbackHost string, port int, remoteSSH
 	if remoteSSH && callbackHostIsLoopback(callbackHost) {
 		fmt.Fprintf(&b, "\nRemote SSH session detected. Before opening that URL on your local computer, forward the callback port in another terminal:\n  ssh -L %d:127.0.0.1:%d <user>@<remote-host>\nThen open the URL above in your local browser.\n", port, port)
 	}
+	if !callbackHostIsLoopback(callbackHost) {
+		fmt.Fprintf(&b, "\nThe browser will send your login to this machine's LAN address (%s). The web app accepts that only when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser says the callback address is not allowed, press Ctrl+C and either run multica login --callback-host 127.0.0.1 through an SSH port forward, or sign in with multica login --token.\n", callbackHost)
+	}
 	fmt.Fprintln(&b, "\nWaiting for authentication...")
 	return b.String()
 }

@@ -119,8 +119,10 @@ type IssueRunOutcome struct {
 //
 // When the caller cannot invoke the assigned agent (for example, promoting a
 // backlog issue assigned to someone else's private agent), the write probe
-// declines the run and this helper omits the outcome so the response does not
-// reveal the agent's readiness or access mode; the server log keeps the cause.
+// declines the run. The caller then gets invocation_not_allowed whatever the
+// underlying cause, so the response never reveals the agent's readiness, and
+// the issue gets a system notice so the status change is not read as a run
+// that silently failed to start.
 func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID, workspaceID, handoffNote string) *IssueRunOutcome {
 	if issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad" {
 		return nil
@@ -152,8 +154,11 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	default:
 		return nil
 	}
+	if reason == ReasonInvocationNotAllowed && !suppressRun {
+		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
+	}
 	if !h.callerCanInvokeIssueAssignee(r, issue, actorType, actorID, workspaceID) {
-		return nil
+		status, reason = DispatchBlocked, ReasonInvocationNotAllowed
 	}
 	return &IssueRunOutcome{
 		TargetType: issue.AssigneeType.String,
@@ -162,6 +167,10 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 		ReasonCode: reason,
 	}
 }
+
+// issueRunInvocationDeniedNotice names neither the mover nor the agent's access
+// settings, so every member who can read the issue may see it.
+const issueRunInvocationDeniedNotice = "This change did not start the assignee: whoever made it is not allowed to invoke it, and it will not start on its own when blockers finish. Someone allowed to invoke it can start it, for example by mentioning it in a comment."
 
 // declinedRunStatus maps a decline reason to its status, matching the comment
 // path: a run already pending or active covers the write, backlog parks it,

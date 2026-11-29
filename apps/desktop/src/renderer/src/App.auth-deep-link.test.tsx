@@ -17,6 +17,9 @@ const state = vi.hoisted(() => ({
     } | null,
   },
   onAuthTokenCb: null as ((token: string) => void | Promise<void>) | null,
+  onAuthCallbackRejectedCb: null as ((reason: string) => void | Promise<void>) | null,
+  authListeners: new Set<(auth: unknown) => void>(),
+  toastError: vi.fn(),
   getMeWithToken: vi.fn(),
   listWorkspaces: vi.fn(),
   syncDaemonOnLogin: vi.fn(),
@@ -58,7 +61,10 @@ vi.mock("@multica/core/auth", () => ({
     (selector: (auth: typeof state.auth) => unknown) => selector(state.auth),
     {
       getState: () => state.auth,
-      subscribe: () => () => {},
+      subscribe: (listener: (auth: unknown) => void) => {
+        state.authListeners.add(listener);
+        return () => state.authListeners.delete(listener);
+      },
     },
   ),
 }));
@@ -97,6 +103,7 @@ vi.mock("@multica/ui/components/common/multica-icon", () => ({
   MulticaIcon: () => <div data-testid="app-loading" />,
 }));
 vi.mock("@multica/ui/components/ui/sonner", () => ({ Toaster: () => null }));
+vi.mock("sonner", () => ({ toast: { error: state.toastError } }));
 vi.mock("@multica/views/locales", () => ({ RESOURCES: { en: { auth: enAuth } } }));
 
 vi.mock("./pages/login", () => ({
@@ -176,6 +183,8 @@ describe("App deep-link auth confirmation", () => {
       name: "Alice",
     };
     state.onAuthTokenCb = null;
+    state.onAuthCallbackRejectedCb = null;
+    state.authListeners.clear();
     state.listWorkspaces.mockResolvedValue([{ id: "ws-2", slug: "bob-ws" }]);
     state.auth.loginWithToken.mockResolvedValue({
       id: "user-b",
@@ -201,6 +210,12 @@ describe("App deep-link auth confirmation", () => {
           state.onAuthTokenCb = cb;
           return () => {
             state.onAuthTokenCb = null;
+          };
+        },
+        onAuthCallbackRejected: (cb: (reason: string) => void | Promise<void>) => {
+          state.onAuthCallbackRejectedCb = cb;
+          return () => {
+            state.onAuthCallbackRejectedCb = null;
           };
         },
         onCloseActiveTab: () => () => {},
@@ -347,5 +362,58 @@ describe("App deep-link auth confirmation", () => {
     expect(state.getMeWithToken).not.toHaveBeenCalled();
     expect(state.auth.loginWithToken).toHaveBeenCalledWith("fresh-login-token");
     expect(screen.queryByText("Switch account?")).not.toBeInTheDocument();
+  });
+
+  it("explains a refused sign-in link on the login page", async () => {
+    localStorage.clear();
+    state.auth.status = "unauthenticated";
+    state.auth.user = null;
+
+    render(<App />);
+
+    await act(async () => {
+      await state.onAuthCallbackRejectedCb?.("missing_nonce");
+    });
+
+    expect(state.toastError).toHaveBeenCalledWith(
+      enAuth.desktop.callback_rejected.missing_nonce,
+      { id: "desktop-auth-callback-rejected" },
+    );
+  });
+
+  it("drops a refused sign-in link quietly while signed in", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(state.syncDaemonOnLogin).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      await state.onAuthCallbackRejectedCb?.("stale");
+    });
+
+    expect(state.toastError).not.toHaveBeenCalled();
+  });
+
+  it("waits for a cold start to restore the session before explaining a refused link", async () => {
+    state.auth.status = "authenticating";
+    const signedIn = state.auth.user;
+    state.auth.user = null;
+
+    render(<App />);
+
+    let handled: void | Promise<void> = undefined;
+    act(() => {
+      handled = state.onAuthCallbackRejectedCb?.("stale");
+    });
+    expect(state.toastError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      state.auth.status = "authenticated";
+      state.auth.user = signedIn;
+      state.authListeners.forEach((listener) => listener(state.auth));
+      await handled;
+    });
+
+    expect(state.toastError).not.toHaveBeenCalled();
   });
 });

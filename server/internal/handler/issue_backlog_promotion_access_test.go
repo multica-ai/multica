@@ -90,9 +90,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 		if resp.Status != "todo" {
 			t.Fatalf("status = %q, want todo", resp.Status)
 		}
-		if resp.RunOutcome != nil {
-			t.Fatalf("run_outcome = %+v, want nil", resp.RunOutcome)
-		}
+		wantInvocationDenied(t, resp.RunOutcome, "agent", privateAgent, issueID)
 		if got := taskCountFor(t, issueID, privateAgent); got != 0 {
 			t.Fatalf("tasks = %d, want 0", got)
 		}
@@ -101,9 +99,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 	t.Run("batch promotion by non-owner does not start private agent", func(t *testing.T) {
 		issueID := newBacklogIssue(t, "agent", privateAgent)
 		resp := batchPromoteAs(t, otherMember, issueID)
-		if got := resultFor(t, resp, issueID).RunOutcome; got != nil {
-			t.Fatalf("run_outcome = %+v, want nil", got)
-		}
+		wantInvocationDenied(t, resultFor(t, resp, issueID).RunOutcome, "agent", privateAgent, issueID)
 		if got := taskCountFor(t, issueID, privateAgent); got != 0 {
 			t.Fatalf("tasks = %d, want 0", got)
 		}
@@ -112,9 +108,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 	t.Run("workspace admin promoting another user's private agent does not start a run", func(t *testing.T) {
 		issueID := newBacklogIssue(t, "agent", privateAgent)
 		resp := updateAs(t, adminMember, issueID, map[string]any{"status": "todo"})
-		if resp.RunOutcome != nil {
-			t.Fatalf("run_outcome = %+v, want nil", resp.RunOutcome)
-		}
+		wantInvocationDenied(t, resp.RunOutcome, "agent", privateAgent, issueID)
 		if got := taskCountFor(t, issueID, privateAgent); got != 0 {
 			t.Fatalf("tasks = %d, want 0", got)
 		}
@@ -123,9 +117,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 	t.Run("public_to member allow-list is enforced on backlog promotion", func(t *testing.T) {
 		blockedIssue := newBacklogIssue(t, "agent", scopedAgent)
 		resp := updateAs(t, otherMember, blockedIssue, map[string]any{"status": "todo"})
-		if resp.RunOutcome != nil {
-			t.Fatalf("unlisted member run_outcome = %+v, want nil", resp.RunOutcome)
-		}
+		wantInvocationDenied(t, resp.RunOutcome, "agent", scopedAgent, blockedIssue)
 		if got := taskCountFor(t, blockedIssue, scopedAgent); got != 0 {
 			t.Fatalf("unlisted member tasks = %d, want 0", got)
 		}
@@ -154,9 +146,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 		req.Header.Set("X-Task-ID", originatingTask)
 		var resp IssueResponse
 		testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK).JSON(&resp)
-		if resp.RunOutcome != nil {
-			t.Fatalf("run_outcome = %+v, want nil", resp.RunOutcome)
-		}
+		wantInvocationDenied(t, resp.RunOutcome, "agent", privateAgent, issueID)
 		if got := taskCountFor(t, issueID, privateAgent); got != 0 {
 			t.Fatalf("tasks = %d, want 0", got)
 		}
@@ -174,18 +164,14 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 	t.Run("member promoting squad issue with private leader does not start a run", func(t *testing.T) {
 		singleIssue := newBacklogIssue(t, "squad", privateSquad)
 		resp := updateAs(t, otherMember, singleIssue, map[string]any{"status": "todo"})
-		if resp.RunOutcome != nil {
-			t.Fatalf("single squad run_outcome = %+v, want nil", resp.RunOutcome)
-		}
+		wantInvocationDenied(t, resp.RunOutcome, "squad", privateSquad, singleIssue)
 		if got := taskCountFor(t, singleIssue, privateAgent); got != 0 {
 			t.Fatalf("single squad tasks = %d, want 0", got)
 		}
 
 		batchIssue := newBacklogIssue(t, "squad", privateSquad)
 		batchResp := batchPromoteAs(t, otherMember, batchIssue)
-		if got := resultFor(t, batchResp, batchIssue).RunOutcome; got != nil {
-			t.Fatalf("batch squad run_outcome = %+v, want nil", got)
-		}
+		wantInvocationDenied(t, resultFor(t, batchResp, batchIssue).RunOutcome, "squad", privateSquad, batchIssue)
 		if got := taskCountFor(t, batchIssue, privateAgent); got != 0 {
 			t.Fatalf("batch squad tasks = %d, want 0", got)
 		}
@@ -240,17 +226,13 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 					if batch {
 						updateAs(t, otherMember, issue.ID, map[string]any{"description": "edited before batch promote"})
 						resp := batchPromoteAs(t, otherMember, issue.ID)
-						if got := resultFor(t, resp, issue.ID).RunOutcome; got != nil {
-							t.Fatalf("run_outcome = %+v, want nil", got)
-						}
+						wantInvocationDenied(t, resultFor(t, resp, issue.ID).RunOutcome, target.assigneeType, target.assigneeID, issue.ID)
 					} else {
 						resp := updateAs(t, otherMember, issue.ID, map[string]any{
 							"description": "edited during promote",
 							"status":      "todo",
 						})
-						if resp.RunOutcome != nil {
-							t.Fatalf("run_outcome = %+v, want nil", resp.RunOutcome)
-						}
+						wantInvocationDenied(t, resp.RunOutcome, target.assigneeType, target.assigneeID, issue.ID)
 					}
 
 					if got := taskCountFor(t, issue.ID, ownerPrivateAgent); got != 0 {
@@ -266,6 +248,102 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("a private target that is not ready reads the same as a ready one to a non-invoker", func(t *testing.T) {
+		svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+		tick := func() {
+			t.Helper()
+			if err := svc.TickWorkspaces(context.Background(), parseUUID(testWorkspaceID)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		cases := []struct {
+			name      string
+			assignee  func(t *testing.T) (assigneeType, assigneeID, runner string)
+			notReady  func(t *testing.T, runner string)
+			makeReady func(t *testing.T, runner string)
+		}{
+			{
+				name: "squad whose private leader's runtime is offline",
+				assignee: func(t *testing.T) (string, string, string) {
+					rt := dbfx.Runtime(t, "Offline promo runtime", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+					leader := dbfx.Agent(t, "Offline Promo Leader", rt, testutil.Cols{"owner_id": testUserID, "permission_mode": "private"})
+					return "squad", dbfx.Squad(t, "Offline Promo Squad", leader), leader
+				},
+				notReady: func(t *testing.T, runner string) {
+					dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = (SELECT runtime_id FROM agent WHERE id = $1)`, runner)
+				},
+				makeReady: func(t *testing.T, runner string) {
+					dbfx.Exec(t, `UPDATE agent_runtime SET status = 'online' WHERE id = (SELECT runtime_id FROM agent WHERE id = $1)`, runner)
+				},
+			},
+			{
+				name: "archived private agent",
+				assignee: func(t *testing.T) (string, string, string) {
+					rt := dbfx.Runtime(t, "Archived promo runtime", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+					agent := dbfx.Agent(t, "Archived Promo Agent", rt, testutil.Cols{"owner_id": testUserID, "permission_mode": "private"})
+					return "agent", agent, agent
+				},
+				notReady: func(t *testing.T, runner string) {
+					dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, runner)
+				},
+				makeReady: func(t *testing.T, runner string) {
+					dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, runner)
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				assigneeType, assigneeID, runner := tc.assignee(t)
+				prerequisite := blockerTestIssue(t, map[string]any{"status": "todo"})
+				issue := blockerTestIssue(t, map[string]any{
+					"status":        "backlog",
+					"assignee_type": assigneeType,
+					"assignee_id":   assigneeID,
+					"blocked_by":    []string{prerequisite.ID},
+				})
+				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue.ID)
+				updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
+				tick()
+				tc.notReady(t, runner)
+
+				resp := updateAs(t, otherMember, issue.ID, map[string]any{"status": "todo"})
+				wantInvocationDenied(t, resp.RunOutcome, assigneeType, assigneeID, issue.ID)
+
+				tc.makeReady(t, runner)
+				tick()
+				if got := taskCountFor(t, issue.ID, runner); got != 0 {
+					t.Fatalf("dependency rule started %d run(s) once the target was ready, want 0", got)
+				}
+			})
+		}
+	})
+
+	t.Run("a non-invoker who asks not to start the run gets no notice", func(t *testing.T) {
+		issueID := newBacklogIssue(t, "agent", privateAgent)
+		resp := updateAs(t, otherMember, issueID, map[string]any{"status": "todo", "suppress_run": true})
+		wantRunOutcome(t, resp.RunOutcome, "agent", privateAgent, DispatchBlocked, ReasonInvocationNotAllowed)
+		var notices int
+		dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND type = 'system'`, issueID).Scan(&notices)
+		if notices != 0 {
+			t.Fatalf("system notices = %d, want 0 when the caller chose not to start the run", notices)
+		}
+	})
+}
+
+// wantInvocationDenied checks that a declined promotion tells the caller why
+// and leaves exactly one system notice on the issue.
+func wantInvocationDenied(t *testing.T, got *IssueRunOutcome, targetType, targetID, issueID string) {
+	t.Helper()
+	wantRunOutcome(t, got, targetType, targetID, DispatchBlocked, ReasonInvocationNotAllowed)
+	var notices int
+	dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND type = 'system' AND content = $2`,
+		issueID, issueRunInvocationDeniedNotice).Scan(&notices)
+	if notices != 1 {
+		t.Fatalf("invocation-denied notices = %d, want 1", notices)
+	}
 }
 
 func TestRequireWorkspaceMemberRejectsCrossWorkspaceTaskToken(t *testing.T) {

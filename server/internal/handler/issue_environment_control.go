@@ -218,7 +218,7 @@ func (h *Handler) ReadIssueEnvironmentLogs(w http.ResponseWriter, r *http.Reques
 func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request, action string) {
 	control := action != "logs"
 	if control && isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
@@ -288,7 +288,7 @@ func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request
 // declared, in that run's directory.
 func (h *Handler) StartIssueEnvironment(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))

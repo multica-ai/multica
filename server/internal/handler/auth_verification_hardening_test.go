@@ -295,6 +295,41 @@ func TestVerifyCodePerEmailLockoutBlocksNewCode(t *testing.T) {
 	}
 }
 
+func TestVerifyCodeWithoutLiveCodeDoesNotLockEmail(t *testing.T) {
+	t.Setenv(devVerificationCodeEnv, "")
+	const email = "no-live-code-lockout@multica.ai"
+	cleanupVerificationTestEmail(t, email)
+	ctx := context.Background()
+
+	h := *testHandler
+	h.VerificationLockoutThreshold = 3
+	h.VerificationLockoutDuration = 10 * time.Minute
+
+	for i := 0; i < 5; i++ {
+		w := postAuthJSON(h.VerifyCode, "/auth/verify-code", map[string]string{"email": email, "code": "000000"})
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("guess %d without a live code: expected 400, got %d: %s", i+1, w.Code, w.Body.String())
+		}
+	}
+
+	var lockouts int
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FROM verification_code_lockout WHERE email = $1`,
+		email,
+	).Scan(&lockouts); err != nil {
+		t.Fatalf("count lockout rows: %v", err)
+	}
+	if lockouts != 0 {
+		t.Fatalf("guesses without a live code must not record lockout failures, got %d rows", lockouts)
+	}
+
+	createVerificationCodeForTest(t, email, "424242")
+	w := postAuthJSON(h.VerifyCode, "/auth/verify-code", map[string]string{"email": email, "code": "424242"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("owner's real code after stray guesses: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestVerifyCodeDevCodeAllowlistEnforced(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "888888")
 

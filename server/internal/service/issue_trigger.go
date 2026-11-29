@@ -167,14 +167,19 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	switch issue.AssigneeType.String {
 	case "agent":
 		agent, err := s.Queries.GetAgent(ctx, issue.AssigneeID)
-		if err != nil || agent.ArchivedAt.Valid {
+		if err != nil {
+			return declineRun(dispatch.ReasonTargetUnavailable)
+		}
+		// Access comes before readiness so a caller who may not invoke the
+		// agent cannot tell an archived or unbound agent from a ready one.
+		if !canAccess(agent) {
+			return declineRun(dispatch.ReasonInvocationNotAllowed)
+		}
+		if agent.ArchivedAt.Valid {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
 		if !agent.RuntimeID.Valid {
 			return declineRun(dispatch.ReasonAgentRuntimeRequired)
-		}
-		if !canAccess(agent) {
-			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(issue.AssigneeID) {
 			return declineRun(dispatch.ReasonAlreadyActive)
@@ -213,15 +218,15 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
+		if !canAccess(leader) {
+			return declineRun(dispatch.ReasonInvocationNotAllowed)
+		}
 		verdict, err := AgentReadiness(ctx, s.runtimeLookup(s.Queries), leader)
 		if err != nil {
 			return declineRun(dispatch.ReasonInternalError)
 		}
 		if !verdict.Ready() {
 			return declineRun(verdict.Reason)
-		}
-		if !canAccess(leader) {
-			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(squad.LeaderID) {
 			return declineRun(dispatch.ReasonAlreadyActive)

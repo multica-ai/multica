@@ -11,6 +11,8 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import { ThemeProvider } from "@multica/ui/components/common/theme-provider";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
+import { toast } from "sonner";
+import { useT } from "@multica/views/i18n";
 import { DesktopLoginPage } from "./pages/login";
 import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
@@ -122,11 +124,26 @@ function IssueWindowContent() {
   return user ? <IssueWindow context={context} /> : <DesktopLoginPage />;
 }
 
+function waitForAuthSettled(): Promise<void> {
+  const current = useAuthStore.getState();
+  if (current.status !== "authenticating") return Promise.resolve();
+  if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = useAuthStore.subscribe((next) => {
+      if (next.status !== "authenticating") {
+        unsub();
+        resolve();
+      }
+    });
+  });
+}
+
 function AppContent() {
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const authStatus = useAuthStore((s) => s.status);
   const qc = useQueryClient();
+  const { t } = useT("auth");
 
   // Deep-link login runs loginWithToken → syncToken → listWorkspaces →
   // setQueryData sequentially. loginWithToken sets user+isLoading=false
@@ -200,20 +217,6 @@ function AppContent() {
   useEffect(() => {
     let disposed = false;
 
-    const waitForAuthSettled = (): Promise<void> => {
-      const current = useAuthStore.getState();
-      if (current.status !== "authenticating") return Promise.resolve();
-      if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
-      return new Promise((resolve) => {
-        const unsub = useAuthStore.subscribe((next) => {
-          if (next.status !== "authenticating") {
-            unsub();
-            resolve();
-          }
-        });
-      });
-    };
-
     const unsub = window.desktopAPI.onAuthToken(async (token) => {
       await waitForAuthSettled();
       if (disposed) return;
@@ -246,6 +249,24 @@ function AppContent() {
       unsub();
     };
   }, [applyDeepLinkToken]);
+
+  // A refused sign-in link otherwise leaves the login page doing nothing.
+  // Signed-in users never started a browser sign-in, so a stray link is
+  // dropped quietly for them.
+  useEffect(() => {
+    let disposed = false;
+    const unsub = window.desktopAPI.onAuthCallbackRejected(async (reason) => {
+      await waitForAuthSettled();
+      if (disposed || useAuthStore.getState().user) return;
+      toast.error(t(($) => $.desktop.callback_rejected[reason]), {
+        id: "desktop-auth-callback-rejected",
+      });
+    });
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }, [t]);
 
   const handleConfirmAccountSwitch = async () => {
     if (!pendingAccountSwitch || switchingAccount) return;

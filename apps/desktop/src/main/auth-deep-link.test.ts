@@ -73,6 +73,24 @@ describe("PendingDesktopAuthManager", () => {
     expect(manager.consumeCallback("jwt-new", "nonce-2")).toBe("jwt-new");
   });
 
+  it("reports why a callback was refused", () => {
+    let now = 1_700_000_000_000;
+    const manager = new PendingDesktopAuthManager({
+      now: () => now,
+      generateNonce: () => "nonce-r",
+    });
+
+    expect(manager.verifyCallback("jwt", "nonce-r")).toEqual({ ok: false, reason: "stale" });
+
+    manager.beginLogin("https://multica.ai");
+    expect(manager.verifyCallback("jwt", null)).toEqual({ ok: false, reason: "missing_nonce" });
+    expect(manager.verifyCallback("jwt", "other")).toEqual({ ok: false, reason: "mismatch" });
+    expect(manager.verifyCallback(null, "nonce-r")).toEqual({ ok: false, reason: "mismatch" });
+
+    now += DESKTOP_AUTH_NONCE_TTL_MS + 1;
+    expect(manager.verifyCallback("jwt", "nonce-r")).toEqual({ ok: false, reason: "stale" });
+  });
+
   it("clears pending login on clear()", () => {
     const manager = new PendingDesktopAuthManager({
       generateNonce: () => "nonce-clear",
