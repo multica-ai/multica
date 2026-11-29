@@ -1,0 +1,263 @@
+---
+title: Criando um tema
+description: O formato de temas do Multica — manifesto, variáveis CSS, opções e âncoras — como escrever e verificar um tema e como publicá-lo na loja de temas.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Um tema do Multica é uma pasta com `manifest.json` e `theme.css`, além de quaisquer fontes e imagens usadas pelo CSS. O CSS define variáveis públicas para os modos claro e escuro e pode reestilizar um conjunto de âncoras estáveis; o manifesto nomeia o tema e pode declarar opções que as pessoas ajustam em **Configurações → Aparência**. Temas nunca executam JavaScript.
+
+<Callout type="warn">
+  O formato de temas é uma API beta. Variáveis, âncoras e o manifesto podem mudar até que seja declarado estável. A lista completa e gerada de variáveis e âncoras está em [`docs/theming.md`](https://github.com/multica-ai/multica/blob/main/docs/theming.md); esta página explica como tudo se encaixa.
+</Callout>
+
+## Início rápido
+
+<Steps>
+<Step>
+
+### Comece a partir de uma cópia
+
+Em **Configurações → Aparência**, escolha o tema mais próximo do que você deseja e selecione **Crie o seu → Importar tema → Duplicar "…" como um novo tema**. A cópia recebe um id próprio (`pop-copy`, `pop-copy-2`, …), as opções do original e um `theme.css` com uma declaração por linha. Sem alterações, ela fica idêntica ao original.
+
+</Step>
+<Step>
+
+### Edite o tema
+
+- O **Desktop** grava a cópia na pasta de temas e a abre. Edite `theme.css` em qualquer editor: todas as janelas abertas aplicam as alterações salvas em cerca de um segundo.
+- A **Web** baixa a cópia como um `.zip`. Descompacte, edite e importe a pasta novamente em **Importar tema → Pasta de tema**. O mesmo `id` substitui a cópia instalada e mantém os valores das opções.
+
+</Step>
+<Step>
+
+### Verifique o tema
+
+Execute as verificações a partir de um checkout do [repositório do Multica](https://github.com/multica-ai/multica) antes de compartilhar (veja [Verificar e pré-visualizar](#check-and-preview)).
+
+</Step>
+</Steps>
+
+## A pasta
+
+```text
+paper/
+├── manifest.json
+├── theme.css
+└── fonts/
+    └── serif.woff2
+```
+
+A pasta pode estar na raiz de um `.zip` ou ser sua única pasta. Arquivos que não sejam fontes (`woff2`, `woff`, `ttf`, `otf`) nem imagens (`png`, `jpg`, `webp`, `gif`, `avif`, `svg`) são ignorados. Um tema pode ter no máximo 1 MB.
+
+### manifest.json
+
+```json
+{
+  "apiVersion": 1,
+  "id": "paper",
+  "name": "Paper",
+  "author": "Someone",
+  "version": "1.2.0",
+  "description": "Warm paper, serif reading text.",
+  "options": [
+    { "id": "page", "type": "heading", "label": "Page" },
+    { "id": "paper-color", "type": "color", "label": "Paper", "default": { "light": "#f6efdf", "dark": "#1d1b16" } },
+    { "id": "hyphens", "type": "toggle", "label": "Hyphenate", "default": true }
+  ]
+}
+```
+
+| Campo | Regras |
+|---|---|
+| `apiVersion` | Deve ser `1`. |
+| `id` | De 1 a 40 caracteres entre `a-z`, `0-9` e `-`. Os ids embutidos (`default`, `pop`, `github`, `blueprint`, `notion`) são reservados. Importar um tema com um id já instalado o substitui. |
+| `name` | Obrigatório, no máximo 40 caracteres. |
+| `author`, `version`, `description` | Opcionais; exibidos na instalação. A loja de temas exige `version`. |
+| `options` | Até 24; veja [Opções](#options). |
+
+### theme.css
+
+```css
+@font-face {
+  font-family: "Paper Serif";
+  src: url(fonts/serif.woff2);
+}
+
+.theme-light {
+  --page-canvas: var(--paper-color);
+  --brand: #8b4513;
+  --font-content-latin: "Paper Serif", Georgia;
+  --h1-style: italic;
+}
+
+.theme-dark {
+  --page-canvas: var(--paper-color);
+}
+
+:root[data-theme-option-hyphens] [data-mc="content"] p {
+  hyphens: auto;
+}
+```
+
+Defina variáveis em `.theme-light` e `.theme-dark`, que ficam no elemento `<html>`. O CSS do tema carrega após os estilos do próprio aplicativo, portanto, em especificidade igual, o tema prevalece: mantenha os seletores simples assim e evite `!important`.
+
+As escolhas pessoais de Aparência continuam prevalecendo sobre o tema: Aumentar contraste substitui as cores suavizadas e de borda, e qualquer fonte diferente da padrão substitui as variáveis de fonte. As cores pertencem exclusivamente ao tema; para deixar as pessoas escolherem uma, declare uma opção.
+
+## Variáveis
+
+As variáveis são organizadas em camadas:
+
+- **Fundações** — cores, superfícies, sombras, `--radius`, escala tipográfica e fontes — formam a base de todo o restante. Alterar `--surface` ou `--radius` afeta todos os componentes que usam essas variáveis.
+- **Componentes e produto** — menus, botões, linhas de navegação, linhas de tarefa, o quadro, cores de status — herdam uma fundação por padrão. Defina uma variável específica para mudar apenas aquele componente: `--menu-radius: 0` deixa apenas os menus com cantos retos.
+- **Conteúdo do editor** — cabeçalhos, listas, tabelas, citações, links, código e cores de sintaxe — estiliza descrições de tarefas, comentários, chat e documentos.
+
+O aplicativo nunca declara uma variável de componente; os componentes a leem usando o padrão como fallback. Por isso, ela pode ser definida em qualquer ancestral, não apenas em `.theme-light`:
+
+```css
+.theme-light [data-mc="chat-window"] {
+  --code-block-background: transparent;
+}
+```
+
+A [referência de variáveis](https://github.com/multica-ai/multica/blob/main/docs/theming.md#variable-reference) lista todas as variáveis com seus valores padrão para os modos claro e escuro.
+
+## Opções [#options]
+
+As opções são exibidas em **Opções do tema** na página Aparência enquanto o tema estiver em uso. `toggle` e `select` definem um atributo em `<html>`; os demais tipos sempre definem a variável `--<id>` em `<html>` — com o valor escolhido ou o padrão — para que `theme.css` possa lê-la diretamente com `var(--<id>)`.
+
+| Tipo | Campos | Resultado |
+|---|---|---|
+| `heading` | — | Inicia um grupo; sua `description` é exibida abaixo dele. |
+| `toggle` | `default`: `true` ou `false` | `data-theme-option-<id>="on"` quando ativado, ausente quando desativado. |
+| `select` | `choices`: `[{ "value", "label", "swatch"? }]`, `default` | `data-theme-option-<id>="<value>"`. Com `swatch` em todas as opções, elas são exibidas como círculos de cor. |
+| `color` | `default`: uma cor hexadecimal, ou `{ "light", "dark" }` | `--<id>`: uma cor hexadecimal por modo. |
+| `number` | `default`, opcionais `min`, `max`, `step`, `unit` | `--<id>`: o número com `unit` anexada (`px`, `rem`, `%`, …). |
+| `slider` | igual a `number`, com `min` e `max` obrigatórios | igual a `number`. |
+| `text` | `default`: um valor CSS | `--<id>`: o valor digitado, quando for um valor seguro. |
+| `font` | `default`: uma pilha de fontes | `--<id>`: uma pilha de fontes. |
+| `variable-select` | `choices`: `[{ "value", "label" }]` com valores CSS, `default` | `--<id>`: o valor escolhido. |
+
+Os ids de opção têm de 1 a 48 caracteres entre `a-z`, `0-9` e `-`, começando com uma letra. `label`, `description` e os rótulos das escolhas podem ser uma string ou um objeto indexado por idioma (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`); inglês é o fallback.
+
+```json
+{ "id": "page-width", "type": "slider", "label": "Page width", "default": 46, "min": 30, "max": 60, "step": 2, "unit": "rem" }
+```
+
+```css
+[data-mc="content"] { max-width: var(--page-width); }
+```
+
+## Plano de fundo e vidro
+
+Um tema pode colocar uma imagem atrás do aplicativo — um gradiente, uma imagem ou um SVG animado — e transformar a moldura e a página em vidro sobre ela. Defina estas variáveis por modo:
+
+```css
+.theme-dark {
+  --backdrop: url(night.svg) center / cover no-repeat;
+  --backdrop-color: #1e1e4a;
+  --glass-opacity: 72%;
+  --glass-blur: 18px;
+  --frame-glass-opacity: 0%;
+  --frame-glass-blur: 0px;
+}
+```
+
+- `--backdrop` é um valor CSS `background` pintado sob toda a janela, no Desktop e na Web. As imagens devem estar na pasta do tema; animações nativas de SVG são reproduzidas.
+- `--backdrop-color` é obrigatória quando há um plano de fundo: é a cor sólida exibida durante o carregamento e a cor sobre a qual `theme:check` mede o vidro.
+- `--glass-opacity` e `--glass-blur` definem quanto da cor própria da página cobre o plano de fundo e quanto o plano de fundo fica desfocado atrás dela. `--frame-glass-opacity` e `--frame-glass-blur` fazem o mesmo para a barra lateral estreita, a barra de ferramentas da janela, a barra de abas e a barra inferior.
+
+Use essas variáveis em vez de um `--app-shell` transparente ou de um `background` em `body`: assim o aplicativo alterna planos de fundo sem piscar a janela. [`examples/themes/night-sky`](https://github.com/multica-ai/multica/tree/main/examples/themes/night-sky) traz um exemplo completo.
+
+## Seletores
+
+Direcione âncoras, slots e hooks de estado — não nomes de classes ou a estrutura do DOM, que mudam sem aviso prévio. Âncoras, slots e hooks permanecem estáveis até a próxima `apiVersion`.
+
+- **Âncoras** são atributos `data-mc` nas partes principais do aplicativo: `app-rail`, `sidebar`, `nav-item`, `page`, `issue-row`, `board-card`, `content` (texto rico), `comment`, `chat-window`, `inbox-item` e outros. Muitas carregam estado, como `data-status` e `data-priority` em uma linha de tarefa.
+- **Slots** são os atributos `data-slot` dos primitivos de UI: `button` (com `data-variant` e `data-size`), `input`, `dialog-content`, `dropdown-menu-item` e outros.
+- **Estado em `<html>`**: `.theme-light` / `.theme-dark`, `.is-desktop` / `.is-web`, `.mod-macos` / `.mod-windows` / `.mod-linux`, `.is-focused`, `.is-sidebar-collapsed`, `[data-theme="<id>"]` e os próprios `[data-theme-option-<id>]` do tema.
+
+```css
+.mod-macos.is-desktop:not(.is-focused) [data-mc="app-rail"] { opacity: 0.7; }
+.theme-dark [data-mc="issue-row"][data-priority="urgent"] { box-shadow: inset 2px 0 var(--priority-urgent); }
+```
+
+A [referência de seletores](https://github.com/multica-ai/multica/blob/main/docs/theming.md#selectors) lista cada âncora, seus atributos e todos os slots.
+
+## O que o CSS não pode fazer
+
+Qualquer instrução que carregue recursos externos é rejeitada, pois CSS pode ler o conteúdo da página por meio de seletores de atributo e exfiltrá-lo em uma requisição:
+
+- `url()` só pode apontar para um arquivo dentro da pasta do tema (`url(fonts/serif.woff2)`) ou um fragmento (`url(#filter)`). Ele é reescrito para a URL `data:` do arquivo.
+- `@import`, `image()`, `image-set()`, `cross-fade()`, `element()`, `src()` e `expression()` são rejeitados, assim como `behavior` e `-moz-binding`.
+
+Escapes, diferenciação de maiúsculas/minúsculas e comentários não burlam a verificação; o validador lê o CSS da mesma forma que um navegador. Quando um tema falha, nada é instalado e cada problema é listado com sua linha em `theme.css`.
+
+`pnpm theme:check` também reprova um tema que:
+
+- use uma variável que não seja pública, a menos que seja um id de opção ou que o próprio tema a leia com `var()`;
+- defina variáveis em qualquer lugar que não seja `.theme-light` e `.theme-dark` sem um seletor descendente, impedindo que o seletor de temas leia de volta as cores do tema;
+- informe uma família genérica (`sans-serif`, `serif`, …) ou uma palavra-chave `ui-*` em uma pilha de fontes, o que sobrescreveria a fonte CJK da pessoa;
+- não atinja o contraste WCAG AA em qualquer um dos modos: `--foreground` e `--muted-foreground` precisam de 4,5:1 em todas as superfícies, `--brand` precisa de 4,5:1 nas superfícies de leitura, o rótulo do botão primário precisa de 4,5:1 sobre o botão e `--faint-foreground` precisa de 3:1. O texto de tooltips precisa de 4,5:1 sobre `--tooltip`, e o texto de um chip de exibição pressionado precisa de 4,5:1 sobre seu preenchimento. Tooltips sempre usam texto de modo escuro, então defina `--tooltip-foreground` para alterá-lo; chips pressionados usam `--input` como preenchimento, a menos que você defina `--display-chip-pressed-background`. Com um plano de fundo, a moldura e a página são medidas como vidro sobre `--backdrop-color`.
+
+## Verificar e pré-visualizar [#check-and-preview]
+
+A partir de um checkout do [repositório do Multica](https://github.com/multica-ai/multica):
+
+```bash
+pnpm theme:check path/to/paper          # uma pasta
+pnpm theme:check paper.zip --json       # um zip, em JSON para CI
+pnpm theme:preview path/to/paper --out preview   # preview/light.png e preview/dark.png
+```
+
+`theme:check` relata erros de manifesto, CSS bloqueado, variáveis não públicas, famílias de fontes genéricas e contraste em ambos os modos, cada um com sua linha em `theme.css`, e encerra com status 1 em caso de erro. Avisos, como uma cor que não pode ser resolvida, não fazem a checagem falhar.
+
+`theme:preview` renderiza as capturas de tela exibidas na loja de temas: uma lista de tarefas ao lado de uma tarefa aberta, gerada com os próprios estilos do aplicativo e com o tema em seus valores padrão de opções.
+
+Se um tema ocultar ou quebrar parte da interface enquanto você trabalha nele, abra o aplicativo com `?theme=default` ou segure **Shift** logo após o carregamento; veja [Quando um tema quebra algo](/themes#when-a-theme-breaks-something).
+
+O verificador também roda sem instalar o repositório inteiro, a partir de um clone esparso com Node 22.18 ou superior. Agentes recebem os mesmos comandos por meio de sua skill nativa do Multica:
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-themes
+git -C multica-themes sparse-checkout set docs scripts packages/core packages/ui
+node multica-themes/scripts/theme-check.mjs path/to/paper
+```
+
+## Publicar na loja de temas
+
+A loja de temas lista temas do registro [multica-ai/multica-themes](https://github.com/multica-ai/multica-themes). O [guia de contribuição](https://github.com/multica-ai/multica-themes/blob/main/CONTRIBUTING.md) traz os detalhes; em resumo:
+
+<Steps>
+<Step>
+
+### Dê ao tema um repositório próprio
+
+Mantenha o tema em um repositório público no GitHub. [multica-ai/multica-theme-sample](https://github.com/multica-ai/multica-theme-sample) é um template com workflow de release.
+
+</Step>
+<Step>
+
+### Publique um release
+
+Crie a tag do release com a `version` do manifesto (`1.0.0` ou `v1.0.0`) e anexe o tema compactado como `theme.zip`.
+
+</Step>
+<Step>
+
+### Adicione ao registro
+
+Abra um pull request adicionando o arquivo `themes/<id>.json`, nomeado com o `id` do manifesto, ao registro. Cada tema tem seu próprio arquivo, portanto pull requests de temas diferentes não conflitam. O pull request executa `theme:check` e `theme:preview` no release e comenta com o resultado; um mantenedor faz o merge assim que passar.
+
+</Step>
+</Steps>
+
+Novos releases chegam à loja em cerca de uma hora, após passarem pelas mesmas verificações; quem já instalou o tema vê então uma atualização. Um release que falhe mantém o anterior listado. O aplicativo instala apenas o `theme.zip` exato que foi aprovado e o lê com o mesmo parser e as mesmas verificações de CSS de um tema importado.
+
+Cada card da loja mostra quantas vezes o tema foi baixado daquele servidor Multica. Cada instalação e cada atualização contam uma vez, e temas ainda não instalados são listados dos mais baixados para os menos baixados.
+
+## Próximos passos
+
+- [Temas e aparência](/themes) — instalando, atualizando e removendo temas.
+- [`docs/theming.md`](https://github.com/multica-ai/multica/blob/main/docs/theming.md) — a referência gerada de variáveis e seletores.
