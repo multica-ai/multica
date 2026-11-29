@@ -59,6 +59,50 @@ func TestInboundPhotoWithCaptionCarriesMediaAndPlaceholder(t *testing.T) {
 	}
 }
 
+// Telegram always populates Message.Document alongside Message.Animation for
+// backward compatibility. mediaFromMessage must match classifyMessage and keep
+// the Animation payload instead of falling through to Document.
+func TestInboundAnimationWithFallbackDocumentPrefersAnimation(t *testing.T) {
+	u := Update{UpdateID: 1, Message: &Message{
+		MessageID: 8, From: &User{ID: 111, FirstName: "Ada"}, Chat: Chat{ID: 555, Type: "private"},
+		Caption: "look at this",
+		Animation: &FileRef{
+			FileID: "anim-1", FileUniqueID: "u-anim-1", FileName: "wave.mp4", MimeType: "video/mp4", FileSize: 42000,
+		},
+		Document: &FileRef{
+			FileID: "doc-fallback", FileUniqueID: "u-doc-fallback", FileName: "wave.mp4", MimeType: "video/mp4", FileSize: 42000,
+		},
+	}}
+	msg, ok := inboundFromUpdate(u, 999, "my_bot")
+	if !ok {
+		t.Fatal("animation must be ingested")
+	}
+	if msg.Type != channel.MsgTypeVideo {
+		t.Fatalf("type = %q, want %q", msg.Type, channel.MsgTypeVideo)
+	}
+	if msg.Text != "[Animation]\nlook at this" {
+		t.Fatalf("text = %q, want %q", msg.Text, "[Animation]\nlook at this")
+	}
+	raw, err := decodeTelegramRaw(msg)
+	if err != nil || len(raw.Media) != 1 {
+		t.Fatalf("raw media missing: %+v err=%v", raw, err)
+	}
+	media := raw.Media[0]
+	if media.Kind != channel.MsgTypeVideo || media.FileID != "anim-1" || media.Placeholder != "[Animation]" {
+		t.Fatalf("media = %+v, want animation media", media)
+	}
+
+	// A plain document without Animation still classifies as a file.
+	docOnly := Update{UpdateID: 2, Message: &Message{
+		MessageID: 9, From: &User{ID: 111, FirstName: "Ada"}, Chat: Chat{ID: 555, Type: "private"},
+		Document: &FileRef{FileID: "doc-1", FileUniqueID: "u-doc-1", FileName: "spec.pdf", MimeType: "application/pdf", FileSize: 1024},
+	}}
+	docMsg, ok := inboundFromUpdate(docOnly, 999, "my_bot")
+	if !ok || docMsg.Type != channel.MsgTypeFile || docMsg.Text != "[File: spec.pdf]" {
+		t.Fatalf("doc-only msg = %+v ok=%v", docMsg, ok)
+	}
+}
+
 // nthOccurrence scans the way the engine does (channel/engine/session.go
 // nthSubstringIndex): non-overlapping, left to right, zero-based.
 func nthOccurrence(s, marker string, n int) int {
