@@ -184,6 +184,15 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 				break
 			}
 		}
+		// Every target the member named was refused, so nobody holds the issue
+		// next: like a reply that names no next owner, it goes back to the leader.
+		if len(kept) == 0 && allMentionTargetsBlocked(targets) {
+			if leader, ok := h.routeAssignedSquadLeaderFallback(ctx, issue, "agent", uuidToString(author.agentID), opts); ok {
+				leader.NonLeaderAgentReply = true
+				kept = append(kept, leader)
+				plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, agentID: author.squad.LeaderID})
+			}
+		}
 		return kept, targets
 	}
 	for _, trigger := range kept {
@@ -198,6 +207,15 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, agentID: author.squad.LeaderID})
 	}
 	return kept, targets
+}
+
+func allMentionTargetsBlocked(targets []commentMentionTarget) bool {
+	for _, t := range targets {
+		if t.Status != DispatchBlocked {
+			return false
+		}
+	}
+	return len(targets) > 0
 }
 
 // squadHandoffRound is the round a new from→to member handoff would start:
