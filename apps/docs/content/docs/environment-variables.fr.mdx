@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification et les invitations sont uniquement écrits dans le journal du serveur.
 
 <Callout type="warning">
-`JWT_SECRET` est obligatoire en production : avec `APP_ENV=production`, le backend refuse de démarrer si la valeur est vide ou correspond à une valeur d'exemple connue (générez-en une avec `openssl rand -hex 32`). Ne définissez pas `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` est obligatoire en dehors des environnements de développement/test autorisés (`development`, `dev`, `local`, `test`) : lorsque `APP_ENV` est vide, `production`, `prod`, `staging` ou toute autre valeur, le backend refuse de démarrer si `JWT_SECRET` est vide ou correspond à une valeur d'exemple connue (générez-en une avec `openssl rand -hex 32`). Ne définissez pas `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API et base de données
@@ -42,7 +42,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Délai de repli pour chaque tentative de connexion au démarrage ; le `connect_timeout` natif de pgx, `PGCONNECT_TIMEOUT` ou les paramètres de service sont prioritaires |
 | `PORT` | `8080` | Port d'écoute de l'API |
 | `JWT_SECRET` | obligatoire en production | Secret des JWT de connexion et de certains flux de signature ; en production, le démarrage est refusé si la valeur est vide ou correspond à une valeur d'exemple connue |
-| `APP_ENV` | vide | Définissez `production` en production |
+| `APP_ENV` | vide (traité comme production) | Seules les valeurs `development`, `dev`, `local` et `test` autorisent les valeurs de repli de développement (`JWT_SECRET` par défaut et code fixe) ; une valeur vide ou toute autre valeur (`production`, `prod`, `staging` inclus) est traitée comme production |
 | `AUTH_TOKEN_TTL` | `720h` (30 jours) | Durée de vie des JWT et des cookies du navigateur ; accepte une durée Go ou un nombre entier positif de secondes. Les sessions sont glissantes : une session utilisée en continu est réémise au lieu d'expirer, à partir de la moitié de sa durée de vie. Les valeurs inférieures à `60s` sont ramenées à `60s` |
 | `LOG_LEVEL` | valeur par défaut de l'application | Niveau de journalisation |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Délai d'attente, après un signal d'arrêt, avant le début de l'arrêt propre |
@@ -118,7 +118,7 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 | `DISABLE_WORKSPACE_CREATION` | `false` | Empêche tous les utilisateurs de créer des espaces de travail ; aucune exception pour les propriétaires ou les administrateurs |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | vide | Adresses e-mail complètes autorisées à créer des espaces de travail, séparées par des virgules. Si défini, les autres utilisateurs reçoivent une 403. `DISABLE_WORKSPACE_CREATION=true` est prioritaire. N'accorde aucun accès aux autres espaces de travail |
 | `ACCESS_ALLOWED_EMAILS` | vide | Comptes autorisés à se connecter et à appeler l'API, séparés par des virgules : adresses exactes (`alice@example.com`) ou domaines entiers (`*@example.com`). Une fois défini, tous les autres reçoivent une 403, y compris les comptes existants et les invités. Une entrée invalide empêche le backend de démarrer |
-| `MULTICA_DEV_VERIFICATION_CODE` | vide | Code de test fixe à 6 chiffres pour les environnements hors production |
+| `MULTICA_DEV_VERIFICATION_CODE` | vide | Code de test fixe à 6 chiffres ; actif uniquement lorsque `APP_ENV` vaut `development`, `dev`, `local` ou `test` |
 
 Pour l'ordre exact d'évaluation des listes d'autorisation, consultez [Connexion et inscription](/auth-setup#restrictions-dinscription).
 

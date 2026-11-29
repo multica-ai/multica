@@ -435,7 +435,7 @@ func (h *Handler) publishRevocation(ctx context.Context, result revocationResult
 
 	for _, agent := range slices.Concat(result.ArchivedAgents, result.Retired.ArchivedAgents) {
 		h.publish(protocol.EventAgentArchived, workspaceIDStr, actorType, actorIDStr, map[string]any{
-			"agent": h.agentToResponse(agent),
+			"agent": broadcastAgentResponse(h.agentToResponse(agent)),
 		})
 	}
 	for _, agent := range result.Retired.TransferredAgents {

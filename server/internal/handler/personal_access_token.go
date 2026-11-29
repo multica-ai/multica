@@ -63,7 +63,7 @@ type CreatePATRequest struct {
 // 24-hour scoped credential into permanent account access.
 func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	userID, ok := requireUserID(w, r)

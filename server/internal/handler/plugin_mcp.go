@@ -67,7 +67,7 @@ type approvePluginMCPToolsRequest struct {
 // ApprovePluginMCPTools — PUT /api/workspaces/{id}/plugins/{installationId}/mcp/{hookKey}/tools
 func (h *Handler) ApprovePluginMCPTools(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	installation, ok := h.pluginInstallationFromURL(w, r)

@@ -114,6 +114,28 @@ backend:
       # backend replicas without S3.
       accessModes:
         - ReadWriteOnce
+  # Container securityContext. The backend needs no Linux capabilities and
+  # never escalates privileges. It also marks itself non-dumpable at startup
+  # (set MULTICA_ALLOW_PROCESS_DUMP=true to debug with a core dump).
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+  # Mount the Kubernetes API token into the backend pod. The backend does not
+  # use it; IRSA / EKS Pod Identity work without it.
+  automountServiceAccountToken: false
+  # ServiceAccount for the backend pod. Create one (or name an existing one)
+  # to give the backend AWS credentials through IRSA, e.g. for KMS-wrapped
+  # agent secret keys:
+  #   annotations:
+  #     eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<role>
+  serviceAccount:
+    create: false
+    name: ""
+    annotations: {}
   # Extra CA certificates for the backend's outbound HTTPS — e.g. a self-hosted
   # Gitea / Forgejo / GitLab whose certificate comes from an internal CA. Set
   # configMap to an existing ConfigMap in the release namespace whose keys are
@@ -150,6 +172,10 @@ backend:
     allowSignup: true
     allowedEmails: ""
     allowedEmailDomains: ""
+    # Browser CLI login callbacks accept loopback hosts (localhost, 127.0.0.1,
+    # [::1]) by default. Set true only on a trusted LAN when the browser and
+    # CLI run on different machines and use RFC 1918 IPv4 callback addresses.
+    allowPrivateCliCallback: false
     # Self-host gate (#3433): set true to make POST /api/workspaces 403 for
     # every caller. Bootstrap the workspace with this false, then flip to
     # true so users can only join via invitation.

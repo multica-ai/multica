@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 さらにメールサービスを 1 つ選ぶ必要があります。選ばない場合、認証コードと招待はサーバーログに書き込まれるだけです。
 
 <Callout type="warning">
-`JWT_SECRET` は本番環境で必須です。`APP_ENV=production` の場合、値が空または既知のプレースホルダーだとバックエンドが起動を拒否します（`openssl rand -hex 32` で生成）。`MULTICA_DEV_VERIFICATION_CODE` も設定しないでください。
+許可リストに含まれる開発/テスト環境（`development`、`dev`、`local`、`test`）以外では `JWT_SECRET` が必須です。`APP_ENV` が空、`production`、`prod`、`staging`、またはその他の値の場合、値が空または既知のプレースホルダーだとバックエンドが起動を拒否します（`openssl rand -hex 32` で生成）。`MULTICA_DEV_VERIFICATION_CODE` も設定しないでください。
 </Callout>
 
 ## API とデータベース
@@ -42,7 +42,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 起動時の接続試行ごとのフォールバックタイムアウト。pgx ネイティブの `connect_timeout`、`PGCONNECT_TIMEOUT`、service 設定が優先されます |
 | `PORT` | `8080` | API のリッスンポート |
 | `JWT_SECRET` | 本番環境で必須 | ログイン JWT と一部の署名フローに使うシークレット。本番では空または既知のプレースホルダーだと起動を拒否 |
-| `APP_ENV` | 空 | プロダクションでは `production` を設定 |
+| `APP_ENV` | 空（本番扱い） | `development`、`dev`、`local`、`test` のみ開発用フォールバック（デフォルト `JWT_SECRET`・固定コード）を許可。空やその他の値（`production`、`prod`、`staging` を含む）はすべて本番として扱われます |
 | `AUTH_TOKEN_TTL` | `720h`（30 日） | ブラウザ JWT と cookie の有効期間。Go duration または正の整数秒を受け付けます。セッションは有効期間の半分を過ぎるとスライド更新され、使い続けている限り失効しません。`60s` 未満は `60s` に補正されます |
 | `LOG_LEVEL` | アプリのデフォルト | ログレベル |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 終了シグナル受信後、グレースフルシャットダウンを開始するまでの待機時間 |
@@ -118,7 +118,7 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | `DISABLE_WORKSPACE_CREATION` | `false` | すべてのユーザーのワークスペース新規作成を禁止。owner/admin の例外はありません |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | ワークスペースの新規作成を許可するメールアドレス（完全一致、カンマ区切り）。設定すると、それ以外のユーザーには 403 を返します。`DISABLE_WORKSPACE_CREATION=true` が優先されます。他のワークスペースへのアクセス権は付与しません |
 | `ACCESS_ALLOWED_EMAILS` | 空 | サインインと API 呼び出しを許可するアカウント（カンマ区切り）。完全一致のアドレス（`alice@example.com`）またはドメイン全体（`*@example.com`）。設定すると、既存アカウントや招待されたユーザーを含め、それ以外のすべてのリクエストに 403 を返します。不正なエントリがあるとバックエンドは起動しません |
-| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 非 production 環境で使う固定 6 桁のテスト認証コード |
+| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 桁のテスト認証コード。`APP_ENV` が `development`、`dev`、`local`、`test` の場合のみ有効 |
 
 allowlist の正確な判定順序は[ログインとサインアップ](/auth-setup#サインアップ制限)を参照してください。
 
