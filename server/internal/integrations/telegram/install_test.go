@@ -19,22 +19,23 @@ import (
 )
 
 type fakeTelegramInstallQueries struct {
-	members      []db.ListTelegramMenuMembersRow
-	menuWrites   int
-	upsertCalled bool
-	upsert       db.UpsertChannelInstallationParams
-	rowID        pgtype.UUID
-	appIDTaken   bool
-	owner        db.GetChannelInstallationOwnerByAppIDRow
-	ownerErr     error
-	listed       []db.ChannelInstallation
-	listParams   db.ListChannelInstallationsByWorkspaceParams
-	listErr      error
-	got          db.ChannelInstallation
-	getParams    db.GetChannelInstallationInWorkspaceParams
-	getErr       error
-	statusParams db.SetChannelInstallationStatusParams
-	statusErr    error
+	cleanupTargets []db.ListTelegramMemberMenuTargetsRow
+	members        []db.ListTelegramMenuMembersRow
+	menuWrites     int
+	upsertCalled   bool
+	upsert         db.UpsertChannelInstallationParams
+	rowID          pgtype.UUID
+	appIDTaken     bool
+	owner          db.GetChannelInstallationOwnerByAppIDRow
+	ownerErr       error
+	listed         []db.ChannelInstallation
+	listParams     db.ListChannelInstallationsByWorkspaceParams
+	listErr        error
+	got            db.ChannelInstallation
+	getParams      db.GetChannelInstallationInWorkspaceParams
+	getErr         error
+	statusParams   db.SetChannelInstallationStatusParams
+	statusErr      error
 }
 
 func (f *fakeTelegramInstallQueries) WithTx(pgx.Tx) installQueries { return f }
@@ -274,4 +275,11 @@ func (f *fakeTelegramInstallQueries) SetTelegramMenu(_ context.Context, p db.Set
 
 func (f *fakeTelegramInstallQueries) ListMembersWithUser(context.Context, pgtype.UUID) ([]db.ListMembersWithUserRow, error) {
 	return nil, nil
+}
+
+func (f *fakeTelegramInstallQueries) ListTelegramMemberMenuTargets(context.Context, db.ListTelegramMemberMenuTargetsParams) ([]db.ListTelegramMemberMenuTargetsRow, error) {
+	return f.cleanupTargets, nil
+}
+func (f *fakeTelegramInstallQueries) GetChannelInstallationByAppID(context.Context, db.GetChannelInstallationByAppIDParams) (db.ChannelInstallation, error) {
+	return f.got, f.getErr
 }

@@ -15,8 +15,9 @@ import (
 
 // MenuSettings exposes only administrator-editable data, never credentials.
 type MenuSettings struct {
-	Menu    *MenuConfig  `json:"menu"`
-	Members []MenuMember `json:"members"`
+	Menu        *MenuConfig      `json:"menu"`
+	Members     []MenuMember     `json:"members"`
+	SyncResults []MenuSyncResult `json:"sync_results"`
 }
 
 func (s *InstallService) GetMenu(ctx context.Context, id, wsID pgtype.UUID) (MenuSettings, error) {
@@ -89,7 +90,16 @@ func (s *InstallService) UpdateMenu(ctx context.Context, id, wsID pgtype.UUID, m
 	if err := tx.Commit(ctx); err != nil {
 		return MenuSettings{}, err
 	}
-	return s.menuSettings(ctx, inst, cfg.Menu)
+	out, err := s.menuSettings(ctx, inst, cfg.Menu)
+	if err != nil {
+		return MenuSettings{}, err
+	}
+	members, err := s.q.ListTelegramMenuMembers(ctx, db.ListTelegramMenuMembersParams{WorkspaceID: wsID, InstallationID: id})
+	if err != nil {
+		return MenuSettings{}, err
+	}
+	out.SyncResults = s.syncMenu(ctx, inst, cfg.Menu, members)
+	return out, nil
 }
 
 // DecodeMenuInput rejects unknown fields so invalid input cannot silently
@@ -152,5 +162,5 @@ func (s *InstallService) menuSettings(ctx context.Context, inst db.ChannelInstal
 			members[idx].AvatarURL = &avatar
 		}
 	}
-	return MenuSettings{Menu: menu, Members: members}, nil
+	return MenuSettings{Menu: menu, Members: members, SyncResults: []MenuSyncResult{}}, nil
 }

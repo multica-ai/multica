@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listTelegramMemberMenuTargets = `-- name: ListTelegramMemberMenuTargets :many
+SELECT ci.id AS installation_id, ci.config, b.channel_user_id
+FROM channel_installation ci
+JOIN channel_user_binding b ON b.installation_id = ci.id AND b.workspace_id = ci.workspace_id
+WHERE ci.workspace_id = $1 AND b.multica_user_id = $2
+  AND ci.channel_type = 'telegram' AND ci.status = 'active'
+`
+
+type ListTelegramMemberMenuTargetsParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	MulticaUserID pgtype.UUID `json:"multica_user_id"`
+}
+
+type ListTelegramMemberMenuTargetsRow struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	Config         []byte      `json:"config"`
+	ChannelUserID  string      `json:"channel_user_id"`
+}
+
+func (q *Queries) ListTelegramMemberMenuTargets(ctx context.Context, arg ListTelegramMemberMenuTargetsParams) ([]ListTelegramMemberMenuTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listTelegramMemberMenuTargets, arg.WorkspaceID, arg.MulticaUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTelegramMemberMenuTargetsRow{}
+	for rows.Next() {
+		var i ListTelegramMemberMenuTargetsRow
+		if err := rows.Scan(&i.InstallationID, &i.Config, &i.ChannelUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTelegramMenuMembers = `-- name: ListTelegramMenuMembers :many
 SELECT b.multica_user_id AS user_id, u.name, u.avatar_url, b.bound_at, b.channel_user_id
 FROM channel_user_binding b

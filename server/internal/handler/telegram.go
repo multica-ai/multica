@@ -18,16 +18,17 @@ import (
 // row. The encrypted bot token in config is INTENTIONALLY absent — it is
 // server-internal. WS lease columns are runtime state, not API surface.
 type TelegramInstallationResponse struct {
-	ID              string `json:"id"`
-	WorkspaceID     string `json:"workspace_id"`
-	AgentID         string `json:"agent_id"`
-	BotID           string `json:"bot_id"`
-	BotUsername     string `json:"bot_username"`
-	InstallerUserID string `json:"installer_user_id"`
-	Status          string `json:"status"`
-	InstalledAt     string `json:"installed_at"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	ID              string                    `json:"id"`
+	WorkspaceID     string                    `json:"workspace_id"`
+	AgentID         string                    `json:"agent_id"`
+	BotID           string                    `json:"bot_id"`
+	BotUsername     string                    `json:"bot_username"`
+	InstallerUserID string                    `json:"installer_user_id"`
+	Status          string                    `json:"status"`
+	InstalledAt     string                    `json:"installed_at"`
+	CreatedAt       string                    `json:"created_at"`
+	UpdatedAt       string                    `json:"updated_at"`
+	SyncResults     []telegram.MenuSyncResult `json:"sync_results,omitempty"`
 }
 
 func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstallationResponse {
@@ -133,7 +134,7 @@ func (h *Handler) RegisterTelegramBot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	row, err := h.TelegramInstall.Register(r.Context(), telegram.RegisterParams{
+	row, syncResults, err := h.TelegramInstall.RegisterAndSync(r.Context(), telegram.RegisterParams{
 		Menu:        menu,
 		MenuPresent: len(body.Menu) > 0,
 		WorkspaceID: wsUUID,
@@ -167,7 +168,9 @@ func (h *Handler) RegisterTelegramBot(w http.ResponseWriter, r *http.Request) {
 	h.publish(protocol.EventTelegramInstallationCreated, uuidToString(row.WorkspaceID), "user", userID, map[string]any{
 		"id": uuidToString(row.ID),
 	})
-	writeJSON(w, http.StatusOK, telegramInstallationToResponse(row))
+	out := telegramInstallationToResponse(row)
+	out.SyncResults = syncResults
+	writeJSON(w, http.StatusOK, out)
 }
 
 // RevokeTelegramInstallation (DELETE /api/workspaces/{id}/telegram/installations/{installationId})
@@ -193,7 +196,8 @@ func (h *Handler) RevokeTelegramInstallation(w http.ResponseWriter, r *http.Requ
 	}
 	// Workspace-scoped lookup so one workspace cannot revoke another's
 	// installation by guessing the UUID.
-	if _, err := h.TelegramInstall.GetInWorkspace(r.Context(), instUUID, wsUUID); err != nil {
+	inst, err := h.TelegramInstall.GetInWorkspace(r.Context(), instUUID, wsUUID)
+	if err != nil {
 		if errors.Is(err, telegram.ErrInstallationNotFound) {
 			writeError(w, http.StatusNotFound, "telegram installation not found")
 			return
@@ -205,6 +209,7 @@ func (h *Handler) RevokeTelegramInstallation(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to revoke installation")
 		return
 	}
+	h.TelegramInstall.ClearInstallationCommands(r.Context(), inst)
 	h.publish(protocol.EventTelegramInstallationRevoked, uuidToString(wsUUID), "user", userID, map[string]any{
 		"id": uuidToString(instUUID),
 	})
@@ -264,6 +269,9 @@ func (h *Handler) RedeemTelegramBindingToken(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusInternalServerError, "failed to redeem token")
 		}
 		return
+	}
+	if h.TelegramInstall != nil {
+		h.TelegramInstall.SyncBoundMember(r.Context(), redeemed.WorkspaceID, redeemed.InstallationID, redeemed.TelegramUserID)
 	}
 	writeJSON(w, http.StatusOK, RedeemTelegramBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),

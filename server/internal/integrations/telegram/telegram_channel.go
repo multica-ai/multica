@@ -36,6 +36,8 @@ type telegramChannel struct {
 	menu          *MenuConfig
 	menuAuthorize func(context.Context, channel.InboundMessage) error
 	menus         map[string]*menuSession
+	menuSync      func(context.Context, channel.InboundMessage) bool
+	menuSynced    map[string]bool
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -131,6 +133,14 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
 	if !ok {
 		return nil
+	}
+	if c.menu != nil && c.menuSync != nil && u.Message != nil && u.Message.From != nil && !u.Message.From.IsBot && u.Message.Chat.Type == "private" && u.Message.From.ID == u.Message.Chat.ID && !c.menuSynced[msg.Source.SenderID] {
+		if c.menuSync(ctx, msg) {
+			if c.menuSynced == nil {
+				c.menuSynced = map[string]bool{}
+			}
+			c.menuSynced[msg.Source.SenderID] = true
+		}
 	}
 	if handled, err := c.dispatchMenuCommand(ctx, u, msg); handled {
 		return err
@@ -251,6 +261,7 @@ type ChannelDeps struct {
 	// MenuAuthorize rechecks installation, identity, membership and agent access.
 	// Nil disables menu handling even if an installation carries a menu.
 	MenuAuthorize func(context.Context, channel.InboundMessage) error
+	MenuSync      func(context.Context, channel.InboundMessage) bool
 	Decrypt       Decrypter
 	Logger        *slog.Logger
 	// APIBase overrides the Bot API host (tests). Empty uses production.
@@ -306,6 +317,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		return &telegramChannel{
 			menu:          ic.Menu,
 			menuAuthorize: deps.MenuAuthorize,
+			menuSync:      deps.MenuSync,
 			botID:         botID,
 			botUsername:   ic.BotUsername,
 			api:           newBotAPI(deps.APIBase, token, deps.HTTPClient),
