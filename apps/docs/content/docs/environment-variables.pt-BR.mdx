@@ -196,7 +196,7 @@ Os limites de taxa de autenticação exigem `REDIS_URL`; sem ela, o log de inici
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Chave de criptografia de tokens de 32 bytes codificada em Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Chave de criptografia de token de bot de 32 bytes codificada em Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |
 | Git self-hosted | `MULTICA_VCS_INTEGRATION_ENABLED` | Chave da integração Forgejo/Gitea/GitLab; habilitada por padrão no compose |
 | Git self-hosted | `MULTICA_VCS_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 (`openssl rand -base64 32`); o recurso fica totalmente indisponível sem ela |
 | Loja de temas | `MULTICA_THEME_REGISTRY_URL` | `index.json` de outro registro, como um fork do oficial; veja [Temas e aparência](/themes#self-hosting) |

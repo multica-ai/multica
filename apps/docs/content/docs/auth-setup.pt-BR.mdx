@@ -1,12 +1,12 @@
 ---
 title: Login e cadastro
-description: Configure códigos de verificação por e-mail, login com Google e quem pode criar conta.
+description: Configure códigos de verificação por e-mail, login com Google, o escopo de cadastro e restrições de acesso à instância.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-O Multica autentica usuários com códigos de verificação por e-mail por padrão; o OAuth do Google pode ser adicionado em seguida. Usuários existentes sempre podem entrar novamente — as restrições de cadastro definem apenas se novas contas podem ser criadas.
+O Multica autentica usuários com códigos de verificação por e-mail por padrão; o OAuth do Google pode ser adicionado em seguida. As restrições de cadastro definem apenas se novas contas podem ser criadas — usuários existentes continuam podendo entrar, a menos que você também configure uma lista de permissão de acesso para toda a instância com `ACCESS_ALLOWED_EMAILS`.
 
 ## Códigos de verificação por e-mail [#email-verification-codes]
 
@@ -169,6 +169,24 @@ Usuários existentes podem continuar entrando normalmente. Novos usuários sem c
 Você não precisa adicionar convidados comuns a `ALLOWED_EMAILS` nem reiniciar o servidor. O convite ainda precisa ser aceito pelo fluxo normal de convite para entrar no espaço de trabalho.
 
 Revogar um convite não exclui uma conta já criada com ele nem impede que essa conta existente continue entrando.
+
+<Callout type="info">
+Convites ignoram apenas as restrições de cadastro (`ALLOW_SIGNUP`, `ALLOWED_EMAILS` e `ALLOWED_EMAIL_DOMAINS`). Eles não ignoram `ACCESS_ALLOWED_EMAILS` quando uma lista de permissão de acesso à instância está configurada.
+</Callout>
+
+## Lista de permissão de acesso à instância [#instance-access-allowlist]
+
+Para restringir quem pode entrar e usar a instância — incluindo contas existentes e usuários convidados — defina `ACCESS_ALLOWED_EMAILS`. Cada entrada, separada por vírgula e sem diferenciar maiúsculas de minúsculas, é um endereço exato ou `*@domínio` para todos os endereços desse domínio:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **Vazio (padrão):** nenhuma restrição para toda a instância; apenas as regras de cadastro acima se aplicam.
+- **Aplicação no login e na API:** avaliada antes das restrições de cadastro. O login por código de verificação e com Google recusa qualquer e-mail fora da lista, e toda requisição de API autenticada de uma conta fora da lista retorna `403` com `code: "access_not_allowed"`. Isso abrange sessões do navegador, tokens de acesso pessoal, tokens do daemon e tokens de tarefa de agentes. Conexões WebSocket também são recusadas: um handshake autenticado pelo cookie de sessão recebe `403`, e um cliente que se autentica na primeira mensagem recebe o mesmo erro e é desconectado. Sessões web e Desktop já conectadas são encerradas e exibem o aviso de acesso na página de login.
+- **Canais e execuções na fila:** mensagens de canais de mensagens vinculados e comandos slash do Slack vindos de contas excluídas são recusados antes de criar chats, tarefas ou execuções. Execuções na fila originadas por uma conta excluída falham quando um daemon as assume, antes de começarem.
+- **Correspondência de domínios e validação:** `*@example.com` corresponde apenas a `example.com`, não a subdomínios como `dev.example.com` (liste-os separadamente). Domínios internacionalizados precisam usar a forma ASCII (`xn--...`). Qualquer entrada malformada (como `example.com` sem `*@`) impede o backend de iniciar.
+- **Aplicando alterações:** reinicie o serviço de API depois de alterar `ACCESS_ALLOWED_EMAILS`.
 
 ## Duração da sessão [#session-lifetime]
 

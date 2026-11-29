@@ -54,6 +54,7 @@ Algumas regras importantes para equipes:
 - Um squad não amplia o acesso: para atribuir ou mencionar um squad com `@`, a pessoa precisa ter permissão para executar o líder dele.
 - Remover um membro limpa as permissões que ele possuía nas listas de Acesso de outros agentes.
 - Credenciais nas variáveis de ambiente de um agente só podem ser desbloqueadas por `owner` e `admin` do espaço de trabalho, e toda leitura é auditada. Consulte [Variáveis de ambiente e credenciais](/agents-create#environment-variables-and-credentials).
+- Para permitir que a equipe execute um agente compartilhado sem expor argumentos de comandos ou conteúdos de arquivos nos logs de execução, ative **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução** do agente, para que somente o proprietário do agente e `owner` e `admin` do espaço de trabalho vejam as entradas e saídas de ferramentas. Consulte [Permissões e acesso](/agents#permissions-and-access).
 
 Projetos privados adicionam uma segunda camada de proteção. Um projeto privado só é visível para quem está em sua lista de membros, e uma execução de agente só consegue acessá-lo quando tanto a pessoa que iniciou a execução quanto o proprietário do agente estão nessa lista. Consulte [Projetos privados](/projects#private-projects).
 
