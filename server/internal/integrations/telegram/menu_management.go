@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -12,7 +15,8 @@ import (
 
 // MenuSettings exposes only administrator-editable data, never credentials.
 type MenuSettings struct {
-	Menu *MenuConfig `json:"menu"`
+	Menu    *MenuConfig  `json:"menu"`
+	Members []MenuMember `json:"members"`
 }
 
 func (s *InstallService) GetMenu(ctx context.Context, id, wsID pgtype.UUID) (MenuSettings, error) {
@@ -24,7 +28,7 @@ func (s *InstallService) GetMenu(ctx context.Context, id, wsID pgtype.UUID) (Men
 	if err := json.Unmarshal(inst.Config, &cfg); err != nil {
 		return MenuSettings{}, err
 	}
-	return MenuSettings{Menu: cfg.Menu}, nil
+	return s.menuSettings(ctx, inst, cfg.Menu)
 }
 
 // UpdateMenu distinguishes an absent menu (read unchanged) from explicit null
@@ -58,6 +62,21 @@ func (s *InstallService) UpdateMenu(ctx context.Context, id, wsID pgtype.UUID, m
 		return MenuSettings{}, err
 	}
 	if present {
+		if menu != nil {
+			members, err := q.ListTelegramMenuMembers(ctx, db.ListTelegramMenuMembersParams{WorkspaceID: wsID, InstallationID: id})
+			if err != nil {
+				return MenuSettings{}, err
+			}
+			bound := map[string]bool{}
+			for _, m := range members {
+				bound[uuid.UUID(m.UserID.Bytes).String()] = true
+			}
+			for _, userID := range menu.Audience.UserIDs {
+				if !bound[userID] && (cfg.Menu == nil || !slices.Contains(cfg.Menu.Audience.UserIDs, userID)) {
+					return MenuSettings{}, fmt.Errorf("%w: select only members bound to this bot", ErrInvalidMenuConfig)
+				}
+			}
+		}
 		raw, err := json.Marshal(menu)
 		if err != nil {
 			return MenuSettings{}, err
@@ -70,7 +89,7 @@ func (s *InstallService) UpdateMenu(ctx context.Context, id, wsID pgtype.UUID, m
 	if err := tx.Commit(ctx); err != nil {
 		return MenuSettings{}, err
 	}
-	return MenuSettings{Menu: cfg.Menu}, nil
+	return s.menuSettings(ctx, inst, cfg.Menu)
 }
 
 // DecodeMenuInput rejects unknown fields so invalid input cannot silently
@@ -89,4 +108,49 @@ func DecodeMenuInput(raw json.RawMessage) (*MenuConfig, error) {
 		return nil, err
 	}
 	return &menu, nil
+}
+
+type MenuMember struct {
+	UserID    string  `json:"user_id"`
+	Name      string  `json:"name"`
+	AvatarURL *string `json:"avatar_url"`
+	BoundAt   *string `json:"bound_at"`
+}
+
+func (s *InstallService) menuSettings(ctx context.Context, inst db.ChannelInstallation, menu *MenuConfig) (MenuSettings, error) {
+	bound, err := s.q.ListTelegramMenuMembers(ctx, db.ListTelegramMenuMembersParams{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID})
+	if err != nil {
+		return MenuSettings{}, err
+	}
+	workspace, err := s.q.ListMembersWithUser(ctx, inst.WorkspaceID)
+	if err != nil {
+		return MenuSettings{}, err
+	}
+	members := make([]MenuMember, 0, len(workspace))
+	byID := map[string]int{}
+	for _, m := range workspace {
+		id := uuid.UUID(m.UserID.Bytes).String()
+		byID[id] = len(members)
+		entry := MenuMember{UserID: id, Name: m.UserName}
+		if m.UserAvatarUrl.Valid {
+			entry.AvatarURL = &m.UserAvatarUrl.String
+		}
+		members = append(members, entry)
+	}
+	for _, m := range bound {
+		id := uuid.UUID(m.UserID.Bytes).String()
+		idx, exists := byID[id]
+		if !exists {
+			idx = len(members)
+			byID[id] = idx
+			members = append(members, MenuMember{UserID: id, Name: m.Name})
+		}
+		date := m.BoundAt.Time.UTC().Format(time.RFC3339)
+		members[idx].BoundAt = &date
+		if m.AvatarUrl.Valid {
+			avatar := m.AvatarUrl.String
+			members[idx].AvatarURL = &avatar
+		}
+	}
+	return MenuSettings{Menu: menu, Members: members}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"strings"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ func TestRegisterPersistsInstallationMenu(t *testing.T) {
 	svc.apiBase, svc.httpClient = srv.URL, srv.Client()
 	_, err := svc.Register(context.Background(), RegisterParams{
 		WorkspaceID: telegramTestUUID(1), AgentID: telegramTestUUID(2),
-		InitiatorID: telegramTestUUID(3), BotToken: "12345:fake", Menu: testMenu(),
+		InitiatorID: telegramTestUUID(3), BotToken: "12345:fake", Menu: func() *MenuConfig { m := testMenu(); m.Audience = MenuAudience{Mode: "all_bound"}; return m }(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func TestReconnectWithoutMenuPreservesSavedMenu(t *testing.T) {
 
 func TestMenuUpdateDoesNotRequireOrReplaceToken(t *testing.T) {
 	cfg, _ := json.Marshal(installConfig{AppID: "12345", BotTokenEncrypted: "opaque-ciphertext", Menu: testMenu()})
-	q := &fakeTelegramInstallQueries{got: db.ChannelInstallation{ID: telegramTestUUID(9), WorkspaceID: telegramTestUUID(1), AgentID: telegramTestUUID(2), Status: "active", Config: cfg}}
+	q := &fakeTelegramInstallQueries{members: []db.ListTelegramMenuMembersRow{{UserID: telegramTestUUID(3), Name: "Alice", ChannelUserID: "111"}}, got: db.ChannelInstallation{ID: telegramTestUUID(9), WorkspaceID: telegramTestUUID(1), AgentID: telegramTestUUID(2), Status: "active", Config: cfg}}
 	svc := newTelegramInstallTestService(t, q)
 	changed := testMenu()
 	changed.RootText = "Updated"
@@ -93,5 +94,40 @@ func TestMenuUpdateDoesNotRequireOrReplaceToken(t *testing.T) {
 	out, err = svc.UpdateMenu(context.Background(), telegramTestUUID(9), telegramTestUUID(1), nil, true)
 	if err != nil || out.Menu != nil {
 		t.Fatalf("remove = %+v, %v", out, err)
+	}
+}
+
+func TestMenuAudienceOnlyAddsBoundMembersAndRetainsUnboundSelections(t *testing.T) {
+	cfg, _ := json.Marshal(installConfig{AppID: "12345", Menu: nil})
+	q := &fakeTelegramInstallQueries{got: db.ChannelInstallation{ID: telegramTestUUID(9), WorkspaceID: telegramTestUUID(1), AgentID: telegramTestUUID(2), Status: "active", Config: cfg}}
+	svc := newTelegramInstallTestService(t, q)
+	_, err := svc.UpdateMenu(context.Background(), telegramTestUUID(9), telegramTestUUID(1), testMenu(), true)
+	if !errors.Is(err, ErrInvalidMenuConfig) {
+		t.Fatalf("unbound selection accepted: %v", err)
+	}
+	q.members = []db.ListTelegramMenuMembersRow{{UserID: telegramTestUUID(3), Name: "Alice", ChannelUserID: "111"}}
+	_, err = svc.UpdateMenu(context.Background(), telegramTestUUID(9), telegramTestUUID(1), testMenu(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.members = nil
+	menu := testMenu()
+	menu.RootText = "Still selected"
+	out, err := svc.UpdateMenu(context.Background(), telegramTestUUID(9), telegramTestUUID(1), menu, true)
+	if err != nil || len(out.Menu.Audience.UserIDs) != 1 {
+		t.Fatalf("existing unbound selection lost: %+v, %v", out, err)
+	}
+}
+
+func TestMenuSettingsNeverExposeTelegramIdentity(t *testing.T) {
+	cfg, _ := json.Marshal(installConfig{AppID: "12345", BotTokenEncrypted: "ciphertext", Menu: testMenu()})
+	q := &fakeTelegramInstallQueries{got: db.ChannelInstallation{ID: telegramTestUUID(9), WorkspaceID: telegramTestUUID(1), Config: cfg}, members: []db.ListTelegramMenuMembersRow{{UserID: telegramTestUUID(3), Name: "Alice", ChannelUserID: "987654321"}}}
+	out, err := newTelegramInstallTestService(t, q).GetMenu(context.Background(), telegramTestUUID(9), telegramTestUUID(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "987654321") || strings.Contains(string(raw), "ciphertext") || len(out.Members) != 1 {
+		t.Fatalf("unsafe settings: %s", raw)
 	}
 }

@@ -271,3 +271,7 @@ func (f *fakeTelegramInstallQueries) SetTelegramMenu(_ context.Context, p db.Set
 	f.got.Config, _ = json.Marshal(cfg)
 	return nil
 }
+
+func (f *fakeTelegramInstallQueries) ListMembersWithUser(context.Context, pgtype.UUID) ([]db.ListMembersWithUserRow, error) {
+	return nil, nil
+}

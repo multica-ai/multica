@@ -12,7 +12,7 @@ import (
 )
 
 const listTelegramMenuMembers = `-- name: ListTelegramMenuMembers :many
-SELECT b.multica_user_id AS user_id, u.name, b.channel_user_id
+SELECT b.multica_user_id AS user_id, u.name, u.avatar_url, b.bound_at, b.channel_user_id
 FROM channel_user_binding b
 JOIN member m ON m.workspace_id = b.workspace_id AND m.user_id = b.multica_user_id
 JOIN "user" u ON u.id = b.multica_user_id
@@ -27,9 +27,11 @@ type ListTelegramMenuMembersParams struct {
 }
 
 type ListTelegramMenuMembersRow struct {
-	UserID        pgtype.UUID `json:"user_id"`
-	Name          string      `json:"name"`
-	ChannelUserID string      `json:"channel_user_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	Name          string             `json:"name"`
+	AvatarUrl     pgtype.Text        `json:"avatar_url"`
+	BoundAt       pgtype.Timestamptz `json:"bound_at"`
+	ChannelUserID string             `json:"channel_user_id"`
 }
 
 func (q *Queries) ListTelegramMenuMembers(ctx context.Context, arg ListTelegramMenuMembersParams) ([]ListTelegramMenuMembersRow, error) {
@@ -41,7 +43,13 @@ func (q *Queries) ListTelegramMenuMembers(ctx context.Context, arg ListTelegramM
 	items := []ListTelegramMenuMembersRow{}
 	for rows.Next() {
 		var i ListTelegramMenuMembersRow
-		if err := rows.Scan(&i.UserID, &i.Name, &i.ChannelUserID); err != nil {
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Name,
+			&i.AvatarUrl,
+			&i.BoundAt,
+			&i.ChannelUserID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

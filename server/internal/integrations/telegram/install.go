@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +63,7 @@ type installQueries interface {
 	LockTelegramMenuInstallation(context.Context, db.LockTelegramMenuInstallationParams) (db.ChannelInstallation, error)
 	ListTelegramMenuMembers(context.Context, db.ListTelegramMenuMembersParams) ([]db.ListTelegramMenuMembersRow, error)
 	SetTelegramMenu(context.Context, db.SetTelegramMenuParams) error
+	ListMembersWithUser(context.Context, pgtype.UUID) ([]db.ListMembersWithUserRow, error)
 	UpsertChannelInstallation(ctx context.Context, arg db.UpsertChannelInstallationParams) (db.ChannelInstallation, error)
 	ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg db.ReclaimDeadChannelInstallationByAppIDParams) (pgtype.UUID, error)
 	GetChannelInstallationOwnerByAppID(ctx context.Context, arg db.GetChannelInstallationOwnerByAppIDParams) (db.GetChannelInstallationOwnerByAppIDRow, error)
@@ -246,6 +249,35 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 		p.configJSON, err = json.Marshal(next)
 		if err != nil {
 			return db.ChannelInstallation{}, err
+		}
+	}
+
+	if !p.preserveMenu {
+		var next, old installConfig
+		if err := json.Unmarshal(p.configJSON, &next); err != nil {
+			return db.ChannelInstallation{}, err
+		}
+		if len(previous.Config) > 0 {
+			if err := json.Unmarshal(previous.Config, &old); err != nil {
+				return db.ChannelInstallation{}, err
+			}
+		}
+		if next.Menu != nil && len(next.Menu.Audience.UserIDs) > 0 {
+			bound := map[string]bool{}
+			if previous.ID.Valid {
+				members, err := qtx.ListTelegramMenuMembers(ctx, db.ListTelegramMenuMembersParams{WorkspaceID: p.wsID, InstallationID: previous.ID})
+				if err != nil {
+					return db.ChannelInstallation{}, err
+				}
+				for _, m := range members {
+					bound[uuid.UUID(m.UserID.Bytes).String()] = true
+				}
+			}
+			for _, id := range next.Menu.Audience.UserIDs {
+				if !bound[id] && (old.Menu == nil || !slices.Contains(old.Menu.Audience.UserIDs, id)) {
+					return db.ChannelInstallation{}, fmt.Errorf("%w: select only members bound to this bot", ErrInvalidMenuConfig)
+				}
+			}
 		}
 	}
 
