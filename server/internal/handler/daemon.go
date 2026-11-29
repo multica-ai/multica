@@ -3013,6 +3013,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// to leader role; the quick-create branch below re-populates resp.SquadID
 	// exclusively when qc.SquadID is present.
 	resp.SquadID = ""
+	if task.OriginatorUserID.Valid {
+		originatorID := uuidToString(task.OriginatorUserID)
+		if err := auth.CheckAccountAccess(r.Context(), originatorID, ""); err != nil {
+			switch {
+			case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+				return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, auth.TemporarilyDisabledUserError, taskfailure.ReasonInvalidTaskIdentity, "account_disabled", http.StatusConflict, auth.TemporarilyDisabledUserError)
+			case errors.Is(err, auth.ErrAccessNotAllowed):
+				return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, auth.AccessNotAllowedError, taskfailure.ReasonInvalidTaskIdentity, auth.AccessNotAllowedCode, http.StatusConflict, auth.AccessNotAllowedError)
+			default:
+				return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "access_allowlist", originatorID)
+			}
+		}
+	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
@@ -6138,6 +6151,12 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if task.ChatSessionID.Valid {
 			chatSessionID = uuidToString(task.ChatSessionID)
 		}
+		// One indexed read per batch. A failed read restricts the batch to
+		// nobody rather than guessing the agent allows everyone.
+		audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+		if err != nil && !isNotFound(err) {
+			slog.Warn("load tool details audience failed", "task_id", taskID, "error", err)
+		}
 		for _, m := range created {
 			// The ordered CTE makes sqlc name the row type after the query
 			// rather than reusing the table model; the columns are the table's,
@@ -6149,8 +6168,10 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				ActorType:          "system",
 				TaskID:             taskID,
 				ChatSessionID:      chatSessionID,
-				ChatSessionOwnerID: scope.ChatSessionOwnerID,
-				Payload:            taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
+				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
+				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
+				ToolDetailsRestricted: audience.restricted,
+				ToolDetailReaders:     audience.readers,
 			})
 		}
 	}
@@ -6926,12 +6947,21 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
 	}
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil && !isNotFound(err) {
+		writeError(w, http.StatusInternalServerError, "failed to list task messages")
+		return
+	}
+	reader := ""
+	if audience.restricted {
+		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+	}
 
 	issueID := uuidToString(task.IssueID)
 
 	resp := make([]protocol.TaskMessagePayload, len(messages))
 	for i, m := range messages {
-		resp[i] = taskMessageToPayload(m, taskID, issueID)
+		resp[i] = audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
 	}
 
 	writeJSON(w, http.StatusOK, resp)
