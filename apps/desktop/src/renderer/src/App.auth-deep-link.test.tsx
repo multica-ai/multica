@@ -17,7 +17,8 @@ const state = vi.hoisted(() => ({
     } | null,
   },
   onAuthTokenCb: null as ((token: string) => void | Promise<void>) | null,
-  onAuthCallbackRejectedCb: null as ((reason: string) => void) | null,
+  onAuthCallbackRejectedCb: null as ((reason: string) => void | Promise<void>) | null,
+  authListeners: new Set<(auth: unknown) => void>(),
   toastError: vi.fn(),
   getMeWithToken: vi.fn(),
   listWorkspaces: vi.fn(),
@@ -60,7 +61,10 @@ vi.mock("@multica/core/auth", () => ({
     (selector: (auth: typeof state.auth) => unknown) => selector(state.auth),
     {
       getState: () => state.auth,
-      subscribe: () => () => {},
+      subscribe: (listener: (auth: unknown) => void) => {
+        state.authListeners.add(listener);
+        return () => state.authListeners.delete(listener);
+      },
     },
   ),
 }));
@@ -180,6 +184,7 @@ describe("App deep-link auth confirmation", () => {
     };
     state.onAuthTokenCb = null;
     state.onAuthCallbackRejectedCb = null;
+    state.authListeners.clear();
     state.listWorkspaces.mockResolvedValue([{ id: "ws-2", slug: "bob-ws" }]);
     state.auth.loginWithToken.mockResolvedValue({
       id: "user-b",
@@ -207,7 +212,7 @@ describe("App deep-link auth confirmation", () => {
             state.onAuthTokenCb = null;
           };
         },
-        onAuthCallbackRejected: (cb: (reason: string) => void) => {
+        onAuthCallbackRejected: (cb: (reason: string) => void | Promise<void>) => {
           state.onAuthCallbackRejectedCb = cb;
           return () => {
             state.onAuthCallbackRejectedCb = null;
@@ -366,8 +371,8 @@ describe("App deep-link auth confirmation", () => {
 
     render(<App />);
 
-    act(() => {
-      state.onAuthCallbackRejectedCb?.("missing_nonce");
+    await act(async () => {
+      await state.onAuthCallbackRejectedCb?.("missing_nonce");
     });
 
     expect(state.toastError).toHaveBeenCalledWith(
@@ -382,8 +387,31 @@ describe("App deep-link auth confirmation", () => {
       expect(state.syncDaemonOnLogin).toHaveBeenCalledTimes(1);
     });
 
+    await act(async () => {
+      await state.onAuthCallbackRejectedCb?.("stale");
+    });
+
+    expect(state.toastError).not.toHaveBeenCalled();
+  });
+
+  it("waits for a cold start to restore the session before explaining a refused link", async () => {
+    state.auth.status = "authenticating";
+    const signedIn = state.auth.user;
+    state.auth.user = null;
+
+    render(<App />);
+
+    let handled: void | Promise<void> = undefined;
     act(() => {
-      state.onAuthCallbackRejectedCb?.("stale");
+      handled = state.onAuthCallbackRejectedCb?.("stale");
+    });
+    expect(state.toastError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      state.auth.status = "authenticated";
+      state.auth.user = signedIn;
+      state.authListeners.forEach((listener) => listener(state.auth));
+      await handled;
     });
 
     expect(state.toastError).not.toHaveBeenCalled();

@@ -124,6 +124,20 @@ function IssueWindowContent() {
   return user ? <IssueWindow context={context} /> : <DesktopLoginPage />;
 }
 
+function waitForAuthSettled(): Promise<void> {
+  const current = useAuthStore.getState();
+  if (current.status !== "authenticating") return Promise.resolve();
+  if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = useAuthStore.subscribe((next) => {
+      if (next.status !== "authenticating") {
+        unsub();
+        resolve();
+      }
+    });
+  });
+}
+
 function AppContent() {
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -203,20 +217,6 @@ function AppContent() {
   useEffect(() => {
     let disposed = false;
 
-    const waitForAuthSettled = (): Promise<void> => {
-      const current = useAuthStore.getState();
-      if (current.status !== "authenticating") return Promise.resolve();
-      if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
-      return new Promise((resolve) => {
-        const unsub = useAuthStore.subscribe((next) => {
-          if (next.status !== "authenticating") {
-            unsub();
-            resolve();
-          }
-        });
-      });
-    };
-
     const unsub = window.desktopAPI.onAuthToken(async (token) => {
       await waitForAuthSettled();
       if (disposed) return;
@@ -254,12 +254,18 @@ function AppContent() {
   // Signed-in users never started a browser sign-in, so a stray link is
   // dropped quietly for them.
   useEffect(() => {
-    return window.desktopAPI.onAuthCallbackRejected((reason) => {
-      if (useAuthStore.getState().user) return;
+    let disposed = false;
+    const unsub = window.desktopAPI.onAuthCallbackRejected(async (reason) => {
+      await waitForAuthSettled();
+      if (disposed || useAuthStore.getState().user) return;
       toast.error(t(($) => $.desktop.callback_rejected[reason]), {
         id: "desktop-auth-callback-rejected",
       });
     });
+    return () => {
+      disposed = true;
+      unsub();
+    };
   }, [t]);
 
   const handleConfirmAccountSwitch = async () => {
