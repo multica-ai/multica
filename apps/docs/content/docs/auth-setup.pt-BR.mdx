@@ -160,6 +160,8 @@ ALLOWED_EMAILS=partner@example.net
 Ambas as listas de permissão também funcionam como listas de exceção explícitas quando `ALLOW_SIGNUP=false`.
 </Callout>
 
+Um endereço de e-mail verificado listado em `MULTICA_PLATFORM_ADMIN_EMAILS` também pode se cadastrar para iniciar a [administração da plataforma](/environment-variables#platform-administration).
+
 ## Convites e restrições de cadastro [#invitations-and-signup-restrictions]
 
 Um convite de espaço de trabalho pendente e não expirado permite que o endereço de e-mail crie uma conta mesmo quando `ALLOW_SIGNUP=false` ou o endereço não corresponde a `ALLOWED_EMAILS` nem a `ALLOWED_EMAIL_DOMAINS`. Essa exceção também vale quando `ALLOW_SIGNUP=true` com uma lista de permissão configurada: listas de permissão não são uma barreira absoluta contra usuários convidados.
