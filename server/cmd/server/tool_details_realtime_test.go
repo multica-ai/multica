@@ -119,6 +119,40 @@ func TestRestrictedToolCallReachesTheWorkspaceWithoutItsDetails(t *testing.T) {
 	}
 }
 
+func TestRestrictedToolCallHonorsMemberPrivateRecipient(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		readers map[string]bool
+	}{
+		{"recipient may read details", map[string]bool{"submitter": true, "admin": true}},
+		{"other readers do not widen the audience", map[string]bool{"admin": true}},
+		{"unavailable detail audience", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bus := events.New()
+			broadcaster := &fakeBroadcaster{}
+			registerListeners(bus, broadcaster, stubAudience{})
+			event := restrictedToolEvent("")
+			event.MemberPrivateUserID = "submitter"
+			event.ToolDetailReaders = test.readers
+			bus.Publish(event)
+			if len(broadcaster.workspaceCalls) != 0 {
+				t.Fatal("member-private tool message reached the workspace")
+			}
+			frames := memberFrames(broadcaster)
+			if len(frames) != 1 {
+				t.Fatalf("member frames = %d, want only the recipient", len(frames))
+			}
+			frame := frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "submitter")]
+			if test.readers["submitter"] {
+				wantFull(t, "the recipient", frame)
+			} else {
+				wantStripped(t, "the recipient", frame)
+			}
+		})
+	}
+}
+
 // sendOrder records which kind of frame went out in what order.
 type sendOrder struct {
 	*fakeBroadcaster

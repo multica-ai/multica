@@ -27,7 +27,7 @@ func restrictedToolMessage(e events.Event) (protocol.TaskMessagePayload, bool) {
 
 // sendRestrictedToolMessage delivers a tool call whose input and output only
 // e.ToolDetailReaders may read, to the same people the ordinary route would.
-// A chat's creator and a private project's audience each get the one frame
+// A member-private recipient, a chat's creator and a private project's audience get the frame
 // they may read through their own member scope. A run the whole workspace
 // sees goes to the workspace without its details, and its readers also get
 // the whole call: their clients keep it over the stripped copy of the same
@@ -64,6 +64,11 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 		return
 	}
 	if e.WorkspaceID == "" {
+		return
+	}
+	if e.MemberPrivateUserID != "" {
+		realtime.M.RecordEvent(e.Type)
+		toMember(e.MemberPrivateUserID, frameFor(e.MemberPrivateUserID))
 		return
 	}
 	if audience != nil {
