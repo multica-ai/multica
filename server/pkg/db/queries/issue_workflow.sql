@@ -63,6 +63,23 @@ UPDATE issue_workflow SET
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND steps @> jsonb_build_array(jsonb_build_object('handler', jsonb_build_object('type', 'squad', 'id', sqlc.arg('squad_id')::text)));
 
+-- name: TransferSquadWorkflowStepsToMember :execrows
+-- Human-leader variant of TransferSquadWorkflowStepsToLeader: member is a
+-- valid handoff handler type, so steps of archived member-led squads hand
+-- off to the leader user directly.
+UPDATE issue_workflow SET
+    steps = (
+        SELECT jsonb_agg(
+            CASE WHEN step->'handler' @> jsonb_build_object('type', 'squad', 'id', sqlc.arg('squad_id')::text)
+                THEN jsonb_set(step, '{handler}', jsonb_build_object('type', 'member', 'id', sqlc.arg('leader_id')::text))
+                ELSE step
+            END ORDER BY ord)
+        FROM jsonb_array_elements(steps) WITH ORDINALITY AS s(step, ord)
+    ),
+    updated_at = now()
+WHERE workspace_id = sqlc.arg('workspace_id')::uuid
+  AND steps @> jsonb_build_array(jsonb_build_object('handler', jsonb_build_object('type', 'squad', 'id', sqlc.arg('squad_id')::text)));
+
 -- name: ListProjectsUsingDefaultIssueWorkflow :many
 SELECT * FROM project
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid

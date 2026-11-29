@@ -1756,6 +1756,8 @@ func formatAdmissionReason(ap db.Autopilot, raw string) string {
 // known, expected post-archive condition.
 var errSquadArchived = errors.New("squad is archived")
 
+var errSquadLeaderNotRunnable = errors.New("squad leader is a human member")
+
 // resolveAutopilotLeader returns the agent that will actually execute the
 // autopilot's work. For assignee_type='agent' the agent is the assignee
 // itself; for assignee_type='squad' it is the squad's leader_id. The second
@@ -1785,6 +1787,12 @@ func (s *AutopilotService) resolveAutopilotLeader(ctx context.Context, ap db.Aut
 		}
 		if squad.ArchivedAt.Valid {
 			return db.Agent{}, true, errSquadArchived
+		}
+		// Admission gates reject squad autopilots while a human leads the
+		// squad; this branch is a defensive backstop for leader rotations
+		// that raced a dispatch.
+		if squad.LeaderType == "member" {
+			return db.Agent{}, true, errSquadLeaderNotRunnable
 		}
 		agent, err = s.Queries.GetAgent(ctx, squad.LeaderID)
 		if err != nil {

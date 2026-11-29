@@ -107,11 +107,27 @@ WHERE a.status = 'active'
         SELECT 1
         FROM squad s
         WHERE s.id = a.assignee_id
+          AND s.leader_type = 'agent'
           AND s.leader_id = ANY(@agent_ids::uuid[])
       )
     )
   )
 RETURNING a.*;
+
+-- name: PauseAutopilotsByHumanLeader :many
+-- Rotating a squad to a human leader has the same persistent admission
+-- failure as an unbound leader Agent: dispatch resolves to an Agent run.
+-- Pause only automations assigned to this squad, preserving the
+-- configuration for an explicit resume after the leader rotates back to an
+-- agent.
+UPDATE autopilot
+SET status = 'paused',
+    pause_reason = 'squad_leader_not_runnable',
+    updated_at = now()
+WHERE status = 'active'
+  AND assignee_type = 'squad'
+  AND assignee_id = @squad_id
+RETURNING *;
 
 -- name: PauseAutopilotsByUnrunnableSquad :many
 -- Rotating a squad to an already-unbound leader has the same persistent

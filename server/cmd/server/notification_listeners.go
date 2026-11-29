@@ -10,6 +10,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -886,6 +887,15 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		// Track who already got notified to avoid duplicates
 		skip := map[string]bool{e.ActorID: true}
 
+		// A member-led squad has no Agent run to host the assignment; its
+		// human leader receives the dispatch request instead.
+		if issue.AssigneeType != nil && *issue.AssigneeType == "squad" && issue.AssigneeID != nil {
+			if err := service.NotifySquadDispatchRequested(ctx, queries, bus,
+				e.WorkspaceID, *issue.AssigneeID, issue.ID, issue.Title, issue.Status); err != nil {
+				slog.Error("squad dispatch notification failed", "issue_id", issue.ID, "error", err)
+			}
+		}
+
 		// Direct notification to assignees that own an inbox.
 		if issue.AssigneeType != nil && issue.AssigneeID != nil && isAssignmentRecipientType(*issue.AssigneeType) {
 			skip[*issue.AssigneeID] = true
@@ -958,6 +968,19 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 				detailsMap["new_assignee_id"] = *issue.AssigneeID
 			}
 			assigneeDetails, _ := json.Marshal(detailsMap)
+
+			// Member-led squad assignment notifies its human leader; leaving
+			// the squad (dispatched or taken directly) completes the request.
+			if issue.AssigneeType != nil && *issue.AssigneeType == "squad" && issue.AssigneeID != nil {
+				if err := service.NotifySquadDispatchRequested(ctx, queries, bus,
+					e.WorkspaceID, *issue.AssigneeID, issue.ID, issue.Title, issue.Status); err != nil {
+					slog.Error("squad dispatch notification failed", "issue_id", issue.ID, "error", err)
+				}
+			} else {
+				if err := service.MarkSquadDispatchRequestedRead(ctx, queries, e.WorkspaceID, issue.ID); err != nil {
+					slog.Error("squad dispatch completion failed", "issue_id", issue.ID, "error", err)
+				}
+			}
 
 			// Direct: notify new assignee about assignment when it owns an inbox.
 			if issue.AssigneeType != nil && issue.AssigneeID != nil && isAssignmentRecipientType(*issue.AssigneeType) {

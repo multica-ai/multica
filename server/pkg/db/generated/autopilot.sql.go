@@ -1898,6 +1898,59 @@ func (q *Queries) PauseAutopilotsByCreator(ctx context.Context, arg PauseAutopil
 	return items, nil
 }
 
+const pauseAutopilotsByHumanLeader = `-- name: PauseAutopilotsByHumanLeader :many
+UPDATE autopilot
+SET status = 'paused',
+    pause_reason = 'squad_leader_not_runnable',
+    updated_at = now()
+WHERE status = 'active'
+  AND assignee_type = 'squad'
+  AND assignee_id = $1
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason
+`
+
+// Rotating a squad to a human leader has the same persistent admission
+// failure as an unbound leader Agent: dispatch resolves to an Agent run.
+// Pause only automations assigned to this squad, preserving the
+// configuration for an explicit resume after the leader rotates back to an
+// agent.
+func (q *Queries) PauseAutopilotsByHumanLeader(ctx context.Context, squadID pgtype.UUID) ([]Autopilot, error) {
+	rows, err := q.db.Query(ctx, pauseAutopilotsByHumanLeader, squadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Autopilot{}
+	for rows.Next() {
+		var i Autopilot
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Title,
+			&i.Description,
+			&i.AssigneeID,
+			&i.Status,
+			&i.ExecutionMode,
+			&i.IssueTitleTemplate,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.LastRunAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AssigneeType,
+			&i.ProjectID,
+			&i.PauseReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pauseAutopilotsByUnboundAgents = `-- name: PauseAutopilotsByUnboundAgents :many
 UPDATE autopilot a
 SET status = 'paused',
@@ -1912,6 +1965,7 @@ WHERE a.status = 'active'
         SELECT 1
         FROM squad s
         WHERE s.id = a.assignee_id
+          AND s.leader_type = 'agent'
           AND s.leader_id = ANY($1::uuid[])
       )
     )

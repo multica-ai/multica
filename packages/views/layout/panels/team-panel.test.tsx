@@ -226,6 +226,7 @@ describe("TeamPanel agent previews", () => {
         instructions: "",
         avatar_url: null,
         leader_id: "running-0",
+        leader_type: "agent",
         creator_id: "user-1",
         member_count: 2,
         created_at: new Date(NOW).toISOString(),

@@ -1232,6 +1232,15 @@ describe("SquadListSchema member preview drift", () => {
     expect(SquadSchema.parse({ ...baseSquad, handoff_mode: "round_robin" }).handoff_mode).toBe("leader");
     expect(SquadSchema.parse({ ...baseSquad, handoff_mode: "direct" }).handoff_mode).toBe("direct");
   });
+
+  it("treats a squad from an older backend as agent-led", () => {
+    expect(SquadSchema.parse(baseSquad).leader_type).toBe("agent");
+  });
+
+  it("keeps a member leader and falls back to agent for an unknown type", () => {
+    expect(SquadSchema.parse({ ...baseSquad, leader_type: "member" }).leader_type).toBe("member");
+    expect(SquadSchema.parse({ ...baseSquad, leader_type: "robot" }).leader_type).toBe("agent");
+  });
 });
 
 describe("SquadBriefsResponseSchema drift", () => {

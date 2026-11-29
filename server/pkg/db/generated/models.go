@@ -2001,6 +2001,7 @@ type Squad struct {
 	AvatarUrl    pgtype.Text        `json:"avatar_url"`
 	Instructions string             `json:"instructions"`
 	HandoffMode  string             `json:"handoff_mode"`
+	LeaderType   string             `json:"leader_type"`
 }
 
 type SquadMember struct {

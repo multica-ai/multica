@@ -40,6 +40,7 @@ import {
   Unlink,
   Users,
   ArrowUpRight,
+  ListTree,
 } from "@multica/ui/icons";
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -86,13 +87,15 @@ import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest, Squad } from "@multica/core/types";
+import { DispatchPanel } from "../../squads/components/dispatch-panel";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
-import { errorCode } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { StatusPicker } from "./pickers/status-picker";
@@ -2605,6 +2608,26 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [issueId, setSubIssuesCollapsedFor],
   );
 
+  // F8: a member-led squad's issue decomposes here. The squad row decides
+  // both the entry (member-led only) and the panel's roster source.
+  const squadAssigneeId =
+    issue != null && issue.assignee_type === "squad" && issue.assignee_id
+      ? issue.assignee_id
+      : null;
+  const { data: squadAssignee } = useQuery<Squad>({
+    queryKey: [...workspaceKeys.squads(wsId), squadAssigneeId],
+    queryFn: () => api.getSquad(squadAssigneeId ?? ""),
+    enabled: !!squadAssigneeId,
+  });
+  const memberLedSquad =
+    squadAssignee && squadAssignee.leader_type === "member" && !squadAssignee.archived_at
+      ? squadAssignee
+      : null;
+  const [showDispatchPanel, setShowDispatchPanel] = useState(false);
+  // The dispatch copy lives in the squads namespace; the issue page speaks
+  // the issues one, so this translator is scoped separately.
+  const { t: tSquads } = useT("squads");
+
   const descriptionSectionId = useId();
   const subIssuesSectionId = useId();
   const subIssuesSectionRef = useRef<HTMLDivElement>(null);
@@ -4239,6 +4262,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
+          {showDispatchPanel && memberLedSquad && (
+            <DispatchPanel
+              issue={{ id: issue.id, title: issue.title }}
+              squad={memberLedSquad}
+              onClose={() => setShowDispatchPanel(false)}
+            />
+          )}
+
           {/* Sub-issues — Linear-style */}
           {childIssues.length === 0 && !guest && (
             <div className="mt-6">
@@ -4305,6 +4336,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   )}
                   <div className="ml-auto flex items-center gap-0.5">
                     <SubIssueDisplayPopover workspaceProperties={activeWorkspaceProperties} />
+                    {memberLedSquad && !guest && !issueClosed && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                              onClick={() => setShowDispatchPanel(true)}
+                              aria-label={tSquads(($) => $.dispatch_panel.title)}
+                            >
+                              <ListTree className="h-4 w-4" />
+                            </button>
+                          }
+                        />
+                        <TooltipContent side="bottom">{tSquads(($) => $.dispatch_panel.title)}</TooltipContent>
+                      </Tooltip>
+                    )}
                     {!guest && <Tooltip>
                       <TooltipTrigger
                         render={

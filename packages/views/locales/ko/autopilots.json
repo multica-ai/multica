@@ -491,8 +491,8 @@
     "agents_group": "에이전트",
     "squads_group": "스쿼드",
     "agent_runtime_required": "이 에이전트를 선택하기 전에 런타임을 연결하세요",
-    "squad_runtime_required": "선택하기 전에 이 스쿼드 리더에 런타임을 연결하세요"
-  },
+    "squad_runtime_required": "선택하기 전에 이 스쿼드 리더에 런타임을 연결하세요",
+    "squad_human_leader": "사람 리더 스쿼드: 자동 할당을 사용할 수 없습니다"},
   "timezone_picker": {
     "search_placeholder": "시간대 검색..."
   },

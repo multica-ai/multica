@@ -62,6 +62,9 @@ var typeGroups = map[string]string{
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested":  "",
+	// The squad is stalled until its human leader dispatches the work;
+	// always delivered, like the two rows above.
+	"squad_dispatch_requested": "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }

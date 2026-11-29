@@ -58,6 +58,11 @@ func squadDirectHandoffLeader(ctx context.Context, q *db.Queries, issue db.Issue
 		squad.LeaderID == source.AgentID || squad.LeaderID == failed.AgentID {
 		return nil
 	}
+	// A human leader cannot receive an Agent-run recovery handoff; the
+	// human-dispatch notification flow owns recovery for member-led squads.
+	if squad.LeaderType == "member" {
+		return nil
+	}
 	isMember, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{SquadID: squad.ID, MemberType: "agent", MemberID: source.AgentID})
 	if err != nil || !isMember {
 		return nil

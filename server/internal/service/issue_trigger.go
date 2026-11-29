@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -209,6 +211,19 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
+		// A human leader dispatches work manually; no Agent run is created
+		// here. Re-deliver the dispatch request so the loop self-heals if the
+		// live notice was read or lost; the merge key keeps it at one row.
+		if squad.LeaderType == "member" {
+			if err := NotifySquadDispatchRequested(ctx, s.Queries, s.Bus,
+				util.UUIDToString(issue.WorkspaceID), util.UUIDToString(squad.ID),
+				util.UUIDToString(issue.ID), issue.Title, issue.Status); err != nil {
+				slog.Warn("notify squad leader failed",
+					"issue_id", util.UUIDToString(issue.ID),
+					"squad_id", util.UUIDToString(squad.ID), "error", err)
+			}
+			return declineRun(dispatch.ReasonSquadLeaderNotRunnable)
+		}
 		leader, err := s.Queries.GetAgent(ctx, squad.LeaderID)
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)
@@ -229,6 +244,10 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if source == RunSourceStatus && s.hasPendingRun(ctx, issue.ID, squad.LeaderID) {
 			return declineRun(dispatch.ReasonCoalesced)
 		}
+		// Extension point: the leader here is fully resolved and admitted;
+		// cross-cutting run gates (e.g. tool-boundary checks from inherited
+		// agent templates) belong between this resolution and the caller's
+		// enqueue, not inside it.
 		return IssueRunTrigger{
 			IssueID:         issue.ID,
 			AgentID:         squad.LeaderID,

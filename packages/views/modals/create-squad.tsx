@@ -82,23 +82,23 @@ export function CreateSquadModal({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [leaderId, setLeaderId] = useState("");
+  const [leader, setLeader] = useState<SelectedMember | null>(null);
   const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>([]);
   const [creating, setCreating] = useState(false);
 
-  // Promoting an agent to leader must actually drop it from selectedMembers,
+  // Promoting a pick to leader must actually drop it from selectedMembers,
   // not merely hide it. Otherwise switching leader away later resurrects the
   // hidden pick and silently submits it as a member.
-  const handleLeaderChange = (id: string) => {
-    setLeaderId(id);
-    if (id) {
+  const handleLeaderChange = (pick: SelectedMember | null) => {
+    setLeader(pick);
+    if (pick) {
       setSelectedMembers((prev) =>
-        prev.filter((m) => !(m.type === "agent" && m.id === id)),
+        prev.filter((m) => !(m.type === pick.type && m.id === pick.id)),
       );
     }
   };
 
-  const canSubmit = !!name.trim() && !!leaderId && !creating;
+  const canSubmit = !!name.trim() && !!leader && !creating;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -107,7 +107,8 @@ export function CreateSquadModal({
       const squad = await api.createSquad({
         name: name.trim(),
         description: description.trim() || undefined,
-        leader_id: leaderId,
+        leader_id: leader.id,
+        leader_type: leader.type,
         avatar_url: avatarUrl ?? undefined,
       });
       queryClient.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
@@ -217,8 +218,9 @@ export function CreateSquadModal({
 
             <LeaderPicker
               agents={activeAgents}
+              members={wsMembers}
               currentUserId={currentUserId}
-              value={leaderId}
+              value={leader}
               onChange={handleLeaderChange}
             />
 
@@ -226,7 +228,7 @@ export function CreateSquadModal({
               agents={activeAgents}
               members={wsMembers}
               currentUserId={currentUserId}
-              leaderId={leaderId}
+              leader={leader}
               value={selectedMembers}
               onChange={setSelectedMembers}
             />
@@ -251,19 +253,22 @@ export function CreateSquadModal({
   );
 }
 
-// LeaderPicker — single-select agent picker, grouped "My Agents" first then
-// "Workspace Agents". Empty workspaces render a disabled trigger that points
-// the user at agent creation.
+// LeaderPicker — single-select leader picker: workspace members and agents
+// side by side. A member leader coordinates manually (no runtime needed); an
+// agent leader hosts the coordinating run. A workspace with neither renders a
+// disabled trigger pointing at agent creation.
 function LeaderPicker({
   agents,
+  members,
   currentUserId,
   value,
   onChange,
 }: {
   agents: Agent[];
+  members: MemberWithUser[];
   currentUserId: string | null;
-  value: string;
-  onChange: (id: string) => void;
+  value: SelectedMember | null;
+  onChange: (pick: SelectedMember | null) => void;
 }) {
   const { t } = useT("modals");
   const [open, setOpen] = useState(false);
@@ -282,13 +287,15 @@ function LeaderPicker({
   );
 
   const q = filter.trim().toLowerCase();
-  const matches = (a: Agent) =>
-    !q || a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q);
-  const filteredMine = myAgents.filter(matches);
-  const filteredOthers = otherAgents.filter(matches);
+  const matches = (name: string) =>
+    !q || name.toLowerCase().includes(q) || matchesPinyin(name, q);
+  const filteredMine = myAgents.filter((a) => matches(a.name));
+  const filteredOthers = otherAgents.filter((a) => matches(a.name));
+  const filteredMembers = members.filter((m) => matches(m.name));
 
-  const selected = agents.find((a) => a.id === value) ?? null;
-  const noAgents = agents.length === 0;
+  const selectedAgent = value?.type === "agent" ? agents.find((a) => a.id === value.id) : undefined;
+  const selectedMember = value?.type === "member" ? members.find((m) => m.user_id === value.id) : undefined;
+  const noCandidates = agents.length === 0 && members.length === 0;
 
   return (
     <div>
@@ -299,7 +306,7 @@ function LeaderPicker({
         {t(($) => $.create_squad.leader_hint)}
       </p>
 
-      {noAgents ? (
+      {noCandidates ? (
         <div className="flex items-center gap-2 rounded-lg border border-dashed bg-muted/30 px-3 py-2.5 text-body text-muted-foreground">
           {t(($) => $.create_squad.no_agents)}
         </div>
@@ -312,18 +319,20 @@ function LeaderPicker({
           }}
         >
           <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-muted">
-            {selected ? (
-              <ActorAvatar actorType="agent" actorId={selected.id} size="sm" showStatusDot />
+            {selectedAgent ? (
+              <ActorAvatar actorType="agent" actorId={selectedAgent.id} size="sm" showStatusDot />
+            ) : selectedMember ? (
+              <ActorAvatar actorType="member" actorId={selectedMember.user_id} size="sm" />
             ) : (
               <UserPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
             )}
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium">
-                {selected?.name ?? t(($) => $.create_squad.leader_placeholder)}
+                {selectedAgent?.name ?? selectedMember?.name ?? t(($) => $.create_squad.leader_placeholder)}
               </div>
-              {selected?.description && (
+              {selectedAgent?.description && (
                 <div className="truncate text-caption text-muted-foreground">
-                  {selected.description}
+                  {selectedAgent.description}
                 </div>
               )}
             </div>
@@ -350,9 +359,9 @@ function LeaderPicker({
                   {filteredMine.map((a) => (
                     <PickerItem
                       key={a.id}
-                      selected={value === a.id}
+                      selected={value?.type === "agent" && value.id === a.id}
                       onClick={() => {
-                        onChange(a.id);
+                        onChange({ type: "agent", id: a.id, name: a.name });
                         setOpen(false);
                         setFilter("");
                       }}
@@ -368,9 +377,9 @@ function LeaderPicker({
                   {filteredOthers.map((a) => (
                     <PickerItem
                       key={a.id}
-                      selected={value === a.id}
+                      selected={value?.type === "agent" && value.id === a.id}
                       onClick={() => {
-                        onChange(a.id);
+                        onChange({ type: "agent", id: a.id, name: a.name });
                         setOpen(false);
                         setFilter("");
                       }}
@@ -381,7 +390,25 @@ function LeaderPicker({
                   ))}
                 </PickerSection>
               )}
-              {filteredMine.length === 0 && filteredOthers.length === 0 && (
+              {filteredMembers.length > 0 && (
+                <PickerSection label={t(($) => $.create_squad.group_members)}>
+                  {filteredMembers.map((m) => (
+                    <PickerItem
+                      key={m.user_id}
+                      selected={value?.type === "member" && value.id === m.user_id}
+                      onClick={() => {
+                        onChange({ type: "member", id: m.user_id, name: m.name });
+                        setOpen(false);
+                        setFilter("");
+                      }}
+                    >
+                      <ActorAvatar actorType="member" actorId={m.user_id} size="sm" />
+                      <span className="truncate">{m.name}</span>
+                    </PickerItem>
+                  ))}
+                </PickerSection>
+              )}
+              {filteredMine.length === 0 && filteredOthers.length === 0 && filteredMembers.length === 0 && (
                 <PickerEmpty />
               )}
             </div>
@@ -400,14 +427,14 @@ function AdditionalMembersPicker({
   agents,
   members,
   currentUserId,
-  leaderId,
+  leader,
   value,
   onChange,
 }: {
   agents: Agent[];
   members: MemberWithUser[];
   currentUserId: string | null;
-  leaderId: string;
+  leader: SelectedMember | null;
   value: SelectedMember[];
   onChange: (next: SelectedMember[]) => void;
 }) {
@@ -433,18 +460,18 @@ function AdditionalMembersPicker({
   const myAgents = useMemo(
     () =>
       currentUserId
-        ? agents.filter((a) => a.owner_id === currentUserId && a.id !== leaderId)
+        ? agents.filter((a) => a.owner_id === currentUserId && !(leader?.type === "agent" && leader.id === a.id))
         : [],
-    [agents, currentUserId, leaderId],
+    [agents, currentUserId, leader],
   );
   const otherAgents = useMemo(
     () =>
       agents.filter(
         (a) =>
-          a.id !== leaderId &&
+          !(leader?.type === "agent" && leader.id === a.id) &&
           (currentUserId ? a.owner_id !== currentUserId : true),
       ),
-    [agents, currentUserId, leaderId],
+    [agents, currentUserId, leader],
   );
 
   const q = filter.trim().toLowerCase();
@@ -455,7 +482,9 @@ function AdditionalMembersPicker({
 
   const filteredMine = myAgents.filter(agentMatches);
   const filteredOthers = otherAgents.filter(agentMatches);
-  const filteredMembers = members.filter(memberMatches);
+  const filteredMembers = members.filter(
+    (m) => memberMatches(m) && !(leader?.type === "member" && leader.id === m.user_id),
+  );
   const anyResults =
     filteredMine.length + filteredOthers.length + filteredMembers.length > 0;
 

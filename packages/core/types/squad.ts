@@ -1,5 +1,7 @@
 export type SquadMemberType = "agent" | "member";
 
+export type SquadLeaderType = "agent" | "member";
+
 export type SquadActivityOutcome = "action" | "no_action" | "failed";
 
 /**
@@ -27,6 +29,7 @@ export interface Squad {
   instructions: string;
   avatar_url: string | null;
   leader_id: string;
+  leader_type: SquadLeaderType;
   creator_id: string;
   created_at: string;
   updated_at: string;
@@ -46,6 +49,36 @@ export interface SquadMember {
   created_at: string;
 }
 
+export interface SquadPlanningBlocker {
+  number: number;
+  identifier: string;
+  title: string;
+  closed: boolean;
+}
+
+export interface SquadPlanningNode {
+  id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  status: string;
+  assignee_type: SquadMemberType | null;
+  assignee_id: string | null;
+  stage: number | null;
+  due_date: string | null;
+  awaiting_dispatch: boolean;
+  blocked_by: SquadPlanningBlocker[];
+  children: SquadPlanningNode[];
+}
+
+export interface SquadPlanningResponse {
+  squad_id: string;
+  leader_type: SquadLeaderType;
+  leader_id: string;
+  awaiting_count: number;
+  issues: SquadPlanningNode[];
+}
+
 export interface SquadActivityLog {
   id: string;
   squad_id: string;
@@ -61,6 +94,7 @@ export interface CreateSquadRequest {
   name: string;
   description?: string;
   leader_id: string;
+  leader_type: SquadLeaderType;
   avatar_url?: string;
 }
 
@@ -69,6 +103,7 @@ export interface UpdateSquadRequest {
   description?: string;
   instructions?: string;
   leader_id?: string;
+  leader_type?: SquadLeaderType;
   avatar_url?: string;
   handoff_mode?: SquadHandoffMode;
 }

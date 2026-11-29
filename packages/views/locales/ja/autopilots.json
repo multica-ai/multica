@@ -491,8 +491,8 @@
     "agents_group": "エージェント",
     "squads_group": "スクワッド",
     "agent_runtime_required": "このエージェントを選択する前にランタイムをバインドしてください",
-    "squad_runtime_required": "選択する前に、このスクワッドのリーダーにランタイムをバインドしてください"
-  },
+    "squad_runtime_required": "選択する前に、このスクワッドのリーダーにランタイムをバインドしてください",
+    "squad_human_leader": "メンバーリーダーのスクワッド：自動割り当ては利用できません"},
   "timezone_picker": {
     "search_placeholder": "タイムゾーンを検索..."
   },

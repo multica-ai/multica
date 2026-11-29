@@ -33,6 +33,7 @@ type SquadResponse struct {
 	HandoffMode   string                       `json:"handoff_mode"`
 	AvatarURL     *string                      `json:"avatar_url"`
 	LeaderID      string                       `json:"leader_id"`
+	LeaderType    string                       `json:"leader_type"`
 	CreatorID     string                       `json:"creator_id"`
 	CreatedAt     string                       `json:"created_at"`
 	UpdatedAt     string                       `json:"updated_at"`
@@ -74,6 +75,7 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		HandoffMode:   s.HandoffMode,
 		AvatarURL:     h.resolveAvatarURLPtr(textToPtr(s.AvatarUrl)),
 		LeaderID:      uuidToString(s.LeaderID),
+		LeaderType:    s.LeaderType,
 		CreatorID:     uuidToString(s.CreatorID),
 		CreatedAt:     timestampToString(s.CreatedAt),
 		UpdatedAt:     timestampToString(s.UpdatedAt),
@@ -126,7 +128,16 @@ func canManageSquad(member db.Member, squad db.Squad) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	return uuidToString(squad.CreatorID) == uuidToString(member.UserID)
+	uid := uuidToString(member.UserID)
+	// The current human leader manages the squad they lead — membership,
+	// roles, and leadership rotation included — so they can run their team
+	// and hand it off without depending on the creator. Agent leaders act
+	// through runs, not management APIs, so this stays member-leader only.
+	// Creators and workspace admins keep their existing rights (MUL-4223).
+	if squad.LeaderType == "member" && uuidToString(squad.LeaderID) == uid {
+		return true
+	}
+	return uuidToString(squad.CreatorID) == uid
 }
 
 // memberCanWireAgent reports whether the acting member may attach the given
@@ -270,6 +281,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		Name        string  `json:"name"`
 		Description string  `json:"description"`
 		LeaderID    string  `json:"leader_id"`
+		LeaderType  string  `json:"leader_type"`
 		AvatarURL   *string `json:"avatar_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -285,6 +297,15 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	leaderType := req.LeaderType
+	if leaderType == "" {
+		leaderType = "agent"
+	}
+	if leaderType != "agent" && leaderType != "member" {
+		writeError(w, http.StatusBadRequest, "leader_type must be 'agent' or 'member'")
+		return
+	}
+
 	leaderUUID, ok := parseUUIDOrBadRequest(w, req.LeaderID, "leader_id")
 	if !ok {
 		return
@@ -294,20 +315,32 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate leader is an agent in this workspace.
-	leaderAgent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
-		ID:          leaderUUID,
-		WorkspaceID: wsUUID,
-	})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "leader must be a valid agent in this workspace")
-		return
-	}
-	// A non-admin creator may only lead their squad with an agent they can
-	// @-trigger; admins may wire any workspace agent (MUL-4223).
-	if !h.memberCanWireAgent(r.Context(), member, leaderAgent, workspaceID) {
-		writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
-		return
+	if leaderType == "member" {
+		// Human leader: an active workspace member. No agent-invocation gate
+		// applies; the workspace admission is the trust boundary.
+		if _, err := h.Queries.LockActiveMember(r.Context(), db.LockActiveMemberParams{
+			WorkspaceID: wsUUID,
+			UserID:      leaderUUID,
+		}); err != nil {
+			writeError(w, http.StatusBadRequest, "leader must be an active member of this workspace")
+			return
+		}
+	} else {
+		// Validate leader is an agent in this workspace.
+		leaderAgent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+			ID:          leaderUUID,
+			WorkspaceID: wsUUID,
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "leader must be a valid agent in this workspace")
+			return
+		}
+		// A non-admin creator may only lead their squad with an agent they can
+		// @-trigger; admins may wire any workspace agent (MUL-4223).
+		if !h.memberCanWireAgent(r.Context(), member, leaderAgent, workspaceID) {
+			writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
+			return
+		}
 	}
 
 	avatarURL := pgtype.Text{}
@@ -324,6 +357,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		Name:        req.Name,
 		Description: req.Description,
 		LeaderID:    leaderUUID,
+		LeaderType:  leaderType,
 		CreatorID:   member.UserID,
 		AvatarUrl:   avatarURL,
 	})
@@ -335,7 +369,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	// Auto-add leader as a member with role "leader".
 	h.Queries.AddSquadMember(r.Context(), db.AddSquadMemberParams{
 		SquadID:    squad.ID,
-		MemberType: "agent",
+		MemberType: leaderType,
 		MemberID:   leaderUUID,
 		Role:       "leader",
 	})
@@ -394,6 +428,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		Instructions *string `json:"instructions"`
 		HandoffMode  *string `json:"handoff_mode"`
 		LeaderID     *string `json:"leader_id"`
+		LeaderType   *string `json:"leader_type"`
 		AvatarURL    *string `json:"avatar_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -450,46 +485,93 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.LeaderType != nil && req.LeaderID == nil {
+		writeError(w, http.StatusBadRequest, "leader_id is required when leader_type is set")
+		return
+	}
 	newLeaderRuntimeBound := true
+	rotatedToHuman := false
 	if req.LeaderID != nil {
 		lid, ok := parseUUIDOrBadRequest(w, *req.LeaderID, "leader_id")
 		if !ok {
 			return
 		}
-		// Stabilize runtime_id through commit. Runtime teardown takes FOR UPDATE
-		// on this row and follows the same Agent→Autopilot lock order, so
-		// whichever operation starts first produces a complete result.
-		newLeader, err := qtx.LockAgentForAutopilotAssignment(r.Context(), db.LockAgentForAutopilotAssignmentParams{
-			ID:          lid,
-			WorkspaceID: wsUUID,
-		})
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "leader must be a valid agent in this workspace")
-			return
+		leaderType := "agent"
+		if req.LeaderType != nil {
+			if *req.LeaderType != "agent" && *req.LeaderType != "member" {
+				writeError(w, http.StatusBadRequest, "leader_type must be 'agent' or 'member'")
+				return
+			}
+			leaderType = *req.LeaderType
 		}
-		// A non-admin creator may only promote an agent they can @-trigger.
-		if !h.memberCanWireAgent(r.Context(), member, newLeader, workspaceID) {
-			writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
-			return
-		}
-		// Ensure new leader is a squad member; auto-add if not.
-		isMember, err := qtx.IsSquadMember(r.Context(), db.IsSquadMemberParams{
-			SquadID: squad.ID, MemberType: "agent", MemberID: lid,
-		})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to update squad")
-			return
-		}
-		if !isMember {
-			if _, err := qtx.AddSquadMember(r.Context(), db.AddSquadMemberParams{
-				SquadID: squad.ID, MemberType: "agent", MemberID: lid, Role: "leader",
+		if leaderType == "member" {
+			// Human leader: an active workspace member. Lock the member row
+			// through commit so a concurrent revocation prune cannot land
+			// between validation and the leader write.
+			if _, err := qtx.LockActiveMember(r.Context(), db.LockActiveMemberParams{
+				WorkspaceID: wsUUID,
+				UserID:      lid,
 			}); err != nil {
+				writeError(w, http.StatusBadRequest, "leader must be an active member of this workspace")
+				return
+			}
+			// Ensure new leader is a squad member; auto-add if not.
+			isMember, err := qtx.IsSquadMember(r.Context(), db.IsSquadMemberParams{
+				SquadID: squad.ID, MemberType: "member", MemberID: lid,
+			})
+			if err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to update squad")
 				return
 			}
+			if !isMember {
+				if _, err := qtx.AddSquadMember(r.Context(), db.AddSquadMemberParams{
+					SquadID: squad.ID, MemberType: "member", MemberID: lid, Role: "leader",
+				}); err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to update squad")
+					return
+				}
+			}
+			params.LeaderID = lid
+			params.LeaderType = pgtype.Text{String: "member", Valid: true}
+			rotatedToHuman = squad.LeaderType == "agent"
+			newLeaderRuntimeBound = true
+		} else {
+			// Stabilize runtime_id through commit. Runtime teardown takes FOR UPDATE
+			// on this row and follows the same Agent→Autopilot lock order, so
+			// whichever operation starts first produces a complete result.
+			newLeader, err := qtx.LockAgentForAutopilotAssignment(r.Context(), db.LockAgentForAutopilotAssignmentParams{
+				ID:          lid,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "leader must be a valid agent in this workspace")
+				return
+			}
+			// A non-admin creator may only promote an agent they can @-trigger.
+			if !h.memberCanWireAgent(r.Context(), member, newLeader, workspaceID) {
+				writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
+				return
+			}
+			// Ensure new leader is a squad member; auto-add if not.
+			isMember, err := qtx.IsSquadMember(r.Context(), db.IsSquadMemberParams{
+				SquadID: squad.ID, MemberType: "agent", MemberID: lid,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update squad")
+				return
+			}
+			if !isMember {
+				if _, err := qtx.AddSquadMember(r.Context(), db.AddSquadMemberParams{
+					SquadID: squad.ID, MemberType: "agent", MemberID: lid, Role: "leader",
+				}); err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to update squad")
+					return
+				}
+			}
+			params.LeaderID = lid
+			params.LeaderType = pgtype.Text{String: "agent", Valid: true}
+			newLeaderRuntimeBound = newLeader.RuntimeID.Valid
 		}
-		params.LeaderID = lid
-		newLeaderRuntimeBound = newLeader.RuntimeID.Valid
 	}
 
 	updated, err := qtx.UpdateSquad(r.Context(), params)
@@ -498,7 +580,15 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var pausedAutopilots []db.Autopilot
-	if req.LeaderID != nil && !newLeaderRuntimeBound {
+	if rotatedToHuman {
+		// Autopilot dispatch resolves to the leader's Agent run; pausing is
+		// the same persistent-admission treatment as an unbound runtime.
+		pausedAutopilots, err = qtx.PauseAutopilotsByHumanLeader(r.Context(), squad.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update squad")
+			return
+		}
+	} else if req.LeaderID != nil && !newLeaderRuntimeBound {
 		pausedAutopilots, err = qtx.PauseAutopilotsByUnrunnableSquad(r.Context(), squad.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update squad")
@@ -545,35 +635,64 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Transfer issues assigned to this squad to the leader agent.
-	if err := h.Queries.TransferSquadAssignees(r.Context(), db.TransferSquadAssigneesParams{
-		AssigneeID:   squad.ID,
-		AssigneeID_2: squad.LeaderID,
-	}); err != nil {
-		slog.Warn("transfer squad assignees failed", "squad_id", uuidToString(squad.ID), "error", err)
-	}
+	var pausedAutopilots []db.Autopilot
+	var movedWorkflows int64
+	var err error
+	if squad.LeaderType == "member" {
+		// Member-led squad: issues go to the leader as a direct member
+		// assignee and workflow steps hand off to the member handler. The
+		// autopilot transfer would rewrite to a member UUID under an agent
+		// assignee, so those pause instead — dispatch can only resolve to an
+		// Agent run.
+		if err := h.Queries.TransferSquadAssigneesToMember(r.Context(), db.TransferSquadAssigneesToMemberParams{
+			AssigneeID:   squad.ID,
+			AssigneeID_2: squad.LeaderID,
+		}); err != nil {
+			slog.Warn("transfer squad assignees to member failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
+		pausedAutopilots, err = h.Queries.PauseAutopilotsByHumanLeader(r.Context(), squad.ID)
+		if err != nil {
+			slog.Warn("pause squad autopilots failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
+		movedWorkflows, err = h.Queries.TransferSquadWorkflowStepsToMember(r.Context(), db.TransferSquadWorkflowStepsToMemberParams{
+			WorkspaceID: squad.WorkspaceID,
+			SquadID:     uuidToString(squad.ID),
+			LeaderID:    uuidToString(squad.LeaderID),
+		})
+		if err != nil {
+			slog.Warn("transfer squad workflow steps to member failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
+	} else {
+		// Transfer issues assigned to this squad to the leader agent.
+		if err := h.Queries.TransferSquadAssignees(r.Context(), db.TransferSquadAssigneesParams{
+			AssigneeID:   squad.ID,
+			AssigneeID_2: squad.LeaderID,
+		}); err != nil {
+			slog.Warn("transfer squad assignees failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
 
-	// Mirror the issue-assignee transfer for autopilots that target this
-	// squad. Without this, autopilot.assignee_id would still point at the
-	// archived squad row and every subsequent dispatch would skip with
-	// "assignee squad is archived" — visible to ops but useless to the
-	// owner. Rewriting to the leader keeps the autopilot semantics
-	// unchanged (Path A from MUL-2429 is leader-only execution anyway).
-	if err := h.Queries.TransferSquadAutopilotsToLeader(r.Context(), db.TransferSquadAutopilotsToLeaderParams{
-		AssigneeID:   squad.ID,
-		AssigneeID_2: squad.LeaderID,
-	}); err != nil {
-		slog.Warn("transfer squad autopilots failed", "squad_id", uuidToString(squad.ID), "error", err)
-	}
+		// Mirror the issue-assignee transfer for autopilots that target this
+		// squad. Without this, autopilot.assignee_id would still point at the
+		// archived squad row and every subsequent dispatch would skip with
+		// "assignee squad is archived" — visible to ops but useless to the
+		// owner. Rewriting to the leader keeps the autopilot semantics
+		// unchanged (Path A from MUL-2429 is leader-only execution anyway).
+		if err := h.Queries.TransferSquadAutopilotsToLeader(r.Context(), db.TransferSquadAutopilotsToLeaderParams{
+			AssigneeID:   squad.ID,
+			AssigneeID_2: squad.LeaderID,
+		}); err != nil {
+			slog.Warn("transfer squad autopilots failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
 
-	// Workflow steps that hand off to this squad follow it to the leader too.
-	movedWorkflows, err := h.Queries.TransferSquadWorkflowStepsToLeader(r.Context(), db.TransferSquadWorkflowStepsToLeaderParams{
-		WorkspaceID: squad.WorkspaceID,
-		SquadID:     uuidToString(squad.ID),
-		LeaderID:    uuidToString(squad.LeaderID),
-	})
-	if err != nil {
-		slog.Warn("transfer squad workflow steps failed", "squad_id", uuidToString(squad.ID), "error", err)
+		// Workflow steps that hand off to this squad follow it to the leader too.
+		movedWorkflows, err = h.Queries.TransferSquadWorkflowStepsToLeader(r.Context(), db.TransferSquadWorkflowStepsToLeaderParams{
+			WorkspaceID: squad.WorkspaceID,
+			SquadID:     uuidToString(squad.ID),
+			LeaderID:    uuidToString(squad.LeaderID),
+		})
+		if err != nil {
+			slog.Warn("transfer squad workflow steps failed", "squad_id", uuidToString(squad.ID), "error", err)
+		}
 	}
 
 	userID := requestUserID(r)
@@ -593,6 +712,11 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	})
 	if movedWorkflows > 0 {
 		h.publishIssueWorkflowChanged(workspaceID, member, "updated")
+	}
+	for _, autopilot := range pausedAutopilots {
+		h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
+			"autopilot": autopilotToResponse(autopilot, nil),
+		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -993,8 +1117,9 @@ func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Prevent removing the leader.
-	if req.MemberType == "agent" && uuidToString(squad.LeaderID) == req.MemberID {
+	// Prevent removing the leader of either kind.
+	if (req.MemberType == "agent" || req.MemberType == "member") &&
+		squad.LeaderType == req.MemberType && uuidToString(squad.LeaderID) == req.MemberID {
 		writeError(w, http.StatusBadRequest, "cannot remove the squad leader; change leader first")
 		return
 	}
@@ -1417,4 +1542,170 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ── Squad Planning (F9) ─────────────────────────────────────────────────────
+
+type SquadPlanningBlocker struct {
+	Number     int32  `json:"number"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	Closed     bool   `json:"closed"`
+}
+
+type SquadPlanningNode struct {
+	ID               string                 `json:"id"`
+	Number           int32                  `json:"number"`
+	Identifier       string                 `json:"identifier"`
+	Title            string                 `json:"title"`
+	Status           string                 `json:"status"`
+	AssigneeType     *string                `json:"assignee_type"`
+	AssigneeID       *string                `json:"assignee_id"`
+	Stage            *int32                 `json:"stage"`
+	DueDate          *string                `json:"due_date"`
+	AwaitingDispatch bool                   `json:"awaiting_dispatch"`
+	BlockedBy        []SquadPlanningBlocker `json:"blocked_by"`
+	Children         []SquadPlanningNode    `json:"children"`
+}
+
+type SquadPlanningResponse struct {
+	SquadID       string              `json:"squad_id"`
+	LeaderType    string              `json:"leader_type"`
+	LeaderID      string              `json:"leader_id"`
+	AwaitingCount int                 `json:"awaiting_count"`
+	Issues        []SquadPlanningNode `json:"issues"`
+}
+
+// GetSquadPlanning serves the squad's planning tree: the squad's open
+// assigned issues with one level of children, blocker badges, and the
+// awaiting-dispatch flags the section header counts. Read-only; both leader
+// kinds get the same payload (agent-led squads render it read-only).
+func (h *Handler) GetSquadPlanning(w http.ResponseWriter, r *http.Request) {
+	workspaceID := workspaceIDFromURL(r, "workspaceId")
+	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+		return
+	}
+	squad, _, ok := h.loadSquadInWorkspace(w, r)
+	if !ok {
+		return
+	}
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+
+	parents, err := h.Queries.ListSquadPlanningParents(r.Context(), db.ListSquadPlanningParentsParams{
+		WorkspaceID: wsUUID,
+		AssigneeID:  squad.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning issues")
+		return
+	}
+	children, err := h.Queries.ListSquadPlanningChildren(r.Context(), db.ListSquadPlanningChildrenParams{
+		WorkspaceID: wsUUID,
+		AssigneeID:  squad.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning children")
+		return
+	}
+
+	prefix := h.getIssuePrefix(r.Context(), wsUUID)
+	identifier := func(number int32) string {
+		return prefix + "-" + strconv.Itoa(int(number))
+	}
+
+	// Children grouped under their parent; parents keep query order.
+	childrenByParent := map[pgtype.UUID][]db.ListSquadPlanningChildrenRow{}
+	for _, row := range children {
+		childrenByParent[row.ParentIssueID] = append(childrenByParent[row.ParentIssueID], row)
+	}
+
+	// Blocker badges for every issue in one query.
+	ids := make([]pgtype.UUID, 0, len(parents)+len(children))
+	for _, row := range parents {
+		ids = append(ids, row.ID)
+	}
+	for _, row := range children {
+		ids = append(ids, row.ID)
+	}
+	blockers, err := h.Queries.ListIssueBlockers(r.Context(), db.ListIssueBlockersParams{
+		WorkspaceID: wsUUID,
+		IssueIds:    ids,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load planning blockers")
+		return
+	}
+	blockerByIssue := map[pgtype.UUID][]SquadPlanningBlocker{}
+	for _, b := range blockers {
+		blockerByIssue[b.IssueID] = append(blockerByIssue[b.IssueID], SquadPlanningBlocker{
+			Number: b.Number, Identifier: identifier(b.Number), Title: b.Title, Closed: b.Closed.Bool,
+		})
+	}
+
+	// Awaiting rule: the issue still sits on the squad with no plan (no
+	// children) or an unassigned child. Dispatching it away drops it from
+	// this query set entirely.
+	awaitingDispatch := func(children []db.ListSquadPlanningChildrenRow) bool {
+		if len(children) == 0 {
+			return true
+		}
+		for _, c := range children {
+			if !c.AssigneeID.Valid {
+				return true
+			}
+		}
+		return false
+	}
+
+	issues := make([]SquadPlanningNode, 0, len(parents))
+	awaiting := 0
+	for _, row := range parents {
+		kids := childrenByParent[row.ID]
+		awaitingRow := awaitingDispatch(kids)
+		if awaitingRow {
+			awaiting++
+		}
+		childrenJSON := make([]SquadPlanningNode, 0, len(kids))
+		for _, c := range kids {
+			childrenJSON = append(childrenJSON, SquadPlanningNode{
+				ID:               uuidToString(c.ID),
+				Number:           c.Number,
+				Identifier:       identifier(c.Number),
+				Title:            c.Title,
+				Status:           c.Status,
+				AssigneeType:     textToPtr(c.AssigneeType),
+				AssigneeID:       uuidToPtr(c.AssigneeID),
+				Stage:            int4ToPtr(c.Stage),
+				DueDate:          dateToPtr(c.DueDate),
+				AwaitingDispatch: false,
+				BlockedBy:        blockerByIssue[c.ID],
+				Children:         []SquadPlanningNode{},
+			})
+		}
+		issues = append(issues, SquadPlanningNode{
+			ID:               uuidToString(row.ID),
+			Number:           row.Number,
+			Identifier:       identifier(row.Number),
+			Title:            row.Title,
+			Status:           row.Status,
+			AssigneeType:     textToPtr(row.AssigneeType),
+			AssigneeID:       uuidToPtr(row.AssigneeID),
+			Stage:            int4ToPtr(row.Stage),
+			DueDate:          dateToPtr(row.DueDate),
+			AwaitingDispatch: awaitingRow,
+			BlockedBy:        blockerByIssue[row.ID],
+			Children:         childrenJSON,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, SquadPlanningResponse{
+		SquadID:       uuidToString(squad.ID),
+		LeaderType:    squad.LeaderType,
+		LeaderID:      uuidToString(squad.LeaderID),
+		AwaitingCount: awaiting,
+		Issues:        issues,
+	})
 }

@@ -887,6 +887,93 @@ func (h *Handler) updateMemberRoleFrom(ctx context.Context, target db.Member, ro
 	return updated, nil
 }
 
+// MemberRemovalBlock is one independent reason a member removal (or
+// workspace leave) is refused. Code is a stable machine-readable identifier
+// so clients can render targeted guidance instead of parsing the sentence;
+// Items names the entities to resolve first.
+type MemberRemovalBlock struct {
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Items   []string `json:"items,omitempty"`
+}
+
+// MemberRemovalCheck returns the blocks that currently apply to removing this
+// workspace member. Checks run as plain reads before the revoke transaction;
+// leadership/ownership rotation concurrent with removal is serialized by the
+// locks each domain takes inside its own write path (see the squad handler's
+// leader-update transaction). A returned error fails the request without
+// touching membership.
+type MemberRemovalCheck func(ctx context.Context, workspaceID, userID pgtype.UUID) ([]MemberRemovalBlock, error)
+
+// registerMemberRemovalCheck appends a pre-removal check. Checks are
+// independent and all run: a member can trip several at once (e.g. leading
+// squads while supervising agents), and the refusal lists every block
+// together instead of the first match winning.
+func (h *Handler) registerMemberRemovalCheck(check MemberRemovalCheck) {
+	h.removalChecks = append(h.removalChecks, check)
+}
+
+// squadLeadsCheck returns the pre-removal check blocking removal while the
+// member still leads active squads: a squad without a runnable leadership
+// chain strands its assigned issues.
+func squadLeadsCheck(q *db.Queries) MemberRemovalCheck {
+	return func(ctx context.Context, workspaceID, userID pgtype.UUID) ([]MemberRemovalBlock, error) {
+		return checkMemberLeadsSquads(ctx, q, workspaceID, userID)
+	}
+}
+
+func checkMemberLeadsSquads(ctx context.Context, q *db.Queries, workspaceID, userID pgtype.UUID) ([]MemberRemovalBlock, error) {
+	squads, err := q.ListSquadsLedByUser(ctx, db.ListSquadsLedByUserParams{
+		WorkspaceID: workspaceID,
+		LeaderID:    userID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(squads) == 0 {
+		return nil, nil
+	}
+	names := make([]string, len(squads))
+	for i, sq := range squads {
+		names[i] = sq.Name
+	}
+	return []MemberRemovalBlock{{
+		Code:    "member_leads_squads",
+		Message: "member still leads squads; rotate the leader first: " + strings.Join(names, ", "),
+		Items:   names,
+	}}, nil
+}
+
+
+// memberRemovalBlocked runs every registered check. When removal is refused
+// it writes the merged response and reports true; a check failure fails the
+// request with failureMsg without touching membership.
+func (h *Handler) memberRemovalBlocked(w http.ResponseWriter, r *http.Request, workspaceID, userID pgtype.UUID, failureMsg string) bool {
+	var blocks []MemberRemovalBlock
+	for _, check := range h.removalChecks {
+		found, err := check(r.Context(), workspaceID, userID)
+		if err != nil {
+			slog.Warn("member removal check failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, failureMsg)
+			return true
+		}
+		blocks = append(blocks, found...)
+	}
+	if len(blocks) == 0 {
+		return false
+	}
+	messages := make([]string, len(blocks))
+	for i, b := range blocks {
+		messages[i] = b.Message
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]any{
+		"error":  strings.Join(messages, "; "),
+		"code":   "member_removal_blocked",
+		"blocks": blocks,
+	})
+	return true
+}
+
 func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "id")
 	requester, ok := h.workspaceMember(w, r, workspaceID)
@@ -920,6 +1007,10 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "workspace must have at least one owner")
 			return
 		}
+	}
+
+	if h.memberRemovalBlocked(w, r, target.WorkspaceID, target.UserID, "failed to delete member") {
+		return
 	}
 
 	requesterUserID := requestUserID(r)
@@ -970,6 +1061,10 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "workspace must have at least one owner")
 			return
 		}
+	}
+
+	if h.memberRemovalBlocked(w, r, member.WorkspaceID, member.UserID, "failed to leave workspace") {
+		return
 	}
 
 	result, err := h.revokeAndRemoveMember(r.Context(), member.WorkspaceID, member.UserID, member.ID, member.UserID)

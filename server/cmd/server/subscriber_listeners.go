@@ -83,6 +83,16 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			if issue.AssigneeType != nil && issue.AssigneeID != nil && isAssignmentRecipientType(*issue.AssigneeType) {
 				addSubscriber(bus, queries, e.WorkspaceID, issue.ID, *issue.AssigneeType, *issue.AssigneeID, "assignee")
 			}
+			// The human leader dispatching a member-led squad's work follows
+			// the issue as a delegated watcher: completion handoffs and
+			// failure escalations then ride the delegated tier like any other
+			// agent-delegated work, pairing with the dispatch-request
+			// completion in the notification listeners.
+			if prevAssigneeType, _ := payload["prev_assignee_type"].(*string); prevAssigneeType != nil && *prevAssigneeType == "squad" {
+				if prevAssigneeID, _ := payload["prev_assignee_id"].(*string); prevAssigneeID != nil && issue.AssigneeType != nil && *issue.AssigneeType != "squad" {
+					subscribeSquadLeaderAsDelegatedWatcher(bus, pool, queries, e.WorkspaceID, issue.ID, *prevAssigneeID)
+				}
+			}
 		}
 
 		// Subscribe newly @mentioned users in description
@@ -250,6 +260,67 @@ func subscribeDelegatedHuman(bus *events.Bus, pool *pgxpool.Pool, queries *db.Qu
 		return
 	}
 	publishSubscriberAdded(bus, workspaceID, issueID, "member", util.UUIDToString(human), reason)
+}
+
+// subscribeSquadLeaderAsDelegatedWatcher follows the issue on behalf of a
+// member-led squad's human leader after they dispatched its work to a direct
+// assignee. The delegated tier delivers what a dispatcher needs — completion
+// status handoffs, mentions, and failures — without the full comment
+// firehose, so squad receipts reuse the same pipeline as agent-delegated
+// work instead of growing their own.
+func subscribeSquadLeaderAsDelegatedWatcher(bus *events.Bus, pool *pgxpool.Pool, queries *db.Queries, workspaceID, issueID, squadID string) {
+	ctx := context.Background()
+	squad, err := queries.GetSquad(ctx, parseUUID(squadID))
+	if err != nil {
+		slog.Error("squad dispatch subscribe: load squad failed", "squad_id", squadID, "error", err)
+		return
+	}
+	// Agent-led squads route through the leader run; only member leaders
+	// dispatch manually and need the watcher seat.
+	if squad.LeaderType != "member" || squad.ArchivedAt.Valid {
+		return
+	}
+	leader := squad.LeaderID
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		slog.Error("squad dispatch subscribe: begin failed", "issue_id", issueID, "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := queries.WithTx(tx)
+
+	// The revoke prune takes this lock: the insert cannot land for a member
+	// whose removal already committed, and a removal that starts after this
+	// commit prunes the row with the rest of the member's subscriptions.
+	if err := qtx.LockSubscriberWrites(ctx, db.LockSubscriberWritesParams{
+		WorkspaceID: parseUUID(workspaceID),
+		UserID:      leader,
+	}); err != nil {
+		slog.Error("squad dispatch subscribe: lock failed", "issue_id", issueID, "error", err)
+		return
+	}
+	affected, err := qtx.AddIssueSubscriber(ctx, db.AddIssueSubscriberParams{
+		IssueID:  parseUUID(issueID),
+		UserType: "member",
+		UserID:   leader,
+		Reason:   "delegated",
+	})
+	if err != nil {
+		slog.Error("squad dispatch subscribe: insert failed", "issue_id", issueID, "error", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("squad dispatch subscribe: commit failed", "issue_id", issueID, "error", err)
+		return
+	}
+
+	// Broadcast only for a write the DB actually accepted, and only AFTER the
+	// commit — same rule as subscribeDelegatedHuman.
+	if affected == 0 {
+		return
+	}
+	publishSubscriberAdded(bus, workspaceID, issueID, "member", util.UUIDToString(leader), "delegated")
 }
 
 // extractIssueFields normalizes an issue payload that may be either a

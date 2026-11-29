@@ -81,6 +81,7 @@
     "sherpa-onnx-node": "2.0.1",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

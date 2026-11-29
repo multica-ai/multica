@@ -153,14 +153,17 @@ export function AgentPicker({
             <PickerSection label={t(($) => $.agent_picker.squads_group)}>
               {filteredSquads.map((s) => {
                 const leader = agentsById.get(s.leader_id);
-                const runtimeBound = !!leader && isAgentRuntimeBound(leader);
+                const memberLed = s.leader_type === "member";
+                const runtimeBound = !memberLed && !!leader && isAgentRuntimeBound(leader);
                 return (
                   <PickerItem
                     key={s.id}
                     selected={isSelected("squad", s.id)}
                     disabled={!runtimeBound}
                     tooltip={
-                      runtimeBound
+                      memberLed
+                        ? t(($) => $.agent_picker.squad_human_leader)
+                        : runtimeBound
                         ? undefined
                         : t(($) => $.agent_picker.squad_runtime_required)
                     }

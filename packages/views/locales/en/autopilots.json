@@ -492,8 +492,8 @@
     "agents_group": "Agents",
     "squads_group": "Squads",
     "agent_runtime_required": "Bind a runtime before selecting this agent",
-    "squad_runtime_required": "Bind a runtime to this squad's leader before selecting it"
-  },
+    "squad_runtime_required": "Bind a runtime to this squad's leader before selecting it",
+    "squad_human_leader": "Human-led squad: autopilot dispatch is unavailable"},
   "timezone_picker": {
     "search_placeholder": "Search timezone..."
   },

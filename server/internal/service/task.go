@@ -1495,6 +1495,9 @@ func (s *TaskService) EnqueueTaskForThreadParent(ctx context.Context, issue db.I
 }
 
 // EnqueueTaskForSquadLeader is the leader-role variant of EnqueueTaskForMention.
+// Run-gate hooks that key on the resolved leader (e.g. inherited-template
+// tool boundaries) belong ahead of this call, keeping enqueue mechanics
+// orthogonal to admission policy.
 // The resulting task carries is_leader_task=true so that downstream
 // self-trigger guards can distinguish a comment posted while the agent was
 // acting as the squad's leader (skip) from one posted while it was acting
@@ -6318,6 +6321,11 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			squad, err := s.Queries.GetSquad(ctx, issue.AssigneeID)
 			if err != nil {
 				return nil, fmt.Errorf("issue is assigned to a squad but squad not found")
+			}
+			// A human leader has no Agent task to rerun; the human dispatch
+			// flow owns the issue.
+			if squad.LeaderType == "member" {
+				return nil, fmt.Errorf("squad leader is a human member; dispatch this issue manually")
 			}
 			agentID = squad.LeaderID
 			isLeader = true

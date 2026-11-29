@@ -492,8 +492,8 @@
     "agents_group": "Agents",
     "squads_group": "Squads",
     "agent_runtime_required": "Associez un runtime avant de sélectionner cet agent",
-    "squad_runtime_required": "Associez un runtime au chef de ce squad avant de le sélectionner"
-  },
+    "squad_runtime_required": "Associez un runtime au chef de ce squad avant de le sélectionner",
+    "squad_human_leader": "Équipe dirigée par un humain : répartition automatique indisponible"},
   "timezone_picker": {
     "search_placeholder": "Rechercher un fuseau horaire..."
   },

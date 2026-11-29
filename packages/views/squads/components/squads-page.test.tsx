@@ -69,6 +69,7 @@ function squad(id: string, name: string, creatorId: string): Squad {
     instructions: "",
     avatar_url: null,
     leader_id: `agent-${id}`,
+    leader_type: "agent",
     creator_id: creatorId,
     created_at: "2026-10-01T00:00:00Z",
     updated_at: "2026-10-01T00:00:00Z",

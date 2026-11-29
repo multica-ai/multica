@@ -121,6 +121,7 @@
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
     "app_action_result": "Результат действия приложения",
+    "squad_dispatch_requested": "Требуется распределение",
     "doc_comment": "Новый комментарий в документе",
     "doc_mentioned": "Вас упомянули в документе",
     "blockers_done": "Ожидаемые задачи завершены"

@@ -3051,6 +3051,19 @@ func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue 
 			if err != nil {
 				return commentAgentTrigger{}, true, false
 			}
+			// Mentioning a member-led squad asks its human leader, not an
+			// Agent run; the request merges into the leader's live dispatch
+			// notice.
+			if squad.LeaderType == "member" && memberID != uuidToString(squad.LeaderID) {
+				if err := service.NotifySquadDispatchRequested(ctx, h.Queries, h.Bus,
+					uuidToString(issue.WorkspaceID), uuidToString(squad.ID),
+					uuidToString(issue.ID), issue.Title, issue.Status); err != nil {
+					slog.Warn("notify squad leader of mention failed",
+						"issue_id", uuidToString(issue.ID),
+						"squad_id", uuidToString(squad.ID), "error", err)
+				}
+				return commentAgentTrigger{}, true, false
+			}
 			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, squad.LeaderID, squadID, memberID, opts)
 			return trigger, true, ok
 		}
@@ -3151,6 +3164,21 @@ func (h *Handler) routeAssignedSquadLeaderFallback(ctx context.Context, issue db
 	}
 	if authorType == "agent" && authorID == uuidToString(squad.LeaderID) &&
 		h.shouldSuppressSquadLeaderSelfTrigger(ctx, issue.ID, squad.LeaderID, squad.ID) {
+		return commentAgentTrigger{}, false
+	}
+	// A member-led squad has no leader Agent run to wake; the comment merges
+	// into the leader's live dispatch request instead. The leader's own
+	// comments are their activity, not a request to themselves.
+	if squad.LeaderType == "member" {
+		if authorType != "member" || authorID != uuidToString(squad.LeaderID) {
+			if err := service.NotifySquadDispatchRequested(ctx, h.Queries, h.Bus,
+				uuidToString(issue.WorkspaceID), uuidToString(squad.ID),
+				uuidToString(issue.ID), issue.Title, issue.Status); err != nil {
+				slog.Warn("notify squad leader of comment failed",
+					"issue_id", uuidToString(issue.ID),
+					"squad_id", uuidToString(squad.ID), "error", err)
+			}
+		}
 		return commentAgentTrigger{}, false
 	}
 	agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
