@@ -330,13 +330,14 @@ function handleDeepLink(url: string): void {
     if (parsed.hostname === "auth" && parsed.pathname === "/callback") {
       const token = parsed.searchParams.get("token");
       const nonce = parsed.searchParams.get("nonce");
-      const verifiedToken = pendingDesktopAuth.consumeCallback(token, nonce);
-      if (verifiedToken) {
-        dispatchToMainRenderer("auth:token", verifiedToken);
+      const result = pendingDesktopAuth.verifyCallback(token, nonce);
+      if (result.ok) {
+        dispatchToMainRenderer("auth:token", result.token);
       } else {
         console.warn(
-          "[security] ignored auth deep link without a matching pending login nonce",
+          `[security] ignored auth deep link (${result.reason}) without a matching pending login nonce`,
         );
+        dispatchToMainRenderer("auth:callback-rejected", result.reason);
       }
       return;
     }

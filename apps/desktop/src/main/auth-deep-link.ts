@@ -1,6 +1,11 @@
 import { randomBytes, timingSafeEqual } from "crypto";
+import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 
 export const DESKTOP_AUTH_NONCE_TTL_MS = 15 * 60 * 1000;
+
+export type DesktopAuthCallbackResult =
+  | { ok: true; token: string }
+  | { ok: false; reason: DesktopAuthCallbackRejection };
 
 export interface PendingDesktopAuthOptions {
   ttlMs?: number;
@@ -57,16 +62,26 @@ export class PendingDesktopAuthManager {
   }
 
   consumeCallback(token: string | null, nonce: string | null): string | null {
-    if (!this.pending) return null;
+    const result = this.verifyCallback(token, nonce);
+    return result.ok ? result.token : null;
+  }
+
+  verifyCallback(
+    token: string | null,
+    nonce: string | null,
+  ): DesktopAuthCallbackResult {
+    if (!this.pending) return { ok: false, reason: "stale" };
     const age = this.now() - this.pending.createdAt;
     if (age < 0 || age > this.ttlMs) {
       this.pending = null;
-      return null;
+      return { ok: false, reason: "stale" };
     }
-    if (!token || !nonce) return null;
-    if (!safeNonceEquals(this.pending.nonce, nonce)) return null;
+    if (!nonce) return { ok: false, reason: "missing_nonce" };
+    if (!token || !safeNonceEquals(this.pending.nonce, nonce)) {
+      return { ok: false, reason: "mismatch" };
+    }
     this.pending = null;
-    return token;
+    return { ok: true, token };
   }
 
   clear(): void {

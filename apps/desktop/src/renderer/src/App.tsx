@@ -11,6 +11,8 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import { ThemeProvider } from "@multica/ui/components/common/theme-provider";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
+import { toast } from "sonner";
+import { useT } from "@multica/views/i18n";
 import { DesktopLoginPage } from "./pages/login";
 import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
@@ -127,6 +129,7 @@ function AppContent() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const authStatus = useAuthStore((s) => s.status);
   const qc = useQueryClient();
+  const { t } = useT("auth");
 
   // Deep-link login runs loginWithToken → syncToken → listWorkspaces →
   // setQueryData sequentially. loginWithToken sets user+isLoading=false
@@ -246,6 +249,18 @@ function AppContent() {
       unsub();
     };
   }, [applyDeepLinkToken]);
+
+  // A refused sign-in link otherwise leaves the login page doing nothing.
+  // Signed-in users never started a browser sign-in, so a stray link is
+  // dropped quietly for them.
+  useEffect(() => {
+    return window.desktopAPI.onAuthCallbackRejected((reason) => {
+      if (useAuthStore.getState().user) return;
+      toast.error(t(($) => $.desktop.callback_rejected[reason]), {
+        id: "desktop-auth-callback-rejected",
+      });
+    });
+  }, [t]);
 
   const handleConfirmAccountSwitch = async () => {
     if (!pendingAccountSwitch || switchingAccount) return;

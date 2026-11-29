@@ -20,7 +20,10 @@ import {
   readDesktopWindowContext,
   type IssueWindowRequest,
 } from "../shared/issue-window";
-import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
+import {
+  AUTH_SESSION_STATE_CHANNEL,
+  type DesktopAuthCallbackRejection,
+} from "../shared/auth-session";
 import {
   DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL,
   DEV_TOOLBAR_VISIBLE_GET_CHANNEL,
@@ -205,6 +208,10 @@ const desktopAPI = {
   /** Listen for auth token delivered via deep link */
   onAuthToken: (callback: (token: string) => void) =>
     subscribeToMainRendererChannel("auth:token", callback),
+  /** Listen for auth deep links main refused, to explain why sign-in stalled */
+  onAuthCallbackRejected: (
+    callback: (reason: DesktopAuthCallbackRejection) => void,
+  ) => subscribeToMainRendererChannel("auth:callback-rejected", callback),
   /** Listen for invitation IDs delivered via deep link */
   onInviteOpen: (callback: (invitationId: string) => void) =>
     subscribeToMainRendererChannel("invite:open", callback),
