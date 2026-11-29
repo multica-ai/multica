@@ -2640,6 +2640,7 @@ const ContextReceiptSourceSchema = z.object({
   delivery: z.string().catch(""),
   path: z.string().optional(),
   load: z.string().catch("unverified"),
+  discovery: z.string().optional().catch(undefined),
   verified_version: z.string().optional(),
   parent: z.string().optional(),
 }).loose();

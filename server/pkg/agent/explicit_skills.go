@@ -93,17 +93,59 @@ func (s *SkillInvocation) codexPrompt(catalog json.RawMessage) string {
 }
 
 func (b *codexBackend) skillTurnPrompt(ctx context.Context, client *codexClient, prompt string, opts ExecOptions) string {
-	if opts.SkillInvocation == nil {
+	if opts.SkillInvocation == nil && opts.ObserveCodexSkills == nil {
 		return prompt
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	catalog, err := client.request(probeCtx, "skills/list", map[string]any{"cwds": []string{opts.Cwd}})
 	if err != nil {
+		if opts.SkillInvocation == nil {
+			return prompt
+		}
 		b.cfg.Logger.Warn("Codex skill discovery unavailable; injecting selected skills", "error", err)
 		return opts.SkillInvocation.FallbackPrompt()
 	}
+	if opts.ObserveCodexSkills != nil {
+		if paths := codexCatalogPaths(catalog, opts.Cwd); paths != nil {
+			opts.ObserveCodexSkills(paths)
+		}
+	}
+	if opts.SkillInvocation == nil {
+		return prompt
+	}
 	return opts.SkillInvocation.codexPrompt(catalog)
+}
+
+// A nil result means discovery was unavailable, not an empty skill catalog.
+func codexCatalogPaths(raw json.RawMessage, cwd string) map[string]string {
+	var catalog struct {
+		Data []struct {
+			Cwd    string            `json:"cwd"`
+			Errors []json.RawMessage `json:"errors"`
+			Skills []struct {
+				Name    string `json:"name"`
+				Path    string `json:"path"`
+				Enabled bool   `json:"enabled"`
+			} `json:"skills"`
+		} `json:"data"`
+	}
+	if cwd == "" || json.Unmarshal(raw, &catalog) != nil {
+		return nil
+	}
+	for _, entry := range catalog.Data {
+		if entry.Cwd == "" || filepath.Clean(entry.Cwd) != filepath.Clean(cwd) || entry.Skills == nil || len(entry.Errors) > 0 {
+			continue
+		}
+		paths := make(map[string]string, len(entry.Skills))
+		for _, skill := range entry.Skills {
+			if skill.Enabled && skill.Name != "" && filepath.IsAbs(skill.Path) {
+				paths[filepath.Clean(skill.Path)] = skill.Name
+			}
+		}
+		return paths
+	}
+	return nil
 }
 
 func (s *SkillInvocation) antigravityPrompt(supported bool) string {

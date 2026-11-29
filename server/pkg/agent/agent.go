@@ -27,6 +27,9 @@ type Backend interface {
 type ExecOptions struct {
 	// SkillInvocation is set only for validated member-authored skill selections.
 	SkillInvocation *SkillInvocation
+	// ObserveCodexSkills receives enabled skill names keyed by catalog path for
+	// this turn's cwd. Discovery does not prove the model read a skill's body.
+	ObserveCodexSkills func(map[string]string)
 	// EnableTaskSupplement installs provider hooks only for runs whose daemon/server
 	// capability handshake enabled additional messages.
 	EnableTaskSupplement bool

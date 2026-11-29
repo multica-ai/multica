@@ -165,9 +165,10 @@ export const taskContextReceiptKeys = {
 };
 
 /**
- * A run's context receipt (MUL-9013). The daemon writes it once before the
- * agent starts (and again for a fresh-session retry), so a finished run's
- * receipt never changes; a live run's is refetched whenever the dialog opens.
+ * A run's context receipt (MUL-9013). The daemon reports before execution,
+ * enriches discovery during startup, and replaces it on a fresh-session retry.
+ * A finished run's receipt never changes; a live run's is refetched whenever
+ * the dialog opens.
  */
 export function taskContextReceiptOptions(wsId: string, taskId: string) {
   return queryOptions({
