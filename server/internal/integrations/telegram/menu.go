@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"log/slog"
 	"strings"
 	"time"
@@ -61,12 +62,7 @@ func (c *telegramChannel) menuPrivate(m *Message) bool {
 	if c.menu == nil || c.menuAuthorize == nil || m == nil || m.From == nil || m.From.IsBot || m.Chat.Type != "private" || m.From.ID != m.Chat.ID {
 		return false
 	}
-	for _, id := range c.menu.PrivateChatIDs {
-		if m.Chat.ID == id {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 func (c *telegramChannel) authorizeMenu(ctx context.Context, msg channel.InboundMessage) error {
@@ -244,6 +240,11 @@ func NewMenuAuthorizer(q *db.Queries, mayInvoke func(context.Context, pgtype.UUI
 		identity, err := (&identityResolver{q: q}).ResolveSender(ctx, inst, msg)
 		if err != nil {
 			return err
+		}
+		row, ok := inst.Platform.(db.ChannelInstallation)
+		var cfg installConfig
+		if !ok || json.Unmarshal(row.Config, &cfg) != nil || !cfg.Menu.allows(uuid.UUID(identity.UserID.Bytes).String()) {
+			return engine.ErrSenderNotMember
 		}
 		allowed, err := mayInvoke(ctx, inst.AgentID, identity.UserID)
 		if err != nil {

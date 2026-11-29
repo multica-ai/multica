@@ -5,16 +5,39 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
-// MenuConfig is an optional, installation-scoped menu. An empty private-chat
-// allowlist disables it. Requests are ordinary text sent through the router,
+// MenuConfig is an installation-scoped menu authorized by member.
+// Requests are ordinary text sent through the router,
 // not tool calls or a substitute for the agent's confirmation policy.
 type MenuConfig struct {
-	PrivateChatIDs []int64    `json:"private_chat_ids"`
-	RootText       string     `json:"root_text"`
-	BackText       string     `json:"back_text"`
-	Pages          []MenuPage `json:"pages"`
+	Audience MenuAudience `json:"audience"`
+	RootText string       `json:"root_text"`
+	BackText string       `json:"back_text"`
+	Pages    []MenuPage   `json:"pages"`
+}
+
+type MenuAudience struct {
+	Mode    string   `json:"mode"`
+	UserIDs []string `json:"user_ids,omitempty"`
+}
+
+func (m *MenuConfig) allows(userID string) bool {
+	if m == nil {
+		return false
+	}
+	if m.Audience.Mode == "all_bound" {
+		return true
+	}
+	for _, id := range m.Audience.UserIDs {
+		if id == userID {
+			return true
+		}
+	}
+	return false
 }
 
 type MenuPage struct {
@@ -39,20 +62,32 @@ func ValidateMenuConfig(m *MenuConfig) error {
 	if m == nil {
 		return nil
 	}
-	if len(m.PrivateChatIDs) > 100 || len(m.Pages) == 0 || len(m.Pages) > 32 {
-		return fmt.Errorf("%w: menu requires 1–32 pages and at most 100 private chats", ErrInvalidMenuConfig)
+	if len(m.Pages) == 0 || len(m.Pages) > 32 {
+		return fmt.Errorf("%w: menu requires 1–32 pages", ErrInvalidMenuConfig)
 	}
-	for _, id := range m.PrivateChatIDs {
-		if id <= 0 {
-			return fmt.Errorf("%w: menu chat IDs must be positive private-chat IDs", ErrInvalidMenuConfig)
+	if m.Audience.Mode != "selected" && m.Audience.Mode != "all_bound" {
+		return fmt.Errorf("%w: audience.mode must be selected or all_bound", ErrInvalidMenuConfig)
+	}
+	if m.Audience.Mode == "all_bound" && len(m.Audience.UserIDs) > 0 {
+		return fmt.Errorf("%w: all_bound cannot specify user_ids", ErrInvalidMenuConfig)
+	}
+	if len(m.Audience.UserIDs) > 100 {
+		return fmt.Errorf("%w: at most 100 selected members", ErrInvalidMenuConfig)
+	}
+	seen := map[string]bool{}
+	for _, id := range m.Audience.UserIDs {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed.String() != id || seen[id] {
+			return fmt.Errorf("%w: invalid or duplicate audience user ID", ErrInvalidMenuConfig)
 		}
+		seen[id] = true
 	}
 	if strings.TrimSpace(m.RootText) == "" || len(m.RootText) > 512 || strings.TrimSpace(m.BackText) == "" || len(m.BackText) > 64 {
 		return fmt.Errorf("%w: menu root_text and back_text are required (maximum 512/64 bytes)", ErrInvalidMenuConfig)
 	}
 	pages := make(map[string]bool)
 	for _, p := range m.Pages {
-		if !menuIDPattern.MatchString(p.Command) || p.Command == "root" || p.Command == "new" || p.Command == "clear" || p.Command == "issue" || pages[p.Command] || len(p.Actions) == 0 || len(p.Actions) > 32 || strings.TrimSpace(p.Title) == "" || len(p.Title) > 128 {
+		if !menuIDPattern.MatchString(p.Command) || p.Command == "root" || p.Command == "new" || p.Command == "clear" || p.Command == "issue" || pages[p.Command] || len(p.Actions) == 0 || len(p.Actions) > 32 || strings.TrimSpace(p.Title) == "" || utf8.RuneCountInString(p.Title) > 128 || !utf8.ValidString(p.Title) {
 			return fmt.Errorf("%w: invalid or duplicate menu page", ErrInvalidMenuConfig)
 		}
 		pages[p.Command] = true

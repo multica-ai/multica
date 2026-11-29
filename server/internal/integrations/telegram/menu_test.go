@@ -198,7 +198,7 @@ func TestMenuACKFailureDoesNotSubmitRequest(t *testing.T) {
 }
 
 func TestMenuScopeAndInstallationIsolation(t *testing.T) {
-	for _, kind := range []string{"disabled", "another-chat", "another-bot"} {
+	for _, kind := range []string{"disabled", "group", "another-bot"} {
 		t.Run(kind, func(t *testing.T) {
 			c := &telegramChannel{botID: 999, menu: testMenu(),
 				menuAuthorize: func(context.Context, channel.InboundMessage) error {
@@ -211,9 +211,8 @@ func TestMenuScopeAndInstallationIsolation(t *testing.T) {
 			switch kind {
 			case "disabled", "another-bot":
 				c.menu = nil
-			case "another-chat":
-				m.From.ID = 222
-				m.Chat.ID = 222
+			case "group":
+				m.Chat.Type = "group"
 			}
 			if err := c.dispatch(context.Background(), Update{Message: m}); err != nil {
 				t.Fatal(err)

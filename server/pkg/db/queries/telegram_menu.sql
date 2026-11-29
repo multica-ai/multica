@@ -1,5 +1,5 @@
 -- name: ListTelegramMenuMembers :many
-SELECT b.multica_user_id AS user_id, u.name, b.channel_user_id
+SELECT b.multica_user_id AS user_id, u.name, u.avatar_url, b.bound_at, b.channel_user_id
 FROM channel_user_binding b
 JOIN member m ON m.workspace_id = b.workspace_id AND m.user_id = b.multica_user_id
 JOIN "user" u ON u.id = b.multica_user_id
