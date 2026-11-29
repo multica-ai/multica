@@ -1,12 +1,12 @@
 ---
 title: 登入與註冊
-description: 配置信箱驗證碼、Google 登入和新使用者註冊範圍。
+description: 配置信箱驗證碼、Google 登入、新使用者註冊範圍與實例訪問白名單。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica 預設使用信箱驗證碼登入，也可以增加 Google OAuth。已經存在的使用者始終可以再次登入；註冊限制只決定是否允許建立新帳號。
+Multica 預設使用信箱驗證碼登入，也可以增加 Google OAuth。註冊限制只決定是否允許建立新帳號；除非同時配置了全實例訪問白名單 `ACCESS_ALLOWED_EMAILS`，否則既有使用者始終可以再次登入。
 
 ## 信箱驗證碼
 
@@ -169,6 +169,24 @@ ALLOWED_EMAILS=partner@example.net
 普通受邀人無需再加入 `ALLOWED_EMAILS`，也無需重啟伺服器。帳號建立後，仍需透過正常邀請流程接受邀請才能加入工作區。
 
 撤銷邀請不會刪除透過該邀請建立的帳號，也不會阻止該已有帳號登入。
+
+<Callout type="info">
+工作區邀請僅繞過註冊限制（`ALLOW_SIGNUP`、`ALLOWED_EMAILS`、`ALLOWED_EMAIL_DOMAINS`）。當實例配置了 `ACCESS_ALLOWED_EMAILS` 時，邀請不會繞過訪問白名單。
+</Callout>
+
+## 實例訪問白名單
+
+如果需要限制哪些帳號可以登入並使用整個實例（包括既有帳號和受邀使用者），可設定 `ACCESS_ALLOWED_EMAILS`。條目用逗號分隔、不區分大小寫，每一項為完整信箱或匹配整個網域的 `*@domain`：
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **預設留空**：不做全實例訪問限制，僅依上述註冊限制生效。
+- **登入與 API 校驗**：優先於註冊限制檢查。信箱驗證碼和 Google 登入會直接拒絕未命中名單的信箱；未命中名單的帳號發起的所有認證 API 請求都會返回 `403`（`code: "access_not_allowed"`），涵蓋瀏覽器會話、個人訪問令牌、守護程序令牌和智能體任務令牌。WebSocket 連線同樣會被拒絕：透過會話 Cookie 認證的握手直接返回 `403`，在首條訊息中認證的客戶端會收到同樣的錯誤後被斷開。已登入的 Web 和 Desktop 會話會被登出，並在登入頁顯示訪問受限提示。
+- **IM 管道與排隊執行**：已綁定 IM 管道的訊息和 Slack 斜線指令會在建立對話、任務或執行前被拒絕；由名單外帳號發起的排隊執行會在守護程序領取時、啟動前被判定為失敗。
+- **網域匹配與格式校驗**：`*@example.com` 只匹配 `example.com`，不會匹配 `dev.example.com` 等子網域，需單獨列出；國際化網域須寫成 ASCII 形式（`xn--...`）。任何格式錯誤的條目（如省略 `*@` 的 `example.com`）都會阻止後端啟動。
+- **生效方式**：修改 `ACCESS_ALLOWED_EMAILS` 後需重啟 API 服務。
 
 ## 登入有效期
 

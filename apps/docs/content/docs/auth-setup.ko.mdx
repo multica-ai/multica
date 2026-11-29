@@ -1,12 +1,12 @@
 ---
 title: 로그인과 가입
-description: 이메일 인증 코드, Google 로그인, 신규 사용자 가입 범위를 설정합니다.
+description: 이메일 인증 코드, Google 로그인, 신규 사용자 가입 범위와 인스턴스 접근 허용 목록을 설정합니다.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica는 기본적으로 이메일 인증 코드로 로그인하며 Google OAuth를 추가할 수도 있습니다. 기존 사용자는 언제든 다시 로그인할 수 있습니다. 가입 제한은 새 계정을 만들 수 있는지만 결정합니다.
+Multica는 기본적으로 이메일 인증 코드로 로그인하며 Google OAuth를 추가할 수도 있습니다. 가입 제한은 새 계정을 만들 수 있는지만 결정하며, `ACCESS_ALLOWED_EMAILS`로 인스턴스 전체 접근 허용 목록을 설정하지 않는 한 기존 사용자는 언제든 다시 로그인할 수 있습니다.
 
 ## 이메일 인증 코드
 
@@ -169,6 +169,24 @@ ALLOWED_EMAILS=partner@example.net
 일반 초대 사용자를 `ALLOWED_EMAILS`에 추가하거나 서버를 다시 시작할 필요가 없습니다. 워크스페이스에 참여하려면 계정을 만든 뒤에도 정상 초대 흐름에서 초대를 수락해야 합니다.
 
 초대를 취소해도 해당 초대로 이미 만든 계정은 삭제되지 않으며 기존 계정의 로그인도 차단되지 않습니다.
+
+<Callout type="info">
+워크스페이스 초대는 가입 제한(`ALLOW_SIGNUP`, `ALLOWED_EMAILS`, `ALLOWED_EMAIL_DOMAINS`)만 우회합니다. `ACCESS_ALLOWED_EMAILS`가 설정된 경우 초대만으로 접근 허용 목록을 우회할 수 없습니다.
+</Callout>
+
+## 인스턴스 접근 허용 목록
+
+기존 계정과 초대받은 사용자를 포함해 인스턴스에 로그인하고 사용할 수 있는 계정을 제한하려면 `ACCESS_ALLOWED_EMAILS`를 설정합니다. 항목은 쉼표로 구분하고 대소문자를 구분하지 않으며, 전체 이메일 주소 또는 도메인 전체를 뜻하는 `*@domain` 형식을 사용합니다.
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **기본값 비어 있음**: 인스턴스 전체 접근 제한이 없으며 위의 가입 규칙만 적용됩니다.
+- **로그인 및 API 적용**: 가입 제한보다 먼저 검사합니다. 목록에 없는 이메일은 이메일 인증 코드와 Google 로그인에서 거부되며, 인증된 모든 API 요청은 `403`과 `code: "access_not_allowed"`를 반환합니다. 브라우저 세션, 개인 액세스 토큰, 데몬 토큰, 에이전트 작업 토큰이 모두 포함됩니다. WebSocket 연결도 거부됩니다. 세션 쿠키로 인증하는 핸드셰이크는 `403`을 받고, 첫 메시지로 인증하는 클라이언트는 같은 오류를 받은 뒤 연결이 끊깁니다. 이미 로그인된 Web과 Desktop 세션은 종료되고 로그인 페이지에 접근 불가 안내가 표시됩니다.
+- **IM 채널 및 대기 중인 실행**: 제외된 계정의 연동된 IM 채널 메시지와 Slack 슬래시 명령은 채팅, 이슈 또는 실행을 만들기 전에 거부됩니다. 제외된 계정이 시작한 대기 중인 실행은 데몬이 가져갈 때 시작 전에 실패 처리됩니다.
+- **도메인 일치 및 형식 검증**: `*@example.com`은 `example.com`에만 일치하며 `dev.example.com` 같은 하위 도메인에는 일치하지 않으므로 따로 나열해야 합니다. 다국어 도메인은 ASCII 형식(`xn--...`)으로 입력해야 합니다. `*@` 없는 `example.com`처럼 형식이 잘못된 항목이 있으면 백엔드가 시작되지 않습니다.
+- **변경 적용**: `ACCESS_ALLOWED_EMAILS`를 변경한 뒤 API 서비스를 다시 시작하세요.
 
 ## 로그인 유효 기간
 
