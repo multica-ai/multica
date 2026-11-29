@@ -132,6 +132,8 @@ func queueWaitUpdatesForAgent(candidates []db.AgentTaskQueue, attempt claimAttem
 // transaction; partial-success early returns skip it entirely — the next poll
 // re-evaluates. A failed write is logged and swallowed — losing attribution
 // must never fail a claim (same discipline as cancelSupersededDeferredRetries).
+// The write skips rows another transaction holds rather than waiting for them,
+// so it can never stall the poll that claims with the same lock.
 func (s *TaskService) recordQueueWaitReasons(ctx context.Context, agentCandidates map[string][]db.AgentTaskQueue, attempts map[string]claimAttempt) {
 	var taskIDs []pgtype.UUID
 	var reasons []string

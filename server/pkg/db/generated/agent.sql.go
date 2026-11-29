@@ -10072,14 +10072,23 @@ func (q *Queries) UpdateAgentTaskSession(ctx context.Context, arg UpdateAgentTas
 }
 
 const updateQueueWaitReasons = `-- name: UpdateQueueWaitReasons :exec
+WITH wanted AS (
+    SELECT
+        unnest($1::uuid[]) AS task_id,
+        unnest($2::text[]) AS reason
+), claimable AS (
+    SELECT t.id
+    FROM agent_task_queue AS t
+    JOIN wanted AS w ON w.task_id = t.id
+    WHERE t.status = 'queued'
+    FOR UPDATE OF t SKIP LOCKED
+)
 UPDATE agent_task_queue AS t
-SET queue_wait_reason = v.reason
-FROM (
-    SELECT unnest($1::uuid[]) AS task_id, unnest($2::text[]) AS reason
-) AS v
-WHERE t.id = v.task_id
-  AND t.status = 'queued'
-  AND t.queue_wait_reason IS DISTINCT FROM v.reason
+SET queue_wait_reason = w.reason
+FROM wanted AS w
+WHERE w.task_id = t.id
+  AND t.id IN (SELECT id FROM claimable)
+  AND t.queue_wait_reason IS DISTINCT FROM w.reason
 `
 
 type UpdateQueueWaitReasonsParams struct {
@@ -10088,12 +10097,17 @@ type UpdateQueueWaitReasonsParams struct {
 }
 
 // Persists why this claim poll left the listed tasks queued (#8551 display
-// half). One statement per poll, VALUES-joined, guarded twice against no-op
-// writes: the caller diffs against the candidate row's current value first
-// and skips the statement entirely, and the IS DISTINCT FROM filter keeps a
-// concurrent write from re-dirtying rows that already hold the reason. The
-// status='queued' fence keeps the write from landing on a row another poll
-// just claimed.
+// half). One statement per poll, guarded twice against no-op writes: the
+// caller diffs against the candidate row's current value first and skips the
+// statement entirely, and the IS DISTINCT FROM filter keeps a concurrent
+// write from re-dirtying rows that already hold the reason. The status='queued'
+// fence keeps the write from landing on a row another poll just claimed.
+//
+// SKIP LOCKED keeps attribution off the claim path's critical section. The
+// reason is best-effort display metadata, so a queued row another
+// transaction is holding (a claim in flight, a paused admin session) is
+// skipped rather than waited for, exactly as ClaimAgentTask skips it; the
+// next poll records the reason once the row is free.
 func (q *Queries) UpdateQueueWaitReasons(ctx context.Context, arg UpdateQueueWaitReasonsParams) error {
 	_, err := q.db.Exec(ctx, updateQueueWaitReasons, arg.TaskIds, arg.Reasons)
 	return err

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -216,6 +217,69 @@ func TestQueueWaitDBAttemptedUnclaimedHeadOnly(t *testing.T) {
 	}
 	wantReason(t, f.pool, head, queueWaitAttemptedUnclaimed)
 	wantReason(t, f.pool, tail, "")
+}
+
+// TestQueueWaitDBSkipsLockedCandidates pins the lock discipline of the
+// attribution write: it must never wait for a queued row another transaction
+// is holding, or a poll whose candidates are all locked would block on
+// best-effort display metadata. The write is issued directly (the claim path
+// already skips locked candidates, so a poll cannot reach the write with a
+// locked head) while one of two candidates is held FOR UPDATE by an open
+// transaction: the call returns at once, the free row gets its reason, and the
+// locked row is left untouched for a later poll.
+func TestQueueWaitDBSkipsLockedCandidates(t *testing.T) {
+	f := newClaimDecisionFixture(t, 5)
+	lockedIssue := f.fx.Issue(t, "queue wait locked issue")
+	freeIssue := f.fx.Issue(t, "queue wait free issue")
+	locked := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id": util.UUIDToString(f.runtimeID),
+		"issue_id":   lockedIssue,
+		"status":     "queued",
+	})
+	free := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id": util.UUIDToString(f.runtimeID),
+		"issue_id":   freeIssue,
+		"status":     "queued",
+	})
+
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	var held string
+	if err := tx.QueryRow(ctx, `SELECT id FROM agent_task_queue WHERE id = $1 FOR UPDATE`, locked).Scan(&held); err != nil {
+		t.Fatalf("lock candidate: %v", err)
+	}
+	// Prove the lock is held rather than assume it.
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM agent_task_queue WHERE id = $1 FOR UPDATE NOWAIT`, locked).Scan(new(string)); err == nil {
+		t.Fatal("precondition: the candidate row must be locked by the open transaction")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.svc.recordQueueWaitReasons(ctx,
+			map[string][]db.AgentTaskQueue{
+				util.UUIDToString(f.agentID): {{ID: util.MustParseUUID(locked)}, {ID: util.MustParseUUID(free)}},
+			},
+			map[string]claimAttempt{util.UUIDToString(f.agentID): {Outcome: claimOutcomeNoCapacity}},
+		)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("attribution write blocked on a locked candidate")
+	}
+
+	// The lock is still held, so any value on the locked row could only have
+	// been written by a statement that waited for it.
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM agent_task_queue WHERE id = $1 FOR UPDATE NOWAIT`, locked).Scan(new(string)); err == nil {
+		t.Fatal("the holding transaction released its lock during the test")
+	}
+	wantReason(t, f.pool, locked, "")
+	wantReason(t, f.pool, free, queueWaitAgentCapacity)
 }
 
 // queueWaitUpdateTracer counts executions of the UpdateQueueWaitReasons
