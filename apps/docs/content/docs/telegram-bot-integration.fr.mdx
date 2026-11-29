@@ -29,7 +29,7 @@ La prise en charge de Telegram est [maintenue par la communauté](/community-mai
 1. Ouvrez [@BotFather](https://t.me/BotFather) et envoyez `/newbot`.
 2. Choisissez un nom d'affichage et un nom d'utilisateur se terminant par `bot`.
 3. Copiez le jeton de l'API HTTP.
-4. Laissez **Group Privacy** activé pour la configuration par défaut, à visibilité minimale : dans les groupes, Telegram ne transmet alors au bot que les commandes, les @mentions explicites et les réponses à ses messages. Vous pouvez le désactiver pour que le bot inclue la conversation de groupe environnante comme contexte, avec pour contrepartie qu'il reçoit alors tous les messages du groupe ; voir [Group Privacy détermine ce que voit le bot](#group-privacy).
+4. Laissez **Group Privacy** activé pour la configuration par défaut, à visibilité minimale : dans les groupes, Telegram ne transmet alors au bot que les commandes slash (telles que `/help@your_bot`) et les réponses à ses messages, et non les simples mentions `@your_bot`. Pour déclencher le bot avec des mentions `@your_bot` dans les groupes ou inclure la conversation environnante comme contexte, désactivez Group Privacy (ou nommez le bot administrateur du groupe), avec pour contrepartie qu'il reçoit alors tous les messages du groupe ; voir [Group Privacy détermine ce que voit le bot](#group-privacy).
 
 <Callout type="warning">
 Ne collez jamais le jeton dans une tâche, un message de discussion, un journal ou un dépôt de code source. S'il est exposé, révoquez-le avec @BotFather, puis reconnectez le bot avec le nouveau jeton.
@@ -77,9 +77,9 @@ Une photo ou un fichier en mémoire tampon n'y apparaît que sous forme de marqu
 </Accordion>
 <Accordion title="Group Privacy détermine ce que voit le bot" id="group-privacy">
 
-Ce qui arrive dans la mémoire tampon dépend de ce que Telegram transmet. Avec Group Privacy activé, il s'agit uniquement des commandes, des @mentions explicites et des réponses au bot ; le contexte ne contient donc que des messages qui lui étaient déjà adressés.
+Ce qui atteint le bot — et sa mémoire tampon — dépend de ce que Telegram transmet. Avec Group Privacy activé, Telegram ne transmet dans les groupes que les commandes slash (telles que `/issue@your_bot` ou `/help@your_bot`) et les réponses aux messages du bot ; les simples mentions `@your_bot` ne sont pas transmises, de sorte que le contexte ne contient que les commandes et réponses précédentes.
 
-Pour inclure les échanges ordinaires du groupe, désactivez Group Privacy dans @BotFather, puis retirez le bot du groupe et ajoutez-le de nouveau ; il reçoit dès lors tous les messages du groupe. Un bot administrateur du groupe reçoit tous les messages quel que soit le réglage de confidentialité : son contexte inclut donc les échanges ordinaires sans aucune modification dans @BotFather.
+Pour autoriser les simples mentions `@your_bot` et inclure les échanges ordinaires du groupe, désactivez Group Privacy dans @BotFather, puis retirez le bot du groupe et ajoutez-le de nouveau ; il reçoit dès lors tous les messages du groupe. Un bot administrateur du groupe reçoit tous les messages quel que soit le réglage de confidentialité : les mentions `@your_bot` et les échanges ordinaires fonctionnent alors sans aucune modification dans @BotFather.
 
 </Accordion>
 <Accordion title="Répondre à d'autres membres" id="replying-to-members">
@@ -93,6 +93,7 @@ Lorsqu'une réponse adressée au bot cite un message contenant une photo ou un f
 
 ### Commandes
 
+- `/help` affiche les commandes disponibles sans lancer d'exécution de l'agent ni modifier la discussion actuelle.
 - `/new` crée une nouvelle discussion Multica vide et y achemine les messages suivants de la conversation Telegram. `/new <message>` crée la discussion avec ce message comme premier tour. Dans une réponse à une autre personne qui mentionne explicitement le bot, la citation sélectionnée reste jointe à ce premier tour.
 - `/clear` conserve la discussion Multica en cours et applique un nouveau contexte visible par l'agent au prochain message non vide. `/clear <message>` utilise ce message comme premier tour après la limite de contexte ; une citation de réponse explicitement sélectionnée reste jointe.
 - `/issue <title>` crée une tâche Multica ; les lignes suivantes servent de description facultative. `/issue` sans titre renvoie des indications d'utilisation.

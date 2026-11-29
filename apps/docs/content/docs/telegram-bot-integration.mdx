@@ -29,7 +29,7 @@ Telegram support is [community-maintained](/community-maintained): it ships in e
 1. Open [@BotFather](https://t.me/BotFather) and send `/newbot`.
 2. Choose a display name and a username ending in `bot`.
 3. Copy the HTTP API token.
-4. Leave **Group Privacy** enabled for the default, minimal-visibility setup: Telegram then delivers only commands, explicit @-mentions, and replies to the Bot in groups. You can turn it off so the Bot includes the surrounding group conversation as context, at the cost that the Bot then receives every message in the group; see [Group Privacy decides what the Bot sees](#group-privacy).
+4. Leave **Group Privacy** enabled for the default, minimal-visibility setup: Telegram then delivers only slash commands (such as `/help@your_bot`) and replies to the Bot's messages in groups, not plain `@your_bot` mentions. To trigger the Bot with `@your_bot` mentions in groups or include the surrounding group conversation as context, turn Group Privacy off (or make the Bot a group admin), at the cost that the Bot then receives every message in the group; see [Group Privacy decides what the Bot sees](#group-privacy).
 
 <Callout type="warning">
 Never paste the token into an issue, chat message, log, or source repository. If it is exposed, use @BotFather to revoke it, then reconnect the Bot with the replacement token.
@@ -77,9 +77,9 @@ A buffered photo or file appears there only as a marker such as `[Image]` follow
 </Accordion>
 <Accordion title="Group Privacy decides what the Bot sees" id="group-privacy">
 
-What reaches the buffer depends on what Telegram delivers. With Group Privacy enabled, that is only commands, explicit @-mentions, and replies to the Bot, so the context holds earlier addressed messages only.
+What reaches the Bot — and its context buffer — depends on what Telegram delivers. With Group Privacy enabled, Telegram delivers only slash commands (such as `/issue@your_bot` or `/help@your_bot`) and replies to the Bot's messages in groups; plain `@your_bot` mentions are not delivered, so the context holds only earlier commands and replies.
 
-To include ordinary group chatter, turn Group Privacy off in @BotFather, then remove the Bot from the group and add it again; from then on the Bot receives every group message. A Bot that is a group admin receives every message regardless of the privacy setting, so its context includes ordinary chatter without any change in @BotFather.
+To allow plain `@your_bot` mentions and include ordinary group chatter, turn Group Privacy off in @BotFather, then remove the Bot from the group and add it again; from then on the Bot receives every group message. A Bot that is a group admin receives every message regardless of the privacy setting, so both `@your_bot` mentions and ordinary chatter work without any change in @BotFather.
 
 </Accordion>
 <Accordion title="Replying to other members" id="replying-to-members">
@@ -93,6 +93,7 @@ When a reply that addresses the Bot quotes a message carrying a photo or file, t
 
 ### Commands
 
+- `/help` lists the available commands without starting an agent run or changing the current Chat.
 - `/new` creates a new empty Multica Chat and routes later messages in the Telegram conversation to it. `/new <message>` creates the Chat with that message as its first turn. In an explicitly mentioned reply to another person, the selected quote remains attached to that first turn.
 - `/clear` keeps the current Multica Chat and applies a fresh agent-visible context to the next non-empty message. `/clear <message>` uses that message as the first turn after the context boundary; an explicitly selected reply quote remains attached.
 - `/issue <title>` creates a Multica issue; following lines are used as its optional description. `/issue` without a title returns usage guidance.

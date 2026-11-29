@@ -29,7 +29,7 @@ Telegram 整合[由社群維護](/community-maintained)：隨每個版本釋出�
 1. 開啟 [@BotFather](https://t.me/BotFather)，傳送 `/newbot`。
 2. 設定顯示名稱和一個以 `bot` 結尾的使用者名稱。
 3. 複製 HTTP API token。
-4. 預設保持 **Group Privacy** 開啟，這是可見範圍最小的配置：Telegram 只會把命令、明確的 @ 和對 Bot 訊息的回覆投遞給 Bot。也可以關閉它，讓 Bot 把群裡周圍的討論作為上下文，代價是 Bot 會收到群裡的每一條訊息，詳見[Group Privacy 決定 Bot 能看到哪些訊息](#group-privacy)。
+4. 預設保持 **Group Privacy** 開啟，這是可見範圍最小的配置：Telegram 只會在群聊中投遞斜線命令（如 `/help@your_bot`）和對 Bot 訊息的回覆，不會投遞普通的 `@your_bot` 提及。如需在群聊中用 `@your_bot` 觸發 Bot 或將周圍討論納入上下文，請關閉 Group Privacy（或將 Bot 設為群管理員），代價是 Bot 會收到群裡的每一條訊息，詳見[Group Privacy 決定 Bot 能看到哪些訊息](#group-privacy)。
 
 <Callout type="warning">
 不要把 token 發到任務、聊天、日誌或程式碼倉庫。若已洩露，請在 @BotFather 中撤銷，再用替換後的 token 重新連線。
@@ -77,9 +77,9 @@ Multica 會實時請求 Telegram 驗證 Bot，檢查是否存在與長輪詢衝�
 </Accordion>
 <Accordion title="Group Privacy 決定 Bot 能看到哪些訊息" id="group-privacy">
 
-緩衝裡有什麼取決於 Telegram 投遞了什麼。Group Privacy 開啟時只有命令、明確的 @ 和對 Bot 的回覆，所以上下文裡只有之前明確發給它的訊息。
+Bot（以及上下文緩衝）能收到什麼取決於 Telegram 投遞了什麼。Group Privacy 開啟時，Telegram 在群聊中只投遞斜線命令（如 `/issue@your_bot`、`/help@your_bot`）和對 Bot 訊息的回覆，不會投遞普通的 `@your_bot` 提及，因此上下文裡只有此前的命令和回覆。
 
-想讓它看到普通群聊，請在 @BotFather 裡關閉 Group Privacy，再把 Bot 移出群重新加入，此後 Bot 會收到群裡的每一條訊息。被設為群管理員的 Bot 無論隱私設定如何都會收到全部訊息，因此不改 @BotFather 也會把普通群聊納入上下文。
+想支援普通的 `@your_bot` 提及並把普通群聊納入上下文，請在 @BotFather 裡關閉 Group Privacy，再把 Bot 移出群重新加入，此後 Bot 會收到群裡的每一條訊息。被設為群管理員的 Bot 無論隱私設定如何都會收到全部訊息，因此不改 @BotFather 也能支援 `@your_bot` 提及並把普通群聊納入上下文。
 
 </Accordion>
 <Accordion title="回覆其他成員的訊息" id="replying-to-members">
@@ -93,6 +93,7 @@ Multica 會實時請求 Telegram 驗證 Bot，檢查是否存在與長輪詢衝�
 
 ### 命令
 
+- `/help` 查看可用命令，不觸發 AI 代理執行，也不改變當前 Chat。
 - `/new` 建立一個新的空 Multica Chat，並把該 Telegram 對話的後續訊息路由到新 Chat；`/new <訊息>` 會把訊息作為新 Chat 的第一輪。回覆其他成員並明確 @ Bot 時，被選中的引用內容仍會附在第一輪中。
 - `/clear` 保留當前 Multica Chat，把新的 AI 代理可見上下文應用到下一條非空訊息；`/clear <訊息>` 會把訊息作為上下文邊界後的第一輪，明確選擇的回覆引用仍會保留。
 - `/issue <標題>` 建立 Multica 任務，後續行作為可選描述；不帶標題時返回用法提示。

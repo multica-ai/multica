@@ -29,7 +29,7 @@ O suporte ao Telegram é [mantido pela comunidade](/community-maintained): ele a
 1. Abra o [@BotFather](https://t.me/BotFather) e envie `/newbot`.
 2. Escolha um nome de exibição e um nome de usuário terminado em `bot`.
 3. Copie o token da API HTTP.
-4. Deixe **Group Privacy** ativado para a configuração padrão de visibilidade mínima: assim o Telegram entrega apenas comandos, menções explícitas com `@` e respostas ao bot em grupos. Você pode desativá-lo para que o bot inclua a conversa ao redor no grupo como contexto, ao custo de o bot receber todas as mensagens do grupo; consulte [Group Privacy decide o que o bot vê](#group-privacy).
+4. Deixe **Group Privacy** ativado para a configuração padrão de visibilidade mínima: assim o Telegram entrega apenas comandos com barra (como `/help@your_bot`) e respostas às mensagens do bot em grupos, e não menções comuns com `@your_bot`. Para acionar o bot com menções `@your_bot` em grupos ou incluir a conversa ao redor no grupo como contexto, desative o Group Privacy (ou torne o bot administrador do grupo), ao custo de o bot receber todas as mensagens do grupo; consulte [Group Privacy decide o que o bot vê](#group-privacy).
 
 <Callout type="warning">
 Nunca cole o token em uma tarefa, mensagem de chat, log ou repositório de código-fonte. Se ele for exposto, use o @BotFather para revogá-lo e reconecte o bot com o token substituto.
@@ -77,9 +77,9 @@ Uma foto ou arquivo em buffer aparece ali apenas como um marcador como `[Image]`
 </Accordion>
 <Accordion title="Group Privacy decide o que o bot vê" id="group-privacy">
 
-O que chega ao buffer depende do que o Telegram entrega. Com **Group Privacy** ativado, isso inclui apenas comandos, menções explícitas com `@` e respostas ao bot, portanto o contexto guarda somente mensagens anteriores direcionadas a ele.
+O que chega ao bot — e ao seu buffer de contexto — depende do que o Telegram entrega. Com **Group Privacy** ativado, o Telegram entrega apenas comandos com barra (como `/issue@your_bot` ou `/help@your_bot`) e respostas às mensagens do bot em grupos; menções comuns com `@your_bot` não são entregues, portanto o contexto guarda somente comandos e respostas anteriores.
 
-Para incluir conversas comuns do grupo, desative **Group Privacy** no @BotFather e depois remova o bot do grupo e adicione-o novamente; a partir daí, o bot passa a receber todas as mensagens do grupo. Um bot que é administrador do grupo recebe todas as mensagens independentemente da configuração de privacidade, então seu contexto inclui conversas comuns sem nenhuma alteração no @BotFather.
+Para permitir menções comuns com `@your_bot` e incluir conversas comuns do grupo, desative **Group Privacy** no @BotFather e depois remova o bot do grupo e adicione-o novamente; a partir daí, o bot passa a receber todas as mensagens do grupo. Um bot que é administrador do grupo recebe todas as mensagens independentemente da configuração de privacidade, então tanto menções `@your_bot` quanto conversas comuns funcionam sem nenhuma alteração no @BotFather.
 
 </Accordion>
 <Accordion title="Respondendo a outros membros" id="replying-to-members">
@@ -93,6 +93,7 @@ Quando uma resposta direcionada ao bot cita uma mensagem que contém uma foto ou
 
 ### Comandos
 
+- `/help` lista os comandos disponíveis sem iniciar uma execução do agente nem alterar o Chat atual.
 - `/new` cria um novo Chat vazio no Multica e direciona as mensagens seguintes da conversa do Telegram para ele. `/new <message>` cria o Chat com essa mensagem como primeiro turno. Em uma resposta a outra pessoa com menção explícita ao bot, a citação selecionada permanece anexada a esse primeiro turno.
 - `/clear` mantém o Chat atual do Multica e aplica um novo contexto visível para o agente à próxima mensagem não vazia. `/clear <message>` usa essa mensagem como primeiro turno após o limite de contexto; uma citação de resposta selecionada explicitamente permanece anexada.
 - `/issue <title>` cria uma tarefa no Multica; as linhas seguintes são usadas como sua descrição opcional. `/issue` sem título retorna instruções de uso.
