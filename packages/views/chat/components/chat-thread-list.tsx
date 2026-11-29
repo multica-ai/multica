@@ -32,6 +32,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useSidebarProjectPrefs, useUpdateSidebarProjectPrefs } from "@multica/core/issues/sidebar-project-prefs";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
@@ -70,8 +71,15 @@ import { ProjectMenu } from "../../projects/components/project-row-actions";
 import { getProjectFoldersExtension, useProjectFolders } from "../../extensions";
 import { SESSION_LIST_VIRTUALIZE_AFTER, SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
+import { AgentPicker } from "./new-chat-button";
 
 const apiLogger = createLogger("chat.api");
+
+const chatExpansionKey = (
+  kind: "project" | "folder",
+  id: string,
+  expanded: boolean,
+) => `chat:${kind}:${expanded ? "open" : "closed"}:${id}`;
 
 // IM-style timestamp: today → clock, this year → M/D, else full date.
 function formatChatTime(dateStr: string, locale: string): string {
@@ -157,12 +165,14 @@ export function ChatThreadList({
   /** Warm a session's messages and context on pointer hover or keyboard focus. */
   onPrefetchSession?: (sessionId: string) => void;
   projects?: Project[];
-  onNewProjectChat?: (projectId: string) => void;
+  onNewProjectChat?: (projectId: string, agent: Agent) => void;
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const wsId = useWorkspaceId();
+  const projectPickerUserId = useAuthStore((s) => s.user?.id);
+  const [projectPickerId, setProjectPickerId] = useState<string | null>(null);
   // Null-safe slug (not useWorkspacePaths, which throws): the list renders in
   // tests outside a workspace route; without a slug the web modifier-click
   // affordance simply stays off.
@@ -194,8 +204,8 @@ export function ChatThreadList({
   // (last chat unarchived / deleted) so we never strand the user on an empty
   // archive.
   const [view, setView] = useState<"history" | "archived">("history");
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
-  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const expandedTreeKeys = useSidebarTreeStore((s) => s.expanded);
+  const setExpandedTreeKey = useSidebarTreeStore((s) => s.setExpanded);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   useEffect(() => {
     if (view === "archived" && archivedSessions.length === 0) setView("history");
@@ -835,7 +845,8 @@ export function ChatThreadList({
   const moveSessionToProject = (sessionId: string, projectId: string | null) => {
     setProject.mutate({ sessionId, projectId });
     if (projectId) {
-      setCollapsedProjects((current) => ({ ...current, [projectId]: false }));
+      setExpandedTreeKey(chatExpansionKey("project", projectId, true), true);
+      setExpandedTreeKey(chatExpansionKey("project", projectId, false), false);
     }
     setDraggingSessionId(null);
     setDropProjectId(null);
@@ -916,7 +927,8 @@ export function ChatThreadList({
       folders.moveProject(projectId, folderId);
     }
     if (folderId) {
-      setCollapsedFolders((current) => ({ ...current, [folderId]: false }));
+      setExpandedTreeKey(chatExpansionKey("folder", folderId, true), true);
+      setExpandedTreeKey(chatExpansionKey("folder", folderId, false), false);
     }
     if (beforeProjectId && beforeProjectId !== projectId) {
       reorderProject(projectId, beforeProjectId);
@@ -977,8 +989,16 @@ export function ChatThreadList({
     const projectSessions = historySessions.filter(
       (session) => session.project_id === project.id,
     );
-    const collapsed =
-      collapsedProjects[project.id] ?? projectSessions.length > 0;
+    const storedExpanded = expandedTreeKeys.includes(
+      chatExpansionKey("project", project.id, true),
+    )
+      ? true
+      : expandedTreeKeys.includes(chatExpansionKey("project", project.id, false))
+        ? false
+        : undefined;
+    const collapsed = storedExpanded === undefined
+      ? projectSessions.length > 0
+      : !storedExpanded;
     const pinned = pinnedProjectSet.has(project.id);
 
     return (
@@ -1038,12 +1058,16 @@ export function ChatThreadList({
           <button
             type="button"
             aria-expanded={!collapsed}
-            onClick={() =>
-              setCollapsedProjects((current) => ({
-                ...current,
-                [project.id]: !collapsed,
-              }))
-            }
+            onClick={() => {
+              setExpandedTreeKey(
+                chatExpansionKey("project", project.id, collapsed),
+                true,
+              );
+              setExpandedTreeKey(
+                chatExpansionKey("project", project.id, !collapsed),
+                false,
+              );
+            }}
             draggable
             onDragStart={(e) => {
               e.stopPropagation();
@@ -1084,22 +1108,48 @@ export function ChatThreadList({
               <span className="font-normal">({projectSessions.length})</span>
             </span>
           </button>
-          <ProjectMenu
-            project={project}
-            triggerClassName="opacity-100"
-            pinLabel={t(($) => $.list.pin_project)}
-            unpinLabel={t(($) => $.list.unpin_project)}
-            leading={
-              onNewProjectChat ? (
-                <DropdownMenuItem
-                  onClick={() => onNewProjectChat(project.id)}
-                >
-                  <Plus className="size-3.5" />
-                  {t(($) => $.window.new_chat_tooltip)}
-                </DropdownMenuItem>
-              ) : undefined
-            }
-          />
+          <div className="relative shrink-0">
+            <ProjectMenu
+              project={project}
+              triggerClassName="opacity-100"
+              pinLabel={t(($) => $.list.pin_project)}
+              unpinLabel={t(($) => $.list.unpin_project)}
+              leading={
+                onNewProjectChat ? (
+                  <DropdownMenuItem
+                    onClick={() => setProjectPickerId(project.id)}
+                  >
+                    <Plus className="size-3.5" />
+                    {t(($) => $.window.new_chat_tooltip)}
+                  </DropdownMenuItem>
+                ) : undefined
+              }
+            />
+            {onNewProjectChat && (
+              <AgentPicker
+                agents={agents}
+                userId={projectPickerUserId}
+                open={projectPickerId === project.id}
+                onOpenChange={(open) => {
+                  if (!open) setProjectPickerId(null);
+                }}
+                onSelect={(agent) => {
+                  setProjectPickerId(null);
+                  onNewProjectChat(project.id, agent);
+                }}
+                nativeButton={false}
+                triggerRender={
+                  <span
+                    className="pointer-events-none absolute inset-0"
+                    aria-hidden="true"
+                  />
+                }
+                trigger={null}
+                side="bottom"
+                align="end"
+              />
+            )}
+          </div>
         </div>
         {!collapsed && (
           <SessionHistoryList
@@ -1144,7 +1194,14 @@ export function ChatThreadList({
               </span>
             </div>
             {folderSections.map(({ folder, projects: folderProjects }) => {
-              const collapsed = collapsedFolders[folder.id] ?? false;
+              const storedExpanded = expandedTreeKeys.includes(
+                chatExpansionKey("folder", folder.id, true),
+              )
+                ? true
+                : expandedTreeKeys.includes(chatExpansionKey("folder", folder.id, false))
+                  ? false
+                  : undefined;
+              const collapsed = storedExpanded === undefined ? false : !storedExpanded;
               return (
                 <section
                   key={folder.id}
@@ -1205,12 +1262,16 @@ export function ChatThreadList({
                     <button
                       type="button"
                       aria-expanded={!collapsed}
-                      onClick={() =>
-                        setCollapsedFolders((current) => ({
-                          ...current,
-                          [folder.id]: !collapsed,
-                        }))
-                      }
+                      onClick={() => {
+                        setExpandedTreeKey(
+                          chatExpansionKey("folder", folder.id, collapsed),
+                          true,
+                        );
+                        setExpandedTreeKey(
+                          chatExpansionKey("folder", folder.id, !collapsed),
+                          false,
+                        );
+                      }}
                       draggable
                       onDragStart={(e) => {
                         e.stopPropagation();

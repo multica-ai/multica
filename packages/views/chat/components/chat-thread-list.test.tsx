@@ -5,6 +5,7 @@ import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession, Project } from "@multica/core/types";
 import { useChatOrderStore } from "@multica/core/chat/order-store";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
 import enLayout from "../../locales/en/layout.json";
@@ -133,6 +134,27 @@ vi.mock("../../projects/components/project-row-actions", () => ({
   ),
 }));
 
+vi.mock("./new-chat-button", () => ({
+  AgentPicker: ({
+    agents,
+    open,
+    onSelect,
+  }: {
+    agents: Agent[];
+    open: boolean;
+    onSelect: (agent: Agent) => void;
+  }) =>
+    open ? (
+      <div role="dialog">
+        {agents.map((a) => (
+          <button key={a.id} type="button" onClick={() => onSelect(a)}>
+            {a.name}
+          </button>
+        ))}
+      </div>
+    ) : null,
+}));
+
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   return {
@@ -185,7 +207,7 @@ type RenderListOptions = {
   onArchive?: Mock<(session: ChatSession) => void>;
   onSelectSession?: Mock<(session: ChatSession) => void>;
   onPrefetchSession?: Mock<(sessionId: string) => void>;
-  onNewProjectChat?: Mock<(projectId: string) => void>;
+  onNewProjectChat?: Mock<(projectId: string, agent: Agent) => void>;
   renderedSessions?: ChatSession[];
   renderedAgents?: Agent[];
   projects?: Project[];
@@ -237,6 +259,7 @@ beforeEach(() => {
   testFolders = [];
   testFolderOf = new Map();
   moveProject.mockClear();
+  useSidebarTreeStore.setState({ expanded: [] });
 });
 
 function createDataTransfer() {
@@ -293,6 +316,38 @@ describe("ChatThreadList project groups", () => {
     },
   ] as unknown as Project[];
 
+  it("restores project and folder expansion from the workspace cache", () => {
+    testFolders = [{ id: "folder-1", name: "Growth" }];
+    testFolderOf = new Map([["project-alpha", "folder-1"]]);
+    useSidebarTreeStore.setState({
+      expanded: ["chat:project:closed:project-alpha", "chat:folder:open:folder-1"],
+    });
+
+    renderList(null, {
+      renderedSessions: [
+        makeSession({ id: "alpha-chat", project_id: "project-alpha" }),
+      ],
+      projects: [projects[0]!],
+    });
+
+    expect(screen.getByRole("button", { name: /Alpha \(1\)/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: /Growth \(1\)/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alpha \(1\)/ }));
+    expect(useSidebarTreeStore.getState().expanded).toEqual(
+      expect.arrayContaining([
+        "chat:project:open:project-alpha",
+        "chat:folder:open:folder-1",
+      ]),
+    );
+  });
+
   it("collapses populated groups so every project remains visible, and can start a chat in an empty project", () => {
     const projectSessions = [
       ...Array.from({ length: 5 }, (_, index) =>
@@ -343,7 +398,8 @@ describe("ChatThreadList project groups", () => {
     ).not.toBeInTheDocument();
     const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
     fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
-    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Alpha" }));
+    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty", agent);
   });
 
   it("keeps empty project groups available when there are no chats at all", () => {
@@ -357,7 +413,8 @@ describe("ChatThreadList project groups", () => {
     ).toHaveAttribute("aria-expanded", "true");
     const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
     fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
-    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Alpha" }));
+    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty", agent);
   });
 
   it("puts project groups above the long history tail", () => {
