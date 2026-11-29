@@ -163,15 +163,12 @@ independent remote service.
   checkout. `/opt/multica` is the production deployment and audit directory;
   it is the only checkout whose Compose state represents the formal serving
   deployment.
-- Production must use versioned, paired OCI images from one GHCR owner: at
-  minimum `ghcr.io/<owner>/multica-backend:<version>` and
-  `ghcr.io/<owner>/multica-web:<version>`, with the same exact semantic
-  version tag. Upstream releases use the `multica-ai` owner; a fork-built
-  release is allowed only when its backend and web images share that fork's
-  owner and the same version tag. `latest`, `dev`, untagged images, local
-  images, source builds, `docker-compose.selfhost.build.yml`, and Compose
-  overrides are prohibited in the production path. Optional `collab` uses the
-  same owner and version tag.
+- Production must use versioned, paired OCI images from GHCR: at minimum
+  `ghcr.io/multica-ai/multica-backend:<version>` and
+  `ghcr.io/multica-ai/multica-web:<version>`, with the same exact semantic
+  version tag. `latest`, `dev`, untagged images, local images, source builds,
+  `docker-compose.selfhost.build.yml`, and Compose overrides are prohibited in
+  the production path. Optional `collab` uses the same version tag.
 - Before any backend or frontend recreation, record and review the source
   checkout commit, the `/opt/multica` audit checkout commit, the OCI revision
   labels, and immutable image digests. The paired images must agree on the
@@ -194,37 +191,3 @@ The guard intentionally does not contain credentials or tokens. It may print
 commit IDs, image names, OCI revisions, digests, volume names, and the active
 task count; do not add connection strings, `.env` contents, or secret-bearing
 logs to release evidence.
-
-## Fork Upgrade and Feature Decisions
-
-This checkout carries user-approved chat and project customizations on top of
-Multica. "Upgrade Multica" means merge official updates, preserve those
-customizations, and publish a new fork release; it does not mean replacing
-production with upstream images. Read
-[`docs/operations/multica-fork-upgrade.zh.md`](docs/operations/multica-fork-upgrade.zh.md)
-before any upstream merge, release, or production deployment.
-
-- Backend contracts, database schema, security fixes, and runtime behavior
-  follow upstream. Product-specific UI defaults to the existing fork behavior.
-- When upstream ships an equivalent user-facing feature, or a conflict changes
-  interaction, storage, permissions, or existing data, stop and present the
-  official option, the fork option, and a recommendation. Do not choose for the
-  user and do not deploy while the decision is pending.
-- Resolve only non-product conflicts automatically. Never delete a custom
-  feature, its tests, or its data-compatibility path merely to make a merge
-  clean.
-- Use monotonically increasing tags of the form `vX.Y.Z-phase1.N`. Never move,
-  overwrite, or force-push a tag that has already been released.
-- Preserve production `pgdata`, `backend_uploads`, active tasks, and local
-  directory bindings. Re-verify the custom-feature checklist after deployment.
-- Production credentials and host secrets stay outside the repository.
-
-## Public Repository Writing
-
-This repository is public. PR titles and descriptions, commit messages, code comments, tests and fixtures, docs, screenshots, and GitHub issue or PR comments are readable by anyone, and history on `main` is permanent.
-
-- Write them from what a reader of this repository can verify: the code, its behavior, and the published product. Internal context stays in the tracking issue; refer to it only by its key (`MUL-xxx`).
-- State a motive as its effect in the code ("cap monthly app calls per workspace"), or leave it out. Do not include unpublished business detail (prices, plan limits, costs, vendor terms, customers, competitor or marketing analysis, roadmap), production data (user or workspace names, IDs, logs, query results), private repository internals beyond the interface this code consumes, internal hosts or local paths, or who requested or approved the change internally.
-- Security fixes describe the corrected behavior, not how to exploit the old one, its production scope, or how long it was exposed. An exploitable vulnerability whose fix is not deployed goes through [SECURITY.md](SECURITY.md), not a public PR or issue.
-- Squash merges use the PR title and description as the commit message on `main`. Put `Co-authored-by:` trailers that release notes should credit at the end of the description.
-- Before `gh pr create`, `gh pr edit`, or a push, reread the title, description, and commit messages against this section.

@@ -36,7 +36,7 @@ import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
-import { ChatCreateMenu } from "./components/chat-create-menu";
+import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
@@ -308,7 +308,7 @@ export function ChatPage() {
   }, [isCurrentChatRoute, workspaceSlug, urlAgent, c.availableAgents, c.agentsSettled]);
 
   const newChatButton = (
-    <ChatCreateMenu
+    <NewChatButton
       agents={c.availableAgents}
       userId={c.user?.id}
       onStart={startNewChat}
@@ -317,11 +317,7 @@ export function ChatPage() {
   );
 
   const listHeader = (
-    <PanelHeader
-      as="h1"
-      title={t(($) => $.page.title)}
-      leading={<CollapsedNavTrigger />}
-    >
+    <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
       {newChatButton}
     </PanelHeader>
   );
@@ -336,9 +332,9 @@ export function ChatPage() {
         onArchive={handleArchive}
         onPrefetchSession={prefetchSession}
         projects={projects}
-        onNewProjectChat={(projectId, agent) => {
-          c.handleProjectChange(projectId, { forceNewChat: true });
-          startNewChat(agent);
+        onNewProjectChat={(projectId) => {
+          c.handleProjectChange(projectId);
+          setComposingNew(true);
         }}
       />
     </div>

@@ -19,7 +19,6 @@ import {
 } from "../../editor";
 import { PASTE_AS_FILE_THRESHOLD } from "../../editor/paste-as-file";
 import {
-  attachmentMarkdown,
   useCoordinatedUploads,
   type UploadDraftBinding,
 } from "../../editor/use-coordinated-uploads";
@@ -750,7 +749,7 @@ export function ChatInput({
   const draftUploadStatus = (upload: DraftUpload): string => {
     switch (upload.status) {
       case "uploaded":
-        return tEditor(($) => $.upload.uploaded);
+        return "Uploaded";
       case "uploading":
         return tEditor(($) => $.upload.uploading_label, { filename: upload.filename });
       case "failed":
@@ -758,27 +757,6 @@ export function ChatInput({
       case "interrupted":
         return tEditor(($) => $.upload.interrupted);
     }
-  };
-
-  // The strip and the editor describe the same attachment twice. Removing it
-  // from the strip must also drop the markdown node the editor rendered, or a
-  // "removed" file is still sent and keeps its card in the composer.
-  const removeDraftUpload = (upload: DraftUpload) => {
-    removeUpload(upload.clientUploadId);
-    if (upload.status !== "uploaded") return;
-    const editor = editorRef.current;
-    if (!editor) return;
-    const current = editor.getMarkdown();
-    const markdown = attachmentMarkdown(upload.attachment);
-    // Images serialize as `![name](url)`; every other file uses the custom
-    // `!file[name](url)` node syntax. Try both shapes so a legacy standard
-    // link in an old draft is removable too.
-    const candidates = markdown.startsWith("![") ? [markdown] : [`!file${markdown}`, markdown];
-    const reference = candidates.find((candidate) => current.includes(candidate));
-    if (!reference) return;
-    const next = current.replace(reference, "").replace(/\n{3,}/g, "\n\n").trimEnd();
-    editor.adoptContent(next);
-    setInputDraft(editorDraftKeyRef.current, next);
   };
 
   return (
@@ -963,7 +941,7 @@ export function ChatInput({
                     aria-label={t(($) => $.input.remove_attachment, { filename: upload.filename })}
                     className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => removeDraftUpload(upload)}
+                    onClick={() => removeUpload(upload.clientUploadId)}
                   >
                     <X aria-hidden className="size-3.5" />
                   </button>

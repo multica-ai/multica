@@ -76,7 +76,7 @@ vi.mock("./components/chat-thread-list", () => ({
     activeSessionId: string | null;
     onSelectSession: (s: { id: string; agent_id: string }) => void;
     onArchive: (s: { id: string; agent_id: string }) => void;
-    onNewProjectChat?: (projectId: string, agent: { id: string; name: string }) => void;
+    onNewProjectChat?: (projectId: string) => void;
   }) => (
     <div>
       <button
@@ -93,10 +93,7 @@ vi.mock("./components/chat-thread-list", () => ({
       >
         archive-active-thread
       </button>
-      <button
-        type="button"
-        onClick={() => onNewProjectChat?.("project-1", { id: "agent-1", name: "Alpha" })}
-      >
+      <button type="button" onClick={() => onNewProjectChat?.("project-1")}>
         new-project-chat
       </button>
     </div>
@@ -133,7 +130,6 @@ vi.mock("./components/chat-empty-state", () => ({
 }));
 vi.mock("./components/new-chat-button", () => ({
   NewChatButton: () => <div>new-chat-button</div>,
-  AgentPicker: () => null,
 }));
 vi.mock("./components/offline-banner", () => ({
   OfflineBanner: () => null,
@@ -543,10 +539,8 @@ describe("ChatPage project chat entry", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "new-project-chat" }));
 
-    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1", {
-      forceNewChat: true,
-    });
-    expect(mockStartNewChat).toHaveBeenCalledWith({ id: "agent-1", name: "Alpha" });
+    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1");
+    expect(mockStartNewChat).not.toHaveBeenCalled();
   });
 });
 

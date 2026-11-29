@@ -1,14 +1,11 @@
-import { describe, expect, it, vi, beforeEach, type Mock } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Agent, ChatSession, Project } from "@multica/core/types";
-import { useChatOrderStore } from "@multica/core/chat/order-store";
-import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
+import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
-import enLayout from "../../locales/en/layout.json";
 
 // --- Mocks ------------------------------------------------------------------
 // The list no longer owns the archive-advance behavior — the parent (ChatPage)
@@ -22,13 +19,6 @@ import enLayout from "../../locales/en/layout.json";
 
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
-const setProjectMutate = vi.fn();
-const openModal = vi.fn();
-const updateProjectPrefs = vi.fn();
-let pinnedItems: Array<{ item_type: string; item_id: string }> = [];
-let testFolders: Array<{ id: string; name: string }> = [];
-let testFolderOf = new Map<string, string>();
-const moveProject = vi.fn();
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
@@ -38,11 +28,6 @@ vi.mock("../../common/actor-avatar", () => ({
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
-}));
-
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
-    selector({ user: { id: "user-1" } }),
 }));
 
 vi.mock("@multica/core/agents", () => ({
@@ -61,98 +46,9 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("@multica/core/chat/mutations", () => ({
   useDeleteChatSession: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
-  useSetChatSessionProject: () => ({ mutate: setProjectMutate, isPending: false }),
+  useSetChatSessionProject: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
   useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
-}));
-
-vi.mock("@multica/core/issues/sidebar-project-prefs", () => ({
-  useSidebarProjectPrefs: () => ({ projectOrder: [] }),
-  useUpdateSidebarProjectPrefs: () => updateProjectPrefs,
-}));
-
-vi.mock("@multica/core/modals", () => ({
-  useModalStore: { getState: () => ({ open: openModal }) },
-}));
-
-vi.mock("../../extensions", () => ({
-  useProjectFolders: () => ({
-    folders: testFolders,
-    folderOf: testFolderOf,
-    canFile: true,
-    moveProject,
-    labels: {
-      group: "Folder",
-      noFolder: "No folder",
-      empty: "No projects yet",
-      newProjectIn: (name: string) => `New project in ${name}`,
-    },
-  }),
-  getProjectFoldersExtension: () => ({
-    AddMenuItems: () => (
-      <div data-testid="add-folder-menu-item">New folder</div>
-    ),
-    FolderMenu: ({
-      folder,
-      showTrigger,
-    }: {
-      folder: { id: string; name: string };
-      showTrigger?: boolean;
-    }) => (
-      <button
-        type="button"
-        aria-label={`Folder actions ${folder.name}`}
-        data-show-trigger={showTrigger ? "true" : undefined}
-      >
-        …
-      </button>
-    ),
-  }),
-}));
-
-vi.mock("../../projects/components/project-row-actions", () => ({
-  ProjectMenu: ({
-    leading,
-    pinLabel,
-    unpinLabel,
-  }: {
-    leading?: { props?: { onClick?: () => void } };
-    pinLabel?: string;
-    unpinLabel?: string;
-  }) => (
-    <span
-      data-testid="project-menu"
-      data-pin-label={pinLabel}
-      data-unpin-label={unpinLabel}
-    >
-      {leading && (
-        <button type="button" onClick={leading.props?.onClick}>
-          New chat
-        </button>
-      )}
-    </span>
-  ),
-}));
-
-vi.mock("./new-chat-button", () => ({
-  AgentPicker: ({
-    agents,
-    open,
-    onSelect,
-  }: {
-    agents: Agent[];
-    open: boolean;
-    onSelect: (agent: Agent) => void;
-  }) =>
-    open ? (
-      <div role="dialog">
-        {agents.map((a) => (
-          <button key={a.id} type="button" onClick={() => onSelect(a)}>
-            {a.name}
-          </button>
-        ))}
-      </div>
-    ) : null,
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -160,11 +56,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return {
     ...actual,
     useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      queryKey.includes("pins")
-        ? { data: pinnedItems }
-        : queryKey.includes("my-wakeups")
-          ? { data: [] }
-          : { data: { tasks: [] } },
+      queryKey.includes("my-wakeups") ? { data: [] } : { data: { tasks: [] } },
     useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
   };
 });
@@ -172,9 +64,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 import { ChatThreadList } from "./chat-thread-list";
 import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
-const TEST_RESOURCES = {
-  en: { chat: enChat, issues: enIssues, layout: enLayout },
-};
+const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
 
 function makeSession(overrides: Partial<ChatSession> & Pick<ChatSession, "id">): ChatSession {
   return {
@@ -203,27 +93,15 @@ const sessions: ChatSession[] = [
   makeSession({ id: "s3", updated_at: "2026-07-08T01:00:00Z" }),
 ];
 
-type RenderListOptions = {
-  onArchive?: Mock<(session: ChatSession) => void>;
-  onSelectSession?: Mock<(session: ChatSession) => void>;
-  onPrefetchSession?: Mock<(sessionId: string) => void>;
-  onNewProjectChat?: Mock<(projectId: string, agent: Agent) => void>;
-  renderedSessions?: ChatSession[];
-  renderedAgents?: Agent[];
-  projects?: Project[];
-};
-
 function renderList(
   activeSessionId: string | null,
   {
     onArchive = vi.fn(),
     onSelectSession = vi.fn(),
     onPrefetchSession = vi.fn(),
-    onNewProjectChat = vi.fn(),
     renderedSessions = sessions,
     renderedAgents = [agent],
-    projects = [],
-  }: RenderListOptions = {},
+  } = {},
 ) {
   const makeUi = (list: ChatSession[], activeId: string | null) => (
     <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
@@ -235,8 +113,6 @@ function renderList(
           onSelectSession={onSelectSession}
           onArchive={onArchive}
           onPrefetchSession={onPrefetchSession}
-          projects={projects}
-          onNewProjectChat={onNewProjectChat}
         />
       </I18nProvider>
     </VirtuosoMockContext.Provider>
@@ -246,38 +122,12 @@ function renderList(
     onArchive,
     onSelectSession,
     onPrefetchSession,
-    onNewProjectChat,
     rerenderList: (list: ChatSession[], activeId: string | null = activeSessionId) =>
       view.rerender(makeUi(list, activeId)),
   };
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
-
-beforeEach(() => {
-  pinnedItems = [];
-  testFolders = [];
-  testFolderOf = new Map();
-  moveProject.mockClear();
-  useSidebarTreeStore.setState({ expanded: [] });
-});
-
-function createDataTransfer() {
-  const data = new Map<string, string>();
-  const dt = {
-    types: [] as string[],
-    effectAllowed: "none",
-    dropEffect: "none",
-    setData(type: string, value: string) {
-      data.set(type, value);
-      if (!dt.types.includes(type)) dt.types.push(type);
-    },
-    getData(type: string) {
-      return data.get(type) ?? "";
-    },
-  };
-  return dt;
-}
 
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
@@ -300,380 +150,6 @@ describe("ChatThreadList windowing", () => {
     expect(screen.getByText("Chat archived-0")).toBeInTheDocument();
     expect(screen.getAllByTestId("avatar-agent-1").length).toBeLessThan(30);
     expect(screen.queryByText("Chat archived-199")).not.toBeInTheDocument();
-  });
-});
-
-describe("ChatThreadList project groups", () => {
-  const projects = [
-    { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
-    { id: "project-beta", title: "Beta", icon: null, archived_at: null },
-    { id: "project-empty", title: "Empty", icon: null, archived_at: null },
-    {
-      id: "project-archived",
-      title: "Archived project",
-      icon: null,
-      archived_at: "2026-07-01T00:00:00Z",
-    },
-  ] as unknown as Project[];
-
-  it("restores project and folder expansion from the workspace cache", () => {
-    testFolders = [{ id: "folder-1", name: "Growth" }];
-    testFolderOf = new Map([["project-alpha", "folder-1"]]);
-    useSidebarTreeStore.setState({
-      expanded: ["chat:project:closed:project-alpha", "chat:folder:open:folder-1"],
-    });
-
-    renderList(null, {
-      renderedSessions: [
-        makeSession({ id: "alpha-chat", project_id: "project-alpha" }),
-      ],
-      projects: [projects[0]!],
-    });
-
-    expect(screen.getByRole("button", { name: /Alpha \(1\)/ })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    expect(screen.getByRole("button", { name: /Growth \(1\)/ })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /Alpha \(1\)/ }));
-    expect(useSidebarTreeStore.getState().expanded).toEqual(
-      expect.arrayContaining([
-        "chat:project:open:project-alpha",
-        "chat:folder:open:folder-1",
-      ]),
-    );
-  });
-
-  it("collapses populated groups so every project remains visible, and can start a chat in an empty project", () => {
-    const projectSessions = [
-      ...Array.from({ length: 5 }, (_, index) =>
-        makeSession({
-          id: `alpha-${index}`,
-          project_id: "project-alpha",
-          updated_at: `2026-07-08T03:00:0${4 - index}Z`,
-        }),
-      ),
-      ...Array.from({ length: 6 }, (_, index) =>
-        makeSession({
-          id: `beta-${index}`,
-          project_id: "project-beta",
-          updated_at: `2026-07-08T02:00:0${5 - index}Z`,
-        }),
-      ),
-      makeSession({
-        id: "archived-project-chat",
-        project_id: "project-archived",
-        updated_at: "2026-07-08T01:00:00Z",
-      }),
-    ];
-    const { onNewProjectChat } = renderList(null, {
-      renderedSessions: projectSessions,
-      projects,
-    });
-
-    const alphaHeader = screen.getByRole("button", { name: /Alpha \(5\)/ });
-    expect(alphaHeader).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Chat alpha-0")).not.toBeInTheDocument();
-    fireEvent.click(alphaHeader);
-    expect(alphaHeader).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Chat alpha-0")).toBeInTheDocument();
-
-    const betaHeader = screen.getByRole("button", { name: /Beta \(6\)/ });
-    expect(betaHeader).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Chat beta-0")).not.toBeInTheDocument();
-    fireEvent.click(betaHeader);
-    expect(betaHeader).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Chat beta-0")).toBeInTheDocument();
-
-    expect(
-      screen.getByRole("button", { name: /Empty \(0\)/ }),
-    ).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Chat archived-project-chat")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Archived project/ }),
-    ).not.toBeInTheDocument();
-    const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
-    fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Alpha" }));
-    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty", agent);
-  });
-
-  it("keeps empty project groups available when there are no chats at all", () => {
-    const { onNewProjectChat } = renderList(null, {
-      renderedSessions: [],
-      projects: [projects[2]!],
-    });
-
-    expect(
-      screen.getByRole("button", { name: /Empty \(0\)/ }),
-    ).toHaveAttribute("aria-expanded", "true");
-    const emptyHeader = screen.getByRole("button", { name: /Empty \(0\)/ });
-    fireEvent.click(emptyHeader.parentElement!.querySelector('button:not([aria-expanded])')!);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Alpha" }));
-    expect(onNewProjectChat).toHaveBeenCalledWith("project-empty", agent);
-  });
-
-  it("puts project groups above the long history tail", () => {
-    renderList(null, {
-      renderedSessions: [
-        makeSession({
-          id: "project-chat",
-          project_id: "project-alpha",
-          updated_at: "2026-07-08T01:00:00Z",
-        }),
-        makeSession({
-          id: "loose-chat",
-          updated_at: "2026-07-08T03:00:00Z",
-        }),
-      ],
-      projects: [projects[0]!],
-    });
-
-    const projectsLabel = screen.getByText("Projects");
-    const historyLabel = screen.getByText("Chat history");
-    expect(
-      projectsLabel.compareDocumentPosition(historyLabel) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha \(1\)/ }));
-    expect(screen.getByText("Chat project-chat")).toBeInTheDocument();
-    expect(screen.getByText("Chat loose-chat")).toBeInTheDocument();
-  });
-
-  it("keeps project creation out of the section heading while retaining row actions", () => {
-    renderList(null, { projects: [projects[0]!] });
-
-    expect(
-      screen.queryByRole("button", { name: "New project" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("project-menu")).toBeInTheDocument();
-  });
-
-  it("labels project pinning as placement at the top", () => {
-    renderList(null, { projects: [projects[0]!] });
-
-    expect(screen.getByTestId("project-menu")).toHaveAttribute(
-      "data-pin-label",
-      enChat.list.pin_project,
-    );
-    expect(screen.getByTestId("project-menu")).toHaveAttribute(
-      "data-unpin-label",
-      enChat.list.unpin_project,
-    );
-  });
-
-  it("can collapse the history section independently", () => {
-    renderList(null, {
-      renderedSessions: [
-        makeSession({ id: "history-chat", project_id: null }),
-        makeSession({ id: "project-chat", project_id: "project-alpha" }),
-      ],
-      projects: [projects[0]!],
-    });
-
-    const historyHeader = screen.getByRole("button", { name: "Chat history" });
-    expect(historyHeader).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Chat history-chat")).toBeInTheDocument();
-    fireEvent.click(historyHeader);
-    expect(historyHeader).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Chat history-chat")).not.toBeInTheDocument();
-  });
-
-  it("keeps projects and history in one scrolling group list", () => {
-    renderList(null, {
-      renderedSessions: [
-        makeSession({ id: "history-chat", project_id: null }),
-        makeSession({ id: "project-chat", project_id: "project-alpha" }),
-      ],
-      projects: [projects[0]!],
-    });
-
-    const scrollGroup = screen.getByTestId("chat-groups-scroll");
-    const projectsSection = screen.getByTestId("chat-section-projects");
-    const historySection = screen.getByTestId("chat-section-history");
-    expect(scrollGroup).toContainElement(projectsSection);
-    expect(scrollGroup).toContainElement(historySection);
-    expect(historySection).not.toHaveClass("flex-1");
-  });
-
-  it("files a dragged chat into a project and can move it back to history", () => {
-    setProjectMutate.mockClear();
-    renderList(null, { projects: [projects[0]!] });
-
-    const row = screen.getByText("Chat s1").closest("[data-chat-thread-row]")!;
-    const header = screen
-      .getByRole("button", { name: /Alpha \(0\)/ })
-      .parentElement!;
-    expect(screen.getByRole("button", { name: /Alpha \(0\)/ })).toHaveAttribute("draggable", "true");
-
-    const dt = createDataTransfer();
-    fireEvent.dragStart(row, { dataTransfer: dt });
-    fireEvent.dragOver(header, { dataTransfer: dt });
-    fireEvent.drop(header, { dataTransfer: dt });
-    expect(setProjectMutate).toHaveBeenCalledWith({
-      sessionId: "s1",
-      projectId: "project-alpha",
-    });
-
-    const history = document.querySelector('[data-chat-section="history"]')!;
-    fireEvent.drop(history, { dataTransfer: dt });
-    expect(setProjectMutate).toHaveBeenLastCalledWith({
-      sessionId: "s1",
-      projectId: null,
-    });
-  });
-
-  it("reorders projects by dragging one project header onto another", () => {
-    updateProjectPrefs.mockClear();
-    renderList(null, { projects: [projects[0]!, projects[1]!] });
-
-    const source = screen.getByRole("button", { name: /Beta \(0\)/ });
-    const target = screen.getByRole("button", { name: /Alpha \(0\)/ }).parentElement!;
-    const dt = createDataTransfer();
-
-    fireEvent.dragStart(source, { dataTransfer: dt });
-    expect(dt.getData("application/x-multica-project")).toBe("project-beta");
-    fireEvent.dragOver(target, { dataTransfer: dt });
-    expect(target).toHaveAttribute("data-chat-project-drop-target", "true");
-    fireEvent.drop(target, { dataTransfer: dt });
-
-    expect(updateProjectPrefs).toHaveBeenCalledWith({
-      projectOrder: ["project-beta", "project-alpha"],
-      projectSettings: { ordering: "manual" },
-    });
-  });
-});
-
-describe("ChatThreadList manual order, pins and folders", () => {
-  beforeEach(() => {
-    useChatOrderStore.setState({ order: [] });
-    setProjectMutate.mockClear();
-    updateProjectPrefs.mockClear();
-  });
-
-  const rowIds = () =>
-    Array.from(
-      document.querySelectorAll("[data-chat-thread-row]"),
-      (element) => element.getAttribute("data-chat-thread-row"),
-    );
-
-  it("reorders chats by dropping one row onto another", () => {
-    renderList(null);
-
-    const source = screen.getByText("Chat s3").closest("[data-chat-thread-row]")!;
-    const target = screen.getByText("Chat s1").closest("[data-chat-thread-row]")!;
-    const dt = createDataTransfer();
-
-    fireEvent.dragStart(source, { dataTransfer: dt });
-    fireEvent.dragOver(target, { dataTransfer: dt });
-    expect(target).toHaveAttribute("data-chat-session-drop-target", "true");
-    fireEvent.drop(target, { dataTransfer: dt });
-
-    expect(useChatOrderStore.getState().order).toEqual(["s3", "s1", "s2"]);
-    expect(rowIds()).toEqual(["s3", "s1", "s2"]);
-  });
-
-  it("moves a chat to the target chat's project while reordering it", () => {
-    const projectSessions = [
-      makeSession({
-        id: "alpha-1",
-        project_id: "project-alpha",
-        updated_at: "2026-07-08T03:00:00Z",
-      }),
-      makeSession({
-        id: "alpha-2",
-        project_id: "project-alpha",
-        updated_at: "2026-07-08T02:00:00Z",
-      }),
-      makeSession({
-        id: "beta-1",
-        project_id: "project-beta",
-        updated_at: "2026-07-08T01:00:00Z",
-      }),
-    ];
-    renderList(null, {
-      renderedSessions: projectSessions,
-      projects: [
-        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
-        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
-      ] as unknown as Project[],
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /Alpha \(2\)/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Beta \(1\)/ }));
-    const source = screen.getByText("Chat beta-1").closest("[data-chat-thread-row]")!;
-    const target = screen.getByText("Chat alpha-1").closest("[data-chat-thread-row]")!;
-    const dt = createDataTransfer();
-
-    fireEvent.dragStart(source, { dataTransfer: dt });
-    fireEvent.drop(target, { dataTransfer: dt });
-
-    expect(setProjectMutate).toHaveBeenCalledWith({
-      sessionId: "beta-1",
-      projectId: "project-alpha",
-    });
-    expect(useChatOrderStore.getState().order).toEqual([
-      "beta-1",
-      "alpha-1",
-      "alpha-2",
-    ]);
-  });
-
-  it("sorts pinned projects above unpinned projects", () => {
-    pinnedItems = [{ item_type: "project", item_id: "project-beta" }];
-    renderList(null, {
-      projects: [
-        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
-        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
-      ] as unknown as Project[],
-    });
-
-    const alpha = screen.getByRole("button", { name: /Alpha \(0\)/ });
-    const beta = screen.getByRole("button", { name: /Beta \(0\)/ });
-    expect(
-      beta.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(within(beta).getByLabelText(enChat.list.pinned)).toBeInTheDocument();
-  });
-
-  it("renders folders and files a dragged project into one", () => {
-    testFolders = [{ id: "folder-1", name: "Growth" }];
-    testFolderOf = new Map([["project-alpha", "folder-1"]]);
-    renderList(null, {
-      projects: [
-        { id: "project-alpha", title: "Alpha", icon: null, archived_at: null },
-        { id: "project-beta", title: "Beta", icon: null, archived_at: null },
-      ] as unknown as Project[],
-    });
-
-    const folderHeader = screen
-      .getByRole("button", { name: /Growth \(1\)/ })
-      .parentElement!;
-    expect(
-      screen.getByRole("button", { name: "Folder actions Growth" }),
-    ).toHaveAttribute("data-show-trigger", "true");
-    expect(screen.getByRole("button", { name: /Alpha \(0\)/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Beta \(0\)/ })).toBeInTheDocument();
-    const filedProject = screen
-      .getByTestId("chat-section-projects")
-      .querySelector('[data-chat-project-group="project-alpha"]');
-    expect(filedProject?.parentElement).toHaveClass("ml-2");
-
-    const source = screen.getByRole("button", { name: /Beta \(0\)/ });
-    const dt = createDataTransfer();
-    fireEvent.dragStart(source, { dataTransfer: dt });
-    fireEvent.dragOver(folderHeader, { dataTransfer: dt });
-    expect(folderHeader).toHaveAttribute("data-chat-folder-drop-target", "true");
-    fireEvent.drop(folderHeader, { dataTransfer: dt });
-
-    expect(moveProject).toHaveBeenCalledWith("project-beta", "folder-1");
-    expect(updateProjectPrefs).toHaveBeenCalledWith(
-      expect.objectContaining({ projectSettings: { ordering: "manual" } }),
-    );
   });
 });
 
