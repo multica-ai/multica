@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/maintenance"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/processhardening"
 	"github.com/multica-ai/multica/server/internal/profiling"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/scheduler"
@@ -323,6 +324,12 @@ func newMainHTTPServer(addr string, handler http.Handler) *http.Server {
 
 func main() {
 	logger.Init()
+	if res, err := processhardening.Apply(os.Getenv); err != nil {
+		slog.Error("refusing to start: " + err.Error() + "; set " + processhardening.EnvAllowDump + "=true to skip")
+		os.Exit(1)
+	} else if res.Skipped {
+		slog.Warn("process dump protection disabled by " + processhardening.EnvAllowDump)
+	}
 	// Read the opt-out before constructing any telemetry dependency. In the
 	// disabled case no collector or HTTP client is ever created.
 	telemetryConfig := selfhosttelemetry.ConfigFromDoNotTrack(os.Getenv("DO_NOT_TRACK"))
@@ -689,7 +696,14 @@ func main() {
 	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	if err != nil {
+		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
+		os.Exit(1)
+	}
+
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
+		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
 		HTTPMetrics:         httpMetrics,
 		BusinessMetrics:     businessMetrics,
@@ -888,6 +902,23 @@ func main() {
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	// Every replica polls the data key table so a key added by the key
+	// service is used for new writes without a restart. A replica started
+	// without the KMS configuration watches the table instead and shuts down
+	// once a key appears; the restart then refuses to start.
+	if agentSecrets != nil {
+		go agentSecrets.Run(sweepCtx)
+	} else {
+		go watchForDataKeys(sweepCtx, queries, dataKeyWatchInterval, func() {
+			select {
+			case quit <- syscall.SIGTERM:
+			default:
+			}
+		})
+	}
 
 	if metricsServer != nil {
 		go func() {
@@ -922,8 +953,6 @@ func main() {
 		}
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-quit
 	holdBeforeShutdown(sig, quit, shutdownHoldDuration)
 	// Restore the default behavior so another signal during graceful shutdown

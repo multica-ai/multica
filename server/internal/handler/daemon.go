@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -3217,21 +3218,38 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// a dangling pointer. Capability, not version: the version string is only
 	// ever shown to humans.
 	legacySkillRedirects := !requestHasClientCapability(r, protocol.DaemonCapabilityPlatformSkillV1)
-	var customEnv map[string]string
-	if agent.CustomEnv != nil {
-		if err := json.Unmarshal(agent.CustomEnv, &customEnv); err != nil {
-			slog.Warn("failed to unmarshal agent custom_env", "agent_id", uuidToString(agent.ID), "error", err)
+	// A sealed setting that cannot be opened never launches: running without
+	// its credentials (or its MCP servers) would act as a different,
+	// misconfigured agent. A key this replica has not loaded yet (another
+	// replica already sealed with a newer key) is transient, so the claim is
+	// returned to the queue; any other failure is a key problem retrying
+	// cannot fix, so the task fails before launch.
+	failSecretUnavailable := func(err error) *claimBuildFailure {
+		if agentsecret.Retryable(err) {
+			slog.Warn("daemon claim: data key not loaded yet; requeueing claim",
+				"task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID))
+			if _, requeueErr := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), *task); requeueErr != nil {
+				slog.Error("daemon claim: requeue after data key miss failed; stale reclaim will recover it",
+					"task_id", uuidToString(task.ID), "error", requeueErr)
+			}
+			return &claimBuildFailure{
+				outcome: "error_agent_secret_key_loading",
+				status:  http.StatusServiceUnavailable,
+				message: "agent settings key is still loading; the task was returned to the queue",
+			}
 		}
+		return h.failClaimedTaskBeforeLaunch(
+			r.Context(), task,
+			"This agent's saved settings could not be decrypted on the server. Ask a workspace admin to check the server's agent secret key configuration.",
+			taskfailure.ReasonEnvironmentPrepareFailed,
+			"error_agent_secret_unavailable", http.StatusConflict, "agent settings could not be decrypted",
+		)
 	}
-	var customArgs []string
-	if agent.CustomArgs != nil {
-		if err := json.Unmarshal(agent.CustomArgs, &customArgs); err != nil {
-			slog.Warn("failed to unmarshal agent custom_args", "agent_id", uuidToString(agent.ID), "error", err)
-		}
-	}
-	var mcpConfig json.RawMessage
-	if agent.McpConfig != nil {
-		mcpConfig = json.RawMessage(agent.McpConfig)
+	customEnv, envErr := h.agentCustomEnv(agent)
+	customArgs, argsErr := h.agentCustomArgs(agent)
+	mcpConfig, mcpErr := h.agentMcpConfig(agent)
+	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
+		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
 	// Fold in the workspace MCP servers this agent has been explicitly
 	// given (GH #6062). Only bound AND enabled servers are read, so a
@@ -3246,7 +3264,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	} else if len(bound) > 0 {
 		bindings := make([]WorkspaceMcpBinding, 0, len(bound))
 		for _, server := range bound {
-			bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: json.RawMessage(server.Config)})
+			// A sealed entry that cannot be opened is a key problem, not a
+			// broken entry: fail like the agent's own settings rather than
+			// launch without a server the agent was given.
+			config, err := h.boundMcpServerConfig(agent.ID, server)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
+			}
+			bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
 		}
 		if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
 			slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
@@ -3258,11 +3283,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Layer the per-task overlay (set at enqueue from the initiator
 	// user's active integrations — currently Composio) on top of the
 	// agent's saved mcp_config. Overlay wins on server-name collisions
-	// because it carries the live user-scoped session URL. Errors are
-	// logged but never fail the claim: a broken overlay must not prevent
-	// the agent from running with its base config.
+	// because it carries the live user-scoped session URL. A malformed
+	// overlay is skipped so the agent still runs with its base config, but a
+	// sealed overlay that cannot be opened is a key problem and is handled
+	// like the agent's own settings.
+	var overlay json.RawMessage
 	if composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
-		overlay := json.RawMessage(task.RuntimeMcpOverlay)
+		opened, err := h.taskRuntimeMcpOverlay(*task, agent.WorkspaceID)
+		if err != nil && agentsecret.IsSealedJSON(task.RuntimeMcpOverlay) {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
+		}
+		if err == nil {
+			overlay = opened
+		}
+	}
+	if len(overlay) > 0 {
 		// The stored overlay names the apps gateway without a credential; the
 		// run's token is minted here, once the task id is final.
 		if h.ConnectedApps != nil {

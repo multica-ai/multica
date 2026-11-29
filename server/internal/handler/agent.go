@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/entitlement"
@@ -99,10 +100,13 @@ type AgentResponse struct {
 	// across the API surface. Reading values requires the dedicated, audited
 	// `GET /api/agents/{id}/env` endpoint; writing requires `PUT` to the
 	// same path. agent-actor tokens are denied there. See MUL-2600.
-	HasCustomEnv      bool   `json:"has_custom_env"`
-	CustomEnvKeyCount int    `json:"custom_env_key_count"`
-	McpConfigRedacted bool   `json:"mcp_config_redacted"`
-	Visibility        string `json:"visibility"`
+	HasCustomEnv      bool `json:"has_custom_env"`
+	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+	McpConfigRedacted bool `json:"mcp_config_redacted"`
+	// CustomArgsRedacted reports that credential values in custom_args were
+	// replaced by "****" for this caller (same gate as mcp_config).
+	CustomArgsRedacted bool   `json:"custom_args_redacted,omitempty"`
+	Visibility         string `json:"visibility"`
 	// PermissionMode is the invocation-permission mode (MUL-3963):
 	// "private" (owner only) or "public_to" (allow-list in InvocationTargets).
 	// Replaces Visibility as the authorization source; Visibility is kept as a
@@ -172,29 +176,17 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// has_custom_env / key_count is what the UI gets — to read the values
 	// the caller must hit GET /api/agents/{id}/env (agent owner or
 	// workspace owner/admin, audited).
+	// A sealed value that cannot be opened renders as absent (already logged
+	// without its contents) rather than failing every list that includes it.
 	envKeyCount := 0
-	if a.CustomEnv != nil {
-		var customEnv map[string]string
-		if err := json.Unmarshal(a.CustomEnv, &customEnv); err != nil {
-			slog.Warn("failed to unmarshal agent custom_env", "agent_id", uuidToString(a.ID), "error", err)
-		}
+	if customEnv, err := h.agentCustomEnv(a); err == nil {
 		envKeyCount = len(customEnv)
 	}
-
-	var customArgs []string
-	if a.CustomArgs != nil {
-		if err := json.Unmarshal(a.CustomArgs, &customArgs); err != nil {
-			slog.Warn("failed to unmarshal agent custom_args", "agent_id", uuidToString(a.ID), "error", err)
-		}
-	}
-	if customArgs == nil {
+	customArgs, err := h.agentCustomArgs(a)
+	if err != nil {
 		customArgs = []string{}
 	}
-
-	var mcpConfig json.RawMessage
-	if a.McpConfig != nil {
-		mcpConfig = json.RawMessage(a.McpConfig)
-	}
+	mcpConfig, _ := h.agentMcpConfig(a)
 
 	conversationStarters := []AgentConversationStarter{}
 	if len(a.ConversationStarters) > 0 {
@@ -1605,6 +1597,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if agentsecret.HasMaskedValue(req.CustomArgs) {
+		writeError(w, http.StatusBadRequest, maskedCustomArgsError)
+		return
+	}
 	if runtime.Provider == "qoder_cloud" {
 		raw, _ := json.Marshal(req.RuntimeConfig)
 		if err := validateQoderAgentConfig(raw); err != nil {
@@ -1687,6 +1683,21 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	var mc []byte
 	if rawMcpConfig, ok := rawFields["mcp_config"]; ok && !bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null")) {
 		mc = append([]byte(nil), rawMcpConfig...)
+	}
+	ce, ceSealed, err := h.sealAgentCustomEnv(wsUUID, ce)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+		return
+	}
+	ca, caSealed, err := h.sealAgentCustomArgs(wsUUID, ca)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+		return
+	}
+	mc, mcSealed, err := h.sealAgentMcpConfig(wsUUID, mc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+		return
 	}
 
 	// composio_toolkit_allowlist: the JSON field is a list-of-slugs that gets
@@ -1773,6 +1784,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		CustomEnv:                ce,
 		CustomArgs:               ca,
 		McpConfig:                mc,
+		CustomEnvSealed:          ceSealed,
+		CustomArgsSealed:         caSealed,
+		McpConfigSealed:          mcSealed,
 		Model:                    pgtype.Text{String: req.Model, Valid: req.Model != ""},
 		ThinkingLevel:            pgtype.Text{String: req.ThinkingLevel, Valid: req.ThinkingLevel != ""},
 		ServiceTier:              pgtype.Text{String: req.ServiceTier, Valid: req.ServiceTier != ""},
@@ -1973,13 +1987,24 @@ func broadcastAgentResponse(resp AgentResponse) AgentResponse {
 	return out
 }
 
-// redactMcpConfig removes the mcp_config value from the response when the caller is not
-// authorised to view it. The field is set to null; McpConfigRedacted is set to true so
-// callers know a config exists without seeing its contents (which may contain secrets).
+// maskedCustomArgsError rejects a custom_args list that still carries the mask
+// placeholder, so a redacted copy can never be persisted as the real value.
+const maskedCustomArgsError = "custom_args contains a masked value (****); provide the real value or remove the argument"
+
+// redactMcpConfig removes the agent's secret-bearing fields from the response when the
+// caller is not authorised to view them. mcp_config is set to null with McpConfigRedacted
+// so callers know a config exists without seeing its contents; credential values inside
+// custom_args are replaced by agentsecret.ArgMask with CustomArgsRedacted. The flags and
+// the rest of the args stay visible, and an update that echoes the masked list back
+// keeps the stored values (see UpdateAgent).
 func redactMcpConfig(resp *AgentResponse) {
 	if resp.McpConfig != nil {
 		resp.McpConfig = nil
 		resp.McpConfigRedacted = true
+	}
+	if masked, changed := agentsecret.MaskArgs(resp.CustomArgs); changed {
+		resp.CustomArgs = masked
+		resp.CustomArgsRedacted = true
 	}
 }
 
@@ -2180,13 +2205,35 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		params.RuntimeConfig = rc
 	}
 	if req.CustomArgs != nil {
-		ca, _ := json.Marshal(*req.CustomArgs)
-		params.CustomArgs = ca
+		// A caller that was shown masked args and echoes them back keeps the
+		// stored credentials; anything still masked after that is refused.
+		stored, err := h.agentCustomArgs(existing)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
+			return
+		}
+		restored := agentsecret.RestoreMaskedArgs(*req.CustomArgs, stored)
+		if agentsecret.HasMaskedValue(restored) {
+			writeError(w, http.StatusBadRequest, maskedCustomArgsError)
+			return
+		}
+		req.CustomArgs = &restored
+		ca, _ := json.Marshal(restored)
+		params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(existing.WorkspaceID, ca)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+			return
+		}
 	}
 	rawMcpConfig, hasMcpConfig := rawFields["mcp_config"]
 	shouldClearMcpConfig := hasMcpConfig && bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null"))
 	if hasMcpConfig && !shouldClearMcpConfig {
-		params.McpConfig = append([]byte(nil), rawMcpConfig...)
+		params.SetMcpConfig = pgtype.Bool{Bool: true, Valid: true}
+		params.McpConfig, params.McpConfigSealed, err = h.sealAgentMcpConfig(existing.WorkspaceID, append([]byte(nil), rawMcpConfig...))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+			return
+		}
 	}
 
 	// Resolve the runtime that will be in force after this update so the
@@ -2249,11 +2296,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			var customArgs []string
 			if req.CustomArgs != nil {
 				customArgs = *req.CustomArgs
-			} else if len(existing.CustomArgs) > 0 {
-				if err := json.Unmarshal(existing.CustomArgs, &customArgs); err != nil {
+			} else {
+				stored, err := h.agentCustomArgs(existing)
+				if err != nil {
 					writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
 					return
 				}
+				customArgs = stored
 			}
 			if err := agent.ValidateCustomArgs(provider, customArgs); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
@@ -2271,7 +2320,11 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			overrides := storedQoderOverrides(existing)
+			overrides, err := h.storedQoderOverrides(existing)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read agent settings")
+				return
+			}
 			if req.RuntimeID != nil {
 				skills, err := h.Queries.ListAgentSkills(r.Context(), existing.ID)
 				if err != nil {

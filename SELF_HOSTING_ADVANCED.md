@@ -361,6 +361,29 @@ Things to know:
   not cover the host name in the URL, is still rejected; fix the certificate
   itself.
 
+### Agent Secret Encryption
+
+Agent environment variables, custom launch arguments and MCP server configs
+often hold API keys. By default they are stored as plain JSON and the backend
+logs a warning at startup.
+
+To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
+live in the `data_encryption_key` table wrapped by a KMS key, and the backend
+unwraps them with `kms:Decrypt`. Set `MULTICA_DATA_KEY_KMS_KEY_ID` to the KMS
+key ARN, add a data key to the table, then encrypt the settings that already
+exist:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets encrypt
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets status
+```
+
+`agent_secrets` prints counts only and is safe to rerun. Once the table holds a
+key or any value is encrypted, the backend refuses to start without the KMS
+configuration. To go back to a release older than this feature, run
+`./agent_secrets decrypt` first. Adding keys, rotation and rollback are
+described in [docs/agent-secret-encryption.md](docs/agent-secret-encryption.md).
+
 ### WeCom frame tracing
 
 | Variable | Default | Description |

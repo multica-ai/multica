@@ -65,6 +65,13 @@ func New(key []byte) (*Box, error) {
 // secret by its ciphertext — two Seal calls on the same plaintext
 // produce different bytes).
 func (b *Box) Seal(plaintext []byte) ([]byte, error) {
+	return b.SealWithAAD(plaintext, nil)
+}
+
+// SealWithAAD is Seal with GCM additional data. The additional data is
+// authenticated but not stored: Open must be given the same bytes, so a
+// ciphertext bound to one row or tenant fails to open anywhere else.
+func (b *Box) SealWithAAD(plaintext, additionalData []byte) ([]byte, error) {
 	nonce := make([]byte, b.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("secretbox: read nonce: %w", err)
@@ -72,19 +79,24 @@ func (b *Box) Seal(plaintext []byte) ([]byte, error) {
 	// b.aead.Seal appends ciphertext+tag to its first argument; we
 	// pass `nonce` so the caller receives a single contiguous slice
 	// laid out as nonce||ciphertext||tag, which Open then splits.
-	return b.aead.Seal(nonce, nonce, plaintext, nil), nil
+	return b.aead.Seal(nonce, nonce, plaintext, additionalData), nil
 }
 
 // Open reverses Seal. Returns ErrCiphertextTooShort or an
 // authentication error (from GCM) if the input is malformed or
 // tampered.
 func (b *Box) Open(sealed []byte) ([]byte, error) {
+	return b.OpenWithAAD(sealed, nil)
+}
+
+// OpenWithAAD reverses SealWithAAD given the same additional data.
+func (b *Box) OpenWithAAD(sealed, additionalData []byte) ([]byte, error) {
 	ns := b.aead.NonceSize()
 	if len(sealed) < ns+b.aead.Overhead() {
 		return nil, ErrCiphertextTooShort
 	}
 	nonce, ciphertext := sealed[:ns], sealed[ns:]
-	return b.aead.Open(nil, nonce, ciphertext, nil)
+	return b.aead.Open(nil, nonce, ciphertext, additionalData)
 }
 
 // LoadKey reads a base64-encoded 32-byte key from the given env var.
