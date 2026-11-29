@@ -49,6 +49,10 @@ const (
 	// well under a second of the worker's time.
 	attachmentLookupAttempts   = 3
 	attachmentLookupRetryDelay = 250 * time.Millisecond
+	// attachmentRetryLimit is the longest 429 backoff an upload waits out
+	// before sending again; past it the delivery would hold its slot too
+	// long, and the file is left in Multica with the notice.
+	attachmentRetryLimit = 30 * time.Second
 )
 
 // The two notices say only what is known at the point they are sent.
@@ -179,9 +183,10 @@ func (o *Outbound) tellUser(ctx context.Context, api *botAPI, target replyTarget
 // sendAttachment carries one file from object storage into the chat. A photo
 // Telegram refuses to process (a 400 — bad dimensions, an SVG, a PNG it will
 // not convert) is sent again as a document: a 400 means nothing was posted,
-// and a file card beats a dropped image. Any other error is final, and not a
-// verdict: a lost response may mean the message already landed, which is why
-// nothing here retries and why the notice is worded the way it is.
+// and a file card beats a dropped image. A 429 is waited out once (see
+// sendMedia). Any other error is final, and not a verdict: a lost response
+// may mean the message already landed, which is why nothing else here
+// retries and why the notice is worded the way it is.
 func (o *Outbound) sendAttachment(ctx context.Context, api *botAPI, row db.Attachment, target replyTarget) error {
 	if row.SizeBytes > maxOutboundFileBytes {
 		return fmt.Errorf("attachment is %d bytes, over the %d MiB upload limit", row.SizeBytes, maxOutboundFileBytes>>20)
@@ -195,9 +200,23 @@ func (o *Outbound) sendAttachment(ctx context.Context, api *botAPI, row db.Attac
 		Field: outboundMediaField(row.ContentType, len(data)), Filename: outboundMediaName(row.Filename, row.ContentType),
 		ContentType: row.ContentType, Data: data,
 	}
-	_, err = api.SendMedia(ctx, params)
+	err = o.sendMedia(ctx, api, params)
 	if err != nil && params.Field != "document" && isBadRequest(err) {
 		params.Field = "document"
+		err = o.sendMedia(ctx, api, params)
+	}
+	return err
+}
+
+// sendMedia uploads once more after a 429 within attachmentRetryLimit.
+// Telegram refused the first upload outright, so the second cannot post the
+// file twice.
+func (o *Outbound) sendMedia(ctx context.Context, api *botAPI, params sendMediaParams) error {
+	_, err := api.SendMedia(ctx, params)
+	if retry, ok := retryAfter(err); ok && retry <= attachmentRetryLimit {
+		if o.wait(ctx, retry) != nil {
+			return err
+		}
 		_, err = api.SendMedia(ctx, params)
 	}
 	return err
