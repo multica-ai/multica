@@ -29,8 +29,10 @@ import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import {
   pendingChatTasksOptions,
@@ -62,8 +64,12 @@ import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
+import { AgentPicker } from "./new-chat-button";
 
 const apiLogger = createLogger("chat.api");
+
+const chatProjectExpansionKey = (projectId: string, expanded: boolean) =>
+  `chat:project:${expanded ? "open" : "closed"}:${projectId}`;
 
 // IM-style timestamp: today → clock, this year → M/D, else full date.
 function formatChatTime(dateStr: string, locale: string): string {
@@ -124,12 +130,13 @@ export function ChatThreadList({
   /** Warm a session's messages and context on pointer hover or keyboard focus. */
   onPrefetchSession?: (sessionId: string) => void;
   projects?: Project[];
-  onNewProjectChat?: (projectId: string) => void;
+  onNewProjectChat?: (projectId: string, agent: Agent) => void;
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const wsId = useWorkspaceId();
+  const userId = useAuthStore((s) => s.user?.id);
   // Null-safe slug (not useWorkspacePaths, which throws): the list renders in
   // tests outside a workspace route; without a slug the web modifier-click
   // affordance simply stays off.
@@ -160,7 +167,9 @@ export function ChatThreadList({
   // (last chat unarchived / deleted) so we never strand the user on an empty
   // archive.
   const [view, setView] = useState<"history" | "archived">("history");
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const expandedTreeKeys = useSidebarTreeStore((s) => s.expanded);
+  const setExpandedTreeKey = useSidebarTreeStore((s) => s.setExpanded);
+  const [projectPickerId, setProjectPickerId] = useState<string | null>(null);
   useEffect(() => {
     if (view === "archived" && archivedSessions.length === 0) setView("history");
   }, [view, archivedSessions.length]);
@@ -714,19 +723,54 @@ export function ChatThreadList({
     <>
       {ungroupedSessions.length > 0 && <SessionHistoryList key="history" sessions={ungroupedSessions} renderRow={renderRow} animateExit />}
       {groupedSessions.map(({ project, sessions }) => {
-        const collapsed = collapsedProjects[project.id] ?? sessions.length > 5;
+        const storedExpanded = expandedTreeKeys.includes(chatProjectExpansionKey(project.id, true))
+          ? true
+          : expandedTreeKeys.includes(chatProjectExpansionKey(project.id, false))
+            ? false
+            : undefined;
+        const collapsed = storedExpanded === undefined ? sessions.length > 5 : !storedExpanded;
         return (
           <section key={project.id} className="mt-2">
             <div className="flex items-center gap-1 px-2">
               <button
                 type="button"
                 aria-expanded={!collapsed}
-                onClick={() => setCollapsedProjects((current) => ({ ...current, [project.id]: !collapsed }))}
+                onClick={() => {
+                  setExpandedTreeKey(chatProjectExpansionKey(project.id, collapsed), true);
+                  setExpandedTreeKey(chatProjectExpansionKey(project.id, !collapsed), false);
+                }}
                 className="min-w-0 flex-1 truncate rounded-md px-1 py-1 text-left text-caption font-semibold text-muted-foreground hover:bg-accent/50 hover:text-foreground"
               >
                 {project.icon ?? "📁"} {project.title} <span className="font-normal">({sessions.length})</span>
               </button>
-              {onNewProjectChat && <button type="button" aria-label={t(($) => $.window.new_chat_tooltip)} onClick={() => onNewProjectChat(project.id)} className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"><Plus className="size-3.5" /></button>}
+              {onNewProjectChat && (
+                <AgentPicker
+                  agents={agents}
+                  userId={userId}
+                  open={projectPickerId === project.id}
+                  onOpenChange={(open) => {
+                    if (!open) setProjectPickerId(null);
+                  }}
+                  onSelect={(agent) => {
+                    setProjectPickerId(null);
+                    onNewProjectChat(project.id, agent);
+                  }}
+                  nativeButton={false}
+                  triggerRender={
+                    <button
+                      type="button"
+                      aria-label={t(($) => $.window.new_chat_tooltip)}
+                      onClick={() => setProjectPickerId(project.id)}
+                      className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-accent/50"
+                    >
+                      <Plus className="size-3.5" />
+                    </button>
+                  }
+                  trigger={null}
+                  side="bottom"
+                  align="end"
+                />
+              )}
             </div>
             {!collapsed && <SessionHistoryList sessions={sessions} renderRow={renderRow} animateExit />}
           </section>

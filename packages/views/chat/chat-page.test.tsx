@@ -76,7 +76,7 @@ vi.mock("./components/chat-thread-list", () => ({
     activeSessionId: string | null;
     onSelectSession: (s: { id: string; agent_id: string }) => void;
     onArchive: (s: { id: string; agent_id: string }) => void;
-    onNewProjectChat?: (projectId: string) => void;
+    onNewProjectChat?: (projectId: string, agent: { id: string; name: string }) => void;
   }) => (
     <div>
       <button
@@ -93,7 +93,7 @@ vi.mock("./components/chat-thread-list", () => ({
       >
         archive-active-thread
       </button>
-      <button type="button" onClick={() => onNewProjectChat?.("project-1")}>
+      <button type="button" onClick={() => onNewProjectChat?.("project-1", { id: "agent-1", name: "Alpha" })}>
         new-project-chat
       </button>
     </div>
@@ -539,8 +539,10 @@ describe("ChatPage project chat entry", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "new-project-chat" }));
 
-    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1");
-    expect(mockStartNewChat).not.toHaveBeenCalled();
+    expect(mockHandleProjectChange).toHaveBeenCalledWith("project-1", {
+      forceNewChat: true,
+    });
+    expect(mockStartNewChat).toHaveBeenCalledWith({ id: "agent-1", name: "Alpha" });
   });
 });
 
