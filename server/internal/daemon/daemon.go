@@ -7029,6 +7029,12 @@ func providerDisplayName(name string) string {
 // https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/configuration.md
 // That is the loader contract, not a canary result. No fresh MUL-5392 canary
 // was run for 1.5.2.
+//
+// Codex 0.170.0 was re-probed with TestCodexRealAgentsMDCanary over app-server:
+// a fresh thread returned a random marker supplied only by cwd/AGENTS.md;
+// a fresh control thread without the file returned NO_PROJECT_MARKER for the
+// same prompt. Neither turn used tools, and SystemPrompt was empty. This probes
+// instruction-file discovery, not skill discovery or skill-body use.
 func providerNeedsInlineSystemPrompt(provider string) bool {
 	switch provider {
 	case "openclaw", "kimi", "traecli", "qwenpaw":

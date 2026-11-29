@@ -184,6 +184,44 @@ func TestBuildContextReceiptLoadStates(t *testing.T) {
 	}
 }
 
+func TestBuildContextReceiptCodexProbe(t *testing.T) {
+	cases := []struct {
+		name       string
+		version    string
+		custom     bool
+		load       string
+		verifiedAt string
+	}{
+		{"probed version", "codex-cli 0.170.0", false, ReceiptLoadVerified, "0.170.0"},
+		{"older version", "codex-cli 0.144.6", false, ReceiptLoadVerifiedOtherVersion, "0.170.0"},
+		{"newer version", "codex-cli 0.171.0", false, ReceiptLoadVerifiedOtherVersion, "0.170.0"},
+		{"unknown version", "", false, ReceiptLoadVerifiedOtherVersion, "0.170.0"},
+		{"custom runtime", "codex-cli 0.170.0", true, ReceiptLoadUnverified, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := buildContextReceipt(contextReceiptInput{
+				Provider: "codex", RuntimeVersion: tc.version, CustomRuntime: tc.custom,
+				WorkDir: t.TempDir(), RuntimeBrief: "brief", BriefWritten: true,
+				ExistingInstructions: "repo rules",
+				TaskCtx: execenv.TaskContextForEnv{
+					AgentInstructions: "agent rules", ProjectDescription: "project context",
+				},
+			})
+			for _, kind := range []string{
+				ReceiptKindRuntimeBrief, ReceiptKindAgentInstructions,
+				ReceiptKindProjectDescription, ReceiptKindExistingInstructions,
+			} {
+				source := receiptSource(t, r, kind, "")
+				if source.Load != tc.load || source.VerifiedVersion != tc.verifiedAt {
+					t.Errorf("%s: load=%q verified_version=%q, want %q at %q",
+						kind, source.Load, source.VerifiedVersion, tc.load, tc.verifiedAt)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildContextReceiptOmitsEmptySections(t *testing.T) {
 	r := buildContextReceipt(contextReceiptInput{Provider: "claude", WorkDir: t.TempDir(), ExistingInstructions: ""})
 	for _, kind := range []string{ReceiptKindAgentInstructions, ReceiptKindProjectDescription, ReceiptKindExistingInstructions, ReceiptKindSkill} {
