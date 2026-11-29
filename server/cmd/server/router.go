@@ -2499,7 +2499,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// workflow's owner and workspace owners/admins (MUL-8120), and
 			// switching a project's workflow to admins and the project's lead.
 			r.Route("/api/issue-workflows", func(r chi.Router) {
-				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListIssueWorkflows)
 				r.Post("/", h.CreateIssueWorkflow)
 				r.Route("/{id}", func(r chi.Router) {
@@ -2571,7 +2570,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
 					r.Post("/restore", h.RestoreProject)
-					r.With(h.PreferTrigger).Post("/workflow", h.SetProjectWorkflow)
+					r.Post("/workflow", h.SetProjectWorkflow)
 					r.Get("/members", h.ListProjectMembers)
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)
@@ -2587,7 +2586,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Squads
 			r.Route("/api/squads", func(r chi.Router) {
-				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListSquads)
 				r.Post("/", h.CreateSquad)
 				// The squads behind the caller's "my agents" relation; backs
@@ -2646,7 +2644,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Delete("/{itemType}/{itemId}", h.DeletePin)
 			})
 
-			// Saved issue views (MUL-4796).
+			// Saved issue views (MUL-4796). A run of someone's own agent reads
+			// and manages that person's views (PreferTrigger); other runs see
+			// shared views only.
 			r.With(h.RequireTrigger).Get("/api/issue-view-preferences", h.GetIssueViewPreference)
 			r.With(h.RequireTrigger).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
 			r.Route("/api/issue-views", func(r chi.Router) {
@@ -2690,11 +2690,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Agents
-			// Agents, skills, squads and workflows belong to people. A run of
-			// someone's own agent is judged and recorded as that person here
-			// (PreferTrigger), whoever owns the runtime it runs on.
 			r.Route("/api/agents", func(r chi.Router) {
-				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
 				// The workspace's built-in Chief of Staff. Server-owned: the
@@ -2753,7 +2749,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
-				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListSkills)
 				r.Post("/", h.CreateSkill)
 				r.Get("/search", h.SearchSkills)

@@ -70,28 +70,16 @@ func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	return requestUserID(r) == uuidToString(userID)
 }
 
-// privateViewerID is the user whose private issue views r may read: the
-// caller, unless r is an agent run that does not act as them alone.
+// privateViewerID is the user whose private data (chat transcripts, private
+// issue views) r may read: the caller, unless r is an agent run that does not
+// act as them alone. Chat routes never record a run for its trigger, so a run
+// on someone else's runtime cannot read its trigger's chats.
 func (h *Handler) privateViewerID(r *http.Request) string {
 	userID := requestUserID(r)
 	if !h.requestIsUser(r, parseUUIDOrInvalid(userID)) {
 		return ""
 	}
 	return userID
-}
-
-// chatViewerID is the user whose chat transcripts r may read. Unlike
-// privateViewerID, a run recorded for its trigger does not qualify: the
-// trigger's other chats would pass through a runtime someone else owns.
-func (h *Handler) chatViewerID(r *http.Request) string {
-	userID := requestUserID(r)
-	if run, ok := h.taskRun(r); ok {
-		if !run.ActsAs(parseUUIDOrInvalid(userID)) {
-			return ""
-		}
-		return userID
-	}
-	return h.privateViewerID(r)
 }
 
 // RequireSelf guards routes that change who the caller is or what they own
@@ -127,8 +115,12 @@ func (h *Handler) RequireTrigger(next http.Handler) http.Handler {
 }
 
 // PreferTrigger records a run of the trigger's own agent for that person, as
-// RequireTrigger does, so ownership checks and new records name them rather
-// than the runtime owner. Every other request passes through unchanged.
+// RequireTrigger does, and passes every other request through unchanged. It
+// serves saved views, which any run may read when shared but only the
+// trigger's own run may manage as theirs. Agents, skills, squads and
+// workflows decide where and what runs execute, so they never use it: the
+// runtime owner holds the run's token and would manage the trigger's agents
+// elsewhere.
 func (h *Handler) PreferTrigger(next http.Handler) http.Handler {
 	return h.forTrigger(next, false)
 }

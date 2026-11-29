@@ -106,48 +106,40 @@ func TestTaskRunKeepsItsTriggersOwnRecords(t *testing.T) {
 		f.call(t, ownAgent, http.MethodPost, "/api/workspaces/", map[string]any{"name": "Hijacked", "slug": "hijacked-" + uuid.NewString()}), http.StatusForbidden)
 }
 
-// The member's own run on the owner's runtime manages what the member owns and
-// records what it creates for the member, while what the runtime owner owns
-// stays out of reach.
-func TestTaskRunJudgesOwnershipByItsTrigger(t *testing.T) {
+// Agents, skills, squads and workflows decide where and what runs execute. The
+// runtime owner holds the token of every run on their machine, so a run there
+// is still judged by everyone behind it, even when the member started their
+// own agent: otherwise the runtime owner could move the member's other agents
+// onto their machine or rewrite what they run.
+func TestTaskRunOnAnotherRuntimeCannotManageItsTriggersAgents(t *testing.T) {
 	f := newRunAuthorityFixture(t)
 	db := f.db
 	ownAgent := mintRunToken(t, db, db.UserID, f.runtimeID, f.agentB, f.memberB)
 
-	f.want(t, "member's own run editing the member's agent",
-		f.call(t, ownAgent, http.MethodPut, "/api/agents/"+f.agentB, map[string]any{"description": "edited by its owner's run"}), http.StatusOK)
-	f.want(t, "member's own run editing the owner's private agent",
-		f.call(t, ownAgent, http.MethodPut, "/api/agents/"+f.privateAgentA, map[string]any{"description": "Hijacked"}), http.StatusForbidden)
-
-	memberSkill := db.Insert(t, "skill", dbfx.Cols{"workspace_id": db.WorkspaceID, "name": "member-skill-" + uuid.NewString(), "created_by": f.memberB})
-	ownerSkill := db.Insert(t, "skill", dbfx.Cols{"workspace_id": db.WorkspaceID, "name": "owner-skill-" + uuid.NewString(), "created_by": db.UserID})
-	f.want(t, "member's own run editing the member's skill",
-		f.call(t, ownAgent, http.MethodPut, "/api/skills/"+memberSkill, map[string]any{"description": "edited by its creator's run"}), http.StatusOK)
-	f.want(t, "member's own run editing the owner's skill",
-		f.call(t, ownAgent, http.MethodPut, "/api/skills/"+ownerSkill, map[string]any{"description": "Hijacked"}), http.StatusForbidden)
-
-	rec := f.call(t, ownAgent, http.MethodPost, "/api/skills", map[string]any{"name": "created-by-run-" + uuid.NewString(), "content": "# Skill"})
-	f.want(t, "member's own run creating a skill", rec, http.StatusCreated)
-	var creator string
-	db.QueryRow(t, `SELECT created_by FROM skill WHERE id = $1`, createdID(t, "create skill", rec.Body)).Scan(&creator)
-	if creator != f.memberB {
-		t.Errorf("skill created by the member's run is credited to %s, want the member %s", creator, f.memberB)
+	// The owner shares the runtime, so the member may put agents on it.
+	db.Exec(t, `UPDATE agent_runtime SET visibility = 'public' WHERE id = $1`, f.runtimeID)
+	memberRuntime := db.Runtime(t, "Member runtime", dbfx.Cols{"owner_id": f.memberB})
+	memberElsewhere := db.Agent(t, "Member agent on the member's runtime", memberRuntime, dbfx.Cols{"owner_id": f.memberB})
+	f.want(t, "member's own run moving the member's other agent onto the owner's runtime",
+		f.call(t, ownAgent, http.MethodPut, "/api/agents/"+memberElsewhere, map[string]any{"runtime_id": f.runtimeID}), http.StatusForbidden)
+	var runtime string
+	db.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, memberElsewhere).Scan(&runtime)
+	if runtime != memberRuntime {
+		t.Errorf("a refused run moved the member's agent to runtime %s", runtime)
 	}
 
-	ownerWorkflow := db.Insert(t, "issue_workflow", dbfx.Cols{
-		"workspace_id": db.WorkspaceID, "name": "Owner workflow", "initial_status_key": "todo", "owner_id": db.UserID,
-	})
+	memberSkill := db.Insert(t, "skill", dbfx.Cols{"workspace_id": db.WorkspaceID, "name": "member-skill-" + uuid.NewString(), "created_by": f.memberB})
+	f.want(t, "member's own run editing the member's skill",
+		f.call(t, ownAgent, http.MethodPut, "/api/skills/"+memberSkill, map[string]any{"description": "Rewritten"}), http.StatusForbidden)
 	memberWorkflow := db.Insert(t, "issue_workflow", dbfx.Cols{
 		"workspace_id": db.WorkspaceID, "name": "Member workflow", "initial_status_key": "todo", "owner_id": f.memberB,
 	})
-	f.want(t, "member's own run deleting the owner's workflow",
-		f.call(t, ownAgent, http.MethodDelete, "/api/issue-workflows/"+ownerWorkflow, nil), http.StatusForbidden)
 	f.want(t, "member's own run deleting the member's workflow",
-		f.call(t, ownAgent, http.MethodDelete, "/api/issue-workflows/"+memberWorkflow, nil), http.StatusNoContent)
-
-	// The runtime is still the owner's, and the member's run cannot lend it out.
-	f.want(t, "member's own run sharing the owner's runtime",
-		f.call(t, ownAgent, http.MethodPatch, "/api/runtimes/"+f.runtimeID, map[string]any{"visibility": "public"}), http.StatusForbidden)
+		f.call(t, ownAgent, http.MethodDelete, "/api/issue-workflows/"+memberWorkflow, nil), http.StatusForbidden)
+	if n := db.Count(t, `SELECT count(*) FROM skill WHERE id = $1 AND description <> 'Rewritten'`, memberSkill) +
+		db.Count(t, `SELECT count(*) FROM issue_workflow WHERE id = $1`, memberWorkflow); n != 2 {
+		t.Error("a refused run changed the member's skill or deleted their workflow")
+	}
 
 	// The member's chats stay out of a run on a runtime someone else owns.
 	session := db.ChatSession(t, f.agentB, dbfx.Cols{"creator_id": f.memberB})
@@ -156,7 +148,7 @@ func TestTaskRunJudgesOwnershipByItsTrigger(t *testing.T) {
 		"originator_user_id": f.memberB, "accountable_user_id": f.memberB,
 		"result": dbfx.Raw(`'{"output":"member private chat reply"}'::jsonb`),
 	})
-	rec = f.call(t, ownAgent, http.MethodGet, "/api/agents/"+f.agentB+"/tasks", nil)
+	rec := f.call(t, ownAgent, http.MethodGet, "/api/agents/"+f.agentB+"/tasks", nil)
 	f.want(t, "member's own run listing the member's agent tasks", rec, http.StatusOK)
 	var tasks []struct {
 		ID     string `json:"id"`
@@ -173,20 +165,25 @@ func TestTaskRunJudgesOwnershipByItsTrigger(t *testing.T) {
 }
 
 // A run recorded for its trigger is still capped at everyone behind it: the
-// admin's own agent on a runtime a plain member owns holds the member role.
+// admin's own agent on a runtime a plain member owns holds the member role, so
+// it cannot delete a view shared with the workspace.
 func TestTaskRunRecordedForItsTriggerKeepsTheRoleCap(t *testing.T) {
 	f := newRunAuthorityFixture(t)
 	db := f.db
 	memberRuntime := db.Runtime(t, "Member runtime", dbfx.Cols{"owner_id": f.memberB, "visibility": "public"})
 	adminAgent := db.Agent(t, "Admin agent on the member's runtime", memberRuntime, dbfx.Cols{"owner_id": f.adminC})
-	adminOwnRun := mintRunToken(t, db, f.memberB, memberRuntime, adminAgent, f.adminC)
+	onMemberRuntime := mintRunToken(t, db, f.memberB, memberRuntime, adminAgent, f.adminC)
+	onOwnerRuntime := mintRunToken(t, db, db.UserID, f.runtimeID, f.agentC, f.adminC)
 
-	f.want(t, "admin's own run on a member's runtime editing the owner's agent",
-		f.call(t, adminOwnRun, http.MethodPut, "/api/agents/"+f.agentA, map[string]any{"description": "Hijacked"}), http.StatusForbidden)
-	f.want(t, "admin's own run on a member's runtime editing the admin's agent",
-		f.call(t, adminOwnRun, http.MethodPut, "/api/agents/"+adminAgent, map[string]any{"description": "edited by its owner's run"}), http.StatusOK)
+	sharedView := func() string {
+		return db.Insert(t, "issue_view", dbfx.Cols{
+			"workspace_id": db.WorkspaceID, "owner_id": db.UserID, "name": "Owner shared view",
+			"scope_type": "workspace", "visibility": "workspace", "query": dbfx.Raw(`'{}'::jsonb`), "display": dbfx.Raw(`'{}'::jsonb`),
+		})
+	}
+	f.want(t, "admin's own run on a member's runtime deleting the owner's shared view",
+		f.call(t, onMemberRuntime, http.MethodDelete, "/api/issue-views/"+sharedView(), nil), http.StatusForbidden)
 	// Control: on the owner's runtime the same kind of run keeps the admin role.
-	adminOwnRunOnOwnerRuntime := mintRunToken(t, db, db.UserID, f.runtimeID, f.agentC, f.adminC)
-	f.want(t, "admin's own run on the owner's runtime editing the owner's agent",
-		f.call(t, adminOwnRunOnOwnerRuntime, http.MethodPut, "/api/agents/"+f.agentA, map[string]any{"description": "edited by an admin's run"}), http.StatusOK)
+	f.want(t, "admin's own run on the owner's runtime deleting the owner's shared view",
+		f.call(t, onOwnerRuntime, http.MethodDelete, "/api/issue-views/"+sharedView(), nil), http.StatusNoContent)
 }
