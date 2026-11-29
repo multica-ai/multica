@@ -1439,6 +1439,20 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 	return nil
 }
 
+// redactAgentMutationResponse applies the GET /api/agents/{id} read rules to
+// the response of a mutation the caller is allowed to make (update, archive,
+// restore). Managing an agent does not widen what the caller may read: the
+// workspace's always-redact setting and the owner-only Composio allowlist
+// still apply. The mutation has already committed, so a failed workspace
+// lookup redacts everything instead of failing the request.
+func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, actorType, userID string, resp *AgentResponse) {
+	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, resp); err != nil {
+		slog.Warn("agent response: redact check failed; redacting secrets", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+		redactMcpConfig(resp)
+		redactComposioToolkitAllowlist(resp)
+	}
+}
+
 type CreateAgentRequest struct {
 	Name                 string                     `json:"name"`
 	Description          string                     `json:"description"`
@@ -2806,14 +2820,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(updated.WorkspaceID))
 	h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, r, actorType)
 	// Workspace admins / non-owner members pass canManageAgent for legitimate
 	// admin actions (e.g. bulk reassigning agents off a leaving member's
-	// runtime), but they must not learn the agent owner's composio allowlist
-	// from the mutation response. See ListAgents/GetAgent for the same gate.
-	if !h.composioMCPAppsEnabled(r.Context()) {
-		suppressComposioToolkitAllowlist(&resp)
-	} else if !h.requestIsUser(r, updated.OwnerID) {
+	// runtime), but they must not learn more from the mutation response than
+	// GET /api/agents/{id} shows them.
+	h.redactAgentMutationResponse(r, updated, actorType, userID, &resp)
+	if h.composioMCPAppsEnabled(r.Context()) && !h.requestIsUser(r, updated.OwnerID) {
 		redactComposioToolkitAllowlist(&resp)
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -3099,7 +3111,7 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	actorType, actorID := h.resolveActor(r, userID, wsID)
 	h.publish(protocol.EventAgentArchived, wsID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, r, actorType)
+	h.redactAgentMutationResponse(r, archived, actorType, userID, &resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -3135,7 +3147,7 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, wsID)
 	h.publish(protocol.EventAgentRestored, wsID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
-	redactAgentResponseForActor(&resp, r, actorType)
+	h.redactAgentMutationResponse(r, restored, actorType, userID, &resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
