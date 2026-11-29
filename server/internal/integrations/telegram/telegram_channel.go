@@ -44,6 +44,8 @@ type telegramChannel struct {
 	menu           *MenuConfig
 	menuAuthorize  func(context.Context, channel.InboundMessage) error
 	menus          map[string]*menuSession
+	menuSync       func(context.Context, channel.InboundMessage) bool
+	menuSynced     map[string]bool
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -275,7 +277,16 @@ func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp 
 	for _, u := range items {
 		c.recordRecent(u.Message, msg)
 	}
-	if handled, err := c.dispatchMenuCommand(ctx, items[0], msg); handled {
+	lead := items[0]
+	if c.menu != nil && c.menuSync != nil && lead.Message != nil && lead.Message.From != nil && !lead.Message.From.IsBot && lead.Message.Chat.Type == "private" && lead.Message.From.ID == lead.Message.Chat.ID && !c.menuSynced[msg.Source.SenderID] {
+		if c.menuSync(ctx, msg) {
+			if c.menuSynced == nil {
+				c.menuSynced = map[string]bool{}
+			}
+			c.menuSynced[msg.Source.SenderID] = true
+		}
+	}
+	if handled, err := c.dispatchMenuCommand(ctx, lead, msg); handled {
 		return msg, false, err
 	}
 	if msg.Type != channel.MsgTypeText {
@@ -424,6 +435,7 @@ type ChannelDeps struct {
 	// MenuAuthorize rechecks installation, identity, membership and agent access.
 	// Nil disables menu handling even if an installation carries a menu.
 	MenuAuthorize func(context.Context, channel.InboundMessage) error
+	MenuSync      func(context.Context, channel.InboundMessage) bool
 	Decrypt       Decrypter
 	Logger        *slog.Logger
 	// APIBase overrides the Bot API host (tests). Empty uses production.
@@ -486,6 +498,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		return &telegramChannel{
 			menu:           ic.Menu,
 			menuAuthorize:  deps.MenuAuthorize,
+			menuSync:       deps.MenuSync,
 			installationID: cfg.ID,
 			albums:         deps.AlbumLedger,
 			botID:          botID,

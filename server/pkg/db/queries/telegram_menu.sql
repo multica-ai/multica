@@ -16,3 +16,10 @@ FOR UPDATE;
 UPDATE channel_installation
 SET config = jsonb_set(config, '{menu}', sqlc.arg(menu)::jsonb), updated_at = now()
 WHERE id = $1 AND workspace_id = $2 AND channel_type = 'telegram';
+
+-- name: ListTelegramMemberMenuTargets :many
+SELECT ci.id AS installation_id, ci.config, b.channel_user_id
+FROM channel_installation ci
+JOIN channel_user_binding b ON b.installation_id = ci.id AND b.workspace_id = ci.workspace_id
+WHERE ci.workspace_id = $1 AND b.multica_user_id = $2
+  AND ci.channel_type = 'telegram' AND ci.status = 'active';
