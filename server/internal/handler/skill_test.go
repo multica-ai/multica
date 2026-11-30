@@ -1873,3 +1873,82 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+// A failed ClawHub version lookup leaves no file list to find SKILL.md in; it
+// is an upstream failure, not a missing skill, so import keeps 502.
+func TestFetchFromClawHub_VersionLookupFailureStays502OnImport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/versions/") {
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"skill": map[string]any{"displayName": "Real Skill", "tags": map[string]any{"latest": "1.0.0"}},
+		})
+	}))
+	prev := clawHubAPIBase
+	clawHubAPIBase = srv.URL + "/api/v1"
+	t.Cleanup(func() { clawHubAPIBase = prev; srv.Close() })
+
+	_, err := fetchFromClawHub(context.Background(), srv.Client(), "https://clawhub.ai/acme/real-skill")
+	if err == nil {
+		t.Fatal("expected error when the ClawHub version lookup fails")
+	}
+	status, msg := importSkillErrorResponse(context.Background(), err)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+	}
+	if want := "ClawHub returned status 500 for version 1.0.0 of real-skill"; msg != want {
+		t.Fatalf("message = %q, want %q", msg, want)
+	}
+}
+
+// When the complete tree lists the conventional SKILL.md but its raw fetch
+// fails, the skill exists upstream, so import keeps 502 instead of reporting
+// the skill as missing.
+func TestFetchFromSkillsSh_ListedSkillMdFetchFailureStays502OnImport(t *testing.T) {
+	tree := []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob", Size: 20}}
+	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills":
+				writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{Tree: tree})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	_, err := fetchFromSkillsSh(context.Background(), client, "https://skills.sh/acme/skills/foo")
+	if err == nil {
+		t.Fatal("expected error when the listed SKILL.md cannot be fetched")
+	}
+	status, msg := importSkillErrorResponse(context.Background(), err)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+	}
+	if want := "could not fetch skills/foo/SKILL.md from GitHub (acme/skills@main)"; msg != want {
+		t.Fatalf("message = %q, want %q", msg, want)
+	}
+}
+
+// A skill absent from a complete tree is still reported as missing (422).
+func TestFetchFromSkillsSh_SkillAbsentFromTreeMapsTo422OnImport(t *testing.T) {
+	tree := []githubTreeEntry{{Path: "skills/other/SKILL.md", Type: "blob", Size: 20}}
+	client, _ := newGitHubFixtureClient(t, treeOnlySkillFixture(tree))
+
+	_, err := fetchFromSkillsSh(context.Background(), client, "https://skills.sh/acme/skills/foo")
+	if err == nil {
+		t.Fatal("expected error for a skill absent from the tree")
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), err); status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+	}
+}

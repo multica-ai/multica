@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1262,17 +1263,22 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 		if verr != nil {
 			return nil, verr
 		}
+		// Without the version's file list SKILL.md can never be found, so a
+		// failed lookup is an upstream failure, not a missing skill.
 		vResp, err := httpClient.Do(vReq)
-		if err == nil {
-			defer vResp.Body.Close()
-			if vResp.StatusCode == http.StatusOK {
-				var vDetail clawhubVersionDetailResponse
-				if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err == nil {
-					for _, f := range vDetail.Version.Files {
-						filePaths = append(filePaths, f.Path)
-					}
-				}
-			}
+		if err != nil {
+			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
+		}
+		defer vResp.Body.Close()
+		if vResp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
+		}
+		var vDetail clawhubVersionDetailResponse
+		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
+			return nil, fmt.Errorf("failed to parse ClawHub version response")
+		}
+		for _, f := range vDetail.Version.Files {
+			filePaths = append(filePaths, f.Path)
 		}
 	}
 
@@ -1531,6 +1537,14 @@ func resolveSkillDirFromTree(ctx context.Context, httpClient *http.Client, owner
 		// root is never eligible here — the collision fix stays intact.
 		if dir, body, ok := acceptConventionalSkillDir(ctx, httpClient, rawPrefix, skillName, skillPaths, true); ok {
 			return dir, body, nil
+		}
+		// The complete tree proved a conventional SKILL.md exists, so reaching
+		// here means its raw fetch failed: an upstream failure, not a missing
+		// skill.
+		for _, candidate := range conventionalSkillMdPaths(skillName) {
+			if slices.Contains(skillPaths, candidate) {
+				return "", nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s)", candidate, owner, repo, defaultBranch)
+			}
 		}
 		return "", nil, skillMdNotFoundError(owner, repo, skillName)
 	}
@@ -2510,19 +2524,11 @@ const importFetchTimeout = 45 * time.Second
 // 422 also prevents reverse proxies and CDNs (such as Cloudflare) from
 // intercepting 502 responses and stripping the actionable JSON error message.
 func importSkillErrorResponse(ctx context.Context, err error) (int, string) {
-	if isCapError(err) {
-		return http.StatusRequestEntityTooLarge, err.Error()
+	status, msg := importFetchErrorResponse(ctx, err)
+	if status == http.StatusBadGateway && isImportInputError(err) {
+		return http.StatusUnprocessableEntity, msg
 	}
-	if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-		return http.StatusGatewayTimeout, "skill import timed out fetching source files; the skill may be too large or the source too slow"
-	}
-	if errors.Is(err, errImportSourceUnavailable) {
-		return http.StatusServiceUnavailable, err.Error()
-	}
-	if isImportInputError(err) {
-		return http.StatusUnprocessableEntity, err.Error()
-	}
-	return http.StatusBadGateway, err.Error()
+	return status, msg
 }
 
 // importFetchErrorResponse maps a fetch failure onto an HTTP status and message.
