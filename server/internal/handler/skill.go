@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -899,6 +900,45 @@ var errImportCapExceeded = errors.New("import cap exceeded")
 // than a permanent error.
 var errImportSourceUnavailable = errors.New("import source temporarily unavailable")
 
+// importInputError marks a skill import failure caused by the user-supplied URL
+// (e.g. malformed source URL, non-existent branch/ref, or missing SKILL.md at
+// the root of a multi-skill repository) rather than an upstream outage.
+// Wrapping with a dedicated type preserves the exact user-facing error message
+// without prepending a sentinel prefix.
+type importInputError struct {
+	err error
+}
+
+func (e *importInputError) Error() string { return e.err.Error() }
+func (e *importInputError) Unwrap() error { return e.err }
+
+func wrapImportInputError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &importInputError{err: err}
+}
+
+func isImportInputError(err error) bool {
+	var target *importInputError
+	return errors.As(err, &target)
+}
+
+// rawFileHTTPError records a non-200 HTTP status returned by fetchRawFile while
+// keeping the exact "HTTP <status>" message format.
+type rawFileHTTPError struct {
+	statusCode int
+}
+
+func (e *rawFileHTTPError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.statusCode)
+}
+
+func isRawFileNotFound(err error) bool {
+	var statusErr *rawFileHTTPError
+	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusNotFound
+}
+
 // isCapError reports whether err is (or wraps) errImportCapExceeded.
 func isCapError(err error) bool {
 	return errors.Is(err, errImportCapExceeded)
@@ -1179,7 +1219,7 @@ func fetchClawHubInstallCount(httpClient *http.Client, slug string) (int64, bool
 func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	slug, err := parseClawHubSlug(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 
 	apiBase := clawHubAPIBase
@@ -1196,7 +1236,7 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	defer skillResp.Body.Close()
 
 	if skillResp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("skill not found on ClawHub: %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("skill not found on ClawHub: %s", slug))
 	}
 	if skillResp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ClawHub returned status %d", skillResp.StatusCode)
@@ -1223,17 +1263,22 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 		if verr != nil {
 			return nil, verr
 		}
+		// Without the version's file list SKILL.md can never be found, so a
+		// failed lookup is an upstream failure, not a missing skill.
 		vResp, err := httpClient.Do(vReq)
-		if err == nil {
-			defer vResp.Body.Close()
-			if vResp.StatusCode == http.StatusOK {
-				var vDetail clawhubVersionDetailResponse
-				if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err == nil {
-					for _, f := range vDetail.Version.Files {
-						filePaths = append(filePaths, f.Path)
-					}
-				}
-			}
+		if err != nil {
+			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
+		}
+		defer vResp.Body.Close()
+		if vResp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
+		}
+		var vDetail clawhubVersionDetailResponse
+		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
+			return nil, fmt.Errorf("failed to parse ClawHub version response")
+		}
+		for _, f := range vDetail.Version.Files {
+			filePaths = append(filePaths, f.Path)
 		}
 	}
 
@@ -1273,7 +1318,7 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	}
 
 	if result.content == "" {
-		return nil, fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug))
 	}
 
 	return result, nil
@@ -1298,7 +1343,7 @@ func parseSkillsShParts(raw string) (owner, repo, skillName string, err error) {
 func fetchFromSkillsSh(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	owner, repo, skillName, err := parseSkillsShParts(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 
 	// A skills.sh URL maps onto a GitHub repository. Both skill-directory
@@ -1492,6 +1537,14 @@ func resolveSkillDirFromTree(ctx context.Context, httpClient *http.Client, owner
 		// root is never eligible here — the collision fix stays intact.
 		if dir, body, ok := acceptConventionalSkillDir(ctx, httpClient, rawPrefix, skillName, skillPaths, true); ok {
 			return dir, body, nil
+		}
+		// The complete tree proved a conventional SKILL.md exists, so reaching
+		// here means its raw fetch failed: an upstream failure, not a missing
+		// skill.
+		for _, candidate := range conventionalSkillMdPaths(skillName) {
+			if slices.Contains(skillPaths, candidate) {
+				return "", nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s)", candidate, owner, repo, defaultBranch)
+			}
 		}
 		return "", nil, skillMdNotFoundError(owner, repo, skillName)
 	}
@@ -2059,8 +2112,8 @@ func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec 
 			"owner", spec.owner, "repo", spec.repo, "tried", tried)
 		return nil
 	}
-	return fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
-		spec.owner, spec.repo, strings.Join(tried, ", "))
+	return wrapImportInputError(fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
+		spec.owner, spec.repo, strings.Join(tried, ", ")))
 }
 
 // githubRefExists returns true when GitHub recognizes ref as a branch, tag,
@@ -2100,7 +2153,7 @@ func githubRefExists(ctx context.Context, httpClient *http.Client, owner, repo, 
 func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	spec, err := parseGitHubURL(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 	if len(spec.refSegments) > 0 {
 		// Disambiguate slash-bearing refs (release/v2 etc.) against the API
@@ -2121,12 +2174,16 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 	}
 	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
 	if err != nil {
-		if spec.skillDir == "" {
-			return nil, fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
-				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref)
+		if !isRawFileNotFound(err) {
+			return nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s): %w",
+				skillMdPath, spec.owner, spec.repo, spec.ref, err)
 		}
-		return nil, fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
-			skillMdPath, spec.owner, spec.repo, spec.ref, err)
+		if spec.skillDir == "" {
+			return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
+				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref))
+		}
+		return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
+			skillMdPath, spec.owner, spec.repo, spec.ref, err))
 	}
 
 	name, description := skillpkg.ParseSkillFrontmatter(string(skillMdBody))
@@ -2191,7 +2248,7 @@ func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &rawFileHTTPError{statusCode: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImportFileSize+1))
 	if err != nil {
@@ -2263,7 +2320,7 @@ func skillDirFromSkillFilePath(path string) string {
 }
 
 func skillMdNotFoundError(owner, repo, skillName string) error {
-	return fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName)
+	return wrapImportInputError(fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName))
 }
 
 func skillImportConflictReason() string {
@@ -2445,7 +2502,7 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
 	}
 	if err != nil {
-		status, msg := importFetchErrorResponse(ctx, err)
+		status, msg := importSkillErrorResponse(ctx, err)
 		writeError(w, status, msg)
 		return
 	}
@@ -2458,6 +2515,21 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 // timeout so a slow or oversized source surfaces as a readable API error rather
 // than a proxy 504.
 const importFetchTimeout = 45 * time.Second
+
+// importSkillErrorResponse maps a fetch failure during POST /api/skills/import
+// onto an HTTP status and message. Unlike RefreshSkill (which keeps 502 when a
+// previously imported upstream disappears), a new URL import that fails due to
+// invalid URL syntax, an unresolved ref, or a missing SKILL.md is a client
+// input error (422 Unprocessable Entity) rather than a 502 Bad Gateway. Using
+// 422 also prevents reverse proxies and CDNs (such as Cloudflare) from
+// intercepting 502 responses and stripping the actionable JSON error message.
+func importSkillErrorResponse(ctx context.Context, err error) (int, string) {
+	status, msg := importFetchErrorResponse(ctx, err)
+	if status == http.StatusBadGateway && isImportInputError(err) {
+		return http.StatusUnprocessableEntity, msg
+	}
+	return status, msg
+}
 
 // importFetchErrorResponse maps a fetch failure onto an HTTP status and message.
 // Cap violations become 413 (the skill is too large to import), an exhausted
