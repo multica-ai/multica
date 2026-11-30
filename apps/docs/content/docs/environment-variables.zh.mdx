@@ -54,6 +54,18 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 主库与从库的连接上限彼此独立，需要按全部 API 进程的连接数总和预留 PostgreSQL 集群连接额度。从库连接默认五分钟回收一次，以便在提升后重新校验只读状态。从库连接失败时，基础设施会透明回退主库并短暂打开被动熔断器，不会增加后台数据库探测。应用不保证从库数据的最大陈旧时间；请在数据库层监控复制延迟，一致性敏感的读取继续走主库。
 
+### 密钥加密与进程加固 [#secret-encryption]
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | 空（从 `JWT_SECRET` 派生） | 可选的专用密钥，用于计算邮箱验证码的 HMAC-SHA256 摘要；未设置时通过 HKDF-SHA256 从 `JWT_SECRET` 派生域隔离的 32 字节密钥 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文存储） | 开启智能体 `custom_env`、`custom_args`、`mcp_config`、工作区 MCP 服务配置及单次运行 MCP 覆盖配置的 AES-256-GCM 静态加密，并固定用于解包 `data_encryption_key` 表数据密钥的 AWS KMS 密钥 ARN。未设置时保持明文存储并在启动时记录告警（若表中已有密钥或已存在密文则拒绝启动） |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 轮询 `data_encryption_key` 表以加载新增密钥的 Go 时长（最小 `1m`） |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可读取密文，用于回滚时的写入模式 |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | 设为 `true` 可关闭 Linux 启动进程加固（禁用 core dump 并将进程标记为不可转储）；仅限调试使用 |
+
+添加 KMS 封装的数据密钥、轮换、上线与回滚步骤（`./agent_secrets encrypt|reencrypt|decrypt|status`）见仓库中的 `docs/agent-secret-encryption.md`。
+
 ## 对外地址与浏览器访问
 
 | 变量 | 默认值 | 说明 |
@@ -62,9 +74,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 用户可访问的 Web 地址；CLI 登录和账号绑定链接使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公网 API 地址；用于 webhook URL 和运行时连接说明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 进程写入 `multica setup self-host` 命令的服务端地址；守护进程访问 API 的地址与公网 webhook 地址不同时设置 |
-| `CORS_ALLOWED_ORIGINS` | 空 | 额外允许的 HTTP origin，逗号分隔 |
-| `ALLOWED_ORIGINS` | 回退到 CORS / 前端地址 | WebSocket origin 白名单，逗号分隔 |
+| `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允许的浏览器 origin，逗号分隔；同时用于 HTTP CORS 和 WebSocket origin 校验。设置后会替换 `FRONTEND_ORIGIN`，需要把前端地址一起写进去 |
 | `COOKIE_DOMAIN` | 空 | 前后端不同 host 且浏览器直接访问 API 域时必须设置；单域部署保持为空 |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自托管局域网部署可设为 `true`，在回环地址（`localhost`、`127.0.0.1`、`[::1]`）之外额外允许严格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作为浏览器 CLI 登录回调主机。Web 应用运行时从 `/api/config` 读取，修改后重启后端即可，无需重建前端 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` 会由无需认证的 `/api/config` 接口返回，客户端可以读取。请将它视为公开配置，切勿填入凭据、令牌或其他密钥。
@@ -180,7 +192,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
-认证限流需要配置 `REDIS_URL`；未配置时，启动日志会提示认证限流已关闭。邀请限流在没有 Redis 时仍使用进程内存，配置 Redis 后则在多个副本间共享额度。如果已配置的 Redis 临时不可用，认证限流仍选择放行，而邀请创建会返回可重试的 `503`，不会在失去防护时发送邮件。
+未配置 `REDIS_URL` 时，认证限流会回退到有界的单节点内存按 IP 限流器（IPv6 按 `/64` 聚合），邀请限流同样使用进程内存。配置 `REDIS_URL` 后，两者都在多个副本间共享额度；如果已配置的 Redis 不可用，认证接口与邀请创建都会快速失败（fail closed）并返回可重试的 `503`，避免在失去防护时放行请求。
 
 ## 外部集成
 
@@ -194,12 +206,17 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | 飞书 | `MULTICA_LARK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 编码的 32 字节 token 加密密钥 |
+| 钉钉 | `MULTICA_DINGTALK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
+| 企业微信 | `MULTICA_WECOM_SECRET_KEY` | base64 编码的 32 字节智能机器人密钥加密密钥 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 编码的 32 字节 Bot token 加密密钥 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64 编码的 32 字节密钥，加密微信机器人凭据和扫码状态 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回复中展示的工具步骤：`auto`（默认，私聊显示细节，群聊只显示工作类型）、`off`、`summary` 或 `detail`（开启 **限制查看工具详情** 的智能体仍不显示工具参数） |
 | 自托管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 集成开关，compose 默认开启 |
 | 自托管 Git | `MULTICA_VCS_SECRET_KEY` | base64 编码的 32 字节加密密钥（`openssl rand -base64 32`）；未配置时该功能整体不可用 |
+| 密钥轮换 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可选的旧版 base64 编码 32 字节密钥，用于不停机轮换 `MULTICA_<NAME>_SECRET_KEY`（支持 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服务端使用新密钥加密，并同时解密新旧两把密钥的密文 |
 | 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他仓库的 `index.json`，比如官方仓库的 fork；见 [主题与外观](/themes#自托管) |
+
+如需在不中断已有连接的情况下轮换集成密钥，先将新密钥写入 `MULTICA_<NAME>_SECRET_KEY`、旧密钥写入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 并部署，随后运行 `server/cmd/rekey_secrets` 重新加密存量数据（步骤见 `server/cmd/rekey_secrets/README.md`），待校验命令以退出码 0 完成后再移除 `*_PREVIOUS`。
 
 不配置 `GITHUB_APP_ID` 和私钥时，PR 仍会正常关联、镜像，并在合并后改状态，但卡片上不显示 CI 与可合并状态，"从 GitHub 选择"仓库入口也会禁用。
 

@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 Você também precisa escolher um serviço de e-mail; caso contrário, códigos de verificação e convites são gravados apenas no log do servidor.
 
 <Callout type="warning">
-`JWT_SECRET` é obrigatório em produção: com `APP_ENV=production`, o backend recusa iniciar se o valor estiver vazio ou for um placeholder conhecido (gere um com `openssl rand -hex 32`). Não defina `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` é obrigatório fora dos ambientes de desenvolvimento/teste permitidos (`development`, `dev`, `local`, `test`): quando `APP_ENV` está vazio ou definido como `production`, `prod`, `staging` ou qualquer outro valor, o backend recusa iniciar se `JWT_SECRET` estiver vazio ou for um placeholder conhecido (gere um com `openssl rand -hex 32`). Não defina `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API e banco de dados
@@ -42,7 +42,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout de fallback para cada tentativa de conexão na inicialização; `connect_timeout` nativo do pgx, `PGCONNECT_TIMEOUT` ou configurações de serviço têm precedência |
 | `PORT` | `8080` | Porta de escuta da API |
 | `JWT_SECRET` | obrigatório em produção | Segredo para JWTs de login e alguns fluxos de assinatura; produção recusa iniciar com valor vazio ou placeholders conhecidos |
-| `APP_ENV` | vazio | Defina como `production` em produção |
+| `APP_ENV` | vazio (tratado como produção) | Apenas `development`, `dev`, `local` e `test` habilitam fallbacks de desenvolvimento (`JWT_SECRET` padrão e `MULTICA_DEV_VERIFICATION_CODE`); vazio ou qualquer outro valor (incluindo `production`, `prod`, `staging`) é tratado como produção |
 | `AUTH_TOKEN_TTL` | `720h` (30 dias) | Duração de JWTs e cookies do navegador; aceita uma duração no formato Go ou um inteiro positivo em segundos. Sessões são deslizantes: uma sessão em uso contínuo é reemitida em vez de expirar, a partir da metade da sua duração. Valores abaixo de `60s` são ajustados para `60s` |
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
@@ -54,6 +54,18 @@ Ao configurar uma espera de desligamento no Kubernetes, `terminationGracePeriodS
 
 Os limites de conexão do primário e da réplica são independentes. Calcule a soma deles entre todos os processos da API em relação ao limite máximo de conexões do cluster PostgreSQL. Conexões com a réplica são recicladas após cinco minutos por padrão para renovar a validação de somente leitura após promoções. Falhas de conexão com a réplica recaem de forma transparente para o primário e abrem um circuito passivo curto; nenhuma sonda de banco em segundo plano é adicionada. Leituras na réplica não têm limite de defasagem imposto pela aplicação, portanto monitore o atraso na camada do banco e mantenha leituras sensíveis à consistência no primário.
 
+### Criptografia de segredos e proteção do processo [#secret-encryption]
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | vazio (derivado de `JWT_SECRET`) | Segredo dedicado opcional para resumos HMAC-SHA256 dos códigos de verificação por e-mail; quando vazio, uma chave de 32 bytes separada por domínio é derivada de `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | vazio (texto simples) | Ativa a criptografia em repouso AES-256-GCM para `custom_env`, `custom_args`, `mcp_config` de agentes, configurações de servidores MCP do espaço de trabalho e overlays MCP por execução, fixando o ARN da chave AWS KMS usada para desembrulhar as linhas de `data_encryption_key`. Quando vazia, mantém armazenamento em texto simples com aviso na inicialização (recusa iniciar se já existirem chaves ou valores criptografados) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Duração no formato Go (mínimo `1m`) para consultar `data_encryption_key` em busca de novas chaves |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` ou `plaintext`; `plaintext` continua lendo valores criptografados e serve como modo de escrita para rollback |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Defina como `true` para desativar a proteção de inicialização no Linux (desabilitação de core dumps e marcação do processo como non-dumpable); apenas para depuração |
+
+A adição de chaves de dados protegidas por KMS, rotação, rollout e rollback (`./agent_secrets encrypt|reencrypt|decrypt|status`) estão documentados em `docs/agent-secret-encryption.md` no repositório.
+
 ## URLs públicas e acesso pelo navegador
 
 | Variável | Padrão | Descrição |
@@ -62,9 +74,9 @@ Os limites de conexão do primário e da réplica são independentes. Calcule a 
 | `MULTICA_APP_URL` | recai em `FRONTEND_ORIGIN` | URL web acessível pelo usuário; usada pelo login da CLI e links de vinculação de conta |
 | `MULTICA_PUBLIC_URL` | vazio | URL pública da API; usada para URLs de webhook e instruções de conexão de runtimes |
 | `MULTICA_DAEMON_SERVER_URL` | recai em `MULTICA_PUBLIC_URL`, depois `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL de servidor que o processo da API insere em `multica setup self-host`; defina quando os daemons alcançam a API por uma URL diferente da URL pública de webhook |
-| `CORS_ALLOWED_ORIGINS` | vazio | Origens HTTP extras permitidas, separadas por vírgula |
-| `ALLOWED_ORIGINS` | recai nas origens de CORS / frontend | Lista de permissão de origens WebSocket, separadas por vírgula |
+| `CORS_ALLOWED_ORIGINS` | recai em `FRONTEND_ORIGIN` | Origens de navegador permitidas, separadas por vírgula; valem tanto para o CORS HTTP quanto para a verificação de origem do WebSocket. Quando definida, substitui `FRONTEND_ORIGIN`, então inclua também a origem do frontend |
 | `COOKIE_DOMAIN` | vazio | Necessária quando o frontend e a API usam hosts diferentes e o navegador fala diretamente com o domínio da API; mantenha vazia em implantações de domínio único |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Defina como `true` em implantações self-hosted em LAN para permitir endereços IPv4 RFC 1918 estritamente validados (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) como hosts de callback de login da CLI no navegador, além de loopback (`localhost`, `127.0.0.1`, `[::1]`). Lida pelo app web em `/api/config` em tempo de execução (requer reiniciar o backend, sem rebuild do web) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` é retornada pelo endpoint não autenticado `/api/config` e fica visível para os clientes. Trate-a como configuração pública; nunca coloque credenciais, tokens ou outros segredos nela.
@@ -118,7 +130,7 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `DISABLE_WORKSPACE_CREATION` | `false` | Impede todos os usuários de criarem espaços de trabalho; sem exceção para `owner`/`admin` |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | vazio | Endereços de e-mail completos autorizados a criar espaços de trabalho, separados por vírgula. Quando definida, todos os demais usuários recebem 403. `DISABLE_WORKSPACE_CREATION=true` tem precedência. Não concede acesso a outros espaços de trabalho |
 | `ACCESS_ALLOWED_EMAILS` | vazio | Contas autorizadas a entrar e chamar a API, separadas por vírgula: endereços exatos (`alice@example.com`) ou domínios inteiros (`*@example.com`). Quando definida, todos os demais recebem 403, incluindo contas existentes e usuários convidados. Uma entrada inválida impede o backend de iniciar |
-| `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos para ambientes fora de produção |
+| `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos; tem efeito apenas quando `APP_ENV` é `development`, `dev`, `local` ou `test` |
 
 Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).
 
@@ -180,7 +192,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 
 Implantações atrás de um proxy reverso devem listar seus intervalos reais de proxy. Não confie indistintamente em todas as origens, pois clientes podem falsificar IPs encaminhados.
 
-Os limites de taxa de autenticação exigem `REDIS_URL`; sem ela, o log de inicialização informa que a limitação de taxa de autenticação está desativada. Limites de convite continuam funcionando em memória local do processo sem Redis e passam a ser compartilhados entre réplicas quando o Redis está configurado. Se o Redis configurado ficar temporariamente indisponível, a limitação de taxa de autenticação falha de forma permissiva (fail open), enquanto a criação de convites retorna um `503` passível de retentativa em vez de enviar e-mails sem proteção.
+Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
 
 ## Integrações externas
 
@@ -194,12 +206,17 @@ Os limites de taxa de autenticação exigem `REDIS_URL`; sem ela, o log de inici
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Chave de criptografia de tokens de 32 bytes codificada em Base64 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Chave de criptografia de segredo de smart-bot de 32 bytes codificada em Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Chave de criptografia de token de bot de 32 bytes codificada em Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |
 | Git self-hosted | `MULTICA_VCS_INTEGRATION_ENABLED` | Chave da integração Forgejo/Gitea/GitLab; habilitada por padrão no compose |
 | Git self-hosted | `MULTICA_VCS_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 (`openssl rand -base64 32`); o recurso fica totalmente indisponível sem ela |
+| Rotação de chaves | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Chave anterior opcional de 32 bytes codificada em Base64 para rotação sem indisponibilidade de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Os servidores criptografam com a chave atual e abrem valores criptografados com qualquer uma das duas |
 | Loja de temas | `MULTICA_THEME_REGISTRY_URL` | `index.json` de outro registro, como um fork do oficial; veja [Temas e aparência](/themes#self-hosting) |
+
+Para rotacionar uma chave de integração sem quebrar conexões salvas, implante a nova chave em `MULTICA_<NAME>_SECRET_KEY` com a chave antiga em `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, recriptografe as linhas armazenadas com `server/cmd/rekey_secrets` (veja `server/cmd/rekey_secrets/README.md`) e remova `*_PREVIOUS` depois que a execução de verificação sair com código 0.
 
 Sem `GITHUB_APP_ID` e a chave privada, PRs continuam vinculando, espelhando e movendo tarefas ao fazer merge normalmente, mas os cartões não mostram status de CI nem de mergeabilidade, e a entrada de repositório "escolher do GitHub" fica desativada.
 

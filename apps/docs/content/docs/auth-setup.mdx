@@ -10,7 +10,7 @@ Multica signs users in with email verification codes by default; Google OAuth ca
 
 ## Email verification codes
 
-After the user enters an email address, Multica sends a 6-digit verification code. The code is valid for 10 minutes; once it verifies, the browser receives a sign-in cookie.
+After the user enters an email address, Multica sends a 6-digit verification code (at most one code per 60 seconds per email; requesting a new code invalidates earlier unused ones). The code is valid for 10 minutes and allows up to 5 verification attempts; 10 consecutive failed attempts across codes lock verification for that email for 15 minutes. Codes are stored as HMAC-SHA256 digests bound to the email (`MULTICA_VERIFICATION_CODE_SECRET`, or derived from `JWT_SECRET` when unset). Once the code verifies, the browser receives a sign-in cookie.
 
 Email can be delivered through Resend or SMTP. When both are configured, `SMTP_HOST` takes priority.
 

@@ -54,6 +54,18 @@ When setting a shutdown hold on Kubernetes, `terminationGracePeriodSeconds` must
 
 The primary and replica connection limits are independent. Budget their sum across every API process against the PostgreSQL cluster's connection ceiling. Replica connections are recycled after five minutes by default to refresh read-only validation after promotion. Replica connection failures transparently fall back to primary and open a short passive circuit; no background database probe is added. Replica reads have no application-enforced staleness bound, so monitor lag in the database layer and keep consistency-sensitive reads on primary.
 
+### Secret encryption and process hardening [#secret-encryption]
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | empty (derived from `JWT_SECRET`) | Optional dedicated secret for HMAC-SHA256 email verification code digests; when unset, a domain-separated 32-byte key is derived from `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | empty (plaintext) | Enables AES-256-GCM encryption at rest for agent `custom_env`, `custom_args`, `mcp_config`, workspace MCP server configs, and per-run MCP overlays, pinning the AWS KMS key ARN used to unwrap rows in `data_encryption_key`. Unset keeps plaintext storage with a startup warning (refuses to start if keys or sealed values already exist) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Go duration (minimum `1m`) for polling `data_encryption_key` for newly added keys |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` or `plaintext`; `plaintext` still reads sealed values and serves as the rollback write mode |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Set to `true` to turn off Linux startup hardening (disabling core dumps and marking the process non-dumpable); debugging only |
+
+Adding KMS-wrapped data keys, rotation, rollout, and rollback (`./agent_secrets encrypt|reencrypt|decrypt|status`) are documented in `docs/agent-secret-encryption.md` in the repository.
+
 ## Public URLs and browser access
 
 | Variable | Default | Description |
@@ -62,9 +74,9 @@ The primary and replica connection limits are independent. Budget their sum acro
 | `MULTICA_APP_URL` | falls back to `FRONTEND_ORIGIN` | User-reachable web URL; CLI sign-in and account-link URLs use it |
 | `MULTICA_PUBLIC_URL` | empty | Public API URL; used for webhook URLs and runtime connection instructions |
 | `MULTICA_DAEMON_SERVER_URL` | falls back to `MULTICA_PUBLIC_URL`, then `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | Server URL the API process inserts into `multica setup self-host`; set it when daemons reach the API at a different URL than the public webhook URL |
-| `CORS_ALLOWED_ORIGINS` | empty | Extra allowed HTTP origins, comma-separated |
-| `ALLOWED_ORIGINS` | falls back to CORS / frontend origins | WebSocket origin allowlist, comma-separated |
+| `CORS_ALLOWED_ORIGINS` | falls back to `FRONTEND_ORIGIN` | Allowed browser origins, comma-separated; governs both HTTP CORS and the WebSocket origin check. Setting it replaces `FRONTEND_ORIGIN` in the allowlist, so include the frontend origin as well |
 | `COOKIE_DOMAIN` | empty | Required when the frontend and API use different hosts and the browser talks to the API domain directly; keep empty for single-domain deployments |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web app from `/api/config` at runtime (backend restart required, no web rebuild) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` is returned by the unauthenticated `/api/config` endpoint and is visible to clients. Treat it as public configuration; never put credentials, tokens, or other secrets in it.
@@ -180,7 +192,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 
 Deployments behind a reverse proxy must list their real proxy ranges. Do not blanket-trust all sources, or clients can forge forwarded IPs.
 
-The auth rate limits require `REDIS_URL`; without it, the startup log notes that auth rate limiting is disabled. Invitation limits still run in process-local memory without Redis and become shared across replicas when Redis is configured. If configured Redis becomes temporarily unavailable, auth rate limiting fails open, while invitation creation returns a retryable `503` instead of sending email without protection.
+Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
 ## External integrations
 
@@ -194,12 +206,17 @@ The auth rate limits require `REDIS_URL`; without it, the startup log notes that
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Base64-encoded 32-byte token encryption key |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Base64-encoded 32-byte smart-bot secret encryption key |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Base64-encoded 32-byte Bot token encryption key |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64-encoded 32-byte encryption key for WeChat bot credentials and QR state |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Tool steps shown in the streamed reply: `auto` (default: details in private chats, kind of work in groups), `off`, `summary` or `detail` (agents with **Restrict tool details** enabled still omit tool arguments) |
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab integration switch; enabled by default in compose |
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Base64-encoded 32-byte encryption key (`openssl rand -base64 32`); the feature is entirely unavailable without it |
+| Key rotation | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Optional previous base64-encoded 32-byte key for zero-downtime rotation of `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Servers seal with the current key and open values sealed under either key |
 | Theme store | `MULTICA_THEME_REGISTRY_URL` | Another registry's `index.json`, such as a fork of the official one; see [Themes and appearance](/themes#self-hosting) |
+
+To rotate an integration key without breaking stored connections, deploy the new key in `MULTICA_<NAME>_SECRET_KEY` with the retiring key in `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, re-seal stored rows using `server/cmd/rekey_secrets` (see `server/cmd/rekey_secrets/README.md`), and remove `*_PREVIOUS` after the verification run exits 0.
 
 Without `GITHUB_APP_ID` and the private key, PRs still link, mirror, and move issues on merge normally, but cards show no CI or mergeability status, and the "pick from GitHub" repository entry is disabled.
 

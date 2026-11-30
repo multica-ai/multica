@@ -56,11 +56,12 @@ func init() {
 	trustedProxies.Store(loadTrustedProxies())
 }
 
+// loadAllowedOrigins mirrors the router's CORS allowlist (CORS_ALLOWED_ORIGINS,
+// then FRONTEND_ORIGIN). The router overrides it at startup via
+// SetAllowedOrigins so HTTP CORS and the WebSocket origin check share one list;
+// this only seeds a value so checkOrigin never loads an empty atomic.Value.
 func loadAllowedOrigins() []string {
-	raw := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
-	}
+	raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	}

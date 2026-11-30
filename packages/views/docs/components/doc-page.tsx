@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   History,
   Link as LinkIcon,
@@ -46,7 +46,12 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import type { Doc } from "@multica/core/types";
-import { ContentEditor, ReadonlyContent, useEditorUpload } from "../../editor";
+import {
+  ContentEditor,
+  ReadonlyContent,
+  useEditorUpload,
+  type ContentEditorRef,
+} from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
@@ -291,6 +296,23 @@ function DocEditor({ doc }: { doc: Doc }) {
     // Once per mode change: the handlers are recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [solo, !!live]);
+  // The body reaches the draft after a pause in typing: writing it on every
+  // keystroke serialized the whole doc and stored it each time (MUL-10424).
+  // Whatever needs the draft whole first hands it over: a page closed or
+  // reloaded inside that pause, and loading the latest copy after a conflict,
+  // which would otherwise leave the editor holding text the draft never got.
+  const soloEditor = useRef<ContentEditorRef>(null);
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  const flushSoloEditor = useCallback(() => {
+    const content = soloEditor.current?.flushPendingUpdate();
+    if (content != null) changeRef.current({ content });
+  }, []);
+  useEffect(() => {
+    if (!solo) return;
+    window.addEventListener("pagehide", flushSoloEditor);
+    return () => window.removeEventListener("pagehide", flushSoloEditor);
+  }, [solo, flushSoloEditor]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
@@ -482,12 +504,18 @@ function DocEditor({ doc }: { doc: Doc }) {
           <span className="flex-1">
             {t(($) => $.editor.conflict, { name: author })}
           </span>
-          <Button size="sm" onClick={() => void reload()}>
+          <Button
+            size="sm"
+            onClick={() => {
+              flushSoloEditor();
+              void reload();
+            }}
+          >
             {t(($) => $.editor.reload)}
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={scrollRef} className="@container min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
@@ -573,10 +601,10 @@ function DocEditor({ doc }: { doc: Doc }) {
                   </>
                 ) : (
                 <ContentEditor
+                  ref={soloEditor}
                   selectionAction={commentAction}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
-                  debounceMs={0}
                   flushPendingOnUnmount
                   placeholder={t(($) => $.editor.placeholder)}
                   enableSlashCommands
@@ -645,17 +673,16 @@ function DocCommentsDrawer({
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // The doc column takes its new width in one step and only the drawer moves:
+  // animating the width would lay out the whole doc on every frame. On the way
+  // out the drawer leaves the flow at once and slides off above the doc.
   return (
     <motion.div
       inert={!isPresent}
-      initial={reduceMotion ? false : { width: 0, opacity: 0 }}
-      animate={{ width: 360, opacity: 1 }}
-      exit={{ width: 0, opacity: 0 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.22,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className="flex h-full shrink-0 overflow-hidden"
+      initial={reduceMotion ? false : { x: "100%" }}
+      animate={{ x: 0, transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ x: "100%", transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+      className={cn("flex h-full shrink-0", !isPresent && "absolute inset-y-0 right-0")}
     >
       {children}
     </motion.div>

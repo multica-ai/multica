@@ -7,9 +7,6 @@
     "submit": "Créer l'espace de travail",
     "submitting": "Création...",
     "errors": {
-      "slug_format": "Uniquement des lettres minuscules, des chiffres et des traits d'union",
-      "slug_taken": "Cette URL d'espace de travail est déjà prise.",
-      "slug_reserved": "Cette URL d'espace de travail est réservée et ne peut pas être utilisée.",
       "slug_conflict_toast": "Choisissez une autre URL d'espace de travail",
       "create_failed": "Échec de la création de l'espace de travail"
     }
@@ -18,8 +15,7 @@
     "back": "Retour",
     "log_out": "Se déconnecter",
     "title": "Bienvenue sur Multica",
-    "description": "Un espace de travail unique où vos coéquipiers IA et vous travaillez côte à côte — ils prennent des tâches, laissent des commentaires et partagent le même contexte.",
-    "invite_hint": "Vous pourrez inviter des coéquipiers une fois votre espace de travail prêt."
+    "description": "Un espace de travail unique où vos coéquipiers IA et vous travaillez côte à côte — ils prennent des tâches, laissent des commentaires et partagent le même contexte."
   },
   "creation_disabled": {
     "title": "La création d'espaces de travail est désactivée",
