@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/pquerna/otp/totp"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -657,5 +658,26 @@ func TestListMembers_HidesTOTPStatusFromGuests(t *testing.T) {
 	}
 	if totpShown(t, f.guest) {
 		t.Error("guest sees totp_enabled of an enrolled member")
+	}
+}
+
+func TestTOTPLogin_RespectsAccessAllowlist(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no DB available")
+	}
+	withRealTOTPService(t)
+	_, email, secret := enrollTOTPUser(t)
+
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	next := totpCodeAt(t, secret, time.Now().Add(30*time.Second))
+	resp := testutil.Call(t, testHandler.TOTPLogin, totpLoginRequest(email, next)).Want(http.StatusForbidden)
+	if cookies := resp.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("a refused sign-in set %d cookies", len(cookies))
 	}
 }

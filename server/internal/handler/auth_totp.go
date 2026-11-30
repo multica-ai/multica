@@ -382,6 +382,11 @@ func (h *Handler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	// Same gate, at the same point, as the emailed-code sign-in.
+	if !auth.IsEmailAccessAllowed(email) {
+		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
+		return
+	}
 
 	row, err := h.Queries.GetUserTOTPSecretByEmail(r.Context(), email)
 	if err != nil {
