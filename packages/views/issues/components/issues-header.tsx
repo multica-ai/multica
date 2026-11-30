@@ -383,18 +383,31 @@ export function ActorSubContent({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filteredMembers = members.filter((m) =>
-    m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+  const filteredMembers = useMemo(
+    () => members.filter((m) =>
+      m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+    ),
+    [members, query],
   );
-  const filteredAgents = agents.filter((a) =>
-    !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+  const filteredAgents = useMemo(
+    () => agents.filter((a) =>
+      !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+    ),
+    [agents, query],
   );
-  const filteredSquads = squads.filter((s) =>
-    !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+  const filteredSquads = useMemo(
+    () => squads.filter((s) =>
+      !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+    ),
+    [query, squads],
+  );
+  const selectedKeys = useMemo(
+    () => new Set(selected.map((actor) => `${actor.type}:${actor.id}`)),
+    [selected],
   );
 
   const isSelected = (type: "member" | "agent" | "squad", id: string) =>
-    selected.some((f) => f.type === type && f.id === id);
+    selectedKeys.has(`${type}:${id}`);
 
   return (
     <>
