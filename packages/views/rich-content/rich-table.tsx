@@ -8,7 +8,7 @@
  * edges, and the column widths on the `<table>` itself.
  *
  * The table keeps the browser's automatic layout while its columns fit (see
- * `overflowWidths` for when they do not). A viewer's first drag pins every
+ * `overflowFit` for when they do not). A viewer's first drag pins every
  * column at the width it renders at and switches to fixed layout, so only the
  * dragged column moves. Those widths are the viewer's own (see
  * `writeColumnWidths`) and never touch the content.
@@ -88,32 +88,23 @@ function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
   return Array.from(table.rows[0]?.cells ?? []);
 }
 
-// Each column's min-content and max-content width, read with the table's own
-// sizing lifted and restored within the same task, so the browser paints only
-// the restored layout. Only the <table> and its <col>s are touched: in the
+// Each column's width with the table sized to `size`, read with the table's
+// own sizing lifted and restored within the same task, so the browser paints
+// only the restored layout. Only the <table> and its <col>s are touched: in the
 // editor, a style written to a cell would reach ProseMirror as an edit.
-function measureColumns(
-  table: HTMLTableElement,
-  available?: number,
-): { min: number[]; max: number[] } {
+function measureColumns(table: HTMLTableElement, size: "min-content" | "max-content"): number[] {
   const { style } = table;
   const saved = { layout: style.tableLayout, width: style.width, minWidth: style.minWidth };
   const fixed = table.hasAttribute("data-column-widths");
   const cols = Array.from(table.querySelectorAll<HTMLElement>("colgroup > col"));
   const colWidths = cols.map((col) => col.style.width);
-  const read = () => headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width));
 
   if (fixed) table.removeAttribute("data-column-widths");
   for (const col of cols) col.style.width = "";
   style.tableLayout = "auto";
   style.minWidth = "0";
-  style.width = "min-content";
-  const min = read();
-  let max: number[] = [];
-  if (available === undefined || sum(min) > available) {
-    style.width = "max-content";
-    max = read();
-  }
+  style.width = size;
+  const widths = headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width));
 
   style.tableLayout = saved.layout;
   style.width = saved.width;
@@ -122,7 +113,7 @@ function measureColumns(
     col.style.width = colWidths[i] ?? "";
   });
   if (fixed) table.setAttribute("data-column-widths", "");
-  return { min, max };
+  return widths;
 }
 
 // The browser's automatic layout reads well while the columns' minimums fit.
@@ -132,10 +123,21 @@ function measureColumns(
 // cannot claim the table, and the table scrolls.
 const PREFERRED_MAX_COLUMN_WIDTH = 320;
 
-function overflowWidths(table: HTMLTableElement, available: number): number[] | null {
-  const { min, max } = measureColumns(table, available);
-  if (min.length === 0 || sum(min) <= available) return null;
-  return min.map((least, i) => Math.max(least, Math.min(max[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)));
+// A column's min- and max-content widths come from its content, not from the
+// space around the table, so each is measured once (max only once the columns
+// overflow) and a change of width only compares numbers. A width change
+// reaches every table in a document in the same frame, and each measurement
+// forces a layout of the whole page.
+function overflowFit(table: HTMLTableElement): (available: number) => number[] | null {
+  let min: number[] | null = null;
+  let max: number[] | null = null;
+  return (available) => {
+    // Rows the editor has yet to hand over leave nothing to keep.
+    if (!min?.length) min = measureColumns(table, "min-content");
+    if (min.length === 0 || sum(min) <= available) return null;
+    const widest = (max ??= measureColumns(table, "max-content"));
+    return min.map((least, i) => Math.max(least, Math.min(widest[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)));
+  };
 }
 
 interface ColumnEdges {
@@ -232,13 +234,15 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const wrapper = wrapperRef.current;
     const table = tableRef.current;
     if (!wrapper || !table || widths) return;
+    let widthsFor = overflowFit(table);
     let measuredAt = -1;
     let active = true;
     const fit = () => {
       const available = wrapper.clientWidth;
-      if (!active || available === measuredAt) return;
+      // A hidden table has no layout to measure; it fits once it shows.
+      if (!active || available === 0 || available === measuredAt) return;
       measuredAt = available;
-      const next = overflowWidths(table, available);
+      const next = widthsFor(available);
       setAutoWidths((prev) => (sameWidths(prev, next) ? prev : next));
     };
     fit();
@@ -249,6 +253,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     // table would only repeat the first.
     if (document.fonts && document.fonts.status !== "loaded") {
       void document.fonts.ready.then(() => {
+        widthsFor = overflowFit(table);
         measuredAt = -1;
         fit();
       });
@@ -369,7 +374,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
         const index = columnOf(handle);
         if (!table || index < 0) return;
         const base = baseWidths();
-        const widest = measureColumns(table).max[index] ?? 0;
+        const widest = measureColumns(table, "max-content")[index] ?? 0;
         if (widest > 0) {
           commit(base.map((w, i) => (i === index ? clampWidth(widest, MAX_AUTO_FIT_WIDTH) : w)));
         }

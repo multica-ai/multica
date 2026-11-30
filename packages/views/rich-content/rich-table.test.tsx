@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const copyText = vi.hoisted(() => vi.fn(async () => true));
@@ -113,6 +113,58 @@ describe("RichTable", () => {
       expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
       expect(window.localStorage.getItem("multica:rich-table-widths")).toBeNull();
     } finally {
+      rect.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
+
+  it("fits a width change from the first measurement, without laying out again", () => {
+    const natural = { "max-content": [500, 260, 90], "min-content": [200, 330, 64] } as const;
+    const measured: string[] = [];
+    const rect = vi
+      .spyOn(HTMLTableCellElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLTableCellElement) {
+        const size = this.closest("table")?.style.width as keyof typeof natural;
+        if (size in natural && this.cellIndex === 0) measured.push(size);
+        return { width: natural[size]?.[this.cellIndex] ?? 0 } as DOMRect;
+      });
+    let available = 800;
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => available);
+    const observers: ResizeObserverCallback[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const resizeTo = (width: number) => {
+      available = width;
+      act(() => observers.forEach((notify) => notify([], {} as ResizeObserver)));
+    };
+    const cols = (table: HTMLTableElement) =>
+      Array.from(table.querySelectorAll<HTMLElement>("colgroup col"), (col) => col.style.width);
+    try {
+      const { table } = renderTable();
+      expect(measured).toEqual(["min-content"]);
+      expect(cols(table)).toEqual([]);
+
+      // The columns stop fitting: content widths are read once, then kept.
+      resizeTo(560);
+      expect(measured).toEqual(["min-content", "max-content"]);
+      expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+
+      resizeTo(500);
+      resizeTo(900);
+      expect(cols(table)).toEqual([]);
+      resizeTo(560);
+      expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+      expect(measured).toEqual(["min-content", "max-content"]);
+    } finally {
+      vi.unstubAllGlobals();
       rect.mockRestore();
       clientWidth.mockRestore();
     }
