@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
+    "preparing_download": "ファイルを準備中…",
+    "download_ready": "{{filename}} の準備ができました",
+    "save_file": "保存",
     "copy_contents": "内容をコピー",
     "contents_copied": "内容をコピーしました",
     "copy_failed": "内容をコピーできませんでした",

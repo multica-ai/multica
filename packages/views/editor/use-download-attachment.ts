@@ -7,7 +7,7 @@ import { useWorkspaceSlug } from "@multica/core/paths";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import type { Attachment } from "@multica/core/types";
 import { useT } from "../i18n";
-import { isStandalonePwa } from "../platform/standalone";
+import { isIosStandalonePwa } from "../platform/standalone";
 
 interface DesktopBridge {
   downloadURL?: (u: string) => Promise<void> | void;
@@ -110,41 +110,91 @@ function webDownloadUrl(
   return attachmentDownloadEndpoint(attachmentId, workspaceSlug);
 }
 
-type ShareOutcome = "shared" | "cancelled" | "unavailable";
-
-// Hands the file to the system share sheet ("Save to Files", "Open in…").
-//
-// An installed PWA has no browser chrome, and iOS ignores `download` there for
-// PDFs and images: the navigation replaces the whole window with the file and
-// the reader cannot get back. The share sheet is the one exit that keeps the
-// app on screen. It needs the bytes in JS, so this goes through the
-// authenticated byte fetch; where that fetch is blocked (storage that 302s to a
-// host without CORS) or the browser cannot share files, the caller falls back.
-async function shareAttachmentFile(
+// Reads the file for the system share sheet ("Save to Files", "Open in…"), or
+// null when the sheet cannot take it: no Web Share, a file type it refuses, or
+// a byte fetch the storage blocks (a 302 to a host without CORS).
+async function readShareableFile(
   attachmentId: string,
   fresh: Attachment,
-): Promise<ShareOutcome> {
+): Promise<File | null> {
   if (typeof navigator.share !== "function" || typeof navigator.canShare !== "function") {
-    return "unavailable";
+    return null;
   }
-  let file: File;
   try {
     const blob = await api.getAttachmentBlob(attachmentId);
-    file = new File([blob], fresh.filename, {
+    const file = new File([blob], fresh.filename, {
       type: fresh.content_type || blob.type,
     });
+    return navigator.canShare({ files: [file] }) ? file : null;
   } catch {
-    return "unavailable";
+    return null;
   }
-  if (!navigator.canShare({ files: [file] })) return "unavailable";
+}
+
+// "needs-tap": iOS refused because the tap that started the download expired
+// while the bytes loaded. Only a new tap can finish the step.
+type DeliverOutcome = "done" | "needs-tap";
+
+async function shareFile(file: File): Promise<DeliverOutcome | "unavailable"> {
   try {
-    await navigator.share({ files: [file], title: fresh.filename });
-    return "shared";
+    await navigator.share({ files: [file], title: file.name });
+    return "done";
   } catch (err) {
+    if (!(err instanceof DOMException)) return "unavailable";
     // Dismissing the sheet is the reader's answer, not a failure.
-    if (err instanceof DOMException && err.name === "AbortError") return "cancelled";
+    if (err.name === "AbortError") return "done";
+    if (err.name === "NotAllowedError") return "needs-tap";
     return "unavailable";
   }
+}
+
+// Opens the file in a window of its own, leaving the app's window in place.
+// False when the popup blocker refused. Not via the "noopener" feature: with it
+// window.open always returns null, which would hide a block.
+function openSeparateWindow(url: string): boolean {
+  const opened = window.open(url, "_blank");
+  if (!opened) return false;
+  opened.opener = null;
+  return true;
+}
+
+// Saving from an iOS home-screen app, which has no browser chrome and only one
+// window: a plain `<a download>` would replace it with the file. The share sheet
+// keeps the app on screen; without it the file opens in a separate window.
+//
+// Both steps need the reader's tap to still be fresh, and reading the file can
+// outlast it (iOS then refuses with NotAllowedError, and blocks the window). So
+// a refused step is offered again behind a toast button, whose tap is new.
+async function saveFromIosStandalone(
+  attachmentId: string,
+  fresh: Attachment,
+  url: string,
+  copy: { preparing: string; ready: string; save: string },
+  failed: () => void,
+): Promise<void> {
+  const loading = toast.loading(copy.preparing);
+  const file = await readShareableFile(attachmentId, fresh);
+  toast.dismiss(loading);
+
+  const deliver = async (): Promise<DeliverOutcome> => {
+    if (file) {
+      const outcome = await shareFile(file);
+      if (outcome !== "unavailable") return outcome;
+    }
+    return openSeparateWindow(url) ? "done" : "needs-tap";
+  };
+
+  if ((await deliver()) === "done") return;
+  toast(copy.ready, {
+    action: {
+      label: copy.save,
+      onClick: () => {
+        void deliver().then((outcome) => {
+          if (outcome !== "done") failed();
+        });
+      },
+    },
+  });
 }
 
 // Detected at call time, not module load — the bridge is injected by the
@@ -173,9 +223,10 @@ function hasDesktopDownloadBridge(): boolean {
  *   proxy selection, so large files stay in the browser's native download
  *   pipeline.
  *
- * - **Installed PWA** (home-screen web app, no browser chrome): fetches the
+ * - **iOS home-screen app** (no browser chrome, one window): fetches the
  *   bytes and opens the system share sheet instead, so the app stays on
- *   screen; when sharing is unavailable the file opens in a new window.
+ *   screen; when sharing is unavailable the file opens in a separate window.
+ *   Installed apps on other platforms download natively and take the Web path.
  *
  * - **Desktop**: uses `desktopAPI.downloadURL()` which invokes Electron's
  *   native `webContents.downloadURL()`, showing a save dialog and saving
@@ -244,12 +295,18 @@ export function useDownloadAttachment(
           failed();
           return;
         }
-        if (isStandalonePwa()) {
-          const outcome = await shareAttachmentFile(attachmentId, fresh);
-          if (outcome !== "unavailable") return;
-          // Cannot share: hand the file to a separate browsing context rather
-          // than navigating this one, which is the only window the app has.
-          window.open(url, "_blank", "noopener,noreferrer");
+        if (isIosStandalonePwa()) {
+          await saveFromIosStandalone(
+            attachmentId,
+            fresh,
+            url,
+            {
+              preparing: t(($) => $.attachment.preparing_download),
+              ready: t(($) => $.attachment.download_ready, { filename: fresh.filename }),
+              save: t(($) => $.attachment.save_file),
+            },
+            failed,
+          );
           return;
         }
         triggerBrowserDownload(url);

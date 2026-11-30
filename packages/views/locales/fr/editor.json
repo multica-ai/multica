@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "Impossible d'obtenir un lien de téléchargement. Réessayez dans un instant.",
+    "preparing_download": "Préparation du fichier…",
+    "download_ready": "{{filename}} est prêt",
+    "save_file": "Enregistrer",
     "copy_contents": "Copier le contenu",
     "contents_copied": "Contenu copié",
     "copy_failed": "Impossible de copier le contenu",

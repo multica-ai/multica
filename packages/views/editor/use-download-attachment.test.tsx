@@ -25,11 +25,32 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    loading: vi.fn(() => "loading-toast"),
+    dismiss: vi.fn(),
+  }),
 }));
 
+const ATTACHMENT_COPY = {
+  download_failed: "Couldn't fetch a download link. Try again in a moment.",
+  preparing_download: "Preparing file...",
+  download_ready: "{{filename}} is ready",
+  save_file: "Save",
+};
+
 vi.mock("../i18n", () => ({
-  useT: () => ({ t: (sel: (s: { attachment: { download_failed: string } }) => string) => sel({ attachment: { download_failed: "Couldn't fetch a download link. Try again in a moment." } }) }),
+  useT: () => ({
+    t: (
+      sel: (s: { attachment: typeof ATTACHMENT_COPY }) => string,
+      vars?: Record<string, string>,
+    ) =>
+      sel({ attachment: ATTACHMENT_COPY }).replace(
+        /\{\{(\w+)\}\}/g,
+        (_, key: string) => vars?.[key] ?? "",
+      ),
+  }),
 }));
 
 import { useDownloadAttachment } from "./use-download-attachment";
@@ -553,7 +574,8 @@ describe("useDownloadAttachment (desktop)", () => {
   });
 });
 
-describe("useDownloadAttachment (installed PWA)", () => {
+
+describe("useDownloadAttachment (iOS home-screen app)", () => {
   const record = {
     id: "att-1",
     url: "https://static.example.test/report.pdf",
@@ -564,6 +586,7 @@ describe("useDownloadAttachment (installed PWA)", () => {
   };
   const shareMock = vi.fn();
   const canShareMock = vi.fn(() => true);
+  const toastMock = toast as unknown as ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     Object.defineProperty(navigator, "standalone", {
@@ -592,8 +615,8 @@ describe("useDownloadAttachment (installed PWA)", () => {
     }
   });
 
-  async function run() {
-    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  async function run(openResult: Window | null = {} as Window) {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => openResult);
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
@@ -604,9 +627,26 @@ describe("useDownloadAttachment (installed PWA)", () => {
     return { openSpy, clickSpy };
   }
 
+  // The "File is ready" toast offered when iOS refused a step; its button is
+  // the reader's fresh tap.
+  async function tapReadyToast() {
+    expect(toastMock).toHaveBeenCalledWith(
+      "report.pdf is ready",
+      expect.objectContaining({ action: expect.objectContaining({ label: "Save" }) }),
+    );
+    const { action } = toastMock.mock.calls[0]![1] as {
+      action: { onClick: () => void };
+    };
+    await act(async () => {
+      action.onClick();
+    });
+  }
+
   it("hands the file to the share sheet instead of navigating the window", async () => {
     const { openSpy, clickSpy } = await run();
 
+    expect(toast.loading).toHaveBeenCalledWith("Preparing file...");
+    expect(toast.dismiss).toHaveBeenCalledWith("loading-toast");
     expect(getAttachmentBlobMock).toHaveBeenCalledWith("att-1");
     expect(shareMock).toHaveBeenCalledOnce();
     const shared = (shareMock.mock.calls[0]![0] as { files: File[] }).files;
@@ -615,6 +655,7 @@ describe("useDownloadAttachment (installed PWA)", () => {
     expect(shared[0]!.type).toBe("application/pdf");
     expect(clickSpy).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalled();
   });
 
   it("treats dismissing the share sheet as an answer, not a failure", async () => {
@@ -623,7 +664,31 @@ describe("useDownloadAttachment (installed PWA)", () => {
 
     expect(clickSpy).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("offers the share sheet again behind a fresh tap when the first tap expired while the file loaded", async () => {
+    shareMock.mockRejectedValueOnce(new DOMException("no activation", "NotAllowedError"));
+    const { openSpy } = await run();
+
+    expect(shareMock).toHaveBeenCalledOnce();
+    // A popup needs the same expired tap, so it is not tried as a fallback.
+    expect(openSpy).not.toHaveBeenCalled();
+
+    await tapReadyToast();
+    expect(shareMock).toHaveBeenCalledTimes(2);
+    // The retry reuses the bytes already read.
+    expect(getAttachmentBlobMock).toHaveBeenCalledOnce();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("reports a failure when the share sheet refuses the fresh tap too", async () => {
+    shareMock.mockRejectedValue(new DOMException("no activation", "NotAllowedError"));
+    await run();
+    await tapReadyToast();
+
+    expect(toast.error).toHaveBeenCalledOnce();
   });
 
   it("opens a separate window, never the app's own, when files cannot be shared", async () => {
@@ -635,8 +700,21 @@ describe("useDownloadAttachment (installed PWA)", () => {
     expect(openSpy).toHaveBeenCalledWith(
       "https://static.example.test/report.pdf?dl=1",
       "_blank",
-      "noopener,noreferrer",
     );
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("offers the separate window behind a fresh tap when the popup blocker refused it", async () => {
+    canShareMock.mockReturnValue(false);
+    const { openSpy } = await run(null);
+    expect(openSpy).toHaveBeenCalledOnce();
+
+    const opened = {} as Window;
+    openSpy.mockImplementation(() => opened);
+    await tapReadyToast();
+    expect(openSpy).toHaveBeenCalledTimes(2);
+    expect(opened.opener).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("opens a separate window when the bytes cannot be fetched", async () => {
@@ -646,6 +724,7 @@ describe("useDownloadAttachment (installed PWA)", () => {
     expect(shareMock).not.toHaveBeenCalled();
     expect(clickSpy).not.toHaveBeenCalled();
     expect(openSpy).toHaveBeenCalledOnce();
+    expect(toast.dismiss).toHaveBeenCalledWith("loading-toast");
   });
 
   it("opens a separate window when the browser has no share API", async () => {
@@ -666,5 +745,23 @@ describe("useDownloadAttachment (installed PWA)", () => {
     expect(shareMock).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
     expect(clickSpy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the native download in an installed app outside iOS (desktop, Android)", async () => {
+    delete (navigator as unknown as Record<string, unknown>).standalone;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(display-mode: standalone)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      const { openSpy, clickSpy } = await run();
+
+      expect(shareMock).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(clickSpy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

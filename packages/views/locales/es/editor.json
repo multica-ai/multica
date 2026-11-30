@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "No se ha podido obtener un enlace de descarga. Inténtalo de nuevo en un momento.",
+    "preparing_download": "Preparando archivo…",
+    "download_ready": "{{filename}} está listo",
+    "save_file": "Guardar",
     "copy_contents": "Copiar contenido",
     "contents_copied": "Contenido copiado",
     "copy_failed": "No se pudo copiar el contenido",

@@ -93,7 +93,7 @@ import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { openExternal } from "../platform";
 import { isDesktopShell } from "../platform/local-directory";
-import { useIsStandalonePwa } from "../platform/standalone";
+import { useIsIosStandalonePwa } from "../platform/standalone";
 import { useImmersiveMode } from "../platform/use-immersive-mode";
 import { ReadonlyContent } from "./readonly-content";
 import {
@@ -493,9 +493,9 @@ export function AttachmentPreviewModal({
   const slug = useWorkspaceSlug();
   const queryClient = useQueryClient();
   const navigation = useNavigation();
-  // An installed PWA has no tab strip: a second window is a dead end there, so
-  // the viewer overlay is the only place a file opens.
-  const standalonePwa = useIsStandalonePwa();
+  // An iOS home-screen app cannot leave a second window: it is a dead end there,
+  // so the viewer overlay is the only place a file opens.
+  const iosStandalonePwa = useIsIosStandalonePwa();
   // The html kind's current address, for "Open in new tab". Tagged with its
   // file so one document's address never follows the reader to the next.
   const htmlAddressRef = useRef<{ attachmentId: string; address: string } | null>(
@@ -589,7 +589,7 @@ export function AttachmentPreviewModal({
     return workspaces.find((w) => w.id === state.workspaceId)?.slug ?? null;
   })();
   const canOpenInNewTab =
-    kind !== null && !!ownerSlug && !!state.attachmentId && !standalonePwa;
+    kind !== null && !!ownerSlug && !!state.attachmentId && !iosStandalonePwa;
   const handleOpenInNewTab = () => {
     if (!ownerSlug || !state.attachmentId) return;
     const address =

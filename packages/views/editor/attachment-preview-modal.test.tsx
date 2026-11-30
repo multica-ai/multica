@@ -120,8 +120,7 @@ vi.mock("../navigation", () => ({
 }));
 
 vi.mock("../platform/standalone", () => ({
-  useIsStandalonePwa: () => standaloneState.value,
-  isStandalonePwa: () => standaloneState.value,
+  useIsIosStandalonePwa: () => standaloneState.value,
 }));
 
 vi.mock("@multica/core/paths", async (importOriginal) => {
@@ -1321,7 +1320,7 @@ describe("AttachmentPreviewModal — open-in-new-tab", () => {
     expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
   });
 
-  it("does not render the new-tab button in an installed PWA — a second window is a dead end there", async () => {
+  it("does not render the new-tab button in an iOS home-screen app — a second window is a dead end there", async () => {
     standaloneState.value = true;
     getAttachmentTextContentMock.mockResolvedValueOnce({
       text: "<p>hi</p>",

@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
+    "preparing_download": "파일 준비 중...",
+    "download_ready": "{{filename}} 준비 완료",
+    "save_file": "저장",
     "copy_contents": "내용 복사",
     "contents_copied": "내용을 복사했습니다",
     "copy_failed": "내용을 복사하지 못했습니다",

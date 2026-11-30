@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isStandalonePwa } from "./standalone";
+import { isIosStandalonePwa, isStandalonePwa } from "./standalone";
 
 function stubMatchMedia(matches: boolean) {
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -39,5 +39,21 @@ describe("isStandalonePwa", () => {
     stubMatchMedia(true);
     (window as unknown as { desktopAPI: object }).desktopAPI = {};
     expect(isStandalonePwa()).toBe(false);
+  });
+});
+
+describe("isIosStandalonePwa", () => {
+  it("is false in an installed app outside iOS, which only matches the display mode", () => {
+    stubMatchMedia(true);
+    expect(isIosStandalonePwa()).toBe(false);
+  });
+
+  it("follows iOS Safari's navigator.standalone", () => {
+    stubMatchMedia(false);
+    Object.defineProperty(navigator, "standalone", {
+      value: true,
+      configurable: true,
+    });
+    expect(isIosStandalonePwa()).toBe(true);
   });
 });
