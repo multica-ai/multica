@@ -63,10 +63,22 @@ spec:
         {{- include "multica.labels" . | nindent 8 }}
         app.kubernetes.io/component: backend
     spec:
+      {{- with (default dict .Values.backend.serviceAccount) }}
+      {{- if or .create .name }}
+      serviceAccountName: {{ default (include "multica.backend.fullname" $) .name }}
+      {{- end }}
+      {{- end }}
+      # The API never calls the Kubernetes API. IRSA and EKS Pod Identity
+      # project their own token, so AWS credentials still work without this.
+      automountServiceAccountToken: {{ dig "automountServiceAccountToken" false (default dict .Values.backend) }}
       containers:
         - name: backend
           image: "{{ .Values.images.backend.repository }}:{{ $backendImageTag }}"
           imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
+          {{- with .Values.backend.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: 8080
               name: http

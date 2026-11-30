@@ -34,7 +34,6 @@
     "placeholder_named": "{{name}} にメッセージ…",
     "placeholder_default": "メッセージを入力…",
     "send_tooltip": "送信",
-    "queue_send_tooltip": "キューに追加",
     "stop_tooltip": "停止",
     "send_failed_toast": "メッセージを送信できませんでした",
     "send_blocked_toast": "メッセージは送信されませんでした — このエージェントを使用する権限がありません",
@@ -117,8 +116,6 @@
     "row_rename_aria": "チャットセッションの名前を変更",
     "delete_dialog": {
       "title": "チャットを削除",
-      "description_with_title": "\"{{title}}\" とそのメッセージが完全に削除されます。この操作は取り消せません。",
-      "description_default": "このチャットセッションとメッセージは完全に削除されます。この操作は元に戻せません。",
       "cancel": "キャンセル",
       "confirm": "削除",
       "confirming": "削除中..."
@@ -132,8 +129,6 @@
     },
     "stop_dialog": {
       "title": "この実行を停止しますか？",
-      "description_with_title": "\"{{title}}\" の現在のエージェント実行をキャンセルします。生成済みの内容はチャットに残ります。",
-      "description_default": "現在のエージェント実行をキャンセルします。生成済みの内容はチャットに残ります。",
       "cancel": "実行を続ける",
       "confirm": "実行を停止",
       "confirming": "停止中..."
@@ -162,13 +157,7 @@
   },
   "empty_state": {
     "first_time_title": "エージェントとチャット",
-    "first_time_intro": "✨ エージェントはあなたのワークスペースを把握しています —",
-    "first_time_pillars": "タスク、プロジェクト、スキル",
-    "first_time_pillars_suffix": "。",
     "first_time_actions": "要約を頼んだり、今日の予定を立てたり、簡単なタスクを任せたりしてみましょう。",
-    "returning_title_named": "こんにちは、{{name}} です",
-    "returning_title_default": "Multica へようこそ",
-    "returning_subtitle": "こう聞いてみましょう",
     "chat_with_named": "{{name}} とチャット"
   },
   "conversation_starters": {
@@ -248,7 +237,6 @@
     "you_prefix": "あなた：",
     "no_messages": "メッセージはまだありません",
     "no_response_preview": "テキスト返信なし",
-    "quick_agents": "よく使う Agent",
     "add": "追加",
     "waiting": "返信待ち",
     "pin": "ピン留め",
