@@ -9172,6 +9172,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
 	runtimeBriefWritten := err == nil
 	if err != nil {
+		if execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("write runtime brief rule files: %w", err)
+		}
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)
 	}
 	if env.LocalWorktree != nil {
@@ -9704,6 +9707,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
 		freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+		if briefErr != nil && execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("rewrite runtime brief rule files for fresh retry: %w", briefErr)
+		}
 		if briefErr != nil {
 			taskLog.Warn("execenv: re-inject cold runtime config for fresh retry failed (non-fatal)", "error", briefErr)
 		} else {

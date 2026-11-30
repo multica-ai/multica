@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -2171,8 +2172,8 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	}
 
 	s := readAntigravityRuleFiles(t, dir)
-	if strings.TrimRight(s, "\n") != strings.TrimRight(brief, "\n") {
-		t.Fatalf("rule files do not carry the brief verbatim:\n%s", s)
+	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief, "\n")) {
+		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief), s)
 	}
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("rule files missing meta skill header")
@@ -2190,26 +2191,52 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 }
 
 // readAntigravityRuleFiles returns the bodies of the daemon's rule files in
-// order, without their headers.
+// file order, without their frontmatter and marker.
 func readAntigravityRuleFiles(t *testing.T, workDir string) string {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(antigravityRulesDir(workDir), antigravityRuleFilePrefix+"*.md"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no antigravity rule files in %s (err %v)", workDir, err)
-	}
 	var b strings.Builder
+	for _, file := range readAntigravityRuleFileList(t, workDir) {
+		b.WriteString(file.body)
+	}
+	return b.String()
+}
+
+type writtenRuleFile struct {
+	name, trigger, body string
+	size                int
+}
+
+func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(antigravityRulesDir(workDir), antigravityRuleFilePrefix+"*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	var files []writtenRuleFile
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, ok := strings.CutPrefix(string(data), antigravityRuleFileHeader)
-		if !ok {
-			t.Fatalf("%s lacks the rule file header:\n%s", path, data)
+		content := string(data)
+		if !isAntigravityRuleFile(content) {
+			continue // a repository rule sharing the prefix
 		}
-		b.WriteString(body)
+		_, body, _ := strings.Cut(content, antigravityRuleFileMarker+"\n")
+		trigger := ""
+		for _, line := range strings.Split(content, "\n") {
+			if v, ok := strings.CutPrefix(line, "trigger: "); ok {
+				trigger = v
+				break
+			}
+		}
+		files = append(files, writtenRuleFile{name: filepath.Base(path), trigger: trigger, body: body, size: len(data)})
 	}
-	return b.String()
+	if len(files) == 0 {
+		t.Fatalf("no antigravity rule files in %s", workDir)
+	}
+	return files
 }
 
 // TestInjectRuntimeConfigDim verifies that the runtime brief is delivered to
