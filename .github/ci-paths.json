@@ -54,6 +54,7 @@
     "server/**",
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
+    "packages/views/locales/en/inbox.json",
     ".multica/environments.toml",
     "examples/plugins/**",
     ".env.example",
