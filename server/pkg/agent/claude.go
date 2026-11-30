@@ -235,6 +235,10 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		sawResult := turn.sawResult
 		resultIsError := turn.resultIsError
 		terminalReasonError := turn.terminalReasonError
+		if turn.emptyResumeExpired || (turn.emptyResumeTimer != nil && !sawResult && runCtx.Err() == nil) {
+			terminalReasonError = "Claude returned an empty result while resuming; no answer to the current prompt was confirmed"
+		}
+		turn.stopEmptyResumeTimer()
 		sawAsyncLaunch := turn.sawAsyncLaunch
 		sessionID := turn.sessionID
 		lastAssistantText := turn.lastAssistantText
@@ -435,6 +439,8 @@ type claudeTurn struct {
 	// commands do meanwhile (folded in, cancelled).
 	otherCommandStarted      bool
 	ownCommandStarted        bool
+	emptyResumeTimer         *time.Timer
+	emptyResumeExpired       bool
 	lastAssistantText        string
 	finalResultText          string
 	sawResult                bool
@@ -454,6 +460,32 @@ type claudeTurn struct {
 	unreadableAssistantCount int
 }
 
+// Called under mu. Keep the hook responder attached while Claude processes the
+// actual prompt after a transcript-only notification. A CLI that leaves stdin
+// open without ever starting the prompt must eventually report failure.
+func (t *claudeTurn) waitAfterEmptyResume(grace time.Duration) {
+	if t.emptyResumeTimer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(grace, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.emptyResumeTimer == timer {
+			t.emptyResumeExpired = true
+			t.cancel()
+		}
+	})
+	t.emptyResumeTimer = timer
+}
+
+func (t *claudeTurn) stopEmptyResumeTimer() {
+	if t.emptyResumeTimer != nil {
+		t.emptyResumeTimer.Stop()
+		t.emptyResumeTimer = nil
+	}
+}
+
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	t.mu.Lock()
 	t.eventCount++
@@ -461,9 +493,13 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "stream_event":
 		if msg.ParentToolUseID == "" {
 			t.coalescer.handleEvent(msg.Event)
+			if t.coalescer.hasStreamedText() || t.coalescer.hasStreamedThinking() {
+				t.stopEmptyResumeTimer()
+			}
 		}
 		t.mu.Unlock()
 	case "assistant":
+		t.stopEmptyResumeTimer()
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
@@ -501,6 +537,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		if msg.State == "started" && !t.ownCommandStarted {
 			if msg.CommandUUID == t.commandUUID {
 				t.ownCommandStarted = true
+				t.stopEmptyResumeTimer()
 				// Text streamed by an earlier command must not become this
 				// turn's fallback output.
 				t.coalescer.flushAll()
@@ -521,13 +558,27 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			)
 			return
 		}
+		reason := claudeTerminalReasonFailure(msg.TerminalReason, msg.ResultText)
+		if reason == "" {
+			reason = claudeRefusalFailure(msg.StopReason, t.sawRefusalNoFallback, msg.IsError, msg.ResultText)
+		}
+		// A resumed CLI can finish an orphan task notification without a
+		// command_lifecycle frame. The next UserPromptSubmit still needs its
+		// hook reply, even when the notification's result says success.
+		if t.opts.ResumeSessionID != "" && t.assistantEventCount == 0 && !msg.IsError && reason == "" {
+			if strings.HasPrefix(msg.ResultText, "UserPromptSubmit operation blocked by hook") {
+				reason = msg.ResultText
+			} else if strings.TrimSpace(msg.ResultText) == "" && !t.coalescer.hasStreamedText() && !t.coalescer.hasStreamedThinking() {
+				t.waitAfterEmptyResume(45 * time.Second)
+				t.mu.Unlock()
+				return
+			}
+		}
+		t.stopEmptyResumeTimer()
 		t.sawResult = true
 		t.finalResultText = msg.ResultText
 		t.resultIsError = msg.IsError
-		t.terminalReasonError = claudeTerminalReasonFailure(msg.TerminalReason, msg.ResultText)
-		if t.terminalReasonError == "" {
-			t.terminalReasonError = claudeRefusalFailure(msg.StopReason, t.sawRefusalNoFallback, msg.IsError, msg.ResultText)
-		}
+		t.terminalReasonError = reason
 		if msg.SessionID != "" {
 			t.sessionID = msg.SessionID
 		}

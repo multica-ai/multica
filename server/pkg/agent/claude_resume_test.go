@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -84,6 +85,38 @@ func TestClaudeResumeIgnoresResultOfReRunInterruptedTurn(t *testing.T) {
 		}
 	})
 
+	for _, pooled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("notification before prompt pooled=%t", pooled), func(t *testing.T) {
+			var pool *WarmSessionPool
+			if pooled {
+				pool = NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 1, Logger: discard})
+				defer pool.Close()
+			}
+			r := runVariant("notification", pool, "three decisions", "claude-resumed")
+			if r.Status != "completed" || r.Output != "reply to three decisions" {
+				t.Fatalf("notification consumed the prompt: %+v", r)
+			}
+		})
+	}
+	t.Run("tools with empty final text", func(t *testing.T) {
+		r := runVariant("tools_only", nil, "three decisions", "claude-resumed")
+		if r.Status != "completed" {
+			t.Fatalf("legitimate tool-only turn: %+v", r)
+		}
+	})
+	t.Run("blocked prompt", func(t *testing.T) {
+		r := runVariant("blocked_hook", nil, "three decisions", "claude-resumed")
+		if r.Status != "failed" || !strings.Contains(r.Error, "blocked by hook") {
+			t.Fatalf("hook failure: %+v", r)
+		}
+	})
+	t.Run("only empty notification before EOF", func(t *testing.T) {
+		r := runVariant("notification_eof", nil, "three decisions", "claude-resumed")
+		if r.Status != "failed" || !strings.Contains(r.Error, "empty result") {
+			t.Fatalf("unanswered prompt: %+v", r)
+		}
+	})
+
 	t.Run("one-shot", func(t *testing.T) {
 		r := run(nil, "first message", "claude-resumed")
 		if r.Status != "completed" || r.Output != "reply to first message" {
@@ -111,6 +144,22 @@ func TestClaudeResumeIgnoresResultOfReRunInterruptedTurn(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed > 5*time.Second {
 			t.Fatalf("turn took %s; the error result was ignored until timeout", elapsed)
+		}
+	})
+}
+
+func TestClaudeEmptyResumeWaitIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		turn := claudeTurn{cancel: cancel}
+		turn.mu.Lock()
+		turn.waitAfterEmptyResume(time.Second)
+		turn.mu.Unlock()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if ctx.Err() == nil || !turn.emptyResumeExpired {
+			t.Fatal("unanswered prompt did not expire")
 		}
 	})
 }
@@ -179,6 +228,17 @@ func runFakeClaudeResumeInterruptedTurn() {
 		return id, text
 	}
 	command := func(id, prompt string, n int) {
+		if variant == "blocked_hook" {
+			emit(map[string]any{"type": "result", "subtype": "success", "result": "UserPromptSubmit operation blocked by hook: callback timed out"})
+			return
+		}
+		if variant == "tools_only" {
+			emit(map[string]any{"type": "assistant", "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "call", "name": "Bash", "input": map[string]any{}}},
+			}})
+			emit(map[string]any{"type": "result", "subtype": "success", "result": ""})
+			return
+		}
 		if variant == "cancelled_fold" {
 			lifecycle(id, "started")
 			if !hook(fmt.Sprintf("ups-%d", n), "UserPromptSubmit") {
@@ -218,7 +278,17 @@ func runFakeClaudeResumeInterruptedTurn() {
 	} else {
 		queued = append(queued, first)
 	}
-	if slices.Contains(os.Args, "--resume") && variant == "folded" {
+	if variant == "notification" || variant == "notification_eof" || variant == "blocked_hook" || variant == "tools_only" {
+		if len(queued) == 0 {
+			queued = append(queued, next(func(f map[string]any) bool { return f["type"] == "user" }, 5*time.Second))
+		}
+		// A transcript-only CLI notification can finish before the SDK prompt,
+		// without reporting a foreign command_lifecycle started frame.
+		emit(map[string]any{"type": "result", "subtype": "success", "result": ""})
+		if variant == "notification_eof" {
+			return
+		}
+	} else if slices.Contains(os.Args, "--resume") && variant == "folded" {
 		lifecycle("re-run-of-cut-off-turn", "started")
 		if !hook("ups-0", "UserPromptSubmit") {
 			os.Exit(32)
