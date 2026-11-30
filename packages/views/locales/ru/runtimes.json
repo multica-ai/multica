@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Среды выполнения",
-    "connect_remote": "Добавить машину",
     "scope_mine": "Мои",
     "scope_all": "Все",
     "live": "В реальном времени",
-    "live_tooltip": "Обновления в реальном времени · обнаружение офлайна до 75 с",
     "filter_all": "Все",
-    "filter_all_description": "Все среды выполнения в этом представлении",
     "empty": {
       "title": "Пока нет сред выполнения",
       "hint": "Приложение для компьютера обнаружит этот компьютер автоматически. Другие машины добавляйте здесь."
@@ -85,42 +82,21 @@
       "online": "В сети",
       "issues": "Проблемы"
     },
-    "section_local": "Локальные",
-    "section_remote": "Удалённые",
-    "section_cloud": "Облачные",
     "this_machine": "Эта машина",
-    "local_badge": "Локально · этот компьютер",
-    "pending_custom_runtimes": "Ожидающие пользовательские среды выполнения",
     "daemon_title": "Демон",
-    "busy_count_one": "{{count}} занята",
-    "busy_count_other": "{{count}} заняты",
-    "no_matches_title": "Машин не найдено",
-    "no_matches_hint": "Нет машин, соответствующих текущему поиску или фильтру.",
-    "select_machine": "Выберите машину, чтобы посмотреть её среды выполнения.",
-    "select_runtime": "Встроенные среды выполнения появляются автоматически. Выберите одну для настроек или добавьте пользовательскую команду.",
     "no_runtimes_title": "Нет зарегистрированных сред выполнения",
     "no_runtimes_hint": "Запустите или переподключите демон этой машины. Установленные на ней CLI-среды выполнения появятся здесь автоматически.",
     "not_found_title": "Машина не найдена",
     "not_found_hint": "Возможно, она офлайн, удалена или больше вам недоступна.",
     "metrics": {
       "runtimes": "Среды выполнения",
-      "runtimes_hint_one": "{{count}} в сети",
-      "runtimes_hint_other": "{{count}} в сети",
       "health": "Состояние",
-      "health_clear": "Проблем нет",
-      "health_issues_one": "{{count}} проблема",
-      "health_issues_other": "{{count}} проблемы",
       "workload": "Нагрузка",
-      "workload_value_idle": "Простаивает",
       "workload_idle": "Всё простаивает",
       "workload_hint": "{{running}} выполняется · {{queued}} в очереди",
       "cli": "CLI",
       "cloud_worker": "Облачный узел",
-      "local_daemon": "Локальный демон",
-      "runtimes_hint_few": "{{count}} в сети",
-      "runtimes_hint_many": "{{count}} в сети",
-      "health_issues_few": "{{count}} проблемы",
-      "health_issues_many": "{{count}} проблем"
+      "local_daemon": "Локальный демон"
     },
     "rename": "Переименовать машину",
     "rename_dialog": {
@@ -134,9 +110,7 @@
       "toast_saved": "Машина переименована",
       "toast_cleared": "Имя машины очищено",
       "toast_failed": "Не удалось переименовать машину"
-    },
-    "busy_count_few": "{{count}} заняты",
-    "busy_count_many": "{{count}} занято"
+    }
   },
   "health": {
     "online": {
@@ -336,15 +310,13 @@
       "disk_size": "Размер диска (ГиБ)",
       "image_id": "ID образа (AMI)",
       "subnet_id": "Subnet ID",
-      "key_name": "Пара SSH-ключей",
-      "bootstrap_pat": "Токен инициализации (PAT)"
+      "key_name": "Пара SSH-ключей"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "Тип инстанса обязателен",
       "disk_size_invalid": "Размер диска должен быть положительным целым числом"
     }
   },
@@ -402,13 +374,11 @@
     "col_cost": "Стоимость · 7 дн.",
     "col_cli": "CLI",
     "cost_delta_flat": "без изменений",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Действия со строкой",
     "edit_action": "Изменить пользовательскую среду выполнения",
     "delete_action": "Удалить",
     "delete_profile_action": "Удалить из рабочего пространства",
     "delete_permission_hint": "Удалить эту среду выполнения могут только её владелец и администраторы рабочего пространства",
-    "delete_admin_hint": "Удалить среду выполнения могут только её владелец и администраторы рабочего пространства.",
     "badge_builtin": "Встроенная",
     "badge_custom": "Пользовательская",
     "badge_registering": "Регистрация",

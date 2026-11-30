@@ -56,7 +56,10 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if actorID.Valid {
 		decisionContext = []byte(`{"manual_issue_dispatch":true}`)
 	}
-	overlay := s.buildRuntimeMCPOverlay(ctx, actorID, agent)
+	overlay, err := s.buildRuntimeMCPOverlay(ctx, actorID, agent)
+	if err != nil {
+		return err
+	}
 	task, err := s.Queries.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agent.ID,

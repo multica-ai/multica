@@ -752,7 +752,10 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return commit()
 	}
-	overlay := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	if err != nil {
+		return err
+	}
 	source, delegatedFrom, _, _ := attributionCreateParams(attr)
 	usageSquadID := current.SquadID
 	if !usageSquadID.Valid {

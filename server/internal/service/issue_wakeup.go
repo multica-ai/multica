@@ -998,7 +998,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	var overlay runtimeMCPOverlayData
 	if candidate.ID.Valid && s.authorize(ctx, s.Tasks.Queries, prev.WorkspaceID, prev.CreatedBy, candidate) == nil {
-		overlay = s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		built, err := s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		if err != nil {
+			return err
+		}
+		overlay = built
 	}
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {

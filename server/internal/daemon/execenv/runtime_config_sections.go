@@ -817,9 +817,9 @@ func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv
 func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n")
-	b.WriteString("`--status todo` starts an agent-assigned child immediately; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
+	b.WriteString("`--status todo` starts an agent-assigned child once nothing it waits on (an earlier stage, a `--blocked-by` issue) is unfinished; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
 	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
-		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, serial chains, promotion, and stage wake semantics.")
+		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
 	b.WriteString("\n\n")
 }
@@ -945,9 +945,11 @@ func writeMentions(b *strings.Builder, docsEnabled bool) {
 	// The notify caveat is scoped to FOLLOWERS on
 	// purpose — for a human who does not follow the issue, a mention is
 	// exactly how they find out, and that escalation must stay available
-	// (Elon's review catch on #7245). The cost asymmetry line is what breaks
-	// the ambiguous middle.
-	b.WriteString("A mention pulls someone into work they are not doing yet: escalate to a human owner, hand another agent a concrete new sub-task, loop someone in because the user asked. It is not needed merely to notify — followers of the issue already see your comment, and completion notifications are platform-owned. Nor is it how a name is written — crediting a decision or citing someone's earlier point is prose about them, not work for them; the link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent enqueues a paid run whose only possible reply is another courtesy; a missed mention costs one follow-up ask, a stray one costs a run. Silence ends conversations.\n\n")
+	// (Elon's review catch on #7245). It does not say "of the issue": doc
+	// discussion runs get this section too, and there the people already
+	// notified are the discussion's earlier writers (NotifyDocComment). The
+	// cost asymmetry line is what breaks the ambiguous middle.
+	b.WriteString("A mention pulls someone into work they are not doing yet: escalate to a human owner, hand another agent a concrete new sub-task, loop someone in because the user asked. It is not needed merely to notify — followers already see your comment, and completion notifications are platform-owned. Nor is it how a name is written — crediting a decision or citing someone's earlier point is prose about them, not work for them; the link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent enqueues a paid run whose only possible reply is another courtesy; a missed mention costs one follow-up ask, a stray one costs a run. Silence ends conversations.\n\n")
 }
 
 // writeAttachments emits the Attachments pointer.
@@ -1085,8 +1087,45 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 // Workflow, Always Use CLI, Output — are shared by every kind and emitted
 // unconditionally (or gated by their own data preconditions).
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
+	brief, _ := buildMetaSkillSegments(provider, ctx)
+	return brief
+}
+
+// briefSegmentKind tags a span of the runtime brief by role, for runtimes
+// that receive the brief as several files (see runtime_config_rules.go).
+type briefSegmentKind int
+
+const (
+	// briefSegmentRules is platform behavior every run must follow.
+	briefSegmentRules briefSegmentKind = iota
+	// briefSegmentIdentity is the agent's identity: its role, permissions and
+	// limits, user-provided.
+	briefSegmentIdentity
+	// briefSegmentContext is the requesting user and the workspace, project
+	// and repository context.
+	briefSegmentContext
+	// briefSegmentReference is the command catalogue, looked up on demand.
+	briefSegmentReference
+)
+
+type briefSegment struct {
+	kind briefSegmentKind
+	text string
+}
+
+// buildMetaSkillSegments builds the brief and reports, in order, the spans
+// that make it up. The spans concatenate to the brief.
+func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
 	var b strings.Builder
-	kind := classifyTask(ctx)
+	var segments []briefSegment
+	start, kind := 0, briefSegmentRules
+	mark := func(next briefSegmentKind) {
+		if b.Len() > start {
+			segments = append(segments, briefSegment{kind: kind, text: b.String()[start:]})
+		}
+		start, kind = b.Len(), next
+	}
+	taskKind := classifyTask(ctx)
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so
@@ -1095,34 +1134,40 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	// (daemon.BuildPrompt) instead. See MUL-5377.
 	writeHeader(&b)
 	writeBackgroundTaskSafetySlim(&b, provider)
+	mark(briefSegmentIdentity)
 	writeAgentIdentity(&b, ctx)
+	mark(briefSegmentContext)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
 
-	switch kind {
+	mark(briefSegmentReference)
+	switch taskKind {
 	case kindQuickCreate:
 		writeAvailableCommandsQuickCreate(&b)
 	default:
 		writeAvailableCommands(&b, ctx)
 	}
+	mark(briefSegmentRules)
 	writeIssueBodyFormatting(&b)
 
-	if kind == kindIssue {
+	if taskKind == kindIssue {
 		writeCommentFormatting(&b)
 	}
 
-	if kind != kindQuickCreate {
+	mark(briefSegmentContext)
+	if taskKind != kindQuickCreate {
 		writeRepositories(&b, ctx)
 	}
 
 	writeProjectContext(&b, ctx)
 
-	if kind == kindIssue {
+	mark(briefSegmentRules)
+	if taskKind == kindIssue {
 		writeInstructionPrecedence(&b)
 	}
 
 	writeWorkflowHeader(&b)
-	switch kind {
+	switch taskKind {
 	case kindChat:
 		writeWorkflowChat(&b)
 	case kindDocComment:
@@ -1135,7 +1180,7 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 		writeWorkflowIssue(&b, ctx)
 	}
 
-	if kind.hasIssueContext() && ctx.IssueID != "" {
+	if taskKind.hasIssueContext() && ctx.IssueID != "" {
 		writeSubIssueCreation(&b, ctx)
 	}
 
@@ -1144,16 +1189,17 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	// that sidecar is gone (MUL-6984) and the brief is the single index.
 	writeSkills(&b, provider, ctx)
 
-	if kind == kindIssue {
+	if taskKind == kindIssue {
 		writeMentions(&b, ctx.DocsEnabled)
 		writeAttachments(&b)
 	}
-	if kind == kindDocComment {
+	if taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled)
 	}
 
 	writeAlwaysUseCLI(&b)
-	writeOutput(&b, kind, ctx)
+	writeOutput(&b, taskKind, ctx)
+	mark(briefSegmentRules)
 
-	return b.String()
+	return b.String(), segments
 }

@@ -4,7 +4,6 @@
     "new_agent": "Новый агент",
     "search": "Поиск агентов",
     "show_archived": "Показать архивные ({{count}}) →",
-    "of_total": "{{visible}} из {{total}}",
     "list_load_failed": "Не удалось загрузить агентов",
     "list_load_failed_default": "Что-то пошло не так при загрузке списка агентов.",
     "try_again": "Повторить",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Мои",
     "all": "Все"
-  },
-  "sort": {
-    "label_recent": "Недавняя активность",
-    "label_name": "Имя",
-    "label_runs": "Больше всего запусков",
-    "label_created": "Недавно созданные"
   },
   "availability": {
     "all": "Все",
@@ -44,7 +37,6 @@
     "overflow_aria_many": "Ещё {{count}} агентов"
   },
   "archived": {
-    "active_link": "Активные агенты",
     "title": "Архивные агенты"
   },
   "empty": {
@@ -63,16 +55,13 @@
     "search_active_filtered": "Ни один агент не соответствует запросу «{{query}}» в этом фильтре.",
     "no_archived": "Пока нет архивных агентов.",
     "search_archived": "Ни один архивный агент не соответствует запросу «{{query}}».",
-    "no_filter_match": "Ни один агент не соответствует этому фильтру.",
-    "search_runtime_filtered": "На «{{machine}}» нет агентов, соответствующих запросу «{{query}}».",
-    "runtime_filtered": "На «{{machine}}» нет агентов."
+    "no_filter_match": "Ни один агент не соответствует этому фильтру."
   },
   "columns": {
     "agent": "Агент",
     "status": "Статус",
     "workload": "Загрузка",
     "runtime": "Среда выполнения",
-    "activity_7d": "Активность (7 дн.)",
     "runs": "Запуски",
     "last_active": "Последняя активность",
     "model": "Модель",
@@ -86,7 +75,6 @@
     "needs_runtime": "Нужна среда выполнения",
     "no_description": "Нет описания",
     "fallback_runtime_cloud": "Облако",
-    "fallback_runtime_local": "Локально",
     "actions_aria": "Действия со строкой",
     "task_count_one": "{{count}} запуск",
     "task_count_other": "{{count}} запуска",
@@ -94,16 +82,9 @@
     "task_count_many": "{{count}} запусков"
   },
   "activity_tooltip": {
-    "created_today": "Создан сегодня",
-    "created_days_ago_one": "Создан {{count}} день назад",
-    "created_days_ago_other": "Создан {{count}} дня назад",
     "last_7_days": "Последние 7 дней",
-    "no_activity": "Нет активности",
     "runs_one": "{{count}} запуск",
     "runs_other": "{{count}} запуска",
-    "failed_suffix": " · {{count}} с ошибкой ({{percent}}%)",
-    "created_days_ago_few": "Создан {{count}} дня назад",
-    "created_days_ago_many": "Создан {{count}} дней назад",
     "runs_few": "{{count}} запуска",
     "runs_many": "{{count}} запусков"
   },
@@ -139,6 +120,7 @@
     "cancel_dialog_confirm": "Отменить все запуски",
     "archive_dialog_title": "Архивировать «{{name}}»?",
     "archive_dialog_description": "Агента нельзя будет назначить или упомянуть, а все активные запуски будут отменены. Вся история сохраняется, и позже вы сможете его восстановить.",
+    "archive_dialog_mika_note": " Предложение «Начать с Mika» не появится, пока Mika не будет восстановлена.",
     "archive_dialog_cancel": "Отмена",
     "archive_dialog_confirm": "Архивировать",
     "cancelled_tasks_toast_few": "Отменено запусков: {{count}}",
@@ -195,33 +177,22 @@
     "qoder_execution_note": "Модель, инструменты и навыки настраиваются у агента в Qoder Cloud Agents.",
     "section_access": "Доступ",
     "section_properties": "Свойства",
-    "section_details": "Сведения",
-    "section_details_hint": "Информация о владении и жизненном цикле только для чтения.",
-    "section_integrations": "Интеграции",
     "prop_runtime": "Среда выполнения",
     "prop_model": "Модель",
     "prop_thinking": "Рассуждения",
     "prop_speed": "Скорость",
-    "prop_visibility": "Видимость",
     "prop_concurrency": "Параллелизм",
     "prop_owner": "Владелец",
     "prop_created": "Создан",
-    "prop_updated": "Обновлён",
     "avatar_label": "Аватар",
     "name_label": "Имя",
     "description_label": "Описание",
-    "change_avatar_aria": "Сменить аватар",
-    "avatar_updated_toast": "Аватар обновлён",
-    "avatar_upload_failed_toast": "Не удалось загрузить аватар",
     "rename_title": "Переименовать агента",
-    "rename_placeholder": "Имя агента",
     "rename_required": "Имя обязательно",
-    "edit_description_title": "Изменить описание",
     "description_placeholder": "Чем занимается этот агент?",
     "cancel": "Отмена"
   },
   "overview": {
-    "attention_title": "Запуски требуют внимания",
     "attention_queued_one": "{{count}} запуск стоит в очереди, пока среда выполнения недоступна.",
     "attention_queued_other": "{{count}} запуска стоят в очереди, пока среда выполнения недоступна.",
     "attention_queued_few": "{{count}} запуска стоят в очереди, пока среда выполнения недоступна.",
@@ -490,12 +461,7 @@
     "description_placeholder": "Чем занимается этот агент?",
     "access": {
       "private_title": "Только я",
-      "private_desc": "Запускать этого агента можете только вы",
-      "public_title": "Общий доступ",
-      "public_desc": "Выберите, кто может запускать этого агента",
-      "public_workspace_option": "Все в этом рабочем пространстве",
-      "public_members_group": "Определённые участники",
-      "public_targets_empty_hint": "Выберите хотя бы один вариант ниже — иначе агент останется приватным."
+      "private_desc": "Запускать этого агента можете только вы"
     },
     "runtime_label": "Среда выполнения",
     "runtime_filter_mine": "Мои",
@@ -509,7 +475,6 @@
     "runtime_no_results": "Совпадающих машин не найдено",
     "runtime_group_online": "{{online}}/{{total}} в сети",
     "duplicate_copy_suffix": " (копия)",
-    "skill_attach_failed_toast": "Агент создан, но не удалось прикрепить навыки: {{error}}",
     "squad_join_failed_toast": "Агент «{{name}}» создан, но не удалось добавить его в команду: {{error}}. Вы можете добавить его вручную в разделе «Участники».",
     "instructions": {
       "label": "Инструкции",
@@ -531,10 +496,7 @@
     },
     "avatar": {
       "change_aria": "Сменить аватар",
-      "upload_aria": "Загрузить аватар",
-      "remove_aria": "Удалить аватар",
-      "select_image_toast": "Пожалуйста, выберите файл изображения.",
-      "upload_failed_toast": "Не удалось загрузить аватар"
+      "remove_aria": "Удалить аватар"
     }
   },
   "conversation_starters": {
@@ -588,8 +550,6 @@
       "char_count_many": "{{count}} символов"
     },
     "env": {
-      "intro_readonly": "Внедряется в процесс агента при запуске. Читать или редактировать значения могут только владельцы и администраторы рабочего пространства; каждый просмотр и изменение записываются в журнал аудита рабочего пространства.",
-      "empty_readonly": "Переменные окружения не настроены.",
       "intro_prefix": "Внедряется в процесс агента при запуске (например, ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -793,9 +753,7 @@
       "empty_title": "Навыки не назначены",
       "remove_failed_toast": "Не удалось удалить навык",
       "add_dialog_title": "Добавить навык",
-      "add_dialog_search_placeholder": "Поиск навыков",
       "add_dialog_empty": "Все навыки рабочего пространства уже назначены.",
-      "add_dialog_no_match": "Нет навыков, соответствующих запросу.",
       "add_dialog_empty_partial": "Больше нечего добавлять — у этого агента уже есть все навыки.",
       "add_dialog_saving": "Добавление…",
       "add_dialog_confirm_default": "Добавить",
@@ -805,9 +763,6 @@
       "add_failed_toast": "Не удалось добавить навык",
       "add_dialog_confirm_few": "Добавить навыков: {{count}}",
       "add_dialog_confirm_many": "Добавить навыков: {{count}}"
-    },
-    "integrations": {
-      "members_note": "Просматривайте каналы сообщений и управляйте ими на странице агента."
     },
     "activity": {
       "status": {
@@ -897,36 +852,31 @@
   "access": {
     "section_title": "Кто может запускать этого агента",
     "tooltip": "Доступ · кто может запускать этого агента",
-    "trigger_private": "Только я",
-    "trigger_workspace": "Рабочее пространство",
     "scope_labels": {
       "workspace": "Рабочее пространство",
       "specific_people": "Определённые участники",
       "owner_only": "Только владелец"
     },
     "trigger_members_empty": "Определённые участники",
-    "trigger_team": "Команда",
     "private_title": "Только я",
     "private_desc": "Запускать этого агента можете только вы",
-    "shared_title": "Общий доступ",
-    "shared_desc": "Выберите рабочее пространство или отдельных участников, которые могут запускать этого агента",
     "shared_target_required": "Перед сохранением выберите хотя бы одного человека.",
     "workspace_title": "Всё рабочее пространство",
     "workspace_desc": "Все участники рабочего пространства могут запускать этого агента",
     "members_title": "Определённые участники",
     "members_desc": "Вы и выбранные вами люди можете запускать этого агента",
     "team_title": "Публично для команды",
-    "team_desc": "Предоставить доступ целой команде",
-    "team_coming_soon": "Скоро",
     "members_group": "Участники",
-    "public_group": "Публичный доступ",
     "owner_only_readonly": "Изменить, кто может запускать этого агента, может только его владелец.",
     "members_empty": "Нет участников рабочего пространства для выбора",
     "composio_switch_hint": "Обратите внимание: у этого агента включены подключённые приложения. Если поделиться им, любой пользователь с доступом сможет использовать эти приложения через этого агента.",
     "trigger_members_count_one": "{{count}} участник",
     "trigger_members_count_few": "{{count}} участников",
     "trigger_members_count_many": "{{count}} участников",
-    "trigger_members_count_other": "{{count}} участников"
+    "trigger_members_count_other": "{{count}} участников",
+    "run_logs_title": "Журналы запусков",
+    "restrict_tool_details_label": "Ограничить сведения об инструментах",
+    "restrict_tool_details_desc": "Входные и выходные данные инструментов в запусках агента видят только его владелец и администраторы рабочего пространства. Остальные видят, какие инструменты запускались и сколько это заняло."
   },
   "profile_card": {
     "unavailable": "Агент недоступен",
@@ -991,7 +941,6 @@
     "copy_workdir": "Скопировать рабочий каталог",
     "copy_project_directory": "Скопировать каталог проекта",
     "close": "Закрыть",
-    "fact_created": "Создан {{time}}",
     "fact_took": "Заняло {{duration}}",
     "details_input": "Вход",
     "details_output": "Выход",
@@ -1013,6 +962,14 @@
     "search_placeholder": "Поиск по этому запуску…",
     "no_matches": "Нет шагов, соответствующих этому запросу.",
     "more_actions": "Ещё",
+    "purge_log": "Очистить журнал запуска",
+    "purge_confirm_title": "Очистить журнал этого запуска?",
+    "purge_confirm_body": "Все шаги, входные и выходные данные инструментов и итоговый ответ агента будут удалены для всех. Статус, длительность и расход запуска сохранятся. Это действие нельзя отменить.",
+    "purge_confirm_action": "Очистить журнал",
+    "purge_cancel": "Отмена",
+    "purge_done": "Журнал запуска очищен",
+    "purge_failed": "Не удалось очистить журнал запуска",
+    "purged_by": "Журнал очистил(а) {{name}} · {{time}}",
     "kind_text": "Агент",
     "kind_tool": "Инструмент",
     "kind_thinking": "Рассуждение",
@@ -1084,7 +1041,12 @@
     "context_receipt_package": "Пакет",
     "context_receipt_instruction_file_bytes": "Файлы инструкций: {{size}}",
     "context_receipt_skill_package_bytes": "Пакеты навыков: {{size}}",
-    "context_receipt_other_file_bytes": "Другие файлы: {{size}}"
+    "context_receipt_other_file_bytes": "Другие файлы: {{size}}",
+    "tool_details_hidden_value": "Скрыто",
+    "tool_details_hidden_title": "Входные и выходные данные инструмента скрыты",
+    "tool_details_hidden_body": "Их видят только владелец этого агента и администраторы рабочего пространства.",
+    "tool_details_hidden_toolbar": "Сведения об инструментах скрыты",
+    "tool_details_restricted_toolbar": "Сведения об инструментах видны только владельцу и администраторам"
   },
   "task_failure": {
     "cancelled_by_system": "Отменено системой",
@@ -1203,5 +1165,9 @@
     "new_app": "Новое приложение для этого агента",
     "adds_app_note": "Ответ добавит {{app}} агенту {{agent}} для будущих запусков.",
     "add_to_agent": "Добавить {{app}} агенту {{agent}}"
+  },
+  "lifecycle": {
+    "danger_zone": "Опасная зона",
+    "restore_label": "Восстановить агента"
   }
 }

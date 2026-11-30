@@ -387,6 +387,34 @@ func TestGetConfigExposesWorkspaceCreationDisabled(t *testing.T) {
 	}
 }
 
+func TestGetConfigExposesAllowPrivateCliCallback(t *testing.T) {
+	fetch := func() map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return cfg
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "")
+	if _, ok := fetch()["allow_private_cli_callback"]; ok {
+		t.Fatal("allow_private_cli_callback must be omitted when disabled")
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "true")
+	raw, ok := fetch()["allow_private_cli_callback"]
+	if !ok || string(raw) != "true" {
+		t.Fatalf("allow_private_cli_callback: want true with env on, got ok=%v raw=%s", ok, raw)
+	}
+}
+
 // TestGetConfigExposesServerVersion verifies /api/config reports the build
 // version main.go stamps into handler.Config via -X main.version on a
 // self-hosted deployment, so operators can confirm what's deployed from the
