@@ -47,6 +47,7 @@ Atualmente o Multica detecta estes comandos:
 | QwenPaw | `qwenpaw` | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) |
 | Amp | `amp` | [Amp CLI](https://ampcode.com/docs/cli) |
 | Factory Droid | `droid` | [Factory Droid](https://docs.factory.com/droid-exec/overview) |
+| Tomcat | `tomcat` | [Versões da CLI do Tomcat](https://github.com/teisun/tomcat-agent/releases/tag/cli-v0.1.97) |
 | Reasonix | `reasonix` | [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) |
 | TRAE CLI | `traecli` | [Site oficial do TRAE](https://www.trae.cn/) |
 | Dim | `dim` | [DimCode](https://dimagent.cn/en/docs/cli) |
@@ -75,6 +76,7 @@ Abaixo da versão mínima, o daemon não registra o runtime correspondente:
 | Grok | 0.2.89 |
 | Qwen Code | 0.20.0 |
 | Factory Droid | 1.8.0 |
+| Tomcat | 0.1.97 |
 | MiniMax Code | 0.1.2 |
 | Muse Code | 1.4.10 |
 | OpenCode | 1.1.54 |
@@ -95,6 +97,15 @@ Após a descoberta, selecione o runtime Amp ao criar um agente e atribua uma tar
 O Multica executa `amp --execute --stream-json --executor local`, envia o prompt via stdin e retoma apenas o ID de thread salvo. O Amp lê `AGENTS.md` e skills do projeto em `.agents/skills/`. Configure MCP no próprio Amp. MCP gerenciado, mensagens complementares ao vivo, `max_turns`, orbs e runners remotos não são suportados. Use o tempo limite da execução para limitar a duração. Sobrescritas de transporte, modo e executor são filtradas; prompts extras, subcomandos e opções não verificadas falham antes da inicialização.
 
 Instalações ausentes e erros de inicialização aparecem como falhas. A ausência de `AMP_API_KEY` falha antes de iniciar. Para erros de autenticação, substitua o token de acesso no ambiente de execução. Apenas um evento terminal `result` bem-sucedido pode publicar uma resposta final; uma saída limpa ou `end_turn` do assistente por si só não pode. O Amp tem até dez segundos para concluir a limpeza após seu resultado terminal. Se o Multica precisar encerrar o processo depois disso, ele mantém a resposta final e registra um aviso; uma saída nativa com código diferente de zero observada durante o período de carência ainda conta como falha. Negações de permissão reportadas pelo Amp aparecem como avisos na transcrição. Verifique `amp.permissions` nas configurações do Amp da máquina de execução se comandos aprovados forem negados em execuções não assistidas. Cancelamento e timeout encerram a árvore de processos local controlada pelo daemon e retêm o ID da thread observado. [Subagentes em segundo plano do Amp](https://ampcode.com/docs/cli/streaming-json) podem sobreviver à saída da CLI no serviço do Amp; o cancelamento remoto deles não está disponível por este adaptador. Evite subagentes assíncronos quando cancelamento estrito for necessário e inspecione eventual trabalho restante na thread salva do Amp.
+
+</Accordion>
+<Accordion title="Tomcat" id="tomcat">
+
+Instale a [CLI do Tomcat 0.1.97 ou posterior](https://github.com/teisun/tomcat-agent/releases/tag/cli-v0.1.97) na máquina do daemon e siga o [guia de configuração](https://github.com/teisun/tomcat-agent#readme) para configurar um modelo. Mantenha as credenciais no Tomcat, fora dos prompts e dos argumentos personalizados. Após atualizar a CLI, reinicie o serviço compartilhado do Tomcat no seu terminal para que ele use a nova versão.
+
+Selecione o runtime Tomcat ao criar um agente. `MULTICA_TOMCAT_PATH` substitui o executável; o modelo do agente tem precedência sobre `MULTICA_TOMCAT_MODEL`. Sem um modelo explícito, novas sessões usam o padrão do Tomcat e sessões retomadas mantêm o modelo salvo. O seletor lê o catálogo local de modelos e níveis de raciocínio, sem chamar o provedor. A opção padrão remove a substituição do nível de raciocínio da sessão.
+
+O Multica executa `tomcat acp`, fornece instruções via `AGENTS.md` e skills em `.agents/skills/`, e encaminha a configuração MCP do agente. Cancelar uma tarefa não encerra o serviço compartilhado do Tomcat. Mensagens complementares ao vivo e `max_turns` não são suportados. A CLI real foi verificada no macOS x86_64 com um provedor de teste local; Linux e Windows não foram verificados com a CLI real.
 
 </Accordion>
 <Accordion title="Factory Droid" id="droid">
