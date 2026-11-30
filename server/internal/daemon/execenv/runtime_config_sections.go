@@ -1098,8 +1098,11 @@ type briefSegmentKind int
 const (
 	// briefSegmentRules is platform behavior every run must follow.
 	briefSegmentRules briefSegmentKind = iota
-	// briefSegmentContext is the agent's identity and the workspace, project
-	// and repository context, much of it user-provided.
+	// briefSegmentIdentity is the agent's identity: its role, permissions and
+	// limits, user-provided.
+	briefSegmentIdentity
+	// briefSegmentContext is the requesting user and the workspace, project
+	// and repository context.
 	briefSegmentContext
 	// briefSegmentReference is the command catalogue, looked up on demand.
 	briefSegmentReference
@@ -1131,8 +1134,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// (daemon.BuildPrompt) instead. See MUL-5377.
 	writeHeader(&b)
 	writeBackgroundTaskSafetySlim(&b, provider)
-	mark(briefSegmentContext)
+	mark(briefSegmentIdentity)
 	writeAgentIdentity(&b, ctx)
+	mark(briefSegmentContext)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
 

@@ -2202,8 +2202,8 @@ func readAntigravityRuleFiles(t *testing.T, workDir string) string {
 }
 
 type writtenRuleFile struct {
-	name, trigger, body string
-	size                int
+	name, trigger, header, body string
+	size                        int
 }
 
 func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile {
@@ -2223,7 +2223,7 @@ func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile
 		if !isAntigravityRuleFile(content) {
 			continue // a repository rule sharing the prefix
 		}
-		_, body, _ := strings.Cut(content, antigravityRuleFileMarker+"\n")
+		header, body, _ := strings.Cut(content, antigravityRuleFileMarker+"\n")
 		trigger := ""
 		for _, line := range strings.Split(content, "\n") {
 			if v, ok := strings.CutPrefix(line, "trigger: "); ok {
@@ -2231,7 +2231,7 @@ func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile
 				break
 			}
 		}
-		files = append(files, writtenRuleFile{name: filepath.Base(path), trigger: trigger, body: body, size: len(data)})
+		files = append(files, writtenRuleFile{name: filepath.Base(path), trigger: trigger, header: header, body: body, size: len(data)})
 	}
 	if len(files) == 0 {
 		t.Fatalf("no antigravity rule files in %s", workDir)

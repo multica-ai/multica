@@ -20,7 +20,7 @@ func longAntigravityContext() TaskContextForEnv {
 // groupedBrief is the brief regrouped the way the rule files order it.
 func groupedBrief(segments []briefSegment) string {
 	var b strings.Builder
-	for _, kind := range []briefSegmentKind{briefSegmentRules, briefSegmentContext, briefSegmentReference} {
+	for _, kind := range antigravityRuleFileOrder {
 		for _, segment := range segments {
 			if segment.kind == kind {
 				b.WriteString(segment.text)
@@ -114,7 +114,7 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 		if file.trigger != "always_on" {
 			t.Errorf("%s trigger = %q, want always_on", file.name, file.trigger)
 		}
-		if file.size > antigravityPlatformRuleFileMaxBytes {
+		if file.size > antigravitySmallRuleFileMaxBytes {
 			t.Errorf("%s is %d bytes; platform rule files must stay small so the budget demotes larger context files first", file.name, file.size)
 		}
 		rules.WriteString(file.body)
@@ -130,8 +130,21 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 		}
 	}
 
-	if len(identity) == 0 || identity[0].trigger != "always_on" {
-		t.Errorf("agent identity must be in always-on rule files: %+v", identity)
+	if len(identity) == 0 {
+		t.Fatal("agent identity is missing from the rule files")
+	}
+	for _, file := range identity {
+		if file.trigger != "always_on" || file.size > antigravitySmallRuleFileMaxBytes {
+			t.Errorf("%s: identity files must be small always-on rules (trigger %q, %d bytes)", file.name, file.trigger, file.size)
+		}
+		if !strings.Contains(file.header, "Agent Identity") {
+			t.Errorf("%s: identity file description must name the Agent Identity so a demoted pointer still says what it is", file.name)
+		}
+	}
+	for _, file := range files {
+		if !strings.Contains(file.header, "\ndescription: \"") {
+			t.Errorf("%s has no quoted description in its frontmatter:\n%s", file.name, file.header)
+		}
 	}
 	if !strings.Contains(identity[len(identity)-1].body, "INSTRUCTIONS-TAIL-CANARY") {
 		t.Error("agent identity lost its tail")
@@ -259,18 +272,28 @@ func TestAntigravityRuleFilesAvoidRepositoryNames(t *testing.T) {
 	}
 }
 
-// The rule files, and the .gitignore that hides them, stay out of a
-// `git add -A` in the user's repository.
+// git run by the agent ignores the rule files, the user's own excludes still
+// apply, and nothing is written into the repository that would also hide the
+// files from agy's file viewer.
 func TestAntigravityRuleFilesStayOutOfCommits(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 	dir := t.TempDir()
+	userExcludes := filepath.Join(t.TempDir(), "user-excludes")
+	if err := os.WriteFile(userExcludes, []byte("secret.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agentEnv := map[string]string{}
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
+		cmd.Env = os.Environ()
+		for k, v := range agentEnv {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -278,15 +301,36 @@ func TestAntigravityRuleFilesStayOutOfCommits(t *testing.T) {
 		return string(out)
 	}
 	git("init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hi\n"), 0o644); err != nil {
-		t.Fatal(err)
+	git("config", "core.excludesFile", userExcludes)
+	for _, name := range []string{"README.md", "secret.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("hi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := InjectRuntimeConfig(dir, "antigravity", longAntigravityContext()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(antigravityRulesDir(dir), ".gitignore")); !os.IsNotExist(err) {
+		t.Fatalf("no .gitignore may be written into the repository, stat err = %v", err)
+	}
+	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, dir, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	git("add", "-A")
 	if staged := git("diff", "--cached", "--name-only"); strings.TrimSpace(staged) != "README.md" {
-		t.Fatalf("git add -A staged runtime files:\n%s", staged)
+		t.Fatalf("git add -A staged more than the user's file:\n%s", staged)
+	}
+}
+
+// GIT_CONFIG_* entries already in the environment are kept.
+func TestExcludeRuntimeRuleFilesFromGitAppendsConfig(t *testing.T) {
+	t.Parallel()
+	agentEnv := map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "x"}
+	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if agentEnv["GIT_CONFIG_COUNT"] != "2" || agentEnv["GIT_CONFIG_KEY_0"] != "user.name" || agentEnv["GIT_CONFIG_KEY_1"] != "core.excludesFile" {
+		t.Fatalf("existing GIT_CONFIG entries must be kept: %v", agentEnv)
 	}
 }
 

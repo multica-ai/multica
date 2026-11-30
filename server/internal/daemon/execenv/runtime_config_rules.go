@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,29 +20,37 @@ import (
 //
 // agy also shares a 20,000-token budget across always-on rules and, over it,
 // replaces the largest files with path pointers. The brief is therefore split
-// by role: platform rules come first in their own small always-on files, the
-// agent's identity and project context follow in separate always-on files,
-// and the command catalogue is a model_decision rule read on demand.
+// by role into small always-on files, platform rules first, then the agent's
+// identity, then workspace and project context; each carries a description
+// that survives demotion. The command catalogue is a model_decision rule read
+// on demand.
 const (
 	// antigravityRuleFilePrefix namespaces the rule files the daemon owns.
 	antigravityRuleFilePrefix = "multica-runtime-"
 	// antigravityRuleFileMaxBytes keeps each file, frontmatter included,
 	// safely under agy's 24,000-byte per-file cap.
 	antigravityRuleFileMaxBytes = 23000
-	// antigravityPlatformRuleFileMaxBytes keeps the platform rule files
-	// smaller than typical context and repository rule files, so an
-	// over-budget rule set demotes those first.
-	antigravityPlatformRuleFileMaxBytes = 8000
+	// antigravitySmallRuleFileMaxBytes keeps the platform rule and identity
+	// files smaller than typical repository rule files, so an over-budget
+	// rule set demotes those first.
+	antigravitySmallRuleFileMaxBytes = 8000
 	// antigravityRuleFileMarker follows the frontmatter of every file the
 	// daemon writes; cleanup only deletes files that carry it.
 	antigravityRuleFileMarker = "<!-- MULTICA-RUNTIME rule file (auto-managed; do not edit) -->"
-	// antigravityReferenceDescription is what agy shows the model for the
-	// on-demand command catalogue.
-	antigravityReferenceDescription = "Multica CLI command reference (the Available Commands section of the Multica runtime instructions). Read it before running a `multica` command whose flags the always-on Multica rules do not spell out."
-	// antigravityRulesGitignore keeps the rule files, and itself, out of
-	// `git add -A` when the workdir is the user's repository.
-	antigravityRulesGitignore = "# MULTICA-RUNTIME rule files (auto-managed; do not edit)\n/" + antigravityRuleFilePrefix + "*.md\n/.gitignore\n"
+	// antigravityGitExcludePattern matches the rule files at any depth, since a
+	// local directory resource can be a subdirectory of the repository.
+	antigravityGitExcludePattern = "**/.agents/rules/" + antigravityRuleFilePrefix + "*.md"
 )
+
+// antigravityRuleDescriptions is what agy shows for each file. It is the only
+// text left when the shared rules budget replaces a file with its path, so it
+// tells the model to read the file.
+var antigravityRuleDescriptions = map[briefSegmentKind]string{
+	briefSegmentRules:     "Multica platform rules for this task: workflow, status, comment formatting, mentions and how to deliver results. Read in full before starting.",
+	briefSegmentIdentity:  "Your Agent Identity for this task: role, permissions and limits, which take priority over the Multica workflow. Read in full before starting.",
+	briefSegmentContext:   "Workspace, repository and project context for this task. Read before acting on the task.",
+	briefSegmentReference: "Multica CLI command reference (the Available Commands section of the Multica runtime instructions). Read it before running a `multica` command whose flags the always-on Multica rules do not spell out.",
+}
 
 // runtimeBriefInRuleFiles reports whether the provider receives the runtime
 // brief as split rule files instead of its instruction file.
@@ -65,17 +75,22 @@ type antigravityRuleFile struct {
 }
 
 func antigravityRuleHeader(kind briefSegmentKind) string {
+	trigger := "always_on"
 	if kind == briefSegmentReference {
-		return "---\ntrigger: model_decision\ndescription: " + antigravityReferenceDescription + "\n---\n" + antigravityRuleFileMarker + "\n"
+		trigger = "model_decision"
 	}
-	return "---\ntrigger: always_on\n---\n" + antigravityRuleFileMarker + "\n"
+	// Quoted: the descriptions contain ": ", which a plain YAML scalar rejects.
+	return "---\ntrigger: " + trigger + "\ndescription: " + strconv.Quote(antigravityRuleDescriptions[kind]) + "\n---\n" + antigravityRuleFileMarker + "\n"
 }
 
-// antigravityRuleFiles groups the brief's segments by role, in the order
-// rules, context, reference, and splits each group under the per-file cap.
+// antigravityRuleFileOrder is the order the brief's role groups are written.
+var antigravityRuleFileOrder = []briefSegmentKind{briefSegmentRules, briefSegmentIdentity, briefSegmentContext, briefSegmentReference}
+
+// antigravityRuleFiles groups the brief's segments by role, in
+// antigravityRuleFileOrder, and splits each group under its per-file cap.
 func antigravityRuleFiles(segments []briefSegment) []antigravityRuleFile {
 	var files []antigravityRuleFile
-	for _, kind := range []briefSegmentKind{briefSegmentRules, briefSegmentContext, briefSegmentReference} {
+	for _, kind := range antigravityRuleFileOrder {
 		var group strings.Builder
 		for _, segment := range segments {
 			if segment.kind == kind {
@@ -87,8 +102,8 @@ func antigravityRuleFiles(segments []briefSegment) []antigravityRuleFile {
 		}
 		header := antigravityRuleHeader(kind)
 		maxBytes := antigravityRuleFileMaxBytes
-		if kind == briefSegmentRules {
-			maxBytes = antigravityPlatformRuleFileMaxBytes
+		if kind == briefSegmentRules || kind == briefSegmentIdentity {
+			maxBytes = antigravitySmallRuleFileMaxBytes
 		}
 		for _, part := range splitBriefForRuleFiles(group.String(), maxBytes-len(header)-1) {
 			files = append(files, antigravityRuleFile{header: header, body: part})
@@ -120,13 +135,6 @@ func writeAntigravityRuleFiles(workDir string, segments []briefSegment) (err err
 			}
 		}
 	}()
-	gitignore := filepath.Join(dir, ".gitignore")
-	if _, statErr := os.Lstat(gitignore); errors.Is(statErr, fs.ErrNotExist) {
-		if err := os.WriteFile(gitignore, []byte(antigravityRulesGitignore), 0o644); err != nil {
-			return fmt.Errorf("write antigravity rules .gitignore: %w", err)
-		}
-		written = append(written, gitignore)
-	}
 	for i, file := range files {
 		path := filepath.Join(dir, names[i])
 		content := file.header + file.body
@@ -182,8 +190,7 @@ func cleanupAntigravityRuleFiles(workDir string) error {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		isRule := strings.HasPrefix(name, antigravityRuleFilePrefix) && strings.HasSuffix(name, ".md")
-		if !isRule && name != ".gitignore" {
+		if !strings.HasPrefix(name, antigravityRuleFilePrefix) || !strings.HasSuffix(name, ".md") {
 			continue
 		}
 		path := filepath.Join(dir, name)
@@ -191,7 +198,7 @@ func cleanupAntigravityRuleFiles(workDir string) error {
 		if err != nil {
 			return fmt.Errorf("read antigravity rule file: %w", err)
 		}
-		if isRule && !isAntigravityRuleFile(string(data)) || !isRule && string(data) != antigravityRulesGitignore {
+		if !isAntigravityRuleFile(string(data)) {
 			continue
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -280,4 +287,77 @@ func splitBriefSections(text string) []string {
 		sections = append(sections, cur.String())
 	}
 	return sections
+}
+
+// ExcludeRuntimeRuleFilesFromGit keeps the rule files out of the agent's
+// commits when the workdir is the user's repository. It adds a
+// core.excludesFile to agentEnv through GIT_CONFIG_COUNT (git 2.31+), so only
+// git run by the agent sees it. A .gitignore or .git/info/exclude would also
+// hide the files from agy's own file viewer, which honors git ignore files but
+// not configuration passed in the environment; the agent must still be able to
+// open the on-demand and demoted rule files.
+//
+// The override replaces whatever core.excludesFile the user configured, so the
+// new file, written under envRoot, starts with that file's patterns.
+func ExcludeRuntimeRuleFilesFromGit(agentEnv map[string]string, workDir, envRoot string) error {
+	env := os.Environ()
+	for k, v := range agentEnv {
+		env = append(env, k+"="+v)
+	}
+	var content strings.Builder
+	if base := userGitExcludesFile(workDir, env); base != "" {
+		data, err := os.ReadFile(base)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read git excludes file %s: %w", base, err)
+		}
+		content.Write(data)
+		if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+			content.WriteString("\n")
+		}
+	}
+	content.WriteString(antigravityGitExcludePattern + "\n")
+	path := filepath.Join(envRoot, "multica-git-excludes")
+	if err := os.WriteFile(path, []byte(content.String()), 0o644); err != nil {
+		return fmt.Errorf("write git excludes file: %w", err)
+	}
+
+	count := 0
+	if v, ok := agentEnv["GIT_CONFIG_COUNT"]; ok {
+		count, _ = strconv.Atoi(v)
+	} else if v := os.Getenv("GIT_CONFIG_COUNT"); v != "" {
+		count, _ = strconv.Atoi(v)
+	}
+	agentEnv[fmt.Sprintf("GIT_CONFIG_KEY_%d", count)] = "core.excludesFile"
+	agentEnv[fmt.Sprintf("GIT_CONFIG_VALUE_%d", count)] = path
+	agentEnv["GIT_CONFIG_COUNT"] = strconv.Itoa(count + 1)
+	return nil
+}
+
+// userGitExcludesFile returns the excludes file git would use in workDir
+// under env: core.excludesFile, else git's XDG default.
+func userGitExcludesFile(workDir string, env []string) string {
+	cmd := exec.Command("git", "-C", workDir, "config", "--get", "core.excludesFile")
+	cmd.Env = env
+	if out, err := cmd.Output(); err == nil {
+		if path := strings.TrimSpace(string(out)); path != "" {
+			return expandHome(path)
+		}
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "git", "ignore")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "git", "ignore")
+}
+
+func expandHome(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+	}
+	return path
 }
