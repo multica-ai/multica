@@ -9,6 +9,7 @@ import { renderWithI18n } from "../../test/i18n";
 const triggerPreviewMock = vi.hoisted(() =>
   vi.fn((_args?: { editingCommentId?: string }) => ({ agents: [], blocked: [], hasAllMembersMention: false })),
 );
+const renderReadonlyContent = vi.hoisted(() => vi.fn<(content: string) => void>());
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -50,7 +51,10 @@ vi.mock("./reply-input", () => ({
   ReplyInput: () => <div data-testid="reply-input" />,
 }));
 vi.mock("../../editor", () => ({
-  ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
+  ReadonlyContent: ({ content }: { content: string }) => {
+    renderReadonlyContent(content);
+    return <div>{content}</div>;
+  },
   ContentEditor: ({ defaultValue }: { defaultValue?: string }) => (
     <textarea aria-label="Edit comment editor" defaultValue={defaultValue} />
   ),
@@ -88,6 +92,34 @@ afterEach(() => {
 });
 
 describe("CommentCard lazy edit form", () => {
+  it("skips rendering unchanged replies when the root comment updates", () => {
+    const client = new QueryClient();
+    const root = makeComment("root-1");
+    const reply = makeComment("reply-1", root.id);
+    const props = {
+      issueId: "issue-1",
+      replies: [reply],
+      currentUserId: "user-1",
+      onReply: vi.fn(async () => true),
+      onEdit: vi.fn(async () => {}),
+      onDelete: vi.fn(),
+      onToggleReaction: vi.fn(),
+    };
+    const thread = (entry: TimelineEntry) => (
+      <QueryClientProvider client={client}>
+        <CommentCard {...props} entry={entry} />
+      </QueryClientProvider>
+    );
+    const { rerender } = renderWithI18n(thread(root));
+    expect(screen.getByText(reply.content!)).toBeInTheDocument();
+    renderReadonlyContent.mockClear();
+
+    rerender(thread({ ...root, content: "Updated root" }));
+
+    expect(screen.getByText("Updated root")).toBeInTheDocument();
+    expect(renderReadonlyContent).not.toHaveBeenCalledWith(reply.content);
+  });
+
   it("does not mount edit hooks for read-only root or replies until Edit is clicked", async () => {
     const client = new QueryClient();
     const root = makeComment("root-1");
