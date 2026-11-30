@@ -10,7 +10,7 @@ O Multica autentica usuários com códigos de verificação por e-mail por padr�
 
 ## Códigos de verificação por e-mail [#email-verification-codes]
 
-Depois que o usuário informa um endereço de e-mail, o Multica envia um código de verificação de 6 dígitos. O código vale por 10 minutos; após a confirmação, o navegador recebe um cookie de login.
+Depois que o usuário informa um endereço de e-mail, o Multica envia um código de verificação de 6 dígitos (no máximo um código a cada 60 segundos por e-mail; solicitar um novo código invalida códigos anteriores não utilizados). O código vale por 10 minutos e permite até 5 tentativas de verificação; 10 falhas consecutivas entre códigos bloqueiam a verificação para esse e-mail por 15 minutos. Os códigos são armazenados como resumos HMAC-SHA256 vinculados ao e-mail (`MULTICA_VERIFICATION_CODE_SECRET`, ou derivados de `JWT_SECRET` quando não definido). Após a confirmação, o navegador recebe um cookie de login.
 
 O e-mail pode ser enviado via Resend ou SMTP. Quando ambos estão configurados, `SMTP_HOST` tem prioridade.
 

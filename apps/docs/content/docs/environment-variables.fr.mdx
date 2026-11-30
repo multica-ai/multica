@@ -54,6 +54,18 @@ Lorsque vous définissez un délai de maintien avant arrêt sur Kubernetes, `ter
 
 Les limites de connexions du primaire et du réplica sont indépendantes. Dimensionnez leur somme, sur l'ensemble des processus API, par rapport au plafond de connexions du cluster PostgreSQL. Par défaut, les connexions au réplica sont recyclées au bout de cinq minutes afin de revalider le mode lecture seule après une promotion. En cas d'échec de connexion au réplica, les requêtes basculent de façon transparente vers le primaire et un court disjoncteur passif s'ouvre ; aucune sonde de base de données en arrière-plan n'est ajoutée. L'application n'impose aucune limite de retard aux lectures sur le réplica : surveillez le retard de réplication au niveau de la base de données et gardez sur le primaire les lectures sensibles à la cohérence.
 
+### Chiffrement des secrets et durcissement du processus [#secret-encryption]
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | vide (dérivé de `JWT_SECRET`) | Secret dédié optionnel pour les condensats HMAC-SHA256 des codes de vérification par e-mail ; s'il est vide, une clé de 32 octets séparée par domaine est dérivée de `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | vide (en clair) | Active le chiffrement au repos AES-256-GCM pour `custom_env`, `custom_args`, `mcp_config` des agents, les configurations des serveurs MCP d'espace de travail et les surcharges MCP par exécution, en épinglant l'ARN de clé AWS KMS utilisé pour déballer les lignes de `data_encryption_key`. Non défini : stockage en clair avec avertissement au démarrage (refuse de démarrer si des clés ou des valeurs chiffrées existent déjà) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Durée Go (minimum `1m`) d'interrogation de la table `data_encryption_key` pour charger les nouvelles clés |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` ou `plaintext` ; `plaintext` continue de lire les valeurs chiffrées et sert de mode d'écriture lors d'un retour arrière |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Définir à `true` pour désactiver le durcissement au démarrage sous Linux (désactivation des core dumps et marquage du processus comme non-dumpable) ; réservé au débogage |
+
+L'ajout de clés de données encapsulées par KMS, la rotation, le déploiement et le retour arrière (`./agent_secrets encrypt|reencrypt|decrypt|status`) sont documentés dans `docs/agent-secret-encryption.md` dans le dépôt.
+
 ## URL publiques et accès depuis le navigateur
 
 | Variable | Valeur par défaut | Description |
@@ -65,6 +77,7 @@ Les limites de connexions du primaire et du réplica sont indépendantes. Dimens
 | `CORS_ALLOWED_ORIGINS` | vide | Origines HTTP supplémentaires autorisées, séparées par des virgules |
 | `ALLOWED_ORIGINS` | se rabat sur les origines CORS / frontend | Liste des origines WebSocket autorisées, séparées par des virgules |
 | `COOKIE_DOMAIN` | vide | Obligatoire lorsque le frontend et l'API utilisent des hôtes différents et que le navigateur communique directement avec le domaine de l'API ; laissez vide pour les déploiements sur un seul domaine |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Définir à `true` sur les déploiements LAN auto-hébergés pour autoriser les adresses IPv4 RFC 1918 strictement analysées (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) comme hôtes de rappel de connexion CLI depuis le navigateur, en plus de la boucle locale (`localhost`, `127.0.0.1`, `[::1]`). Lu par l'application web depuis `/api/config` à l'exécution (redémarrage du backend requis, sans reconstruire le web) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` est renvoyée par le point de terminaison `/api/config`, qui ne requiert aucune authentification, et elle est visible par les clients. Considérez-la comme une configuration publique ; n'y placez jamais d'identifiants, de jetons ni d'autres secrets.
@@ -180,7 +193,7 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 
 Les déploiements situés derrière un proxy inverse doivent lister les plages d'adresses réelles de leurs proxys. Ne faites pas confiance à toutes les sources sans distinction, sinon les clients peuvent falsifier les IP transmises.
 
-Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette variable, le journal de démarrage indique que la limitation de débit d'authentification est désactivée. Les limites d'invitation fonctionnent quand même sans Redis, dans la mémoire locale du processus, et deviennent partagées entre les réplicas lorsque Redis est configuré. Si le Redis configuré devient temporairement indisponible, la limitation de débit d'authentification laisse passer les requêtes (fail open), tandis que la création d'invitations renvoie une erreur `503` réessayable au lieu d'envoyer des e-mails sans protection.
+Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
 ## Intégrations externes
 
@@ -194,12 +207,17 @@ Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette v
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Clé de chiffrement des jetons de 32 octets, encodée en Base64 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Clé de chiffrement du secret smart-bot de 32 octets, encodée en Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Clé de chiffrement du jeton du bot de 32 octets, encodée en Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Clé de 32 octets encodée en Base64 pour chiffrer les identifiants WeChat et l’état du QR code |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Étapes d'outils affichées dans la réponse diffusée : `auto` (par défaut : détails en conversation privée, type de travail dans les groupes), `off`, `summary` ou `detail` (les agents ayant activé **Restreindre les détails des outils** omettent toujours les arguments d'outils) |
 | Git auto-hébergé | `MULTICA_VCS_INTEGRATION_ENABLED` | Interrupteur de l'intégration Forgejo/Gitea/GitLab ; activé par défaut dans compose |
 | Git auto-hébergé | `MULTICA_VCS_SECRET_KEY` | Clé de chiffrement de 32 octets, encodée en Base64 (`openssl rand -base64 32`) ; sans elle, la fonctionnalité est entièrement indisponible |
+| Rotation de clés | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Ancienne clé optionnelle de 32 octets encodée en Base64 pour la rotation sans interruption de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Les serveurs chiffrent avec la clé courante et déchiffrent les valeurs scellées avec l'une ou l'autre |
 | Boutique de thèmes | `MULTICA_THEME_REGISTRY_URL` | L'`index.json` d'un autre registre, par exemple un fork de l'officiel ; voir [Thèmes et apparence](/themes#auto-hébergement) |
+
+Pour faire tourner une clé d'intégration sans casser les connexions enregistrées, déployez la nouvelle clé dans `MULTICA_<NAME>_SECRET_KEY` avec l'ancienne dans `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, rechiffrez les lignes existantes avec `server/cmd/rekey_secrets` (voir `server/cmd/rekey_secrets/README.md`), puis retirez `*_PREVIOUS` une fois que la vérification retourne le code 0.
 
 Sans `GITHUB_APP_ID` et la clé privée, les PR sont toujours liées, reflétées et changent normalement le statut de la tâche lors du merge, mais les cartes n'affichent ni statut CI ni possibilité de fusion, et l'entrée de dépôt « Choisir depuis GitHub » est désactivée.
 
