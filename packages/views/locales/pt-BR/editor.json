@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "Não foi possível obter um link de download. Tente novamente em instantes.",
+    "preparing_download": "Preparando arquivo...",
+    "download_ready": "{{filename}} está pronto",
+    "save_file": "Salvar",
     "copy_contents": "Copiar conteúdo",
     "contents_copied": "Conteúdo copiado",
     "copy_failed": "Não foi possível copiar o conteúdo",
@@ -64,6 +67,7 @@
     "preview_too_large": "O arquivo é grande demais para visualizar. Faça o download.",
     "preview_unsupported": "Este tipo de arquivo não pode ser visualizado.",
     "close": "Fechar",
+    "back": "Voltar",
     "open_in_new_tab": "Abrir em nova aba",
     "remove": "Remover anexo",
     "previous": "Anterior",
