@@ -866,9 +866,12 @@ describe("LoginPage", () => {
     expect(mockVerifyCode).not.toHaveBeenCalled();
   });
 
-  it("TOTP login with a CLI callback redirects the token to the CLI", async () => {
+  it("TOTP login with a CLI callback confirms the target host before redirecting", async () => {
     mockTotpState.totpSupported = true;
-    mockApiLoginWithTOTP.mockResolvedValueOnce({ token: "totp-jwt-token" });
+    mockApiLoginWithTOTP.mockResolvedValueOnce({
+      token: "totp-jwt-token",
+      user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
+    });
     const onTokenObtained = vi.fn();
 
     renderWithI18n(
@@ -895,6 +898,15 @@ describe("LoginPage", () => {
 
     await waitFor(() => {
       expect(mockApiLoginWithTOTP).toHaveBeenCalledWith("cli@example.com", "123456");
+      expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
+    });
+    // Must NOT redirect before the user clicks Authorize.
+    expect(window.location.href).toBe("http://localhost:3000");
+    expect(screen.getByTestId("cli-callback-host")).toHaveTextContent("localhost:9876");
+
+    await user.click(screen.getByRole("button", { name: /^authorize$/i }));
+
+    await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
       expect(window.location.href).toContain(
         "http://localhost:9876/callback?token=totp-jwt-token&state=totp-state",

@@ -507,13 +507,18 @@ export function LoginPage({
                 setError("");
                 try {
                   if (cliCallback) {
-                    // CLI path: hand the token to the CLI listener, same as
-                    // handleVerify does for the emailed code.
-                    const { token } = await api.loginWithTOTP(email, code);
+                    // CLI path: like handleVerify for the emailed code, show
+                    // the callback host and wait for Authorize before the
+                    // token leaves the page.
+                    const { token, user } = await api.loginWithTOTP(email, code);
                     localStorage.setItem("multica_token", token);
                     api.setToken(token);
                     onTokenObtained?.();
-                    redirectToCliCallback(cliCallback.url, token, cliCallback.state);
+                    pendingCliTokenRef.current = token;
+                    authSourceRef.current = "verified";
+                    setExistingUser(user ?? ({ id: "", email, name: "" } as User));
+                    setStep("cli_confirm");
+                    setLoading(false);
                     return;
                   }
                   await useAuthStore.getState().verifyTOTPLogin(email, code);
