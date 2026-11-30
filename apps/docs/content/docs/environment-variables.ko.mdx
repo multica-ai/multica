@@ -54,6 +54,18 @@ Kubernetes에서 shutdown hold를 설정하면 `terminationGracePeriodSeconds`�
 
 primary와 복제본의 연결 한도는 서로 독립적입니다. 모든 API 프로세스의 연결 합계가 PostgreSQL 클러스터 연결 한도 내에 있도록 설정해야 합니다. 복제본 연결은 기본적으로 5분 후 재생성되어 승격 뒤 읽기 전용 상태를 다시 검증합니다. 연결 실패 시 인프라가 투명하게 primary로 폴백하고 짧은 수동 회로 차단기를 열며, 백그라운드 데이터베이스 점검은 추가하지 않습니다. 애플리케이션은 복제본 데이터의 최대 지연을 보장하지 않으므로 데이터베이스 계층에서 복제 지연을 모니터링하고 일관성이 중요한 읽기는 primary에 유지하십시오.
 
+### 시크릿 암호화 및 프로세스 강화 [#secret-encryption]
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | 비어 있음(`JWT_SECRET`에서 파생) | 이메일 인증 코드의 HMAC-SHA256 다이제스트용 전용 시크릿(선택). 비어 있으면 HKDF-SHA256으로 `JWT_SECRET`에서 도메인 분리된 32바이트 키를 파생합니다 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 새로 추가된 키를 확인하기 위해 `data_encryption_key` 테이블을 폴링하는 주기(Go duration, 최소 `1m`) |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 또는 `plaintext`. `plaintext`에서도 암호문은 계속 읽을 수 있으며 롤백용 쓰기 모드로 사용합니다 |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true`로 설정하면 Linux 시작 프로세스 강화(코어 덤프 비활성화 및 non-dumpable 표시)를 끕니다. 디버깅 전용 |
+
+KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`./agent_secrets encrypt|reencrypt|decrypt|status`)는 저장소의 `docs/agent-secret-encryption.md`에 정리되어 있습니다.
+
 ## 공개 주소와 브라우저 접근
 
 | 변수 | 기본값 | 설명 |
@@ -65,6 +77,7 @@ primary와 복제본의 연결 한도는 서로 독립적입니다. 모든 API �
 | `CORS_ALLOWED_ORIGINS` | 비어 있음 | 추가로 허용할 HTTP origin, 쉼표로 구분 |
 | `ALLOWED_ORIGINS` | CORS 또는 프런트엔드 주소로 fallback | WebSocket origin allowlist, 쉼표로 구분 |
 | `COOKIE_DOMAIN` | 비어 있음 | 프런트엔드와 backend의 host가 다르고 브라우저가 API 도메인에 직접 접근할 때 필수. 단일 도메인 배포에서는 비워 둠 |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 자체 호스팅 LAN 배포에서 `true`로 설정하면 루프백(`localhost`, `127.0.0.1`, `[::1]`) 외에 엄격하게 파싱된 RFC 1918 IPv4 주소(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)도 브라우저 CLI 로그인 콜백 호스트로 허용합니다. 웹 앱이 런타임에 `/api/config`에서 읽으므로 백엔드만 재시작하면 됩니다 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL`은 인증이 필요 없는 `/api/config` 엔드포인트에서 반환되며 클라이언트가 읽을 수 있습니다. 공개 설정으로 취급하고 자격 증명, 토큰 또는 기타 비밀을 절대 포함하지 마세요.
@@ -180,7 +193,7 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 
 reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 합니다. 모든 출처를 그대로 신뢰하지 마세요. 클라이언트가 전달 IP를 위조할 수 있습니다.
 
-인증 rate limit에는 `REDIS_URL`이 필요하며, 설정하지 않으면 시작 로그에 인증 rate limit이 비활성화되었다고 표시됩니다. 초대 제한은 Redis 없이도 프로세스 메모리에서 동작하고, Redis를 설정하면 여러 replica가 할당량을 공유합니다. 설정된 Redis를 일시적으로 사용할 수 없으면 인증 rate limit은 fail-open하지만, 초대 생성은 보호 없이 이메일을 보내지 않고 재시도 가능한 `503`을 반환합니다.
+`REDIS_URL`이 비어 있으면 인증 rate limit은 제한된 단일 노드 인메모리 IP별 리미터(IPv6는 `/64` 단위로 집계)로 폴백하며, 초대 제한도 프로세스 메모리에서 동작합니다. `REDIS_URL`을 설정하면 둘 다 여러 replica가 공유하며, 설정된 Redis를 사용할 수 없는 경우 인증 경로와 초대 생성 모두 fail-closed로 동작해 재시도 가능한 `503`을 반환합니다.
 
 ## 외부 연동
 
@@ -194,12 +207,17 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
 | Feishu | `MULTICA_LARK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64로 인코딩한 32바이트 token 암호화 키 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | base64로 인코딩한 32바이트 스마트 봇 시크릿 암호화 키 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat 자격 증명과 QR 상태를 암호화하는 Base64 인코딩 32바이트 키 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 스트리밍 응답에 표시할 도구 단계. `auto`(기본값: 개인 채팅은 상세, 그룹은 작업 종류만), `off`, `summary`, `detail`(**도구 세부 정보 제한**이 켜진 에이전트는 도구 인자를 표시하지 않음) |
 | 자체 호스팅 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 연동 스위치. compose에서는 기본 활성화 |
 | 자체 호스팅 Git | `MULTICA_VCS_SECRET_KEY` | base64로 인코딩한 32바이트 암호화 키(`openssl rand -base64 32`). 없으면 전체 기능을 사용할 수 없음 |
+| 키 회전 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`(`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`)의 무중단 회전을 위한 이전 32바이트 base64 키(선택). 서버는 현재 키로 암호화하고 이전·현재 키로 암호화된 값을 모두 복호화합니다 |
 | 테마 스토어 | `MULTICA_THEME_REGISTRY_URL` | 공식 레지스트리의 fork 등 다른 레지스트리의 `index.json`. [테마와 모양](/themes#셀프-호스팅)을 참고하세요 |
+
+저장된 연결을 끊지 않고 연동 키를 회전하려면 새 키를 `MULTICA_<NAME>_SECRET_KEY`에, 기존 키를 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`에 넣어 배포한 뒤 `server/cmd/rekey_secrets`로 기존 행을 재암호화(`server/cmd/rekey_secrets/README.md` 참고)하고, 검증 실행이 0으로 종료된 다음 `*_PREVIOUS`를 제거하세요.
 
 `GITHUB_APP_ID`와 private key를 설정하지 않아도 PR 연결, 미러링, merge 시 상태 변경은 정상적으로 작동합니다. 다만 카드에 CI와 merge 가능 상태가 표시되지 않고 "GitHub에서 선택" 저장소 메뉴도 비활성화됩니다.
 
