@@ -48,14 +48,21 @@ export function useIsStandalonePwa(): boolean {
  * and replaces the app's only window with the file, and a second window it opens
  * has no way back. Installed apps elsewhere (desktop Chrome or Edge, Android)
  * download natively and can close extra windows, so they keep browser behavior.
- * `navigator.standalone` is set by iOS Safari alone, so no user-agent sniffing.
+ *
+ * `navigator.standalone` is also true in a macOS Safari web app ("Add to Dock"),
+ * which downloads natively too. Touch support tells iPhone and iPad (whose
+ * Safari presents itself as a Mac) apart from a Mac, as in the landing page's
+ * OS detection.
  */
 export function isIosStandalonePwa(): boolean {
   if (typeof navigator === "undefined") return false;
-  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true &&
+    navigator.maxTouchPoints > 1
+  );
 }
 
-// `navigator.standalone` is fixed for the lifetime of the page.
+// Both inputs are fixed for the lifetime of the page.
 const noSubscribe = () => () => {};
 
 /** Render-time `isIosStandalonePwa()`; `false` on the server, like `useIsStandalonePwa`. */

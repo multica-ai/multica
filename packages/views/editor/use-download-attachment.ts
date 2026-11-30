@@ -185,7 +185,10 @@ async function saveFromIosStandalone(
   };
 
   if ((await deliver()) === "done") return;
+  // Stays until used or swiped away: the reader may have looked off while a
+  // large file loaded, and this button is the only way to finish the save.
   toast(copy.ready, {
+    duration: Number.POSITIVE_INFINITY,
     action: {
       label: copy.save,
       onClick: () => {

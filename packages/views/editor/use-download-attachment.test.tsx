@@ -593,6 +593,10 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
       value: true,
       configurable: true,
     });
+    Object.defineProperty(navigator, "maxTouchPoints", {
+      value: 5,
+      configurable: true,
+    });
     Object.defineProperty(navigator, "share", {
       value: shareMock,
       configurable: true,
@@ -610,7 +614,7 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
   });
 
   afterEach(() => {
-    for (const key of ["standalone", "share", "canShare"]) {
+    for (const key of ["standalone", "maxTouchPoints", "share", "canShare"]) {
       delete (navigator as unknown as Record<string, unknown>)[key];
     }
   });
@@ -628,17 +632,26 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
   }
 
   // The "File is ready" toast offered when iOS refused a step; its button is
-  // the reader's fresh tap.
-  async function tapReadyToast() {
+  // the reader's fresh tap. Returns the tap and a settle step, so a test can
+  // check what ran synchronously inside the tap before anything is awaited.
+  function readyToastTap() {
     expect(toastMock).toHaveBeenCalledWith(
       "report.pdf is ready",
-      expect.objectContaining({ action: expect.objectContaining({ label: "Save" }) }),
+      expect.objectContaining({
+        duration: Number.POSITIVE_INFINITY,
+        action: expect.objectContaining({ label: "Save" }),
+      }),
     );
     const { action } = toastMock.mock.calls[0]![1] as {
       action: { onClick: () => void };
     };
+    return action.onClick;
+  }
+
+  async function tapReadyToast() {
+    const tap = readyToastTap();
     await act(async () => {
-      action.onClick();
+      tap();
     });
   }
 
@@ -676,8 +689,12 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
     // A popup needs the same expired tap, so it is not tried as a fallback.
     expect(openSpy).not.toHaveBeenCalled();
 
-    await tapReadyToast();
+    // The tap is only fresh while its handler runs: the share sheet must be
+    // requested synchronously, before anything is awaited.
+    const tap = readyToastTap();
+    tap();
     expect(shareMock).toHaveBeenCalledTimes(2);
+    await act(async () => {});
     // The retry reuses the bytes already read.
     expect(getAttachmentBlobMock).toHaveBeenCalledOnce();
     expect(toast.error).not.toHaveBeenCalled();
@@ -711,8 +728,10 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
 
     const opened = {} as Window;
     openSpy.mockImplementation(() => opened);
-    await tapReadyToast();
+    const tap = readyToastTap();
+    tap();
     expect(openSpy).toHaveBeenCalledTimes(2);
+    await act(async () => {});
     expect(opened.opener).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
@@ -738,6 +757,18 @@ describe("useDownloadAttachment (iOS home-screen app)", () => {
   it("keeps the anchor download in a plain browser tab", async () => {
     Object.defineProperty(navigator, "standalone", {
       value: false,
+      configurable: true,
+    });
+    const { openSpy, clickSpy } = await run();
+
+    expect(shareMock).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the native download in a macOS Safari web app, which sets navigator.standalone too", async () => {
+    Object.defineProperty(navigator, "maxTouchPoints", {
+      value: 0,
       configurable: true,
     });
     const { openSpy, clickSpy } = await run();

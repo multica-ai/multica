@@ -43,17 +43,35 @@ describe("isStandalonePwa", () => {
 });
 
 describe("isIosStandalonePwa", () => {
+  function stubNavigator(standalone: boolean, maxTouchPoints: number) {
+    Object.defineProperty(navigator, "standalone", {
+      value: standalone,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "maxTouchPoints", {
+      value: maxTouchPoints,
+      configurable: true,
+    });
+  }
+
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+  });
+
   it("is false in an installed app outside iOS, which only matches the display mode", () => {
     stubMatchMedia(true);
     expect(isIosStandalonePwa()).toBe(false);
   });
 
-  it("follows iOS Safari's navigator.standalone", () => {
+  it("is true in an iPhone or iPad home-screen app", () => {
     stubMatchMedia(false);
-    Object.defineProperty(navigator, "standalone", {
-      value: true,
-      configurable: true,
-    });
+    stubNavigator(true, 5);
     expect(isIosStandalonePwa()).toBe(true);
+  });
+
+  it("is false in a macOS Safari web app, which sets navigator.standalone but has no touch", () => {
+    stubMatchMedia(false);
+    stubNavigator(true, 0);
+    expect(isIosStandalonePwa()).toBe(false);
   });
 });
