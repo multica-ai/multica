@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "執行時",
-    "connect_remote": "新增機器",
     "scope_mine": "我的",
     "scope_all": "全部",
     "live": "實時",
-    "live_tooltip": "實時更新 · 離線檢測 75 秒以內",
     "filter_all": "全部",
-    "filter_all_description": "當前檢視下的所有執行時",
     "empty": {
       "title": "還沒有執行時",
       "hint": "桌面端會自動識別這臺電腦；其他機器可以在這裡新增。"
@@ -85,30 +82,16 @@
       "online": "線上",
       "issues": "異常"
     },
-    "section_local": "本機",
-    "section_remote": "遠端",
-    "section_cloud": "雲端",
     "this_machine": "本機",
-    "local_badge": "本地 · 這臺機器",
-    "pending_custom_runtimes": "待註冊自定義執行時",
     "daemon_title": "守護程序",
-    "busy_count_other": "{{count}} 個忙碌",
-    "no_matches_title": "沒有機器",
-    "no_matches_hint": "沒有機器匹配當前搜尋或篩選。",
-    "select_machine": "選擇一臺機器檢視它的執行時。",
-    "select_runtime": "內建執行時會自動出現。選擇一項檢視設定，或新增自定義命令。",
     "no_runtimes_title": "還沒有註冊執行時",
     "no_runtimes_hint": "啟動或重新連線這臺機器的守護程序。檢測到已安裝的 CLI 後，執行時會自動出現在這裡。",
     "not_found_title": "未找到機器",
     "not_found_hint": "它可能已離線、被移除，或你已無權訪問。",
     "metrics": {
       "runtimes": "執行時",
-      "runtimes_hint_other": "{{count}} 個線上",
       "health": "健康度",
-      "health_clear": "無異常",
-      "health_issues_other": "{{count}} 個異常",
       "workload": "工作負載",
-      "workload_value_idle": "空閒",
       "workload_idle": "全部空閒",
       "workload_hint": "{{running}} 個執行中 · {{queued}} 個排隊中",
       "cli": "CLI",
@@ -307,15 +290,13 @@
       "disk_size": "磁碟大小（GiB）",
       "image_id": "映像 ID（AMI）",
       "subnet_id": "Subnet ID",
-      "key_name": "SSH 金鑰對",
-      "bootstrap_pat": "初始化 Token（PAT）"
+      "key_name": "SSH 金鑰對"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "例項規格不能為空",
       "disk_size_invalid": "磁碟大小必須是正整數"
     }
   },
@@ -370,13 +351,11 @@
     "col_cost": "費用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
-    "cli_managed_badge": "桌面端",
     "row_actions_aria": "行操作",
     "edit_action": "編輯自定義執行時",
     "delete_action": "刪除",
     "delete_profile_action": "從工作區刪除",
     "delete_permission_hint": "只有執行時所有者和工作區管理員可以刪除這個執行時",
-    "delete_admin_hint": "只有執行時所有者和工作區管理員可以刪除執行時。",
     "badge_builtin": "內建",
     "badge_custom": "自定義",
     "badge_registering": "註冊中",

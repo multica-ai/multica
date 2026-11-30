@@ -104,7 +104,6 @@
     "members_optional": "（任意）",
     "members_hint": "リーダーはこれらのメンバーにサブタスクを委任できます。",
     "members_placeholder": "エージェントまたはワークスペースメンバーを追加",
-    "members_selected_count_other": "{{count}} 件選択中",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "{{name}} を削除",
     "picker_search_placeholder": "エージェントとメンバーを検索...",
@@ -203,7 +202,6 @@
     "toast_link_subissues_all_failed": "サブタスクをリンクできませんでした",
     "toast_link_subissues_partial": "サブタスク {{total}} 件中 {{failed}} 件をリンクできませんでした",
     "toast_link_labels_failed": "ラベルを付けられませんでした",
-    "toast_set_properties_failed": "{{count}} 件のカスタムプロパティを設定できませんでした",
     "unavailable_property_removed": "利用できなくなったカスタムプロパティを下書きから削除しました。内容を確認してから再度送信してください。",
     "switch_to_agent": "エージェントに切り替え",
     "switch_to_agent_tooltip": "エージェントで作成に切り替えます。一行で説明すれば、エージェントがタスクを作成します",
@@ -237,7 +235,6 @@
     },
     "agent": {
       "created_by": "作成者",
-      "select_agent_aria": "エージェントを選択",
       "pick_an_agent": "エージェントを選択…",
       "all_actors": "すべてのエージェントとスクワッド",
       "frequent_actors_aria": "よく使う",

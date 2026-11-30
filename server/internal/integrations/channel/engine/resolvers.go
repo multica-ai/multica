@@ -49,6 +49,7 @@ const (
 	DropReasonRevokedInstallation DropReason = "revoked_installation"
 	DropReasonInvalidEvent        DropReason = "invalid_event"
 	DropReasonInvokeDenied        DropReason = "invocation_not_allowed"
+	DropReasonAccessNotAllowed    DropReason = "access_not_allowed"
 )
 
 // Result is the typed verdict the Router produces for one inbound message,
