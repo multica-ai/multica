@@ -139,7 +139,6 @@
     "in_progress": "Subiendo…",
     "interrupted": "Subida interrumpida: el archivo no se guardó. Adjúntalo de nuevo.",
     "remove": "Quitar",
-    "uploading_label": "Subiendo {{filename}}…",
     "failed_label": "No se ha podido subir {{filename}}"
   },
   "title_editor": {

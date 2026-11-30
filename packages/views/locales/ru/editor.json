@@ -163,7 +163,6 @@
     "in_progress": "Загрузка…",
     "interrupted": "Загрузка прервана — файл не сохранён. Прикрепите его снова.",
     "remove": "Удалить",
-    "uploading_label": "Загрузка {{filename}}…",
     "failed_label": "Не удалось загрузить {{filename}}"
   },
   "title_editor": {

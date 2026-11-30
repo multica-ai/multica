@@ -151,7 +151,6 @@
     "in_progress": "上傳中…",
     "interrupted": "上傳已中斷——檔案未儲存。請重新新增。",
     "remove": "移除",
-    "uploading_label": "正在上傳 {{filename}}…",
     "failed_label": "{{filename}} 上傳失敗"
   },
   "title_editor": {
