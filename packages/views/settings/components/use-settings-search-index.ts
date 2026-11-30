@@ -151,6 +151,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "vim-mode",
+        title: t(($) => $.preferences.vim_mode.title),
+        description: t(($) => $.preferences.vim_mode.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "running-agent-reply",
         title: t(($) => $.preferences.running_agent_reply.title),
         description: t(($) => $.preferences.running_agent_reply.hint),

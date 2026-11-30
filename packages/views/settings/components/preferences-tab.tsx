@@ -86,6 +86,7 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <StickyCommentBarRow />
+          <VimModeRow />
           <RunningAgentReplyRow />
           <CommentImageLayoutRow />
           <FloatingChatRow />
@@ -171,6 +172,26 @@ function StickyCommentBarRow() {
         checked={sticky}
         onCheckedChange={() => toggleSticky()}
         aria-label={t(($) => $.preferences.sticky_comment_bar.title)}
+      />
+    </SettingsRow>
+  );
+}
+
+function VimModeRow() {
+  const { t } = useT("settings");
+  const enabled = useCommentComposerStore((s) => s.vimMode);
+  const setEnabled = useCommentComposerStore((s) => s.setVimMode);
+  const label = t(($) => $.preferences.vim_mode.title);
+  return (
+    <SettingsRow
+      anchor="vim-mode"
+      label={label}
+      description={t(($) => $.preferences.vim_mode.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={(checked) => setEnabled(checked)}
+        aria-label={label}
       />
     </SettingsRow>
   );

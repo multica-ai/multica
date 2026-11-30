@@ -164,6 +164,10 @@
     "sticky_comment_bar": {
       "title": "Pin comment bar to bottom"
     },
+    "vim_mode": {
+      "title": "Vim mode",
+      "hint": "On an issue page, G then G jumps to the top and Shift+G to the latest."
+    },
     "running_agent_reply": {
       "title": "When replying to a running agent",
       "steer": "Add to current run",
@@ -556,6 +560,14 @@
       "goSettings": {
         "label": "Go to Settings",
         "description": "Open workspace settings."
+      },
+      "jumpToIssueTop": {
+        "label": "Jump to top",
+        "description": "With Vim mode on, scroll the open issue to its top."
+      },
+      "jumpToIssueLatest": {
+        "label": "Jump to latest",
+        "description": "With Vim mode on, scroll the open issue to its latest entry."
       },
       "voiceInput": {
         "label": "Voice input",

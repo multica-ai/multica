@@ -321,7 +321,7 @@ describe("PreferencesTab — Comments & chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    useCommentComposerStore.setState({ runningAgentReply: "steer", sticky: true });
+    useCommentComposerStore.setState({ runningAgentReply: "steer", sticky: true, vimMode: false });
     chatState.floatingChatEnabled = true;
   });
 
@@ -355,6 +355,18 @@ describe("PreferencesTab — Comments & chat", () => {
 
     await user.click(screen.getByRole("switch", { name: enSettings.chat.floating_label }));
     expect(chatState.setFloatingChatEnabled).toHaveBeenCalledWith(false);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("turns Vim mode on and off", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const vim = screen.getByRole("switch", { name: enSettings.preferences.vim_mode.title });
+    expect(vim).toHaveAttribute("aria-checked", "false");
+    await user.click(vim);
+    expect(useCommentComposerStore.getState().vimMode).toBe(true);
+    expect(vim).toHaveAttribute("aria-checked", "true");
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 });

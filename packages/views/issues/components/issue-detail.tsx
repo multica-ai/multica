@@ -228,6 +228,7 @@ import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { FindBar } from "./find-bar";
+import { registerTimelineJump } from "./timeline-jump";
 import {
   AnimatedRightSidebar,
   getAnimatedRightSidebarInitialOpen,
@@ -2432,6 +2433,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       jumpLatest();
     }
   }, [firstNewCommentId, clearNewComments, jumpToMinimapTarget, jumpLatest]);
+  // The Vim-mode shortcuts (G G, Shift+G) reach this timeline through the
+  // registry, as R reaches the composer; `top` writes scrollTop directly so
+  // Virtuoso materializes the head rows, as the minimap's description jump does.
+  const topRef = useRef(() => {});
+  topRef.current = () => {
+    if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
+  };
+  const latestRef = useRef(onJumpToLatest);
+  latestRef.current = onJumpToLatest;
+  useEffect(
+    () => registerTimelineJump(id, { top: () => topRef.current(), latest: () => latestRef.current() }),
+    [id],
+  );
   const jumpToLatestLabel = newComments.ids.length > 0
     ? t(($) => $.timeline.new_comments, { count: newComments.ids.length })
     : t(($) => $.timeline.jump_to_latest);

@@ -164,6 +164,10 @@
     "sticky_comment_bar": {
       "title": "Épingler la barre de commentaire en bas"
     },
+    "vim_mode": {
+      "title": "Mode Vim",
+      "hint": "Sur la page d'une tâche, G puis G remonte en haut et Maj+G va au plus récent."
+    },
     "running_agent_reply": {
       "title": "En répondant à un agent en cours d'exécution",
       "steer": "Ajouter à l'exécution en cours",
@@ -556,6 +560,14 @@
       "goSettings": {
         "label": "Aller aux paramètres",
         "description": "Ouvrir les paramètres de l'espace de travail."
+      },
+      "jumpToIssueTop": {
+        "label": "Aller en haut",
+        "description": "Avec le mode Vim activé, fait défiler la tâche ouverte jusqu'en haut."
+      },
+      "jumpToIssueLatest": {
+        "label": "Aller au plus récent",
+        "description": "Avec le mode Vim activé, fait défiler la tâche ouverte jusqu'aux derniers éléments."
       },
       "voiceInput": {
         "label": "Saisie vocale",

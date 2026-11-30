@@ -163,6 +163,10 @@
     "sticky_comment_bar": {
       "title": "固定底部評論欄"
     },
+    "vim_mode": {
+      "title": "Vim 模式",
+      "hint": "在任務頁按 G 再按 G 跳到最上方，按 Shift+G 跳到最新。"
+    },
     "running_agent_reply": {
       "title": "回覆正在執行的 AI 代理時",
       "steer": "插話到當前執行",
@@ -550,6 +554,14 @@
       "goSettings": {
         "label": "前往設定",
         "description": "開啟工作區設定。"
+      },
+      "jumpToIssueTop": {
+        "label": "跳到最上方",
+        "description": "開啟 Vim 模式後，把目前任務捲到最上方。"
+      },
+      "jumpToIssueLatest": {
+        "label": "跳到最新",
+        "description": "開啟 Vim 模式後，把目前任務捲到最新內容。"
       },
       "voiceInput": {
         "label": "語音輸入",

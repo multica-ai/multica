@@ -163,6 +163,10 @@
     "sticky_comment_bar": {
       "title": "コメント欄を下部に固定"
     },
+    "vim_mode": {
+      "title": "Vim モード",
+      "hint": "タスクページで G を 2 回押すと先頭へ、Shift+G で最新に移動します。"
+    },
     "running_agent_reply": {
       "title": "実行中のエージェントに返信するとき",
       "steer": "現在の実行に追加",
@@ -550,6 +554,14 @@
       "goSettings": {
         "label": "設定へ移動",
         "description": "ワークスペース設定を開きます。"
+      },
+      "jumpToIssueTop": {
+        "label": "先頭へ移動",
+        "description": "Vim モードが有効なとき、開いているタスクを先頭までスクロールします。"
+      },
+      "jumpToIssueLatest": {
+        "label": "最新に移動",
+        "description": "Vim モードが有効なとき、開いているタスクを最新までスクロールします。"
       },
       "voiceInput": {
         "label": "音声入力",

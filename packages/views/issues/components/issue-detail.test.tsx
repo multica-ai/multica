@@ -733,6 +733,7 @@ const mockTimeline: TimelineEntry[] = [
 // ---------------------------------------------------------------------------
 
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
+import { timelineJumpFor } from "./timeline-jump";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { READING_COLUMN } from "../../layout/reading-column";
@@ -3177,6 +3178,26 @@ describe("IssueDetail (shared)", () => {
       const comment = await screen.findByText("Started working on this");
       await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 200)); });
       expect(comment.closest<HTMLElement>("[data-tab-scroll-root]")!.scrollTop).toBe(300);
+    });
+
+    it("registers its timeline for the Vim-mode jumps, which reach it from the keyboard", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={{ get: () => undefined, getViewState: () => undefined }}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const comment = await screen.findByText("Started working on this");
+      const scroller = comment.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      scroller.scrollTop = 300;
+      const jump = timelineJumpFor("issue-1");
+      expect(jump).not.toBeNull();
+      act(() => jump!.top());
+      expect(scroller.scrollTop).toBe(0);
     });
 
     it("restarts a comment landing that a timeline update cancels while it is still aligning", async () => {

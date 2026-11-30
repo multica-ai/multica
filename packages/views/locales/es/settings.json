@@ -164,6 +164,10 @@
     "sticky_comment_bar": {
       "title": "Fijar la barra de comentarios abajo"
     },
+    "vim_mode": {
+      "title": "Modo Vim",
+      "hint": "En la página de una tarea, G y luego G va al principio y Mayús+G a lo más reciente."
+    },
     "running_agent_reply": {
       "title": "Al responder a un agente en ejecución",
       "steer": "Añadir a la ejecución actual",
@@ -556,6 +560,14 @@
       "goSettings": {
         "label": "Ir a Configuración",
         "description": "Abre la configuración del espacio de trabajo."
+      },
+      "jumpToIssueTop": {
+        "label": "Ir al principio",
+        "description": "Con el modo Vim activado, desplaza la tarea abierta hasta el principio."
+      },
+      "jumpToIssueLatest": {
+        "label": "Ir a lo más reciente",
+        "description": "Con el modo Vim activado, desplaza la tarea abierta hasta lo más reciente."
       },
       "voiceInput": {
         "label": "Entrada de voz",
