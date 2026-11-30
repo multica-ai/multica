@@ -82,7 +82,7 @@ Every cost in Analytics is an estimate in USD, not a bill from the AI coding too
 - Tokens from models missing from the table are still counted, but their cost counts as $0. You can [set custom prices](#custom-prices) for those models from a runtime's usage.
 - Some models charge a higher rate once a prompt passes a certain length. The rolled-up data cannot tell how long each request was, so everything is priced at the standard rate, and such runs may be underestimated.
 
-Tokens are reported by the AI coding tool. When a tool reports none, the run still counts toward run time and runs, but adds no tokens or cost. The current GitHub Copilot CLI, for example, does not include token counts in its output, so agents using it show `≥` and the unreported count on the leaderboard.
+Tokens are reported by the AI coding tool. When a tool reports none, the run still counts toward run time and runs, but adds no tokens or cost. The current GitHub Copilot CLI, for example, does not include token counts in its output, so agents using it show `≥` and the unreported count on the leaderboard. A run the model provider refused for its usage quota before producing any output generated nothing, so it counts as reporting zero usage rather than as unreported.
 
 ## Runtime usage
 

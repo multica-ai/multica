@@ -414,10 +414,15 @@ func TestDashboardAgentRunTimeReportsMeteredTaskCoverage(t *testing.T) {
 		"input_tokens":  120,
 		"output_tokens": 30,
 	})
+	// Refused for quota before any model output: a known zero, not missing.
+	dbfx.Task(t, agentID, finished, testutil.Cols{
+		"status":         "failed",
+		"failure_reason": "agent_error.provider_quota_limit",
+	})
 
 	tasks, metered := readCoverage()
-	if tasks-baseTasks != 2 || metered-baseMetered != 1 {
-		t.Fatalf("coverage delta = terminal:%d metered:%d, want 2/1", tasks-baseTasks, metered-baseMetered)
+	if tasks-baseTasks != 3 || metered-baseMetered != 2 {
+		t.Fatalf("coverage delta = terminal:%d metered:%d, want 3/2", tasks-baseTasks, metered-baseMetered)
 	}
 }
 

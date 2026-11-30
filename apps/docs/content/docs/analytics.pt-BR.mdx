@@ -82,7 +82,7 @@ Todo custo em Análises é uma estimativa em USD, não uma fatura da ferramenta 
 - Tokens de modelos ausentes na tabela continuam sendo contados, mas seu custo entra como $0. Você pode [definir preços personalizados](#custom-prices) para esses modelos a partir do uso de um runtime.
 - Alguns modelos cobram uma tarifa mais alta quando um prompt ultrapassa certo tamanho. Os dados consolidados não conseguem distinguir o tamanho de cada requisição, então tudo é calculado pela tarifa padrão, e essas execuções podem ficar subestimadas.
 
-Os tokens são reportados pela ferramenta de código com IA. Quando uma ferramenta não reporta nenhum, a execução ainda conta para tempo de execução e contagem de execuções, mas não adiciona tokens nem custo. O GitHub Copilot CLI atual, por exemplo, não inclui contagem de tokens na saída, então agentes que o usam exibem `≥` e a contagem não reportada no ranking.
+Os tokens são reportados pela ferramenta de código com IA. Quando uma ferramenta não reporta nenhum, a execução ainda conta para tempo de execução e contagem de execuções, mas não adiciona tokens nem custo. O GitHub Copilot CLI atual, por exemplo, não inclui contagem de tokens na saída, então agentes que o usam exibem `≥` e a contagem não reportada no ranking. Uma execução recusada pelo provedor do modelo por limite de cota antes de produzir qualquer saída não gerou nada, então conta como tendo reportado uso zero, e não como não reportada.
 
 ## Uso por runtime
 
