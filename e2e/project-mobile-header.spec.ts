@@ -27,3 +27,19 @@ for (const width of [360, 390, 1440]) {
     }
   });
 }
+
+test("opening a project on Activity keeps the selected tab in view on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const api = await createTestApi();
+  try {
+    const project = await api.createProject("Project with a long title for header navigation");
+    const slug = await loginAsDefault(page);
+    await page.goto(`/${slug}/projects/${project.id}?tab=activity`, { waitUntil: "domcontentloaded" });
+
+    const activityTab = page.getByRole("tab", { name: "Activity", exact: true });
+    await expect(activityTab).toHaveAttribute("aria-selected", "true");
+    await expect(activityTab).toBeInViewport({ ratio: 0.99 });
+  } finally {
+    await api.cleanup();
+  }
+});
