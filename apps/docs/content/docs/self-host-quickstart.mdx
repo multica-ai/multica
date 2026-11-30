@@ -223,7 +223,7 @@ multica.example.com {
 </Tab>
 </Tabs>
 
-**Single origin** (one domain, or one host with one port — common on small servers) routes the daemon-critical paths to the backend explicitly and lets the frontend handle the rest. Point both URLs at it: `FRONTEND_ORIGIN` and `MULTICA_APP_URL` in `.env`, then `--server-url` and `--app-url` in `multica setup self-host`.
+**Single origin** (one domain, or one host with one port — common on small servers) sends the API, health check, and WebSocket paths shown above directly to the backend. The frontend handles the remaining paths. Point both URLs at it: `FRONTEND_ORIGIN` and `MULTICA_APP_URL` in `.env`, then `--server-url` and `--app-url` in `multica setup self-host`.
 
 After editing `.env`, recreate the containers with `up -d` so the new configuration takes effect:
 

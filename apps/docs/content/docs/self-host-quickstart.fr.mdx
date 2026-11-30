@@ -223,7 +223,7 @@ multica.example.com {
 </Tab>
 </Tabs>
 
-L'**origine unique** (un seul domaine, ou un seul hôte avec un seul port, courant sur les petits serveurs) route explicitement vers le backend les chemins indispensables au daemon et laisse le frontend gérer le reste. Faites alors pointer les deux URL vers elle : `FRONTEND_ORIGIN` et `MULTICA_APP_URL` dans `.env`, puis `--server-url` et `--app-url` dans `multica setup self-host`.
+L'**origine unique** (un seul domaine, ou un seul hôte avec un seul port, courant sur les petits serveurs) transmet directement au backend les requêtes d'API, de vérification de l'état et de WebSocket de l'exemple ci-dessus. Le frontend gère les autres chemins. Faites alors pointer les deux URL vers cette origine : `FRONTEND_ORIGIN` et `MULTICA_APP_URL` dans `.env`, puis `--server-url` et `--app-url` dans `multica setup self-host`.
 
 Après avoir modifié `.env`, recréez les conteneurs avec `up -d` pour que la nouvelle configuration soit prise en compte :
 

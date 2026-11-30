@@ -222,7 +222,7 @@ multica.example.com {
 </Tab>
 </Tabs>
 
-**单一 origin**（一个域名，或一台主机一个端口，小服务器上常见）把守护进程依赖的路径显式转给 backend，其余交给 frontend。这种模式下两个 URL 都指向它：`.env` 里的 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL`，以及 `multica setup self-host` 的 `--server-url` 和 `--app-url`。
+**单一 origin**（一个域名，或一台主机一个端口，小服务器上常见）将上例中的 API、健康检查和 WebSocket 路径直接转发给 backend，其余路径交给 frontend。这种模式下两个 URL 都指向它：`.env` 里的 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL`，以及 `multica setup self-host` 的 `--server-url` 和 `--app-url`。
 
 修改 `.env` 后，用 `up -d` 重新创建容器，让新配置生效：
 
