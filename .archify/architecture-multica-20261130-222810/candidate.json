@@ -1,0 +1,452 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Multica 系统架构",
+    "locale": "zh-CN",
+    "output": ".archify/architecture-multica-20261130-222810/multica-architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/multica-ai/multica",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "cdd784abad7ceb1bd26be07998358fb58266fb4a"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Web 应用",
+      "sublabel": "Next.js · 页面与代理",
+      "icon": "frontend",
+      "explanation": "Next.js 应用同时提供页面和 /api、/ws、/collab 的反向代理。",
+      "sources": [
+        {
+          "path": "apps/web/app/layout.tsx",
+          "line": 1,
+          "end_line": 18
+        },
+        {
+          "path": "apps/web/next.config.ts",
+          "line": 81,
+          "end_line": 107
+        }
+      ]
+    },
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "桌面应用",
+      "sublabel": "Electron",
+      "icon": "frontend",
+      "explanation": "Electron 客户端复用共享视图，并负责启动和管理本机 Daemon。",
+      "sources": [
+        {
+          "path": "apps/desktop/src/main/index.ts",
+          "line": 1,
+          "end_line": 14
+        },
+        {
+          "path": "apps/desktop/src/main/index.ts",
+          "line": 400,
+          "end_line": 404
+        },
+        {
+          "path": "apps/desktop/src/main/daemon-manager.ts",
+          "line": 1062,
+          "end_line": 1069
+        }
+      ]
+    },
+    {
+      "id": "mobile",
+      "type": "frontend",
+      "label": "移动应用",
+      "sublabel": "Expo · React Native",
+      "icon": "frontend",
+      "explanation": "Expo / React Native 客户端，通过 REST 与 WebSocket 连接 API。",
+      "sources": [
+        {
+          "path": "apps/mobile/app/_layout.tsx",
+          "line": 1,
+          "end_line": 22
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "API 服务",
+      "sublabel": "Go · Chi · WebSocket",
+      "icon": "backend",
+      "explanation": "Go 编写的 API 进程，使用 Chi 路由，同时承载 REST、实时 WebSocket 与 Daemon RPC。",
+      "sources": [
+        {
+          "path": "server/cmd/server/router.go",
+          "line": 1652,
+          "end_line": 1681
+        },
+        {
+          "path": "server/cmd/server/router.go",
+          "line": 1813,
+          "end_line": 1822
+        },
+        {
+          "path": "server/cmd/server/main.go",
+          "line": 432,
+          "end_line": 435
+        }
+      ]
+    },
+    {
+      "id": "collab",
+      "type": "backend",
+      "label": "文档协作服务",
+      "sublabel": "Hocuspocus · Yjs",
+      "icon": "backend",
+      "explanation": "基于 Hocuspocus 的 Yjs 协作服务，按票据鉴权并回调 API 持久化文档。",
+      "sources": [
+        {
+          "path": "apps/collab/src/server.ts",
+          "line": 86,
+          "end_line": 111
+        },
+        {
+          "path": "server/cmd/server/router.go",
+          "line": 1686,
+          "end_line": 1692
+        }
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "工作区 · 任务 · 事件",
+      "icon": "database",
+      "explanation": "保存工作区、问题、任务、事件等权威状态。",
+      "sources": [
+        {
+          "path": "server/cmd/server/main.go",
+          "line": 383,
+          "end_line": 394
+        },
+        {
+          "path": "server/migrations"
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "messagebus",
+      "label": "Redis",
+      "sublabel": "事件中继 · 限流 · 租约",
+      "icon": "messagebus",
+      "tag": "可选",
+      "explanation": "可选组件：多节点实时事件中继、限流和渠道租约。",
+      "sources": [
+        {
+          "path": "server/cmd/server/main.go",
+          "line": 502,
+          "end_line": 545
+        },
+        {
+          "path": "server/internal/realtime/redis_relay.go",
+          "line": 17,
+          "end_line": 33
+        }
+      ]
+    },
+    {
+      "id": "storage",
+      "type": "cloud",
+      "label": "对象存储",
+      "sublabel": "S3 / 本地磁盘",
+      "icon": "cloud",
+      "explanation": "附件与媒体对象存储，优先 S3，未配置时落本地磁盘。",
+      "sources": [
+        {
+          "path": "server/cmd/server/router.go",
+          "line": 464,
+          "end_line": 474
+        },
+        {
+          "path": "server/internal/storage/s3.go",
+          "line": 24,
+          "end_line": 46
+        }
+      ]
+    },
+    {
+      "id": "daemon",
+      "type": "backend",
+      "label": "Multica Daemon",
+      "sublabel": "本机常驻进程",
+      "icon": "backend",
+      "explanation": "运行在用户机器或自托管服务器上的常驻进程，负责认领任务并执行 Agent。",
+      "sources": [
+        {
+          "path": "server/internal/daemon/daemon.go",
+          "line": 2109,
+          "end_line": 2115
+        },
+        {
+          "path": "server/internal/daemon/daemon.go",
+          "line": 8317,
+          "end_line": 8326
+        },
+        {
+          "path": "server/internal/daemon/daemon.go",
+          "line": 9422,
+          "end_line": 9425
+        }
+      ]
+    },
+    {
+      "id": "agentcli",
+      "type": "external",
+      "label": "Agent CLI",
+      "sublabel": "Claude Code · Codex 等",
+      "icon": "external",
+      "explanation": "Claude Code、Codex、Cursor 等本地编码 Agent，由 Daemon 以子进程启动。",
+      "sources": [
+        {
+          "path": "server/pkg/agent/agent.go",
+          "line": 1,
+          "end_line": 24
+        },
+        {
+          "path": "server/pkg/agent/builtin_runtimes.go",
+          "line": 147,
+          "end_line": 158
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub",
+      "sublabel": "Webhook · 仓库",
+      "icon": "external",
+      "explanation": "GitHub App Webhook 入口，同步 PR、CI 状态并自动关联问题。",
+      "sources": [
+        {
+          "path": "server/cmd/server/router.go",
+          "line": 1774,
+          "end_line": 1777
+        },
+        {
+          "path": "server/internal/handler/github.go",
+          "line": 1289,
+          "end_line": 1331
+        }
+      ]
+    },
+    {
+      "id": "channels",
+      "type": "external",
+      "label": "IM 渠道",
+      "sublabel": "Slack · Telegram · 飞书",
+      "icon": "external",
+      "explanation": "Slack、Telegram、飞书、企微等 IM 渠道的入站消息与回复。",
+      "sources": [
+        {
+          "path": "server/internal/integrations/channel/engine/router.go",
+          "line": 22,
+          "end_line": 36
+        },
+        {
+          "path": "server/internal/integrations/slack/channel.go",
+          "line": 32,
+          "end_line": 36
+        }
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "模型 API",
+      "sublabel": "OpenAI 兼容",
+      "icon": "external",
+      "explanation": "OpenAI 兼容的模型接口；Agent 使用各自工具的凭证，API 只用它做辅助调用。",
+      "sources": [
+        {
+          "path": "server/pkg/llm/client.go",
+          "line": 1,
+          "end_line": 30
+        },
+        {
+          "path": "server/pkg/llm/client.go",
+          "line": 78,
+          "end_line": 80
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "服务端部署",
+      "wraps": [
+        "web",
+        "api",
+        "collab",
+        "postgres",
+        "redis",
+        "storage"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "本地 Agent 运行时",
+      "wraps": [
+        "daemon",
+        "agentcli"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "web-api",
+      "from": "web",
+      "to": "api",
+      "label": "反向代理",
+      "variant": "emphasis"
+    },
+    {
+      "id": "desktop-api",
+      "from": "desktop",
+      "to": "api",
+      "label": "HTTPS + WS"
+    },
+    {
+      "id": "mobile-api",
+      "from": "mobile",
+      "to": "api",
+      "label": "HTTPS + WS"
+    },
+    {
+      "id": "api-collab",
+      "from": "api",
+      "to": "collab",
+      "label": "WS 代理"
+    },
+    {
+      "id": "collab-api",
+      "from": "collab",
+      "to": "api",
+      "label": "文档读写"
+    },
+    {
+      "id": "api-postgres",
+      "from": "api",
+      "to": "postgres",
+      "label": "SQL",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-redis",
+      "from": "api",
+      "to": "redis",
+      "label": "事件中继",
+      "variant": "dashed"
+    },
+    {
+      "id": "api-storage",
+      "from": "api",
+      "to": "storage",
+      "label": "附件"
+    },
+    {
+      "id": "api-daemon",
+      "from": "api",
+      "to": "daemon",
+      "label": "任务唤醒",
+      "variant": "dashed"
+    },
+    {
+      "id": "daemon-api",
+      "from": "daemon",
+      "to": "api",
+      "label": "认领与回报",
+      "variant": "emphasis"
+    },
+    {
+      "id": "desktop-daemon",
+      "from": "desktop",
+      "to": "daemon",
+      "label": "启动管理"
+    },
+    {
+      "id": "daemon-agent",
+      "from": "daemon",
+      "to": "agentcli",
+      "label": "启动",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-llm",
+      "from": "agentcli",
+      "to": "llm",
+      "label": "模型请求"
+    },
+    {
+      "id": "api-llm",
+      "from": "api",
+      "to": "llm",
+      "label": "辅助调用",
+      "variant": "dashed"
+    },
+    {
+      "id": "github-api",
+      "from": "github",
+      "to": "api",
+      "label": "Webhook"
+    },
+    {
+      "id": "channels-api",
+      "from": "channels",
+      "to": "api",
+      "label": "入站消息"
+    },
+    {
+      "id": "api-channels",
+      "from": "api",
+      "to": "channels",
+      "label": "回复"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "请求与实时更新",
+      "items": [
+        "Web 由 Next.js 反向代理 /api、/ws 与 /collab。",
+        "桌面和移动端直连 API，并保持一条实时 WebSocket。",
+        "文档编辑走 Hocuspocus 的独立 Yjs 通道。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Agent 任务闭环",
+      "items": [
+        "问题派给 Agent 后，任务记录写入 PostgreSQL。",
+        "本机 Daemon 认领任务，在准备的 worktree 中启动 Agent CLI。",
+        "日志、评论与结果写回 API，再广播给界面。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "状态与部署",
+      "items": [
+        "PostgreSQL 是权威状态；Redis 只做跨节点事件中继、限流与租约。",
+        "Daemon 不保存产品状态，可随时离线或替换。",
+        "S3 未配置时，附件落到服务端本地磁盘。"
+      ]
+    }
+  ]
+}
