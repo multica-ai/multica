@@ -174,7 +174,7 @@ func (o *Outbound) sendAttachments(ctx context.Context, api *botAPI, rows []db.A
 			if o.wait(ctx, backoff) != nil {
 				o.logger.WarnContext(ctx, "telegram outbound: delivery budget ran out, remaining attachments not sent",
 					"attachments", len(rows)-i)
-				return failed + len(rows) - i, 0
+				return failed + len(rows) - i, backoff
 			}
 			backoff = 0
 		}

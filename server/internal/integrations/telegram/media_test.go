@@ -970,6 +970,34 @@ func TestSendAttachmentsWaitsOutAShortRateLimitBeforeTheNextFile(t *testing.T) {
 	}
 }
 
+// A budget that runs out while a short backoff is being waited out between
+// files leaves that backoff owed: the notice does not go into a chat that is
+// still rate limited.
+func TestSendAttachmentsBudgetRunsOutDuringAShortRateLimit(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 2, retryAfter: 1}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+		attachmentRow(2, "https://cdn.example/k/notes.pdf", "notes.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf"), "k/notes.pdf": []byte("pdf")})
+	waits := 0
+	o.wait = func(context.Context, time.Duration) error {
+		waits++
+		if waits == 1 {
+			return nil // the upload's own retry
+		}
+		return context.DeadlineExceeded
+	}
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 2 || bot.sends[0].filename != "report.pdf" || bot.sends[1].filename != "report.pdf" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(bot.messages) != 0 {
+		t.Fatalf("a notice went into a rate limited chat past the budget: %q", bot.messages)
+	}
+}
+
 // A notice sent after a wait stays inside the delivery's budget, which the
 // wait was counted against; one sent straight away keeps its own, so a
 // delivery whose uploads used up the budget still says so.
