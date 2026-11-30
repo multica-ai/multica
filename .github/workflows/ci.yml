@@ -324,6 +324,10 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
+      APP_ENV: test
+      MULTICA_DEV_VERIFICATION_CODE: "888888"
+      RATE_LIMIT_AUTH: "1000"
+      RATE_LIMIT_AUTH_VERIFY: "1000"
       PORT: "8080"
       FRONTEND_PORT: "3000"
       FRONTEND_ORIGIN: http://localhost:3000
@@ -410,7 +414,7 @@ jobs:
         run: >-
           docker run --rm --network host --ipc host
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
-          -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL
+          -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
           "$IMAGE"
           node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts
 

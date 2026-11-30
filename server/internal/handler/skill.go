@@ -605,7 +605,7 @@ func (h *Handler) canManageSkill(w http.ResponseWriter, r *http.Request, skill d
 		return false
 	}
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isSkillCreator := skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == requestUserID(r)
+	isSkillCreator := h.requestIsUser(r, skill.CreatedBy)
 	if !isAdmin && !isSkillCreator {
 		writeError(w, http.StatusForbidden, "only the skill creator can manage this skill")
 		return false
@@ -2320,7 +2320,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			ExistingSkill: &existingInfo,
 		})
 	case importOnConflictOverwrite:
-		if !canOverwriteSkillByLocalImport(creatorID, existing) {
+		if !canOverwriteSkillByLocalImport(creatorID, existing) || !h.requestIsUser(r, existing.CreatedBy) {
 			writeJSON(w, http.StatusForbidden, SkillImportResult{
 				Status:        "failed",
 				Reason:        "only the skill creator can overwrite this skill",
