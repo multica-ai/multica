@@ -34,7 +34,6 @@
     "placeholder_named": "Nhắn tin cho {{name}}…",
     "placeholder_default": "Bắt đầu tin nhắn…",
     "send_tooltip": "Gửi",
-    "queue_send_tooltip": "Xếp hàng tin nhắn",
     "stop_tooltip": "Dừng",
     "send_failed_toast": "Không gửi được tin nhắn",
     "send_blocked_toast": "Không gửi tin nhắn — bạn không còn quyền sử dụng agent này",
@@ -90,7 +89,7 @@
       "runtime_missing_executable": "Không chạy được CLI của agent trên máy này. Hãy kiểm tra xem nó đã được cài đặt đúng và có trong PATH chưa, rồi thử lại.",
       "runtime_version_unsupported": "CLI của agent quá cũ so với runtime này. Hãy nâng cấp nó, rồi thử lại.",
       "fallback": "Đã xảy ra lỗi và agent không thể hoàn thành câu trả lời. Hãy thử lại.",
-      "local_directory_missing": "Thư mục cục bộ liên kết với dự án này không còn tồn tại trên máy đang chạy agent, nên lần chạy chưa bao giờ bắt đầu. Hãy khôi phục thư mục, rồi thử lại. Để dùng thư mục khác, mở Tài nguyên → Thư mục cục bộ trong dự án bằng ứng dụng desktop trên máy đó và liên kết tại đó — trình duyệt không chọn được thư mục."
+      "local_directory_missing": "Thư mục cục bộ liên kết với dự án này không còn tồn tại trên máy đang chạy agent, nên lần chạy chưa bao giờ bắt đầu. Hãy khôi phục thư mục, rồi thử lại. Để dùng thư mục khác, mở dự án bằng ứng dụng desktop trên máy đó, gỡ thư mục cũ khỏi Tài nguyên rồi thêm thư mục mới bằng Thêm → Thư mục cục bộ... — trình duyệt không chọn được thư mục."
     },
     "tools_other": "{{count}} công cụ",
     "tool_result_named": "Kết quả {{tool}}: ",
@@ -124,16 +123,12 @@
     },
     "stop_dialog": {
       "title": "Dừng lần chạy này?",
-      "description_with_title": "Thao tác này sẽ hủy lần chạy hiện tại của agent trong \"{{title}}\". Kết quả một phần sẽ vẫn ở trong cuộc trò chuyện.",
-      "description_default": "Thao tác này sẽ hủy lần chạy hiện tại của agent. Kết quả một phần sẽ vẫn ở trong cuộc trò chuyện.",
       "cancel": "Tiếp tục chạy",
       "confirm": "Dừng lần chạy",
       "confirming": "Đang dừng..."
     },
     "delete_dialog": {
       "title": "Xóa trò chuyện",
-      "description_with_title": "\"{{title}}\" và các tin nhắn của nó sẽ bị loại bỏ vĩnh viễn. Thao tác này không thể hoàn tác.",
-      "description_default": "Phiên trò chuyện này và các tin nhắn của nó sẽ bị loại bỏ vĩnh viễn. Thao tác này không thể hoàn tác.",
       "cancel": "Hủy",
       "confirm": "Xóa",
       "confirming": "Đang xóa..."
@@ -162,13 +157,7 @@
   },
   "empty_state": {
     "first_time_title": "Trò chuyện với các agent của bạn",
-    "first_time_intro": "✨ Chúng hiểu không gian làm việc của bạn —",
-    "first_time_pillars": "công việc, dự án, skill",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Yêu cầu một bản tóm tắt, lên kế hoạch cho ngày của bạn, hoặc giao một việc nhanh.",
-    "returning_title_named": "Xin chào, tôi là {{name}}",
-    "returning_title_default": "Chào mừng đến với Multica",
-    "returning_subtitle": "Hãy thử hỏi",
     "chat_with_named": "Trò chuyện với {{name}}"
   },
   "conversation_starters": {
@@ -248,7 +237,6 @@
     "you_prefix": "Bạn: ",
     "no_messages": "Chưa có tin nhắn nào",
     "no_response_preview": "Không có câu trả lời bằng văn bản",
-    "quick_agents": "Agent thường dùng",
     "add": "Thêm",
     "waiting": "Đang chờ câu trả lời",
     "pin": "Ghim",

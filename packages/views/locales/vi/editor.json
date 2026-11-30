@@ -151,7 +151,6 @@
     "in_progress": "Đang tải lên…",
     "interrupted": "Tải lên bị gián đoạn — file chưa được lưu. Hãy đính kèm lại.",
     "remove": "Loại bỏ",
-    "uploading_label": "Đang tải lên {{filename}}…",
     "failed_label": "Không tải lên được {{filename}}"
   },
   "title_editor": {
@@ -255,5 +254,9 @@
     "turn_into": "Chuyển thành",
     "duplicate": "Nhân bản",
     "delete": "Xóa"
+  },
+  "plain_text": {
+    "notice": "Quá dài để định dạng, hiển thị dưới dạng văn bản thuần.",
+    "download": "Tải xuống dạng .txt"
   }
 }

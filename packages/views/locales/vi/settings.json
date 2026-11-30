@@ -381,6 +381,9 @@
     "record_aria": "Thay đổi phím tắt cho {{action}}",
     "recording": "Nhấn phím",
     "record_hint": "Esc để hủy · Delete để xóa",
+    "record_sequence_hint": "Nhấn một phím, hoặc hai phím liên tiếp cho một dãy như G rồi I · Esc để hủy",
+    "record_then_hint": "Nhấn phím thứ hai · ↵ giữ một phím · Backspace để bắt đầu lại",
+    "then": "rồi",
     "unassigned": "Chưa gán",
     "no_results": "Không có hành động phím tắt nào khớp.",
     "conflict_error": "Đã được {{action}} sử dụng.",
@@ -391,8 +394,10 @@
     "send_enter_hint": "Shift+Enter chèn một đoạn mới, tiếp tục danh sách, hoặc thêm dòng mới trong khối code.",
     "categories": {
       "general": "Chung",
+      "issue": "Công việc",
       "navigation": "Điều hướng"
     },
+    "issue_scope": "Thao tác trên công việc trước mặt bạn: công việc trong bản xem trước, các công việc đã chọn trong danh sách, hoặc công việc đang mở.",
     "actions": {
       "openSearch": {
         "label": "Mở tìm kiếm",
@@ -513,6 +518,42 @@
       "undoInboxAction": {
         "label": "Hoàn tác thao tác trong Hộp thư đến",
         "description": "Hoàn tác lần lưu trữ, tạm ẩn hoặc hủy theo dõi gần nhất khi thông báo của nó còn hiển thị; sau đó, khôi phục thông báo đang mở một khi nó đã được lưu trữ, hoặc các mục mà thao tác dọn Hộp thư đến đã nêu tên."
+      },
+      "setIssueStatus": {
+        "label": "Đổi trạng thái",
+        "description": "Mở bộ chọn trạng thái."
+      },
+      "assignIssue": {
+        "label": "Giao việc",
+        "description": "Mở bộ chọn người được giao."
+      },
+      "setIssuePriority": {
+        "label": "Đặt mức ưu tiên",
+        "description": "Mở bộ chọn mức ưu tiên."
+      },
+      "setIssueLabels": {
+        "label": "Sửa nhãn",
+        "description": "Mở bộ chọn nhãn."
+      },
+      "setIssueDueDate": {
+        "label": "Đặt ngày đến hạn",
+        "description": "Mở bộ chọn ngày đến hạn."
+      },
+      "moveIssueToProject": {
+        "label": "Chuyển sang dự án",
+        "description": "Mở bộ chọn dự án."
+      },
+      "runIssueQuickAction": {
+        "label": "Chạy hành động nhanh",
+        "description": "Khả dụng trên một công việc khi hành động nhanh đang bật."
+      },
+      "replyToIssue": {
+        "label": "Trả lời",
+        "description": "Đưa con trỏ vào ô bình luận của công việc đang mở."
+      },
+      "showShortcuts": {
+        "label": "Hiện phím tắt",
+        "description": "Mở danh sách phím tắt, trang hiện tại lên trước."
       }
     },
     "fixed": {
@@ -526,6 +567,32 @@
       "zoom_out": "Thu nhỏ",
       "reset_zoom": "Đặt lại thu phóng",
       "close_dialog": "Đóng hộp thoại hoặc menu"
+    },
+    "cheatsheet": {
+      "title": "Phím tắt",
+      "current_page": "trang hiện tại",
+      "footer_prefix": "Phím tắt được lưu trên thiết bị này. Thay đổi trong ",
+      "footer_link": "Cài đặt › Phím tắt",
+      "footer_suffix": ".",
+      "groups": {
+        "inbox": "Hộp thư đến",
+        "issue": "Công việc",
+        "navigation": "Điều hướng",
+        "general": "Chung",
+        "list": "Danh sách và bảng",
+        "editor": "Soạn thảo"
+      },
+      "rows": {
+        "list_move": "Di chuyển xuống / lên",
+        "list_columns": "Di chuyển qua các cột của bảng",
+        "list_open": "Mở",
+        "list_peek": "Xem trước",
+        "list_select": "Chọn",
+        "list_extend": "Mở rộng vùng chọn",
+        "list_select_all": "Chọn tất cả",
+        "list_clear": "Bỏ chọn",
+        "editor_leave": "Rời khỏi trường nhập"
+      }
     }
   },
   "chat": {
@@ -585,7 +652,6 @@
   },
   "page": {
     "title": "Cài đặt",
-    "my_account": "Tài khoản của tôi",
     "workspace_fallback": "Không gian làm việc",
     "tabs": {
       "profile": "Hồ sơ",
@@ -934,7 +1000,7 @@
       },
       "squad_handoffs": {
         "label": "Bao gồm bàn giao của squad",
-        "description": "Bình luận mà trưởng squad và các agent dùng để chuyển việc cho nhau. Các lượt @nhắc bạn, lượt chạy agent thất bại và trạng thái cần chú ý vẫn sẽ đến."
+        "description": "Bình luận mà trưởng squad và các agent dùng để chuyển việc cho nhau. Các lượt @nhắc bạn, lượt chạy agent thất bại và báo cáo squad hoàn thành vẫn sẽ đến."
       }
     },
     "system": {
@@ -1051,8 +1117,6 @@
     "deleting": "Đang xóa..."
   },
   "labs": {
-    "section_placeholder_title": "Chưa có thử nghiệm nào",
-    "section_placeholder_description": "Các tính năng thử nghiệm sẽ xuất hiện ở đây khi khả dụng.",
     "toast_failed": "Không thể cập nhật cài đặt"
   },
   "github": {
@@ -1143,22 +1207,11 @@
   "lark": {
     "section_title": "Lark",
     "page_description": "Trò chuyện với agent trong Lark hoặc dùng /issue để tạo một công việc.",
-    "not_enabled_title": "Tích hợp Lark chưa được bật",
-    "not_enabled_description_prefix": "Đặt",
-    "not_enabled_description_suffix": "trên máy chủ để bật cài đặt Lark Bot.",
-    "not_enabled_self_host_hint": "Người tự host: xem README của dự án để biết chi tiết.",
     "preview_title": "Cài đặt Lark Bot sắp ra mắt",
     "preview_description": "Kết nối Lark chưa được bật trên bản triển khai này. Liên hệ quản trị viên của bạn.",
-    "connected_bots": "Bot đã kết nối",
     "loading": "Đang tải…",
     "empty_title": "Chưa có bot nào được kết nối",
-    "empty_description_prefix": "Mở một Agent trong không gian làm việc này và nhấp",
-    "empty_description_cta": "Kết nối tới Feishu / Lark",
-    "empty_description_suffix": "để cài một Bot cho nó.",
-    "revoked_badge": "đã thu hồi",
     "region_feishu": "Feishu",
-    "region_lark": "Lark",
-    "installed_at_label": "Đã cài đặt {{when}}",
     "disconnect": "Ngắt kết nối",
     "disconnecting": "Đang ngắt kết nối…",
     "disconnect_confirm_title": "Ngắt kết nối bot Lark này?",
@@ -1166,42 +1219,12 @@
     "disconnect_confirm_cancel": "Hủy",
     "toast_disconnected": "Đã ngắt kết nối bot Lark",
     "toast_disconnect_failed": "Ngắt kết nối thất bại",
-    "bind_button": "Kết nối tới Feishu / Lark",
-    "bind_button_title": "Liên kết {{agent}} với một Lark Bot",
-    "bind_button_feishu": "Kết nối Feishu",
-    "bind_button_lark": "Kết nối Lark",
-    "bind_button_feishu_title": "Kết nối {{agent}} tới một bot Feishu (Trung Quốc)",
-    "bind_button_lark_title": "Kết nối {{agent}} tới một bot Lark (Quốc tế)",
-    "agent_bot_connected_label": "Đã kết nối với Lark",
-    "agent_bot_manage_link": "Quản lý trong Lark",
-    "agent_bot_manage_tooltip": "Mở trang ứng dụng của Bot này trong Lark — quản lý phạm vi, sửa tên hiển thị, yêu cầu thêm quyền.",
-    "agent_bot_connected_label_feishu": "Đã kết nối với Feishu",
-    "agent_bot_connected_label_lark": "Đã kết nối với Lark",
     "agent_bot_manage_link_feishu": "Quản lý trong Feishu",
     "agent_bot_manage_link_lark": "Quản lý trong Lark",
-    "agent_bot_silent_hint": "Bot đã kết nối nhưng im lặng? Kiểm tra xem ứng dụng có gửi sự kiện qua kết nối dài hay không.",
     "agent_bot_silent_hint_link": "Khắc phục sự cố",
-    "agent_bot_manage_tooltip_feishu": "Mở trang ứng dụng của Bot này trong Feishu — quản lý phạm vi, sửa tên hiển thị, yêu cầu thêm quyền.",
-    "agent_bot_manage_tooltip_lark": "Mở trang ứng dụng của Bot này trong Lark — quản lý phạm vi, sửa tên hiển thị, yêu cầu thêm quyền.",
-    "agent_bot_disconnect_tooltip": "Gỡ liên kết Lark Bot này khỏi Agent. Bot sẽ ngừng nhận tin nhắn Lark.",
-    "install_dialog_title": "Kết nối tới Feishu / Lark",
-    "install_dialog_description": "Quét mã QR bằng Feishu hoặc Lark để tạo một bot.",
-    "install_dialog_description_for_agent": "Quét mã QR bằng Feishu hoặc Lark để tạo một bot cho {{agent}}.",
-    "install_dialog_title_feishu": "Kết nối tới Feishu",
-    "install_dialog_title_lark": "Kết nối tới Lark",
-    "install_dialog_description_feishu": "Quét mã QR bằng Feishu để tạo một bot.",
-    "install_dialog_description_lark": "Quét mã QR bằng Lark để tạo một bot.",
-    "install_dialog_description_for_agent_feishu": "Quét mã QR bằng Feishu để tạo một bot cho {{agent}}.",
-    "install_dialog_description_for_agent_lark": "Quét mã QR bằng Lark để tạo một bot cho {{agent}}.",
     "install_starting": "Đang chuẩn bị mã QR…",
-    "install_scan_hint": "Feishu / Lark → Quét → cấp quyền cho bot mới.",
-    "install_open_link_fallback": "Hoặc chạm vào đây để mở trong Lark",
-    "install_success": "Đã liên kết bot. Gửi cho nó một tin nhắn trong Feishu/Lark để xác minh việc nhận tin.",
-    "install_success_toast": "Đã cài Lark Bot",
     "install_open_link_fallback_feishu": "Hoặc chạm vào đây để mở trong Feishu",
     "install_open_link_fallback_lark": "Hoặc chạm vào đây để mở trong Lark",
-    "install_success_toast_feishu": "Đã cài Feishu Bot",
-    "install_success_toast_lark": "Đã cài Lark Bot",
     "install_close": "Đóng",
     "install_retry": "Quét lại",
     "install_poll_retry": "Sự cố mạng khi kiểm tra trạng thái cài đặt — đang thử lại.",
@@ -1213,30 +1236,15 @@
     "install_error_installer_bind": "Đã cài bot, nhưng không liên kết được danh tính Lark của bạn. Thử lại hoặc liên hệ hỗ trợ.",
     "install_error_session_lost": "Phiên cài đặt đã hết hạn hoặc bị mất. Quét lại để bắt đầu lại.",
     "install_error_forbidden": "Bạn không còn quyền cài Lark Bot trong không gian làm việc này. Hãy nhờ quản trị viên của không gian làm việc tiếp tục.",
-    "install_error_generic": "Cài đặt thất bại. Thử lại.",
-    "bound_label": "Đã liên kết",
-    "inbound_pending": "Đã liên kết — đang chờ xác minh tin nhắn",
-    "inbound_verified": "Đã xác minh nhận tin nhắn",
-    "inbound_pending_hint": "Gửi một tin nhắn cho bot này trong Feishu/Lark để xác minh việc nhận tin. Nếu tin không tới, hãy kiểm tra chế độ kết nối dài, subscription im.message.receive_v1 và việc phát hành/phê duyệt ứng dụng. Các liên kết cũ có thể chưa có ghi nhận xác minh.",
-    "inbound_verified_hint": "Liên kết này đã nhận được một tin nhắn hợp lệ. Điều này không xác nhận kết nối liên tục, việc thực thi agent hay trả lời."
+    "install_error_generic": "Cài đặt thất bại. Thử lại."
   },
   "slack": {
     "section_title": "Slack",
     "page_description": "Trò chuyện với agent trong Slack hoặc dùng /issue để tạo một công việc.",
-    "not_enabled_title": "Tích hợp Slack chưa được bật",
-    "not_enabled_description_prefix": "Đặt",
-    "not_enabled_description_suffix": "trên máy chủ để bật cài đặt bot Slack.",
-    "not_enabled_self_host_hint": "Người tự host: xem README của dự án để biết chi tiết.",
     "preview_title": "Cài đặt Slack sắp ra mắt",
     "preview_description": "Kết nối Slack chưa được cấu hình trên bản triển khai này. Liên hệ quản trị viên của bạn.",
-    "connected_bots": "Bot đã kết nối",
     "loading": "Đang tải…",
     "empty_title": "Chưa có bot nào được kết nối",
-    "empty_description_prefix": "Mở một Agent trong không gian làm việc này và nhấp",
-    "empty_description_cta": "Kết nối Slack",
-    "empty_description_suffix": "để cài một bot cho nó.",
-    "revoked_badge": "đã thu hồi",
-    "installed_at_label": "Đã cài đặt {{when}}",
     "disconnect": "Ngắt kết nối",
     "disconnecting": "Đang ngắt kết nối…",
     "disconnect_confirm_title": "Ngắt kết nối bot Slack này?",
@@ -1244,29 +1252,14 @@
     "disconnect_confirm_cancel": "Hủy",
     "toast_disconnected": "Đã ngắt kết nối bot Slack",
     "toast_disconnect_failed": "Ngắt kết nối thất bại",
-    "bind_button": "Kết nối Slack",
-    "bind_button_title": "Kết nối {{agent}} với một bot Slack",
     "connecting": "Đang mở Slack…",
-    "connect_failed_toast": "Không thể bắt đầu cài đặt Slack",
-    "agent_bot_connected_label": "Đã kết nối với Slack",
-    "agent_bot_disconnect_tooltip": "Gỡ liên kết bot Slack này khỏi Agent. Bot sẽ ngừng nhận tin nhắn Slack.",
-    "agent_bot_manage_link": "Mở trong Slack",
-    "agent_bot_manage_tooltip": "Mở không gian làm việc Slack của bot này.",
     "byo_dialog_title": "Kết nối một bot Slack",
-    "byo_video_cta": "Xem video hướng dẫn thiết lập",
-    "byo_docs_link": "Từng bước: kết nối agent Multica của bạn với Slack",
     "byo_bot_token_label": "Bot token (xoxb-)",
-    "byo_app_token_label": "Token cấp ứng dụng (xapp-)",
-    "byo_submit": "Kết nối",
-    "byo_submitting": "Đang kết nối…",
-    "byo_cancel": "Hủy",
-    "byo_success_toast": "Đã kết nối bot Slack",
-    "byo_failed_toast": "Không thể kết nối bot Slack"
+    "byo_app_token_label": "Token cấp ứng dụng (xapp-)"
   },
   "dingtalk": {
     "section_title": "DingTalk",
     "page_description": "Trò chuyện với agent trong DingTalk hoặc dùng /issue để tạo một công việc.",
-    "agent_page_description": "Trò chuyện với agent này trong DingTalk hoặc dùng /issue để tạo một công việc.",
     "groups_title": "Nhóm gần đây",
     "groups_description": "Một nhóm xuất hiện sau khi một thành viên của không gian làm việc liên kết tài khoản DingTalk của họ và @nhắc bot này ở đó. Mặc định hiển thị các nhóm hoạt động trong 90 ngày qua.",
     "groups_loading": "Đang tải nhóm…",
@@ -1277,7 +1270,6 @@
     "groups_error": "Không thể tải nhóm DingTalk.",
     "groups_retry": "Thử lại",
     "group_untitled": "Nhóm DingTalk không có tiêu đề",
-    "groups_count": "{{count}}",
     "conversation_id_label": "ID cuộc trò chuyện nhóm DingTalk",
     "group_last_active": "Hoạt động cuối {{time}}",
     "group_mentions_other": "{{count}} lượt nhắc",
@@ -1291,19 +1283,9 @@
     "bot_identity_unavailable": "Không có danh tính",
     "bot_permission_tooltip_prefix": "Trong DingTalk Open Platform, cấp cho ứng dụng của bot này quyền",
     "bot_permission_tooltip_suffix": ", rồi @nhắc bot lần nữa trong một nhóm DingTalk mà nó đã được thêm vào.",
-    "not_enabled_title": "Tích hợp DingTalk chưa được bật",
-    "not_enabled_description_prefix": "Đặt",
-    "not_enabled_description_suffix": "để bật bot DingTalk.",
-    "not_enabled_self_host_hint": "Người tự host: xem README của dự án để biết chi tiết.",
-    "connections_title": "Bot đã kết nối",
     "deleted_agent": "Agent đã bị xóa",
     "loading": "Đang tải…",
     "empty_title": "Chưa có bot nào được kết nối",
-    "empty_description_prefix": "Mở một Agent trong không gian làm việc này và nhấp",
-    "empty_description_cta": "Kết nối DingTalk",
-    "empty_description_suffix": "để cài một bot cho nó.",
-    "revoked_badge": "đã thu hồi",
-    "installed_at_label": "Đã cài đặt {{when}}",
     "identity_label": "ID nhân viên đã liên kết: {{identity}}",
     "disconnect": "Ngắt kết nối",
     "disconnecting": "Đang ngắt kết nối…",
@@ -1312,19 +1294,9 @@
     "disconnect_confirm_cancel": "Hủy",
     "toast_disconnected": "Đã ngắt kết nối bot DingTalk",
     "toast_disconnect_failed": "Ngắt kết nối thất bại",
-    "bind_button": "Kết nối DingTalk",
-    "bind_button_title": "Kết nối {{agent}} với một bot DingTalk",
-    "agent_bot_connected_label": "Đã kết nối tới DingTalk",
-    "agent_bot_disconnect_tooltip": "Gỡ liên kết bot DingTalk này khỏi Agent. Bot sẽ ngừng nhận tin nhắn DingTalk.",
     "byo_dialog_title": "Kết nối một bot DingTalk",
-    "byo_docs_link": "Từng bước: kết nối agent Multica của bạn với DingTalk",
     "byo_appkey_label": "AppKey (client id)",
-    "byo_appsecret_label": "AppSecret (client secret)",
-    "byo_submit": "Kết nối",
-    "byo_submitting": "Đang kết nối…",
-    "byo_cancel": "Hủy",
-    "byo_success_toast": "Đã kết nối bot DingTalk",
-    "byo_failed_toast": "Không thể kết nối bot DingTalk"
+    "byo_appsecret_label": "AppSecret (client secret)"
   },
   "wecom": {
     "section_title": "WeCom",
@@ -1400,21 +1372,11 @@
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Trò chuyện với agent trong Telegram hoặc dùng /issue để tạo một công việc.",
-    "not_enabled_title": "Tích hợp Telegram chưa được bật",
-    "not_enabled_description_prefix": "Đặt",
-    "not_enabled_description_suffix": "trên máy chủ để bật cài đặt bot Telegram.",
-    "not_enabled_self_host_hint": "Người tự host: xem README của dự án để biết chi tiết.",
     "preview_title": "Cài đặt Telegram sắp ra mắt",
     "preview_description": "Kết nối Telegram chưa được bật trên bản triển khai này. Liên hệ quản trị viên của bạn.",
-    "connected_bots": "Bot đã kết nối",
     "loading": "Đang tải…",
     "load_failed": "Không thể tải các bản cài đặt Telegram",
     "empty_title": "Chưa có bot nào được kết nối",
-    "empty_description_prefix": "Mở một Agent trong không gian làm việc này và nhấp",
-    "empty_description_cta": "Kết nối Telegram",
-    "empty_description_suffix": "để cài một bot cho nó.",
-    "revoked_badge": "đã thu hồi",
-    "installed_at_label": "Đã cài đặt {{when}}",
     "disconnect": "Ngắt kết nối",
     "disconnecting": "Đang ngắt kết nối…",
     "disconnect_confirm_title": "Ngắt kết nối bot Telegram này?",
@@ -1422,21 +1384,7 @@
     "disconnect_confirm_cancel": "Hủy",
     "toast_disconnected": "Đã ngắt kết nối bot Telegram",
     "toast_disconnect_failed": "Ngắt kết nối thất bại",
-    "bind_button": "Kết nối Telegram",
-    "bind_button_title": "Kết nối {{agent}} với một bot Telegram",
-    "agent_bot_connected_label": "Đã kết nối với Telegram",
-    "agent_bot_disconnect_tooltip": "Gỡ liên kết bot Telegram này khỏi Agent. Bot sẽ ngừng nhận tin nhắn Telegram.",
-    "agent_bot_manage_link": "Mở trong Telegram",
-    "agent_bot_manage_tooltip": "Mở cuộc trò chuyện với bot này trong Telegram.",
-    "connect_dialog_title": "Kết nối một bot Telegram",
-    "connect_dialog_description": "Tạo bot bằng @BotFather trong Telegram, rồi dán token của nó vào bên dưới. Token được xác minh trực tiếp và lưu trữ mã hóa.",
-    "connect_docs_link": "Từng bước: kết nối agent Multica của bạn với Telegram",
-    "bot_token_label": "Bot token",
-    "connect_submit": "Kết nối",
-    "connect_submitting": "Đang kết nối…",
-    "connect_cancel": "Hủy",
-    "connect_success_toast": "Đã kết nối bot Telegram",
-    "connect_failed_toast": "Không thể kết nối bot Telegram"
+    "bot_token_label": "Bot token"
   },
   "repositories": {
     "section_title": "Repo",
@@ -1446,7 +1394,6 @@
     "add": "Thêm repo",
     "connect_github": "Kết nối GitHub",
     "choose_from_github": "Chọn từ GitHub",
-    "github_not_configured": "Kết nối GitHub chưa được cấu hình cho bản triển khai này.",
     "github_browse_not_configured": "Duyệt repo yêu cầu GITHUB_APP_ID và GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "Không thể kết nối GitHub. Thử lại.",
     "github_picker_title": "Chọn repo GitHub",
@@ -1467,10 +1414,8 @@
     "github_import_other": "Thêm {{count}} repo",
     "save": "Lưu",
     "saving": "Đang lưu...",
-    "saved_hint": "Đã lưu mọi thay đổi",
     "empty": "Chưa có repo nào.",
     "edit_aria": "Chỉnh sửa repo",
-    "cancel_aria": "Hủy chỉnh sửa",
     "delete_confirm_title": "Xóa repo?",
     "delete_confirm_description": "Repo này sẽ bị gỡ khỏi không gian làm việc ngay lập tức.",
     "delete_confirm_cancel": "Hủy",
@@ -1646,7 +1591,6 @@
     "change_role": "Đổi vai trò",
     "remove_action": "Loại bỏ khỏi không gian làm việc",
     "cannot_demote_last_owner_title": "Hãy thăng một thành viên khác lên chủ sở hữu trước — một không gian làm việc phải giữ ít nhất một chủ sở hữu.",
-    "cannot_demote_last_owner": "Không thể hạ cấp chủ sở hữu cuối cùng",
     "roles": {
       "owner": {
         "label": "Chủ sở hữu",
@@ -1796,7 +1740,6 @@
     "agent_label": "Agent",
     "choose_agent": "Chọn một agent",
     "platform_label": "Nền tảng",
-    "region_label": "Khu vực",
     "method_label": "Phương thức kết nối",
     "feishu": "Feishu (Trung Quốc)",
     "lark": "Lark (Quốc tế)",
@@ -1851,12 +1794,6 @@
     "rules": "Quy tắc",
     "activity": "Hoạt động",
     "disconnect": "Ngắt kết nối",
-    "catalog_title": "Ứng dụng khả dụng",
-    "catalog_label": "Ứng dụng thành viên có thể thêm",
-    "catalog_description": "Ứng dụng được tuyển chọn đi kèm quy tắc mặc định đã kiểm duyệt. Tất cả ứng dụng bao gồm mọi ứng dụng Multica hỗ trợ; các thao tác Multica không phân loại tự động được sẽ luôn hỏi trước. Danh sách tùy chỉnh chỉ cho phép các ứng dụng bạn chọn.",
-    "catalog_all": "Tất cả ứng dụng",
-    "catalog_curated": "Chỉ ứng dụng được tuyển chọn",
-    "catalog_custom": "Danh sách tùy chỉnh",
     "toast_connected": "Đã kết nối tài khoản",
     "toast_connect_failed": "Không thể hoàn tất kết nối. Hãy thử lại.",
     "toast_disconnected": "Đã ngắt kết nối",
@@ -1867,8 +1804,6 @@
     "detail": {
       "team_title": "{{app}} · tài khoản nhóm",
       "personal_title": "{{app}} · tài khoản của tôi",
-      "rules_description": "Những gì agent được phép làm qua tài khoản này. Cấp độ của agent chỉ có thể siết chặt hơn các quy tắc này.",
-      "rules_read_only": "Chỉ quản trị viên không gian làm việc mới đổi được quy tắc của tài khoản nhóm.",
       "default": "Mặc định: {{policy}}",
       "activity_empty": "Chưa có cuộc gọi nào.",
       "activity_failed": "Không tải được hoạt động."
@@ -1973,9 +1908,7 @@
       "cancel": "Hủy",
       "save": "Lưu danh sách",
       "saved": "Đã lưu danh sách ứng dụng",
-      "edit": "Sửa danh sách",
-      "row_label": "Ứng dụng được phép",
-      "row_description_other": "{{count}} ứng dụng được phép"
+      "edit": "Sửa danh sách"
     },
     "saved_access": {
       "account": "Các hạn chế thao tác trước đây vẫn đang giới hạn tài khoản này.",
@@ -2045,10 +1978,8 @@
       "no_matches": "Không có ứng dụng nào khớp với tìm kiếm của bạn.",
       "unavailable": "Ứng dụng không khả dụng trên máy chủ này.",
       "retry": "Thử lại",
-      "category_all": "Tất cả",
       "category_curated": "Nổi bật",
       "categories_label": "Danh mục",
-      "categories_nav": "Danh mục ứng dụng",
       "connect_oauth": "Đăng nhập bằng OAuth",
       "connect_key": "Dùng API key",
       "show_more": "Hiện thêm",
@@ -2113,7 +2044,9 @@
         "legal_public_records": "Pháp lý & hồ sơ công",
         "ai_safety": "An toàn & tuân thủ AI",
         "other": "Khác"
-      }
+      },
+      "catalog": "Danh mục",
+      "catalog_failed": "Không tải được danh mục ứng dụng."
     },
     "app_page": {
       "agents_title": "Agent",

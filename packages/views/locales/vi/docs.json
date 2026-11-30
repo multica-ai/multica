@@ -98,6 +98,7 @@
       "delete": "Không xóa được bình luận",
       "resolve": "Không cập nhật được bình luận"
     },
-    "run_waiting_retry": "Đang chờ thử lại"
+    "run_waiting_retry": "Đang chờ thử lại",
+    "quote_changed": "Văn bản đã thay đổi"
   }
 }

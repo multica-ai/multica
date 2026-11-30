@@ -7,9 +7,6 @@
     "submit": "Tạo không gian làm việc",
     "submitting": "Đang tạo...",
     "errors": {
-      "slug_format": "Chỉ dùng chữ thường, số và dấu gạch ngang",
-      "slug_taken": "URL không gian làm việc đó đã được dùng.",
-      "slug_reserved": "URL không gian làm việc đó đã được dành riêng và không thể sử dụng.",
       "slug_conflict_toast": "Hãy chọn một URL không gian làm việc khác",
       "create_failed": "Không tạo được không gian làm việc"
     }
@@ -18,8 +15,7 @@
     "back": "Quay lại",
     "log_out": "Đăng xuất",
     "title": "Chào mừng đến với Multica",
-    "description": "Một không gian làm việc nơi bạn và các đồng đội AI làm việc bên cạnh nhau — nhận công việc, để lại bình luận, chia sẻ cùng một ngữ cảnh.",
-    "invite_hint": "Bạn có thể mời đồng đội khi không gian làm việc của bạn sẵn sàng."
+    "description": "Một không gian làm việc nơi bạn và các đồng đội AI làm việc bên cạnh nhau — nhận công việc, để lại bình luận, chia sẻ cùng một ngữ cảnh."
   },
   "creation_disabled": {
     "title": "Tạo không gian làm việc đã bị tắt",

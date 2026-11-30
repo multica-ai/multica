@@ -13,7 +13,6 @@
       "next_run": "Lần chạy tiếp theo",
       "created": "Ngày tạo"
     },
-    "last_run_empty": "--",
     "no_matches": "Không có autopilot nào khớp",
     "retry": "Thử lại"
   },
@@ -320,7 +319,6 @@
     "toast_update_partial": "Đã cập nhật autopilot, nhưng không lưu được lịch",
     "toast_update_partial_with_reason": "Đã cập nhật autopilot, nhưng không lưu được lịch: {{reason}}",
     "toast_update_failed": "Không cập nhật được autopilot",
-    "section_agent": "Agent",
     "section_assignee": "Người được giao",
     "select_agent": "Chọn agent",
     "select_assignee": "Chọn agent hoặc squad",
@@ -330,10 +328,8 @@
     "section_output_mode": "Chế độ đầu ra",
     "section_subscribers": "Người theo dõi",
     "subscribers_hint": "Tự động theo dõi mọi công việc mà autopilot này tạo",
-    "subscribers_empty": "Chưa có người theo dõi — thêm một đồng đội để thông báo cho họ mỗi lần chạy",
     "subscribers_add": "Thêm người theo dõi",
     "subscribers_search_placeholder": "Tìm thành viên theo tên…",
-    "subscribers_no_results": "Không có thành viên nào khớp",
     "subscribers_remove_tooltip": "Loại bỏ",
     "section_schedule": "Lịch",
     "section_trigger_kind": "Trigger",
@@ -542,7 +538,6 @@
     "cancel": "Hủy",
     "confirm": "Tắt",
     "disabling": "Đang tắt…",
-    "batch_result": "Đã tắt: {{succeeded}}. Thất bại: {{failed}}.",
     "scopes": {
       "active": "Đang chờ hoặc đang chạy",
       "all": "Tất cả wakeup",

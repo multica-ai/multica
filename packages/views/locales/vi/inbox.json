@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "Hộp thư đến",
-    "back": "Hộp thư đến"
+    "title": "Hộp thư đến"
   },
   "menu": {
     "mark_all_read": "Đánh dấu tất cả là đã đọc",
@@ -159,7 +158,9 @@
     "unassigned": "Chưa giao",
     "ran_quick_action": "Đã chạy {{name}}",
     "agent_triggered": "Đã kích hoạt agent",
-    "returns_on_activity": "Quay lại Hộp thư đến khi có hoạt động mới"
+    "returns_on_activity": "Quay lại Hộp thư đến khi có hoạt động mới",
+    "undo_archive": "Hoàn tác lưu trữ",
+    "unsubscribed": "Đã bỏ theo dõi"
   },
   "errors": {
     "archived_lookup_failed": "Không tải được thông báo đã liên kết",

@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtime",
-    "connect_remote": "Thêm máy",
     "scope_mine": "Của tôi",
     "scope_all": "Tất cả",
     "live": "Trực tiếp",
-    "live_tooltip": "Cập nhật theo thời gian thực · phát hiện ngoại tuyến tối đa 75 giây",
     "filter_all": "Tất cả",
-    "filter_all_description": "Tất cả runtime trong chế độ xem này",
     "empty": {
       "title": "Chưa có runtime nào",
       "hint": "Bản desktop tự động phát hiện máy tính này. Thêm các máy khác tại đây."
@@ -85,30 +82,16 @@
       "online": "Trực tuyến",
       "issues": "Sự cố"
     },
-    "section_local": "Cục bộ",
-    "section_remote": "Từ xa",
-    "section_cloud": "Đám mây",
     "this_machine": "Máy này",
-    "local_badge": "Cục bộ · máy này",
-    "pending_custom_runtimes": "Runtime tùy chỉnh đang chờ",
     "daemon_title": "Daemon",
-    "busy_count_other": "{{count}} đang bận",
-    "no_matches_title": "Không có máy nào",
-    "no_matches_hint": "Không có máy nào khớp với tìm kiếm hoặc bộ lọc hiện tại.",
-    "select_machine": "Chọn một máy để xem các runtime của nó.",
-    "select_runtime": "Runtime tích hợp sẵn xuất hiện tự động. Chọn một runtime để cài đặt, hoặc thêm lệnh tùy chỉnh.",
     "no_runtimes_title": "Chưa đăng ký runtime nào",
     "no_runtimes_hint": "Khởi động hoặc kết nối lại daemon của máy này. Các runtime CLI đã cài sẽ tự động xuất hiện tại đây.",
     "not_found_title": "Không tìm thấy máy",
     "not_found_hint": "Máy có thể đang ngoại tuyến, đã bị loại bỏ, hoặc không còn khả dụng với bạn.",
     "metrics": {
       "runtimes": "Runtime",
-      "runtimes_hint_other": "{{count}} trực tuyến",
       "health": "Tình trạng",
-      "health_clear": "Không có sự cố",
-      "health_issues_other": "{{count}} sự cố",
       "workload": "Khối lượng công việc",
-      "workload_value_idle": "Nhàn rỗi",
       "workload_idle": "Tất cả nhàn rỗi",
       "workload_hint": "{{running}} đang chạy · {{queued}} đang chờ",
       "cli": "CLI",
@@ -307,15 +290,13 @@
       "disk_size": "Dung lượng đĩa GiB",
       "image_id": "Image ID (AMI)",
       "subnet_id": "Subnet ID",
-      "key_name": "Cặp khóa SSH",
-      "bootstrap_pat": "Bootstrap PAT"
+      "key_name": "Cặp khóa SSH"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "Loại instance là bắt buộc",
       "disk_size_invalid": "Dung lượng đĩa phải là số nguyên dương"
     }
   },
@@ -370,13 +351,11 @@
     "col_cost": "Chi phí · 7 ngày",
     "col_cli": "CLI",
     "cost_delta_flat": "không đổi",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Thao tác hàng",
     "edit_action": "Chỉnh sửa runtime tùy chỉnh",
     "delete_action": "Xóa",
     "delete_profile_action": "Xóa khỏi không gian làm việc",
     "delete_permission_hint": "Chỉ chủ sở hữu runtime và quản trị viên không gian làm việc mới xóa được runtime này",
-    "delete_admin_hint": "Chỉ chủ sở hữu runtime và quản trị viên không gian làm việc mới xóa được runtime.",
     "badge_builtin": "Tích hợp sẵn",
     "badge_custom": "Tùy chỉnh",
     "badge_registering": "Đang đăng ký",

@@ -4,7 +4,6 @@
     "new_agent": "Agent mới",
     "search": "Tìm kiếm agent",
     "show_archived": "Hiện đã lưu trữ ({{count}}) →",
-    "of_total": "{{visible}} / {{total}}",
     "list_load_failed": "Không tải được agent",
     "list_load_failed_default": "Đã xảy ra lỗi khi lấy danh sách agent.",
     "try_again": "Thử lại",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Của tôi",
     "all": "Tất cả"
-  },
-  "sort": {
-    "label_recent": "Hoạt động gần đây",
-    "label_name": "Tên",
-    "label_runs": "Nhiều lượt chạy nhất",
-    "label_created": "Mới tạo gần đây"
   },
   "availability": {
     "all": "Tất cả",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "thêm {{count}} agent"
   },
   "archived": {
-    "active_link": "Agent đang hoạt động",
     "title": "Agent đã lưu trữ"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "Không có agent nào khớp với \"{{query}}\" trong bộ lọc này.",
     "no_archived": "Chưa có agent đã lưu trữ nào.",
     "search_archived": "Không có agent đã lưu trữ nào khớp với \"{{query}}\".",
-    "no_filter_match": "Không có agent nào khớp với bộ lọc này.",
-    "search_runtime_filtered": "Không có agent nào trên \"{{machine}}\" khớp với \"{{query}}\".",
-    "runtime_filtered": "Không có agent nào trên \"{{machine}}\"."
+    "no_filter_match": "Không có agent nào khớp với bộ lọc này."
   },
   "columns": {
     "agent": "Agent",
     "status": "Trạng thái",
     "workload": "Khối lượng công việc",
     "runtime": "Runtime",
-    "activity_7d": "Hoạt động (7 ngày)",
     "runs": "Lượt chạy",
     "last_active": "Hoạt động gần nhất",
     "model": "Model",
@@ -83,17 +72,12 @@
     "needs_runtime": "Cần runtime",
     "no_description": "Không có mô tả",
     "fallback_runtime_cloud": "Đám mây",
-    "fallback_runtime_local": "Cục bộ",
     "actions_aria": "Thao tác hàng",
     "task_count_other": "{{count}} lượt chạy"
   },
   "activity_tooltip": {
-    "created_today": "Tạo hôm nay",
-    "created_days_ago_other": "Tạo {{count}} ngày trước",
     "last_7_days": "7 ngày qua",
-    "no_activity": "Không có hoạt động",
-    "runs_other": "{{count}} lượt chạy",
-    "failed_suffix": " · {{count}} thất bại ({{percent}}%)"
+    "runs_other": "{{count}} lượt chạy"
   },
   "row_actions": {
     "cancel_all_tasks": "Hủy mọi lượt chạy",
@@ -125,7 +109,8 @@
     "archive_dialog_description": "Agent sẽ không thể được giao việc hay được nhắc đến, và mọi lượt chạy đang hoạt động sẽ bị hủy. Toàn bộ lịch sử được giữ lại và bạn có thể khôi phục sau.",
     "archive_dialog_cancel": "Hủy",
     "archive_dialog_confirm": "Lưu trữ",
-    "set_access_applies_to_other": "Áp dụng cho {{count}} agent."
+    "set_access_applies_to_other": "Áp dụng cho {{count}} agent.",
+    "archive_dialog_mika_note": " Gợi ý \"Bắt đầu với Mika\" sẽ không xuất hiện lại cho đến khi Mika được khôi phục."
   },
   "detail": {
     "back_to_agents_full": "Quay lại danh sách agent",
@@ -168,33 +153,22 @@
     "qoder_execution_note": "Model, công cụ và skill được đặt trên agent trong Qoder Cloud Agents.",
     "section_access": "Quyền truy cập",
     "section_properties": "Thuộc tính",
-    "section_details": "Chi tiết",
-    "section_details_hint": "Thông tin chỉ đọc về quyền sở hữu và vòng đời.",
-    "section_integrations": "Tích hợp",
     "prop_runtime": "Runtime",
     "prop_model": "Model",
     "prop_thinking": "Suy luận",
     "prop_speed": "Tốc độ",
-    "prop_visibility": "Mức hiển thị",
     "prop_concurrency": "Số lượt chạy đồng thời",
     "prop_owner": "Chủ sở hữu",
     "prop_created": "Ngày tạo",
-    "prop_updated": "Ngày cập nhật",
     "avatar_label": "Ảnh đại diện",
     "name_label": "Tên",
     "description_label": "Mô tả",
-    "change_avatar_aria": "Đổi ảnh đại diện",
-    "avatar_updated_toast": "Đã cập nhật ảnh đại diện",
-    "avatar_upload_failed_toast": "Tải ảnh đại diện lên thất bại",
     "rename_title": "Đổi tên agent",
-    "rename_placeholder": "Tên agent",
     "rename_required": "Tên là bắt buộc",
-    "edit_description_title": "Chỉnh sửa mô tả",
     "description_placeholder": "Agent này làm gì?",
     "cancel": "Hủy"
   },
   "overview": {
-    "attention_title": "Các lượt chạy cần chú ý",
     "attention_queued_other": "{{count}} lượt chạy đang chờ trong khi runtime không khả dụng."
   },
   "sections": {
@@ -436,12 +410,7 @@
     "description_placeholder": "Agent này làm gì?",
     "access": {
       "private_title": "Chỉ mình tôi",
-      "private_desc": "Chỉ bạn mới chạy được agent này",
-      "public_title": "Đã chia sẻ",
-      "public_desc": "Chọn người có thể chạy agent này",
-      "public_workspace_option": "Mọi người trong không gian làm việc này",
-      "public_members_group": "Người cụ thể",
-      "public_targets_empty_hint": "Hãy chọn ít nhất một tùy chọn bên dưới — nếu không agent sẽ ở trạng thái riêng tư."
+      "private_desc": "Chỉ bạn mới chạy được agent này"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Của tôi",
@@ -455,7 +424,6 @@
     "runtime_no_results": "Không có máy phù hợp",
     "runtime_group_online": "{{online}}/{{total}} trực tuyến",
     "duplicate_copy_suffix": " (Bản sao)",
-    "skill_attach_failed_toast": "Đã tạo agent, nhưng gắn skill thất bại: {{error}}",
     "squad_join_failed_toast": "Agent \"{{name}}\" đã được tạo nhưng không tham gia được squad: {{error}}. Bạn có thể thêm thủ công từ mục Thành viên.",
     "instructions": {
       "label": "Hướng dẫn",
@@ -474,10 +442,7 @@
     },
     "avatar": {
       "change_aria": "Đổi ảnh đại diện",
-      "upload_aria": "Tải ảnh đại diện lên",
-      "remove_aria": "Xóa ảnh đại diện",
-      "select_image_toast": "Hãy chọn một tệp hình ảnh.",
-      "upload_failed_toast": "Tải ảnh đại diện lên thất bại"
+      "remove_aria": "Xóa ảnh đại diện"
     }
   },
   "conversation_starters": {
@@ -525,8 +490,6 @@
       "char_count_other": "{{count}} ký tự"
     },
     "env": {
-      "intro_readonly": "Được tiêm vào tiến trình agent khi khởi chạy. Chỉ chủ sở hữu và quản trị viên của không gian làm việc mới đọc hoặc sửa được giá trị; mọi lần xem và sửa đều được ghi vào nhật ký kiểm toán của không gian làm việc.",
-      "empty_readonly": "Chưa cấu hình biến môi trường nào.",
       "intro_prefix": "Được tiêm vào tiến trình agent khi khởi chạy (ví dụ: ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -727,18 +690,13 @@
       "empty_title": "Chưa gán skill nào",
       "remove_failed_toast": "Loại bỏ skill thất bại",
       "add_dialog_title": "Thêm skill",
-      "add_dialog_search_placeholder": "Tìm kiếm skill",
       "add_dialog_empty": "Mọi skill của không gian làm việc đều đã được gán.",
-      "add_dialog_no_match": "Không có skill nào khớp với tìm kiếm của bạn.",
       "add_dialog_empty_partial": "Không còn skill để thêm — agent này đã có tất cả.",
       "add_dialog_saving": "Đang thêm…",
       "add_dialog_confirm_default": "Thêm",
       "add_dialog_confirm_other": "Thêm {{count}} skill",
       "add_dialog_cancel": "Hủy",
       "add_failed_toast": "Thêm skill thất bại"
-    },
-    "integrations": {
-      "members_note": "Xem và quản lý các kênh nhắn tin trên trang agent."
     },
     "activity": {
       "status": {
@@ -825,33 +783,28 @@
   "access": {
     "section_title": "Ai có thể chạy agent này",
     "tooltip": "Quyền truy cập · ai có thể chạy agent này",
-    "trigger_private": "Chỉ mình tôi",
-    "trigger_workspace": "Không gian làm việc",
     "scope_labels": {
       "workspace": "Không gian làm việc",
       "specific_people": "Người cụ thể",
       "owner_only": "Chỉ chủ sở hữu"
     },
     "trigger_members_empty": "Người cụ thể",
-    "trigger_team": "Nhóm",
     "private_title": "Chỉ mình tôi",
     "private_desc": "Chỉ bạn mới chạy được agent này",
-    "shared_title": "Đã chia sẻ",
-    "shared_desc": "Chọn không gian làm việc hoặc người cụ thể có thể chạy agent này",
     "shared_target_required": "Hãy chọn ít nhất một người trước khi lưu.",
     "workspace_title": "Toàn bộ không gian làm việc",
     "workspace_desc": "Mọi thành viên trong không gian làm việc đều chạy được agent này",
     "members_title": "Người cụ thể",
     "members_desc": "Bạn và những người bạn chọn đều chạy được agent này",
     "team_title": "Công khai với nhóm",
-    "team_desc": "Cấp quyền truy cập cho cả một nhóm",
-    "team_coming_soon": "Sắp ra mắt",
     "members_group": "Người",
-    "public_group": "Truy cập công khai",
     "owner_only_readonly": "Chỉ chủ sở hữu của agent mới thay đổi được ai có thể chạy agent này.",
     "members_empty": "Không có thành viên nào trong không gian làm việc để chọn",
     "composio_switch_hint": "Lưu ý — agent này đã bật các ứng dụng đã kết nối. Chia sẻ nó sẽ cho phép bất kỳ ai có quyền truy cập dùng các ứng dụng đó thông qua agent này.",
-    "trigger_members_count_other": "{{count}} người"
+    "trigger_members_count_other": "{{count}} người",
+    "run_logs_title": "Nhật ký lượt chạy",
+    "restrict_tool_details_label": "Hạn chế chi tiết công cụ",
+    "restrict_tool_details_desc": "Chỉ chủ sở hữu của agent và quản trị viên của không gian làm việc mới xem được đầu vào và đầu ra của công cụ trong các lượt chạy của nó. Người khác chỉ thấy công cụ nào đã chạy và mất bao lâu."
   },
   "profile_card": {
     "unavailable": "Agent không khả dụng",
@@ -916,7 +869,6 @@
     "copy_workdir": "Sao chép thư mục làm việc",
     "copy_project_directory": "Sao chép thư mục dự án",
     "close": "Đóng",
-    "fact_created": "Đã tạo {{time}}",
     "fact_took": "Mất {{duration}}",
     "details_input": "Đầu vào",
     "details_output": "Đầu ra",
@@ -994,7 +946,20 @@
     "context_receipt_package": "Gói",
     "context_receipt_instruction_file_bytes": "File hướng dẫn: {{size}}",
     "context_receipt_skill_package_bytes": "Gói skill: {{size}}",
-    "context_receipt_other_file_bytes": "File khác: {{size}}"
+    "context_receipt_other_file_bytes": "File khác: {{size}}",
+    "purge_log": "Xóa nhật ký lượt chạy",
+    "purge_confirm_title": "Xóa nhật ký của lượt chạy này?",
+    "purge_confirm_body": "Mọi bước, đầu vào và đầu ra của công cụ, cùng kết quả cuối cùng của agent đều bị xóa đối với mọi người. Trạng thái, thời gian và mức sử dụng của lượt chạy vẫn được giữ lại. Không thể hoàn tác.",
+    "purge_confirm_action": "Xóa nhật ký",
+    "purge_cancel": "Hủy",
+    "purge_done": "Đã xóa nhật ký lượt chạy",
+    "purge_failed": "Không xóa được nhật ký lượt chạy",
+    "purged_by": "Nhật ký lượt chạy đã bị {{name}} xóa · {{time}}",
+    "tool_details_hidden_value": "Đã ẩn",
+    "tool_details_hidden_title": "Đầu vào và đầu ra của công cụ đã bị ẩn",
+    "tool_details_hidden_body": "Chỉ chủ sở hữu của agent này và quản trị viên của không gian làm việc mới xem được.",
+    "tool_details_hidden_toolbar": "Chi tiết công cụ đã ẩn",
+    "tool_details_restricted_toolbar": "Chi tiết công cụ chỉ hiển thị cho chủ sở hữu và quản trị viên"
   },
   "task_failure": {
     "cancelled_by_system": "Bị hệ thống hủy",
@@ -1037,7 +1002,9 @@
       "codex_semantic_inactivity": "Codex đã ngừng tiến triển",
       "manual": "Bị người dùng hủy",
       "user_cancelled": "Bị người dùng hủy",
-      "local_directory_missing": "Thư mục cục bộ của dự án không còn tồn tại"
+      "local_directory_missing": "Thư mục cục bộ của dự án không còn tồn tại",
+      "cleanup_unconfirmed": "Không xác nhận được tiến trình agent đã dừng",
+      "cleanup_blocked": "Lượt chạy trước có thể vẫn đang hoạt động; hãy chạy lại thủ công"
     }
   },
   "last_active": {
@@ -1105,5 +1072,9 @@
     "new_app": "Ứng dụng mới cho agent này",
     "adds_app_note": "Trả lời sẽ thêm {{app}} vào {{agent}} cho các lần chạy sau.",
     "add_to_agent": "Thêm {{app}} vào {{agent}}"
+  },
+  "lifecycle": {
+    "danger_zone": "Vùng nguy hiểm",
+    "restore_label": "Khôi phục agent"
   }
 }

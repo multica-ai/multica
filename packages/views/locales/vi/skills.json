@@ -44,7 +44,6 @@
     "created": "Đã tạo",
     "lock_tooltip": "Chỉ đọc — chỉ người tạo hoặc quản trị viên mới có thể chỉnh sửa",
     "unused": "— chưa dùng",
-    "by_creator": "bởi {{name}}",
     "source_manual": "Tạo thủ công",
     "source_runtime_named": "Từ {{name}}",
     "source_runtime_provider": "Từ runtime {{provider}}",
@@ -277,8 +276,6 @@
     "local": {
       "choose_folder": "Chọn thư mục",
       "choose_archive": "Chọn .skill / .zip",
-      "folder_label": "Thư mục",
-      "archive_label": "Tệp lưu trữ",
       "files_other": "{{count}} tệp",
       "missing_skill_md": "Thư mục này không phải là một skill — nó không có SKILL.md.",
       "too_large": "Skill này quá lớn để nhập.",

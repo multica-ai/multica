@@ -40,7 +40,8 @@
     "steer_resend_failed": "Không thể gửi thành lần chạy mới.",
     "steer_step": "Tin nhắn được thêm bởi {{name}}",
     "steer_step_read": "Đã đọc",
-    "show_earlier_other": "Hiện {{count}} bước trước đó"
+    "show_earlier_other": "Hiện {{count}} bước trước đó",
+    "reply_pending_call": "Vẫn đang chạy: đang chờ {{step}} hoàn thành"
   },
   "working_filter_error": {
     "title": "Không thể tải các công việc có agent đang làm việc"
@@ -128,8 +129,6 @@
     "use_server": "Dùng phiên bản mới nhất"
   },
   "page": {
-    "breadcrumb_title": "Công việc",
-    "breadcrumb_workspace_fallback": "Không gian làm việc",
     "empty_title": "Chưa có công việc nào",
     "empty_description": "Một công việc là một phần việc cụ thể cho một thành viên hoặc một agent. Giao nó cho một agent và nó sẽ bắt đầu trên runtime của bạn.",
     "break_down_with_chat": "Tách nhỏ bằng trò chuyện",
@@ -164,10 +163,8 @@
   },
   "scope": {
     "all_label": "Tất cả",
-    "all_description": "Mọi công việc trong không gian làm việc này",
     "members_label": "Thành viên",
     "members_description": "Công việc được giao cho thành viên nhóm",
-    "agents_label": "Agent",
     "agents_description": "Công việc được giao cho agent AI"
   },
   "filters": {
@@ -342,8 +339,6 @@
     "toggle_sub_issues": "Bật/tắt công việc con",
     "rename_title": "Đổi tên công việc",
     "empty_value": "Trống",
-    "quick_create_placeholder": "Thêm công việc…",
-    "quick_create_submit": "Thêm",
     "quick_create_failed": "Tạo công việc thất bại",
     "no_value": "Không có giá trị",
     "unassigned": "Chưa giao",
@@ -361,7 +356,6 @@
     "hierarchy": "Phân cấp",
     "hierarchy_description": "Lồng công việc con dưới công việc cha",
     "group_label": "Nhóm",
-    "group_active": "Nhóm: {{group}}",
     "group_none": "Không nhóm",
     "export": "Xuất",
     "export_all": "Xuất tất cả",
@@ -749,19 +743,13 @@
     "trigger_source_mention_agent": "@mention",
     "trigger_source_mention_squad_leader": "squad",
     "trigger_source_unknown": "kích hoạt",
-    "trigger_skipped_label": "Đã bỏ qua",
     "trigger_wont_trigger": "Lần này sẽ không khởi động",
     "trigger_none_will_trigger": "Không agent nào khởi động",
     "all_members_notice": "Phát tới thành viên · @all không khởi động agent",
-    "trigger_reason_mention_squad_leader": "Là trưởng của một squad được nhắc tới ở đây.",
-    "trigger_reason_unknown": "Sẽ khởi động từ bình luận này.",
     "trigger_will_start": "Sẽ khởi động khi gửi",
-    "trigger_will_start_count_other": "{{count}} agent sẽ khởi động khi gửi",
     "trigger_starts_now": "Khởi động ngay lập tức.",
     "trigger_starts_when_online": "Đang ngoại tuyến — sẽ khởi động khi trực tuyến.",
-    "trigger_click_to_skip": "Nhấp để bỏ qua lần này.",
     "trigger_click_to_manage": "Nhấp để chọn mỗi agent làm gì với tin nhắn này.",
-    "trigger_click_to_restore": "Lần này sẽ không khởi động. Nhấp để khôi phục.",
     "trigger_preview_title": "Người nhận",
     "trigger_chip_aria": "Kích hoạt {{name}}: {{state}}",
     "resolve": {
@@ -838,7 +826,6 @@
     "unread_manual": "Đã đánh dấu chưa đọc",
     "empty_hover": "Hiện không có agent nào đang làm việc",
     "unknown_hover": "Agent đang làm việc: chưa tải",
-    "filter_active_label": "Đang xem các công việc có agent đang làm việc",
     "tasks_count_other": "{{count}} lần chạy",
     "chip_agents_working_other": "{{count}} agent đang làm việc",
     "issues_count_other": "{{count}} công việc",
@@ -853,12 +840,7 @@
     "is_working": "{{name}} đang làm việc",
     "is_working_round": "{{label}} · vòng {{round}}",
     "is_queued": "{{name}} đang trong hàng đợi",
-    "is_waiting_local_directory": "{{name}} đang chờ thư mục cục bộ",
-    "queued_elapsed_prefix": "đã trong hàng đợi {{elapsed}}",
     "fallback_name": "Agent",
-    "tool_count_other": "{{count}} công cụ",
-    "transcript_button": "Xem bản ghi",
-    "stop_button": "Dừng",
     "stop_tooltip": "Dừng agent",
     "cancel_failed": "Dừng lần chạy thất bại"
   },
@@ -917,7 +899,6 @@
     "title": "Các lần chạy",
     "stat_spent": "Đã chi",
     "stat_agent_time": "Thời gian của agent",
-    "stat_elapsed": "Thời gian đã trôi qua",
     "stat_runs": "Lần chạy",
     "count_failed_other": "{{count}} thất bại",
     "count_cancelled_other": "{{count}} đã hủy",
@@ -1123,7 +1104,6 @@
       "trigger_label": "Thêm nhãn",
       "search_placeholder": "Tìm hoặc tạo nhãn…",
       "manage_action": "Quản lý nhãn…",
-      "manage_dialog_title": "Quản lý nhãn",
       "create_action": "Tạo",
       "create_failed": "Tạo nhãn thất bại"
     },
@@ -1135,33 +1115,21 @@
   "labels_panel": {
     "intro": "Tạo và quản lý nhãn để phân loại công việc trong không gian làm việc của bạn.",
     "new_placeholder": "Tên nhãn mới…",
-    "new_aria": "Tên nhãn mới",
     "add_action": "Thêm",
     "loading": "Đang tải…",
     "empty": "Chưa có nhãn nào.",
     "name_required": "Tên nhãn là bắt buộc.",
     "color_label": "Màu",
-    "pick_color_aria": "Chọn màu",
     "edit_aria": "Chỉnh sửa {{name}}",
     "delete_aria": "Xóa {{name}}",
-    "save_aria": "Lưu",
-    "cancel_aria": "Hủy",
     "delete_dialog_title": "Xóa nhãn?",
-    "delete_dialog_desc_prefix": "Nhãn ",
-    "delete_dialog_desc_suffix": " sẽ bị gỡ khỏi mọi công việc. Hành động này không thể hoàn tác.",
-    "delete_dialog_cancel": "Hủy",
-    "delete_dialog_confirm": "Xóa",
     "create_failed": "Tạo nhãn thất bại",
     "update_failed": "Cập nhật nhãn thất bại",
     "delete_failed": "Xóa nhãn thất bại"
   },
   "backlog_hint": {
     "title": "Agent đang tạm dừng trong Tồn đọng",
-    "description": "Công việc này đang được giữ lại, nên agent được giao sẽ chờ. Hãy chuyển nó sang Cần làm khi bạn muốn agent bắt đầu.",
-    "row_backlog_label": "Tồn đọng",
-    "row_backlog_hint": "giữ agent tạm dừng",
-    "row_todo_label": "Cần làm",
-    "row_todo_hint": "khởi động agent"
+    "description": "Công việc này đang được giữ lại, nên agent được giao sẽ chờ. Hãy chuyển nó sang Cần làm khi bạn muốn agent bắt đầu."
   },
   "save_view": {
     "scope_label_workspace": "Loại người được giao",
@@ -1180,8 +1148,6 @@
     "hook_succeeded": "{{name}} đã hoàn thành.",
     "hook_failed": "{{name}} đã thất bại.",
     "hook_refused": "{{name}} đã không được chạy.",
-    "hook_activity": "Lần gọi gần đây",
-    "hook_never_run": "Hook này chưa chạy lần nào.",
     "surface_loading": "Đang tải {{name}}…",
     "surface_unavailable": "{{name}} không thể tải giao diện của nó. Phiên bản đã cài có thể không bao gồm nó.",
     "surface_navigated": "{{name}} đã cố thay thế bảng của nó bằng một trang tải từ nơi khác. Nó đã bị dừng và ngắt kết nối — hãy báo cho quản trị viên không gian làm việc của bạn."
@@ -1226,7 +1192,6 @@
     "at_time": "Đánh thức lúc {{time}}",
     "wake_agent": "Đánh thức {{agent}}",
     "needs_attention": "Cần chú ý",
-    "turn_off": "Tắt",
     "ended": "Lịch sử wakeup · {{count}}",
     "waiting_event": "Đang chờ kích hoạt",
     "triggered_by_wakeup": "Được kích hoạt bởi wakeup",
@@ -1241,7 +1206,6 @@
     "closed_hint": "Không thể bật wakeup khi công việc này đã hoàn thành hoặc bị hủy.",
     "completed": "Đã hoàn thành",
     "expired": "Đã hết hạn",
-    "disabled_state": "Đã tắt",
     "agent_subject": "một agent",
     "unknown_event": "Khi sự kiện {{event}} xảy ra",
     "source_actor": "Người hoặc agent đang được theo dõi",
@@ -1424,7 +1388,8 @@
       "checked": "Đã chọn",
       "unchecked": "Chưa chọn",
       "assignee_comment_hint": "{{name}} là người được giao và đã chạy khi một thành viên bình luận. Quy tắc này tham gia lần chạy đó thay vì bắt đầu lần chạy khác; chỉ thêm nó để đưa thêm hướng dẫn cho lần chạy đó.",
-      "events_selected_other": "{{count}} sự kiện"
+      "events_selected_other": "{{count}} sự kiện",
+      "agent_error": "Bạn không thể chạy agent này. Hãy xin chủ sở hữu cấp quyền truy cập, hoặc chọn một agent khác."
     },
     "system": {
       "badge": "Hệ thống",
@@ -1628,7 +1593,6 @@
       "title": "Quy trình",
       "new": "Quy trình mới",
       "projects_other": "{{count}} dự án",
-      "default_projects": "Dự án chưa có quy trình",
       "no_projects": "Chưa được dùng",
       "edit": "Sửa",
       "delete": "Xóa",
@@ -1640,7 +1604,6 @@
       "statuses_title": "Thư viện trạng thái",
       "statuses_other": "{{count}} trạng thái",
       "handoffs_other": "{{count}} bước bàn giao",
-      "no_handoffs": "Không có bàn giao",
       "usage_default_other": "{{count}} dự án + công việc không dự án",
       "usage_default_none": "Công việc không thuộc dự án",
       "filter_projects": "Lọc dự án",
@@ -1718,7 +1681,6 @@
       "issues_other": "{{count}} công việc",
       "no_handoff": "Chuyển công việc theo cách này không bàn giao chúng và không khởi chạy lượt nào.",
       "confirm": "Chuyển và đổi",
-      "confirm_save": "Chuyển và lưu",
       "cancel": "Hủy",
       "switch_title": "Chuyển “{{project}}” sang “{{workflow}}”?",
       "switch_description_other": "{{project}} có {{count}} công việc. Chỉ những công việc ở các trạng thái mà “{{workflow}}” không có mới cần trạng thái mới.",
@@ -2083,7 +2045,7 @@
     "remove": "Gỡ {{identifier}}",
     "count": "Đang chờ {{count}} công việc",
     "hint": "Sau khi các công việc này xong, người được giao sẽ tự động bắt đầu hoặc nhận được thông báo.",
-    "hint_backlog": "Công việc này đang ở Backlog nên sẽ không tự bắt đầu khi các công việc kia xong. Nó bắt đầu khi rời khỏi Backlog.",
+    "hint_backlog": "Không tự bắt đầu khi còn ở Backlog.",
     "picker_hint": "Chọn một công việc phải xong trước khi công việc này bắt đầu.",
     "restricted": "{{count}} điều kiện tiên quyết bị giới hạn",
     "ended": "Các công việc đang chờ đã xong",
