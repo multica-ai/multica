@@ -1,12 +1,12 @@
 ---
 title: ログインとサインアップ
-description: メール認証コード、Google ログイン、新規登録の範囲を設定します。
+description: メール認証コード、Google ログイン、新規登録の範囲、インスタンス全体のアクセス制限を設定します。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica はデフォルトでメール認証コードによるログインを使い、Google OAuth を追加することもできます。既存のユーザーはいつでも再ログインできます。サインアップ制限は、新しいアカウントを作成できるかどうかだけを決めます。
+Multica はデフォルトでメール認証コードによるログインを使い、Google OAuth を追加することもできます。サインアップ制限は新しいアカウントを作成できるかどうかだけを決めます。`ACCESS_ALLOWED_EMAILS` でインスタンス全体のアクセス allowlist を設定しない限り、既存のユーザーはいつでも再ログインできます。
 
 ## メール認証コード
 
@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-認証コードは 6 桁の数字である必要があります。`APP_ENV=production` のときは固定コードは無視されます。
+認証コードは 6 桁の数字である必要があります。固定コードは `APP_ENV` が `development`、`dev`、`local`、`test` のいずれかに明示的に設定されている場合のみ有効で、空の値・`production`・`prod`・`staging`・その他の値では無視されます。
 
 <Callout type="warning">
 公開インスタンスで固定認証コードを有効にしないでください。プロダクションの組み合わせは `APP_ENV=production` と空の `MULTICA_DEV_VERIFICATION_CODE` です。
@@ -169,6 +169,24 @@ ALLOWED_EMAILS=partner@example.net
 通常の招待ユーザーを `ALLOWED_EMAILS` に追加したり、サーバーを再起動したりする必要はありません。ワークスペースに参加するには、アカウント作成後も通常の招待フローで招待を受諾する必要があります。
 
 招待を取り消しても、その招待を使って作成済みのアカウントは削除されず、そのアカウントのログインも禁止されません。
+
+<Callout type="info">
+ワークスペース招待がバイパスするのはサインアップ制限（`ALLOW_SIGNUP`、`ALLOWED_EMAILS`、`ALLOWED_EMAIL_DOMAINS`）のみです。`ACCESS_ALLOWED_EMAILS` が設定されている場合、招待ではアクセス allowlist をバイパスできません。
+</Callout>
+
+## インスタンスのアクセス allowlist
+
+既存アカウントや招待されたユーザーを含め、インスタンスへのログインと利用自体を特定のアカウントに制限したい場合は、`ACCESS_ALLOWED_EMAILS` を設定します。カンマ区切り・大文字小文字を区別せず、完全一致のアドレスまたはドメイン全体を表す `*@domain` を指定します:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **デフォルトでは空**: インスタンス全体のアクセス制限はなく、上記のサインアップ制限のみが適用されます。
+- **ログインと API の強制**: サインアップ制限より先に評価されます。リスト外のメールアドレスはメール認証コードおよび Google ログインで拒否され、認証済み API リクエストはすべて `403`（`code: "access_not_allowed"`）を返します。ブラウザセッション、個人用アクセストークン、デーモントークン、エージェントのタスク用トークンが対象です。WebSocket 接続も拒否されます。セッション Cookie で認証するハンドシェイクは `403` を返し、最初のメッセージで認証するクライアントは同じエラーを受け取って切断されます。ログイン済みの Web・Desktop セッションは終了され、ログインページに拒否メッセージが表示されます。
+- **IM チャネルとキュー済みの実行**: 対象外アカウントからの連携済み IM チャネルのメッセージや Slack スラッシュコマンドは、チャット・課題・実行を作成する前に拒否されます。対象外アカウントが起票したキュー済みの実行は、デーモンが取得した時点で、開始前に失敗扱いになります。
+- **ドメイン一致と形式検証**: `*@example.com` は `example.com` のみに一致し、`dev.example.com` などのサブドメインには一致しないため、個別に列挙してください。国際化ドメインは ASCII 形式（`xn--...`）で記述する必要があります。`*` や `@` が抜けた `example.com` のような不正なエントリがあると、バックエンドは起動しません。
+- **変更の反映**: `ACCESS_ALLOWED_EMAILS` を変更したら API サービスを再起動してください。
 
 ## セッション有効期間
 

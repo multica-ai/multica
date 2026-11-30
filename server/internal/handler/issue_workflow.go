@@ -40,20 +40,20 @@ func isWorkspaceAdmin(member db.Member) bool {
 
 // canEditIssueWorkflow reports whether member may edit or delete workflow:
 // workspace owners and admins, and the member who owns it.
-func canEditIssueWorkflow(member db.Member, workflow db.IssueWorkflow) bool {
+func (h *Handler) canEditIssueWorkflow(r *http.Request, member db.Member, workflow db.IssueWorkflow) bool {
 	if isWorkspaceAdmin(member) {
 		return true
 	}
-	return workflow.OwnerID.Valid && workflow.OwnerID == member.UserID
+	return workflow.OwnerID == member.UserID && h.requestIsUser(r, workflow.OwnerID)
 }
 
 // canManageProjectWorkflow reports whether member may change a project's own
 // workflow settings: owners and admins, and the member who leads the project.
-func canManageProjectWorkflow(member db.Member, project db.Project) bool {
+func (h *Handler) canManageProjectWorkflow(r *http.Request, member db.Member, project db.Project) bool {
 	if isWorkspaceAdmin(member) {
 		return true
 	}
-	return project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == member.UserID
+	return project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == member.UserID && h.requestIsUser(r, project.LeadID)
 }
 
 type IssueWorkflowHandlerPayload struct {
@@ -694,7 +694,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, current) {
+	if !h.canEditIssueWorkflow(r, member, current) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -855,7 +855,7 @@ func (h *Handler) DeleteIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, row) {
+	if !h.canEditIssueWorkflow(r, member, row) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -933,7 +933,7 @@ func (h *Handler) loadProjectForWorkflowWrite(w http.ResponseWriter, r *http.Req
 	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
 		return db.Project{}, db.Member{}, "", false
 	}
-	if !canManageProjectWorkflow(member, project) {
+	if !h.canManageProjectWorkflow(r, member, project) {
 		writeError(w, http.StatusForbidden, "only workspace admins and the project lead can change this project's workflow")
 		return db.Project{}, db.Member{}, "", false
 	}
@@ -1137,7 +1137,7 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, current) {
+	if !h.canEditIssueWorkflow(r, member, current) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -1208,7 +1208,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 	}
 	// The copy switches the project's workflow, which only admins and the
 	// project's lead may do.
-	if !canManageProjectWorkflow(member, project) {
+	if !h.canManageProjectWorkflow(r, member, project) {
 		writeError(w, http.StatusForbidden, "only workspace admins and the project lead can change this project's workflow")
 		return
 	}
@@ -1346,6 +1346,15 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 		IssueIdentifier: h.getIssuePrefix(ctx, wsUUID) + "-123",
 		StatusName: func(key string) string {
 			return resolver.Name(ctx, h.Queries, key)
+		},
+		EffectiveStatus: func(key string) string {
+			return resolver.Effective(ctx, h.Queries, key)
+		},
+		StatusCategory: func(key string) string {
+			return resolver.Category(ctx, h.Queries, key)
+		},
+		StatusDescription: func(key string) string {
+			return resolver.Description(ctx, h.Queries, key)
 		},
 		HandlerName: func(s issueworkflow.Step) string {
 			switch s.Handler.Type {
