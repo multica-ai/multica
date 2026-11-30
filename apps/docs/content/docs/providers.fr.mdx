@@ -130,6 +130,8 @@ Les outils marqués ✓ permettent de poursuivre une session existante lors d'un
 
 Multica stocke l'identifiant de session renvoyé par l'outil. La prochaine fois que le travail se poursuit sur la même tâche, le runtime tente de reprendre cette session ; s'il n'y parvient pas, il crée une nouvelle session et continue. Pi stocke le chemin d'un fichier de session local ; il dépend donc davantage de l'ordinateur et du fichier d'origine.
 
+Avec le runtime Pi intégré, les fichiers de session gérés par Multica conservent leur historique lorsqu'une ressource de répertoire local prépare un nouveau worktree : Multica met à jour le répertoire de travail enregistré avant de reprendre la même session. Les commandes personnalisées et les sessions situées hors du répertoire géré ne sont pas déplacées.
+
 Les règles de relance et de reprise de session se trouvent dans [Exécutions](/tasks#relance-manuelle).
 
 ## Configuration MCP
