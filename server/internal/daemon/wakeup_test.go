@@ -251,7 +251,13 @@ func TestReadTaskWakeupMessagesAcceptsLargeRPCResponse(t *testing.T) {
 		}
 		defer conn.Close()
 
-		requestID := <-requestIDs
+		var requestID string
+		select {
+		case requestID = <-requestIDs:
+		case <-time.After(time.Second):
+			t.Error("server timed out waiting for claim RPC request ID")
+			return
+		}
 		claimFrame := mustProtocolFrame(t, protocol.Message{
 			Type: protocol.EventDaemonRPCResponse,
 			Payload: marshalRaw(protocol.RPCResponsePayload{
