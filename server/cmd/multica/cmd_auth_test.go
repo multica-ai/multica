@@ -239,6 +239,23 @@ func TestBrowserLoginInstructionsSSHRemoteHint(t *testing.T) {
 	}
 }
 
+func TestBrowserLoginInstructionsLANCallbackHint(t *testing.T) {
+	const loginURL = "https://multica.ai/login"
+
+	got := browserLoginInstructions(loginURL, "192.168.1.25", 43689, false)
+	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "multica login --token"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("LAN callback instructions missing %q:\n%s", want, got)
+		}
+	}
+
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		if got := browserLoginInstructions(loginURL, host, 43689, false); strings.Contains(got, "ALLOW_PRIVATE_CLI_CALLBACK") {
+			t.Fatalf("loopback callback %q should not include the LAN hint:\n%s", host, got)
+		}
+	}
+}
+
 func TestCallbackHostFlagValueReadsParentSetupFlag(t *testing.T) {
 	var got string
 	setup := &cobra.Command{Use: "setup"}

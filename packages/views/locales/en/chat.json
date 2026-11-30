@@ -36,7 +36,6 @@
     "placeholder_named": "Message {{name}}...",
     "placeholder_default": "Start a message...",
     "send_tooltip": "Send",
-    "queue_send_tooltip": "Queue message",
     "stop_tooltip": "Stop",
     "send_failed_toast": "Failed to send message",
     "send_blocked_toast": "Message not sent — you no longer have permission to use this agent",
@@ -129,16 +128,12 @@
     },
     "stop_dialog": {
       "title": "Stop this run?",
-      "description_with_title": "This will cancel the current agent run in \"{{title}}\". Partial output will stay in the chat.",
-      "description_default": "This will cancel the current agent run. Partial output will stay in the chat.",
       "cancel": "Keep running",
       "confirm": "Stop run",
       "confirming": "Stopping..."
     },
     "delete_dialog": {
       "title": "Delete chat",
-      "description_with_title": "\"{{title}}\" and its messages will be permanently removed. This action cannot be undone.",
-      "description_default": "This chat session and its messages will be permanently deleted. This can't be undone.",
       "cancel": "Cancel",
       "confirm": "Delete",
       "confirming": "Deleting..."
@@ -167,13 +162,7 @@
   },
   "empty_state": {
     "first_time_title": "Chat with your agents",
-    "first_time_intro": "✨ They know your workspace —",
-    "first_time_pillars": "issues, projects, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Ask for a summary, plan your day, or hand off a quick task.",
-    "returning_title_named": "Hi, I'm {{name}}",
-    "returning_title_default": "Welcome to Multica",
-    "returning_subtitle": "Try asking",
     "chat_with_named": "Chat with {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +242,6 @@
     "you_prefix": "You: ",
     "no_messages": "No messages yet",
     "no_response_preview": "No text reply",
-    "quick_agents": "Frequent agents",
     "add": "Add",
     "waiting": "Waiting for reply",
     "pin": "Pin",

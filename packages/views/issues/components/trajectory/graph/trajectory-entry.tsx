@@ -4,7 +4,9 @@ import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode
 import { useStore } from "zustand";
 import type { createTrajectoryEntryStore, TrajectoryNavigation } from "@multica/core/trajectory/web-entry";
 import type { IssueTableQuerySpec } from "@multica/core/types";
+import { Alert, AlertAction, AlertTitle } from "@multica/ui/components/ui/alert";
 import { Button } from "@multica/ui/components/ui/button";
+import { CircleAlert } from "@multica/ui/icons";
 import { useT } from "../../../../i18n";
 
 export interface TrajectoryPageProps {
@@ -53,7 +55,13 @@ export function TrajectoryEntry({ store, query, navigation, children, ready = tr
     setSnapshot({ active: false, query: { scope: { kind: "workspace" }, filters: {}, sort: { field: "created_at", direction: "asc" } } });
   };
   return <>
-    {navigation?.error && <p role="alert">{t($ => $.trajectory.invalid_link)}<Button variant="ghost" size="sm" onClick={() => navigation.dismissError?.()}>{t($ => $.trajectory.dismiss)}</Button></p>}
+    {navigation?.error && <div className="shrink-0 px-4 pt-3">
+      <Alert variant="destructive">
+        <CircleAlert />
+        <AlertTitle>{t($ => $.trajectory.invalid_link)}</AlertTitle>
+        <AlertAction><Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => navigation.dismissError?.()}>{t($ => $.trajectory.dismiss)}</Button></AlertAction>
+      </Alert>
+    </div>}
     <div style={{ display: active && ready ? "none" : "contents" }}>{children}</div>
     {active && <section style={{ display: ready ? undefined : "none" }} className="flex min-h-0 flex-1 flex-col" aria-label={t($ => $.trajectory.title)}>
       <ActivePage query={snapshot.query} ready={ready} navigation={navigation} onNativeFallback={returnNative} onScopeChange={closeChangedScope} loadPage={loadPage} />

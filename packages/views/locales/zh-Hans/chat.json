@@ -34,7 +34,6 @@
     "placeholder_named": "给 {{name}} 发消息...",
     "placeholder_default": "输入消息...",
     "send_tooltip": "发送",
-    "queue_send_tooltip": "排队发送",
     "stop_tooltip": "停止",
     "send_failed_toast": "发送消息失败",
     "send_blocked_toast": "消息未发送——你已没有该智能体的使用权限",
@@ -124,16 +123,12 @@
     },
     "stop_dialog": {
       "title": "停止这次运行？",
-      "description_with_title": "这会取消 \"{{title}}\" 里的当前智能体运行。已产生的内容会保留在对话里。",
-      "description_default": "这会取消当前智能体运行。已产生的内容会保留在对话里。",
       "cancel": "继续运行",
       "confirm": "停止运行",
       "confirming": "停止中..."
     },
     "delete_dialog": {
       "title": "删除对话",
-      "description_with_title": "\"{{title}}\" 及其消息会被永久删除，无法撤销。",
-      "description_default": "此对话及其消息会被永久删除，无法撤销。",
       "cancel": "取消",
       "confirm": "删除",
       "confirming": "删除中..."
@@ -162,13 +157,7 @@
   },
   "empty_state": {
     "first_time_title": "和你的智能体对话",
-    "first_time_intro": "✨ 它们了解你的工作区——",
-    "first_time_pillars": "任务、项目、skill",
-    "first_time_pillars_suffix": "。",
     "first_time_actions": "让它做一份总结、规划你的一天，或交给它一个小任务。",
-    "returning_title_named": "你好，我是 {{name}}",
-    "returning_title_default": "欢迎使用 Multica",
-    "returning_subtitle": "试试问",
     "chat_with_named": "与 {{name}} 对话"
   },
   "conversation_starters": {
@@ -248,7 +237,6 @@
     "you_prefix": "你：",
     "no_messages": "还没有消息",
     "no_response_preview": "无文字回复",
-    "quick_agents": "常用智能体",
     "add": "添加",
     "waiting": "等待回复",
     "pin": "置顶",

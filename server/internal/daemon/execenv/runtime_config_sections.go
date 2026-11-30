@@ -1087,8 +1087,45 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 // Workflow, Always Use CLI, Output — are shared by every kind and emitted
 // unconditionally (or gated by their own data preconditions).
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
+	brief, _ := buildMetaSkillSegments(provider, ctx)
+	return brief
+}
+
+// briefSegmentKind tags a span of the runtime brief by role, for runtimes
+// that receive the brief as several files (see runtime_config_rules.go).
+type briefSegmentKind int
+
+const (
+	// briefSegmentRules is platform behavior every run must follow.
+	briefSegmentRules briefSegmentKind = iota
+	// briefSegmentIdentity is the agent's identity: its role, permissions and
+	// limits, user-provided.
+	briefSegmentIdentity
+	// briefSegmentContext is the requesting user and the workspace, project
+	// and repository context.
+	briefSegmentContext
+	// briefSegmentReference is the command catalogue, looked up on demand.
+	briefSegmentReference
+)
+
+type briefSegment struct {
+	kind briefSegmentKind
+	text string
+}
+
+// buildMetaSkillSegments builds the brief and reports, in order, the spans
+// that make it up. The spans concatenate to the brief.
+func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
 	var b strings.Builder
-	kind := classifyTask(ctx)
+	var segments []briefSegment
+	start, kind := 0, briefSegmentRules
+	mark := func(next briefSegmentKind) {
+		if b.Len() > start {
+			segments = append(segments, briefSegment{kind: kind, text: b.String()[start:]})
+		}
+		start, kind = b.Len(), next
+	}
+	taskKind := classifyTask(ctx)
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so
@@ -1097,34 +1134,40 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	// (daemon.BuildPrompt) instead. See MUL-5377.
 	writeHeader(&b)
 	writeBackgroundTaskSafetySlim(&b, provider)
+	mark(briefSegmentIdentity)
 	writeAgentIdentity(&b, ctx)
+	mark(briefSegmentContext)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
 
-	switch kind {
+	mark(briefSegmentReference)
+	switch taskKind {
 	case kindQuickCreate:
 		writeAvailableCommandsQuickCreate(&b)
 	default:
 		writeAvailableCommands(&b, ctx)
 	}
+	mark(briefSegmentRules)
 	writeIssueBodyFormatting(&b)
 
-	if kind == kindIssue {
+	if taskKind == kindIssue {
 		writeCommentFormatting(&b)
 	}
 
-	if kind != kindQuickCreate {
+	mark(briefSegmentContext)
+	if taskKind != kindQuickCreate {
 		writeRepositories(&b, ctx)
 	}
 
 	writeProjectContext(&b, ctx)
 
-	if kind == kindIssue {
+	mark(briefSegmentRules)
+	if taskKind == kindIssue {
 		writeInstructionPrecedence(&b)
 	}
 
 	writeWorkflowHeader(&b)
-	switch kind {
+	switch taskKind {
 	case kindChat:
 		writeWorkflowChat(&b)
 	case kindDocComment:
@@ -1137,7 +1180,7 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 		writeWorkflowIssue(&b, ctx)
 	}
 
-	if kind.hasIssueContext() && ctx.IssueID != "" {
+	if taskKind.hasIssueContext() && ctx.IssueID != "" {
 		writeSubIssueCreation(&b, ctx)
 	}
 
@@ -1146,16 +1189,17 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	// that sidecar is gone (MUL-6984) and the brief is the single index.
 	writeSkills(&b, provider, ctx)
 
-	if kind == kindIssue {
+	if taskKind == kindIssue {
 		writeMentions(&b, ctx.DocsEnabled)
 		writeAttachments(&b)
 	}
-	if kind == kindDocComment {
+	if taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled)
 	}
 
 	writeAlwaysUseCLI(&b)
-	writeOutput(&b, kind, ctx)
+	writeOutput(&b, taskKind, ctx)
+	mark(briefSegmentRules)
 
-	return b.String()
+	return b.String(), segments
 }
