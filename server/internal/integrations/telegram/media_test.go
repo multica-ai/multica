@@ -698,6 +698,10 @@ type fakeBotUploads struct {
 	sends    []multipartRecord
 	messages []string
 	reject   map[string]string // method -> error description (400)
+	// throttle answers that many uploads with a 429 carrying retryAfter
+	// seconds before serving them normally.
+	throttle   int
+	retryAfter int
 }
 
 func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
@@ -715,6 +719,11 @@ func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
 		}
 		rec := recordMultipart(t, r)
 		f.sends = append(f.sends, rec)
+		if f.throttle > 0 {
+			f.throttle--
+			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`, f.retryAfter, f.retryAfter)
+			return
+		}
 		if desc, refused := f.reject[method]; refused {
 			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":%q}`, desc)
 			return
@@ -828,6 +837,52 @@ func TestSendAttachmentsTellsUserAboutFilesThatDidNotArrive(t *testing.T) {
 	o.deliverAttachments(context.Background(), attachmentReply(target))
 
 	if len(bot.sends) != 2 || bot.sends[0].method != "sendPhoto" || bot.sends[1].method != "sendDocument" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// A 429 is Telegram refusing the upload outright, so the file is sent again
+// once the mandated wait is over; several files in one reply to a group can
+// run into the per-chat limit.
+func TestSendAttachmentsWaitsOutARateLimit(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 1, retryAfter: 3}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 2 || bot.sends[0].method != "sendDocument" || bot.sends[1].method != "sendDocument" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(waited) != 1 || waited[0] != 3*time.Second {
+		t.Fatalf("waited = %v, want [3s]", waited)
+	}
+	if len(bot.messages) != 0 {
+		t.Fatalf("a delivered file needs no notice, got %q", bot.messages)
+	}
+}
+
+// A backoff longer than the hop is willing to hold its slot for is not
+// waited out: the file stays in Multica and the member is told.
+func TestSendAttachmentsDoesNotWaitOutALongRateLimit(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 1, retryAfter: int((attachmentRetryLimit + time.Second) / time.Second)}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf")})
+	o.wait = func(context.Context, time.Duration) error {
+		t.Fatal("a backoff past the limit is not waited out")
+		return nil
+	}
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 1 {
 		t.Fatalf("sends = %+v", bot.sends)
 	}
 	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
