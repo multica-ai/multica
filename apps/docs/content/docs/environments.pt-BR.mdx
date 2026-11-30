@@ -1,0 +1,248 @@
+---
+title: Ambientes
+description: Veja os servidores de desenvolvimento e aplicativos que as execuções de uma tarefa iniciam, e declare-os em .multica/environments.toml para que os membros possam iniciá-los, pará-los e ler seus logs pela barra lateral da tarefa.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+Quando um agente trabalha em um aplicativo web, o resultado geralmente é algo que você quer abrir: um servidor de desenvolvimento, uma prévia, um aplicativo desktop. A seção **Ambientes** na barra lateral da tarefa lista o que as execuções da tarefa mantêm rodando, agrupado pela máquina em que executam, com um link para abrir cada um.
+
+Um ambiente chega ali de duas maneiras:
+
+| | Detectado | Declarado |
+|---|---|---|
+| De onde vem | O daemon encontra um servidor escutando dentro do diretório de uma execução | O repositório o descreve em `.multica/environments.toml`, e um agente o inicia com `multica env start` |
+| Configuração | Nenhuma | Adicione o arquivo ao repositório |
+| Após o término da execução | Continua rodando enquanto o processo existir | Supervisionado pelo daemon até ser parado ou o TTL expirar |
+| Pela barra lateral | Abrir, copiar URL, parar | Abrir, copiar URL, iniciar, parar, reiniciar, ver logs |
+
+A detecção torna a seção útil sem configuração alguma. Declarar é o que torna um ambiente reproduzível: toda execução o inicia da mesma forma, em portas próprias, com um log que você pode ler pela barra lateral.
+
+## Servidores detectados [#detected]
+
+No macOS e no Linux, o daemon procura processos escutando em uma porta TCP aproximadamente a cada 30 segundos. Um processo aparece na barra lateral quando:
+
+- o diretório de trabalho dele está dentro do diretório de uma das execuções da tarefa, e
+- ele foi encontrado em duas varreduras seguidas, para que servidores de teste de vida curta fiquem de fora.
+
+Ficam de fora:
+
+- as próprias ferramentas de código com IA e a CLI `multica`;
+- servidores rodando a partir do [diretório local](/project-resources) de um projeto, que são seus e não de uma execução;
+- servidores que já pertencem a um ambiente declarado, que são listados uma única vez sob aquele ambiente;
+- servidores de execuções que não pertencem a uma tarefa, como sessões de chat.
+
+Um aplicativo desktop (por exemplo, um app Electron) é listado uma vez como aplicativo em vez de como uma lista de portas. Ele não tem URL; no Multica Desktop na mesma máquina, **Alternar para janela** o traz para a frente. Suas portas de depuração remota não são oferecidas como links.
+
+Um servidor detectado continua aparecendo depois que a execução termina, enquanto continuar escutando. Membros podem pará-lo pela barra lateral, mas o daemon não sabe como ele foi iniciado, portanto ele não tem log nem pode ser reiniciado. Para ter isso, declare-o.
+
+## Declarar ambientes [#declare]
+
+Adicione `.multica/environments.toml` na raiz do repositório e faça commit no branch do qual suas execuções fazem checkout. A barra lateral só encontra o arquivo na raiz de um checkout ou um diretório abaixo dele, e ignora arquivos com erro; `multica env start` informa o que está errado. Cada tabela `[environments.<name>]` é um ambiente:
+
+```toml
+[environments.web]
+label = "Web app"
+start = "npm ci && npx vite --port $MULTICA_PORT --strictPort"
+ttl = "24h"
+```
+
+Um agente então o inicia de dentro do checkout:
+
+```bash
+multica env start web
+```
+
+O comando aguarda até o ambiente responder e imprime a URL dele. O ambiente aparece na barra lateral, continua rodando depois que a execução termina e para quando o TTL expira.
+
+### Campos [#fields]
+
+| Campo | Obrigatório | Padrão | Significado |
+|---|---|---|---|
+| `start` | Sim | | Comando de shell que inicia o ambiente. Executa com `/bin/sh -c` a partir do diretório que contém `.multica/`. |
+| `label` | Não | O nome | Nome exibido na barra lateral. |
+| `url` | Não | `http://localhost:$MULTICA_PORT` | Onde os membros abrem o ambiente. Defina `url = ""` para algo sem página, como um worker ou um aplicativo desktop. |
+| `ready` | Não | Igual a `url` | Endereço verificado até responder com qualquer status abaixo de 500 (um 404 conta). Sem `ready` e sem `url`, o ambiente conta como em execução assim que `start` inicia. |
+| `stop` | Não | | Comando executado antes de o daemon enviar sinais aos processos. Use quando `start` cria algo que seus processos não controlam diretamente, como contêineres. |
+| `ttl` | Não | `24h` | Por quanto tempo roda antes de ser parado, de `1m` a `168h`. Use `s`, `m` ou `h`; `7d` não é aceito. |
+
+O nome do ambiente é a parte após `environments.`: letras minúsculas, dígitos, `-` e `_`, no máximo 40 caracteres, começando com letra ou dígito.
+
+### Portas e variáveis [#ports]
+
+Cada ambiente recebe dez portas livres próprias, de `MULTICA_PORT` até `MULTICA_PORT+9`. Duas execuções na mesma máquina, ou duas tarefas, nunca colidem, portanto nunca fixe uma porta no código.
+
+`start` e `stop` enxergam estas variáveis:
+
+| Variável | Valor |
+|---|---|
+| `MULTICA_PORT` | A primeira porta do bloco, por exemplo `41000` |
+| `MULTICA_ENVIRONMENT` | O nome do ambiente |
+| `PATH` | O `PATH` do agente que executou `multica env start`, para que o toolchain do repositório seja encontrado. Uma inicialização pela barra lateral reutiliza o último usado por um agente para aquele ambiente na tarefa. |
+
+Eles também herdam o ambiente do daemon, exceto suas variáveis `MULTICA_*`, incluindo credenciais: um ambiente não pode agir em nome da execução. Em `url` e `ready`, apenas `$MULTICA_PORT` (ou `${MULTICA_PORT}`) é substituída. Para usar uma segunda porta, calcule-a no shell, por exemplo `API_PORT=$((MULTICA_PORT + 1))`.
+
+### Mantenha `start` em primeiro plano [#foreground]
+
+`start` roda como líder de um novo grupo de processos. O ambiente permanece vivo enquanto qualquer processo nesse grupo estiver vivo, e pará-lo envia sinal para o grupo inteiro. Portanto:
+
+- Mantenha o servidor principal em primeiro plano. Auxiliares em segundo plano iniciados com `&` funcionam bem; eles permanecem no grupo.
+- Não desanexe trabalho para algo fora do grupo, como `docker compose up -d`, um serviço do sistema ou `setsid`. O ambiente terminaria imediatamente como **Encerrado**, e pará-lo não alcançaria esse trabalho. Execute essas ferramentas em primeiro plano e adicione um comando `stop`.
+- O checkout de uma execução começa sem dependências instaladas. Instale-as em `start`; os dez minutos que o daemon aguarda pela prontidão incluem esse tempo.
+
+## Exemplos [#examples]
+
+Cada exemplo é um `.multica/environments.toml` completo. Troque `npm ci` pelo comando de instalação do seu gerenciador de pacotes (`pnpm install --frozen-lockfile`, `yarn install --immutable`) conforme o repositório.
+
+<Tabs items={["Next.js", "Vite", "Go API", "Web + API", "docker compose"]}>
+<Tab value="Next.js">
+
+```toml
+[environments.web]
+label = "Web app"
+start = "npm ci && npx next dev --port $MULTICA_PORT"
+ttl = "24h"
+```
+
+</Tab>
+<Tab value="Vite">
+
+```toml
+[environments.web]
+label = "Web app"
+start = "npm ci && npx vite --port $MULTICA_PORT --strictPort"
+ttl = "24h"
+```
+
+`--strictPort` faz o Vite falhar em vez de mudar silenciosamente para outra porta, o que deixaria o link da barra lateral apontando para lugar nenhum.
+
+</Tab>
+<Tab value="Go API">
+
+```toml
+[environments.api]
+label = "API"
+start = "PORT=$MULTICA_PORT go run ./cmd/server"
+ready = "http://localhost:$MULTICA_PORT/healthz"
+ttl = "8h"
+```
+
+Isso pressupõe que o servidor lê a porta de `PORT` e expõe um health check em `/healthz`; ajuste ambos para o seu código.
+
+</Tab>
+<Tab value="Web + API">
+
+```toml
+[environments.app]
+label = "Web + API"
+start = """
+API_PORT=$((MULTICA_PORT + 1))
+(cd api && PORT=$API_PORT go run .) &
+cd web && npm ci && VITE_API_URL=http://localhost:$API_PORT npx vite --port $MULTICA_PORT --strictPort
+"""
+ttl = "24h"
+```
+
+A API roda em segundo plano na segunda porta do bloco e o aplicativo web em primeiro plano na primeira. Parar o ambiente para ambos.
+
+</Tab>
+<Tab value="docker compose">
+
+```toml
+[environments.stack]
+label = "Full stack"
+start = "docker compose -p env-$MULTICA_PORT up --build"
+stop = "docker compose -p env-$MULTICA_PORT down"
+ttl = "8h"
+```
+
+Em `compose.yaml`, publique o serviço web na porta do ambiente:
+
+```yaml
+services:
+  web:
+    build: .
+    ports:
+      - "${MULTICA_PORT:-3000}:3000"
+```
+
+`up` permanece em primeiro plano sem `-d`. Os contêineres pertencem ao Docker, não aos processos do ambiente, então `stop` derruba os contêineres. `-p env-$MULTICA_PORT` dá a cada ambiente seu próprio projeto Compose, para que execuções paralelas não compartilhem contêineres.
+
+</Tab>
+</Tabs>
+
+Para declarar mais de um ambiente, adicione mais tabelas ao mesmo arquivo. Os processos de cada ambiente param junto com ele, mesmo quando outro ambiente do mesmo checkout se comunica com eles. Servidores que precisam continuar rodando juntos, como um aplicativo web e sua API, pertencem ao mesmo ambiente, como no exemplo Web + API.
+
+## Iniciar e parar pela CLI [#cli]
+
+| Comando | O que faz |
+|---|---|
+| `multica env start <name>` | Inicia o ambiente a partir do `.multica/environments.toml` encontrado no diretório atual ou em um diretório pai. Aguarda até ficar pronto e imprime a URL. Se esta tarefa já tiver um ambiente com esse nome rodando a partir do mesmo checkout, retorna-o inalterado. |
+| `multica env start <name> --wait=false` | Retorna assim que o ambiente inicia. |
+| `multica env list` | Lista os ambientes desta tarefa nesta máquina, com estado, URL e caminho do log. |
+| `multica env stop <name>` | Para o ambiente em execução desta tarefa com esse nome nesta máquina: executa o comando `stop` se houver, depois envia `SIGTERM` aos processos restantes e `SIGKILL` após 10 segundos. Se houver vários rodando com esse nome, para um deles; para parar um específico, use a barra lateral. |
+
+Todos os três aceitam `--output json`. `multica environment` é a forma longa de `multica env`.
+
+<Callout type="info">
+Esses comandos usam a credencial da execução em andamento, portanto **só funcionam dentro de uma execução de agente**. Executá-los no seu próprio terminal falha com `MULTICA_DAEMON_PORT not set`. Para iniciar ou parar um ambiente você mesmo, use a barra lateral.
+</Callout>
+
+Se o comando `start` encerrar antes de ficar pronto, `multica env start` falha e imprime as últimas linhas do log. Se ainda não estiver respondendo após 10 minutos, o comando retorna, o ambiente permanece como **Iniciando** e o motivo (como "sem resposta em http://localhost:41000") é exibido junto dele.
+
+Ambientes pertencem à tarefa, não a uma única execução: uma execução posterior na mesma tarefa consegue listar e parar o que uma anterior iniciou. Iniciar um nome novamente reutiliza o ambiente em execução somente quando ele roda a partir do mesmo checkout nesta máquina. Uma execução com um checkout diferente inicia uma segunda instância com o mesmo nome, em suas próprias portas, então verifique `multica env list` antes de iniciar outro.
+
+## Gerenciar ambientes na barra lateral [#sidebar]
+
+Cada ambiente mostra seu estado, quando começou ou terminou e quem o iniciou. O horário de expiração aparece na linha quando falta menos de uma hora e no tooltip da linha antes disso. **Abrir** abre a URL e **Copiar URL** a copia. Ambientes encerrados ficam recolhidos em "N encerrados".
+
+- **Iniciar**: clique em **+** ao lado de **Ambientes**. O menu lista os ambientes que a última execução em cada máquina declarou e inicia o que você escolher no código daquela execução. Também oferece pedir a um agente, por exemplo quando aquele código já foi limpo: o agente prepara o código e executa `multica env start`, ou descobre como iniciar o projeto se nada estiver declarado. Enquanto a tarefa não tiver ambientes, a seção fica oculta; assim que uma execução tiver declarado um, use a linha **Adicionar …** na parte inferior da barra lateral, como **Adicionar ambiente** ou **Adicionar despertar ou ambiente**. Para pedir a um agente que inicie um ambiente em uma tarefa cujas execuções não declararam nenhum, mencione o agente em um comentário.
+- **Parar, reiniciar, ver logs**: abra o menu **Mais ações** de um ambiente. **Reiniciar** lê novamente a declaração no checkout, portanto o checkout e o `.multica/environments.toml` precisam ainda existir. Um servidor detectado oferece apenas **Parar**, após confirmação.
+
+Iniciar, parar e reiniciar exigem um membro do espaço de trabalho que tenha acesso à tarefa e permissão para usar o runtime daquela máquina (veja [Daemon e runtimes](/daemon-runtimes)). A máquina precisa estar online e com uma versão recente do Multica compatível com controles de ambiente; caso contrário, os botões explicam o que está faltando. Ler logs exige apenas acesso à tarefa.
+
+### Logs [#logs]
+
+**Ver logs** mostra as últimas 500 linhas da saída de um ambiente declarado, até 256 KiB. Enquanto o ambiente roda, a visualização acompanha novas saídas aproximadamente a cada cinco segundos; você pode pausar o acompanhamento, atualizar, filtrar, quebrar linhas e copiar.
+
+Quando um ambiente trava, suas últimas duas linhas de saída são salvas com ele, para que a barra lateral possa mostrar o motivo do encerramento mesmo depois que a máquina ficar offline. Uma nova leitura requer a máquina online.
+
+O log completo permanece na máquina, em `<workspaces root>/.environments/v1/`, e é mantido por sete dias após o ambiente terminar. `multica env start` e `multica env list` imprimem o caminho dele.
+
+<Callout type="warning">
+Qualquer pessoa com acesso à tarefa pode ler os logs de um ambiente. O Multica oculta segredos reconhecíveis das linhas que envia e exclui leituras de log após dez minutos, mas não conte com isso: mantenha credenciais fora da saída dos seus servidores.
+</Callout>
+
+## Estados [#states]
+
+| Estado | Significado |
+|---|---|
+| Iniciando | Iniciado; aguardando resposta do endereço `ready`. |
+| Em execução | Pronto ou escutando (no caso de servidor detectado). |
+| Encerrado | Os processos terminaram por conta própria, por exemplo após uma falha. O código de saída e as últimas linhas de saída são exibidos. |
+| Parado | Parado por um agente, um membro ou pelo TTL ("Parado ao expirar"). |
+| Sem resposta | A máquina que o executa não o reporta há três minutos: o daemon parou, ou a máquina entrou em suspensão ou ficou offline. Ele volta a mostrar o estado real assim que o daemon se reportar. |
+
+Enquanto o daemon está parado, ele não supervisiona nada; ambientes cujos processos continuam vivos são retomados quando o daemon reinicia. Um diretório de execução com um ambiente em execução não é removido pela limpeza de workspaces do daemon até que o ambiente pare.
+
+## Deixe um agente escrever o arquivo [#agent]
+
+Os agentes conhecem o formato: a skill de plataforma nativa do Multica, que todo agente recebe, documenta `.multica/environments.toml` e como verificá-lo. Peça em uma tarefa, por exemplo:
+
+> Adicione um `.multica/environments.toml` para que o aplicativo web deste repositório possa ser iniciado com `multica env start`. Inicie-o uma vez para confirmar que funciona e depois abra um PR.
+
+O agente lê como o projeto inicia, escreve o arquivo com portas obtidas de `MULTICA_PORT`, inicia o ambiente para confirmar que ele responde e envia o arquivo como qualquer outra alteração. Depois do merge, toda execução futura pode iniciar o ambiente, assim como os membros pela barra lateral.
+
+## Limitações conhecidas [#limitations]
+
+- **Somente macOS e Linux.** No Windows, servidores não são detectados e `multica env start` informa que ambientes ainda não são suportados.
+- **Uma URL localhost abre apenas na máquina em que está rodando.** Quando o ambiente roda em outra máquina, como um servidor de build ou o computador de um colega, a barra lateral avisa; abra naquela máquina ou faça redirecionamento de porta por conta própria.
+- **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), reiniciar ou atualizar o daemon também para seus ambientes declarados. Inicie-os novamente depois.
+- **Uma máquina por ambiente.** Um ambiente roda onde a execução que o iniciou rodou; ele não acompanha a tarefa para outra máquina.
+
+## Próximos passos
+
+- [Daemon e runtimes](/daemon-runtimes) — o daemon que detecta e supervisiona ambientes.
+- [Usando a CLI](/cli#environments) — os comandos `multica env` junto ao restante da CLI.
+- [Execuções](/tasks) — de onde vem o diretório de uma execução.

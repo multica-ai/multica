@@ -144,7 +144,6 @@
     "in_progress": "업로드 중…",
     "interrupted": "업로드가 중단되었어요 — 파일이 저장되지 않았어요. 다시 첨부해 주세요.",
     "remove": "제거",
-    "uploading_label": "{{filename}} 업로드 중…",
     "failed_label": "{{filename}}을(를) 업로드하지 못했어요"
   },
   "title_editor": {
@@ -255,5 +254,9 @@
     "turn_into": "변환",
     "duplicate": "복제",
     "delete": "삭제"
+  },
+  "plain_text": {
+    "notice": "내용이 너무 길어 일반 텍스트로 표시합니다.",
+    "download": ".txt로 다운로드"
   }
 }

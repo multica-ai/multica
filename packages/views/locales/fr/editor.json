@@ -155,7 +155,6 @@
     "in_progress": "Envoi…",
     "interrupted": "Envoi interrompu — le fichier n'a pas été enregistré. Joignez-le de nouveau.",
     "remove": "Supprimer",
-    "uploading_label": "Envoi de {{filename}}…",
     "failed_label": "Impossible d'envoyer {{filename}}"
   },
   "title_editor": {
@@ -259,5 +258,9 @@
     "turn_into": "Transformer en",
     "duplicate": "Dupliquer",
     "delete": "Supprimer"
+  },
+  "plain_text": {
+    "notice": "Trop long pour être mis en forme, affiché en texte brut.",
+    "download": "Télécharger en .txt"
   }
 }

@@ -155,7 +155,6 @@
     "in_progress": "Uploading...",
     "interrupted": "Upload interrupted — the file wasn’t saved. Attach it again.",
     "remove": "Remove",
-    "uploading_label": "Uploading {{filename}}...",
     "failed_label": "Couldn’t upload {{filename}}"
   },
   "title_editor": {
@@ -259,5 +258,9 @@
     "turn_into": "Turn into",
     "duplicate": "Duplicate",
     "delete": "Delete"
+  },
+  "plain_text": {
+    "notice": "Too long to format, shown as plain text.",
+    "download": "Download as .txt"
   }
 }
