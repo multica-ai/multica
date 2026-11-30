@@ -1504,12 +1504,8 @@ func TestGetIssueUsageReportsUsageCoverage(t *testing.T) {
 		t.Skip("database not available")
 	}
 
-	var agentID, runtimeID string
-	dbfx.QueryRow(t, `
-		SELECT id, runtime_id FROM agent
-		WHERE workspace_id = $1 AND runtime_id IS NOT NULL
-		LIMIT 1
-	`, testWorkspaceID).Scan(&agentID, &runtimeID)
+	runtimeID := handlerTestRuntimeID(t)
+	agentID := dbfx.Agent(t, "usage coverage agent", runtimeID)
 	issueID := dbfx.Issue(t, "issue usage coverage")
 	finished := testutil.Cols{
 		"issue_id":     issueID,
@@ -1518,7 +1514,8 @@ func TestGetIssueUsageReportsUsageCoverage(t *testing.T) {
 		"completed_at": testutil.Raw("now() - interval '1 minute'"),
 	}
 	meteredTaskID := dbfx.Task(t, agentID, finished, testutil.Cols{"status": "completed"})
-	dbfx.Task(t, agentID, finished, testutil.Cols{"status": "failed"})
+	dbfx.Task(t, agentID, finished, testutil.Cols{"status": "cancelled"})
+	refusedTaskID := dbfx.Task(t, agentID, finished, testutil.Cols{"status": "failed", "failure_reason": "agent_error.provider_quota_limit"})
 	// A cancelled task that never started and a queued task are not runs, so
 	// neither belongs in terminal_task_count or unreported_task_count.
 	dbfx.Task(t, agentID, testutil.Cols{
@@ -1535,6 +1532,12 @@ func TestGetIssueUsageReportsUsageCoverage(t *testing.T) {
 		"input_tokens":  120,
 		"output_tokens": 30,
 	})
+	for _, taskID := range []string{refusedTaskID, meteredTaskID} {
+		req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/usage", map[string]any{
+			"usage": []TaskUsagePayload{{Provider: "qoderclicn", Model: "bailian/tp/qwen3.8-max", QuotaRefused: true}},
+		})
+		testutil.Call(t, testHandler.ReportTaskUsage, withURLParam(req, "taskId", taskID)).Want(http.StatusOK)
+	}
 
 	req := newRequest("GET", "/api/issues/"+issueID+"/usage", nil)
 	req = withURLParam(req, "id", issueID)
@@ -1551,10 +1554,27 @@ func TestGetIssueUsageReportsUsageCoverage(t *testing.T) {
 	if got.TotalInputTokens != 120 || got.TotalOutputTokens != 30 {
 		t.Errorf("token totals = %d/%d, want 120/30", got.TotalInputTokens, got.TotalOutputTokens)
 	}
-	if got.TaskCount != 1 || got.TerminalTaskCount != 2 || got.MeteredTaskCount != 1 || got.UnreportedTaskCount != 1 {
-		t.Errorf("coverage = legacy:%d terminal:%d metered:%d unreported:%d, want 1/2/1/1",
+	if got.TaskCount != 2 || got.TerminalTaskCount != 3 || got.MeteredTaskCount != 2 || got.UnreportedTaskCount != 1 {
+		t.Errorf("coverage = legacy:%d terminal:%d metered:%d unreported:%d, want 2/3/2/1",
 			got.TaskCount, got.TerminalTaskCount, got.MeteredTaskCount, got.UnreportedTaskCount)
 	}
+
+	var leaderboard []struct {
+		AgentID          string `json:"agent_id"`
+		TaskCount        int32  `json:"task_count"`
+		MeteredTaskCount int32  `json:"metered_task_count"`
+	}
+	req = newRequest("GET", "/api/dashboard/agent-runtime?days=7", nil)
+	testutil.Call(t, testHandler.GetDashboardAgentRunTime, req).Want(http.StatusOK).JSON(&leaderboard)
+	for _, row := range leaderboard {
+		if row.AgentID == agentID {
+			if row.TaskCount != 3 || row.MeteredTaskCount != 2 {
+				t.Errorf("leaderboard task / metered counts = %d/%d, want 3/2", row.TaskCount, row.MeteredTaskCount)
+			}
+			return
+		}
+	}
+	t.Fatal("leaderboard row missing for usage coverage agent")
 }
 
 func TestGetDaemonWorkspaceRepos_WithDaemonToken(t *testing.T) {

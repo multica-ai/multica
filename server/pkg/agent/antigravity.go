@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // antigravityBackend implements Backend by spawning Google's Antigravity CLI
@@ -501,6 +503,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamResultError string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
+		var sawStep bool
 		streamStepUsage := make(map[int]TokenUsage)
 		streamTools := make(map[int]antigravityToolState)
 		turn := antigravityTurn{steps: make(map[int]antigravityStepSummary)}
@@ -536,6 +539,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					supplements.activate(streamSessionID)
 					announceSession(streamSessionID)
 				case "step_update":
+					sawStep = true
 					if event.StepUpdate == nil {
 						turn.invalid = true
 						continue
@@ -721,14 +725,22 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			model := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
 			usageByModel[model] = usage
 		}
+		var quotaRefusedModel string
+		if finalStatus == "failed" && antigravityResultStatus(streamResultStatus) == "failed" &&
+			!sawStep && scanner.Err() == nil && finalOutput == "" && len(usageByModel) == 0 &&
+			strings.Contains(streamResultError, "RESOURCE_EXHAUSTED") &&
+			taskfailure.Classify(streamResultError) == taskfailure.ReasonAgentProviderQuotaLimit {
+			quotaRefusedModel = readAntigravitySelectedModel(logPath, streamModel, opts.Model)
+		}
 
 		resCh <- Result{
-			Status:     finalStatus,
-			Output:     finalOutput,
-			Error:      finalError,
-			DurationMs: duration.Milliseconds(),
-			SessionID:  sessionID,
-			Usage:      usageByModel,
+			Status:            finalStatus,
+			Output:            finalOutput,
+			Error:             finalError,
+			DurationMs:        duration.Milliseconds(),
+			SessionID:         sessionID,
+			Usage:             usageByModel,
+			QuotaRefusedModel: quotaRefusedModel,
 		}
 	}()
 

@@ -13,7 +13,66 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+func TestRunTaskQuotaRefusalUsage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	const quota = `{"event":"result","result":{"status":"ERROR","error":"RESOURCE_EXHAUSTED: Quota exceeded for quota group"}}`
+	const progress = `{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response"}}`
+	const usage = `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":120,"output_tokens":12}}}`
+	for _, tc := range []struct {
+		name   string
+		events []string
+		quota  bool
+		want   []TaskUsageEntry
+	}{
+		{"pre-turn refusal", []string{quota}, true, []TaskUsageEntry{{Provider: "antigravity", Model: "unknown", QuotaRefused: true}}},
+		{"refusal with usage", []string{usage, quota}, true, []TaskUsageEntry{{Provider: "antigravity", Model: "unknown", InputTokens: 120, OutputTokens: 12}}},
+		{"refusal after progress without usage", []string{progress, quota}, true, nil},
+		{"interrupted without usage", []string{progress}, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			fake := filepath.Join(t.TempDir(), "agy")
+			script := "#!/bin/sh\n" + `case "$*" in *--version*) echo '1.1.8'; exit 0;; esac` + "\n"
+			for _, event := range tc.events {
+				script += "printf '%s\\n' '" + event + "'\n"
+			}
+			writeTestExecutable(t, fake, []byte(script+"exit 1\n"))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+			d := &Daemon{
+				client: NewClient(srv.URL), logger: logger,
+				workspaces: make(map[string]*workspaceState), activeEnvRoots: make(map[string]int),
+				runtimeIndex: map[string]Runtime{"test-rt": {ID: "test-rt", Provider: "antigravity"}},
+				cfg: Config{
+					WorkspacesRoot: t.TempDir(), AgentTimeout: 5 * time.Second, ServerBaseURL: srv.URL,
+					Agents: map[string]AgentEntry{"antigravity": {Path: fake}},
+				},
+			}
+			task := Task{
+				ID: "test-task", WorkspaceID: "test-ws", RuntimeID: "test-rt", IssueID: "test-issue",
+				AgentID: "test-agent", AuthToken: "mat_test_usage", Agent: &AgentData{ID: "test-agent", Name: "test"},
+			}
+			result, err := d.runTask(context.Background(), task, "antigravity", 0, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Status != "blocked" || (result.FailureReason == taskfailure.ReasonAgentProviderQuotaLimit.String()) != tc.quota {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+			if !reflect.DeepEqual(result.Usage, tc.want) {
+				t.Fatalf("usage = %+v, want %+v", result.Usage, tc.want)
+			}
+		})
+	}
+}
 
 // A test-created Grok ACP process carries provider cost through the real
 // backend and runTask conversion, without an installed CLI or model account.
