@@ -46,7 +46,12 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import type { Doc } from "@multica/core/types";
-import { ContentEditor, ReadonlyContent, useEditorUpload } from "../../editor";
+import {
+  ContentEditor,
+  ReadonlyContent,
+  useEditorUpload,
+  type ContentEditorRef,
+} from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
@@ -291,6 +296,21 @@ function DocEditor({ doc }: { doc: Doc }) {
     // Once per mode change: the handlers are recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [solo, !!live]);
+  // The body reaches the draft after a pause in typing: writing it on every
+  // keystroke serialized the whole doc and stored it each time (MUL-10424).
+  // A page closed or reloaded inside that pause hands it over on the way out.
+  const soloEditor = useRef<ContentEditorRef>(null);
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  useEffect(() => {
+    if (!solo) return;
+    const flush = () => {
+      const content = soloEditor.current?.flushPendingUpdate();
+      if (content != null) changeRef.current({ content });
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [solo]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
@@ -573,10 +593,10 @@ function DocEditor({ doc }: { doc: Doc }) {
                   </>
                 ) : (
                 <ContentEditor
+                  ref={soloEditor}
                   selectionAction={commentAction}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
-                  debounceMs={0}
                   flushPendingOnUnmount
                   placeholder={t(($) => $.editor.placeholder)}
                   enableSlashCommands
