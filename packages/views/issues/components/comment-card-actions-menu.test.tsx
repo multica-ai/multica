@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { forwardRef, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
@@ -116,6 +116,24 @@ async function openMenuLayout(index: number): Promise<string[]> {
 }
 
 const agentAuthor = { actor_type: "agent", actor_id: "agent-1" } as const;
+
+it("keeps delete confirmation mounted until the close animation finishes", async () => {
+  renderThread(comment("root", null), []);
+  fireEvent.click(screen.getByRole("button", { name: "Comment actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog");
+  const { promise: finished, resolve: finishExit } = Promise.withResolvers<void>();
+  const getAnimations = vi.fn(() => [{ finished }]);
+  Object.defineProperty(dialog, "getAnimations", { value: getAnimations });
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(getAnimations).toHaveBeenCalled());
+  expect(dialog).toHaveAttribute("data-closed");
+  expect(dialog).toBeInTheDocument();
+
+  finishExit();
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+});
 
 describe("CommentCard — actions menu layout", () => {
   it("groups the author's root menu as respond, act, share, delete", async () => {
