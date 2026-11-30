@@ -104,9 +104,10 @@ func TestUpdateIssueReportsRunOutcome(t *testing.T) {
 		}
 	})
 
-	t.Run("promotion that starts an agent the caller may not invoke", func(t *testing.T) {
-		// The write starts the run, but the outcome would expose a private
-		// agent's readiness to a caller who cannot invoke it.
+	t.Run("promotion does not start an agent the caller may not invoke", func(t *testing.T) {
+		// Moving an issue out of backlog must not enqueue a private agent the
+		// caller cannot invoke. run_outcome says only invocation_not_allowed,
+		// so the response does not reveal the agent's readiness.
 		var runtimeID string
 		dbfx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, agentID).Scan(&runtimeID)
 		otherUser := dbfx.User(t, "outcome-other-owner", fmt.Sprintf("outcome-other-%d@example.com", time.Now().UnixNano()))
@@ -116,11 +117,9 @@ func TestUpdateIssueReportsRunOutcome(t *testing.T) {
 		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue.ID)
 
 		resp := updateIssueForOutcome(t, issue.ID, map[string]any{"status": "todo"})
-		if resp.RunOutcome != nil {
-			t.Fatalf("run_outcome = %+v, want none for an agent the caller may not invoke", resp.RunOutcome)
-		}
-		if got := taskCountFor(t, issue.ID, privateAgent); got != 1 {
-			t.Fatalf("tasks = %d, want the promotion to start one run", got)
+		wantRunOutcome(t, resp.RunOutcome, "agent", privateAgent, DispatchBlocked, ReasonInvocationNotAllowed)
+		if got := taskCountFor(t, issue.ID, privateAgent); got != 0 {
+			t.Fatalf("tasks = %d, want 0 when caller cannot invoke the private agent", got)
 		}
 	})
 }
@@ -216,8 +215,10 @@ func TestUpdateIssueOutcomeVisibilityDoesNotLogInvocationDenial(t *testing.T) {
 	dbfx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, readyAgent).Scan(&runtimeID)
 	actor := dbfx.Agent(t, "outcome caller", runtimeID)
 	callerIssue := dbfx.Issue(t, "outcome caller issue")
-	// The request's delegation chain has no human, while the promoted issue
-	// has a member creator. Enqueue and outcome visibility judge those separately.
+	// The request's delegation chain has no human, so promoting a private agent
+	// or a squad led by one is denied at WillEnqueueRun (logging once), while
+	// the outcome check reports invocation_not_allowed via invokeAgentDecision
+	// without logging a second denial.
 	callerTask := dbfx.Task(t, actor, testutil.Cols{"issue_id": callerIssue, "runtime_id": runtimeID, "status": "running"})
 
 	for _, targetType := range []string{"agent", "squad"} {
@@ -240,14 +241,12 @@ func TestUpdateIssueOutcomeVisibilityDoesNotLogInvocationDenial(t *testing.T) {
 			testutil.Call(t, testHandler.UpdateIssue, asRun(withURLParam(
 				newRequest("PUT", "/api/issues/"+issueID, map[string]any{"status": "todo"}), "id", issueID), actor, callerTask)).
 				Want(http.StatusOK).JSON(&resp)
-			if resp.RunOutcome != nil {
-				t.Errorf("run_outcome = %+v, want none without invocation permission", resp.RunOutcome)
+			wantRunOutcome(t, resp.RunOutcome, targetType, targetID, DispatchBlocked, ReasonInvocationNotAllowed)
+			if got := taskCountFor(t, issueID, leader); got != 0 {
+				t.Fatalf("tasks = %d, want 0 without invocation permission", got)
 			}
-			if got := taskCountFor(t, issueID, leader); got != 1 {
-				t.Fatalf("tasks = %d, want promotion to start one run", got)
-			}
-			if strings.Contains(logs.String(), "agent invoke denied") {
-				t.Errorf("outcome visibility logged a denial after enqueue:\n%s", logs.String())
+			if got := strings.Count(logs.String(), "agent invoke denied"); got != 1 {
+				t.Errorf("got %d invocation denial logs, want 1 (from enqueue gate only, not outcome visibility):\n%s", got, logs.String())
 			}
 		})
 	}

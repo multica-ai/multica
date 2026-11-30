@@ -1,0 +1,187 @@
+---
+title: Despertar de tarefas
+description: Defina uma regra de despertar em uma tarefa para que um agente retorne a ela em um horário marcado ou após algum evento acontecer.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { WakeupDemo } from "@/components/demos/wakeup-demo";
+
+Alguns trabalhos param no meio do caminho e precisam esperar: pelo orçamento de um fornecedor, pela resposta de um colega ou pela conclusão de subtarefas. Um **despertar** é uma regra na tarefa que diz "quando isso acontecer, desperte este agente e peça que ele faça aquilo". Quando a condição é atendida, o agente inicia uma execução normal na tarefa, lê a situação atual e publica o resultado em um comentário como de costume.
+
+A regra fica armazenada na tarefa, então nada fica consumindo recursos enquanto espera. Membros criam despertares pela barra lateral da tarefa; agentes agendam sua própria próxima verificação durante uma execução usando a [CLI](#cli). Ambos criam o mesmo tipo de regra.
+
+## Criar um despertar [#create]
+
+<Steps>
+<Step>
+
+Abra a tarefa e clique em **+** ao lado de **Despertares** na barra lateral da tarefa. Enquanto a tarefa não tiver despertares, a seção fica oculta: use a linha **Adicionar…** na parte inferior da barra lateral, como **Adicionar despertar** ou **Adicionar despertar ou pull request**.
+
+</Step>
+<Step>
+
+Depois de **Quando**, escolha uma condição e preencha o que ela exige, como um horário, a pessoa a aguardar ou o status esperado.
+
+</Step>
+<Step>
+
+Depois de **Despertar**, escolha o agente. Se o responsável da tarefa for um agente que você pode executar, ele já vem selecionado. Você só pode escolher agentes vinculados a um runtime e que você tem permissão para executar; consulte [Permissões e Acesso](/agents#permissions-and-access).
+
+</Step>
+<Step>
+
+Em **O que fazer ao despertar**, escreva a instrução — por exemplo, "Verificar se todos os fornecedores enviaram o orçamento e, se sim, montar uma tabela comparativa". Ela pode ter até 12.000 bytes. Você pode editá-la depois; a mudança vale apenas para despertares futuros.
+
+</Step>
+<Step>
+
+Clique em **Criar**.
+
+</Step>
+</Steps>
+
+As execuções iniciadas por um despertar atuam em nome de quem o criou, e o Multica verifica novamente antes do início da execução se essa pessoa ainda pode executar o agente.
+
+O vídeo abaixo adiciona um despertar de uma hora para o Engineer pela barra lateral da tarefa, definindo o que verificar quando o despertar disparar e salvando a regra agendada na tarefa.
+
+<WakeupDemo />
+
+## O que você pode aguardar [#conditions]
+
+| Grupo | Condição | Desperta o agente quando |
+|---|---|---|
+| Tempo | Em um horário | Em 10 minutos, em 1 hora, amanhã às 09:00 ou em um horário escolhido por você. Desperta uma vez. |
+| Tempo | Verificar regularmente | A cada hora, todos os dias às 09:00 ou em dias úteis às 09:00, no seu fuso horário. Exige uma data de término; a regra para após o fim desse dia. |
+| Colaboração | Alguém responder | Um novo comentário aparecer na tarefa; você pode limitar a um membro ou agente específico. |
+| Colaboração | Um campo mudar para um valor | O status, o responsável, uma etiqueta ou uma propriedade personalizada da tarefa assumir o valor escolhido. |
+| Execuções e subtarefas | A execução de um agente terminar | Uma execução nesta tarefa de um agente específico (ou de qualquer agente) for concluída com sucesso, falhar ou for cancelada. |
+| Execuções e subtarefas | Subtarefas terminarem | Todas as subtarefas estiverem fechadas (`done` ou `cancelled`), ou todas as etapas até a selecionada terminarem. Uma tarefa sem subtarefas nunca dispara. |
+| Vinculados | O CI de um PR vinculado terminar | Ou quando o PR for mesclado, ou tiver conflitos de merge. Apenas PRs vinculados diretamente a esta tarefa contam; havendo vários, qualquer um basta. CI e conflitos funcionam apenas para pull requests do GitHub. |
+| Vinculados | Status de outra tarefa | Outra tarefa chegar a Concluído (`done`), Concluído ou Cancelado (`done` ou `cancelled`), ou passar para Em revisão (`in_review`). |
+| | Eventos personalizados | Escolha entre 25 eventos brutos, como reações, anexos, comentários editados ou tópicos resolvidos. |
+
+O próprio Multica verifica as condições de campo, subtarefa, PR e outra tarefa. Se a condição já for verdadeira quando você cria a regra, a próxima verificação (em cerca de 30 segundos) desperta o agente. O CI é a exceção: ele considera apenas verificações concluídas depois da criação da regra.
+
+Toda condição que não seja de tempo aguarda algo acontecer e traz mais três ajustes:
+
+- **Disparos**: **Disparar uma vez** por padrão. Com **Repetir despertares**, defina também **Até** quantas vezes (5, 10, 20 ou 50; 20 por padrão).
+- **Aguardar até**: 1, 3, 7 ou 30 dias; 7 por padrão.
+- **Então** (o que fazer no prazo final): por padrão, o agente é despertado para lidar com a situação e é informado de que o evento aguardado não ocorreu. **Encerrar sem execução** termina a regra silenciosamente.
+
+Quando o responsável da tarefa já é um agente, comentários de membros já o acionam automaticamente. Um despertar de "Alguém responder" para esse mesmo agente não adiciona outra execução; ele se junta à execução iniciada pelo comentário. Adicione um apenas quando quiser passar instruções extras ao agente.
+
+## Depois que o despertar dispara [#after-wake]
+
+- O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e termina com um comentário. O comentário traz uma marcação "Despertar" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
+- Quando uma verificação periódica não encontra nada que exija resposta, o agente pode encerrar com uma **verificação silenciosa**: sem comentário, apenas uma nota na linha do tempo da tarefa e no histórico de disparos da regra. Verificações silenciosas consecutivas são agrupadas em uma única entrada na linha do tempo.
+- Os próprios comentários e alterações do agente na tarefa nunca o despertam.
+- Se o mesmo agente já tiver uma execução aguardando início na tarefa, o despertar se junta a essa execução em vez de criar outra.
+
+## Etapas do fluxo de trabalho em continuações [#workflow-steps]
+
+Uma execução tem tanto um vínculo com uma etapa do fluxo de trabalho quanto um ID de execução. Um novo ID de execução ou a reutilização de uma conversa do agente não determina qual etapa ela pode avançar.
+
+| Como o trabalho começa | Vínculo com a etapa |
+|---|---|
+| Um despertar criado por um agente durante uma execução | Herda a etapa da execução de origem, quando houver uma. |
+| Um despertar criado por um membro que inicia uma nova execução | O status atual da tarefa quando o despertar dispara. |
+| Uma nova tentativa automática | Mantém o vínculo da execução pai. |
+| Um membro reexecuta o trabalho explicitamente | O status atual da tarefa quando a nova execução entra na fila. |
+| Um despertar se junta a uma execução já aguardando início | Mantém o vínculo dessa execução em espera. |
+
+Fluxos de trabalho nomeados e fluxos **Padrão** com repasses protegem contra mudanças de status desatualizadas. Se outro ator mover a tarefa para fora da etapa vinculada a uma execução, essa execução não pode avançar o status da tarefa. Seu resumo mostra as duas etapas e pede que ela mantenha o status atual inalterado e comente se precisar de atenção. Uma mudança de status rejeitada retorna `409 workflow_step_moved`; tentar novamente não atualiza o vínculo.
+
+Para continuar a partir do novo estado, um membro deve revisar a movimentação externa e reexecutar o trabalho explicitamente pelo log de execução. A execução antiga não é revinculada automaticamente.
+
+## Visualizar e gerenciar despertares [#manage]
+
+A seção Despertares na barra lateral da tarefa lista as regras dela: a condição, quem será despertado, quando dispara novamente e quanto tempo resta. Clique em uma regra para ver detalhes, incluindo origem, prazo final, instrução e **histórico de disparos** (últimas execuções, se cada uma publicou comentário e o que cada verificação silenciosa encontrou).
+
+| Ação | Resultado |
+|---|---|
+| Desligar o interruptor nos detalhes | Interrompe despertares futuros e retira da fila execuções que ainda não começaram. Uma execução já iniciada continua; pare-a pelo log de execução se precisar. |
+| **Despertar agora** | Desperta o agente uma vez imediatamente, sem esperar a condição. |
+| Editar a instrução | Afeta apenas despertares futuros; uma execução em andamento não muda. |
+| **Excluir** | A regra não desperta mais ninguém. Execuções que ainda não começaram são retiradas; as já iniciadas continuam. |
+| **Ativar novamente** / **Definir novo horário** | Reativa uma regra única após ela disparar. Uma regra única em horário marcado precisa de um novo horário. |
+
+Regras encerradas vão para o **Histórico de despertares**. Apenas quem criou a regra e proprietários ou administradores do espaço de trabalho podem gerenciá-la. Um despertar criado por um agente durante uma execução pertence ao membro que iniciou aquela execução e aparece como "Ops helper, em nome de Lei Li".
+
+Para ver todos os despertares do espaço de trabalho, abra **Auto** na barra de navegação lateral e mude para a aba **Despertares de tarefas**. Você pode filtrar por estado (Aguardando ou executando, Pausado, Desligado, Encerrado), tipo de gatilho, origem e agente, desligar vários de uma vez ou criar um despertar após escolher a tarefa.
+
+## Encerramentos e pausas automáticas [#limits]
+
+- Quando uma tarefa é concluída (`done`) ou cancelada (`cancelled`), todos os seus despertares são desligados e execuções que não começaram são retiradas. Reabrir a tarefa não os reativa. Não é possível criar despertares em uma tarefa concluída ou cancelada.
+- Uma regra de espera que atinge o limite de **Aguardar até** executa o que está configurado em **Então**; uma verificação periódica para na data de término.
+- Uma regra repetitiva entra em pausa ao atingir o número máximo de disparos. Regras de espera também são pausadas quando disparam umas às outras em cadeia (quando a cadeia de disparos passa pela mesma regra pela terceira vez sem nenhuma pessoa no meio) ou quando disparam mais de 12 vezes em uma hora. Uma regra pausada permanece desligada até que alguém a reative, zerando sua contagem.
+- Uma tarefa pode ter no máximo 32 despertares ativos, e um espaço de trabalho no máximo 1.000.
+
+## Despertar a tarefa pai quando subtarefas terminarem [#child-done]
+
+Quando uma tarefa tem subtarefas, um chip ao lado do título **Subtarefas** exibe uma regra marcada como **Sistema**, como "Desperta Lambda quando todas terminarem". Clique nele para ver o progresso da regra, sua instrução e o interruptor para desativá-la nessa tarefa. Ninguém precisa criá-la:
+
+- Quando todas as subtarefas de uma etapa são fechadas enquanto a próxima etapa tem subtarefas estacionadas em `backlog` (Backlog) para promover, a regra desperta o responsável da tarefa pai, e o desperta mais uma vez quando todas as subtarefas forem fechadas. Subtarefas da etapa seguinte que já estejam em `todo` (A fazer) começam automaticamente assim que as etapas anteriores terminam, sem despertar a tarefa pai no meio do caminho. Subtarefas sem etapas despertam a tarefa pai uma única vez, quando a última é fechada.
+- Adicionar ou reabrir uma subtarefa não desperta ninguém, incluindo uma etapa adicionada depois que todas as subtarefas já tinham sido fechadas: tire-a de `backlog` para iniciar, ou mencione o responsável para organizá-la.
+- Se o responsável for um agente, ele é despertado; para um squad, o líder é despertado; um membro responsável recebe uma notificação na caixa de entrada. Sem responsável, ninguém é despertado.
+- Enquanto a tarefa pai estiver em `backlog`, nada é despertado; o sistema alcança o estado pendente assim que a tarefa pai sai de `backlog`.
+- A instrução padrão informa ao agente qual etapa foi fechada e qual vem a seguir: verificar dependências e tirar as subtarefas da próxima etapa de `backlog`. Quando todas as subtarefas terminam, ele consolida os resultados na tarefa pai.
+
+O responsável da tarefa pai já é despertado por essa regra, então não adicione um despertar "Subtarefas terminarem" para a mesma finalidade. Para configurar etapas, consulte [Tarefas](/issues#projects-and-sub-issues). Tarefas aguardando [bloqueios](/issues#relations) manuais ou de etapa também contam com um despertar de dependência do sistema que inicia automaticamente o responsável (ou notifica um membro) assim que todos os bloqueios terminam, salvo se a tarefa estiver em `backlog`.
+
+Em uma tarefa específica, qualquer membro do espaço de trabalho pode desligar essa regra ou reescrever sua instrução (até 4.000 bytes); agentes não podem alterá-la. Depois de modificada, a tarefa deixa de seguir o padrão do espaço de trabalho.
+
+Proprietários e administradores do espaço de trabalho definem os padrões no cartão no topo da aba **Despertares de tarefas**: se a regra fica ligada por padrão (ela fica) e qual é a instrução padrão. Sem instrução padrão personalizada, a instrução integrada é usada. O cartão também mostra quantas tarefas abertas usam configuração própria; clique nele para listar as regras de sistema.
+
+## Permitir que agentes agendem seus próprios despertares [#cli]
+
+Durante uma execução, um agente usa `multica issue wakeup` para agendar a próxima execução na tarefa e então encerra a execução atual. Sem `--agent-id`, o despertar aponta para o agente que está rodando o comando. Você pode rodar os mesmos comandos pelo seu próprio terminal passando `--agent-id` para escolher o agente.
+
+```bash
+# Verificar novamente amanhã às 09:00 (horário de Xangai)
+multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+  --instruction "Check whether every supplier has sent a quote; if so, build a comparison table"
+
+# Verificar em dias úteis às 09:00 durante uma semana
+multica issue wakeup create OPS-56 --kind cron --cron "0 9 * * 1-5" --timezone Asia/Shanghai \
+  --expires-in 168h --instruction "Check the quote emails and update the comparison table"
+
+# Aguardar até 3 dias pela resposta de Lei Li; despertar uma vez mesmo assim no vencimento
+multica issue wakeup create OPS-56 --event comment.created \
+  --filter-actor-type member --filter-actor-id <Lei-Li-user-id> \
+  --expires-in 72h --on-timeout wake --instruction "Continue based on Lei Li's answer"
+
+# Aguardar até a tarefa entrar em revisão
+multica issue wakeup create OPS-56 --until-status in_review --instruction "Check the deliverables and summarize"
+```
+
+- **Tempo**: `--kind at` com `--after 10m` ou `--at <horário RFC3339>`; `--kind every --every 1h` para um intervalo fixo de pelo menos 1 minuto; `--kind cron --cron "<expressão de 5 campos>"` com `--timezone` (UTC por padrão).
+- **Eventos**: liste os nomes dos eventos após `--event`, separados por vírgulas. `multica issue wakeup events` lista todos os eventos e filtros. `--mode continuous` faz a regra repetir.
+- **Condições**: `--until-status`, `--until-assignee`, `--until-label`, `--until-property`, `--until-children-done [--stage N]`, `--until-pr checks|merged|conflicts` e `--until-issue <issue> --until-issue-state done|ended|in_review|blocked`. Use apenas um `--until-*` por despertar, e nunca em conjunto com `--event`.
+- **Encerramentos**: a CLI não adiciona prazo final automaticamente. Use `--expires-in 72h` ou `--expires-at <horário RFC3339>`; `--on-timeout wake` faz uma regra de evento despertar o agente mais uma vez no prazo final. `--max-fires N` (1–1000) limita quantas execuções uma regra repetitiva pode iniciar.
+- **Onde os resultados aparecem**: `--parent <comment-id>` mantém a resposta da execução despertada no tópico original.
+
+Para gerenciar regras existentes:
+
+| Comando | O que faz |
+|---|---|
+| `multica issue wakeup list <issue>` | Lista os despertares da tarefa |
+| `multica issue wakeup get <issue> <wakeup-id>` | Mostra a configuração completa de um despertar |
+| `multica issue wakeup runs <issue> <wakeup-id>` | Últimas execuções, o que as disparou, notas de verificação silenciosa e se cada uma comentou |
+| `multica issue wakeup update <issue> <wakeup-id>` | Substitui toda a configuração com as mesmas flags de `create` e reativa a regra |
+| `multica issue wakeup disable <issue> <wakeup-id>` | Desliga a regra e retira execuções que ainda não começaram |
+| `multica issue wakeup trigger <issue> <wakeup-id>` | Desperta o agente uma vez agora |
+| `multica issue wakeup delete <issue> <wakeup-id>` | Exclui a regra e retira execuções que ainda não começaram |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Encerra silenciosamente uma verificação periódica quando não há nada que precise de resposta; só uma execução iniciada por essa regra pode chamá-lo |
+
+`list`, `get` e `runs` imprimem uma tabela com `--output table`. Para outros comandos, consulte [Usando a CLI](/cli).
+
+## Despertares e automações [#vs-autopilots]
+
+Uma [automação](/autopilots) inicia novos trabalhos repetidamente a partir de um agendamento ou webhook e pode criar uma nova tarefa a cada vez. Um despertar pertence a uma tarefa já existente: ele traz um agente de volta àquela tarefa depois de um tempo ou evento definido e termina quando a tarefa termina.
+
+## Próximos passos
+
+- [Colocar agentes para trabalhar](/triggering-agents) — as outras formas de iniciar trabalho.
+- [Automações](/autopilots) — inicie trabalhos recorrentes a partir de um agendamento ou webhook.
+- [Execuções](/tasks) — veja as execuções iniciadas por um despertar.
+- [Tarefas](/issues) — subtarefas e etapas.

@@ -122,11 +122,11 @@ func applySquadMemberSummary(resp *SquadResponse, summary *squadMemberSummary) {
 // visible workspace-wide (ListSquads is unfiltered). Mirrors the front-end
 // per-squad `canManage` gate so the UI and API agree on who can rename / add
 // members / archive (MUL-4223).
-func canManageSquad(member db.Member, squad db.Squad) bool {
+func (h *Handler) canManageSquad(r *http.Request, member db.Member, squad db.Squad) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	return uuidToString(squad.CreatorID) == uuidToString(member.UserID)
+	return squad.CreatorID == member.UserID && h.requestIsUser(r, squad.CreatorID)
 }
 
 // memberCanWireAgent reports whether the acting member may attach the given
@@ -137,13 +137,23 @@ func canManageSquad(member db.Member, squad db.Squad) bool {
 // agents on their allow-list and their own private agents pass, while other
 // members' private / non-allow-listed agents are rejected. This stops a
 // creator from smuggling an agent they cannot invoke into a squad and reaching
-// it through squad routing (MUL-4223).
-func (h *Handler) memberCanWireAgent(ctx context.Context, member db.Member, agent db.Agent, workspaceID string) bool {
+// it through squad routing (MUL-4223). An agent run wires only agents every
+// person behind it could invoke.
+func (h *Handler) memberCanWireAgent(r *http.Request, member db.Member, agent db.Agent, workspaceID string) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	uid := uuidToString(member.UserID)
-	return h.canInvokeAgent(ctx, agent, "member", uid, uid, workspaceID)
+	people := []pgtype.UUID{member.UserID}
+	if run, ok := h.taskRun(r); ok {
+		people = run.People()
+	}
+	for _, person := range people {
+		uid := uuidToString(person)
+		if !h.canInvokeAgent(r.Context(), agent, "member", uid, uid, workspaceID) {
+			return false
+		}
+	}
+	return true
 }
 
 // loadSquadInWorkspace loads a squad scoped to the current workspace.
@@ -305,7 +315,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	// A non-admin creator may only lead their squad with an agent they can
 	// @-trigger; admins may wire any workspace agent (MUL-4223).
-	if !h.memberCanWireAgent(r.Context(), member, leaderAgent, workspaceID) {
+	if !h.memberCanWireAgent(r, member, leaderAgent, workspaceID) {
 		writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
 		return
 	}
@@ -379,7 +389,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -468,7 +478,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A non-admin creator may only promote an agent they can @-trigger.
-		if !h.memberCanWireAgent(r.Context(), member, newLeader, workspaceID) {
+		if !h.memberCanWireAgent(r, member, newLeader, workspaceID) {
 			writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
 			return
 		}
@@ -535,7 +545,7 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -850,7 +860,7 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -901,7 +911,7 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 		// A non-admin creator may only add agents they can @-trigger (public
 		// or their own / allow-listed agents); admins may add any workspace
 		// agent (MUL-4223).
-		if !h.memberCanWireAgent(r.Context(), member, agent, workspaceID) {
+		if !h.memberCanWireAgent(r, member, agent, workspaceID) {
 			writeError(w, http.StatusForbidden, "you can only add an agent you have access to")
 			return
 		}
@@ -974,7 +984,7 @@ func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -1030,7 +1040,7 @@ func (h *Handler) UpdateSquadMemberRole(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -1387,7 +1397,7 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}

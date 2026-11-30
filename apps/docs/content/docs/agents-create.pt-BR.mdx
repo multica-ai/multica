@@ -1,0 +1,230 @@
+---
+title: Criar e configurar um agente
+description: Escolha um runtime e defina as responsabilidades, capacidades, configuração de execução e Acesso do agente.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { CreateAgentDemo } from "@/components/demos/create-agent-demo";
+
+Para criar um agente, primeiro é necessário ter um [runtime](/daemon-runtimes) em funcionamento. O runtime decide qual computador e qual ferramenta de código com IA o agente usa; o agente guarda a identidade duradoura, as instruções e as capacidades.
+
+## Fluxo de criação
+
+Na página **Agentes** do espaço de trabalho, clique em **Novo agente** e siga três etapas:
+
+<Steps>
+<Step>
+
+**Escolha um runtime.** A página lista as ferramentas de código com IA (harnesses) de cada máquina, e apenas as que estão online permitem continuar. Os modelos disponíveis depois e a disponibilidade de skills dependem dessa escolha.
+
+</Step>
+<Step>
+
+**Configure o agente.** Preencha nome, descrição, instruções, skills, modelo e Acesso. Para não escrever tudo do zero, clique em **Deixar a IA escrever**: o rascunho atual é enviado ao Agent Builder, que faz perguntas sobre os detalhes principais em uma conversa e completa a configuração. O botão aparece apenas quando o runtime selecionado está online e não é um runtime em nuvem. Enquanto conversa com o Builder, você pode editar o rascunho ao lado da conversa a qualquer momento.
+
+</Step>
+<Step>
+
+**Clique em Criar agente.** A tela de conclusão mostra em qual runtime o agente executa e exibe atalhos para o próximo passo: atribuir a primeira tarefa, mencioná-lo em uma tarefa ou adicioná-lo a um squad.
+
+</Step>
+</Steps>
+
+<CreateAgentDemo />
+
+## Campos obrigatórios
+
+Criar um agente exige apenas duas informações:
+
+- **Nome** — precisa ser único no espaço de trabalho.
+- **Runtime** — o ambiente que executa as tarefas na prática.
+
+Todos os outros campos podem começar com o padrão e ser ajustados após a criação. Por padrão, apenas quem criou o agente pode executá-lo.
+
+## Descrição e instruções
+
+A **descrição** é uma breve apresentação para a equipe. Ela aparece apenas na lista de agentes e na página de detalhes, e nunca entra no prompt da ferramenta de código com IA.
+
+As **instruções** são fornecidas ao agente em todas as execuções e costumam cobrir:
+
+- pelo que ele é e pelo que não é responsável;
+- o que verificar primeiro quando o trabalho chega;
+- o que ele tem permissão para modificar;
+- como entregar os resultados;
+- quando consultar um membro antes de prosseguir.
+
+Por exemplo:
+
+```text
+Você revisa pull requests de frontend.
+
+Leia o diff e os testes relacionados primeiro e verifique apenas:
+- Correção em React e TypeScript
+- Acessibilidade
+- Consistência com os padrões de componentes existentes
+
+Não modifique o código diretamente. Publique os achados em um comentário da tarefa,
+ordenados por severidade; quando nada bloquear, informe claramente que a alteração pode ser mesclada.
+```
+
+## Adicionando skills
+
+Durante a criação, você pode escolher uma ou mais [skills](/skills) do espaço de trabalho.
+
+Skills servem para métodos e materiais reutilizados entre vários agentes; requisitos duradouros que pertencem apenas a este agente vão nas instruções.
+
+## Sugestões de conversa
+
+Adicione até três **sugestões de conversa** para mostrar às pessoas no que este agente é bom antes de enviarem a primeira mensagem no chat. Elas aparecem quando alguém abre um novo chat com o agente, acima do campo de mensagem. Cada sugestão tem um rótulo curto e um prompt completo. Selecionar uma preenche o campo para que o usuário revise ou edite antes de enviar; nunca inicia uma execução automaticamente.
+
+Durante a criação, elas ficam em uma linha opcional em **Identidade**. Depois, ficam em **Configurações → Geral**, ao lado do avatar, nome e descrição, junto com uma prévia exata do que um novo chat exibirá.
+
+Se você deixar a lista vazia, o Chat exibe padrões genéricos localizados. Exemplos específicos do agente costumam ser mais úteis porque refletem a função e os limites definidos nas instruções.
+
+Pela CLI, configure-as com `--conversation-starters` em `agent create` e `agent update` (um array JSON de objetos `{ "label", "prompt" }`; passe `'[]'` no update para limpar). `agent copy` continua copiando o valor da origem e não possui flag de substituição.
+
+## Runtime, modelo e nível de raciocínio
+
+Cada runtime já corresponde a uma ferramenta de código com IA. Depois de escolher o runtime, você pode escolher um modelo e um nível de raciocínio suportados pela ferramenta; algumas ferramentas (como o Codex) também oferecem um nível de serviço:
+
+- Se deixado em branco, aplica-se o padrão do runtime ou da CLI local.
+- Com um modelo definido, o agente passa a usar essa substituição nas execuções que assumir depois.
+- Alguns runtimes gerenciam os modelos por conta própria, por isso nenhum seletor de modelo é exibido.
+
+As ferramentas diferem em modelos suportados, retomada de sessão, skills e recursos de MCP — consulte [Comparação de ferramentas de código com IA](/providers).
+
+## Acesso
+
+O **Acesso** decide quais membros podem executar este agente (atribuir, mencionar com `@` ou conversar no chat):
+
+| Acesso | Significado |
+|---|---|
+| **Somente eu** | Apenas você pode executar. É o padrão. |
+| **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
+| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. |
+
+![Configurações de acesso: Somente eu, Todo o espaço de trabalho, Pessoas específicas](/images/docs/agent-access-settings.webp)
+
+Somente o proprietário do agente pode alterar o Acesso; administradores do espaço de trabalho não podem. Usuários `owner` e `admin` do espaço de trabalho podem gerenciar o restante da configuração, mas não podem usar a função administrativa para executar agentes aos quais não têm acesso concedido.
+
+Depois da criação, **Configurações → Acesso → Logs de execução** também inclui **Restringir detalhes de ferramentas**, que o proprietário do agente ou um `owner` ou `admin` do espaço de trabalho pode ativar para que somente eles vejam as entradas e saídas de ferramentas nos logs de execução, enquanto os demais continuam vendo os nomes das ferramentas, a duração, o raciocínio e as respostas. Consulte [Permissões e acesso](/agents#permissions-and-access).
+
+## Configuração após a criação
+
+Na página de detalhes do agente, você pode continuar ajustando:
+
+| Configuração | O que faz |
+|---|---|
+| **Limite de concorrência** | Quantas execuções o agente pode rodar ao mesmo tempo. O padrão é 6; execuções além do limite continuam na fila. |
+| **Variáveis de ambiente** | Injeta variáveis quando a ferramenta de código com IA inicia. |
+| **Argumentos personalizados** | Anexados item por item aos argumentos de CLI da ferramenta de código com IA. |
+| **MCP** | Configura servidores MCP para ferramentas de código com IA que oferecem suporte: adicione um exclusivo para este agente ou escolha entre os servidores MCP compartilhados do espaço de trabalho. |
+| **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom ou Telegram. |
+
+O daemon que hospeda o runtime também tem um limite global de concorrência (padrão 20); a concorrência efetiva é o menor dos dois valores.
+
+Editar a configuração não altera execuções já em andamento. Execuções posteriores usam a configuração do agente salva no momento em que o runtime as assume.
+
+## Variáveis de ambiente e credenciais [#environment-variables-and-credentials]
+
+Variáveis de ambiente são adequadas para credenciais de privilégio limitado de que o agente precisa em tempo de execução, como uma chave de API somente leitura ou um token de escopo único.
+
+<Callout type="warning">
+**Os valores de `custom_env` são armazenados em texto simples no banco de dados do servidor do Multica** — eles não são dados que "ficam apenas nesta máquina". Os endpoints de listagem e detalhes de agentes não retornam mais nenhum valor de variável de ambiente, apenas uma contagem opaca; somente `owner` e `admin` do espaço de trabalho podem desbloquear e modificar valores, e toda leitura ou alteração gera um registro de auditoria. Um agente em execução não pode chamar os endpoints administrativos para ler variáveis de outro agente.
+</Callout>
+
+Não use senhas de administrador de banco de dados de produção nem outras credenciais de alto valor e longa duração.
+
+Variáveis críticas do runtime como `PATH`, `HOME` e `MULTICA_*` não podem ser sobrescritas aqui.
+
+## Argumentos personalizados e MCP
+
+Os argumentos personalizados são passados à ferramenta de código com IA como um array, item por item, sem expansão de shell. A validade de cada argumento depende da ferramenta; configurações de modelo que já possuem campo dedicado não precisam ser repetidas aqui.
+
+Argumentos reservados pelo adaptador do runtime são rejeitados ao criar um agente, editar argumentos personalizados ou trocar o runtime. O erro informa qual argumento está em conflito. Por exemplo, o Multica executa o Claude Code com `--permission-mode bypassPermissions`; definir `--permission-mode dontAsk` nos argumentos personalizados é rejeitado. Limpar os argumentos personalizados com `[]` permite trocar de runtime quando os argumentos salvos entram em conflito com o runtime de destino.
+
+<Callout type="warning">
+Não coloque credenciais nem outros segredos em argumentos personalizados. Eles permanecem no argv do processo filho e podem ficar visíveis para outros processos locais via `ps` ou `/proc`; use variáveis de ambiente (`custom_env`) em vez disso. Os logs do daemon ocultam valores de argumentos, mas isso não protege a lista de processos do sistema operacional.
+</Callout>
+
+A configuração de MCP pode conter tokens; suas regras de armazenamento e exibição seguem as mesmas das variáveis de ambiente. Somente runtimes com suporte a configuração gerenciada de MCP exibem essa seção; ferramentas sem suporte a MCP não passam a tê-lo apenas por haver uma configuração salva. Quando um agente possui configuração de MCP, o daemon também mescla os servidores MCP já configurados na máquina do runtime; consulte [Configuração local de MCP](/daemon-runtimes#local-mcp).
+
+A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
+
+| Grupo | Origem |
+|---|---|
+| **Gerenciados pelo Multica** | Servidores exclusivos deste agente. Clique em **Adicionar MCP** e informe um comando STDIO ou uma URL Streamable HTTP, no editor visual ou em JSON. |
+| **Da biblioteca do espaço de trabalho** | Servidores compartilhados do espaço de trabalho atribuídos a este agente; veja a próxima seção. |
+| **Herdados do runtime** | Configuração do próprio usuário na ferramenta de código com IA na máquina do runtime, somente leitura. Só pode ser lida enquanto um runtime local está online. |
+
+Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**.
+
+### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
+
+Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Servidores MCP** e depois o atribui aos agentes que precisam dele.
+
+<Steps>
+<Step>
+
+Um administrador abre **Configurações → Servidores MCP**, clica em **Adicionar servidor** e preenche o nome e a configuração.
+
+</Step>
+<Step>
+
+Um servidor recém-adicionado não pertence a nenhum agente. Abra a aba **MCP** de cada agente que deve usá-lo, clique em **Adicionar do espaço de trabalho** no grupo **Da biblioteca do espaço de trabalho** e selecione o servidor.
+
+</Step>
+<Step>
+
+Cada atribuição tem sua própria chave de ativação, permitindo desativar um servidor para um agente sem removê-lo. As alterações passam a valer na próxima execução do agente.
+
+</Step>
+</Steps>
+
+Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
+
+- **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
+- **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.
+- **Permissões.** Membros podem ver a lista, mas não podem adicionar nem alterar servidores. Atribuir ou remover um servidor em um agente exige ser o proprietário do agente ou `owner` / `admin` do espaço de trabalho. Um agente não pode adicionar servidores nem alterar atribuições pela CLI durante uma execução.
+
+A CLI faz o mesmo. Como as configurações costumam conter tokens, passe-as por arquivo ou stdin em vez de argumento de linha de comando:
+
+```bash
+multica workspace mcp add linear --server-config-file ./linear.json
+multica workspace mcp list
+multica agent mcp add <agent-id> <server-id>
+```
+
+## Duplicando um agente
+
+A duplicação reaproveita quase toda a configuração de trabalho, exceto o nome — incluindo instruções, sugestões de conversa, skills, argumentos personalizados, avatar, limite de concorrência e configurações de Acesso. O modelo, o nível de raciocínio e o nível de serviço também são copiados; se o runtime original estiver indisponível e a cópia precisar usar outro runtime, esses três campos são limpos e precisam ser selecionados novamente.
+
+Valores de variáveis de ambiente, configurações de MCP e atribuições de servidores MCP do espaço de trabalho nunca são copiados e devem ser configurados novamente no novo agente.
+
+## Criando pela CLI
+
+```bash
+multica agent create \
+  --name "Frontend Reviewer" \
+  --runtime-id <runtime-id> \
+  --description "Reviews frontend pull requests" \
+  --instructions "Read the diff and tests first; post review conclusions only as issue comments." \
+  --conversation-starters '[{"label":"Review a PR","prompt":"Review the most relevant open pull request."}]'
+```
+
+Texto simples em argumentos de linha de comando acaba salvo no histórico do shell; stdin e arquivos com permissão restrita, não.
+
+Quando já existe um agente com configuração parecida, copie-o diretamente:
+
+```bash
+multica agent copy <agent-id>
+```
+
+Por padrão, a cópia permanece no mesmo runtime; adicione `--runtime-id` para movê-la para outro runtime, o que também exige `--model`. Variáveis de ambiente, configuração de MCP e `runtime_config` nunca são copiados; o vínculo de runtime em si é mantido. Veja todas as flags em [Usando a CLI](/cli).
+
+## Próximos passos
+
+- [Atribuir tarefas a agentes](/assigning-issues) — valide a configuração com trabalho real.
+- [Skills](/skills) — crie, importe e reutilize métodos da equipe.
+- [Daemon e runtimes](/daemon-runtimes) — diagnostique o status online e onde a execução acontece.
