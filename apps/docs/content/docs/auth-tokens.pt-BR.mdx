@@ -33,7 +33,7 @@ Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou
 
 ## A CLI e os PATs
 
-Quando você executa `multica login`, a CLI conclui o login pelo navegador, cria um PAT válido por 90 dias e o salva no arquivo de configuração do perfil atual:
+Quando você executa `multica login`, a CLI abre o navegador em uma etapa explícita de autorização, redireciona para um callback de loopback (`localhost`, `127.0.0.1` ou `[::1]` por padrão; endereços IPv4 de LAN RFC 1918 só são aceitos quando um servidor self-hosted define `ALLOW_PRIVATE_CLI_CALLBACK=true`), cria um PAT válido por 90 dias e o salva no arquivo de configuração do perfil atual:
 
 ```text
 ~/.multica/config.json
@@ -79,7 +79,7 @@ Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Config
 
 Quando o daemon assume uma execução, o servidor cria um token temporário para aquela execução, com prefixo `mat_`. Ele é vinculado ao usuário atual, ao espaço de trabalho, ao agente e à execução, vale por no máximo 24 horas e é limpo quando a execução termina.
 
-O daemon injeta esse token temporário na ferramenta de código com IA em vez de entregar o PAT do usuário ao agente. Assim, as requisições feitas pelo agente ficam registradas como ações do agente, e o token não pode ser usado para acessar operações sensíveis restritas a usuários ou proprietários.
+O daemon injeta esse token temporário na ferramenta de código com IA em vez de entregar o PAT do usuário ao agente. Assim, as requisições feitas pelo agente ficam registradas como ações do agente. Uma execução `mat_` atua com a menor função de espaço de trabalho entre o proprietário do runtime, o proprietário do agente, o membro que disparou a execução e o membro responsável; execuções sem um originador humano (como execuções disparadas pelo sistema ou um gatilho de automação sem criador registrado) ficam limitadas à função `member`. Operações sensíveis — incluindo configurações do espaço de trabalho, biblioteca compartilhada de servidores MCP, perfis de runtime personalizados, conexões VCS, rotas de conta/membros/convites e campos de permissão ou segredos de agentes — recusam credenciais de máquina (`mat_`, `mcn_`, `mdt_`) e exigem uma credencial humana.
 
 Esses tokens são criados automaticamente pelo servidor; os usuários nunca precisam salvá-los nem gerenciá-los.
 

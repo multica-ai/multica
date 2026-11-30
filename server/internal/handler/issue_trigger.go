@@ -131,7 +131,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	var reason DispatchReasonCode
 	switch {
 	case willRun && suppressRun:
-		status, reason = DispatchDeferred, ReasonDeferred
+		status, reason = DispatchDeferred, ReasonRunSuppressed
 		// Otherwise the dependency rule starts on its next pass the run this
 		// write declined.
 		if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {

@@ -1103,6 +1103,45 @@ describe("estimateCost", () => {
     }
   });
 
+  it("prices MiniMax models at the rates pricing.go uses", () => {
+    const tokens = {
+      input_tokens: 1_000_000,
+      output_tokens: 1_000_000,
+      cache_read_tokens: 1_000_000,
+      cache_write_tokens: 1_000_000,
+    };
+    const m3 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.30 };
+    const m31Flash = { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 };
+    const m27 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.375 };
+    const m27Highspeed = { input: 0.60, output: 2.40, cacheRead: 0.06, cacheWrite: 0.375 };
+    for (const [model, want] of [
+      ["minimax-m3", m3],
+      ["MiniMax-M3", m3],
+      ["codebuddy/minimax-m3", m3],
+      ["minimax/MiniMax-M3[1m]", m3],
+      ["minimax-m3.1-flash", m31Flash],
+      ["MiniMax-M3.1-Flash", m31Flash],
+      ["codebuddy/minimax-m3.1-flash", m31Flash],
+      ["minimax-m2.7", m27],
+      ["MiniMax-M2.7", m27],
+      ["minimax-m2.7-highspeed", m27Highspeed],
+      ["MiniMax-M2.7-highspeed", m27Highspeed],
+    ] as const) {
+      const usage = { ...zeroUsage, model, ...tokens };
+      expect(estimateCostBreakdown(usage), model).toEqual(want);
+      expect(collectUnmappedModels([usage]), model).toEqual([]);
+    }
+  });
+
+  it("leaves unknown MiniMax variants unpriced", () => {
+    for (const model of [
+      "minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview",
+      "minimax-m3.1", "MiniMax-M3.1-Flash-Preview",
+    ]) {
+      expect(isModelPriced(model), model).toBe(false);
+    }
+  });
+
   it("prices kimi-k2.6 at the official $0.95 / $4.00 tier (not the K2 tier)", () => {
     // Moonshot's K2.6 page is the only authoritative source today; K2.6 is
     // explicitly NOT priced like K2. 1M input × $0.95 + 1M output × $4.00 = $4.95.
