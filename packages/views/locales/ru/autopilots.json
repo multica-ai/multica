@@ -13,7 +13,6 @@
       "next_run": "Следующий запуск",
       "created": "Создано"
     },
-    "last_run_empty": "--",
     "no_matches": "Нет подходящих автоматизаций",
     "retry": "Повторить"
   },
@@ -323,7 +322,6 @@
     "toast_update_partial": "Автопилот обновлён, но не удалось сохранить расписание",
     "toast_update_partial_with_reason": "Автопилот обновлён, но не удалось сохранить расписание: {{reason}}",
     "toast_update_failed": "Не удалось обновить автопилот",
-    "section_agent": "Агент",
     "section_assignee": "Исполнитель",
     "select_agent": "Выбрать агента",
     "select_assignee": "Выбрать агента или команду",
@@ -333,10 +331,8 @@
     "section_output_mode": "Режим вывода",
     "section_subscribers": "Подписчики",
     "subscribers_hint": "Автоматически подписываются на каждую задачу, созданную этим автопилотом",
-    "subscribers_empty": "Нет подписчиков — добавьте коллегу, чтобы уведомлять его о каждом запуске",
     "subscribers_add": "Добавить подписчика",
     "subscribers_search_placeholder": "Поиск участников по имени…",
-    "subscribers_no_results": "Совпадений не найдено",
     "subscribers_remove_tooltip": "Удалить",
     "section_schedule": "Расписание",
     "section_trigger_kind": "Триггер",
@@ -548,7 +544,6 @@
     "cancel": "Отмена",
     "confirm": "Отключить",
     "disabling": "Отключение…",
-    "batch_result": "Отключено: {{succeeded}}. Не удалось: {{failed}}.",
     "scopes": {
       "active": "Ожидает или выполняется",
       "all": "Все пробуждения",
