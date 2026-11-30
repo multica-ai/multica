@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   History,
   Link as LinkIcon,
@@ -515,7 +515,7 @@ function DocEditor({ doc }: { doc: Doc }) {
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={scrollRef} className="@container min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
@@ -673,17 +673,16 @@ function DocCommentsDrawer({
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // The doc column takes its new width in one step and only the drawer moves:
+  // animating the width would lay out the whole doc on every frame. On the way
+  // out the drawer leaves the flow at once and slides off above the doc.
   return (
     <motion.div
       inert={!isPresent}
-      initial={reduceMotion ? false : { width: 0, opacity: 0 }}
-      animate={{ width: 360, opacity: 1 }}
-      exit={{ width: 0, opacity: 0 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.22,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className="flex h-full shrink-0 overflow-hidden"
+      initial={reduceMotion ? false : { x: "100%" }}
+      animate={{ x: 0, transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ x: "100%", transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+      className={cn("flex h-full shrink-0", !isPresent && "absolute inset-y-0 right-0")}
     >
       {children}
     </motion.div>
