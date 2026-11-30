@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 )
@@ -145,9 +146,10 @@ func runPreparationProcess(ctx context.Context, command []string, request prepar
 	if err != nil {
 		return nil, fmt.Errorf("execenv: create preparation stdin: %w", err)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := &helperStderr{logger: logger}
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
 		stdin.Close()
@@ -181,6 +183,7 @@ func runPreparationProcess(ctx context.Context, command []string, request prepar
 		err = <-waitDone
 	}
 	writeErr := <-writeDone
+	stderr.flush()
 	finishErr := controller.finish()
 	if lifecycleErr := errors.Join(stopErr, finishErr); lifecycleErr != nil {
 		return nil, fmt.Errorf("execenv: stop preparation process tree: %w", lifecycleErr)
@@ -191,7 +194,7 @@ func runPreparationProcess(ctx context.Context, command []string, request prepar
 		return nil, context.Cause(ctx)
 	}
 	if err != nil {
-		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+		if detail := strings.TrimSpace(stderr.detail.String()); detail != "" {
 			return nil, fmt.Errorf("execenv: preparation helper failed: %w: %s", err, detail)
 		}
 		return nil, fmt.Errorf("execenv: preparation helper failed: %w", err)
@@ -213,6 +216,101 @@ func runPreparationProcess(ctx context.Context, command []string, request prepar
 		response.Environment.logger = logger
 	}
 	return response.Environment, nil
+}
+
+// NewPreparationHelperLogger is the logger the helper process writes to its
+// stderr: one JSON record per line at every level, which the parent replays
+// into its own logger (helperStderr) so the parent's level and task attributes
+// decide what is kept. Without it, everything the helper logged — waits for a
+// sibling's git section included — was discarded unless the helper failed.
+func NewPreparationHelperLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		// JSON encodes a duration as integer nanoseconds; keep the readable
+		// form the parent's text log would have printed.
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Value.Kind() == slog.KindDuration {
+				return slog.String(a.Key, a.Value.Duration().String())
+			}
+			return a
+		},
+	}))
+}
+
+// helperStderr receives the helper's stderr as it is written. Lines that are
+// log records from NewPreparationHelperLogger go to the parent's logger as
+// they arrive; anything else (a panic, a protocol error, an older helper's
+// text log) is kept as the failure detail, exactly as before.
+type helperStderr struct {
+	logger  *slog.Logger
+	partial []byte
+	detail  bytes.Buffer
+}
+
+func (h *helperStderr) Write(p []byte) (int, error) {
+	h.partial = append(h.partial, p...)
+	for {
+		i := bytes.IndexByte(h.partial, '\n')
+		if i < 0 {
+			break
+		}
+		h.line(h.partial[:i])
+		h.partial = h.partial[i+1:]
+	}
+	return len(p), nil
+}
+
+// flush handles a final line the helper wrote without a newline.
+func (h *helperStderr) flush() {
+	if len(h.partial) > 0 {
+		h.line(h.partial)
+		h.partial = nil
+	}
+}
+
+func (h *helperStderr) line(line []byte) {
+	if h.logger != nil && h.forward(line) {
+		return
+	}
+	h.detail.Write(line)
+	h.detail.WriteByte('\n')
+}
+
+// forward replays one JSON log record into the parent's logger and reports
+// whether line was one. The record's own time is dropped: lines are replayed
+// as they arrive, so the parent's timestamp is the same moment.
+func (h *helperStderr) forward(line []byte) bool {
+	if len(line) == 0 || line[0] != '{' {
+		return false
+	}
+	var record map[string]any
+	if json.Unmarshal(line, &record) != nil {
+		return false
+	}
+	msg, okMsg := record[slog.MessageKey].(string)
+	levelText, okLevel := record[slog.LevelKey].(string)
+	if !okMsg || !okLevel {
+		return false
+	}
+	var level slog.Level
+	if level.UnmarshalText([]byte(levelText)) != nil {
+		return false
+	}
+	delete(record, slog.MessageKey)
+	delete(record, slog.LevelKey)
+	delete(record, slog.TimeKey)
+	keys := make([]string, 0, len(record))
+	for k := range record {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	args := make([]any, 0, 2*len(keys)+2)
+	for _, k := range keys {
+		args = append(args, k, record[k])
+	}
+	args = append(args, "source", "preparation_helper")
+	h.logger.Log(context.Background(), level, msg, args...)
+	return true
 }
 
 // marshalPreparationRequest builds the private parent-to-helper payload. A
