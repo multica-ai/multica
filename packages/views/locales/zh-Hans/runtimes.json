@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "运行时",
-    "connect_remote": "添加机器",
     "scope_mine": "我的",
     "scope_all": "全部",
     "live": "实时",
-    "live_tooltip": "实时更新 · 离线检测 75 秒以内",
     "filter_all": "全部",
-    "filter_all_description": "当前视图下的所有运行时",
     "empty": {
       "title": "还没有运行时",
       "hint": "桌面端会自动识别这台电脑；其他机器可以在这里添加。"
@@ -85,30 +82,16 @@
       "online": "在线",
       "issues": "异常"
     },
-    "section_local": "本机",
-    "section_remote": "远程",
-    "section_cloud": "云端",
     "this_machine": "本机",
-    "local_badge": "本地 · 这台机器",
-    "pending_custom_runtimes": "待注册自定义运行时",
     "daemon_title": "守护进程",
-    "busy_count_other": "{{count}} 个忙碌",
-    "no_matches_title": "没有机器",
-    "no_matches_hint": "没有机器匹配当前搜索或筛选。",
-    "select_machine": "选择一台机器查看它的运行时。",
-    "select_runtime": "内置运行时会自动出现。选择一项查看设置，或添加自定义命令。",
     "no_runtimes_title": "还没有注册运行时",
     "no_runtimes_hint": "启动或重新连接这台机器的守护进程。检测到已安装的 CLI 后，运行时会自动出现在这里。",
     "not_found_title": "未找到机器",
     "not_found_hint": "它可能已离线、被移除，或你已无权访问。",
     "metrics": {
       "runtimes": "运行时",
-      "runtimes_hint_other": "{{count}} 个在线",
       "health": "健康度",
-      "health_clear": "无异常",
-      "health_issues_other": "{{count}} 个异常",
       "workload": "工作负载",
-      "workload_value_idle": "空闲",
       "workload_idle": "全部空闲",
       "workload_hint": "{{running}} 个运行中 · {{queued}} 个排队中",
       "cli": "CLI",
@@ -307,15 +290,13 @@
       "disk_size": "磁盘大小（GiB）",
       "image_id": "镜像 ID（AMI）",
       "subnet_id": "子网 ID",
-      "key_name": "SSH 密钥对",
-      "bootstrap_pat": "初始化访问令牌（PAT）"
+      "key_name": "SSH 密钥对"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "实例规格不能为空",
       "disk_size_invalid": "磁盘大小必须是正整数"
     }
   },
@@ -370,13 +351,11 @@
     "col_cost": "费用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
-    "cli_managed_badge": "桌面端",
     "row_actions_aria": "行操作",
     "edit_action": "编辑自定义运行时",
     "delete_action": "删除",
     "delete_profile_action": "从工作区删除",
     "delete_permission_hint": "只有运行时所有者和工作区管理员可以删除这个运行时",
-    "delete_admin_hint": "只有运行时所有者和工作区管理员可以删除运行时。",
     "badge_builtin": "内置",
     "badge_custom": "自定义",
     "badge_registering": "注册中",

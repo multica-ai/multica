@@ -9,7 +9,13 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const membershipCachePrefix = "mul:auth:member:"
+// v2 entries carry a revoked marker. The v1 reader treats any present key as
+// a member, so v2 must never write under v1 keys; Invalidate still deletes
+// the v1 key that pre-upgrade servers may have filled.
+const (
+	membershipCachePrefix       = "mul:auth:member:v2:"
+	legacyMembershipCachePrefix = "mul:auth:member:"
+)
 
 // MembershipCacheTTL bounds how long a workspace membership lookup stays
 // cached before the handler goes back to Postgres. Short enough that a
@@ -24,16 +30,23 @@ const MembershipCacheTTL = 5 * time.Minute
 // (requireWorkspaceRole, RequireWorkspaceRoleFromURL) MUST always query
 // the database directly.
 //
-// Revocation latency: a removed member may retain cached access for up to
-// MembershipCacheTTL (5 min). Combined with PATCache (10 min), the
-// worst-case revocation delay is max(10m, 5m) = 10 min — consistent with
-// the original PATCache design decision.
+// Revocation: Invalidate overwrites the entry with a revoked marker for a
+// full TTL, and Set only fills an absent key (SETNX). A request that read the
+// member row before the removal committed therefore cannot write its stale
+// answer back: either its fill lands first and the marker replaces it, or it
+// finds the key taken. Only a failed Invalidate leaves an entry to expire on
+// its TTL.
 //
 // A nil *MembershipCache is safe to use — every method becomes a no-op or
 // reports a cache miss, and the caller degrades to direct DB lookups.
 type MembershipCache struct {
 	rdb redis.UniversalClient
 }
+
+const (
+	membershipCachedValue  = "1"
+	membershipRevokedValue = "0"
+)
 
 // NewMembershipCache returns a cache backed by rdb. Pass nil to disable
 // caching; the returned *MembershipCache is safe to call but never hits
@@ -49,38 +62,53 @@ func membershipKey(userID, workspaceID string) string {
 	return membershipCachePrefix + userID + ":" + workspaceID
 }
 
+func legacyMembershipKey(userID, workspaceID string) string {
+	return legacyMembershipCachePrefix + userID + ":" + workspaceID
+}
+
 // Get returns whether the user is a cached member of the workspace.
 // Returns false on miss or any Redis error.
 func (c *MembershipCache) Get(ctx context.Context, userID, workspaceID string) (ok bool) {
 	if c == nil {
 		return false
 	}
-	_, err := c.rdb.Get(ctx, membershipKey(userID, workspaceID)).Result()
+	v, err := c.rdb.Get(ctx, membershipKey(userID, workspaceID)).Result()
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
 			slog.Warn("membership_cache: get failed; falling back to DB", "error", err)
 		}
 		return false
 	}
-	return true
+	return v == membershipCachedValue
 }
 
-// Set caches the existence of membership for the given user+workspace pair.
+// Set caches the existence of membership for the given user+workspace pair,
+// unless the key is already taken — by a fresher fill or by a revocation.
 func (c *MembershipCache) Set(ctx context.Context, userID, workspaceID string) {
 	if c == nil {
 		return
 	}
-	if err := c.rdb.Set(ctx, membershipKey(userID, workspaceID), "1", MembershipCacheTTL).Err(); err != nil {
+	if err := c.rdb.SetNX(ctx, membershipKey(userID, workspaceID), membershipCachedValue, MembershipCacheTTL).Err(); err != nil {
 		slog.Warn("membership_cache: set failed", "error", err)
 	}
 }
 
-// Invalidate removes the cached entry for a specific user+workspace.
+// Invalidate marks the user+workspace pair revoked so no in-flight lookup can
+// re-cache it. Call it after the membership change commits.
 func (c *MembershipCache) Invalidate(ctx context.Context, userID, workspaceID string) {
 	if c == nil {
 		return
 	}
-	if err := c.rdb.Del(ctx, membershipKey(userID, workspaceID)).Err(); err != nil {
-		slog.Warn("membership_cache: invalidate failed", "error", err)
+	key := membershipKey(userID, workspaceID)
+	stale := []string{legacyMembershipKey(userID, workspaceID)}
+	if err := c.rdb.Set(ctx, key, membershipRevokedValue, MembershipCacheTTL).Err(); err != nil {
+		slog.Warn("membership_cache: invalidate failed; deleting", "error", err)
+		stale = append(stale, key)
+	}
+	// One key per DEL: the keys can hash to different cluster slots.
+	for _, k := range stale {
+		if err := c.rdb.Del(ctx, k).Err(); err != nil {
+			slog.Warn("membership_cache: delete failed; entry will expire on TTL", "error", err)
+		}
 	}
 }
