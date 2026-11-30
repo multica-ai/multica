@@ -2088,7 +2088,7 @@ func TestGateResumeToReachableSession(t *testing.T) {
 			task := Task{PriorSessionID: tt.sessionID, PriorWorkDir: priorDir}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: tt.sessionID != ""}
 
-			reachable := gateResumeToReachableSession(&task, &taskCtx, "claude", envDir, !tt.sessionHomeUnreachable, false, false, false, slog.Default())
+			reachable := gateResumeToReachableSession(&task, &taskCtx, "claude", envDir, !tt.sessionHomeUnreachable, false, false, false, false, slog.Default())
 
 			if reachable != tt.wantReused {
 				t.Fatalf("reachable = %v, want %v", reachable, tt.wantReused)
@@ -2154,7 +2154,7 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 			}
 			store := execenv.CodexSessionStorePath("test", taskCtx)
 			eligible := codexWorktreeResumeEligible(env, store)
-			if got := gateResumeToReachableSession(&task, &taskCtx, tt.provider, env.WorkDir, true, false, eligible, false, slog.Default()); got {
+			if got := gateResumeToReachableSession(&task, &taskCtx, tt.provider, env.WorkDir, true, false, eligible, false, false, slog.Default()); got {
 				if tt.provider == "codex" && !tt.rolloutPresent {
 					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, t.TempDir(), slog.Default())
 				} else {
@@ -2166,6 +2166,77 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 			}
 			if taskCtx.PriorSessionResumed != tt.wantResume || task.PriorSessionResumeUnavailable == tt.wantResume || taskCtx.PriorSessionResumeUnavailable == tt.wantResume {
 				t.Fatalf("inconsistent resume state: task=%+v taskCtx=%+v", task, taskCtx)
+			}
+		})
+	}
+}
+
+func TestGateNativeQoderResumeAcrossLocalWorktrees(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name          string
+		provider      string
+		builtin       bool
+		worktree      *execenv.LocalWorktree
+		transcript    bool
+		noPriorDir    bool
+		sameWorkdir   bool
+		blockedTarget bool
+		missingStore  bool
+		wantResume    bool
+	}{
+		{name: "Qoder continued worktree", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}, transcript: true, wantResume: true},
+		{name: "blocked target directory", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}, transcript: true, blockedTarget: true},
+		{name: "unavailable session store", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}, transcript: true, missingStore: true},
+		{name: "missing transcript", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}},
+		{name: "Qoder CN continued worktree", provider: "qoderclicn", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}, transcript: true},
+		{name: "new branch", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{}, transcript: true},
+		{name: "no prior directory", provider: "qoder", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}, noPriorDir: true},
+		{name: "other execution mode", provider: "qoder", builtin: true},
+		{name: "custom profile", provider: "qoder", worktree: &execenv.LocalWorktree{Continued: true}, transcript: true},
+		{name: "custom profile same directory", provider: "qoder", sameWorkdir: true, wantResume: true},
+		{name: "other provider", provider: "cursor", builtin: true, worktree: &execenv.LocalWorktree{Continued: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			workDir, configDir := t.TempDir(), t.TempDir()
+			// Finalize removes a completed run's worktree before the next run.
+			priorDir := filepath.Join(t.TempDir(), "removed-worktree")
+			if tt.sameWorkdir {
+				priorDir = workDir
+			}
+			if tt.noPriorDir {
+				priorDir = ""
+			}
+
+			const sessionID = "7302e688-7af4-447f-a3a7-06ac8be73d7e"
+			if tt.transcript {
+				from := filepath.Join(configDir, "projects", encodeQoderCwd(priorDir))
+				if err := os.MkdirAll(from, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(from, sessionID+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.blockedTarget {
+				if err := os.WriteFile(filepath.Join(configDir, "projects", encodeQoderCwd(workDir)), []byte("not a directory"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			task := Task{PriorSessionID: sessionID, PriorWorkDir: priorDir}
+			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
+			env := &execenv.Environment{WorkDir: workDir, LocalWorktree: tt.worktree}
+			ready := tt.provider == "qoder" && tt.builtin && migrateQoderWorktreeTranscript(env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, map[string]string{"QODER_CONFIG_DIR": configDir}, nil, slog.Default())
+			got := gateResumeToReachableSession(&task, &taskCtx, tt.provider, workDir, !tt.missingStore, false, false, false, ready, slog.Default())
+			if got != tt.wantResume || (task.PriorSessionID == sessionID) != tt.wantResume ||
+				taskCtx.PriorSessionResumed != tt.wantResume || task.PriorSessionResumeUnavailable == tt.wantResume {
+				t.Fatalf("resume reachable=%v, session=%q, resumed=%v, unavailable=%v; want resume=%v",
+					got, task.PriorSessionID, taskCtx.PriorSessionResumed, task.PriorSessionResumeUnavailable, tt.wantResume)
+			}
+			_, err := os.Stat(filepath.Join(configDir, "projects", encodeQoderCwd(workDir), sessionID+".jsonl"))
+			if ready && err != nil || !ready && err == nil {
+				t.Fatalf("transcript staged=%v, stat error=%v", ready, err)
 			}
 		})
 	}
@@ -2210,7 +2281,7 @@ func TestGateClaudeResumeAcrossLocalWorktrees(t *testing.T) {
 			env := &execenv.Environment{WorkDir: work, LocalWorktree: &execenv.LocalWorktree{Continued: tt.continued}}
 
 			ready := migrateClaudeWorktreeTranscript(env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, map[string]string{"CLAUDE_CONFIG_DIR": configDir}, slog.Default())
-			reachable := gateResumeToReachableSession(&task, &taskCtx, "claude", env.WorkDir, true, false, false, ready, slog.Default())
+			reachable := gateResumeToReachableSession(&task, &taskCtx, "claude", env.WorkDir, true, false, false, ready, false, slog.Default())
 
 			if reachable != tt.wantResume {
 				t.Fatalf("reachable = %v, want %v", reachable, tt.wantResume)
@@ -2269,7 +2340,7 @@ func TestGateHermesResumeToSessionHome(t *testing.T) {
 			task := Task{PriorSessionID: "session-1", PriorWorkDir: priorDir}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 			got := gateResumeToReachableSession(&task, &taskCtx, "hermes", workDir,
-				sessionHomeReachable("hermes", env, tt.envReused), false, false, false, slog.Default())
+				sessionHomeReachable("hermes", env, tt.envReused), false, false, false, false, slog.Default())
 			if got != tt.want || (task.PriorSessionID == "session-1") != tt.want || taskCtx.PriorSessionResumed != tt.want {
 				t.Fatalf("resume = %v, session = %q, resumed = %v; want %v", got, task.PriorSessionID, taskCtx.PriorSessionResumed, tt.want)
 			}
@@ -2331,7 +2402,7 @@ func TestHermesPreparedSessionReachability(t *testing.T) {
 			task := Task{PriorSessionID: "session-1", PriorWorkDir: first.WorkDir}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 			if got := gateResumeToReachableSession(&task, &taskCtx, "hermes", env.WorkDir,
-				sessionHomeReachable("hermes", env, false), false, false, false, slog.Default()); got != tt.want {
+				sessionHomeReachable("hermes", env, false), false, false, false, false, slog.Default()); got != tt.want {
 				t.Fatalf("reachable = %v, want %v", got, tt.want)
 			}
 		})
@@ -2362,7 +2433,7 @@ func TestGatePiResumeToSessionFile(t *testing.T) {
 			task := Task{PriorSessionID: sessionFile, PriorWorkDir: priorDir}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
-			reachable := gateResumeToReachableSession(&task, &taskCtx, provider, envDir, true, providerRefusesMissingSessionCwd(provider, true), false, false, slog.Default())
+			reachable := gateResumeToReachableSession(&task, &taskCtx, provider, envDir, true, providerRefusesMissingSessionCwd(provider, true), false, false, false, slog.Default())
 
 			if !reachable {
 				t.Fatal("Pi-family session file should remain reachable across workdirs")
@@ -2398,7 +2469,7 @@ func TestGateAntigravityResumeAcrossWorkdirs(t *testing.T) {
 	task := Task{PriorSessionID: conversationID, PriorWorkDir: priorDir}
 	taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
-	if !gateResumeToReachableSession(&task, &taskCtx, "antigravity", envDir, true, false, false, false, slog.Default()) {
+	if !gateResumeToReachableSession(&task, &taskCtx, "antigravity", envDir, true, false, false, false, false, slog.Default()) {
 		t.Fatal("antigravity conversation should stay reachable from a new workdir")
 	}
 	if task.PriorSessionID != conversationID || !taskCtx.PriorSessionResumed || taskCtx.PriorSessionResumeUnavailable {
@@ -2449,7 +2520,7 @@ func TestGatePiResumeDropsUnusableSessionFile(t *testing.T) {
 			task := Task{PriorSessionID: sessionPath, PriorWorkDir: workDir}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
-			reachable := gateResumeToReachableSession(&task, &taskCtx, "pi", workDir, true, providerRefusesMissingSessionCwd("pi", true), false, false, slog.Default())
+			reachable := gateResumeToReachableSession(&task, &taskCtx, "pi", workDir, true, providerRefusesMissingSessionCwd("pi", true), false, false, false, slog.Default())
 
 			if reachable {
 				t.Fatalf("%s Pi session was treated as reachable", test.name)
@@ -2620,7 +2691,7 @@ func TestGatePiResumeChecksRecordedCwd(t *testing.T) {
 				task := Task{PriorSessionID: sessionPath, PriorWorkDir: liveDir}
 				taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
-				reachable := gateResumeToReachableSession(&task, &taskCtx, provider, workDir, true, runtime.refusesMissingCwd, false, false, slog.Default())
+				reachable := gateResumeToReachableSession(&task, &taskCtx, provider, workDir, true, runtime.refusesMissingCwd, false, false, false, slog.Default())
 
 				if reachable != wantReachable {
 					t.Fatalf("reachable = %v, want %v", reachable, wantReachable)

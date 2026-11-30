@@ -7069,6 +7069,8 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 // Codex also has a conversation-scoped store for local_directory tasks. A
 // continued worktree may use a new cwd while retaining its branch and rollout.
 // Managed Codex tasks still require the same existing directory.
+// Native Qoder can resume in a continued worktree after the previous session
+// transcript is made available under the new project's directory.
 // Claude is cwd-keyed and has no conversation-scoped store, but a continued
 // worktree can bring the prior transcript with it: when the transcript has
 // been migrated into this run's encoded projects directory (#9731), the same
@@ -7097,6 +7099,70 @@ func sameExistingDir(a, b string) bool {
 // the existing same-directory rule.
 func codexWorktreeResumeEligible(env *execenv.Environment, store string) bool {
 	return env != nil && env.LocalWorktree != nil && env.LocalWorktree.Continued && env.CodexHome != "" && store != ""
+}
+
+// encodeQoderCwd mirrors the native Qoder CLI's projects directory naming.
+func encodeQoderCwd(cwd string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, filepath.Clean(cwd))
+}
+
+// migrateQoderWorktreeTranscript makes the prior session visible in the
+// continued worktree's project directory. Like Claude, Qoder keys history to
+// the cwd. Missing history retains the existing fresh-session fallback.
+func migrateQoderWorktreeTranscript(env *execenv.Environment, sessionID, envWorkDir, priorWorkDir string, childEnv map[string]string, args []string, taskLog *slog.Logger) bool {
+	if env == nil || env.LocalWorktree == nil || !env.LocalWorktree.Continued {
+		return false
+	}
+	if sessionID == "" || priorWorkDir == "" || envWorkDir == "" || sameExistingDir(priorWorkDir, envWorkDir) {
+		return false
+	}
+	if sessionID == "." || sessionID == ".." || strings.ContainsAny(sessionID, "/\\:\x00") {
+		taskLog.Debug("qoder: invalid session id for transcript migration")
+		return false
+	}
+	priorConfigDir, err := agent.QoderConfigDir(childEnv, args, priorWorkDir)
+	if err != nil {
+		taskLog.Debug("qoder: cannot resolve prior transcript config directory", "error", err)
+		return false
+	}
+	configDir, err := agent.QoderConfigDir(childEnv, args, envWorkDir)
+	if err != nil {
+		taskLog.Debug("qoder: cannot resolve transcript config directory", "error", err)
+		return false
+	}
+	src := filepath.Join(priorConfigDir, "projects", encodeQoderCwd(priorWorkDir), sessionID+".jsonl")
+	dstDir := filepath.Join(configDir, "projects", encodeQoderCwd(envWorkDir))
+	dst := filepath.Join(dstDir, sessionID+".jsonl")
+	if info, err := os.Stat(dst); err == nil {
+		return info.Mode().IsRegular() && info.Size() > 0
+	} else if !os.IsNotExist(err) {
+		taskLog.Debug("qoder: cannot inspect destination transcript", "path", dst, "error", err)
+		return false
+	}
+	data, err := os.ReadFile(src)
+	if err != nil || len(data) == 0 {
+		taskLog.Debug("qoder: cannot read prior session transcript", "path", src, "error", err)
+		return false
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		taskLog.Debug("qoder: cannot create transcript directory", "path", dstDir, "error", err)
+		return false
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		taskLog.Debug("qoder: cannot write migrated transcript", "path", dst, "error", err)
+		return false
+	}
+	taskLog.Info("qoder: migrated prior session transcript into the continued worktree cwd",
+		"session_id", sessionID,
+		"prior_workdir", priorWorkDir,
+		"workdir", envWorkDir,
+	)
+	return true
 }
 
 // encodeClaudeCwd mirrors Claude Code's on-disk projects directory naming: it
@@ -7175,7 +7241,7 @@ func migrateClaudeWorktreeTranscript(env *execenv.Environment, sessionID, envWor
 	return true
 }
 
-func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, claudeResumeReady bool, taskLog *slog.Logger) bool {
+func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, claudeResumeReady, qoderResumeReady bool, taskLog *slog.Logger) bool {
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
 		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
@@ -7184,6 +7250,8 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 	} else if provider == "codex" && codexWorktreeResumeEligible {
 		reachable = sessionHomeReachable
 	} else if provider == "claude" && claudeResumeReady {
+		reachable = sessionHomeReachable
+	} else if provider == "qoder" && qoderResumeReady {
 		reachable = sessionHomeReachable
 	} else {
 		// Compare the directories, not the spelling. Reuse runs in the canonical
@@ -9150,12 +9218,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	claudeResumeReady := provider == "claude" && migrateClaudeWorktreeTranscript(
 		env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, sanitizeAgentEnv(agentEnvOverrides), taskLog,
 	)
+	qoderResumeReady := provider == "qoder" && !usesCustomProfileCommand && migrateQoderWorktreeTranscript(
+		env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs, taskLog,
+	)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
 		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
 		claudeResumeReady,
+		qoderResumeReady,
 		taskLog,
 	)
 	// A reachable workdir or continued local worktree is not sufficient for a
