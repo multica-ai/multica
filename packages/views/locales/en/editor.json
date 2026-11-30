@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "Couldn't fetch a download link. Try again in a moment.",
+    "preparing_download": "Preparing file...",
+    "download_ready": "{{filename}} is ready",
+    "save_file": "Save",
     "copy_contents": "Copy contents",
     "contents_copied": "Contents copied",
     "copy_failed": "Couldn't copy contents",
@@ -64,6 +67,7 @@
     "preview_too_large": "File is too large to preview. Please download.",
     "preview_unsupported": "This file type can't be previewed.",
     "close": "Close",
+    "back": "Back",
     "open_in_new_tab": "Open in new tab",
     "remove": "Remove attachment",
     "previous": "Previous",
@@ -155,7 +159,6 @@
     "in_progress": "Uploading...",
     "interrupted": "Upload interrupted — the file wasn’t saved. Attach it again.",
     "remove": "Remove",
-    "uploading_label": "Uploading {{filename}}...",
     "failed_label": "Couldn’t upload {{filename}}"
   },
   "title_editor": {
@@ -259,5 +262,9 @@
     "turn_into": "Turn into",
     "duplicate": "Duplicate",
     "delete": "Delete"
+  },
+  "plain_text": {
+    "notice": "Too long to format, shown as plain text.",
+    "download": "Download as .txt"
   }
 }

@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
+    "preparing_download": "ファイルを準備中…",
+    "download_ready": "{{filename}} の準備ができました",
+    "save_file": "保存",
     "copy_contents": "内容をコピー",
     "contents_copied": "内容をコピーしました",
     "copy_failed": "内容をコピーできませんでした",
@@ -64,6 +67,7 @@
     "preview_too_large": "ファイルが大きすぎてプレビューできません。ダウンロードしてください。",
     "preview_unsupported": "このファイル形式はプレビューできません。",
     "close": "閉じる",
+    "back": "戻る",
     "open_in_new_tab": "新しいタブで開く",
     "remove": "添付ファイルを削除",
     "previous": "前へ",
@@ -144,7 +148,6 @@
     "in_progress": "アップロード中…",
     "interrupted": "アップロードが中断されました—ファイルは保存されていません。もう一度添付してください。",
     "remove": "削除",
-    "uploading_label": "{{filename}} をアップロード中…",
     "failed_label": "{{filename}} をアップロードできませんでした"
   },
   "title_editor": {
@@ -255,5 +258,9 @@
     "turn_into": "変換",
     "duplicate": "複製",
     "delete": "削除"
+  },
+  "plain_text": {
+    "notice": "長すぎるため、プレーンテキストで表示しています。",
+    "download": ".txt でダウンロード"
   }
 }

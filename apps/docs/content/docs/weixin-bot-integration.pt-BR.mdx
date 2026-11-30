@@ -1,0 +1,62 @@
+---
+title: WeChat Bot
+description: Escaneie um QR code para conectar sua conta do WeChat a um agente do Multica por meio do iLink.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+O Multica se conecta ao serviço iLink Bot do WeChat usando o protocolo implementado pelo [plugin OpenClaw Weixin](https://github.com/Tencent/openclaw-weixin) da Tencent. Este é um canal separado do WeCom. Você não precisa instalar o OpenClaw nem executar uma ferramenta de automação do WeChat para desktop.
+
+<Callout type="info">
+O suporte ao WeChat é [mantido pela comunidade](/community-maintained): ele acompanha todas as versões, mas não possui SLA oficial de suporte. Relate problemas no [GitHub Issues](https://github.com/multica-ai/multica/issues).
+</Callout>
+
+## Conectar
+
+1. Abra um agente do qual você seja proprietário, ou qualquer agente se você for proprietário ou administrador do espaço de trabalho. Escolha **Adicionar canal de mensageria** em **Mensageria** e selecione **WeChat**. O QR code aparece imediatamente.
+2. Escaneie o QR code com **sua própria** conta do WeChat e confirme no seu celular. Se o WeChat solicitar um código de verificação numérico, digite-o no diálogo. Depois de conectado, o diálogo fecha e o WeChat aparece em **Mensageria** do agente.
+3. Envie uma nova mensagem privada ao bot no WeChat. O agente precisa de um runtime online para executar trabalho.
+
+A conta que escaneia é vinculada ao usuário do Multica que abriu esse diálogo. Suas mensagens são executadas com as permissões desse usuário no espaço de trabalho. Não compartilhe o QR code nem peça a outra pessoa para escaneá-lo. Outras contas do WeChat e mensagens em grupo não são aceitas.
+
+A janela de login dura no máximo cinco minutos; o provedor pode expirar um código antes disso. Gere um novo QR code após a expiração. Fechar o diálogo cancela o login pendente. Um bot já conectado a outro agente ou espaço de trabalho precisa ser desconectado lá primeiro. O WeChat controla a elegibilidade da conta e pode recusar ou exigir verificação adicional em uma conexão.
+
+![Login por QR code do WeChat nas configurações de um agente](/images/docs/weixin/qr-login.png)
+
+O QR code nesta ilustração é um exemplo de teste, não um código de autorização ativo.
+
+## Mensagens e comandos
+
+- Mensagens de texto continuam o mesmo Chat do Multica. As respostas finais voltam ao WeChat em texto simples; respostas longas são divididas em mensagens seguras para Unicode. Não há edição de mensagem em streaming.
+- Enquanto o agente trabalha, o Multica renova o indicador de digitação do WeChat quando disponível. Ele para após conclusão, falha ou cancelamento. Uma renovação que falhar é tentada novamente no próximo intervalo de cinco segundos. A falta de permissão de digitação ou uma falha na solicitação do indicador não interrompe mensagens nem respostas.
+- `/help` lista os comandos disponíveis sem iniciar uma execução de agente nem alterar o Chat atual.
+- `/new [message]` inicia um novo Chat do Multica. `/clear [message]` redefine o contexto visível para o agente no Chat atual. `/issue <title>` cria uma tarefa atribuída ao agente conectado.
+- Com o armazenamento de objetos configurado, imagens, arquivos, vídeos e mensagens de voz não transcritas recebidos são anexados ao Chat do Multica. A transcrição de voz fornecida pelo WeChat é usada como texto; o Multica não adiciona serviço próprio de fala para texto nem converte áudio SILK.
+- Arquivos anexados à resposta final de um agente voltam para o WeChat. Imagens suportadas e vídeos MP4 usam mensagens nativas de mídia; outros formatos, incluindo áudio, usam mensagens de arquivo. Cada transferência é limitada a **20 MiB** por este adaptador. Uma falha na transferência de arquivo de saída gera um aviso; o arquivo permanece no Multica.
+- Chats em grupo, acesso a contatos, notificações proativas, expansão de mensagens encaminhadas e busca de histórico de mensagens citadas não são suportados.
+
+As respostas exigem a credencial de contexto emitida pelo WeChat para essa conversa. Se uma resposta for rejeitada porque o contexto expirou, envie uma nova mensagem. O Multica não pressupõe um tempo de vida fixo para o contexto. Uma resposta bem-sucedida da API significa aceitação pelo provedor, não prova de entrega ou leitura. Se a resposta de envio for perdida, o Multica registra um resultado desconhecido e não reenvia automaticamente.
+
+Sob carga pesada, uma notificação de resposta no WeChat pode ser ignorada; a resposta continua disponível no Chat do Multica.
+
+## Desconectar
+
+Use **Gerenciar WeChat → Desconectar** na seção **Mensageria** do agente. Novas mensagens deixam de chegar ao agente e o contexto de resposta salvo é removido. O histórico do Chat no Multica continua disponível. Uma resposta explícita de autorização expirada do iLink também desativa a conexão e exibe um aviso de autorização expirada; reconecte escaneando um novo QR code. Reautorizar uma conexão existente para o mesmo agente preserva seu Chat e o cursor de recebimento. Quando um bot já está conectado a outro agente neste espaço de trabalho, o diálogo de conexão informa o nome desse agente se você puder gerenciá-lo, para que possa desconectá-lo lá primeiro; as identidades de agentes de outros espaços de trabalho permanecem privadas.
+
+![Conta do WeChat conectada nas configurações de mensageria do espaço de trabalho](/images/docs/weixin/connected.png)
+
+## Auto-hospedagem
+
+Gere uma chave de criptografia persistente:
+
+```sh
+openssl rand -base64 32
+```
+
+Armazene-a como `MULTICA_WEIXIN_SECRET_KEY` no servidor de API e reinicie o servidor. Use a mesma chave em todas as réplicas. Guarde-a junto aos segredos e backups da sua implantação; alterá-la impede a descriptografia das credenciais existentes e exige reconectar os bots. Sem essa chave, os controles de conexão ficam desativados. O Docker Compose repassa essa variável automaticamente.
+
+O servidor de API precisa de acesso HTTPS de saída para `ilinkai.weixin.qq.com`, para os hosts regionais `*.weixin.qq.com` retornados pelo WeChat e para `novac2c.cdn.weixin.qq.com`. Não é necessário webhook público nem túnel de entrada. Os clientes de navegador recebem apenas o conteúdo de exibição do QR code e o status; credenciais do bot e contexto de resposta ficam criptografados em repouso no servidor.
+
+Aplique as migrações normais do banco de dados. O supervisor compartilhado de canais mantém um long poll por instalação entre réplicas, e o cursor de atualizações é salvo depois que o motor compartilhado de entrada aceita um lote. As respostas finais usam o lease de entrega compartilhado no banco de dados para evitar envios duplicados. Eventos de saída pendentes ficam em memória: uma reinicialização do servidor pode interromper uma resposta, e um envio ambíguo intencionalmente não é retransmitido. A resposta e os anexos permanecem no Multica.
+
+Referência de protocolo: Tencent `@tencent-weixin/openclaw-weixin` **2.4.10**, commit de origem [`874637a`](https://github.com/Tencent/openclaw-weixin/tree/874637a0dbc24050f72d1385add4fc6170a2d726), incluindo sua [documentação de protocolo](https://github.com/Tencent/openclaw-weixin/blob/874637a0dbc24050f72d1385add4fc6170a2d726/docs/protocol_zh_CN.md). Este adaptador é uma implementação nativa em Go e não tem dependência em tempo de execução daquele pacote. O comportamento do provedor e a elegibilidade de contas podem mudar independentemente das versões do Multica.

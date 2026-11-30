@@ -139,7 +139,9 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 			return nil
 		}
 	}
-	if msg.Text == "" {
+	// Bare control commands (/new, /clear) strip their directive into
+	// CommandText and leave Text empty for Router to handle.
+	if msg.Text == "" && msg.CommandText == "" {
 		return nil
 	}
 	if err := c.handler(ctx, msg); err != nil {

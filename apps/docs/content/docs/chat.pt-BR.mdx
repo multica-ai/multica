@@ -1,0 +1,141 @@
+---
+title: Conversar com agentes
+description: Uma conversa individual com um agente que só você consegue ver. O agente começa sem contexto de tarefa e não cria tarefas por conta própria; quando você pede explicitamente, ele age com o seu acesso ao espaço de trabalho.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { ChatDemo } from "@/components/demos/chat-demo";
+
+O Chat combina com trabalhos que ainda não viraram uma tarefa clara: organizar ideias, consultar o espaço de trabalho, discutir uma abordagem, fazer uma pergunta que não pertence a nenhuma tarefa ou pedir a um agente para concluir algo pequeno primeiro.
+
+O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
+
+Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
+
+Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
+
+## Iniciar uma conversa
+
+<Steps>
+<Step>
+
+Abra **Chat** na barra lateral.
+
+</Step>
+<Step>
+
+Clique em novo e escolha um agente que você tem permissão para executar.
+
+</Step>
+<Step>
+
+Digite uma mensagem; você também pode anexar imagens ou arquivos.
+
+</Step>
+<Step>
+
+Depois de enviar, o Multica cria uma execução para a mensagem, e a resposta volta para a conversa atual.
+
+</Step>
+</Steps>
+
+Se o runtime estiver offline, a mensagem aguarda até que ele volte a ficar online. Quando o agente é arquivado ou você perde permissão para executá-lo, não é mais possível enviar novas mensagens.
+
+Antes da primeira mensagem, o Chat exibe até três sugestões configuradas para o agente selecionado. Selecionar uma apenas preenche o campo de composição com o prompt completo; nada é enviado, então você pode editar antes. Agentes sem sugestões configuradas mostram exemplos gerais.
+
+Depois que o agente responde, às vezes ele oferece **Perguntas de acompanhamento** abaixo da resposta. Clicar em uma a envia imediatamente.
+
+<ChatDemo />
+
+## Converse de qualquer página [#chat-from-any-page]
+
+Você não precisa sair da página em que está para conversar. Páginas do espaço de trabalho podem abrir um chat em uma janela flutuante. A janela e a página **Chat** compartilham as mesmas conversas, então você pode continuar um chat em qualquer uma delas.
+
+Em uma janela larga, o chat rápido fica na extremidade direita da barra de status na parte inferior do aplicativo:
+
+- **Perguntar ao Multica** inicia um novo chat.
+- Um chat recebe um chip na barra enquanto o agente está trabalhando nele, enquanto tem uma resposta não lida e depois que você o abre na janela flutuante. Um indicador giratório no chip significa que o agente está respondendo, e um ponto colorido indica uma resposta não lida; passe o mouse sobre o chip para ver o título e o estado do chat. Clique em um chip para abrir aquele chat e clique novamente para fechar a janela. Chips que não cabem vão para um menu **+N**.
+- Para fechar um chip, passe o mouse sobre ele e clique em **×**. Ele reaparece quando o chat recebe uma nova mensagem ou quando você abre o chat novamente.
+- **Histórico de chats**, o último botão da barra, lista seus chats recentes com as mesmas marcas de em execução e não lidos. Escolha um para abri-lo ou clique em **Todos os chats** para ir para a página **Chat**.
+- A janela abre acima do botão ou chip em que você clicou.
+
+Uma janela estreita não tem barra de status. Em vez disso, um botão redondo de chat no canto inferior direito abre a janela. O botão pulsa suavemente enquanto um agente está respondendo, e sua dica (tooltip) avisa quando um chat está em execução ou tem respostas não lidas.
+
+- Pressione `⌘J` (`Ctrl+J` no Windows e Linux) para abrir ou fechar a janela flutuante; abri-la coloca o cursor no campo de mensagem. A tecla também funciona enquanto você digita nesse campo. Você pode reatribuí-la em **Configurações → Atalhos**; veja [Busca, atalhos e preferências](/shortcuts).
+- Pressione `⇧⌘J` (`Ctrl+Shift+J` no Windows e Linux) para iniciar um novo chat, o mesmo que **Perguntar ao Multica**; `⌘J` reabre o último chat que você teve aberto. Pressione novamente no novo chat para fechar a janela.
+- Arraste as bordas da janela para redimensioná-la, ou expanda e minimize.
+- Na própria página **Chat**, o chat rápido não aparece na barra de status e o botão redondo não é exibido. Nem `⌘J` nem `⇧⌘J` fazem nada ali: a página já mostra a mesma conversa.
+
+Se você não quiser a janela flutuante, desative **Janela de chat flutuante** em **Configurações → Preferências → Comentários e chat**. O chat rápido sai da barra de status, o botão redondo deixa de aparecer e o Chat fica acessível apenas pela barra lateral. A opção vale somente para o dispositivo atual.
+
+## Chat vs. tarefas
+
+| Necessidade | Melhor opção |
+|---|---|
+| Perguntas rápidas, explorar uma abordagem ou rascunhos privados | **Chat** |
+| Responsável, status, prioridade e entregável definidos | **Tarefa** |
+| Permitir que colegas vejam o contexto e continuem a discussão | **Tarefa** |
+| Uma olhada rápida em informações do espaço de trabalho sem precisar de registro de trabalho | **Chat** |
+
+Chats diretos criados no Multica podem ser lidos apenas por quem os criou, não por outros membros nem por administradores. Coloque conclusões que a equipe precisa ver em uma tarefa, na descrição de um projeto ou em uma skill.
+
+## Contexto em múltiplos turnos
+
+Uma conversa tenta continuar a sessão original na ferramenta de código com IA, de modo que mensagens posteriores não precisem repetir o conteúdo anterior. O Multica armazena o ID da sessão e direciona execuções subsequentes para um runtime que consiga acessar essa sessão.
+
+Se a sessão local não existir mais, o contexto não puder ser continuado ou o erro anterior não dever ser reutilizado, o runtime inicia a partir de uma sessão nova. O histórico de mensagens da conversa é mantido de qualquer forma.
+
+## Acompanhar e parar uma execução
+
+Enquanto o agente executa, a interface exibe a fase atual e a atividade de ferramentas. Expanda **Ver detalhes** para inspecionar a execução completa.
+
+Para interromper, clique no botão de parar ao lado do campo de entrada (exibido enquanto o campo está vazio). O conteúdo já retornado à conversa é mantido.
+
+Se o agente ainda não tiver produzido nada, a mensagem que você acabou de enviar é retirada da conversa e devolvida ao campo de entrada, incluindo anexos, para que você possa editar e reenviar. Parar às vezes leva um instante para concluir; atualizar a página ou fechar a janela nesse meio-tempo não perde a mensagem, e ela volta ao campo de entrada na próxima vez que você abrir aquela conversa. Se o campo já contiver outro rascunho, a mensagem aguarda até que você o limpe.
+
+## Enviar mensagens enquanto uma resposta está em andamento [#send-messages-while-a-reply-is-in-progress]
+
+Você pode continuar digitando enquanto o agente está respondendo. **Enviar** adiciona uma mensagem de texto simples sem link de skill à resposta atual sem interrompê-la, quando o runtime suporta direcionamento. O agente a lê no próximo ponto seguro e continua a tarefa original. Atualize seu daemon para habilitar este recurso.
+
+Na web e no desktop, **Adicionar à execução atual** acima do rascunho significa que seu texto se juntará à resposta em andamento. **Iniciar após esta execução** significa que a mensagem entrará na fila, por exemplo quando tiver arquivos ou um link de skill, ou quando a execução atual não suportar direcionamento.
+
+Mensagens com anexos ou links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, entram na fila. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
+
+Mensagens na fila aparecem acima do campo de entrada e são executadas em ordem. Você pode removê-las, usar **⋯ → Editar mensagem na fila** para restaurá-las no campo de entrada ou **⋯ → Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
+
+O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e mobile atualizados. No mobile, mensagens na fila aparecem no final da conversa; remova ou edite na web ou no desktop. Clientes mais antigos e conversas de canais do Slack e Lark mantêm o comportamento de fila anterior.
+
+## Acompanhar depois [#follow-up-later]
+
+Peça ao agente para retornar quando algo acontecer, por exemplo: "Avise quando esta tarefa estiver pronta para revisão" ou "Lembre-me em duas horas". Ele pode criar um despertar que inicia outra execução nesta conversa quando uma tarefa atingir um status, subtarefas terminarem, um PR do GitHub for mesclado ou fechado, os checks dele terminarem, uma execução terminar ou um membro comentar em uma tarefa. Ele também pode retornar em um horário definido ou verificar periodicamente.
+
+Na web e no desktop, um cartão abaixo da resposta registra o acompanhamento. A faixa acima do campo de entrada mostra o que o agente está aguardando e o prazo limite. Abra a faixa ou o botão de relógio no cabeçalho da conversa para ver **Despertares**, incluindo os que terminaram nos últimos 7 dias. Use **Cancelar despertar** para parar de esperar; se uma execução de relatório falhar ou for cancelada, use **Tentar novamente** para solicitá-la de novo. Para alterar quando um despertar ativo roda sem pedir ao agente, use **Alterar horário**: mova um lembrete, mude a frequência de uma verificação ou defina um novo prazo. Se uma verificação mais frequente ultrapassar 100 execuções, o prazo é antecipado.
+
+Condições e verificações periódicas aguardam 24 horas por padrão, e no máximo 7 dias. Se o prazo chegar primeiro, o agente recebe um último turno para relatar como estão as coisas. Lembretes únicos podem ser agendados com até 30 dias de antecedência. Uma conversa pode ter no máximo 10 despertares ativos. Arquivar a conversa cancela seus despertares ativos; perder acesso ao agente ou ao trabalho monitorado também pode encerrá-los.
+
+Para programações contínuas como um relatório diário, use uma [automação](/autopilots). Os agentes gerenciam acompanhamentos com [`chat wakeup`](/cli#chat-wakeups).
+
+## Organizar a lista de conversas
+
+Conversas podem ser renomeadas, fixadas, arquivadas e excluídas:
+
+- **Fixar** mantém conversas usadas com frequência no topo da lista;
+- **Arquivar** move uma conversa para Arquivadas e a torna somente leitura;
+- **Desarquivar** permite enviar mensagens novamente;
+- **Excluir** remove permanentemente a conversa e suas mensagens.
+
+Se uma conversa estiver vinculada a um canal externo (como o Slack), arquivá-la quebra o vínculo; desarquivar não o restaura — vincule novamente.
+
+A quantidade de respostas não lidas nas suas conversas aparece como um indicador em **Chat** na barra lateral. No aplicativo desktop, clique com o botão direito em **Chat** para **Marcar tudo como lido**.
+
+<Callout type="warning">
+Excluir uma conversa não pode ser desfeito e interrompe quaisquer execuções nela que ainda não tenham terminado. Arquive em vez disso quando apenas não precisar dela por enquanto.
+</Callout>
+
+## Próximos passos
+
+- [Atribuir tarefas a agentes](/assigning-issues) — transforme uma discussão em trabalho acompanhável.
+- [Caixa de entrada e inscrições](/inbox) — acompanhe atividades da equipe que precisam de você.
+- [Busca, atalhos e preferências](/shortcuts) — abra o chat, busque e navegue entre páginas pelo teclado.
+- [Matriz de provedores](/providers) — capacidades de sessão e modelos por ferramenta de código com IA.

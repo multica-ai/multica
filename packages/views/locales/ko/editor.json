@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
+    "preparing_download": "파일 준비 중...",
+    "download_ready": "{{filename}} 준비 완료",
+    "save_file": "저장",
     "copy_contents": "내용 복사",
     "contents_copied": "내용을 복사했습니다",
     "copy_failed": "내용을 복사하지 못했습니다",
@@ -64,6 +67,7 @@
     "preview_too_large": "파일이 너무 커서 미리볼 수 없습니다. 다운로드하세요.",
     "preview_unsupported": "이 파일 형식은 미리보기를 지원하지 않습니다.",
     "close": "닫기",
+    "back": "뒤로",
     "open_in_new_tab": "새 탭에서 열기",
     "remove": "첨부 파일 제거",
     "previous": "이전",
@@ -144,7 +148,6 @@
     "in_progress": "업로드 중…",
     "interrupted": "업로드가 중단되었어요 — 파일이 저장되지 않았어요. 다시 첨부해 주세요.",
     "remove": "제거",
-    "uploading_label": "{{filename}} 업로드 중…",
     "failed_label": "{{filename}}을(를) 업로드하지 못했어요"
   },
   "title_editor": {
@@ -255,5 +258,9 @@
     "turn_into": "변환",
     "duplicate": "복제",
     "delete": "삭제"
+  },
+  "plain_text": {
+    "notice": "내용이 너무 길어 일반 텍스트로 표시합니다.",
+    "download": ".txt로 다운로드"
   }
 }
