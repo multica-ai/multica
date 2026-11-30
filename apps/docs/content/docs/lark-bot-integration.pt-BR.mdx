@@ -1,0 +1,121 @@
+---
+title: "Feishu Bot: mencione agentes com @ para assumir tarefas"
+description: Integração nativa do Multica com o Feishu. Mencione um agente de código com IA com @ em um grupo do Feishu ou envie uma DM para delegar trabalho, e crie tarefas com /issue.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+A integração com o Feishu já vem integrada ao Multica: você a conecta escaneando um QR code, sem precisar escrever código de bot. Conecte um agente do Multica como um Feishu Bot e os membros da equipe podem enviar DMs a ele no Feishu, mencioná-lo com `@` em um grupo ou usar `/issue` para criar tarefas. As conversas e os registros de execução são salvos no espaço de trabalho do Multica.
+
+Cada bot corresponde a exatamente um agente. Para usar vários agentes no Feishu, conecte um bot para cada um deles.
+
+## Conectar um bot
+
+O proprietário do agente e os proprietários e administradores do espaço de trabalho podem iniciar uma conexão:
+
+<Steps>
+<Step>
+Abra **Agentes** e selecione o agente que deseja conectar ao Feishu.
+</Step>
+<Step>
+Acesse **Mensageria**, clique em **Adicionar canal de mensageria** e escolha **Feishu**.
+</Step>
+<Step>
+Escaneie o QR code com o Feishu e confirme a autorização. O QR code funciona apenas uma vez; se expirar, gere um novo.
+</Step>
+<Step>
+Volte ao Multica. Após o vínculo, o Multica exibe **Aguardando a primeira mensagem**. Envie uma mensagem ao bot no Feishu/Lark. **Conectado** significa que uma mensagem válida chegou a esse vínculo; isso não garante conectividade contínua, execução do agente ou respostas. Durante a implantação gradual, vínculos legados com histórico de conversa qualificado do vínculo atual podem manter sua evidência de recebimento. Vínculos sem essa evidência aguardam uma nova mensagem. Refazer o vínculo limpa o registro.
+</Step>
+</Steps>
+
+Um agente já conectado deixa de exibir o ponto de entrada para escanear; para renomear o bot ou ajustar suas permissões, abra o menu de gerenciamento do bot e clique em **Gerenciar no Feishu**.
+
+<Callout type="info">
+No momento, novas conexões estão abertas apenas para o Feishu da China continental. Conexões internacionais existentes do Lark continuam funcionando e ainda podem ser gerenciadas.
+</Callout>
+
+## Primeiro uso
+
+Na primeira vez que um membro enviar mensagem ao bot, ele receberá um link de vínculo de conta:
+
+<Steps>
+<Step>
+Abra o link e entre no Multica.
+</Step>
+<Step>
+Confirme a conta do espaço de trabalho que deseja vincular.
+</Step>
+<Step>
+Volte ao Feishu e envie a mensagem novamente.
+</Step>
+</Steps>
+
+Esse vínculo é como o Multica sabe de qual membro do espaço de trabalho veio cada mensagem. Quem não for membro não pode usar o bot.
+
+## Delegue trabalho ao agente no Feishu
+
+### Mensagens diretas
+
+Envie uma mensagem diretamente ao bot. Mensagens consecutivas permanecem na mesma conversa do Multica, e as respostas do agente voltam para essa conversa.
+
+### Mencione um agente com `@` em um grupo do Feishu
+
+Adicione o bot ao grupo primeiro, depois digite `@Bot` e descreva o que precisa. O bot responde apenas a mensagens que o mencionam explicitamente com `@`, e cada execução inclui as mensagens mais recentes do grupo como contexto. O agente executa em seu [runtime](/daemon-runtimes) e responde no grupo ou tópico original; para trabalhos que você deseja acompanhar no quadro, crie uma tarefa com `/issue` conforme descrito abaixo.
+
+Tanto em mensagens diretas quanto em chats em grupo, o prompt de cada execução também lista os IDs do Feishu da mensagem respondida: `chat_id`, `chat_type`, `message_id`, o `thread_id` do tópico quando a mensagem está em um tópico e `sender_open_id` (o `open_id` do remetente). Esses são IDs do Feishu, não do Multica, permitindo que um agente com acesso próprio ao Feishu consulte a mensagem ou conversa original. O `open_id` é específico do app do bot conectado. IDs não registrados pelo Multica são omitidos.
+
+Quando várias mensagens são combinadas em uma única execução, `message_id` identifica a última mensagem desse lote e `sender_open_id` identifica o remetente dessa mensagem. Uma execução recuperada de um tópico mais antigo pode incluir `thread_id` sem `message_id`.
+
+### Criar uma tarefa
+
+Envie:
+
+```text
+/issue Fix the redirect after login
+Safari stays on the login page after a successful sign-in.
+```
+
+A primeira linha vira o título e o restante vira a descrição. Enviar `/issue` sozinho não cria nada; em vez disso, o bot responde com o formato obrigatório.
+
+## Imagens e arquivos enviados pelo agente
+
+Quando a entrega de arquivos está ativada, texto e imagens suportadas anexadas à resposta de um agente aparecem juntos em uma única mensagem do Feishu. As imagens atualizam essa mensagem conforme terminam de ser enviadas; arquivos chegam separadamente na mesma conversa. Uma resposta somente com imagem pode usar uma mensagem de imagem. Imagens suportadas são limitadas a 10 MB; imagens não suportadas, maiores ou rejeitadas explicitamente são enviadas como arquivos, até 30 MB. Isso exige armazenamento de objetos e a permissão de upload de recursos do aplicativo. Se a entrega falhar ou não puder ser confirmada, os anexos continuam disponíveis na resposta no Multica. Verifique a conversa antes de solicitar o reenvio.
+
+## Gerenciar conexões
+
+Abra **Configurações → Mensageria** para ver os agentes conectados agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**. O proprietário do agente e os proprietários/administradores do espaço de trabalho podem desconectar o bot pelo menu de gerenciamento nesse local.
+
+Após a desconexão, o bot deixa de receber novas mensagens. Conversas existentes e registros de auditoria não são excluídos.
+
+## Configuração de auto-hospedagem [#self-hosting-setup]
+
+O Multica Cloud não precisa de configuração adicional. Uma implantação auto-hospedada precisa primeiro definir uma chave usada para criptografar as credenciais do bot:
+
+```dotenv
+MULTICA_LARK_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Gere uma assim:
+
+```bash
+openssl rand -base64 32
+```
+
+Reinicie o servidor de API e depois conecte o bot na seção **Mensageria** do agente. Guarde essa chave de forma permanente: se ela for rotacionada ou perdida, as credenciais existentes não poderão mais ser descriptografadas e o bot precisará ser reconectado.
+
+`MULTICA_LARK_HTTP_BASE_URL` e `MULTICA_LARK_CALLBACK_BASE_URL` existem apenas para implantações especiais, como proxies e testes; deixe-as sem valor em operação normal.
+
+## Solução de problemas
+
+- **Sem botão de vínculo**: confirme se a conta atual é a proprietária do agente ou proprietária/administradora do espaço de trabalho e verifique se a chave de auto-hospedagem está configurada.
+- **QR code expirado**: feche o diálogo e inicie a conexão novamente.
+- **O bot pede vínculo de conta**: abra o link de vínculo e entre com a conta do Multica correspondente àquele espaço de trabalho.
+- **O bot não executa**: verifique se o agente está arquivado e se o [runtime](/daemon-runtimes) usado por ele está online.
+- **O bot nunca responde**: o app precisa enviar eventos por conexão longa; o Multica não possui endpoint de webhook. No console de desenvolvedor do Feishu/Lark, abra **Events & Callbacks → Event Configuration** e confirme se o método de assinatura é a conexão longa em vez de uma URL de solicitação, se `im.message.receive_v1` está assinado e se a versão do app com essa configuração foi publicada (e aprovada, quando o tenant revisa publicações). Um app configurado com URL de solicitação ainda completa o vínculo, exibe **Aguardando a primeira mensagem** e silenciosamente não recebe nada.
+
+## Próximos passos
+
+- [Integrações de chat](/channels) — comparação entre plataformas, isolamento de sessões e mecânica de vínculo de conta.
+- [Chat](/chat) — o modelo de conversa e execução por trás do bot.
+- [Tarefas](/issues) — a unidade de trabalho criada pelo `/issue`.

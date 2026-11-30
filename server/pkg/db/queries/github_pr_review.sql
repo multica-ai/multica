@@ -16,8 +16,8 @@ FROM github_installation gi
 JOIN workspace w ON w.id = gi.workspace_id
 JOIN github_pull_request pr
   ON pr.workspace_id = gi.workspace_id
- AND pr.repo_owner = @repo_owner
- AND pr.repo_name = @repo_name
+ AND lower(pr.repo_owner) = lower(@repo_owner)
+ AND lower(pr.repo_name) = lower(@repo_name)
  AND pr.pr_number = @pr_number
 JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id AND i.workspace_id = pr.workspace_id
@@ -79,10 +79,20 @@ ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     updated_at = now()
 RETURNING *;
 
+-- name: SetGitHubPRReviewWakeupActiveTask :exec
+UPDATE github_pr_review_wakeup_state
+SET active_round_task_id = @active_round_task_id,
+    updated_at = now()
+WHERE issue_id = @issue_id
+  AND pull_request_id = @pull_request_id;
+
 -- name: HasHumanIssueInterventionSince :one
 -- Detects whether a workspace member intervened on the Multica issue since the
--- last automated PR review round (member comment, manual human run/rerun, or
--- member issue update), which resets the 2-round consecutive wakeup cap.
+-- last automated PR review round (member comment, manual human rerun, or
+-- member issue mutation), which resets the 2-round consecutive wakeup cap.
+-- Derived automated runs such as workflow handoffs and system wakeups carry
+-- originator_source = 'direct_human' on member-created issues without
+-- rerun_of_task_id, so Branch 2 restricts task matches to explicit reruns.
 SELECT (
     EXISTS (
         SELECT 1
@@ -98,16 +108,8 @@ SELECT (
         FROM agent_task_queue t
         WHERE t.issue_id = @issue_id
           AND t.originator_source = 'direct_human'
+          AND t.rerun_of_task_id IS NOT NULL
           AND t.created_at > @since
-          AND (
-              t.rerun_of_task_id IS NOT NULL
-              OR NOT EXISTS (
-                  SELECT 1
-                  FROM github_pr_review_delivery d
-                  WHERE d.issue_id = t.issue_id
-                    AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
-              )
-          )
     )
     OR EXISTS (
         SELECT 1
@@ -121,13 +123,21 @@ SELECT (
 
 -- name: HasQueuedTaskForIssueAndAgent :one
 -- Uses the exact same target predicate as CoalesceGitHubPRReviewCommentIntoQueuedTask
--- so a round-2 check only stays open when coalescing can actually absorb the comment.
+-- so a round-2 check only stays open when coalescing can absorb the comment into
+-- an existing queued PR-review task for this (issue, PR), never a human task.
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
+      AND EXISTS (
+          SELECT 1
+          FROM github_pr_review_delivery d
+          WHERE d.issue_id = t.issue_id
+            AND d.pull_request_id = @pull_request_id
+            AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
+      )
       AND (
           sqlc.narg('new_leader_squad_id')::uuid IS NULL
           OR (t.is_leader_task AND t.squad_id = sqlc.narg('new_leader_squad_id')::uuid)
@@ -145,8 +155,8 @@ SELECT EXISTS (
 
 -- name: CoalesceGitHubPRReviewCommentIntoQueuedTask :one
 -- Folds a system-authored GitHub PR review comment into an unclaimed queued
--- task for (issue, agent) while preserving the queued run's existing human
--- attribution snapshot and MCP overlay.
+-- PR-review task for the same (issue, PR, agent) while leaving human-queued
+-- tasks and their thread roots untouched.
 UPDATE agent_task_queue
 SET coalesced_comment_ids = (
         SELECT COALESCE(array_agg(DISTINCT e), '{}')
@@ -157,13 +167,19 @@ SET coalesced_comment_ids = (
         THEN TRUE ELSE is_leader_task END,
     squad_id = COALESCE(sqlc.narg('new_leader_squad_id')::uuid, squad_id),
     trigger_comment_id = @new_trigger_comment_id::uuid,
-    comment_thread_id = comment_thread_root_id(@new_trigger_comment_id::uuid),
     trigger_summary = COALESCE(sqlc.narg('new_trigger_summary'), trigger_summary)
 WHERE id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
+      AND EXISTS (
+          SELECT 1
+          FROM github_pr_review_delivery d
+          WHERE d.issue_id = t.issue_id
+            AND d.pull_request_id = @pull_request_id
+            AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
+      )
       AND (
           sqlc.narg('new_leader_squad_id')::uuid IS NULL
           OR (t.is_leader_task AND t.squad_id = sqlc.narg('new_leader_squad_id')::uuid)
@@ -193,7 +209,6 @@ SELECT
     t.squad_id,
     t.usage_squad_id,
     t.is_leader_task,
-    t.originator_user_id,
     COALESCE(t.workflow_step, '')::text AS workflow_step,
     t.created_at
 FROM agent_task_queue t

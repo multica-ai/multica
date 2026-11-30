@@ -101,12 +101,12 @@ func setupPRReviewFixture(t *testing.T, installationID int64, prNumber int, prAu
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID:    parseUUID(testWorkspaceID),
 		InstallationID: installationID,
-		RepoOwner:      "acme",
-		RepoName:       "web-app",
+		RepoOwner:      "Acme",
+		RepoName:       "Web-App",
 		PrNumber:       int32(prNumber),
 		Title:          fmt.Sprintf("feat: PR #%d", prNumber),
 		State:          "open",
-		HtmlUrl:        fmt.Sprintf("https://github.com/Acme/web-app/pull/%d", prNumber),
+		HtmlUrl:        fmt.Sprintf("https://github.com/Acme/Web-App/pull/%d", prNumber),
 		Branch:         pgtype.Text{String: "feat/mul-28", Valid: true},
 		AuthorLogin:    pgtype.Text{String: prAuthor, Valid: prAuthor != ""},
 		PrCreatedAt:    now,
@@ -131,7 +131,7 @@ func setupPRReviewFixture(t *testing.T, installationID int64, prNumber int, prAu
 		secret:         secret,
 		installationID: installationID,
 		repoOwner:      "Acme",
-		repoName:       "web-app",
+		repoName:       "Web-App",
 		repoPrivate:    true,
 		prNumber:       prNumber,
 		prID:           prID,
@@ -455,7 +455,7 @@ func TestGitHubPRReview_WakesDeveloperAgentWhenInReviewAssignedToHumanOrReviewer
 		}
 		for _, want := range []string{
 			"GitHub PR Review Comment",
-			"Acme/web-app#1957",
+			"Acme/Web-App#1957",
 			"@colleague-dev",
 			"`server/internal/handler/order.go` (lines 40-42)",
 			"Nil pointer dereference when items slice is empty",
@@ -756,7 +756,9 @@ func TestGitHubPRReview_BatchCoalescingTwoRoundCircuitBreakerAndHumanReset(t *te
 		t.Fatalf("Round 3 comment should include both review body and pause banner, got:\n%s", round3Comment)
 	}
 
-	time.Sleep(10 * time.Millisecond)
+	if _, err := testPool.Exec(ctx, `UPDATE github_pr_review_wakeup_state SET last_triggered_at = now() - interval '2 seconds' WHERE issue_id = $1 AND pull_request_id = $2`, issue.ID, fx.prID); err != nil {
+		t.Fatalf("backdate last_triggered_at: %v", err)
+	}
 	commentReq := withURLParam(newRequest("POST", "/api/issues/"+issue.ID+"/comments", map[string]any{
 		"content": "Agreed with reviewer-a on this point, please go ahead and adjust.",
 	}), "id", issue.ID)
@@ -879,5 +881,343 @@ func TestGitHubPRReview_ConcurrentBurstAndWorkspaceTeardown(t *testing.T) {
 	testPool.QueryRow(ctx, `SELECT count(*) FROM github_pr_review_wakeup_state WHERE workspace_id = $1`, tempWSID).Scan(&leftStates)
 	if leftDeliveries != 0 || leftStates != 0 {
 		t.Fatalf("DeleteWorkspace leaked rows: deliveries=%d states=%d", leftDeliveries, leftStates)
+	}
+}
+
+func TestGitHubPRReview_SecurityBoundariesAndNoHumanTaskHijack(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized")
+	}
+	ctx := context.Background()
+
+	t.Run("mixed_case_repo_and_null_originator_role_cap", func(t *testing.T) {
+		fx := setupPRReviewFixture(t, 41001009, 1963, "dev-bot")
+		devAgentID := createPRReviewTestAgent(t, "MixedCase-CapRole-Agent")
+		issue := createPRReviewTestIssue(t, "Mixed-case repo and MUL-10286 cap", "in_progress")
+		if _, err := testPool.Exec(ctx, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issue.ID, devAgentID); err != nil {
+			t.Fatalf("assign issue: %v", err)
+		}
+		if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{
+			IssueID: parseUUID(issue.ID), PullRequestID: parseUUID(fx.prID),
+		}); err != nil {
+			t.Fatalf("link PR: %v", err)
+		}
+
+		// DB holds "Acme"/"Web-App"; send lowercase in webhook to exercise case-insensitive lookup.
+		lowerFx := fx
+		lowerFx.repoOwner = "acme"
+		lowerFx.repoName = "web-app"
+		postSignedGitHubEventForTest(t, fx.secret, "pull_request_review",
+			makeReviewSubmittedPayload(lowerFx, 9101, "colleague-rev", "User", "dev-bot", "changes_requested", "Check nil pointer"))
+
+		var originator, accountable pgtype.UUID
+		if err := testPool.QueryRow(ctx, `
+			SELECT originator_user_id, accountable_user_id
+			FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2
+		`, issue.ID, devAgentID).Scan(&originator, &accountable); err != nil {
+			t.Fatalf("expected enqueued task for mixed-case repo: %v", err)
+		}
+		if originator.Valid {
+			t.Fatalf("webhook-triggered task must keep originator_user_id NULL for MUL-10286 role cap; got %s", uuidToString(originator))
+		}
+		if !accountable.Valid || uuidToString(accountable) != testUserID {
+			t.Fatalf("expected accountable_user_id=%s for audit, got %s", testUserID, uuidToString(accountable))
+		}
+	})
+
+	t.Run("private_and_member_scoped_agents_not_woken_by_external_webhook", func(t *testing.T) {
+		fx := setupPRReviewFixture(t, 41001010, 1964, "dev-bot")
+
+		var privateAgentID, memberScopedAgentID string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO agent (
+				workspace_id, name, description, runtime_mode, runtime_config,
+				runtime_id, visibility, permission_mode, max_concurrent_tasks, owner_id
+			)
+			VALUES ($1, 'Private-PR-Agent', 'private', 'cloud', '{}'::jsonb, $2, 'private', 'private', 2, $3)
+			RETURNING id
+		`, testWorkspaceID, testRuntimeID, testUserID).Scan(&privateAgentID); err != nil {
+			t.Fatalf("insert private agent: %v", err)
+		}
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO agent (
+				workspace_id, name, description, runtime_mode, runtime_config,
+				runtime_id, visibility, permission_mode, max_concurrent_tasks, owner_id
+			)
+			VALUES ($1, 'MemberScoped-PR-Agent', 'member-only', 'cloud', '{}'::jsonb, $2, 'workspace', 'public_to', 2, $3)
+			RETURNING id
+		`, testWorkspaceID, testRuntimeID, testUserID).Scan(&memberScopedAgentID); err != nil {
+			t.Fatalf("insert member-scoped agent: %v", err)
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
+			VALUES ($1, 'member', $2)
+		`, memberScopedAgentID, testUserID); err != nil {
+			t.Fatalf("seed member invocation target: %v", err)
+		}
+		t.Cleanup(func() {
+			bg := context.Background()
+			for _, id := range []string{privateAgentID, memberScopedAgentID} {
+				testPool.Exec(bg, `DELETE FROM agent_invocation_target WHERE agent_id = $1`, id)
+				testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE agent_id = $1`, id)
+				testPool.Exec(bg, `DELETE FROM agent WHERE id = $1`, id)
+			}
+		})
+
+		for idx, agentID := range []string{privateAgentID, memberScopedAgentID} {
+			issue := createPRReviewTestIssue(t, fmt.Sprintf("Restricted agent %d", idx), "in_progress")
+			if _, err := testPool.Exec(ctx, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issue.ID, agentID); err != nil {
+				t.Fatalf("assign issue: %v", err)
+			}
+			if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{
+				IssueID: parseUUID(issue.ID), PullRequestID: parseUUID(fx.prID),
+			}); err != nil {
+				t.Fatalf("link PR: %v", err)
+			}
+			postSignedGitHubEventForTest(t, fx.secret, "pull_request_review",
+				makeReviewSubmittedPayload(fx, int64(9200+idx), "colleague-rev", "User", "dev-bot", "changes_requested", "Feedback for restricted agent"))
+
+			var commentCount, taskCount int
+			testPool.QueryRow(ctx, `SELECT count(*) FROM comment WHERE issue_id = $1`, issue.ID).Scan(&commentCount)
+			testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issue.ID).Scan(&taskCount)
+			if commentCount != 1 || taskCount != 0 {
+				t.Fatalf("restricted agent %d: comment should still sync (1) without waking agent (0), got comments=%d tasks=%d", idx, commentCount, taskCount)
+			}
+		}
+	})
+
+	t.Run("coalescing_never_hijacks_human_queued_task", func(t *testing.T) {
+		fx := setupPRReviewFixture(t, 41001011, 1965, "dev-bot")
+		devAgentID := createPRReviewTestAgent(t, "NoHijack-Agent")
+		issue := createPRReviewTestIssue(t, "Human queued task isolation", "in_progress")
+		if _, err := testPool.Exec(ctx, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issue.ID, devAgentID); err != nil {
+			t.Fatalf("assign issue: %v", err)
+		}
+		if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{
+			IssueID: parseUUID(issue.ID), PullRequestID: parseUUID(fx.prID),
+		}); err != nil {
+			t.Fatalf("link PR: %v", err)
+		}
+
+		// Seed a human-triggered comment and queued task on (issue, devAgentID).
+		var humanCommentID, humanTaskID string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type)
+			VALUES ($1, $2, 'member', $3, 'Human instruction in thread X', 'comment')
+			RETURNING id
+		`, issue.ID, testWorkspaceID, testUserID).Scan(&humanCommentID); err != nil {
+			t.Fatalf("insert human comment: %v", err)
+		}
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (
+				agent_id, runtime_id, issue_id, status, priority,
+				trigger_comment_id, comment_thread_id, originator_user_id, accountable_user_id, originator_source
+			)
+			VALUES ($1, $2, $3, 'queued', 2, $4, $4, $5, $5, 'direct_human')
+			RETURNING id
+		`, devAgentID, testRuntimeID, issue.ID, humanCommentID, testUserID).Scan(&humanTaskID); err != nil {
+			t.Fatalf("insert human queued task: %v", err)
+		}
+
+		postSignedGitHubEventForTest(t, fx.secret, "pull_request_review_comment",
+			makeReviewCommentPayload(fx, "created", 9301, "colleague-rev", "User", "dev-bot", "pkg/auth.go", 0, 19, "Tighten token scope"))
+
+		var gotTriggerComment, gotThreadID string
+		var gotOriginator pgtype.UUID
+		var gotCoalesced []pgtype.UUID
+		if err := testPool.QueryRow(ctx, `
+			SELECT trigger_comment_id, comment_thread_id, originator_user_id, coalesced_comment_ids
+			FROM agent_task_queue WHERE id = $1
+		`, humanTaskID).Scan(&gotTriggerComment, &gotThreadID, &gotOriginator, &gotCoalesced); err != nil {
+			t.Fatalf("read human queued task: %v", err)
+		}
+		if gotTriggerComment != humanCommentID || gotThreadID != humanCommentID || uuidToString(gotOriginator) != testUserID || len(gotCoalesced) != 0 {
+			t.Fatalf("human queued task was mutated: trigger=%s thread=%s originator=%s coalesced=%d",
+				gotTriggerComment, gotThreadID, uuidToString(gotOriginator), len(gotCoalesced))
+		}
+
+		var totalQueued int
+		testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND status = 'queued'`, issue.ID).Scan(&totalQueued)
+		if totalQueued != 2 {
+			t.Fatalf("expected separate queued task for PR review alongside untouched human task, got %d queued tasks", totalQueued)
+		}
+	})
+}
+
+func TestGitHubPRReview_WorkflowHandoffCircuitBreakerShippingAndDeleteIssue(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized")
+	}
+	ctx := context.Background()
+
+	fx := setupPRReviewFixture(t, 41001012, 1966, "dev-bot")
+	devAgentID := createPRReviewTestAgent(t, "Dev-Shipping-Agent")
+	reviewerAgentID := createPRReviewTestAgent(t, "Reviewer-InReview-Agent")
+	releaseAgentID := createPRReviewTestAgent(t, "Release-Shipping-Agent")
+
+	// Ensure custom status 'shipping' exists in the workspace status catalog.
+	var customStatusCreated bool
+	var existingStatus int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM issue_status WHERE workspace_id = $1 AND key = 'shipping'`, testWorkspaceID).Scan(&existingStatus)
+	if existingStatus == 0 {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO issue_status (workspace_id, key, name, category, color, position)
+			VALUES ($1, 'shipping', 'Shipping', 'started', '#6366f1', 45)
+		`, testWorkspaceID); err != nil {
+			t.Fatalf("insert shipping status: %v", err)
+		}
+		customStatusCreated = true
+	}
+
+	var projectID, workflowID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO project (workspace_id, title, status, priority, visibility, creator_type, creator_id)
+		VALUES ($1, 'Multi-Stage Workflow Project', 'in_progress', 'medium', 'workspace', 'member', $2)
+		RETURNING id
+	`, testWorkspaceID, testUserID).Scan(&projectID); err != nil {
+		t.Fatalf("insert project: %v", err)
+	}
+	stepsJSON := fmt.Sprintf(`[
+		{"status_key":"todo"},
+		{"status_key":"in_progress"},
+		{"status_key":"in_review","handler":{"type":"agent","id":%q}},
+		{"status_key":"shipping","handler":{"type":"agent","id":%q}},
+		{"status_key":"done"},
+		{"status_key":"cancelled"}
+	]`, reviewerAgentID, releaseAgentID)
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO issue_workflow (workspace_id, name, initial_status_key, steps, is_default)
+		VALUES ($1, 'Dev -> Review -> Shipping', 'todo', $2::jsonb, false)
+		RETURNING id
+	`, testWorkspaceID, stepsJSON).Scan(&workflowID); err != nil {
+		t.Fatalf("insert workflow: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE project SET workflow_id = $2 WHERE id = $1`, projectID, workflowID); err != nil {
+		t.Fatalf("bind workflow: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM project WHERE id = $1`, projectID)
+		testPool.Exec(bg, `DELETE FROM issue_workflow WHERE id = $1`, workflowID)
+		if customStatusCreated {
+			testPool.Exec(bg, `DELETE FROM issue_status WHERE workspace_id = $1 AND key = 'shipping'`, testWorkspaceID)
+		}
+	})
+
+	issue := createPRReviewTestIssue(t, "Shipping skips in_review reviewer & preserves circuit breaker", "shipping")
+	if _, err := testPool.Exec(ctx, `
+		UPDATE issue SET project_id = $2, status = 'shipping', assignee_type = 'agent', assignee_id = $3 WHERE id = $1
+	`, issue.ID, projectID, releaseAgentID); err != nil {
+		t.Fatalf("configure shipping issue: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, workflow_step,
+			originator_user_id, accountable_user_id, originator_source, created_at, completed_at
+		) VALUES
+		($1, $4, $5, 'completed', 2, 'in_progress', $6, $6, 'direct_human', now() - interval '15 minutes', now() - interval '12 minutes'),
+		($2, $4, $5, 'completed', 2, 'in_review',   $6, $6, 'direct_human', now() - interval '10 minutes', now() - interval '7 minutes'),
+		($3, $4, $5, 'completed', 2, 'shipping',    $6, $6, 'direct_human', now() - interval '5 minutes',  now() - interval '3 minutes')
+	`, devAgentID, reviewerAgentID, releaseAgentID, testRuntimeID, issue.ID, testUserID); err != nil {
+		t.Fatalf("seed multi-stage tasks: %v", err)
+	}
+	if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{
+		IssueID: parseUUID(issue.ID), PullRequestID: parseUUID(fx.prID),
+	}); err != nil {
+		t.Fatalf("link PR: %v", err)
+	}
+
+	// Round 1: must wake devAgentID (skipping both shipping releaseAgentID and in_review reviewerAgentID).
+	postSignedGitHubEventForTest(t, fx.secret, "pull_request_review",
+		makeReviewSubmittedPayload(fx, 9401, "colleague-rev", "User", "dev-bot", "changes_requested", "Round 1 review"))
+	var wokenAgent string
+	if err := testPool.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue WHERE issue_id = $1 AND status = 'queued'`, issue.ID).Scan(&wokenAgent); err != nil {
+		t.Fatalf("scan round 1 queued task: %v", err)
+	}
+	if wokenAgent != devAgentID {
+		t.Fatalf("shipping stage woke %s (reviewer=%s, release=%s), want developer %s", wokenAgent, reviewerAgentID, releaseAgentID, devAgentID)
+	}
+	testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1 AND status = 'queued'`, issue.ID)
+
+	// Simulate an automated workflow handoff task (originator_source='direct_human', rerun_of_task_id IS NULL)
+	// running AFTER Round 1. It must NOT reset consecutive_rounds.
+	if _, err := testPool.Exec(ctx, `UPDATE github_pr_review_wakeup_state SET last_triggered_at = now() - interval '5 seconds' WHERE issue_id = $1 AND pull_request_id = $2`, issue.ID, fx.prID); err != nil {
+		t.Fatalf("backdate round 1 timestamp: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, workflow_step,
+			originator_user_id, accountable_user_id, originator_source, created_at, completed_at
+		) VALUES ($1, $2, $3, 'completed', 2, 'in_review', $4, $4, 'direct_human', now() - interval '2 seconds', now() - interval '1 second')
+	`, reviewerAgentID, testRuntimeID, issue.ID, testUserID); err != nil {
+		t.Fatalf("insert automated reviewer handoff task: %v", err)
+	}
+
+	// Round 2 should advance consecutive_rounds to 2 (NOT reset to 1).
+	postSignedGitHubEventForTest(t, fx.secret, "pull_request_review",
+		makeReviewSubmittedPayload(fx, 9402, "colleague-rev", "User", "dev-bot", "changes_requested", "Round 2 review"))
+	var rounds int32
+	testPool.QueryRow(ctx, `SELECT consecutive_rounds FROM github_pr_review_wakeup_state WHERE issue_id = $1 AND pull_request_id = $2`, issue.ID, fx.prID).Scan(&rounds)
+	if rounds != 2 {
+		t.Fatalf("automated reviewer handoff must not reset circuit breaker: got rounds=%d, want 2", rounds)
+	}
+	testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1 AND status = 'queued'`, issue.ID)
+
+	// Another automated handoff after Round 2 still must not reset Round 3 pause.
+	testPool.Exec(ctx, `UPDATE github_pr_review_wakeup_state SET last_triggered_at = now() - interval '5 seconds' WHERE issue_id = $1 AND pull_request_id = $2`, issue.ID, fx.prID)
+	testPool.Exec(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, workflow_step,
+			originator_user_id, accountable_user_id, originator_source, created_at, completed_at
+		) VALUES ($1, $2, $3, 'completed', 2, 'in_review', $4, $4, 'direct_human', now() - interval '2 seconds', now() - interval '1 second')
+	`, reviewerAgentID, testRuntimeID, issue.ID, testUserID)
+
+	var tasksBeforeRound3 int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issue.ID).Scan(&tasksBeforeRound3)
+	postSignedGitHubEventForTest(t, fx.secret, "pull_request_review",
+		makeReviewSubmittedPayload(fx, 9403, "colleague-rev", "User", "dev-bot", "changes_requested", "Round 3 must pause"))
+	var tasksAfterRound3 int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issue.ID).Scan(&tasksAfterRound3)
+	if tasksAfterRound3 != tasksBeforeRound3 {
+		t.Fatalf("Round 3 must pause even after automated workflow handoff tasks: before=%d after=%d", tasksBeforeRound3, tasksAfterRound3)
+	}
+
+	// DeleteIssue must sweep both github_pr_review_delivery and github_pr_review_wakeup_state.
+	delReq := withURLParam(newRequest("DELETE", "/api/issues/"+issue.ID, nil), "id", issue.ID)
+	testutil.Call(t, testHandler.DeleteIssue, delReq).Want(http.StatusNoContent)
+
+	var leftDeliveries, leftStates int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM github_pr_review_delivery WHERE issue_id = $1`, issue.ID).Scan(&leftDeliveries)
+	testPool.QueryRow(ctx, `SELECT count(*) FROM github_pr_review_wakeup_state WHERE issue_id = $1`, issue.ID).Scan(&leftStates)
+	if leftDeliveries != 0 || leftStates != 0 {
+		t.Fatalf("DeleteIssue leaked PR review rows: deliveries=%d states=%d", leftDeliveries, leftStates)
+	}
+}
+
+func TestFormatGitHubPRReviewComment_TruncationAndDynamicFence(t *testing.T) {
+	sig := ghPRReviewSignal{
+		eventType:  ghEventPullRequestReviewComment,
+		repoOwner:  "Acme",
+		repoName:   "Docs",
+		prNumber:   42,
+		actorLogin: "reviewer",
+		filePath:   "apps/docs/guide.mdx",
+		endLine:    15,
+		diffHunk:   "@@ -1,3 +1,5 @@\n+```go\n+fmt.Println(\"hi\")\n+```",
+		body:       strings.Repeat("x", maxCommentContentBytes+4096),
+	}
+	out := formatGitHubPRReviewComment(sig, "https://github.com/Acme/Docs/pull/42", true)
+	if len(out) > maxCommentContentBytes {
+		t.Fatalf("formatted comment exceeded maxCommentContentBytes: len=%d max=%d", len(out), maxCommentContentBytes)
+	}
+	if !strings.Contains(out, "````diff\n") || !strings.Contains(out, "\n````\n") {
+		t.Fatalf("expected 4-backtick dynamic diff fence around triple-backtick hunk, got prefix:\n%s", out[:min(len(out), 400)])
+	}
+	if !strings.Contains(out, "_(truncated)_") {
+		t.Fatalf("expected truncation marker in oversized review comment")
+	}
+	if !strings.HasSuffix(out, prReviewPauseBanner) {
+		t.Fatalf("expected oversized paused review comment to preserve full pause banner at end")
 	}
 }

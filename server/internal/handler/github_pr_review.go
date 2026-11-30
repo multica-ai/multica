@@ -32,6 +32,8 @@ const (
 	maxConsecutivePRReviewRounds int32 = 2
 
 	maxInlineDiffHunkLines = 12
+
+	prReviewPauseBanner = "\n\n---\n> **Auto-wakeup paused**: Multica already triggered 2 consecutive automated PR review rounds on this PR without human intervention in Multica. Review the feedback above and leave a comment or click **Rerun** on this issue to start another agent pass."
 )
 
 var prReviewDispatchLocks [64]sync.Mutex
@@ -363,8 +365,8 @@ func resolveReviewCommentLines(startLine, line, origStartLine, origLine *int) (s
 
 func (h *Handler) processGitHubPRReviewSignal(ctx context.Context, sig ghPRReviewSignal) {
 	linked, err := h.Queries.ListLinkedIssuesForGitHubPR(ctx, db.ListLinkedIssuesForGitHubPRParams{
-		RepoOwner:      strings.ToLower(sig.repoOwner),
-		RepoName:       strings.ToLower(sig.repoName),
+		RepoOwner:      sig.repoOwner,
+		RepoName:       sig.repoName,
 		PrNumber:       sig.prNumber,
 		InstallationID: sig.installationID,
 	})
@@ -401,7 +403,47 @@ func (h *Handler) syncGitHubPRReviewToIssue(ctx context.Context, sig ghPRReviewS
 	unlock := lockPRReviewIssuePR(row.Issue.ID, row.PullRequestID)
 	defer unlock()
 
-	prepared, err := h.prepareGitHubPRReviewSync(ctx, sig, row)
+	// Resolve read-only target eligibility and head SHA before opening the DB
+	// transaction so no second pool connection is borrowed while holding a tx
+	// or advisory lock.
+	freshIssue, err := h.Queries.GetIssue(ctx, row.Issue.ID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("github pr review: load issue failed",
+				"issue_id", uuidToString(row.Issue.ID),
+				"err", err,
+			)
+		}
+		return
+	}
+	if freshIssue.TriageState.Valid {
+		return
+	}
+	cat := issuestatus.Category(ctx, h.Queries, freshIssue.WorkspaceID, freshIssue.Status)
+	if cat == issuestatus.CategoryDone || cat == issuestatus.CategoryClosed {
+		return
+	}
+
+	target, err := h.resolvePRReviewDeveloperTarget(ctx, h.Queries, freshIssue, row.LinkedByID)
+	if err != nil {
+		slog.Warn("github pr review: resolve developer target failed",
+			"issue_id", uuidToString(row.Issue.ID),
+			"pr_id", uuidToString(row.PullRequestID),
+			"err", err,
+		)
+		return
+	}
+	var headSha pgtype.Text
+	if target != nil && h.TaskService != nil {
+		headSha = h.TaskService.ResolveIssueReviewSHAParam(ctx, freshIssue.ID)
+	}
+
+	prURL := sig.prHTMLURL
+	if prURL == "" {
+		prURL = row.PrHtmlUrl
+	}
+
+	prepared, err := h.prepareGitHubPRReviewSync(ctx, sig, row, prURL, target, headSha)
 	if err != nil {
 		slog.Warn("github pr review: prepare issue sync failed",
 			"issue_id", uuidToString(row.Issue.ID),
@@ -433,14 +475,23 @@ func (h *Handler) syncGitHubPRReviewToIssue(ctx context.Context, sig ghPRReviewS
 		prepared.issue,
 		row.PullRequestID,
 		prepared.delivery.ID,
-		prepared.comment.ID,
+		prepared.comment,
+		sig,
+		prURL,
 		prepared.target,
-		sig.githubReviewID,
+		headSha,
 		prepared.coalesceOnly,
 	)
 }
 
-func (h *Handler) prepareGitHubPRReviewSync(ctx context.Context, sig ghPRReviewSignal, row db.ListLinkedIssuesForGitHubPRRow) (prReviewPreparedSync, error) {
+func (h *Handler) prepareGitHubPRReviewSync(
+	ctx context.Context,
+	sig ghPRReviewSignal,
+	row db.ListLinkedIssuesForGitHubPRRow,
+	prURL string,
+	target *prReviewDeveloperTarget,
+	headSha pgtype.Text,
+) (prReviewPreparedSync, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return prReviewPreparedSync{}, err
@@ -482,36 +533,36 @@ func (h *Handler) prepareGitHubPRReviewSync(ctx context.Context, sig ghPRReviewS
 		return prReviewPreparedSync{skip: true}, nil
 	}
 
-	target := h.resolvePRReviewDeveloperTarget(ctx, qtx, issue, row.LinkedByID)
 	var circuitBreakerPaused bool
 	var coalesceOnly bool
+	var snap prReviewRoundSnapshot
+	var sameReviewSubmission bool
+	var hasQueuedPRTask bool
 	if target != nil {
-		snap, err := h.effectivePRReviewRounds(ctx, qtx, issue, row.PullRequestID)
+		snap, err = h.effectivePRReviewRounds(ctx, qtx, issue, row.PullRequestID)
 		if err != nil {
 			return prReviewPreparedSync{}, err
 		}
-		sameReviewSubmission := sig.githubReviewID > 0 &&
+		sameReviewSubmission = sig.githubReviewID > 0 &&
 			snap.activeRoundReviewID.Valid &&
 			snap.activeRoundReviewID.Int64 == sig.githubReviewID
+
+		var squadID pgtype.UUID
+		if target.Squad != nil {
+			squadID = target.Squad.ID
+		}
+		hasQueuedPRTask, err = qtx.HasQueuedTaskForIssueAndAgent(ctx, db.HasQueuedTaskForIssueAndAgentParams{
+			IssueID:          issue.ID,
+			AgentID:          target.Agent.ID,
+			PullRequestID:    row.PullRequestID,
+			NewLeaderSquadID: squadID,
+			HeadSha:          headSha,
+		})
+		if err != nil {
+			return prReviewPreparedSync{}, err
+		}
 		if snap.rounds >= maxConsecutivePRReviewRounds && !sameReviewSubmission {
-			var headSha pgtype.Text
-			if h.TaskService != nil {
-				headSha = h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID)
-			}
-			var squadID pgtype.UUID
-			if target.Squad != nil {
-				squadID = target.Squad.ID
-			}
-			hasQueued, err := qtx.HasQueuedTaskForIssueAndAgent(ctx, db.HasQueuedTaskForIssueAndAgentParams{
-				IssueID:          issue.ID,
-				AgentID:          target.Agent.ID,
-				NewLeaderSquadID: squadID,
-				HeadSha:          headSha,
-			})
-			if err != nil {
-				return prReviewPreparedSync{}, err
-			}
-			if hasQueued {
+			if hasQueuedPRTask {
 				coalesceOnly = true
 			} else {
 				circuitBreakerPaused = true
@@ -519,10 +570,6 @@ func (h *Handler) prepareGitHubPRReviewSync(ctx context.Context, sig ghPRReviewS
 		}
 	}
 
-	prURL := sig.prHTMLURL
-	if prURL == "" {
-		prURL = row.PrHtmlUrl
-	}
 	content := formatGitHubPRReviewComment(sig, prURL, circuitBreakerPaused)
 
 	commentID := dbid.NewV7()
@@ -553,6 +600,44 @@ func (h *Handler) prepareGitHubPRReviewSync(ctx context.Context, sig ghPRReviewS
 			return prReviewPreparedSync{alreadyProcessed: true}, nil
 		}
 		return prReviewPreparedSync{}, err
+	}
+
+	// Reserve the wakeup round atomically under pg_advisory_xact_lock so
+	// concurrent deliveries across multiple replicas cannot both pass the
+	// 2-round gate.
+	if target != nil && !circuitBreakerPaused {
+		switch {
+		case !coalesceOnly && !sameReviewSubmission && !hasQueuedPRTask:
+			reviewParam := pgtype.Int8{}
+			if sig.githubReviewID > 0 {
+				reviewParam = pgtype.Int8{Int64: sig.githubReviewID, Valid: true}
+			}
+			if _, err := qtx.UpsertGitHubPRReviewWakeupState(ctx, db.UpsertGitHubPRReviewWakeupStateParams{
+				IssueID:             issue.ID,
+				PullRequestID:       row.PullRequestID,
+				WorkspaceID:         issue.WorkspaceID,
+				ConsecutiveRounds:   snap.rounds + 1,
+				ActiveRoundTaskID:   snap.activeRoundTaskID,
+				ActiveRoundReviewID: reviewParam,
+			}); err != nil {
+				return prReviewPreparedSync{}, err
+			}
+		case hasQueuedPRTask && sig.githubReviewID > 0:
+			keepRounds := snap.rounds
+			if keepRounds < 1 {
+				keepRounds = 1
+			}
+			if _, err := qtx.UpsertGitHubPRReviewWakeupState(ctx, db.UpsertGitHubPRReviewWakeupStateParams{
+				IssueID:             issue.ID,
+				PullRequestID:       row.PullRequestID,
+				WorkspaceID:         issue.WorkspaceID,
+				ConsecutiveRounds:   keepRounds,
+				ActiveRoundTaskID:   snap.activeRoundTaskID,
+				ActiveRoundReviewID: pgtype.Int8{Int64: sig.githubReviewID, Valid: true},
+			}); err != nil {
+				return prReviewPreparedSync{}, err
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -609,15 +694,16 @@ func (h *Handler) dispatchGitHubPRReviewTask(
 	issue db.Issue,
 	pullRequestID pgtype.UUID,
 	deliveryID pgtype.UUID,
-	commentID pgtype.UUID,
+	comment db.Comment,
+	sig ghPRReviewSignal,
+	prURL string,
 	target *prReviewDeveloperTarget,
-	githubReviewID int64,
+	headSha pgtype.Text,
 	coalesceOnly bool,
 ) {
 	if h.TaskService == nil || target == nil {
 		return
 	}
-	headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	var squadID pgtype.UUID
 	if target.Squad != nil {
 		squadID = target.Squad.ID
@@ -625,11 +711,12 @@ func (h *Handler) dispatchGitHubPRReviewTask(
 
 	tryCoalesce := func() (db.AgentTaskQueue, bool) {
 		merged, err := h.Queries.CoalesceGitHubPRReviewCommentIntoQueuedTask(ctx, db.CoalesceGitHubPRReviewCommentIntoQueuedTaskParams{
-			NewTriggerCommentID: commentID,
+			NewTriggerCommentID: comment.ID,
 			NewLeaderSquadID:    squadID,
-			NewTriggerSummary:   h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, commentID),
+			NewTriggerSummary:   h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, comment.ID),
 			IssueID:             issue.ID,
 			AgentID:             target.Agent.ID,
+			PullRequestID:       pullRequestID,
 			HeadSha:             headSha,
 		})
 		if err != nil {
@@ -648,7 +735,21 @@ func (h *Handler) dispatchGitHubPRReviewTask(
 
 	if coalesceOnly {
 		if merged, ok := tryCoalesce(); ok {
-			h.recordGitHubPRReviewTaskRound(ctx, issue, pullRequestID, deliveryID, merged.ID, githubReviewID)
+			h.recordGitHubPRReviewTaskLink(ctx, issue.ID, pullRequestID, deliveryID, merged.ID)
+			return
+		}
+		// The queued Round-2 task was claimed before coalescing landed; append
+		// the pause banner so the synced comment still explains why no run started.
+		updatedContent := formatGitHubPRReviewComment(sig, prURL, true)
+		if _, err := h.Queries.UpdateComment(ctx, db.UpdateCommentParams{
+			ID:      comment.ID,
+			Content: updatedContent,
+		}); err != nil {
+			slog.Warn("github pr review: append pause banner after coalesce miss failed",
+				"issue_id", uuidToString(issue.ID),
+				"comment_id", uuidToString(comment.ID),
+				"err", err,
+			)
 		}
 		return
 	}
@@ -656,19 +757,13 @@ func (h *Handler) dispatchGitHubPRReviewTask(
 	const maxAttempts = 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if merged, ok := tryCoalesce(); ok {
-			h.recordGitHubPRReviewTaskRound(ctx, issue, pullRequestID, deliveryID, merged.ID, githubReviewID)
+			h.recordGitHubPRReviewTaskLink(ctx, issue.ID, pullRequestID, deliveryID, merged.ID)
 			return
 		}
 
-		var enqueued db.AgentTaskQueue
-		var err error
-		if target.Squad != nil {
-			enqueued, err = h.TaskService.EnqueueTaskForSquadLeader(ctx, issue, target.Agent.ID, target.Squad.ID, commentID, service.OriginDerived)
-		} else {
-			enqueued, err = h.TaskService.EnqueueTaskForMention(ctx, issue, target.Agent.ID, commentID, service.OriginDerived)
-		}
+		enqueued, err := h.TaskService.EnqueueTaskForWebhookComment(ctx, issue, target.Agent.ID, squadID, comment.ID)
 		if err == nil {
-			h.recordGitHubPRReviewTaskRound(ctx, issue, pullRequestID, deliveryID, enqueued.ID, githubReviewID)
+			h.recordGitHubPRReviewTaskLink(ctx, issue.ID, pullRequestID, deliveryID, enqueued.ID)
 			return
 		}
 		if !errors.Is(err, service.ErrDuplicatePendingTask) {
@@ -681,33 +776,32 @@ func (h *Handler) dispatchGitHubPRReviewTask(
 		}
 
 		if merged, ok := tryCoalesce(); ok {
-			h.recordGitHubPRReviewTaskRound(ctx, issue, pullRequestID, deliveryID, merged.ID, githubReviewID)
+			h.recordGitHubPRReviewTaskLink(ctx, issue.ID, pullRequestID, deliveryID, merged.ID)
 			return
 		}
 	}
 }
 
-func (h *Handler) recordGitHubPRReviewTaskRound(
+func (h *Handler) recordGitHubPRReviewTaskLink(
 	ctx context.Context,
-	issue db.Issue,
+	issueID pgtype.UUID,
 	pullRequestID pgtype.UUID,
 	deliveryID pgtype.UUID,
 	taskID pgtype.UUID,
-	githubReviewID int64,
 ) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		slog.Warn("github pr review: begin round state tx failed", "err", err)
+		slog.Warn("github pr review: begin task link tx failed", "err", err)
 		return
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
 	if _, err := qtx.LockGitHubPRReviewSync(ctx, db.LockGitHubPRReviewSyncParams{
-		IssueID:       issue.ID,
+		IssueID:       issueID,
 		PullRequestID: pullRequestID,
 	}); err != nil {
-		slog.Warn("github pr review: lock round state failed", "err", err)
+		slog.Warn("github pr review: lock task link failed", "err", err)
 		return
 	}
 
@@ -720,45 +814,16 @@ func (h *Handler) recordGitHubPRReviewTaskRound(
 		}
 	}
 
-	snap, err := h.effectivePRReviewRounds(ctx, qtx, issue, pullRequestID)
-	if err != nil {
-		slog.Warn("github pr review: read wakeup state failed", "err", err)
-		return
-	}
-	sameTask := snap.activeRoundTaskID.Valid && snap.activeRoundTaskID == taskID
-	sameReview := githubReviewID > 0 &&
-		snap.activeRoundReviewID.Valid &&
-		snap.activeRoundReviewID.Int64 == githubReviewID
-
-	nextRounds := snap.rounds
-	if sameTask || sameReview {
-		if nextRounds < 1 {
-			nextRounds = 1
-		}
-	} else {
-		nextRounds = snap.rounds + 1
-	}
-
-	reviewParam := snap.activeRoundReviewID
-	if githubReviewID > 0 {
-		reviewParam = pgtype.Int8{Int64: githubReviewID, Valid: true}
-	} else if !sameTask {
-		reviewParam = pgtype.Int8{}
-	}
-
-	if _, err := qtx.UpsertGitHubPRReviewWakeupState(ctx, db.UpsertGitHubPRReviewWakeupStateParams{
-		IssueID:             issue.ID,
-		PullRequestID:       pullRequestID,
-		WorkspaceID:         issue.WorkspaceID,
-		ConsecutiveRounds:   nextRounds,
-		ActiveRoundTaskID:   taskID,
-		ActiveRoundReviewID: reviewParam,
+	if err := qtx.SetGitHubPRReviewWakeupActiveTask(ctx, db.SetGitHubPRReviewWakeupActiveTaskParams{
+		IssueID:           issueID,
+		PullRequestID:     pullRequestID,
+		ActiveRoundTaskID: taskID,
 	}); err != nil {
-		slog.Warn("github pr review: upsert wakeup state failed", "err", err)
+		slog.Warn("github pr review: stamp wakeup active task failed", "err", err)
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
-		slog.Warn("github pr review: commit wakeup state failed", "err", err)
+		slog.Warn("github pr review: commit task link failed", "err", err)
 	}
 }
 
@@ -776,54 +841,81 @@ func (h *Handler) resolvePRReviewDeveloperTarget(
 	q *db.Queries,
 	issue db.Issue,
 	prLinkedByID pgtype.UUID,
-) *prReviewDeveloperTarget {
-	var isReviewHandoffStep bool
-	var handoffAssigneeType string
-	var handoffAssigneeID pgtype.UUID
+) (*prReviewDeveloperTarget, error) {
+	reviewHandoffSteps := map[string]bool{}
+	reviewHandoffAgents := map[pgtype.UUID]bool{}
+	reviewHandoffSquads := map[pgtype.UUID]bool{}
+
 	def, project, err := issueworkflow.ForProject(ctx, q, issue.WorkspaceID, issue.ProjectID)
-	if err == nil && def == nil {
-		def, err = issueworkflow.OutsideProject(ctx, q, issue.WorkspaceID)
+	if err != nil {
+		return nil, err
 	}
-	if err == nil && def != nil {
-		if step, ok := def.Step(issue.Status); ok && step.HandsOff() && !isCodingWorkflowStatus(issue.Status) {
-			isReviewHandoffStep = true
-			if resolvedType, resolvedID, ok := issueworkflow.ResolveHandler(step, project, issue.CreatorType, issue.CreatorID); ok {
-				handoffAssigneeType = resolvedType
-				handoffAssigneeID = resolvedID
+	if def == nil {
+		def, err = issueworkflow.OutsideProject(ctx, q, issue.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if def != nil {
+		// When in_review is present in the workflow, steps before it are
+		// implementation steps (including custom coding keys); handoff steps at
+		// or after in_review (e.g. in_review, shipping, qa) are review/release
+		// steps whose handlers must not be woken to fix PR code.
+		inReviewIdx := -1
+		for i, step := range def.Steps {
+			if step.StatusKey == issuestatus.InReview {
+				inReviewIdx = i
+				break
+			}
+		}
+		for i, step := range def.Steps {
+			if !step.HandsOff() {
+				continue
+			}
+			isPostCoding := !isCodingWorkflowStatus(step.StatusKey)
+			if inReviewIdx >= 0 {
+				isPostCoding = i >= inReviewIdx &&
+					step.StatusKey != issuestatus.Done &&
+					step.StatusKey != issuestatus.Cancelled
+			}
+			if !isPostCoding {
+				continue
+			}
+			reviewHandoffSteps[step.StatusKey] = true
+			if resolvedType, resolvedID, ok := issueworkflow.ResolveHandler(step, project, issue.CreatorType, issue.CreatorID); ok && resolvedID.Valid {
+				switch resolvedType {
+				case "agent":
+					reviewHandoffAgents[resolvedID] = true
+				case "squad":
+					reviewHandoffSquads[resolvedID] = true
+				}
 			}
 		}
 	}
 
+	isReviewHandoffStep := reviewHandoffSteps[issue.Status]
 	isReviewHandler := func(agentID, squadID pgtype.UUID) bool {
 		if !isReviewHandoffStep {
 			return false
 		}
-		if handoffAssigneeType == "agent" && agentID.Valid && handoffAssigneeID == agentID {
+		if agentID.Valid && reviewHandoffAgents[agentID] {
 			return true
 		}
-		if handoffAssigneeType == "squad" && squadID.Valid && handoffAssigneeID == squadID {
+		if squadID.Valid && reviewHandoffSquads[squadID] {
 			return true
 		}
 		return false
 	}
 
-	recentTasks, _ := q.ListRunnableIssueDeveloperTasks(ctx, db.ListRunnableIssueDeveloperTasksParams{
+	recentTasks, err := q.ListRunnableIssueDeveloperTasks(ctx, db.ListRunnableIssueDeveloperTasksParams{
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	workspaceIDStr := uuidToString(issue.WorkspaceID)
-	var issueOriginatorUserID string
-	if issue.CreatorType == "member" && issue.CreatorID.Valid {
-		issueOriginatorUserID = uuidToString(issue.CreatorID)
-	} else {
-		for _, t := range recentTasks {
-			if t.OriginatorUserID.Valid {
-				issueOriginatorUserID = uuidToString(t.OriginatorUserID)
-				break
-			}
-		}
-	}
 
 	loadReadyAgent := func(agentID pgtype.UUID) (db.Agent, bool) {
 		if !agentID.Valid {
@@ -836,11 +928,18 @@ func (h *Handler) resolvePRReviewDeveloperTarget(
 		if err != nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || agent.Kind != "user" {
 			return db.Agent{}, false
 		}
-		if !h.canInvokeAgent(ctx, agent, "system", "", issueOriginatorUserID, workspaceIDStr) {
+		// External GitHub webhooks carry no Multica member originator: only
+		// public_to workspace agents pass the invoke gate (MUL-3963/MUL-10286).
+		if !h.canInvokeAgent(ctx, agent, "system", "", "", workspaceIDStr) {
 			return db.Agent{}, false
 		}
 		if verdict, err := service.AgentReadiness(ctx, h.runtimeLookup(obsmetrics.RuntimeLookupSourceComment), agent); err != nil || verdict.Blocked() {
 			return db.Agent{}, false
+		}
+		if h.TaskService != nil {
+			if err := h.TaskService.CanEnqueueWebhookComment(ctx, issue, agent); err != nil {
+				return db.Agent{}, false
+			}
 		}
 		return agent, true
 	}
@@ -893,15 +992,15 @@ func (h *Handler) resolvePRReviewDeveloperTarget(
 		case "agent":
 			if !isReviewHandler(issue.AssigneeID, pgtype.UUID{}) {
 				if squadTarget := squadTargetForAgentFromHistory(issue.AssigneeID); squadTarget != nil && squadTarget.Agent.ID == issue.AssigneeID {
-					return squadTarget
+					return squadTarget, nil
 				}
 				if agent, ok := loadReadyAgent(issue.AssigneeID); ok {
-					return &prReviewDeveloperTarget{Agent: agent}
+					return &prReviewDeveloperTarget{Agent: agent}, nil
 				}
 			}
 		case "squad":
 			if target := loadReadySquadTarget(issue.AssigneeID); target != nil {
-				return target
+				return target, nil
 			}
 		}
 	}
@@ -910,34 +1009,35 @@ func (h *Handler) resolvePRReviewDeveloperTarget(
 	// (routing squad workers through their squad leader).
 	if prLinkedByID.Valid {
 		if squadTarget := squadTargetForAgentFromHistory(prLinkedByID); squadTarget != nil {
-			return squadTarget
+			return squadTarget, nil
 		}
 		if !isReviewHandler(prLinkedByID, pgtype.UUID{}) {
 			if agent, ok := loadReadyAgent(prLinkedByID); ok {
-				return &prReviewDeveloperTarget{Agent: agent}
+				return &prReviewDeveloperTarget{Agent: agent}, nil
 			}
 		}
 	}
 
-	// 3. Otherwise inspect prior non-cancelled task history before the review step.
+	// 3. Otherwise inspect prior non-cancelled task history before any post-coding
+	// review/release handoff step.
 	for _, t := range recentTasks {
 		sid := taskSquadID(t)
-		if isReviewHandoffStep && (t.WorkflowStep == issue.Status || isReviewHandler(t.AgentID, sid)) {
+		if isReviewHandoffStep && (reviewHandoffSteps[t.WorkflowStep] || isReviewHandler(t.AgentID, sid)) {
 			continue
 		}
 		if sid.Valid {
 			if target := loadReadySquadTarget(sid); target != nil {
-				return target
+				return target, nil
 			}
 		}
 		if !isReviewHandler(t.AgentID, pgtype.UUID{}) {
 			if agent, ok := loadReadyAgent(t.AgentID); ok {
-				return &prReviewDeveloperTarget{Agent: agent}
+				return &prReviewDeveloperTarget{Agent: agent}, nil
 			}
 		}
 	}
 
-	return nil
+	return nil, nil
 }
 
 func formatGitHubPRReviewComment(sig ghPRReviewSignal, prURL string, circuitBreakerPaused bool) string {
@@ -993,23 +1093,53 @@ func formatGitHubPRReviewComment(sig ghPRReviewSignal, prURL string, circuitBrea
 			fmt.Fprintf(&b, "- Reply in thread: `#discussion_r%d`\n", sig.inReplyToID)
 		}
 		if hunk := trimDiffHunk(sig.diffHunk, maxInlineDiffHunkLines); hunk != "" {
-			b.WriteString("\n```diff\n")
+			fence := markdownCodeFence(hunk)
+			b.WriteString("\n")
+			b.WriteString(fence)
+			b.WriteString("diff\n")
 			b.WriteString(hunk)
-			b.WriteString("\n```\n")
+			b.WriteString("\n")
+			b.WriteString(fence)
+			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 		b.WriteString(sig.body)
 	}
 
+	bodyOut := sanitizeNullBytes(b.String())
+	banner := ""
 	if circuitBreakerPaused {
-		b.WriteString("\n\n---\n> **Auto-wakeup paused**: Multica already triggered 2 consecutive automated PR review rounds on this PR without human intervention in Multica. Review the feedback above and leave a comment or click **Rerun** on this issue to start another agent pass.")
+		banner = prReviewPauseBanner
 	}
+	const truncatedMarker = "\n\n_(truncated)_"
+	maxBodyBytes := maxCommentContentBytes - len(banner)
+	if len(bodyOut) > maxBodyBytes {
+		budget := maxBodyBytes - len(truncatedMarker)
+		if budget < 0 {
+			budget = 0
+		}
+		bodyOut = truncateUTF8Bytes(bodyOut, budget) + truncatedMarker
+	}
+	return bodyOut + banner
+}
 
-	out := sanitizeNullBytes(b.String())
-	if len(out) > maxCommentContentBytes {
-		out = truncateUTF8Bytes(out, maxCommentContentBytes-32) + "\n\n_(truncated)_"
+func markdownCodeFence(body string) string {
+	maxRun := 0
+	run := 0
+	for i := 0; i < len(body); i++ {
+		if body[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
 	}
-	return out
+	if maxRun < 3 {
+		return "```"
+	}
+	return strings.Repeat("`", maxRun+1)
 }
 
 func shortCommitSHA(sha string) string {

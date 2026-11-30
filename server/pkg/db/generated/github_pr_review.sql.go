@@ -22,13 +22,19 @@ SET coalesced_comment_ids = (
         THEN TRUE ELSE is_leader_task END,
     squad_id = COALESCE($2::uuid, squad_id),
     trigger_comment_id = $1::uuid,
-    comment_thread_id = comment_thread_root_id($1::uuid),
     trigger_summary = COALESCE($3, trigger_summary)
 WHERE id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = $4
       AND t.agent_id = $5
+      AND EXISTS (
+          SELECT 1
+          FROM github_pr_review_delivery d
+          WHERE d.issue_id = t.issue_id
+            AND d.pull_request_id = $6
+            AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
+      )
       AND (
           $2::uuid IS NULL
           OR (t.is_leader_task AND t.squad_id = $2::uuid)
@@ -39,8 +45,8 @@ WHERE id = (
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
       )
       AND (
-          COALESCE($6::text, '') = ''
-          OR t.context->>'head_sha' = $6::text
+          COALESCE($7::text, '') = ''
+          OR t.context->>'head_sha' = $7::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -55,12 +61,13 @@ type CoalesceGitHubPRReviewCommentIntoQueuedTaskParams struct {
 	NewTriggerSummary   pgtype.Text `json:"new_trigger_summary"`
 	IssueID             pgtype.UUID `json:"issue_id"`
 	AgentID             pgtype.UUID `json:"agent_id"`
+	PullRequestID       pgtype.UUID `json:"pull_request_id"`
 	HeadSha             pgtype.Text `json:"head_sha"`
 }
 
 // Folds a system-authored GitHub PR review comment into an unclaimed queued
-// task for (issue, agent) while preserving the queued run's existing human
-// attribution snapshot and MCP overlay.
+// PR-review task for the same (issue, PR, agent) while leaving human-queued
+// tasks and their thread roots untouched.
 func (q *Queries) CoalesceGitHubPRReviewCommentIntoQueuedTask(ctx context.Context, arg CoalesceGitHubPRReviewCommentIntoQueuedTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, coalesceGitHubPRReviewCommentIntoQueuedTask,
 		arg.NewTriggerCommentID,
@@ -68,6 +75,7 @@ func (q *Queries) CoalesceGitHubPRReviewCommentIntoQueuedTask(ctx context.Contex
 		arg.NewTriggerSummary,
 		arg.IssueID,
 		arg.AgentID,
+		arg.PullRequestID,
 		arg.HeadSha,
 	)
 	var i AgentTaskQueue
@@ -254,16 +262,8 @@ SELECT (
         FROM agent_task_queue t
         WHERE t.issue_id = $1
           AND t.originator_source = 'direct_human'
+          AND t.rerun_of_task_id IS NOT NULL
           AND t.created_at > $3
-          AND (
-              t.rerun_of_task_id IS NOT NULL
-              OR NOT EXISTS (
-                  SELECT 1
-                  FROM github_pr_review_delivery d
-                  WHERE d.issue_id = t.issue_id
-                    AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
-              )
-          )
     )
     OR EXISTS (
         SELECT 1
@@ -283,8 +283,11 @@ type HasHumanIssueInterventionSinceParams struct {
 }
 
 // Detects whether a workspace member intervened on the Multica issue since the
-// last automated PR review round (member comment, manual human run/rerun, or
-// member issue update), which resets the 2-round consecutive wakeup cap.
+// last automated PR review round (member comment, manual human rerun, or
+// member issue mutation), which resets the 2-round consecutive wakeup cap.
+// Derived automated runs such as workflow handoffs and system wakeups carry
+// originator_source = 'direct_human' on member-created issues without
+// rerun_of_task_id, so Branch 2 restricts task matches to explicit reruns.
 func (q *Queries) HasHumanIssueInterventionSince(ctx context.Context, arg HasHumanIssueInterventionSinceParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasHumanIssueInterventionSince, arg.IssueID, arg.WorkspaceID, arg.Since)
 	var intervened bool
@@ -299,9 +302,16 @@ SELECT EXISTS (
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = $1
       AND t.agent_id = $2
+      AND EXISTS (
+          SELECT 1
+          FROM github_pr_review_delivery d
+          WHERE d.issue_id = t.issue_id
+            AND d.pull_request_id = $3
+            AND (d.triggered_task_id = t.id OR d.comment_id = t.trigger_comment_id)
+      )
       AND (
-          $3::uuid IS NULL
-          OR (t.is_leader_task AND t.squad_id = $3::uuid)
+          $4::uuid IS NULL
+          OR (t.is_leader_task AND t.squad_id = $4::uuid)
           OR (NOT t.is_leader_task AND t.squad_id IS NULL)
       )
       AND (
@@ -309,8 +319,8 @@ SELECT EXISTS (
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
       )
       AND (
-          COALESCE($4::text, '') = ''
-          OR t.context->>'head_sha' = $4::text
+          COALESCE($5::text, '') = ''
+          OR t.context->>'head_sha' = $5::text
       )
 )
 `
@@ -318,16 +328,19 @@ SELECT EXISTS (
 type HasQueuedTaskForIssueAndAgentParams struct {
 	IssueID          pgtype.UUID `json:"issue_id"`
 	AgentID          pgtype.UUID `json:"agent_id"`
+	PullRequestID    pgtype.UUID `json:"pull_request_id"`
 	NewLeaderSquadID pgtype.UUID `json:"new_leader_squad_id"`
 	HeadSha          pgtype.Text `json:"head_sha"`
 }
 
 // Uses the exact same target predicate as CoalesceGitHubPRReviewCommentIntoQueuedTask
-// so a round-2 check only stays open when coalescing can actually absorb the comment.
+// so a round-2 check only stays open when coalescing can absorb the comment into
+// an existing queued PR-review task for this (issue, PR), never a human task.
 func (q *Queries) HasQueuedTaskForIssueAndAgent(ctx context.Context, arg HasQueuedTaskForIssueAndAgentParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasQueuedTaskForIssueAndAgent,
 		arg.IssueID,
 		arg.AgentID,
+		arg.PullRequestID,
 		arg.NewLeaderSquadID,
 		arg.HeadSha,
 	)
@@ -350,8 +363,8 @@ FROM github_installation gi
 JOIN workspace w ON w.id = gi.workspace_id
 JOIN github_pull_request pr
   ON pr.workspace_id = gi.workspace_id
- AND pr.repo_owner = $1
- AND pr.repo_name = $2
+ AND lower(pr.repo_owner) = lower($1)
+ AND lower(pr.repo_name) = lower($2)
  AND pr.pr_number = $3
 JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id AND i.workspace_id = pr.workspace_id
@@ -465,7 +478,6 @@ SELECT
     t.squad_id,
     t.usage_squad_id,
     t.is_leader_task,
-    t.originator_user_id,
     COALESCE(t.workflow_step, '')::text AS workflow_step,
     t.created_at
 FROM agent_task_queue t
@@ -486,14 +498,13 @@ type ListRunnableIssueDeveloperTasksParams struct {
 }
 
 type ListRunnableIssueDeveloperTasksRow struct {
-	ID               pgtype.UUID        `json:"id"`
-	AgentID          pgtype.UUID        `json:"agent_id"`
-	SquadID          pgtype.UUID        `json:"squad_id"`
-	UsageSquadID     pgtype.UUID        `json:"usage_squad_id"`
-	IsLeaderTask     bool               `json:"is_leader_task"`
-	OriginatorUserID pgtype.UUID        `json:"originator_user_id"`
-	WorkflowStep     string             `json:"workflow_step"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID           pgtype.UUID        `json:"id"`
+	AgentID      pgtype.UUID        `json:"agent_id"`
+	SquadID      pgtype.UUID        `json:"squad_id"`
+	UsageSquadID pgtype.UUID        `json:"usage_squad_id"`
+	IsLeaderTask bool               `json:"is_leader_task"`
+	WorkflowStep string             `json:"workflow_step"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 }
 
 // Lists recent non-cancelled tasks on an issue executed by active, runtime-bound
@@ -514,7 +525,6 @@ func (q *Queries) ListRunnableIssueDeveloperTasks(ctx context.Context, arg ListR
 			&i.SquadID,
 			&i.UsageSquadID,
 			&i.IsLeaderTask,
-			&i.OriginatorUserID,
 			&i.WorkflowStep,
 			&i.CreatedAt,
 		); err != nil {
@@ -564,6 +574,25 @@ type SetGitHubPRReviewDeliveryTaskParams struct {
 
 func (q *Queries) SetGitHubPRReviewDeliveryTask(ctx context.Context, arg SetGitHubPRReviewDeliveryTaskParams) error {
 	_, err := q.db.Exec(ctx, setGitHubPRReviewDeliveryTask, arg.TriggeredTaskID, arg.ID)
+	return err
+}
+
+const setGitHubPRReviewWakeupActiveTask = `-- name: SetGitHubPRReviewWakeupActiveTask :exec
+UPDATE github_pr_review_wakeup_state
+SET active_round_task_id = $1,
+    updated_at = now()
+WHERE issue_id = $2
+  AND pull_request_id = $3
+`
+
+type SetGitHubPRReviewWakeupActiveTaskParams struct {
+	ActiveRoundTaskID pgtype.UUID `json:"active_round_task_id"`
+	IssueID           pgtype.UUID `json:"issue_id"`
+	PullRequestID     pgtype.UUID `json:"pull_request_id"`
+}
+
+func (q *Queries) SetGitHubPRReviewWakeupActiveTask(ctx context.Context, arg SetGitHubPRReviewWakeupActiveTaskParams) error {
+	_, err := q.db.Exec(ctx, setGitHubPRReviewWakeupActiveTask, arg.ActiveRoundTaskID, arg.IssueID, arg.PullRequestID)
 	return err
 }
 
