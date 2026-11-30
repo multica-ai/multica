@@ -1,6 +1,10 @@
 package service
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
+)
 
 func TestResumeUnsafeFailureIgnoresCodebuddyProtocolSummary(t *testing.T) {
 	const summary = "\n[codebuddy protocol: exit_code=0 stdout_bytes=1400 stderr_bytes=0 event_count=1 invalid_event_count=0 assistant_event_count=0 tool_use_count=0 saw_result=true result_is_error=true result_bytes=0 last_assistant_bytes=0 scanner_error=false]"
@@ -114,5 +118,36 @@ func TestResumeUnsafeFailureEmptyHistoryMessage(t *testing.T) {
 				t.Fatalf("ResumeUnsafeFailure(%q, %q) = %v, want %v", tc.failureReason, tc.errorText, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResumeUnsafeFailureInputTokensOverModelLimit covers the rerun half of the
+// input-token overflow fix. The claim handler resolves a manual rerun's session
+// from its exact source task through ResumeUnsafeFailure, so the rows already
+// stored as agent_error.unknown must be refused by text, and the chain FailTask
+// runs for new rows must land on a resume-unsafe reason.
+func TestResumeUnsafeFailureInputTokensOverModelLimit(t *testing.T) {
+	t.Parallel()
+	const raw = "API Error: 400 This request has ~1234567 input tokens, but claude-opus-5-5 supports up to 1000000 tokens."
+
+	if !ResumeUnsafeFailure(taskfailure.ReasonAgentUnknown.String(), raw) {
+		t.Error("a stored agent_error.unknown row with the input-token overflow must not be resumed")
+	}
+	for _, reported := range []string{
+		taskfailure.ReasonAgentUnknown.String(), // Older daemon.
+		taskfailure.Classify(raw).String(),      // Current daemon.
+	} {
+		normalized := taskfailure.NormalizeDaemonReason(reported, raw).String()
+		if normalized != taskfailure.ReasonAgentContextOverflow.String() {
+			t.Errorf("reported=%q normalized to %q, want context overflow", reported, normalized)
+		}
+		if !ResumeUnsafeFailure(normalized, raw) {
+			t.Errorf("reported=%q normalized=%q must retire the session", reported, normalized)
+		}
+	}
+
+	const perMinute = "This request has 1500000 input tokens, but your plan supports up to 1000000 tokens per minute"
+	if ResumeUnsafeFailure(taskfailure.ReasonAgentUnknown.String(), perMinute) {
+		t.Error("a per-minute quota rejection must keep the session")
 	}
 }
