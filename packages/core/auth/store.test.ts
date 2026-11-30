@@ -229,8 +229,9 @@ describe("authStore", () => {
     const store = createAuthStore({ api, storage });
 
     store.setState({ user: fakeUser, status: "authenticated", isLoading: false });
-    store.getState().sessionExpired();
+    store.getState().sessionExpired("access_not_allowed");
     expect(store.getState().status).toBe("unauthenticated");
+    expect(store.getState().accessNotAllowed).toBe(true);
 
     await store.getState().verifyTOTPLogin("alice@example.com", "123456");
 
@@ -238,5 +239,6 @@ describe("authStore", () => {
     expect(store.getState().status).toBe("authenticated");
     expect(store.getState().isLoading).toBe(false);
     expect(store.getState().expired).toBe(false);
+    expect(store.getState().accessNotAllowed).toBe(false);
   });
 });

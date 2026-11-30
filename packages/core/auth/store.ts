@@ -103,7 +103,7 @@ export function createAuthStore(options: AuthStoreOptions) {
       }
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
       return user;
     },
 
