@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtimes",
-    "connect_remote": "Adicionar uma máquina",
     "scope_mine": "Meus",
     "scope_all": "Todos",
     "live": "Ao vivo",
-    "live_tooltip": "Atualizações em tempo real · detecção de offline em até 75s",
     "filter_all": "Todos",
-    "filter_all_description": "Todos os runtimes nesta visualização",
     "empty": {
       "title": "Nenhum runtime ainda",
       "hint": "O Desktop detecta este computador automaticamente. Adicione outras máquinas aqui."
@@ -85,33 +82,16 @@
       "online": "Online",
       "issues": "Problemas"
     },
-    "section_local": "Local",
-    "section_remote": "Remoto",
-    "section_cloud": "Nuvem",
     "this_machine": "Esta máquina",
-    "local_badge": "Local · esta máquina",
-    "pending_custom_runtimes": "Runtimes personalizados pendentes",
     "daemon_title": "Daemon",
-    "busy_count_one": "{{count}} ocupado",
-    "busy_count_other": "{{count}} ocupados",
-    "no_matches_title": "Nenhuma máquina",
-    "no_matches_hint": "Nenhuma máquina corresponde à busca ou ao filtro atual.",
-    "select_machine": "Selecione uma máquina para inspecionar seus runtimes.",
-    "select_runtime": "Runtimes integrados aparecem automaticamente. Selecione um para ver as configurações ou adicione um comando personalizado.",
     "no_runtimes_title": "Nenhum runtime registrado",
     "no_runtimes_hint": "Inicie ou reconecte o daemon desta máquina. Os runtimes de CLI instalados aparecerão aqui automaticamente.",
     "not_found_title": "Máquina não encontrada",
     "not_found_hint": "Ela pode estar offline, ter sido removida ou não estar mais disponível para você.",
     "metrics": {
       "runtimes": "Runtimes",
-      "runtimes_hint_one": "{{count}} online",
-      "runtimes_hint_other": "{{count}} online",
       "health": "Saúde",
-      "health_clear": "Sem problemas",
-      "health_issues_one": "{{count}} problema",
-      "health_issues_other": "{{count}} problemas",
       "workload": "Carga de trabalho",
-      "workload_value_idle": "Ocioso",
       "workload_idle": "Tudo ocioso",
       "workload_hint": "{{running}} em execução · {{queued}} na fila",
       "cli": "CLI",
@@ -318,15 +298,13 @@
       "disk_size": "Tamanho do disco (GiB)",
       "image_id": "ID da imagem (AMI)",
       "subnet_id": "ID da sub-rede",
-      "key_name": "Par de chaves SSH",
-      "bootstrap_pat": "Token de inicialização (PAT)"
+      "key_name": "Par de chaves SSH"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "O tipo de instância é obrigatório",
       "disk_size_invalid": "O tamanho do disco deve ser um número inteiro positivo"
     }
   },
@@ -382,13 +360,11 @@
     "col_cost": "Custo · 7d",
     "col_cli": "CLI",
     "cost_delta_flat": "estável",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Ações da linha",
     "edit_action": "Editar runtime personalizado",
     "delete_action": "Excluir",
     "delete_profile_action": "Excluir do espaço de trabalho",
     "delete_permission_hint": "Somente o proprietário do runtime e os administradores do espaço de trabalho podem excluir este runtime",
-    "delete_admin_hint": "Somente o proprietário do runtime e os administradores do espaço de trabalho podem excluir um runtime.",
     "badge_builtin": "Integrado",
     "badge_custom": "Personalizado",
     "badge_registering": "Registrando",

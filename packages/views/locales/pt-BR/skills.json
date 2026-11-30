@@ -44,7 +44,6 @@
     "created": "Criada",
     "lock_tooltip": "Somente leitura — apenas o criador ou um administrador pode editar",
     "unused": "— sem uso",
-    "by_creator": "por {{name}}",
     "source_manual": "Criada manualmente",
     "source_runtime_named": "De {{name}}",
     "source_runtime_provider": "Do runtime {{provider}}",
@@ -289,8 +288,6 @@
     "local": {
       "choose_folder": "Escolher pasta",
       "choose_archive": "Escolher .skill / .zip",
-      "folder_label": "Pasta",
-      "archive_label": "Arquivo compactado",
       "files_one": "{{count}} arquivo",
       "files_other": "{{count}} arquivos",
       "missing_skill_md": "Esta pasta não é uma skill — ela não contém SKILL.md.",

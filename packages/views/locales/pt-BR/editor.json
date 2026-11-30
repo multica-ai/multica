@@ -155,7 +155,6 @@
     "in_progress": "Enviando...",
     "interrupted": "Envio interrompido — o arquivo não foi salvo. Anexe-o novamente.",
     "remove": "Remover",
-    "uploading_label": "Enviando {{filename}}...",
     "failed_label": "Não foi possível enviar {{filename}}"
   },
   "title_editor": {

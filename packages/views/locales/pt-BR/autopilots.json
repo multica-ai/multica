@@ -13,7 +13,6 @@
       "next_run": "Próxima execução",
       "created": "Criada"
     },
-    "last_run_empty": "--",
     "no_matches": "Nenhuma automação corresponde",
     "retry": "Tentar novamente"
   },
@@ -321,7 +320,6 @@
     "toast_update_partial": "Automação atualizada, mas houve falha ao salvar o agendamento",
     "toast_update_partial_with_reason": "Automação atualizada, mas houve falha ao salvar o agendamento: {{reason}}",
     "toast_update_failed": "Falha ao atualizar a automação",
-    "section_agent": "Agente",
     "section_assignee": "Responsável",
     "select_agent": "Selecionar agente",
     "select_assignee": "Selecionar agente ou squad",
@@ -331,10 +329,8 @@
     "section_output_mode": "Modo de saída",
     "section_subscribers": "Inscritos",
     "subscribers_hint": "Inscritos automaticamente em toda tarefa criada por esta automação",
-    "subscribers_empty": "Nenhum inscrito — adicione um colega para notificá-lo a cada execução",
     "subscribers_add": "Adicionar inscrito",
     "subscribers_search_placeholder": "Buscar membros pelo nome...",
-    "subscribers_no_results": "Nenhum membro correspondente",
     "subscribers_remove_tooltip": "Remover",
     "section_schedule": "Agendamento",
     "section_trigger_kind": "Acionador",
@@ -544,7 +540,6 @@
     "cancel": "Cancelar",
     "confirm": "Desativar",
     "disabling": "Desativando...",
-    "batch_result": "Desativadas: {{succeeded}}. Falhas: {{failed}}.",
     "scopes": {
       "active": "Aguardando ou em execução",
       "all": "Todas as retomadas",

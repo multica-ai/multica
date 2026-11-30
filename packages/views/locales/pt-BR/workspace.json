@@ -7,9 +7,6 @@
     "submit": "Criar espaço de trabalho",
     "submitting": "Criando...",
     "errors": {
-      "slug_format": "Apenas letras minúsculas, números e hífens",
-      "slug_taken": "Essa URL de espaço de trabalho já está em uso.",
-      "slug_reserved": "Essa URL de espaço de trabalho é reservada e não pode ser usada.",
       "slug_conflict_toast": "Escolha uma URL de espaço de trabalho diferente",
       "create_failed": "Falha ao criar o espaço de trabalho"
     }
@@ -18,8 +15,7 @@
     "back": "Voltar",
     "log_out": "Sair",
     "title": "Boas-vindas ao Multica",
-    "description": "Um espaço de trabalho onde você e seus colegas de equipe de IA trabalham lado a lado — assumindo tarefas, deixando comentários e compartilhando o mesmo contexto.",
-    "invite_hint": "Você pode convidar colegas de equipe assim que seu espaço de trabalho estiver pronto."
+    "description": "Um espaço de trabalho onde você e seus colegas de equipe de IA trabalham lado a lado — assumindo tarefas, deixando comentários e compartilhando o mesmo contexto."
   },
   "creation_disabled": {
     "title": "A criação de espaços de trabalho está desativada",

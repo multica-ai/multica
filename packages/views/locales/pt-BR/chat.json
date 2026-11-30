@@ -36,7 +36,6 @@
     "placeholder_named": "Mensagem para {{name}}...",
     "placeholder_default": "Comece uma mensagem...",
     "send_tooltip": "Enviar",
-    "queue_send_tooltip": "Enfileirar mensagem",
     "stop_tooltip": "Parar",
     "send_failed_toast": "Falha ao enviar a mensagem",
     "send_blocked_toast": "Mensagem não enviada — você não tem mais permissão para usar este agente",
@@ -129,16 +128,12 @@
     },
     "stop_dialog": {
       "title": "Parar esta execução?",
-      "description_with_title": "Isso cancelará a execução atual do agente em \"{{title}}\". A saída parcial permanecerá no chat.",
-      "description_default": "Isso cancelará a execução atual do agente. A saída parcial permanecerá no chat.",
       "cancel": "Manter em execução",
       "confirm": "Parar execução",
       "confirming": "Parando..."
     },
     "delete_dialog": {
       "title": "Excluir chat",
-      "description_with_title": "\"{{title}}\" e suas mensagens serão removidos permanentemente. Esta ação não pode ser desfeita.",
-      "description_default": "Esta sessão de chat e suas mensagens serão excluídas permanentemente. Esta ação não pode ser desfeita.",
       "cancel": "Cancelar",
       "confirm": "Excluir",
       "confirming": "Excluindo..."
@@ -167,13 +162,7 @@
   },
   "empty_state": {
     "first_time_title": "Converse com seus agentes",
-    "first_time_intro": "✨ Eles conhecem seu espaço de trabalho —",
-    "first_time_pillars": "tarefas, projetos, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Peça um resumo, planeje seu dia ou repasse uma tarefa rápida.",
-    "returning_title_named": "Oi, eu sou {{name}}",
-    "returning_title_default": "Bem-vindo ao Multica",
-    "returning_subtitle": "Experimente perguntar",
     "chat_with_named": "Conversar com {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +242,6 @@
     "you_prefix": "Você: ",
     "no_messages": "Nenhuma mensagem ainda",
     "no_response_preview": "Nenhuma resposta em texto",
-    "quick_agents": "Agentes frequentes",
     "add": "Adicionar",
     "waiting": "Aguardando resposta",
     "pin": "Fixar",
