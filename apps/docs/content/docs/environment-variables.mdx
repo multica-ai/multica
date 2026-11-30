@@ -74,8 +74,7 @@ Adding KMS-wrapped data keys, rotation, rollout, and rollback (`./agent_secrets 
 | `MULTICA_APP_URL` | falls back to `FRONTEND_ORIGIN` | User-reachable web URL; CLI sign-in and account-link URLs use it |
 | `MULTICA_PUBLIC_URL` | empty | Public API URL; used for webhook URLs and runtime connection instructions |
 | `MULTICA_DAEMON_SERVER_URL` | falls back to `MULTICA_PUBLIC_URL`, then `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | Server URL the API process inserts into `multica setup self-host`; set it when daemons reach the API at a different URL than the public webhook URL |
-| `CORS_ALLOWED_ORIGINS` | empty | Extra allowed HTTP origins, comma-separated |
-| `ALLOWED_ORIGINS` | falls back to CORS / frontend origins | WebSocket origin allowlist, comma-separated |
+| `CORS_ALLOWED_ORIGINS` | falls back to `FRONTEND_ORIGIN` | Allowed browser origins, comma-separated; governs both HTTP CORS and the WebSocket origin check. Setting it replaces `FRONTEND_ORIGIN` in the allowlist, so include the frontend origin as well |
 | `COOKIE_DOMAIN` | empty | Required when the frontend and API use different hosts and the browser talks to the API domain directly; keep empty for single-domain deployments |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web app from `/api/config` at runtime (backend restart required, no web rebuild) |
 

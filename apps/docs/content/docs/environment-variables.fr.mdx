@@ -74,8 +74,7 @@ L'ajout de clés de données encapsulées par KMS, la rotation, le déploiement 
 | `MULTICA_APP_URL` | se rabat sur `FRONTEND_ORIGIN` | URL web accessible aux utilisateurs ; utilisée par les URL de connexion du CLI et de liaison de compte |
 | `MULTICA_PUBLIC_URL` | vide | URL publique de l'API ; utilisée pour les URL de webhook et les instructions de connexion des runtimes |
 | `MULTICA_DAEMON_SERVER_URL` | se rabat sur `MULTICA_PUBLIC_URL`, puis sur `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL du serveur que le processus API insère dans `multica setup self-host` ; définissez-la lorsque les daemons joignent l'API via une URL différente de l'URL publique des webhooks |
-| `CORS_ALLOWED_ORIGINS` | vide | Origines HTTP supplémentaires autorisées, séparées par des virgules |
-| `ALLOWED_ORIGINS` | se rabat sur les origines CORS / frontend | Liste des origines WebSocket autorisées, séparées par des virgules |
+| `CORS_ALLOWED_ORIGINS` | se rabat sur `FRONTEND_ORIGIN` | Origines navigateur autorisées, séparées par des virgules ; s’appliquent à la fois au CORS HTTP et à la vérification d’origine WebSocket. Une fois définie, elle remplace `FRONTEND_ORIGIN` : incluez aussi l’origine du frontend |
 | `COOKIE_DOMAIN` | vide | Obligatoire lorsque le frontend et l'API utilisent des hôtes différents et que le navigateur communique directement avec le domaine de l'API ; laissez vide pour les déploiements sur un seul domaine |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Définir à `true` sur les déploiements LAN auto-hébergés pour autoriser les adresses IPv4 RFC 1918 strictement analysées (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) comme hôtes de rappel de connexion CLI depuis le navigateur, en plus de la boucle locale (`localhost`, `127.0.0.1`, `[::1]`). Lu par l'application web depuis `/api/config` à l'exécution (redémarrage du backend requis, sans reconstruire le web) |
 

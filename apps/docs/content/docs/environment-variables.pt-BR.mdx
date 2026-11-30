@@ -74,8 +74,7 @@ A adição de chaves de dados protegidas por KMS, rotação, rollout e rollback 
 | `MULTICA_APP_URL` | recai em `FRONTEND_ORIGIN` | URL web acessível pelo usuário; usada pelo login da CLI e links de vinculação de conta |
 | `MULTICA_PUBLIC_URL` | vazio | URL pública da API; usada para URLs de webhook e instruções de conexão de runtimes |
 | `MULTICA_DAEMON_SERVER_URL` | recai em `MULTICA_PUBLIC_URL`, depois `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL de servidor que o processo da API insere em `multica setup self-host`; defina quando os daemons alcançam a API por uma URL diferente da URL pública de webhook |
-| `CORS_ALLOWED_ORIGINS` | vazio | Origens HTTP extras permitidas, separadas por vírgula |
-| `ALLOWED_ORIGINS` | recai nas origens de CORS / frontend | Lista de permissão de origens WebSocket, separadas por vírgula |
+| `CORS_ALLOWED_ORIGINS` | recai em `FRONTEND_ORIGIN` | Origens de navegador permitidas, separadas por vírgula; valem tanto para o CORS HTTP quanto para a verificação de origem do WebSocket. Quando definida, substitui `FRONTEND_ORIGIN`, então inclua também a origem do frontend |
 | `COOKIE_DOMAIN` | vazio | Necessária quando o frontend e a API usam hosts diferentes e o navegador fala diretamente com o domínio da API; mantenha vazia em implantações de domínio único |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Defina como `true` em implantações self-hosted em LAN para permitir endereços IPv4 RFC 1918 estritamente validados (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) como hosts de callback de login da CLI no navegador, além de loopback (`localhost`, `127.0.0.1`, `[::1]`). Lida pelo app web em `/api/config` em tempo de execução (requer reiniciar o backend, sem rebuild do web) |
 

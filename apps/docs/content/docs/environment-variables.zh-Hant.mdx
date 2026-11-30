@@ -74,8 +74,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 使用者可訪問的 Web 地址；CLI 登入和帳號繫結連結使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公網 API 地址；用於 webhook URL 和執行時連線說明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 程序寫入 `multica setup self-host` 命令的服務端地址；守護程序訪問 API 的地址與公網 webhook 地址不同時設定 |
-| `CORS_ALLOWED_ORIGINS` | 空 | 額外允許的 HTTP origin，逗號分隔 |
-| `ALLOWED_ORIGINS` | 回退到 CORS / 前端地址 | WebSocket origin 白名單，逗號分隔 |
+| `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允許的瀏覽器 origin，逗號分隔；同時用於 HTTP CORS 和 WebSocket origin 校驗。設定後會取代 `FRONTEND_ORIGIN`，需要把前端地址一起寫進去 |
 | `COOKIE_DOMAIN` | 空 | 前後端不同 host 且瀏覽器直接訪問 API 域時必須設定；單域部署保持為空 |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自託管區域網部署可設為 `true`，在回環地址（`localhost`、`127.0.0.1`、`[::1]`）之外額外允許嚴格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作為瀏覽器 CLI 登入回呼主機。Web 應用執行時從 `/api/config` 讀取，修改後重啟後端即可，無需重建前端 |
 
