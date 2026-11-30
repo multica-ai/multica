@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -37,7 +38,8 @@ const (
 	maxOutboundPhotoBytes = 10 << 20
 	maxOutboundFileBytes  = 50 << 20
 	// attachmentBudget bounds one reply's whole delivery — every object read
-	// and every upload. Nothing waits on it.
+	// and every upload, and the notice's wait for a rate limit to lift.
+	// Nothing waits on it.
 	attachmentBudget = 5 * time.Minute
 	// maxConcurrentAttachmentDeliveries bounds the deliveries in flight, and
 	// with them the goroutines and the resident bytes (one object at a time
@@ -121,10 +123,17 @@ func (o *Outbound) deliverAttachments(ctx context.Context, reply *terminalReply)
 		return
 	}
 	o.spawn(func() {
-		defer func() { <-attachmentSlots }()
+		release := sync.OnceFunc(func() { <-attachmentSlots })
+		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), attachmentBudget)
 		defer cancel()
-		o.sendAttachments(ctx, rows, target)
+		failed, backoff := o.sendAttachments(ctx, api, rows, target)
+		// The slot bounds the uploads and the bytes they hold. The notice
+		// holds neither, so it gives the slot back before it waits.
+		release()
+		if failed > 0 {
+			o.tellUserAfter(ctx, api, target, attachmentNoticeText, backoff)
+		}
 	})
 }
 
@@ -151,33 +160,98 @@ func (o *Outbound) lookupAttachments(ctx context.Context, messageID, workspaceID
 	return nil, err
 }
 
-// sendAttachments delivers every file bound to one reply. Files are
-// independent: one that fails does not stop the rest.
-func (o *Outbound) sendAttachments(ctx context.Context, rows []db.Attachment, target replyTarget) {
-	api := newBotAPI(o.apiBase, target.botToken, o.client)
-	failed := 0
-	for _, row := range rows {
-		if err := o.sendAttachment(ctx, api, row, target); err != nil {
-			failed++
-			o.logger.WarnContext(ctx, "telegram outbound: attachment not confirmed delivered",
-				"error", err, "attachment_id", uuidText(row.ID), "content_type", row.ContentType, "size_bytes", row.SizeBytes)
+// sendAttachments delivers every file bound to one reply and reports how many
+// were not confirmed delivered. Files are independent: one that fails does
+// not stop the rest. A 429 is not ignored, though: Telegram limits a bot per
+// chat, so the next file would be refused the same way. A short backoff the
+// upload's own retry did not clear is waited out before the next file; one
+// past attachmentRetryLimit stops the delivery, the files after it counted as
+// not delivered. Either way the backoff still owed is returned for the notice
+// to wait out.
+func (o *Outbound) sendAttachments(ctx context.Context, api *botAPI, rows []db.Attachment, target replyTarget) (failed int, backoff time.Duration) {
+	for i, row := range rows {
+		if backoff > 0 {
+			if o.wait(ctx, backoff) != nil {
+				o.logger.WarnContext(ctx, "telegram outbound: delivery budget ran out, remaining attachments not sent",
+					"attachments", len(rows)-i)
+				return failed + len(rows) - i, backoff
+			}
+			backoff = 0
 		}
+		err := o.sendAttachment(ctx, api, row, target)
+		if err == nil {
+			continue
+		}
+		failed++
+		o.logger.WarnContext(ctx, "telegram outbound: attachment not confirmed delivered",
+			"error", err, "attachment_id", uuidText(row.ID), "content_type", row.ContentType, "size_bytes", row.SizeBytes)
+		retry, ok := retryAfter(err)
+		if !ok {
+			continue
+		}
+		if retry > attachmentRetryLimit {
+			if rest := len(rows) - i - 1; rest > 0 {
+				o.logger.WarnContext(ctx, "telegram outbound: chat is rate limited, remaining attachments not sent",
+					"attachments", rest, "retry_after", retry)
+				failed += rest
+			}
+			return failed, retry
+		}
+		backoff = retry
 	}
-	if failed > 0 {
-		o.tellUser(ctx, api, target, attachmentNoticeText)
-	}
+	return failed, backoff
 }
 
 // tellUser puts a notice into the conversation, best effort and on its own
 // short budget: every caller is already on a path where something went wrong.
 func (o *Outbound) tellUser(ctx context.Context, api *botAPI, target replyTarget, text string) {
-	ctx, cancel := o.recordContext(ctx)
+	sendCtx, cancel := o.recordContext(ctx)
 	defer cancel()
-	if _, err := api.SendMessage(ctx, sendMessageParams{
-		ChatID: target.chatID, Text: text, MessageThreadID: target.threadID,
-	}); err != nil {
+	if err := o.sendNotice(sendCtx, api, target, text); err != nil {
 		o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file", "error", err)
 	}
+}
+
+// tellUserAfter is tellUser at the end of a delivery, where the chat may be
+// rate limited: it first waits out the backoff the uploads ran into, then one
+// 429 on the notice itself. A 429 means nothing was posted, so the notice
+// cannot land twice. A notice sent without waiting keeps tellUser's own
+// budget, so a delivery whose uploads used up the budget still says so; one
+// sent after a wait stays inside the delivery's budget, which the wait was
+// already counted against.
+func (o *Outbound) tellUserAfter(ctx context.Context, api *botAPI, target replyTarget, text string, backoff time.Duration) {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		budget := o.recordContext
+		if backoff > 0 {
+			if o.wait(ctx, backoff) != nil {
+				o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file, the chat's rate limit outlasted the delivery budget",
+					"retry_after", backoff)
+				return
+			}
+			budget = func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, deliveryRecordTimeout)
+			}
+		}
+		sendCtx, cancel := budget(ctx)
+		err = o.sendNotice(sendCtx, api, target, text)
+		cancel()
+		retry, ok := retryAfter(err)
+		if !ok {
+			break
+		}
+		backoff = retry
+	}
+	if err != nil {
+		o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file", "error", err)
+	}
+}
+
+func (o *Outbound) sendNotice(ctx context.Context, api *botAPI, target replyTarget, text string) error {
+	_, err := api.SendMessage(ctx, sendMessageParams{
+		ChatID: target.chatID, Text: text, MessageThreadID: target.threadID,
+	})
+	return err
 }
 
 // sendAttachment carries one file from object storage into the chat. A photo
