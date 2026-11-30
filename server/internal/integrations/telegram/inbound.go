@@ -68,8 +68,6 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		}
 		return &inboundMedia{Kind: channel.MsgTypeImage, FileID: best.FileID, FileUniqueID: best.FileUniqueID,
 			MimeType: "image/jpeg", FileSize: best.FileSize, Placeholder: "[Image]"}
-	case m.Document != nil:
-		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	case m.Video != nil:
 		return fileRefMedia(channel.MsgTypeVideo, m.Video, "[Video]")
 	case m.VideoNote != nil:
@@ -80,6 +78,8 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		return fileRefMedia(channel.MsgTypeAudio, m.Audio, "[Audio]")
 	case m.Voice != nil:
 		return fileRefMedia(channel.MsgTypeAudio, m.Voice, "[Voice message]")
+	case m.Document != nil:
+		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	}
 	return nil
 }
