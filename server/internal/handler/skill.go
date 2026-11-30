@@ -2160,18 +2160,16 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 	}
 	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
 	if err != nil {
-		var notFoundErr error
-		if spec.skillDir == "" {
-			notFoundErr = fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
-				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref)
-		} else {
-			notFoundErr = fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
+		if !isRawFileNotFound(err) {
+			return nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s): %w",
 				skillMdPath, spec.owner, spec.repo, spec.ref, err)
 		}
-		if isRawFileNotFound(err) {
-			return nil, wrapImportInputError(notFoundErr)
+		if spec.skillDir == "" {
+			return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
+				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref))
 		}
-		return nil, notFoundErr
+		return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
+			skillMdPath, spec.owner, spec.repo, spec.ref, err))
 	}
 
 	name, description := skillpkg.ParseSkillFrontmatter(string(skillMdBody))

@@ -1046,9 +1046,12 @@ func TestFetchFromGitHub_ErrorClassification(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error when upstream returns 500")
 		}
-		status, _ := importSkillErrorResponse(context.Background(), err)
+		status, msg := importSkillErrorResponse(context.Background(), err)
 		if status != http.StatusBadGateway {
 			t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+		}
+		if want := "could not fetch SKILL.md from GitHub (acme/skills@main): HTTP 500"; msg != want {
+			t.Fatalf("message = %q, want %q", msg, want)
 		}
 	})
 
