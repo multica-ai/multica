@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "下載連結獲取失敗，請稍後重試。",
+    "preparing_download": "準備檔案中…",
+    "download_ready": "{{filename}} 已準備好",
+    "save_file": "儲存",
     "copy_contents": "複製全文",
     "contents_copied": "已複製全文",
     "copy_failed": "無法複製全文",
@@ -64,6 +67,7 @@
     "preview_too_large": "檔案太大，無法線上預覽，請下載檢視。",
     "preview_unsupported": "該檔案型別暫不支援預覽。",
     "close": "關閉",
+    "back": "返回",
     "open_in_new_tab": "在新標籤頁開啟",
     "remove": "移除附件",
     "previous": "上一個",

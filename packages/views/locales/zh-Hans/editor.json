@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "下载链接获取失败，请稍后重试。",
+    "preparing_download": "准备文件中...",
+    "download_ready": "{{filename}} 已准备好",
+    "save_file": "保存",
     "copy_contents": "复制全文",
     "contents_copied": "已复制全文",
     "copy_failed": "无法复制全文",
@@ -64,6 +67,7 @@
     "preview_too_large": "文件太大，无法在线预览，请下载查看。",
     "preview_unsupported": "该文件类型暂不支持预览。",
     "close": "关闭",
+    "back": "返回",
     "open_in_new_tab": "在新标签页打开",
     "remove": "移除附件",
     "previous": "上一个",
