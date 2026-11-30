@@ -1,0 +1,27 @@
+{
+  "page": {
+    "breadcrumb": "Công việc của tôi",
+    "workspace_fallback": "Không gian làm việc",
+    "empty_title": "Chưa có công việc nào",
+    "empty_description": "Các công việc được giao cho bạn, do bạn tạo, hoặc liên quan đến agent và squad của bạn sẽ xuất hiện ở đây."
+  },
+  "header": {
+    "scope": {
+      "all_label": "Tất cả",
+      "agents_description": "Các công việc được giao cho agent và squad của tôi"
+    },
+    "issue_count_other": "{{count}} công việc",
+    "grouping": "Nhóm theo",
+    "group_status": "Trạng thái",
+    "group_assignee": "Người được giao",
+    "ordering": "Thứ tự",
+    "ascending": "Tăng dần",
+    "descending": "Giảm dần",
+    "view_board": "Xem dạng bảng",
+    "view_label": "Chế độ xem",
+    "sort_manual": "Thủ công"
+  },
+  "errors": {
+    "move_failed": "Không di chuyển được công việc"
+  }
+}
