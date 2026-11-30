@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/email"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -50,7 +51,9 @@ func (a emailNotifierQueries) GetWorkspaceSlug(ctx context.Context, wsID pgtype.
 // CanSeeIssue applies the same project visibility the inbox applies when it
 // is read (projectaccess.ForMember): a guest sees only its projects' issues
 // and nothing outside a project, anyone else every issue outside the private
-// projects they are not in.
+// projects they are not in. An account the instance's access gate refuses
+// (ACCESS_ALLOWED_EMAILS, temporary disables) is emailed nothing, as it can
+// open nothing.
 func (a emailNotifierQueries) CanSeeIssue(ctx context.Context, wsID, userID pgtype.UUID, issueID string) (bool, error) {
 	member, err := a.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userID,
@@ -60,6 +63,12 @@ func (a emailNotifierQueries) CanSeeIssue(ctx context.Context, wsID, userID pgty
 		return false, nil
 	}
 	if err != nil {
+		return false, err
+	}
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(userID), ""); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			return false, nil
+		}
 		return false, err
 	}
 	hidden, err := projectaccess.ForMember(ctx, a.q, member)

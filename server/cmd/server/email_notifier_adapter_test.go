@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -67,6 +68,42 @@ func TestEmailNotifierCanSeeIssue(t *testing.T) {
 				t.Fatalf("CanSeeIssue = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An account outside ACCESS_ALLOWED_EMAILS can open nothing on the instance,
+// so it is emailed nothing either, though it is still a member.
+func TestEmailNotifierCanSeeIssueRespectsAccessAllowlist(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	f.WorkspaceID = f.Workspace(t, "Email allowlist", "email-allowlist-"+uuid.NewString())
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	allowed := f.User(t, "Allowed", "allowed-"+uuid.NewString()[:8]+"@allowed.test")
+	f.Member(t, f.WorkspaceID, allowed, "member")
+	refused := f.User(t, "Refused", "refused-"+uuid.NewString()[:8]+"@elsewhere.test")
+	f.Member(t, f.WorkspaceID, refused, "member")
+	issue := f.Issue(t, "Allowlisted issue")
+
+	q := db.New(testPool)
+	allowlist, err := auth.ParseAccessAllowlist("*@allowed.test", accessAllowlistEmailLookup(q))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(allowlist)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	a := emailNotifierQueries{q: q}
+	ws := mustParseUUID(t, f.WorkspaceID)
+	for user, want := range map[string]bool{allowed: true, refused: false} {
+		got, err := a.CanSeeIssue(context.Background(), ws, mustParseUUID(t, user), issue)
+		if err != nil {
+			t.Fatalf("CanSeeIssue: %v", err)
+		}
+		if got != want {
+			t.Errorf("CanSeeIssue(%s) = %v, want %v", user, got, want)
+		}
 	}
 }
 
