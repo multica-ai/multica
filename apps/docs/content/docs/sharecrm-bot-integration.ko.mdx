@@ -124,7 +124,7 @@ Multica Cloud에서는 이 연동이 이미 사용 가능합니다 — 이 섹�
 2. API를 재시작합니다. 키가 설정되기 전까지 **설정 → 메신저 → ShareCRM**에 "ShareCRM integration not enabled" 안내가 표시되고 **Connect ShareCRM** 진입점도 숨겨진 상태로 남습니다.
 
 <Callout type="info">
-키는 정확히 32바이트로 디코딩되어야 합니다 — `openssl rand -base64 32`로 가능합니다. 장기 시크릿으로 취급하세요. 교체하거나 분실하면 저장된 자격 증명을 복호화할 수 없어 모든 봇을 다시 연결해야 합니다. "계정 연결" 링크는 웹 앱 URL(`MULTICA_APP_URL`, 미설정 시 `FRONTEND_ORIGIN`)로 만들어집니다 — 일반 배포에는 이미 있으므로 채팅 쪽 추가 설정은 없습니다. 멤버가 바인드 링크를 열 때 브라우저에서 해당 URL에 접근할 수 있어야 합니다.
+키는 정확히 32바이트로 디코딩되어야 합니다 — `openssl rand -base64 32`로 가능합니다. 장기 시크릿으로 취급하세요. 분실하면 저장된 자격 증명을 복호화할 수 없어 모든 봇을 다시 연결해야 합니다. 교체할 때는 이전 키를 `MULTICA_SHARECRM_SECRET_KEY_PREVIOUS`로, 새 키를 `MULTICA_SHARECRM_SECRET_KEY`로 설정합니다. 기존 App Secret은 계속 열리고, 새로 저장하는 값은 현재 키로 봉인됩니다. "계정 연결" 링크는 웹 앱 URL(`MULTICA_APP_URL`, 미설정 시 `FRONTEND_ORIGIN`)로 만들어집니다 — 일반 배포에는 이미 있으므로 채팅 쪽 추가 설정은 없습니다. 멤버가 바인드 링크를 열 때 브라우저에서 해당 URL에 접근할 수 있어야 합니다.
 </Callout>
 
 같은 App ID는 동시에 **하나의** 활성 SSE 연결만 가질 수 있습니다. Multica channel supervisor는 installation마다 임대를 걸어 단일 백엔드 레플리카가 연결을 소유합니다. 여러 레플리카에서는 임대를 가진 레플리카만 스트림을 유지합니다.

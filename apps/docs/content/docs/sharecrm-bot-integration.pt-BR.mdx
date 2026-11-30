@@ -1,0 +1,136 @@
+---
+title: Integração com o bot do ShareCRM
+description: Conecte um agente do Multica ao seu próprio bot do ShareCRM — crie as credenciais na plataforma aberta do ShareCRM, cole o App ID e o App Secret no Multica e então envie uma DM, mencione o bot com @ em um grupo ou digite /issue de dentro do ShareCRM.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Conecte qualquer [agente](/agents) a um bot do ShareCRM e a equipe pode trabalhar com ele de dentro do ShareCRM — envie uma DM ao bot, mencione-o com `@` em um grupo ou digite `/issue` para abrir uma [tarefa do Multica](/issues) sem abrir o aplicativo.
+
+O suporte ao ShareCRM é [mantido pela comunidade](/community-maintained): ele entra em todas as versões, mas não tem SLA oficial de suporte. Relate problemas nas [issues do GitHub](https://github.com/multica-ai/multica/issues).
+
+O ShareCRM usa o modelo **bring-your-own-app (BYO)**: um administrador do espaço de trabalho cria as credenciais do bot na plataforma aberta do ShareCRM e as cola no Multica. Cada agente recebe **o seu próprio** bot do ShareCRM — assim vários agentes podem ter bots distintos, mencionados com `@` separadamente, na mesma organização. (Isso difere do [Lark](/lark-bot-integration), em que a vinculação é um fluxo de escanear para instalar.)
+
+A configuração completa está abaixo e leva cerca de cinco minutos. Você termina com duas credenciais para colar no Multica:
+
+- um **App ID** — o client id da aplicação do bot
+- um **App Secret** — o client secret da aplicação do bot
+
+Opcionalmente, implantações em nuvem privada também podem definir uma **URL base da API** (o padrão é `https://open.fxiaoke.com`).
+
+## Configurar o bot do ShareCRM
+
+### 1. Criar as credenciais do bot na plataforma aberta do ShareCRM
+
+1. Abra a [plataforma aberta do ShareCRM](https://open.fxiaoke.com) (ou o console da sua nuvem privada) com uma conta de administrador.
+2. Crie (ou abra) a aplicação de bot pela qual o Multica vai se conectar.
+3. Copie o **App ID** e o **App Secret** da aplicação.
+4. Confirme que o bot pode receber mensagens (DM e menções com `@` em grupos) e enviar respostas. O Multica se conecta **para fora** por uma sessão SSE de longa duração — você **não** configura uma URL pública de webhook para o chat.
+
+Isso é tudo o que o Multica precisa no nível da plataforma:
+
+| Configuração | Por que existe |
+|---|---|
+| **Aplicação de bot** | Emite o App ID / App Secret que o Multica usa para autenticar. |
+| **Receber mensagens** | Para o bot receber mensagens 1:1 e mensagens de grupo que o mencionam com `@` (o ShareCRM filtra a entrega no grupo antes de o Multica ver o evento). |
+| **Enviar mensagens** | Permite que o bot publique respostas do agente e avisos proativos de volta no mesmo chat. |
+| **Conexão longa SSE** | O Multica disca para fora e mantém uma conexão de push — **nenhum webhook público / URL** é necessário para o chat de entrada. |
+
+Não há **URL de webhook do lado do Multica nem URL de redirecionamento OAuth**, porque o Multica se conecta para fora via SSE e o BYO não usa OAuth.
+
+<Callout type="info">
+O ShareCRM não tem indicador nativo de digitação, então — como no DingTalk — o bot publica um aviso curto de "trabalhando nisso" quando começa, e a resposta completa segue quando o agente termina. Uma sequência rápida de mensagens é agrupada em um único aviso.
+</Callout>
+
+### 2. Conectar no Multica
+
+1. Abra o agente em **Agentes → _seu agente_** → aba **Integrações** (ou a seção **Integrações** na barra lateral).
+2. Clique em **Conectar ShareCRM**.
+3. Cole o **App ID** e o **App Secret**. Deixe a **URL base da API** vazia para a nuvem pública, ou informe o host da nuvem privada se precisar.
+4. Clique em **Conectar**. O Multica valida as credenciais emitindo um token contra a URL base da API.
+5. O agente mostra **Conectado ao ShareCRM**. O bot agora escuta na sua própria conexão SSE.
+
+<Callout type="warning">
+As duas credenciais precisam ser da **mesma** aplicação de bot do ShareCRM, e essa aplicação corresponde a exatamente **um** agente. Conectar um App ID que já está conectado a outro agente ou espaço de trabalho é recusado. Para mover um bot para outro agente, desconecte-o primeiro; reconectar um agente com um **novo** App ID atualiza o bot desse agente no lugar.
+</Callout>
+
+<Callout type="info">
+Configurando isso para **vários agentes**? Repita o fluxo inteiro uma vez por agente — cada agente recebe o próprio App ID / App Secret, e eles aparecem como bots separados.
+</Callout>
+
+## O que a integração faz
+
+| Superfície | Comportamento |
+|---|---|
+| **Agente → Integrações** | Proprietários e administradores veem **Conectar ShareCRM**; depois de conectado, vira um selo **Conectado ao ShareCRM** com um controle de **Desconectar**. |
+| **DM para o bot** | Um membro do espaço de trabalho envia mensagem ao bot em um chat 1:1. A conversa vira uma sessão de [chat](/chat) do Multica com o agente; toda mensagem é lida. |
+| **Menção com @ em um grupo** | Adicione o bot ao grupo e mencione-o com `@`. Só as mensagens que o ShareCRM entrega ao bot são lidas — o bot não escuta o grupo inteiro. |
+| **Imagens** | Mensagens diretas e chats em grupo podem incluir imagens (PNG, JPEG, GIF, WebP, BMP). Arquivos e áudio não são encaminhados ao agente. |
+| **Comando `/help`** | Envie `/help` para listar `/help`, `/new`, `/clear` e `/issue`. O Multica responde diretamente sem criar um Chat ou uma execução nem alterar o Chat ativo. |
+| **Comando `/issue`** | Começar uma mensagem com `/issue <título>` cria uma tarefa do Multica diretamente a partir do que você escreveu, atribuída a você, e publica o ID e o título da tarefa de volta na mesma conversa. Coloque a descrição nas linhas seguintes. Imagens na mesma mensagem também são adicionadas à tarefa como anexos. O comando em si não aparece no Chat do Multica; a tarefa criada é o resultado registrado no Multica. |
+| **Comando `/new`** | Envie `/new` para criar um Chat vazio no Multica e direcionar as mensagens seguintes do ShareCRM para ele. Envie `/new <sua mensagem>` para criar o Chat e usar essa mensagem como o primeiro turno. O Chat anterior continua salvo e utilizável no Multica. |
+| **Comando `/clear`** | Envie `/clear` para manter o Chat atual do Multica e aplicar um contexto novo, visível ao agente, na próxima mensagem. Envie `/clear <sua mensagem>` para usar essa mensagem como o primeiro turno depois do limite. O histórico completo do Chat continua visível no Multica. |
+| **Resposta** | A resposta do agente é publicada de volta no mesmo chat 1:1 ou grupo como texto simples (o Markdown é removido na entrega). |
+
+## Usar o bot (membros)
+
+### Primeira mensagem: vincular sua conta
+
+Na primeira vez que você envia uma **DM** ao bot, ele responde com um pedido para **vincular sua conta**, apontando para a página **/sharecrm/bind** dentro do produto. Abra o link, entre no Multica, e sua identidade do ShareCRM fica vinculada à sua participação no Multica — é isso que permite ao agente agir como você (por exemplo, `/issue` registra a tarefa no seu nome). O link é de uso único e expira em cerca de 15 minutos. Enviar outra mensagem dentro de cerca de um minuto aponta de volta para o link já enviado, em vez de emitir um novo; depois dessa janela, envie de novo para receber um link novo. Links de vínculo nunca são publicados em grupos — abra um 1:1 primeiro.
+
+Se você primeiro menciona o bot com `@` em um **grupo** sem estar vinculado, ele responde no grupo pedindo que você abra um chat 1:1. Links de vínculo nunca são publicados em grupos (são credenciais ao portador; só a conversa 1:1 recebe a URL).
+
+<Callout type="warning">
+Só **membros do espaço de trabalho** podem usar o bot. Se você não for membro, ou pular o vínculo de identidade, o bot não executa — sua mensagem é descartada (registrada para auditoria, sem o conteúdo).
+</Callout>
+
+### Chat e comandos
+
+- **Em um grupo** — adicione o bot ao grupo e então `@seu-bot <sua mensagem>`. Mencione de novo a cada continuação (o bot só recebe as mensagens que o ShareCRM encaminha para ele).
+- **Em um chat 1:1** — abra o bot e envie a mensagem diretamente; não precisa de menção, toda mensagem é lida.
+- **Enviar imagens** — anexe imagens PNG, JPEG, GIF, WebP ou BMP em uma DM ou menção com `@` no grupo (até 8 imagens, 10 MB cada). Arquivos e áudio não são suportados. As respostas do agente continuam em texto simples.
+- **Listar comandos** — envie `/help` para listar `/help`, `/new`, `/clear` e `/issue`. O Multica responde diretamente sem criar um Chat ou uma execução nem alterar o Chat ativo.
+- **Abrir uma tarefa** — envie `/issue o redirecionamento de login quebra no Safari`; acrescente a descrição nas linhas seguintes se precisar. Imagens na mesma mensagem são anexadas à tarefa. O Multica cria a tarefa de forma síncrona e publica o ID e o título de volta no chat.
+- **Iniciar um novo Chat** — envie `/new` para criar um Chat vazio no Multica e direcionar as mensagens seguintes do ShareCRM para ele, ou `/new <sua mensagem>` para usar essa mensagem como o primeiro turno. O Chat anterior continua salvo e utilizável no Multica.
+- **Limpar o contexto** — envie `/clear` para manter o Chat atual do Multica e aplicar um contexto novo, visível ao agente, na próxima mensagem, ou `/clear <sua mensagem>` para usar essa mensagem como o primeiro turno depois do limite. O histórico completo do Chat continua visível no Multica.
+
+## Gerenciar e desconectar
+
+A gestão do espaço de trabalho fica em **Configurações → Mensagens → ShareCRM**:
+
+- **Bots conectados** lista cada bot do espaço de trabalho e o agente ao qual está vinculado (visível para todos os membros).
+- **Desconectar** é **somente proprietário / administrador**. Ele impede o bot de receber mensagens do ShareCRM e encerra a conexão; o registro da instalação é mantido para auditoria, e você pode reconectar depois.
+
+## Permissões
+
+- **Conectar / desconectar** exigem **proprietário** ou **administrador** do espaço de trabalho.
+- **Falar com o bot** exige ser membro do espaço de trabalho, com uma identidade do ShareCRM vinculada e permissão para executar o agente de destino. Mensagens que falham nessas verificações são recusadas.
+- O corpo das mensagens descartadas nunca é armazenado — só um motivo de descarte, para auditoria.
+
+## Configuração auto-hospedada [#self-host-setup]
+
+No Multica Cloud a integração já está disponível — pule esta seção.
+
+Na auto-hospedagem, o ShareCRM fica **desligado até você definir uma chave de criptografia em repouso**. A chave criptografa o App Secret de cada bot antes de ele chegar ao banco; o App ID continua sendo o identificador de roteamento, que não é secreto, da instalação. O BYO **não** precisa de client id/secret OAuth no nível da implantação — cada instalação usa as credenciais que o administrador cola.
+
+1. Gere uma chave de 32 bytes e defina-a no servidor da API:
+
+   ```dotenv
+   MULTICA_SHARECRM_SECRET_KEY=<base64-encoded 32-byte key>
+   ```
+
+   Por exemplo: `openssl rand -base64 32`.
+
+2. Reinicie a API. Enquanto a chave não estiver definida, **Configurações → Mensagens → ShareCRM** mostra um aviso de "integração ShareCRM não habilitada" e os pontos de entrada **Conectar ShareCRM** ficam ocultos.
+
+<Callout type="info">
+A chave precisa decodificar para exatamente 32 bytes — `openssl rand -base64 32` faz isso. Trate-a como um segredo de longa duração: perdê-la torna as credenciais já armazenadas indecifráveis e obriga a reconectar cada bot. Para rotacionar, defina a chave antiga como `MULTICA_SHARECRM_SECRET_KEY_PREVIOUS` e a nova como `MULTICA_SHARECRM_SECRET_KEY`. Os App Secrets já selados continuam abrindo, e os recém-armazenados são selados com a chave atual. O link de "vincular sua conta" é montado a partir da URL do aplicativo web (`MULTICA_APP_URL`, com fallback para `FRONTEND_ORIGIN`) — uma implantação normal já define isso, então não há nada extra para configurar no chat. Os membros precisam conseguir abrir essa URL no navegador ao resgatar o link de vínculo.
+</Callout>
+
+Um App ID pode manter apenas **uma** conexão SSE ativa por vez. O supervisor de canais do Multica concede o lease de cada instalação para que uma única réplica do backend seja dona da conexão; se você executar várias réplicas, só quem detém o lease mantém o stream.
+
+## Próximos passos
+
+- [Integrações de chat](/channels) — como o motor de canais, as sessões e a autorização funcionam
+- [Agentes](/agents) · [Chat](/chat) · [Tarefas](/issues)
+- [Variáveis de ambiente](/environment-variables) — referência completa de configuração auto-hospedada

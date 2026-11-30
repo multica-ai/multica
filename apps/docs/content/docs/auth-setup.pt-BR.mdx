@@ -1,0 +1,211 @@
+---
+title: Login e cadastro
+description: Configure códigos de verificação por e-mail, login com Google, o escopo de cadastro e restrições de acesso à instância.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+O Multica autentica usuários com códigos de verificação por e-mail por padrão; o OAuth do Google pode ser adicionado em seguida. As restrições de cadastro definem apenas se novas contas podem ser criadas — usuários existentes continuam podendo entrar, a menos que você também configure uma lista de permissão de acesso para toda a instância com `ACCESS_ALLOWED_EMAILS`.
+
+## Códigos de verificação por e-mail [#email-verification-codes]
+
+Depois que o usuário informa um endereço de e-mail, o Multica envia um código de verificação de 6 dígitos. O código vale por 10 minutos; após a confirmação, o navegador recebe um cookie de login.
+
+O e-mail pode ser enviado via Resend ou SMTP. Quando ambos estão configurados, `SMTP_HOST` tem prioridade.
+
+### Usando Resend
+
+<Steps>
+<Step>
+
+Verifique um domínio de envio e crie uma chave de API no [Resend](https://resend.com/).
+
+</Step>
+<Step>
+
+Configure:
+
+```dotenv
+RESEND_API_KEY=re_xxxxxxxxxxxxxxxx
+RESEND_FROM_EMAIL=noreply@example.com
+```
+
+</Step>
+<Step>
+
+Reinicie o serviço de API.
+
+</Step>
+</Steps>
+
+`RESEND_FROM_EMAIL` precisa pertencer a um domínio já verificado no Resend.
+
+### Usando SMTP
+
+No mínimo, configure o host e o endereço do remetente:
+
+```dotenv
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USERNAME=multica
+SMTP_PASSWORD=<password>
+SMTP_FROM_EMAIL=noreply@example.com
+```
+
+Modos de conexão comuns:
+
+| Cenário | Configuração |
+|---|---|
+| Relay anônimo interno | `SMTP_PORT=25`, deixe usuário e senha vazios |
+| STARTTLS | `SMTP_PORT=587`; faz upgrade para TLS por padrão quando o servidor suporta |
+| TLS implícito | `SMTP_PORT=465`, ou defina `SMTP_TLS=implicit` explicitamente |
+
+Se `SMTP_FROM_EMAIL` não estiver definido, o valor recai em `RESEND_FROM_EMAIL`. CAs privadas ou certificados autoassinados exigem adicionar a CA ao trust store do contêiner; `SMTP_TLS_INSECURE=true` pula a verificação de certificado e só deve ser usado temporariamente em uma rede interna confiável.
+
+Alguns relays mais restritivos também exigem um nome EHLO válido:
+
+```dotenv
+SMTP_EHLO_NAME=mail.example.com
+```
+
+### Comportamento sem um serviço de e-mail
+
+O servidor ainda inicia, mas os códigos de verificação e links de convite são gravados apenas no log; nenhum e-mail é enviado. Esse modo serve apenas para desenvolvimento local.
+
+O log de inicialização informa se o modo atual é `Resend API`, `SMTP relay` ou `DEV mode`.
+
+## Código de verificação local fixo
+
+Testes automatizados locais podem definir um código de verificação fixo:
+
+```dotenv
+APP_ENV=development
+MULTICA_DEV_VERIFICATION_CODE=888888
+```
+
+O código precisa ter 6 dígitos. O código fixo é ignorado quando `APP_ENV=production`.
+
+<Callout type="warning">
+Não habilite um código fixo em uma instância acessível publicamente. A combinação de produção é `APP_ENV=production` com `MULTICA_DEV_VERIFICATION_CODE` vazio.
+</Callout>
+
+## Login com Google
+
+<Steps>
+<Step>
+
+Crie um cliente OAuth 2.0 no [Google Cloud Console](https://console.cloud.google.com/).
+
+</Step>
+<Step>
+
+Adicione a URL de callback do frontend do Multica em **URIs de redirecionamento autorizados** (**Authorized redirect URIs**):
+
+```text
+https://multica.example.com/auth/callback
+```
+
+</Step>
+<Step>
+
+Configure:
+
+```dotenv
+GOOGLE_CLIENT_ID=xxxxx.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-xxxxxxxxxxxxxxx
+GOOGLE_REDIRECT_URI=https://multica.example.com/auth/callback
+```
+
+</Step>
+<Step>
+
+Reinicie o serviço de API.
+
+</Step>
+</Steps>
+
+As URLs no Google Console e em `GOOGLE_REDIRECT_URI` precisam ser exatamente iguais, incluindo protocolo, porta e barra final. Depois de configurado, a página de login exibe o botão de entrar com Google; não é necessário refazer o build da imagem do frontend.
+
+## Restrições de cadastro [#signup-restrictions]
+
+Três variáveis juntas definem se uma nova conta pode ser criada:
+
+| Variável | Efeito |
+|---|---|
+| `ALLOWED_EMAILS` | Endereços de e-mail completos permitidos para cadastro, separados por vírgula |
+| `ALLOWED_EMAIL_DOMAINS` | Domínios de e-mail permitidos para cadastro, separados por vírgula |
+| `ALLOW_SIGNUP` | Define se o cadastro é permitido quando nenhuma lista de permissão está configurada; padrão `true` |
+
+A ordem de avaliação é:
+
+1. O e-mail corresponde a `ALLOWED_EMAILS` — permitir.
+2. Ou o domínio corresponde a `ALLOWED_EMAIL_DOMAINS` — permitir.
+3. Sem lista de permissão configurada e com `ALLOW_SIGNUP=true` — permitir.
+4. Caso contrário, se o e-mail tiver um convite de espaço de trabalho pendente e não expirado — permitir.
+5. Caso contrário — rejeitar.
+
+Configurações comuns:
+
+```dotenv
+# Domínio da empresa e usuários convidados
+ALLOW_SIGNUP=false
+ALLOWED_EMAIL_DOMAINS=company.com
+
+# Também permitir um colaborador externo
+ALLOWED_EMAILS=partner@example.net
+```
+
+<Callout type="info">
+Ambas as listas de permissão também funcionam como listas de exceção explícitas quando `ALLOW_SIGNUP=false`.
+</Callout>
+
+## Convites e restrições de cadastro [#invitations-and-signup-restrictions]
+
+Um convite de espaço de trabalho pendente e não expirado permite que o endereço de e-mail crie uma conta mesmo quando `ALLOW_SIGNUP=false` ou o endereço não corresponde a `ALLOWED_EMAILS` nem a `ALLOWED_EMAIL_DOMAINS`. Essa exceção também vale quando `ALLOW_SIGNUP=true` com uma lista de permissão configurada: listas de permissão não são uma barreira absoluta contra usuários convidados.
+
+Usuários existentes podem continuar entrando normalmente. Novos usuários sem correspondência na lista de permissão nem cadastro aberto precisam de um convite pendente e não expirado; convites ausentes, expirados, aceitos, recusados ou revogados não concedem permissão de cadastro. O convite é verificado ao solicitar um código de login e novamente ao criar a conta, incluindo no login com Google.
+
+Você não precisa adicionar convidados comuns a `ALLOWED_EMAILS` nem reiniciar o servidor. O convite ainda precisa ser aceito pelo fluxo normal de convite para entrar no espaço de trabalho.
+
+Revogar um convite não exclui uma conta já criada com ele nem impede que essa conta existente continue entrando.
+
+<Callout type="info">
+Convites ignoram apenas as restrições de cadastro (`ALLOW_SIGNUP`, `ALLOWED_EMAILS` e `ALLOWED_EMAIL_DOMAINS`). Eles não ignoram `ACCESS_ALLOWED_EMAILS` quando uma lista de permissão de acesso à instância está configurada.
+</Callout>
+
+## Lista de permissão de acesso à instância [#instance-access-allowlist]
+
+Para restringir quem pode entrar e usar a instância — incluindo contas existentes e usuários convidados — defina `ACCESS_ALLOWED_EMAILS`. Cada entrada, separada por vírgula e sem diferenciar maiúsculas de minúsculas, é um endereço exato ou `*@domínio` para todos os endereços desse domínio:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **Vazio (padrão):** nenhuma restrição para toda a instância; apenas as regras de cadastro acima se aplicam.
+- **Aplicação no login e na API:** avaliada antes das restrições de cadastro. O login por código de verificação e com Google recusa qualquer e-mail fora da lista, e toda requisição de API autenticada de uma conta fora da lista retorna `403` com `code: "access_not_allowed"`. Isso abrange sessões do navegador, tokens de acesso pessoal, tokens do daemon e tokens de tarefa de agentes. Conexões WebSocket também são recusadas: um handshake autenticado pelo cookie de sessão recebe `403`, e um cliente que se autentica na primeira mensagem recebe o mesmo erro e é desconectado. Sessões web e Desktop já conectadas são encerradas e exibem o aviso de acesso na página de login.
+- **Canais e execuções na fila:** mensagens de canais de mensagens vinculados e comandos slash do Slack vindos de contas excluídas são recusados antes de criar chats, tarefas ou execuções. Execuções na fila originadas por uma conta excluída falham quando um daemon as assume, antes de começarem.
+- **Correspondência de domínios e validação:** `*@example.com` corresponde apenas a `example.com`, não a subdomínios como `dev.example.com` (liste-os separadamente). Domínios internacionalizados precisam usar a forma ASCII (`xn--...`). Qualquer entrada malformada (como `example.com` sem `*@`) impede o backend de iniciar.
+- **Aplicando alterações:** reinicie o serviço de API depois de alterar `ACCESS_ALLOWED_EMAILS`.
+
+## Duração da sessão [#session-lifetime]
+
+As sessões são deslizantes (sliding). O tempo de vida abaixo é um limite de **inatividade**, não uma contagem regressiva a partir do login: quando a sessão cai abaixo da metade desse período, a próxima requisição a reemite com duração total novamente, então uma conta em uso contínuo nunca é desconectada por prazo fixo. Não há teto absoluto.
+
+O limite é unilateral. Uma sessão só é reemitida depois de passar da metade da validade, portanto uma sessão usada pela última vez quando ainda tinha mais da metade do prazo restante não é renovada. O intervalo de inatividade que uma sessão tem garantia de sobreviver é apenas metade do valor abaixo.
+
+Ajuste com `AUTH_TOKEN_TTL`, que aceita uma duração no formato Go ou um inteiro positivo em segundos:
+
+```dotenv
+AUTH_TOKEN_TTL=720h
+```
+
+O mínimo é `60s`; qualquer valor menor é ajustado para `60s` e registra um aviso na inicialização. Abaixo disso, a cadência de renovação derivada pelo servidor ficaria abaixo do piso aplicado pelos clientes, e eles verificariam a renovação com menos frequência do que a sessão consegue sobreviver.
+
+Reinicie o serviço de API após alterar esse valor. Ele se aplica a sessões emitidas ou reemitidas depois disso. Como as sessões são deslizantes, uma sessão existente adota o novo prazo na próxima vez em que for reemitida.
+
+## Próximos passos
+
+- [Variáveis de ambiente](/environment-variables) — referência completa das variáveis.
+- [Autenticação e tokens](/auth-tokens) — sessões de login e tipos de token.
+- [Membros e funções](/members-roles) — convites e funções.

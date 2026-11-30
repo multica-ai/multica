@@ -72,6 +72,16 @@ const copy = {
     matching: (n: number, total: number) => `${n} / ${total} outils`,
     none: "Aucun outil ne répond à tous ces critères.",
   },
+  "pt-BR": {
+    title: "Filtre ferramentas de código com IA por capacidade",
+    needs: {
+      resume: "Retomada de sessão",
+      mcp: "MCP gerenciado pelo Multica",
+      model: "Modelo escolhido no Multica",
+    } as Record<Need, string>,
+    matching: (n: number, total: number) => `${n} / ${total} ferramentas`,
+    none: "Nenhuma ferramenta atende a todas as capacidades selecionadas.",
+  },
 };
 
 export function ProviderPickerDemo() {

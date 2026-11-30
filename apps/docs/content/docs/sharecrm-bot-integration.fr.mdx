@@ -120,7 +120,7 @@ En auto-hébergement, ShareCRM reste **désactivé tant que la clé de chiffreme
 2. Redémarrez l'API. Sans cette clé, **Paramètres → Messagerie → ShareCRM** affiche un avis indiquant que l'intégration est désactivée et masque les actions de connexion.
 
 <Callout type="info">
-La clé doit contenir exactement 32 octets après décodage. Conservez-la comme un secret durable : sa perte ou sa rotation rend les identifiants stockés indéchiffrables et impose de reconnecter chaque bot. Les liens d'association utilisent l'URL de votre application Web (`MULTICA_APP_URL`, ou `FRONTEND_ORIGIN` à défaut). Les membres doivent pouvoir ouvrir cette URL dans leur navigateur.
+La clé doit contenir exactement 32 octets après décodage. Conservez-la comme un secret durable : sa perte rend les identifiants stockés indéchiffrables et impose de reconnecter chaque bot. Pour la faire tourner, placez l'ancienne clé dans `MULTICA_SHARECRM_SECRET_KEY_PREVIOUS` et la nouvelle dans `MULTICA_SHARECRM_SECRET_KEY`. Les App Secrets déjà scellés s'ouvrent encore, et les nouveaux sont scellés avec la clé courante. Les liens d'association utilisent l'URL de votre application Web (`MULTICA_APP_URL`, ou `FRONTEND_ORIGIN` à défaut). Les membres doivent pouvoir ouvrir cette URL dans leur navigateur.
 </Callout>
 
 Un App ID ne peut avoir qu'**une seule connexion SSE active**. Le superviseur de canaux attribue un bail par installation ; dans un déploiement à plusieurs répliques, seule celle qui détient le bail maintient cette connexion.

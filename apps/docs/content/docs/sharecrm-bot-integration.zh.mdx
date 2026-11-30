@@ -124,7 +124,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 2. 重启 API。在密钥设置好之前，**设置 → 消息渠道 → 纷享销客** 会显示一条「纷享销客集成未启用」提示，**连接纷享销客** 入口也会保持隐藏。
 
 <Callout type="info">
-这个密钥必须正好解码出 32 字节——`openssl rand -base64 32` 就能做到。把它当成一个长期有效的密钥：轮换或丢失它会让已存储的凭证无法解密，迫使每个 Bot 重新连接。「绑定你的账号」链接是用你的 Web 应用地址（`MULTICA_APP_URL`，未设置时回退到 `FRONTEND_ORIGIN`）拼出来的——正常部署里这个值本来就有，聊天侧无需额外配置。成员在浏览器里打开绑定链接时，需要能访问该 URL。
+这个密钥必须正好解码出 32 字节——`openssl rand -base64 32` 就能做到。把它当成一个长期有效的密钥：丢失它会让已存储的凭证无法解密，迫使每个 Bot 重新连接。轮换时把旧密钥设为 `MULTICA_SHARECRM_SECRET_KEY_PREVIOUS`，新密钥设为 `MULTICA_SHARECRM_SECRET_KEY`。已密封的 App Secret 仍可解密，新写入的用当前密钥密封。「绑定你的账号」链接是用你的 Web 应用地址（`MULTICA_APP_URL`，未设置时回退到 `FRONTEND_ORIGIN`）拼出来的——正常部署里这个值本来就有，聊天侧无需额外配置。成员在浏览器里打开绑定链接时，需要能访问该 URL。
 </Callout>
 
 同一个 App ID 同一时间只允许**一条**活跃的 SSE 连接。Multica 的 channel supervisor 会为每个安装分配租约，由单个后端副本持有连接；多副本部署时，只有持有租约的副本保持流。
