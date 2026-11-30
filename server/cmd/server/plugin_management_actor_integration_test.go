@@ -56,7 +56,8 @@ func newPluginConsentFixture(t *testing.T) *pluginConsentFixture {
 	f.Member(t, f.WorkspaceID, f.UserID, "owner")
 	runtimeID := f.Runtime(t, "Plugin consent")
 	agentID := f.Agent(t, "Plugin consent", runtimeID)
-	taskID := f.Task(t, agentID, dbfx.Cols{"runtime_id": runtimeID})
+	// The owner's own run on their own runtime: the most a task token can be.
+	taskID := f.Task(t, agentID, dbfx.Cols{"runtime_id": runtimeID, "originator_user_id": f.UserID, "accountable_user_id": f.UserID})
 	task := "mat_" + uuid.NewString()
 	f.InsertNoID(t, "task_token", dbfx.Cols{
 		"token_hash": auth.HashToken(task), "task_id": taskID, "agent_id": agentID,
@@ -221,8 +222,13 @@ func TestPluginManagementRejectsMachineCredentials(t *testing.T) {
 				})
 			}
 			for _, path := range []string{base, base + "/packages", installation + "/surfaces/panel/launch", "/api/plugin-bridge/v1/context"} {
+				want := http.StatusOK
+				// A cloud node holds at most the member role; the package list is admin-only.
+				if name == "cloud" && path == base+"/packages" {
+					want = http.StatusForbidden
+				}
 				t.Run(role+"/"+name+"/read"+path, func(t *testing.T) {
-					dbfx.Call(t, f.router.ServeHTTP, f.request(http.MethodGet, path, token, nil)).Want(http.StatusOK)
+					dbfx.Call(t, f.router.ServeHTTP, f.request(http.MethodGet, path, token, nil)).Want(want)
 				})
 			}
 		}

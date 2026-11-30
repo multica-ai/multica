@@ -4,7 +4,6 @@
     "new_agent": "新建 AI 代理",
     "search": "搜尋 AI 代理",
     "show_archived": "顯示已歸檔（{{count}}）→",
-    "of_total": "{{visible}} / {{total}}",
     "list_load_failed": "無法載入 AI 代理列表",
     "list_load_failed_default": "獲取 AI 代理列表時出錯。",
     "try_again": "重試",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "我的",
     "all": "全部"
-  },
-  "sort": {
-    "label_recent": "最近活躍",
-    "label_name": "名稱",
-    "label_runs": "執行最多",
-    "label_created": "最近建立"
   },
   "availability": {
     "all": "全部",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "還有 {{count}} 個 AI 代理"
   },
   "archived": {
-    "active_link": "活躍 AI 代理",
     "title": "已歸檔 AI 代理"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "在該篩選下沒有 AI 代理匹配\"{{query}}\"。",
     "no_archived": "還沒有已歸檔 AI 代理。",
     "search_archived": "沒有已歸檔 AI 代理匹配\"{{query}}\"。",
-    "no_filter_match": "該篩選下沒有匹配的 AI 代理。",
-    "search_runtime_filtered": "\"{{machine}}\"上沒有匹配\"{{query}}\"的 AI 代理。",
-    "runtime_filtered": "\"{{machine}}\"上還沒有 AI 代理。"
+    "no_filter_match": "該篩選下沒有匹配的 AI 代理。"
   },
   "columns": {
     "agent": "AI 代理",
     "status": "狀態",
     "workload": "工作負載",
     "runtime": "執行時",
-    "activity_7d": "活動（7 天）",
     "runs": "執行次數",
     "last_active": "最近活躍",
     "model": "模型",
@@ -83,17 +72,12 @@
     "needs_runtime": "需繫結執行時",
     "no_description": "暫無描述",
     "fallback_runtime_cloud": "雲端",
-    "fallback_runtime_local": "本地",
     "actions_aria": "行操作",
     "task_count_other": "{{count}} 次執行"
   },
   "activity_tooltip": {
-    "created_today": "今天建立",
-    "created_days_ago_other": "{{count}} 天前建立",
     "last_7_days": "近 7 天",
-    "no_activity": "無活動",
-    "runs_other": "{{count}} 次執行",
-    "failed_suffix": " · {{count}} 次失敗（{{percent}}%）"
+    "runs_other": "{{count}} 次執行"
   },
   "row_actions": {
     "cancel_all_tasks": "取消全部執行",
@@ -123,6 +107,7 @@
     "cancel_dialog_confirm": "取消全部執行",
     "archive_dialog_title": "歸檔\"{{name}}\"？",
     "archive_dialog_description": "歸檔後這個 AI 代理將無法被分配或提及，進行中的執行會被取消。所有歷史會被保留，可以稍後恢復。",
+    "archive_dialog_mika_note": "恢復 Mika 之前，不會再出現「和 Mika 開始」的提示。",
     "archive_dialog_cancel": "取消",
     "archive_dialog_confirm": "歸檔",
     "set_access_applies_to_other": "將應用於 {{count}} 個 AI 代理。"
@@ -168,33 +153,22 @@
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的 AI 代理上設定。",
     "section_access": "訪問權限",
     "section_properties": "屬性",
-    "section_details": "詳情",
-    "section_details_hint": "只讀的所有權和生命週期資訊。",
-    "section_integrations": "整合",
     "prop_runtime": "執行時",
     "prop_model": "模型",
     "prop_thinking": "思考",
     "prop_speed": "速度",
-    "prop_visibility": "可見性",
     "prop_concurrency": "併發",
     "prop_owner": "所有者",
     "prop_created": "建立時間",
-    "prop_updated": "更新時間",
     "avatar_label": "頭像",
     "name_label": "名稱",
     "description_label": "描述",
-    "change_avatar_aria": "更換頭像",
-    "avatar_updated_toast": "已更新頭像",
-    "avatar_upload_failed_toast": "頭像上傳失敗",
     "rename_title": "重新命名 AI 代理",
-    "rename_placeholder": "AI 代理名稱",
     "rename_required": "名稱必填",
-    "edit_description_title": "編輯描述",
     "description_placeholder": "這個 AI 代理做什麼？",
     "cancel": "取消"
   },
   "overview": {
-    "attention_title": "需要處理的執行",
     "attention_queued_other": "執行時不可用，當前有 {{count}} 次執行正在排隊。"
   },
   "sections": {
@@ -436,12 +410,7 @@
     "description_placeholder": "這個 AI 代理做什麼？",
     "access": {
       "private_title": "僅自己",
-      "private_desc": "只有你可以執行該 AI 代理",
-      "public_title": "共用",
-      "public_desc": "選擇誰可以執行該 AI 代理",
-      "public_workspace_option": "工作區內所有人",
-      "public_members_group": "指定成員",
-      "public_targets_empty_hint": "至少勾選下方一項——否則該 AI 代理仍為私有。"
+      "private_desc": "只有你可以執行該 AI 代理"
     },
     "runtime_label": "執行時",
     "runtime_filter_mine": "我的",
@@ -455,7 +424,6 @@
     "runtime_no_results": "沒有匹配的機器",
     "runtime_group_online": "{{online}}/{{total}} 線上",
     "duplicate_copy_suffix": "（副本）",
-    "skill_attach_failed_toast": "AI 代理已建立，但 skill 關聯失敗：{{error}}",
     "squad_join_failed_toast": "AI 代理\"{{name}}\"已建立，但加入小隊失敗：{{error}}。你可以在 Members 標籤裡手動新增。",
     "instructions": {
       "label": "指令",
@@ -474,10 +442,7 @@
     },
     "avatar": {
       "change_aria": "更換頭像",
-      "upload_aria": "上傳頭像",
-      "remove_aria": "移除頭像",
-      "select_image_toast": "請選擇圖片檔案。",
-      "upload_failed_toast": "頭像上傳失敗"
+      "remove_aria": "移除頭像"
     }
   },
   "conversation_starters": {
@@ -525,8 +490,6 @@
       "char_count_other": "{{count}} 個字元"
     },
     "env": {
-      "intro_readonly": "在 AI 代理程序啟動時注入。只有工作區所有者 / 管理員可以檢視或編輯值；每次解鎖和編輯都會寫入工作區審計日誌。",
-      "empty_readonly": "尚未配置環境變數。",
       "intro_prefix": "在 AI 代理程序啟動時注入（例如 ",
       "intro_separator": "、",
       "intro_suffix": "）。",
@@ -727,18 +690,13 @@
       "empty_title": "尚未分配 skill",
       "remove_failed_toast": "移除 skill 失敗",
       "add_dialog_title": "新增 skill",
-      "add_dialog_search_placeholder": "搜尋 skill",
       "add_dialog_empty": "全部工作區 skill 都已分配。",
-      "add_dialog_no_match": "沒有匹配的 skill。",
       "add_dialog_empty_partial": "已無可新增的 skill——全部都已分配給該 AI 代理。",
       "add_dialog_saving": "新增中…",
       "add_dialog_confirm_default": "新增",
       "add_dialog_confirm_other": "新增 {{count}} 個 skill",
       "add_dialog_cancel": "取消",
       "add_failed_toast": "新增 skill 失敗"
-    },
-    "integrations": {
-      "members_note": "在 AI 代理首頁查看和管理訊息管道。"
     },
     "activity": {
       "status": {
@@ -825,33 +783,28 @@
   "access": {
     "section_title": "誰可以執行該 AI 代理",
     "tooltip": "訪問權限 · 誰可以執行該 AI 代理",
-    "trigger_private": "僅自己",
-    "trigger_workspace": "工作區",
     "scope_labels": {
       "workspace": "工作區",
       "specific_people": "指定成員",
       "owner_only": "僅所有者"
     },
     "trigger_members_empty": "指定成員",
-    "trigger_team": "團隊",
     "private_title": "僅自己",
     "private_desc": "只有你可以執行該 AI 代理",
-    "shared_title": "共享",
-    "shared_desc": "向整個工作區或指定成員開放該 AI 代理",
     "shared_target_required": "儲存前，請至少選擇一名成員。",
     "workspace_title": "整個工作區",
     "workspace_desc": "預設允許工作區內所有成員執行該 AI 代理",
     "members_title": "指定成員",
     "members_desc": "你和所選成員可以執行該 AI 代理",
     "team_title": "公開給團隊",
-    "team_desc": "向整個團隊授予訪問權限",
-    "team_coming_soon": "即將推出",
     "members_group": "成員",
-    "public_group": "公開訪問",
     "owner_only_readonly": "只有該 AI 代理的所有者可以更改誰能呼叫它。",
     "members_empty": "沒有可選擇的工作區成員",
     "composio_switch_hint": "提示：該 AI 代理已啟用已連接的應用程式。共享後，有權存取此 AI 代理的人都將可以透過它使用這些應用程式。",
-    "trigger_members_count_other": "{{count}} 人"
+    "trigger_members_count_other": "{{count}} 人",
+    "run_logs_title": "執行紀錄",
+    "restrict_tool_details_label": "限制查看工具詳情",
+    "restrict_tool_details_desc": "開啟後，只有 AI 代理的所有者和工作區管理員能查看其執行中的工具輸入與輸出，其他成員只能看到呼叫了哪些工具及耗時。"
   },
   "profile_card": {
     "unavailable": "AI 代理不可用",
@@ -916,7 +869,6 @@
     "copy_workdir": "複製工作目錄",
     "copy_project_directory": "複製專案目錄",
     "close": "關閉",
-    "fact_created": "建立於 {{time}}",
     "fact_took": "用時 {{duration}}",
     "details_input": "輸入",
     "details_output": "輸出",
@@ -936,6 +888,14 @@
     "search_placeholder": "搜尋這次執行…",
     "no_matches": "沒有匹配的步驟。",
     "more_actions": "更多",
+    "purge_log": "清除執行日誌",
+    "purge_confirm_title": "清除這次執行的日誌？",
+    "purge_confirm_body": "所有步驟、工具輸入與輸出，以及 AI 代理的最終輸出都會被刪除，任何人都無法再查看。執行的狀態、耗時和用量會保留。此操作無法復原。",
+    "purge_confirm_action": "清除日誌",
+    "purge_cancel": "取消",
+    "purge_done": "執行日誌已清除",
+    "purge_failed": "無法清除執行日誌",
+    "purged_by": "執行日誌已由 {{name}} 清除 · {{time}}",
     "kind_text": "AI 代理",
     "kind_tool": "工具",
     "kind_thinking": "思考",
@@ -994,7 +954,12 @@
     "context_receipt_package": "套件總量",
     "context_receipt_instruction_file_bytes": "執行說明檔案：{{size}}",
     "context_receipt_skill_package_bytes": "skill 套件：{{size}}",
-    "context_receipt_other_file_bytes": "其他檔案：{{size}}"
+    "context_receipt_other_file_bytes": "其他檔案：{{size}}",
+    "tool_details_hidden_value": "已隱藏",
+    "tool_details_hidden_title": "工具輸入與輸出已隱藏",
+    "tool_details_hidden_body": "只有該 AI 代理的所有者和工作區管理員可以查看。",
+    "tool_details_hidden_toolbar": "工具詳情已隱藏",
+    "tool_details_restricted_toolbar": "工具詳情僅所有者和管理員可見"
   },
   "task_failure": {
     "cancelled_by_system": "已由系統取消",
@@ -1107,5 +1072,9 @@
     "new_app": "此 AI 代理的新應用",
     "adds_app_note": "回應後，{{agent}} 之後的執行都可以使用 {{app}}。",
     "add_to_agent": "將 {{app}} 新增至 {{agent}}"
+  },
+  "lifecycle": {
+    "danger_zone": "危險操作",
+    "restore_label": "恢復 AI 代理"
   }
 }

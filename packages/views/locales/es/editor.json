@@ -139,7 +139,6 @@
     "in_progress": "Subiendo…",
     "interrupted": "Subida interrumpida: el archivo no se guardó. Adjúntalo de nuevo.",
     "remove": "Quitar",
-    "uploading_label": "Subiendo {{filename}}…",
     "failed_label": "No se ha podido subir {{filename}}"
   },
   "title_editor": {
@@ -259,5 +258,9 @@
     "turn_into": "Convertir en",
     "duplicate": "Duplicar",
     "delete": "Eliminar"
+  },
+  "plain_text": {
+    "notice": "Demasiado largo para darle formato; se muestra como texto sin formato.",
+    "download": "Descargar como .txt"
   }
 }
