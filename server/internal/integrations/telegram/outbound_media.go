@@ -162,12 +162,22 @@ func (o *Outbound) lookupAttachments(ctx context.Context, messageID, workspaceID
 
 // sendAttachments delivers every file bound to one reply and reports how many
 // were not confirmed delivered. Files are independent: one that fails does
-// not stop the rest — except on a 429 that was not waited out. Telegram limits
-// a bot per chat, so the files after it would be refused the same way; they
-// are counted as not delivered, and the backoff Telegram asked for is returned
-// for the notice to wait out.
+// not stop the rest. A 429 is not ignored, though: Telegram limits a bot per
+// chat, so the next file would be refused the same way. A short backoff the
+// upload's own retry did not clear is waited out before the next file; one
+// past attachmentRetryLimit stops the delivery, the files after it counted as
+// not delivered. Either way the backoff still owed is returned for the notice
+// to wait out.
 func (o *Outbound) sendAttachments(ctx context.Context, api *botAPI, rows []db.Attachment, target replyTarget) (failed int, backoff time.Duration) {
 	for i, row := range rows {
+		if backoff > 0 {
+			if o.wait(ctx, backoff) != nil {
+				o.logger.WarnContext(ctx, "telegram outbound: delivery budget ran out, remaining attachments not sent",
+					"attachments", len(rows)-i)
+				return failed + len(rows) - i, 0
+			}
+			backoff = 0
+		}
 		err := o.sendAttachment(ctx, api, row, target)
 		if err == nil {
 			continue
@@ -175,7 +185,11 @@ func (o *Outbound) sendAttachments(ctx context.Context, api *botAPI, rows []db.A
 		failed++
 		o.logger.WarnContext(ctx, "telegram outbound: attachment not confirmed delivered",
 			"error", err, "attachment_id", uuidText(row.ID), "content_type", row.ContentType, "size_bytes", row.SizeBytes)
-		if retry, ok := retryAfter(err); ok {
+		retry, ok := retryAfter(err)
+		if !ok {
+			continue
+		}
+		if retry > attachmentRetryLimit {
 			if rest := len(rows) - i - 1; rest > 0 {
 				o.logger.WarnContext(ctx, "telegram outbound: chat is rate limited, remaining attachments not sent",
 					"attachments", rest, "retry_after", retry)
@@ -183,31 +197,45 @@ func (o *Outbound) sendAttachments(ctx context.Context, api *botAPI, rows []db.A
 			}
 			return failed, retry
 		}
+		backoff = retry
 	}
-	return failed, 0
+	return failed, backoff
 }
 
 // tellUser puts a notice into the conversation, best effort and on its own
 // short budget: every caller is already on a path where something went wrong.
 func (o *Outbound) tellUser(ctx context.Context, api *botAPI, target replyTarget, text string) {
-	if err := o.sendNotice(ctx, api, target, text); err != nil {
+	sendCtx, cancel := o.recordContext(ctx)
+	defer cancel()
+	if err := o.sendNotice(sendCtx, api, target, text); err != nil {
 		o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file", "error", err)
 	}
 }
 
 // tellUserAfter is tellUser at the end of a delivery, where the chat may be
 // rate limited: it first waits out the backoff the uploads ran into, then one
-// 429 on the notice itself, all within the delivery's budget. A 429 means
-// nothing was posted, so the notice cannot land twice.
+// 429 on the notice itself. A 429 means nothing was posted, so the notice
+// cannot land twice. A notice sent without waiting keeps tellUser's own
+// budget, so a delivery whose uploads used up the budget still says so; one
+// sent after a wait stays inside the delivery's budget, which the wait was
+// already counted against.
 func (o *Outbound) tellUserAfter(ctx context.Context, api *botAPI, target replyTarget, text string, backoff time.Duration) {
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
-		if backoff > 0 && o.wait(ctx, backoff) != nil {
-			o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file, the chat's rate limit outlasted the delivery budget",
-				"retry_after", backoff)
-			return
+		budget := o.recordContext
+		if backoff > 0 {
+			if o.wait(ctx, backoff) != nil {
+				o.logger.WarnContext(ctx, "telegram outbound: could not tell the user about the file, the chat's rate limit outlasted the delivery budget",
+					"retry_after", backoff)
+				return
+			}
+			budget = func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, deliveryRecordTimeout)
+			}
 		}
-		err = o.sendNotice(ctx, api, target, text)
+		sendCtx, cancel := budget(ctx)
+		err = o.sendNotice(sendCtx, api, target, text)
+		cancel()
 		retry, ok := retryAfter(err)
 		if !ok {
 			break
@@ -220,8 +248,6 @@ func (o *Outbound) tellUserAfter(ctx context.Context, api *botAPI, target replyT
 }
 
 func (o *Outbound) sendNotice(ctx context.Context, api *botAPI, target replyTarget, text string) error {
-	ctx, cancel := o.recordContext(ctx)
-	defer cancel()
 	_, err := api.SendMessage(ctx, sendMessageParams{
 		ChatID: target.chatID, Text: text, MessageThreadID: target.threadID,
 	})

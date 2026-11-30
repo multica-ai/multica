@@ -946,6 +946,51 @@ func TestSendAttachmentsNoticeGivesUpWhenTheBudgetRunsOut(t *testing.T) {
 	}
 }
 
+// A short backoff the upload's own retry did not clear fails that file only:
+// it is waited out, and the next file goes once the chat accepts again.
+func TestSendAttachmentsWaitsOutAShortRateLimitBeforeTheNextFile(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 2, retryAfter: 1}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+		attachmentRow(2, "https://cdn.example/k/notes.pdf", "notes.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf"), "k/notes.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 3 || bot.sends[0].filename != "report.pdf" || bot.sends[1].filename != "report.pdf" || bot.sends[2].filename != "notes.pdf" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(waited) != 2 || waited[0] != time.Second || waited[1] != time.Second {
+		t.Fatalf("waited = %v, want [1s 1s]", waited)
+	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// A notice sent after a wait stays inside the delivery's budget, which the
+// wait was counted against; one sent straight away keeps its own, so a
+// delivery whose uploads used up the budget still says so.
+func TestTellUserAfterKeepsAWaitedNoticeInsideTheBudget(t *testing.T) {
+	bot := &fakeBotUploads{}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{}, nil)
+	api := newBotAPI(o.apiBase, target.botToken, o.client)
+	spent, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	o.tellUserAfter(spent, api, target, attachmentNoticeText, time.Second)
+	if len(bot.messages) != 0 {
+		t.Fatalf("a notice past the budget was sent: %q", bot.messages)
+	}
+
+	o.tellUserAfter(spent, api, target, attachmentNoticeText, 0)
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
 // attachmentReply is a settled reply whose assistant message the fake queries
 // answer for.
 func attachmentReply(target replyTarget) *terminalReply {
