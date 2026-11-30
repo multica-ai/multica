@@ -81,6 +81,52 @@ func TestPiExecuteRelocatesManagedWorktreeSession(t *testing.T) {
 	}
 }
 
+func TestPiExecuteRejectsResumeWhenWorktreeRelocationFails(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := PiSessionDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessionPath := filepath.Join(store, "malformed.jsonl")
+	if err := os.WriteFile(sessionPath, []byte("not JSON\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := filepath.Join(t.TempDir(), "pi")
+	writeTestExecutable(t, fake, []byte("#!/bin/sh\nexit 99\n"))
+	backend, err := New("pi", Config{ExecutablePath: fake, BuiltinRuntime: true, Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(t.Context(), "follow-up", ExecOptions{
+		Cwd:                  t.TempDir(),
+		ResumeSessionID:      sessionPath,
+		RelocatePiSessionCwd: true,
+		Timeout:              10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Execute returned an error instead of a resume rejection: %v", err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" || !result.ResumeRejected || result.ResumeRejectedTransient || result.SessionID != "" {
+		t.Fatalf("result = %+v, want permanent resume rejection without a session ID", result)
+	}
+	if !strings.Contains(result.Error, "session working directory") {
+		t.Fatalf("error = %q, want a working directory diagnostic", result.Error)
+	}
+
+	claim, locked, err := tryLockPiSessionFile(sessionPath)
+	if err != nil || !locked {
+		t.Fatalf("session still locked after rejection: %v, %v", locked, err)
+	}
+	releasePiSessionFileLock(claim)
+}
+
 func TestPiSessionLockRejectsReplacedInode(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

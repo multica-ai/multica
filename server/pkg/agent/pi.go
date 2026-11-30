@@ -424,7 +424,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		if !locked {
 			if opts.ResumeSessionID != "" {
-				return piSessionBusyResult(label, sessionPath), nil
+				return piResumeFailureSession(Result{
+					Status:                  "failed",
+					Error:                   fmt.Sprintf("%s session file %q is already in use by another execution", label, sessionPath),
+					ResumeRejectedTransient: true,
+				}), nil
 			}
 			return nil, fmt.Errorf("%s session file %q is already in use", label, sessionPath)
 		}
@@ -441,7 +445,12 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		replacementLock, err = relocatePiSessionCwd(sessionPath, opts.Cwd)
 		if err != nil {
 			releaseSession()
-			return nil, fmt.Errorf("pi session working directory: %w", err)
+			// Relocation failed before launch, so the daemon can retry without the transcript.
+			return piResumeFailureSession(Result{
+				Status:         "failed",
+				Error:          fmt.Sprintf("pi session working directory: %v", err),
+				ResumeRejected: true,
+			}), nil
 		}
 	}
 
@@ -974,15 +983,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	return session, nil
 }
 
-func piSessionBusyResult(label, sessionPath string) *Session {
+func piResumeFailureSession(result Result) *Session {
 	msgCh := make(chan Message)
 	close(msgCh)
 	resCh := make(chan Result, 1)
-	resCh <- Result{
-		Status:                  "failed",
-		Error:                   fmt.Sprintf("%s session file %q is already in use by another execution", label, sessionPath),
-		ResumeRejectedTransient: true,
-	}
+	resCh <- result
 	close(resCh)
 	return &Session{Messages: msgCh, Result: resCh}
 }
