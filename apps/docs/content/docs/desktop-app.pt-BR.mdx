@@ -1,0 +1,237 @@
+---
+title: Aplicativo Desktop
+description: Instale o Multica Desktop, use as abas do desktop e o daemon integrado e conecte-se a uma instância auto-hospedada.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { DesktopTabsDemo } from "@/components/demos/desktop-tabs-demo";
+
+O Multica Desktop está disponível para macOS, Windows e Linux. Ele usa a mesma conta e os mesmos dados de espaço de trabalho do aplicativo web, mas gerencia automaticamente o daemon na sua máquina e mantém um conjunto separado de abas para cada espaço de trabalho.
+
+## Desktop e web
+
+| | Web | Desktop |
+| --- | --- | --- |
+| Como você abre | Navegador | Instale o aplicativo desktop |
+| Abas do espaço de trabalho | Usa as abas do navegador | Cada espaço de trabalho mantém seu próprio conjunto de abas |
+| Daemon | Instale e inicie a CLI separadamente | Iniciado automaticamente pelo app após o login |
+| Atualizações | Recarregue a página | Atualizado pelo próprio aplicativo desktop |
+
+A web é mais prática para uma consulta rápida ou em um computador compartilhado.
+
+Você pode estar conectado em ambos ao mesmo tempo. Desde que se conectem ao mesmo serviço do Multica, os dados exibidos são compartilhados.
+
+## Instalação
+
+<Steps>
+<Step>
+Escolha o instalador correspondente ao seu sistema operacional e arquitetura de CPU na [página de downloads do Multica](https://multica.ai/download):
+
+| Plataforma | Instalador |
+| --- | --- |
+| macOS | `.dmg` |
+| Windows | `.exe` |
+| Linux | `.AppImage`, `.deb` ou `.rpm` |
+</Step>
+<Step>
+Após a instalação, entre com o mesmo e-mail que você usa na web. Depois do login, o Desktop inicia sua própria CLI do Multica integrada e detecta as ferramentas de código com IA já instaladas na máquina.
+</Step>
+</Steps>
+
+<Callout type="info">
+A CLI integrada ao Desktop atende apenas o runtime gerenciado pelo aplicativo. Se você também quiser executar comandos como `multica issue` em um terminal, instale a CLI separadamente seguindo a [etapa 2 do início rápido](/cloud-quickstart#2-connect-a-computer).
+</Callout>
+
+## Abas do Desktop
+
+O Desktop salva as abas por espaço de trabalho. Por exemplo, se você abrir três tarefas no espaço de trabalho A e alternar para o espaço de trabalho B, verá as abas próprias de B; ao voltar para A, as três abas anteriores continuam lá.
+
+<DesktopTabsDemo />
+
+Um mesmo recurso abre apenas uma vez no espaço de trabalho atual. As abas podem ser reordenadas, fixadas e fechadas, e cada uma mantém seu próprio histórico de avançar/voltar e posição de rolagem. Abas fixadas ficam na extremidade esquerda e não têm botão de fechar; desfixe uma aba para fechá-la. Abrir outra página a partir de uma aba fixada abre uma nova aba, e a aba fixada permanece onde está. Clicar ou colar um link do aplicativo desta implantação abre o link diretamente em uma aba, em vez de saltar para o navegador.
+
+Alternar entre Quadro, Lista, Tabela, Raias e Gantt em uma aba também preserva a posição de rolagem mais recente de cada visualização, incluindo a posição horizontal do quadro e a rolagem dentro das colunas.
+
+Sair da conta limpa todas as abas salvas na máquina, garantindo que a próxima pessoa a fazer login nunca veja páginas deixadas pela conta anterior.
+
+## Entrada por voz [#voice-input]
+
+O Desktop pode transcrever fala diretamente para chat, comentários, respostas e descrições ao criar tarefas no seu computador. A entrada por voz vem **desativada por padrão** e não está disponível no aplicativo web.
+
+1. Abra **Configurações → Entrada por voz** e ative **Entrada por voz**.
+2. Baixe um modelo de fala para os idiomas que você usa. O download exige conexão com a internet; depois de instalado o modelo, a transcrição roda localmente. Se a página informar que a transcrição local está indisponível, esta compilação não possui um mecanismo de fala utilizável no seu computador.
+3. Permita o acesso ao microfone quando solicitado. Você pode escolher e testar o microfone na mesma página de configurações.
+
+O modo padrão **Tocar ou segurar** oferece duas formas de ditar: clique no microfone para começar e depois clique na marca de seleção para inserir o texto; ou segure o microfone enquanto fala e solte para inserir. A inserção coloca o texto no editor para você revisar. No chat e em comentários, o botão de enviar na barra de gravação — ou `Enter` enquanto essa barra estiver gravando — transcreve e envia. `Esc` cancela.
+
+O atalho de voz vem **sem atribuição por padrão**. Defina-o em **Configurações → Atalhos**; ele funciona sempre que um editor suportado estiver visível, mesmo sem foco. Você também pode escolher ativação apenas por toque ou apenas por segurar em **Entrada por voz**.
+
+### Gravações e histórico
+
+O áudio é transcrito neste computador sem ser enviado para fora para transcrição. O texto que você envia é submetido como uma mensagem de chat ou comentário comum.
+
+Gravações e transcrições são mantidas localmente por **30 dias por padrão**. Em **Configurações → Entrada por voz → Histórico**, você pode reproduzir gravações, copiar texto, tentar transcrever novamente, excluir itens ou limpar tudo. **Manter histórico** oferece as opções sem retenção, 1 dia, 7 dias, 30 dias ou para sempre.
+
+Desativar **Entrada por voz** oculta o microfone e desativa seu atalho. Isso não exclui gravações já salvas; o histórico continua acessível na mesma página.
+
+## Daemon integrado
+
+Após o login, o Desktop cria um perfil dedicado da CLI para o serviço do Multica atual e o usa para iniciar o daemon. O perfil fica em:
+
+```text
+~/.multica/profiles/desktop-<host>/
+```
+
+Ele nunca lê nem sobrescreve o perfil padrão que você usa no terminal. Se você também iniciar outro daemon manualmente, o Multica exibirá ambos como runtimes separados.
+
+Você pode conferir o status e os logs do runtime nas configurações do Desktop. Se uma ferramenta não for detectada, confirme primeiro se ela roda em um terminal comum e está conectada, depois reinicie o daemon do Desktop.
+
+## Atualizando o Desktop
+
+A atualização automática vem ativada por padrão. O aplicativo verifica e baixa novas versões em segundo plano; ao concluir o download, você pode reiniciar para instalar imediatamente ou deixar instalar ao fechar o app na próxima vez. Em **Configurações → Atualizações**, você pode desativar verificações automáticas ou buscar novas versões manualmente.
+
+Se uma verificação manual ou um download falhar, Configurações mostra uma mensagem curta e um botão **Tentar novamente**. Você pode continuar usando a versão atual enquanto tenta de novo.
+
+As atualizações são distribuídas por sistema operacional e arquitetura de CPU:
+
+- Windows arm64 e macOS x64 (Intel) usam, cada um, seu próprio feed de atualização;
+- todas as demais arquiteturas usam o feed padrão;
+- o aplicativo escolhe automaticamente o feed correspondente, sem necessidade de seleção manual;
+- no Linux, a atualização automática funciona apenas para `.AppImage`; atualize `.deb` e `.rpm` instalando o novo pacote por cima do antigo;
+- se a atualização automática falhar, instale da mesma forma por cima usando o instalador correspondente da página de downloads.
+
+## Conectando a uma instância auto-hospedada
+
+Por padrão, o Desktop se conecta ao Multica Cloud. Para conectar a uma instância auto-hospedada, crie o arquivo `desktop.json` dentro do diretório `.multica` da sua pasta pessoal com este conteúdo:
+
+```json
+{
+  "schemaVersion": 1,
+  "apiUrl": "https://api.example.com"
+}
+```
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+| Plataforma | Caminho |
+| --- | --- |
+| macOS | `/Users/<você>/.multica/desktop.json` |
+| Linux | `/home/<você>/.multica/desktop.json` |
+
+</Tab>
+<Tab value="Windows">
+
+O caminho do arquivo é `C:\Users\<você>\.multica\desktop.json`.
+
+O Bloco de Notas e o redirecionamento do PowerShell facilmente geram um arquivo que o Desktop não consegue ler (consulte [Windows: verifique o nome do arquivo e a codificação](#windows-check-the-filename-and-encoding)), então crie-o pelo PowerShell em uma única etapa:
+
+```powershell
+$dir = "$env:USERPROFILE\.multica"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$json = @'
+{
+  "schemaVersion": 1,
+  "apiUrl": "https://api.example.com"
+}
+'@
+[System.IO.File]::WriteAllText("$dir\desktop.json", $json)
+```
+
+</Tab>
+</Tabs>
+
+Estes são os locais padrão. Se o seu diretório pessoal tiver sido movido ou redirecionado, use o caminho real.
+
+<Callout type="warning">
+Este **não** é o arquivo `~/.multica/config.json` da CLI, e os nomes das chaves são diferentes: a CLI usa `server_url`, enquanto o Desktop usa `apiUrl`. O Desktop nunca lê a configuração da CLI; ele gerencia um perfil de daemon separado em `~/.multica/profiles/desktop-<host>/`. Editar `config.json` não muda a qual servidor o Desktop se conecta.
+</Callout>
+
+`apiUrl` é o endereço público do backend; ele é obrigatório e precisa usar `http` ou `https`. As outras duas URLs podem ser omitidas, e o Desktop as deriva automaticamente:
+
+- `wsUrl`: troca o esquema de `apiUrl` para `ws` ou `wss` e adiciona `/ws` ao caminho;
+- `appUrl`: remove o prefixo `api.` quando o host começa com `api.` e tem pelo menos três rótulos (`api.example.com` → `example.com`); caso contrário, permanece igual a `apiUrl`.
+
+Normalmente, apenas `apiUrl` já basta. Sobrescreva explicitamente apenas quando a derivação não corresponder à sua implantação; os três casos mais comuns são:
+
+- o aplicativo web e a API estão em domínios diferentes;
+- o WebSocket é implantado separadamente;
+- o host não segue a convenção de remoção do prefixo (hosts de dois rótulos como `api.local` mantêm o prefixo).
+
+```json
+{
+  "schemaVersion": 1,
+  "apiUrl": "https://api.example.com",
+  "appUrl": "https://app.example.com",
+  "wsUrl": "wss://ws.example.com/socket"
+}
+```
+
+Reinicie o Desktop depois de salvar; o arquivo é lido uma única vez na inicialização. Os dois modos de falha se comportam de formas diferentes:
+
+- **Arquivo não encontrado** (diretório errado ou nome de arquivo que não seja exatamente `desktop.json`): o Desktop usa a configuração padrão do Cloud e não exibe erro. Portanto, se o Desktop continuar apontando para um endereço do Cloud sem erro de configuração, o arquivo não está onde o Desktop procura.
+- **Arquivo encontrado, mas inválido** (JSON, versão ou URLs): o Desktop mostra um erro de configuração e não recorre ao Cloud.
+
+Exclua o arquivo e reinicie para voltar à configuração padrão do Cloud.
+
+<Callout type="warning">
+O Desktop só consegue se conectar a endereços acessíveis tanto pelo navegador quanto pela máquina de execução. Se uma instância auto-hospedada remota não usar HTTPS ou não fizer proxy de WebSocket, o Desktop não conseguirá estabelecer conexão; consulte o [início rápido de auto-hospedagem](/self-host-quickstart#remote-access) para a configuração completa.
+</Callout>
+
+### Windows: verifique o nome do arquivo e a codificação [#windows-check-the-filename-and-encoding]
+
+Duas formas comuns de gravar o arquivo no Windows produzem um resultado que o Desktop não consegue ler:
+
+- **O Bloco de Notas adiciona `.txt`**. Salvar como `desktop.json` pode gerar `desktop.json.txt`, que o Desktop trata como não encontrado. Ative as extensões de nomes de arquivos no Explorador de Arquivos ou escolha *Todos os arquivos* na caixa de diálogo ao salvar. Para ver o nome real do arquivo, execute `Get-ChildItem "$env:USERPROFILE\.multica" -Filter "desktop.json*"` no PowerShell; a coluna `Name` deve exibir exatamente `desktop.json`.
+- **O redirecionamento do PowerShell grava UTF-16 ou um BOM**. `> desktop.json` e `Out-File` podem gerar uma codificação que falha ao ser analisada, resultando em erro de configuração.
+
+O comando do PowerShell na aba Windows acima evita ambos os problemas.
+
+## Windows Defender sinaliza o Multica como vírus
+
+A Segurança do Windows reporta uma ameaça como `Trojan:Script/Wacatac.B!ml` e coloca em quarentena um arquivo dentro da instalação do Desktop. O item afetado normalmente é a CLI integrada, e não o executável do aplicativo:
+
+```text
+C:\Users\<você>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacked\resources\bin\multica.exe
+```
+
+Isso é um falso positivo. O sufixo `!ml` indica que o veredito veio das heurísticas de aprendizado de máquina do Defender, e não de uma assinatura de malware. As compilações para Windows do Multica ainda não possuem assinatura de código Authenticode, e um binário não assinado recém-publicado que inicia processos em segundo plano e abre conexões de rede costuma ser classificado como suspeito por essas heurísticas. Todo artefato para Windows é compilado pelo GitHub Actions a partir do código-fonte público deste repositório.
+
+Você pode verificar por conta própria: cada release no GitHub publica um arquivo `checksums.txt` cobrindo todos os arquivos compactados da CLI.
+
+```powershell
+Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
+```
+
+Compare o hash com a linha correspondente em `checksums.txt` na [versão mais recente](https://github.com/multica-ai/multica/releases/latest).
+
+Corrija em três etapas:
+
+<Steps>
+<Step>
+Restaure o arquivo em quarentena: Segurança do Windows → *Proteção contra vírus e ameaças* → *Histórico de proteção* → selecione o item do Multica → *Ações* → *Restaurar*.
+</Step>
+<Step>
+Adicione uma exclusão para que ele não volte para a quarentena: *Proteção contra vírus e ameaças* → *Gerenciar configurações* → *Exclusões* → *Adicionar uma exclusão* → *Pasta*, e adicione ambos os caminhos:
+
+- `%LOCALAPPDATA%\Programs\@multicadesktop`
+- `%APPDATA%\Multica`
+
+Os dois caminhos são necessários: quando a CLI integrada desaparece, o Desktop baixa uma substituição em `%APPDATA%\Multica\bin`, então excluir apenas a pasta de instalação cria um ciclo em que a substituição também vai para a quarentena.
+</Step>
+<Step>
+Reporte o falso positivo à Microsoft em [Microsoft Security Intelligence — enviar um arquivo](https://www.microsoft.com/en-us/wdsi/filesubmission), escolhendo *Desenvolvedor de software* e *Detectado incorretamente como malware*. É isso que faz a detecção ser retirada para todos os usuários, geralmente em poucos dias.
+</Step>
+</Steps>
+
+<Callout type="warning">
+Adicione essas exclusões somente se você instalou o Multica a partir da [página de downloads](https://multica.ai/download) ou das [releases do GitHub](https://github.com/multica-ai/multica/releases) e o checksum conferir. Uma exclusão desativa a proteção em tempo real para tudo o que estiver nessa pasta.
+</Callout>
+
+## Próximos passos
+
+- [Início rápido](/cloud-quickstart) — o fluxo da primeira conexão.
+- [Daemon e runtimes](/daemon-runtimes) — como o daemon integrado funciona.
+- [Solução de problemas](/troubleshooting) — diagnosticando problemas de conexão.

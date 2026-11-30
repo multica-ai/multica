@@ -56,6 +56,7 @@ const (
 	ReasonQueued                = dispatch.ReasonQueued
 	ReasonCoalesced             = dispatch.ReasonCoalesced
 	ReasonDeferred              = dispatch.ReasonDeferred
+	ReasonRunSuppressed         = dispatch.ReasonRunSuppressed
 	ReasonSteered               = dispatch.ReasonSteered
 	ReasonInvocationNotAllowed  = dispatch.ReasonInvocationNotAllowed
 	ReasonTargetUnavailable     = dispatch.ReasonTargetUnavailable

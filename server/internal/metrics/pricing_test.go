@@ -287,6 +287,29 @@ func TestPriceForModelAliasMinimaxM3(t *testing.T) {
 	}
 }
 
+// TestPriceForModelAliasMinimaxM31Flash pins the official flat list rate and
+// keeps the new id from sharing the MiniMax-M3 row.
+func TestPriceForModelAliasMinimaxM31Flash(t *testing.T) {
+	want := ModelPrice{Provider: "minimax", Model: "m3.1-flash", InputPerM: 0.15, CacheReadPerM: 0.015, CacheWritePerM: 0.15, OutputPerM: 0.60}
+	cases := []struct {
+		model string
+		want  ModelPrice
+	}{
+		{model: "minimax-m3.1-flash", want: want},
+		{model: "codebuddy/minimax-m3.1-flash", want: want},
+		{model: "MiniMax-M3.1-Flash", want: want},
+	}
+	for _, tc := range cases {
+		got, ok := PriceForModelAlias(tc.model)
+		if !ok {
+			t.Fatalf("PriceForModelAlias(%q) did not resolve", tc.model)
+		}
+		if got != tc.want {
+			t.Fatalf("PriceForModelAlias(%q) = %+v, want %+v", tc.model, got, tc.want)
+		}
+	}
+}
+
 // TestGrokPricingMatchesRecordedTurn re-derives the cost of a real
 // grok 0.2.106 turn from the table and checks it against the costUsdTicks xAI
 // returned for that same turn (1 tick = 1e-10 USD). This is the end-to-end
