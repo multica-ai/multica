@@ -256,9 +256,15 @@ describe("RuntimeProfilesDialog", () => {
       target: { value: "tomcat" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create runtime" }));
-    await waitFor(() => expect(mutationState.createProfile).toHaveBeenCalledWith({
-      display_name: "Team Tomcat", runtime_type: "tomcat", command_name: "tomcat", fixed_args: [],
-    }));
+    await waitFor(() =>
+      expect(mutationState.createProfile).toHaveBeenCalledWith({
+        daemon_id: "daemon-target",
+        display_name: "Team Tomcat",
+        runtime_type: "tomcat",
+        command_name: "tomcat",
+        fixed_args: [],
+      }),
+    );
   });
 
   it("creates an Oh-My-Pi compatibility target without a client protocol mapping", async () => {
