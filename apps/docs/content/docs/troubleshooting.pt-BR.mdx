@@ -1,0 +1,356 @@
+---
+title: Solução de problemas
+description: Diagnostique problemas comuns de conexão, execução, atualizações em tempo real, e-mail e serviços self-hosted.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+
+Primeiro identifique em qual camada o problema está: no serviço do Multica, no daemon, no runtime ou na ferramenta de código com IA. Estes comandos costumam bastar para exibir o primeiro erro relevante:
+
+<Tabs items={["Qualquer instalação", "Serviço self-hosted"]}>
+<Tab value="Qualquer instalação">
+
+```bash
+multica version
+multica auth status
+multica daemon status --output json
+multica daemon logs --lines 100
+```
+
+</Tab>
+<Tab value="Serviço self-hosted">
+
+```bash
+curl -i https://api.example.com/health
+curl -i https://api.example.com/readyz
+```
+
+</Tab>
+</Tabs>
+
+`/health` indica apenas que o processo da API está respondendo; `/readyz` também verifica o banco de dados e as migrações. Ao relatar um problema, inclua o erro, os logs relevantes, a versão da CLI e o sistema operacional; remova tokens, endereços de e-mail e outros dados sensíveis antes de enviar.
+
+## Conexão e login
+
+<Accordions>
+<Accordion title="O daemon não consegue se conectar" id="daemon-fails-to-connect" value="daemon-fails-to-connect">
+
+Execute isto primeiro:
+
+```bash
+multica auth status
+multica daemon status --output json
+multica daemon logs --lines 100
+```
+
+Se a CLI não conseguir verificar o token, confira o erro informado antes de entrar novamente.
+
+Causas comuns incluem:
+
+- A CLI ainda não fez login, ou o token salvo nesta máquina expirou.
+- O daemon está conectado ao serviço errado do Multica.
+- O computador de execução não consegue alcançar a API, ou DNS, TLS ou um firewall está bloqueando a conexão.
+- A conta atual não é mais membro do espaço de trabalho de destino.
+- Nenhuma ferramenta de código com IA suportada está instalada nesta máquina, impedindo o daemon de iniciar.
+
+Faça login novamente e reinicie o daemon:
+
+```bash
+multica login
+multica daemon restart
+```
+
+Em implantações self-hosted, teste também `/health` da API a partir do **computador de execução** — testar no próprio servidor não revela problemas de DNS, TLS ou firewall do lado do computador de execução. Para alterar o endereço, execute novamente `multica setup self-host` ou confira o `server_url` do perfil atual:
+
+```bash
+multica config show
+```
+
+No macOS, se os logs do daemon informarem `connect: no route to host` enquanto `curl -fsS <server-url>/health` funciona em um terminal no mesmo Mac, colete ambos os resultados na mesma janela de tempo. Inclua como o daemon foi iniciado (Desktop, serviço de login ou terminal) e as versões do macOS e do daemon. O resultado no shell confirma conectividade apenas para aquele processo de shell.
+
+</Accordion>
+<Accordion title={<><code>multica setup</code> informa que o servidor não está acessível</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+
+A verificação de conectividade da CLI faz um GET em `<server-url>/health` e espera 200. O backend serve esse caminho. Versões atuais do frontend web encaminham `/health` para o backend, mas versões mais antigas não — um proxy reverso que encaminha tudo para um frontend antigo retorna 404, e a CLI conclui que o servidor está fora do ar mesmo com a stack saudável.
+
+Rotear `/health` explicitamente para o backend (porta 8080) no proxy funciona em todas as versões — os dois exemplos de Caddy no [início rápido self-hosted](/self-host-quickstart#remote-access) fazem isso. Confirme com:
+
+```bash
+curl -fsS <server-url>/health
+```
+
+</Accordion>
+<Accordion title={<><code>multica login</code> falha com timeout no handshake TLS</>} id="multica-login-fails-with-a-tls-handshake-timeout" value="multica-login-fails-with-a-tls-handshake-timeout">
+
+`multica login` abre o navegador e o login na web é concluído, mas a CLI ainda falha com "Sign-in did not complete" ou "TLS handshake timed out". `multica --debug login` mostra `net/http: TLS handshake timeout` em `POST /api/tokens`, enquanto `curl.exe -I https://api.multica.ai` ou um navegador na mesma máquina conecta normalmente.
+
+A conexão TCP abre, mas o handshake TLS nunca termina. Clientes Go, incluindo a CLI e o daemon do Multica, enviam um compartilhamento de chave pós-quântico no TLS ClientHello por padrão, o que o deixa com cerca de 1,5 KB e o divide em dois pacotes. Alguns softwares de segurança, VPNs, roteadores e firewalls descartam esse tipo de handshake; o curl envia um ClientHello bem menor e passa normalmente.
+
+Confirme a causa tentando novamente com o compartilhamento de chave pós-quântico desativado:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+GODEBUG=tlsmlkem=0 multica --debug login
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+$env:GODEBUG = 'tlsmlkem=0'
+multica --debug login
+```
+
+</Tab>
+</Tabs>
+
+Se isso funcionar, defina `GODEBUG=tlsmlkem=0` permanentemente para o usuário que executa a CLI e o daemon — no Windows, execute `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` e abra um novo terminal — e depois reinicie o daemon ou o aplicativo Desktop. Aumentar `MULTICA_HTTP_TIMEOUT` não ajuda: ele não controla o handshake. A correção definitiva está na rede: atualize ou reconfigure o dispositivo ou software que descarta handshakes TLS fragmentados.
+
+</Accordion>
+</Accordions>
+
+## Execuções e ferramentas de código com IA
+
+<Accordions>
+<Accordion title="A tarefa não começa a executar" id="issue-does-not-start-executing" value="issue-does-not-start-executing">
+
+Abra o **log de execução** da tarefa e confira o status atual da execução e o que ela está aguardando.
+
+<Tabs items={["queued", "waiting_local_directory"]}>
+<Tab value="queued">
+
+`queued` significa que a execução ainda aguarda um runtime assumi-la. Verifique na ordem:
+
+1. O runtime ao qual o agente está vinculado está online?
+2. O runtime detectou a ferramenta de código com IA configurada no agente?
+3. O agente ainda tem margem de concorrência disponível?
+4. O daemon ainda tem capacidade global de execução?
+
+Um agente executa no máximo 6 execuções simultâneas por padrão; um único daemon executa no máximo 20. Ao atingir o limite, novas execuções ficam na fila até que uma ativa termine. As execuções também continuam na fila enquanto o runtime está offline; elas só falham quando o runtime deixa de enviar heartbeats por mais tempo do que a janela de reconexão e a própria execução aguardou por esse mesmo tempo, então uma fila longa atrás de um runtime ocupado nunca expira por espera, e atribuir trabalho a uma máquina já offline ainda oferece a janela completa para trazê-la de volta.
+
+```bash
+multica daemon status --output json
+multica agent get <agent-id>
+multica issue runs <issue-id>
+```
+
+Se a lista de runtimes não mostrar uma ferramenta esperada, confirme primeiro se a ferramenta roda e está autenticada sob a mesma conta do sistema e o mesmo `PATH`, e depois execute `multica daemon restart`.
+
+</Tab>
+<Tab value="waiting_local_directory">
+
+Antes de iniciar, esta execução está aguardando seu diretório local ou uma vaga livre de execução no daemon. A indicação `held by task ...` identifica quem detinha o recurso quando a espera pelo diretório começou; ela não acompanha a posse atual.
+
+Execuções diretas (`in_place`) serializam gravações no mesmo diretório. Execuções paralelas (`worktree`) usam checkouts separados, mas preparar um snapshot de origem ainda pode esperar quando o caminho de origem é compartilhado com execuções diretas. Veja [Recursos do projeto](/project-resources#how-runs-share-the-directory).
+
+Confira se o detentor indicado ainda está em execução antes de interrompê-lo. Se estiver realmente travado, pare-o pelo log de execução ou escolha outro diretório local. Se o diretório estiver livre mas o daemon estiver executando outro trabalho, aguarde capacidade. O mutex de diretório fica na memória do daemon; não há arquivo de lock para apagar. Use `multica daemon restart` em caso de lock em memória comprovadamente preso.
+
+</Tab>
+</Tabs>
+
+</Accordion>
+<Accordion title="A ferramenta de código com IA falha ao iniciar" id="ai-coding-tool-fails-to-start" value="ai-coding-tool-fails-to-start">
+
+Um daemon online não garante que a ferramenta em si esteja funcionando. Abra o registro detalhado da execução e verifique:
+
+- Se a ferramenta concluiu o login.
+- Se a chave de API, a cota ou as permissões de modelo estão disponíveis.
+- Se o modelo e o nível de raciocínio selecionados no agente são suportados pela ferramenta.
+- Se o diretório de trabalho local existe e permite escrita.
+- Se os argumentos personalizados ou variáveis de ambiente do agente são válidos.
+
+Execute a mesma ferramenta diretamente em um terminal no computador de execução primeiro. Se ela não conseguir iniciar sozinha, corrija o login ou a configuração dela e tente novamente a execução a partir do log de execução.
+
+</Accordion>
+<Accordion title="A ferramenta de código com IA dá timeout atrás de um proxy no macOS" id="ai-coding-tool-times-out-behind-a-macos-proxy" value="ai-coding-tool-times-out-behind-a-macos-proxy">
+
+Se uma ferramenta de código com IA como o Grok funciona no terminal mas dá timeout no Multica Desktop, verifique se o terminal exporta variáveis de proxy. No macOS, o daemon local e as ferramentas que ele inicia herdam variáveis de ambiente de quem os lançou. Abrir o Desktop pelo Dock não carrega as exportações do seu shell nem converte as configurações de proxy de Rede do macOS em variáveis de ambiente.
+
+Para um único agente, adicione as variáveis de proxy de que a ferramenta precisa em [Variáveis de ambiente](/agents-create#environment-variables-and-credentials), por exemplo `HTTPS_PROXY=http://127.0.0.1:7897` para um proxy HTTP local. Use o endereço real do seu proxy. Se você hospeda o Multica localmente, adicione os hosts locais que devem conectar diretamente a `NO_PROXY`, por exemplo `localhost,127.0.0.1,::1`. Inicie uma nova execução para aplicar as alterações.
+
+Essas configurações se aplicam apenas ao processo da ferramenta daquele agente, não ao daemon. Se o daemon precisar do proxy para alcançar o servidor do Multica ou para buscar listas atualizadas de modelos (ele busca usando seu próprio ambiente), configure o ambiente de inicialização do daemon separadamente. Para um daemon que inicia no login, veja [Iniciar no login](/daemon-runtimes#autostart).
+
+</Accordion>
+<Accordion title="Execuções travam no macOS após atualizar a CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
+
+Depois de atualizar a CLI `multica` instalada via Homebrew — por `brew upgrade`, `multica update`, **Atualizar** na página Runtimes ou pela atualização automática do daemon — uma execução que lê `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive ou outra pasta protegida pode parar de avançar: o processo do agente não consome CPU, e a execução nem termina nem falha.
+
+Isso acontece quando o macOS atribui permissões de privacidade (TCC) ao próprio daemon, como ocorre com um daemon iniciado pelo launchd (por exemplo, um LaunchAgent): o aviso pendente cita `multica`, e toda ferramenta iniciada por um agente usa as permissões do daemon. O binário da CLI no Homebrew não é assinado com uma identidade estável, então o macOS vincula essas permissões àquela compilação exata no caminho resolvido, como `/opt/homebrew/Cellar/multica/<version>/bin/multica`. Após uma atualização, o macOS trata o novo binário como outro aplicativo e pergunta novamente. O acesso ao arquivo fica bloqueado até alguém responder ao aviso, e o daemon não tem como saber que há um aviso aguardando resposta.
+
+Para restaurar o acesso:
+
+1. Naquele Mac, responda ao aviso pendente "deseja acessar" com **Permitir**. A execução travada continua.
+2. Em um Mac que roda sem supervisão, conceda Acesso Total ao Disco ao novo binário. Imprima o caminho dele com `realpath "$(command -v multica)"` e, em **Ajustes do Sistema → Privacidade e Segurança → Acesso Total ao Disco**, remova a entrada antiga de `multica` e adicione esse caminho (pressione ⌘⇧G no seletor de arquivos para colá-lo).
+3. Reinicie o daemon da mesma forma que o iniciou: `multica daemon restart`, ou `launchctl kickstart -k gui/$(id -u)/<label>` para um LaunchAgent.
+
+Repita isso após cada atualização da CLI. A atualização automática vem ativada por padrão apenas para daemons conectados ao Multica Cloud; inicie o daemon com `--no-auto-update` para que atualizações aconteçam apenas quando você as executar. A CLI empacotada no [Multica Desktop](/desktop-app) é assinada com um Developer ID, portanto suas permissões sobrevivem às atualizações.
+
+</Accordion>
+<Accordion title="Execuções do Hermes reinstalam dependências após você usar a CLI do Hermes" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
+
+Se você alternar entre a CLI do Hermes (ou o app desktop do Hermes) e execuções do Hermes no Multica, cada troca pode adicionar de 30 a 60 segundos à inicialização enquanto o Hermes reconstrói seu ambiente compartilhado de dependências Python. Cada reconstrução também deixa uma nova geração de ambiente em disco até o Hermes limpá-la.
+
+Isso acontece quando o seu próprio home do Hermes define `memory.provider` para um plugin que tem dependências Python. Cada execução do Multica usa seu próprio home do Hermes, compartilha suas dependências instaladas e desativa o provedor de memória externo para que a memória não seja compartilhada entre execuções. O Hermes calcula quais dependências precisa a partir dos plugins do home ativo, então o seu home e o home da execução divergem, e cada um trata a instalação do outro como desatualizada. O comportamento subjacente está registrado no upstream em [NousResearch/hermes-agent#137726](https://github.com/NousResearch/hermes-agent/issues/137726).
+
+Para confirmar, procure no [log do daemon](#log-locations) por `hermes is reinstalling its dependency environment before this task starts`. Um registro posterior `hermes dependency reinstall finished` informa, em `startup_delay_ms`, quanto tempo o Hermes levou do início até ficar pronto, incluindo a reinstalação.
+
+Até o Hermes corrigir isso no upstream, você pode evitar as reconstruções definindo `memory.provider: ""` no seu `config.yaml` do Hermes, o que desativa esse plugin de memória também na CLI. Caso contrário, espere o atraso pontual após cada troca.
+
+</Accordion>
+</Accordions>
+
+## Aplicativo web e serviço self-hosted
+
+<Accordions>
+<Accordion title="Atualizações em tempo real param de funcionar" id="realtime-updates-stop-working" value="realtime-updates-stop-working">
+
+Se as execuções continuam rodando mas comentários e mudanças de status não aparecem mais ao vivo, o WebSocket geralmente não está conectado.
+
+Verifique a conexão `/ws` em **Network → WS** nas ferramentas de desenvolvedor do navegador. Em implantações self-hosted, confira:
+
+- Se `FRONTEND_ORIGIN` corresponde exatamente ao endereço que o navegador abre.
+- Se uma página HTTPS se conecta via `wss://`.
+- Se o proxy reverso encaminha a requisição de Upgrade do WebSocket.
+- Se o login no navegador expirou.
+
+Um `curl` simples em `/ws` retornar HTTP 400 é esperado: o endpoint exige parâmetros de query com escopo de espaço de trabalho e rejeita um handshake nu antes de qualquer upgrade WebSocket acontecer. Um 400/401 registrado nos logs do backend prova apenas que o roteamento HTTP comum chega ao backend — não prova que o proxy preserva os cabeçalhos `Upgrade` do WebSocket. Para verificar a conexão real, abra o DevTools do navegador → aba Network → WS (ou use um cliente compatível com WebSocket) e procure um handshake `101`.
+
+Nota para self-hosted: daemons conectam em `/api/daemon/ws` para sua conexão persistente (não `/ws`) — roteie esse caminho para o backend da mesma forma. Se o handshake WebSocket falhar ali, o daemon recai silenciosamente em polling; linhas repetidas com `status=400` nesse caminho no log do backend são o sintoma.
+
+Contêineres leem `.env` apenas na criação; recrie-os após alterações:
+
+```bash
+docker compose -f docker-compose.selfhost.yml up -d
+```
+
+Para um exemplo completo de proxy reverso, veja o [início rápido self-hosted](/self-host-quickstart#remote-access).
+
+</Accordion>
+<Accordion title="E-mails de código de verificação e convite não são entregues" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
+
+Confira primeiro o log de inicialização do backend. Ele informa se o servidor está usando `SMTP relay`, `Resend API` ou `DEV mode`:
+
+```bash
+docker compose -f docker-compose.selfhost.yml logs backend \
+  | grep "EmailService:"
+```
+
+- **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados apenas no log do backend.
+- **Resend**: confirme se a chave de API é válida e se o domínio do endereço remetente está verificado.
+- **SMTP**: confirme host, porta, credenciais e endereço remetente, e use o log de erro para identificar se a falha ocorreu na etapa de conexão, TLS, autenticação ou entrega.
+
+Quando `SMTP_HOST` e Resend estão ambos configurados, o Multica prefere SMTP. Para configuração, veja [Login e cadastro](/auth-setup#email-verification-codes).
+
+<Callout type="warning">
+Não dependa de códigos no log em produção e não habilite o código de teste local fixo.
+</Callout>
+
+</Accordion>
+<Accordion title="Uploads ou downloads de anexos falham" id="attachment-uploads-or-downloads-fail" value="attachment-uploads-or-downloads-fail">
+
+Confira primeiro o log do backend e o código de status da resposta. Causas comuns:
+
+- O proxy reverso limita o tamanho do corpo da requisição.
+- O diretório local de upload não tem permissão de escrita ou não possui volume persistente montado.
+- O bucket S3, região, endpoint ou credenciais não coincidem.
+- A URL de download usa domínio público ou protocolo errado após passar por um proxy.
+
+Com Docker Compose, o volume padrão `backend_uploads` armazena os anexos locais. Recriar contêineres não o apaga, mas `docker compose down -v` apaga o volume de dados. Para configuração de S3, veja [Variáveis de ambiente](/environment-variables#attachment-storage).
+
+</Accordion>
+<Accordion title="Análises mostram zero" id="usage-shows-zero" value="usage-shows-zero">
+
+A página Análises lê consolidações por hora, não o uso bruto de cada execução. Verifique primeiro os dados brutos e a tabela consolidada:
+
+```sql
+SELECT count(*) FROM task_usage;
+SELECT count(*) FROM task_usage_hourly;
+
+SELECT plan_time, status, error_code, error_msg
+FROM sys_cron_executions
+WHERE job_name = 'rollup_task_usage_hourly'
+ORDER BY plan_time DESC
+LIMIT 20;
+```
+
+Se `task_usage` tiver linhas, a tabela consolidada estiver vazia e os registros do agendador mostrarem falhas, confirme primeiro que todas as migrações foram aplicadas; se a migração 103 rejeitou a atualização, veja [A migração 103 bloqueia uma atualização](#migration-103-blocks-an-upgrade). Você também pode executar uma consolidação manualmente para separar problemas de SQL de problemas de agendamento:
+
+```sql
+SELECT rollup_task_usage_hourly();
+```
+
+Se os números ficarem corretos após uma execução manual, a função de consolidação funciona e o problema está no agendador interno do backend; o SQL manual preenche apenas uma consolidação e não restaura o agendamento. As consolidações por hora são executadas pelo agendador interno do backend — você não precisa configurar o pg_cron por conta própria.
+
+</Accordion>
+<Accordion title="A migração 103 bloqueia uma atualização" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">
+
+Uma atualização normal não exige ação para a 103: `migrate up` faz automaticamente o backfill dos dados históricos de uso antes de aplicá-la — um banco vazio passa direto, e instâncias com histórico passam por backfill mês a mês antes de continuar.
+
+Se o backend ainda falhar ao iniciar com `refusing to drop legacy daily rollups`, o backfill automático não foi concluído (por exemplo, falhou no meio ou o SQL foi aplicado diretamente em vez de via `migrate up`). Execute o comando de backfill manualmente e depois reinicie o backend:
+
+```bash
+cd server
+DATABASE_URL='postgres://...' go run ./cmd/backfill_task_usage_hourly
+```
+
+Flags úteis: `--dry-run` faz prévia sem gravar; `--sleep-between-slices` adiciona uma pausa entre fatias para reduzir a pressão de leitura em uma instância movimentada. O comando trabalha em fatias mensais e é idempotente — execute-o novamente direto após uma interrupção. Ele mantém um advisory lock e é mutuamente exclusivo com a consolidação agendada do servidor, evitando dados duplicados ou inconsistentes. Ao terminar, reinicie o backend e confirme que `migrations` está `ok` em `/readyz`.
+
+</Accordion>
+<Accordion title="Porta já em uso" id="port-already-in-use" value="port-already-in-use">
+
+As portas locais comuns são `8080` para a API, `3000` para o aplicativo web e a porta de health-check do daemon. Encontre primeiro o processo que está usando a porta:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+lsof -nP -iTCP:8080 -sTCP:LISTEN
+```
+
+</Tab>
+<Tab value="Windows">
+
+```bash
+netstat -ano | findstr :8080
+```
+
+</Tab>
+</Tabs>
+
+Se for outro checkout do Multica, execute `make stop` naquele diretório primeiro. Caso contrário, encerre o programa conflitante normalmente ou altere a porta do serviço atual. As portas públicas 80/443 são usadas por um proxy reverso como Caddy ou Nginx.
+
+</Accordion>
+</Accordions>
+
+## Localização dos logs [#log-locations]
+
+| Componente | Como visualizar |
+| --- | --- |
+| Daemon em segundo plano | `multica daemon logs --lines 100` |
+| Acompanhar logs do daemon ao vivo | `multica daemon logs --follow` |
+| Arquivo de log do perfil padrão | `~/.multica/daemon.log` |
+| Log de inicialização ou falha do perfil padrão | `~/.multica/daemon.err.log` |
+| Perfis nomeados | os logs correspondentes em `~/.multica/profiles/<name>/` |
+| Backend Docker | `docker compose -f docker-compose.selfhost.yml logs -f backend` |
+| Navegador | Console e Network nas ferramentas de desenvolvedor |
+
+Qual desses arquivos é o ativo depende do perfil com o qual o daemon foi iniciado, e um log antigo de um daemon anterior continua legível normalmente — a maneira mais fácil de depurar o arquivo errado. Não abra um no chute: `multica daemon logs` imprime o caminho absoluto resolvido antes de exibir o fluxo. Adicione `--profile <name>` para ler o log de um perfil nomeado.
+
+Para observar a inicialização do daemon diretamente, execute-o em primeiro plano:
+
+```bash
+multica daemon stop
+multica daemon start --foreground
+```
+
+Se você ainda não conseguir identificar a causa, pesquise issues existentes ou abra uma nova no [GitHub Issues](https://github.com/multica-ai/multica/issues).
+
+## Próximos passos
+
+- [Daemon e runtimes](/daemon-runtimes) — como runtimes se registram e reportam status online.
+- [Execuções](/tasks) — referência de status, timeouts e falhas.
+- [Variáveis de ambiente](/environment-variables) — referência completa de configuração self-hosted.

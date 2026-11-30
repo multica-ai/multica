@@ -67,14 +67,16 @@ INSERT INTO agent (
     runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id,
     instructions, custom_env, custom_args, mcp_config, model, thinking_level,
     service_tier, conversation_starters,
-    composio_toolkit_allowlist, permission_mode
+    composio_toolkit_allowlist, permission_mode,
+    custom_env_sealed, custom_args_sealed, mcp_config_sealed
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
     $17, COALESCE(sqlc.narg('conversation_starters')::jsonb, '[]'::jsonb),
     sqlc.narg('composio_toolkit_allowlist')::text[],
-    COALESCE(sqlc.narg('permission_mode'), 'private')
+    COALESCE(sqlc.narg('permission_mode'), 'private'),
+    sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
 )
 RETURNING *;
 
@@ -145,9 +147,18 @@ UPDATE agent SET
     status = COALESCE(sqlc.narg('status'), status),
     max_concurrent_tasks = COALESCE(sqlc.narg('max_concurrent_tasks'), max_concurrent_tasks),
     instructions = COALESCE(sqlc.narg('instructions'), instructions),
-    custom_env = COALESCE(sqlc.narg('custom_env'), custom_env),
+    -- custom_env is written only by UpdateAgentCustomEnv, as a sealed pair.
     custom_args = COALESCE(sqlc.narg('custom_args'), custom_args),
-    mcp_config = COALESCE(sqlc.narg('mcp_config'), mcp_config),
+    -- A custom_args write always replaces the sealed sibling too (NULL when
+    -- the write is plaintext), so an older sealed value cannot outrank it.
+    custom_args_sealed = CASE WHEN sqlc.narg('custom_args')::jsonb IS NULL THEN custom_args_sealed
+                              ELSE sqlc.narg('custom_args_sealed')::bytea END,
+    -- mcp_config is written as a pair when set_mcp_config is true: a sealed
+    -- write stores NULL plaintext, which COALESCE could not express.
+    mcp_config = CASE WHEN sqlc.narg('set_mcp_config')::bool THEN sqlc.narg('mcp_config')::jsonb
+                      ELSE mcp_config END,
+    mcp_config_sealed = CASE WHEN sqlc.narg('set_mcp_config')::bool THEN sqlc.narg('mcp_config_sealed')::bytea
+                             ELSE mcp_config_sealed END,
     model = COALESCE(sqlc.narg('model'), model),
     thinking_level = COALESCE(sqlc.narg('thinking_level'), thinking_level),
     service_tier = COALESCE(sqlc.narg('service_tier'), service_tier),
@@ -203,7 +214,7 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ClearAgentMcpConfig :one
-UPDATE agent SET mcp_config = NULL, updated_at = now()
+UPDATE agent SET mcp_config = NULL, mcp_config_sealed = NULL, updated_at = now()
 WHERE id = $1
 RETURNING *;
 
@@ -214,7 +225,7 @@ RETURNING *;
 -- of custom_env handling so all env mutations flow through here and the
 -- handler's audit-log + **** sentinel guard.
 UPDATE agent
-SET custom_env = $2, updated_at = now()
+SET custom_env = $2, custom_env_sealed = sqlc.narg('custom_env_sealed')::bytea, updated_at = now()
 WHERE id = $1
 RETURNING *;
 

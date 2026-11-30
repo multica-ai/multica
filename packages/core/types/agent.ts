@@ -616,6 +616,12 @@ export interface Agent {
   runtime_config: Record<string, unknown>;
   custom_args: string[];
   /**
+   * True when the server replaced credential values in `custom_args` with
+   * "****" because the caller lacks permission to see secrets. Sending the
+   * list back unchanged keeps the stored values.
+   */
+  custom_args_redacted?: boolean;
+  /**
    * Coarse metadata signalling whether the agent has any custom env
    * vars configured, without exposing the keys or values. Reads of
    * the real map go through the dedicated `GET /api/agents/{id}/env`

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -187,5 +188,55 @@ func TestResolveWorkspaceIDFromRequest(t *testing.T) {
 				t.Fatalf("expected %q, got %q", tc.want, got)
 			}
 		})
+	}
+}
+
+// A refusal caused by the machine-credential cap, not the account's own role,
+// must say so: an agent relays this text and the user needs to know who can act.
+func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
+	pool := openPool(t)
+	defer pool.Close()
+	queries := db.New(pool)
+	ctx := context.Background()
+
+	workspaceID, cleanup := setupResolverFixture(t, pool)
+	defer cleanup()
+	email := "middleware-capped-role@example.com"
+	_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	var userID string
+	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Capped Owner', $1) RETURNING id`, email).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	defer pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID)
+	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, workspaceID, userID); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+
+	gate := RequireWorkspaceRole(queries, "owner", "admin")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("capped credential must not pass an owner/admin gate")
+	}))
+	call := func(machine bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/anything", nil)
+		req.Header.Set("X-User-ID", userID)
+		req.Header.Set("X-Workspace-ID", workspaceID)
+		if machine {
+			req = req.WithContext(withCloudNode(req.Context(), userID))
+		}
+		w := httptest.NewRecorder()
+		gate.ServeHTTP(w, req)
+		return w
+	}
+
+	w := call(true)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "limited to the member role") ||
+		!strings.Contains(w.Body.String(), "owner or admin") {
+		t.Fatalf("capped refusal = %d %s, want 403 naming the cap and the required roles", w.Code, w.Body.String())
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE member SET role = 'member' WHERE user_id = $1`, userID); err != nil {
+		t.Fatalf("demote member: %v", err)
+	}
+	if w := call(false); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "insufficient permissions") {
+		t.Fatalf("own-role refusal = %d %s, want the plain insufficient permissions", w.Code, w.Body.String())
 	}
 }
