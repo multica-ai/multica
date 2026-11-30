@@ -70,6 +70,17 @@ The **Navigation** group in Settings also has Go to Autopilot, Squads, Usage, Ru
 
 While `G` waits for its second key, that key belongs to the sequence: `G` then `P` opens Projects instead of setting a priority. Any other key ends the wait and does what it normally does.
 
+### Jump within an issue
+
+With **Vim mode** on (Settings → Preferences → Comments & chat), two more keys work on the issue in front of you: the open issue page, its side preview, or the Inbox's detail.
+
+| Action | Key | Notes |
+|---|---|---|
+| Jump to top | `G` `G` | Scrolls to the title and description. |
+| Jump to latest | `⇧G` | `Shift+G` on Windows and Linux. Scrolls to the newest entry, like the **Jump to latest** button. |
+
+Vim mode is off by default; until you turn it on, `G` `G` and `⇧G` do nothing on their own.
+
 ### Act on an issue
 
 These work on the issue in front of you: the open issue page, the issue in a side preview, the issues you selected in a list, or the row the list cursor is on. Each opens the same picker as the matching command in the search box, already on that issue or selection.
@@ -167,7 +178,7 @@ Personal preferences live under **Settings → Preferences** and apply immediate
 |---|---|---|
 | **Language & region** | Language: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). The page reloads after a change.<br />Time zone: follows the browser by default; used for dates and charts in all your workspaces. The list covers every time zone and is searchable. | Your account, synced to other devices |
 | **Appearance** | Has its own page, **Settings → Appearance**: mode (Light, Dark, or System), theme, fonts, and layout. You can also type "theme" in the search box to switch the mode. See [Themes and appearance](/themes). | This device |
-| **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
+| **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**Vim mode**: `G` `G` jumps to the top of the open issue and `⇧G` to its latest entry. Off by default.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
 | **Opening issues** | Whether clicking a card or row opens the full page or a side preview. Shift+Click opens the other one. | This device |
 | **Fields shown when creating issues** | Which fields stay on the toolbar for "Create with agent" and "Manual create". Hidden fields remain in the ⋯ menu and reappear while they hold a value. | This device, for the current workspace |
 
