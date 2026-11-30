@@ -1,0 +1,174 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"syscall"
+	"time"
+)
+
+// OpenCode 2.4 stopped waiting for plugins in /api/model. A cold response can
+// succeed before a provider has registered its models or reasoning variants.
+var openCodeColdCatalogVersion = semver{Major: 2, Minor: 4}
+
+// discoverOpenCodeV2Models returns the catalog and whether its readiness or
+// metadata could not be verified.
+func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command, version semver) ([]Model, bool) {
+	directory := runtimeCmd.probeDir
+	if directory == "" {
+		var err error
+		directory, err = os.Getwd()
+		if err != nil {
+			return nil, true
+		}
+	}
+	query := "?" + url.Values{"location[directory]": {directory}}.Encode()
+	server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
+	get := func(ctx context.Context, path string) ([]byte, error) {
+		args := []string{"api", "GET", path + query}
+		if server == "" && !standalone {
+			args = append(args, "--standalone")
+		}
+		cmd := runtimeCmd.exec(ctx, args...)
+		hideAgentWindow(cmd)
+		return outputOwned(cmd, runtimeCmd.logger)
+	}
+
+	waitsForPlugins := !version.lessThan(openCodeColdCatalogVersion)
+	if waitsForPlugins && server == "" {
+		// Each `api --standalone` call starts a new server. Keep one private
+		// server alive so the model read sees the plugins the probe waited for.
+		if standalone {
+			// `serve` is already private and does not take --standalone.
+			runtimeCmd.Prefix = slices.DeleteFunc(slices.Clone(runtimeCmd.Prefix), func(arg string) bool {
+				return arg == "--standalone"
+			})
+		}
+		endpoint, password, stop, err := startOpenCodeModelServer(ctx, runtimeCmd)
+		if err != nil {
+			return nil, true
+		}
+		defer stop()
+		client := &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		get = func(ctx context.Context, path string) ([]byte, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+path+query, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.SetBasicAuth("opencode", password)
+			resp, err := client.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return nil, fmt.Errorf("OpenCode catalog request returned HTTP %d", resp.StatusCode)
+			}
+			return io.ReadAll(resp.Body)
+		}
+	}
+	incomplete := waitsForPlugins && !waitForOpenCodeCatalogPlugins(ctx, get)
+	raw, err := get(ctx, "/api/model")
+	if err != nil {
+		return nil, true
+	}
+	models := parseOpenCodeV2Models(raw)
+	return models, incomplete || models == nil
+}
+
+// waitForOpenCodeCatalogPlugins uses the same readiness check as opencode
+// models. Leave time in the outer probe to read the best available snapshot.
+func waitForOpenCodeCatalogPlugins(ctx context.Context, get func(context.Context, string) ([]byte, error)) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		raw, err := get(ctx, "/api/plugin")
+		var response struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err != nil || json.Unmarshal(raw, &response) != nil {
+			return false
+		}
+		if len(response.Data) != 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+// startOpenCodeModelServer starts an authenticated loopback server on an
+// OS-assigned port. The CLI's stdio mode publishes the URL on stdout and
+// keeps the server alive while its stdin is open.
+func startOpenCodeModelServer(ctx context.Context, runtimeCmd Command) (string, string, func(), error) {
+	password := rand.Text()
+	cmd := runtimeCmd.exec(ctx, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	hideAgentWindow(cmd)
+	cmd.Env = append(cmd.Environ(), "OPENCODE_PASSWORD="+password)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return "", "", nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return "", "", nil, err
+	}
+	if err := startOwnedProcessTree(cmd, runtimeCmd.logger); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return "", "", nil, err
+	}
+	stop := func() {
+		_ = stdin.Close()
+		exited := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(exited)
+		}()
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		select {
+		case <-exited:
+		case <-timer.C:
+			signalProcessGroup(cmd, syscall.SIGKILL)
+			<-exited
+		}
+		signalProcessGroup(cmd, syscall.SIGKILL)
+		releaseProcessGroup(cmd)
+	}
+	stopClosing := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopClosing()
+
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		var startup struct {
+			URL string `json:"url"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &startup) != nil {
+			continue
+		}
+		endpoint, err := url.Parse(startup.URL)
+		if err == nil && endpoint.Scheme == "http" && endpoint.Hostname() == "127.0.0.1" && endpoint.Port() != "" {
+			go func() { _, _ = io.Copy(io.Discard, stdout) }()
+			return "http://" + endpoint.Host, password, stop, nil
+		}
+	}
+	stop()
+	return "", "", nil, fmt.Errorf("OpenCode did not report a loopback model server URL")
+}

@@ -1078,21 +1078,11 @@ func TestValidateThinkingLevel_OpenCodeEmptyModelUsesAdvertisedVariants(t *testi
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "opencode")
 	script := `#!/bin/sh
-if [ "$1" = "models" ]; then
-  cat <<'EOF'
-opencode/deepseek-v4
-{
-  "id": "deepseek-v4",
-  "reasoning": true,
-  "variants": {
-    "high": {},
-    "max": {}
-  }
-}
-EOF
-  exit 0
-fi
-echo "opencode 9.9.9"
+case "$1" in
+  --version) echo 'opencode v2.0.32' ;;
+  api) echo '{"data":[{"providerID":"opencode","id":"deepseek-v4","variants":[{"id":"high"},{"id":"max"}]}]}' ;;
+  *) exit 1 ;;
+esac
 `
 	writeTestExecutable(t, fake, []byte(script))
 
