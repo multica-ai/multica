@@ -257,6 +257,28 @@ func TestPATCache_WorkspaceTokenSetGetInvalidate(t *testing.T) {
 	}
 }
 
+// A lookup that read a workspace token before its revocation committed must
+// not put it back in the cache, the same as for an account-wide token.
+func TestPATCache_WorkspaceTokenStaleFillCannotOutliveInvalidate(t *testing.T) {
+	c := NewPATCache(newRedisTestClient(t))
+	ctx := context.Background()
+	identity := WorkspaceTokenIdentity{UserID: "user-A", WorkspaceID: "workspace-A"}
+
+	// The stale fill lands after the revocation.
+	c.Invalidate(ctx, "hash-A")
+	c.SetWorkspaceToken(ctx, "hash-A", identity, AuthCacheTTL)
+	if got, ok := c.GetWorkspaceToken(ctx, "hash-A"); ok {
+		t.Fatalf("a fill after Invalidate must not re-cache the token, got %+v", got)
+	}
+
+	// The stale fill lands before the revocation.
+	c.SetWorkspaceToken(ctx, "hash-B", identity, AuthCacheTTL)
+	c.Invalidate(ctx, "hash-B")
+	if got, ok := c.GetWorkspaceToken(ctx, "hash-B"); ok {
+		t.Fatalf("Invalidate must replace an earlier fill, got %+v", got)
+	}
+}
+
 // The two kinds of token never read each other's entries: an account-wide
 // entry must not authenticate a workspace token without its workspace, and a
 // workspace token's entry must not read as an account-wide user id.
