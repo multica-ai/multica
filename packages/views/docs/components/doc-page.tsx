@@ -298,19 +298,21 @@ function DocEditor({ doc }: { doc: Doc }) {
   }, [solo, !!live]);
   // The body reaches the draft after a pause in typing: writing it on every
   // keystroke serialized the whole doc and stored it each time (MUL-10424).
-  // A page closed or reloaded inside that pause hands it over on the way out.
+  // Whatever needs the draft whole first hands it over: a page closed or
+  // reloaded inside that pause, and loading the latest copy after a conflict,
+  // which would otherwise leave the editor holding text the draft never got.
   const soloEditor = useRef<ContentEditorRef>(null);
   const changeRef = useRef(change);
   changeRef.current = change;
+  const flushSoloEditor = useCallback(() => {
+    const content = soloEditor.current?.flushPendingUpdate();
+    if (content != null) changeRef.current({ content });
+  }, []);
   useEffect(() => {
     if (!solo) return;
-    const flush = () => {
-      const content = soloEditor.current?.flushPendingUpdate();
-      if (content != null) changeRef.current({ content });
-    };
-    window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, [solo]);
+    window.addEventListener("pagehide", flushSoloEditor);
+    return () => window.removeEventListener("pagehide", flushSoloEditor);
+  }, [solo, flushSoloEditor]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
@@ -502,7 +504,13 @@ function DocEditor({ doc }: { doc: Doc }) {
           <span className="flex-1">
             {t(($) => $.editor.conflict, { name: author })}
           </span>
-          <Button size="sm" onClick={() => void reload()}>
+          <Button
+            size="sm"
+            onClick={() => {
+              flushSoloEditor();
+              void reload();
+            }}
+          >
             {t(($) => $.editor.reload)}
           </Button>
         </div>

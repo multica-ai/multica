@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -61,11 +61,14 @@ vi.mock("../../navigation", () => ({
   ),
 }));
 // Holds what is typed the way the real editor's debounce does, until the
-// host takes it with `flushPendingUpdate`.
+// host takes it with `flushPendingUpdate` or a blur stands in for the pause.
 vi.mock("../../editor", async () => {
   const { forwardRef, useImperativeHandle, useRef, useState } = await import("react");
   return {
-    ContentEditor: forwardRef(function ContentEditor({ value }: { value: string }, ref) {
+    ContentEditor: forwardRef(function ContentEditor(
+      { value, onUpdate }: { value: string; onUpdate: (value: string) => void },
+      ref,
+    ) {
       const [text, setText] = useState(value);
       const pending = useRef<string | null>(null);
       useImperativeHandle(ref, () => ({
@@ -82,6 +85,11 @@ vi.mock("../../editor", async () => {
           onChange={(event) => {
             pending.current = event.target.value;
             setText(event.target.value);
+          }}
+          onBlur={() => {
+            if (pending.current === null) return;
+            onUpdate(pending.current);
+            pending.current = null;
           }}
         />
       );
@@ -146,4 +154,25 @@ it("hands text typed inside the editor's pause to the draft when the page goes a
   window.dispatchEvent(new Event("pagehide"));
 
   expect(storedBody()).toBe("Steps and the last words");
+});
+
+it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {
+  const latest = { ...doc, content: "Steps from another editor", revision: 2 };
+  apiMock.getDoc.mockResolvedValueOnce(doc).mockResolvedValue(latest);
+  apiMock.updateDoc.mockRejectedValue(
+    new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+  );
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  fireEvent.change(body, { target: { value: "Edit before the conflict" } });
+  fireEvent.blur(body);
+  const reload = await screen.findByRole("button", { name: "Reload latest" }, { timeout: 4000 });
+
+  fireEvent.change(body, { target: { value: "Edit typed after the conflict" } });
+  fireEvent.click(reload);
+
+  await waitFor(() => expect(storedBody()).toBe(latest.content));
+  expect(useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.backup?.content).toBe(
+    "Edit typed after the conflict",
+  );
 });
