@@ -155,7 +155,6 @@
     "in_progress": "Uploading...",
     "interrupted": "Upload interrupted — the file wasn’t saved. Attach it again.",
     "remove": "Remove",
-    "uploading_label": "Uploading {{filename}}...",
     "failed_label": "Couldn’t upload {{filename}}"
   },
   "title_editor": {

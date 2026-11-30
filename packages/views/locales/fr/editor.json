@@ -155,7 +155,6 @@
     "in_progress": "Envoi…",
     "interrupted": "Envoi interrompu — le fichier n'a pas été enregistré. Joignez-le de nouveau.",
     "remove": "Supprimer",
-    "uploading_label": "Envoi de {{filename}}…",
     "failed_label": "Impossible d'envoyer {{filename}}"
   },
   "title_editor": {

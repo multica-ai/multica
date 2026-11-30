@@ -4,7 +4,6 @@
     "new_agent": "New agent",
     "search": "Search agents",
     "show_archived": "Show archived ({{count}}) →",
-    "of_total": "{{visible}} of {{total}}",
     "list_load_failed": "Couldn't load agents",
     "list_load_failed_default": "Something went wrong fetching the agent list.",
     "try_again": "Try again",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Mine",
     "all": "All"
-  },
-  "sort": {
-    "label_recent": "Recent activity",
-    "label_name": "Name",
-    "label_runs": "Most runs",
-    "label_created": "Recently created"
   },
   "availability": {
     "all": "All",
@@ -42,7 +35,6 @@
     "overflow_aria_other": "{{count}} more agents"
   },
   "archived": {
-    "active_link": "Active agents",
     "title": "Archived agents"
   },
   "empty": {
@@ -61,16 +53,13 @@
     "search_active_filtered": "No agents match \"{{query}}\" in this filter.",
     "no_archived": "No archived agents yet.",
     "search_archived": "No archived agents match \"{{query}}\".",
-    "no_filter_match": "No agents match this filter.",
-    "search_runtime_filtered": "No agents on \"{{machine}}\" match \"{{query}}\".",
-    "runtime_filtered": "No agents on \"{{machine}}\"."
+    "no_filter_match": "No agents match this filter."
   },
   "columns": {
     "agent": "Agent",
     "status": "Status",
     "workload": "Workload",
     "runtime": "Runtime",
-    "activity_7d": "Activity (7d)",
     "runs": "Runs",
     "last_active": "Last active",
     "model": "Model",
@@ -84,20 +73,14 @@
     "needs_runtime": "Needs a runtime",
     "no_description": "No description",
     "fallback_runtime_cloud": "Cloud",
-    "fallback_runtime_local": "Local",
     "actions_aria": "Row actions",
     "task_count_one": "{{count}} run",
     "task_count_other": "{{count}} runs"
   },
   "activity_tooltip": {
-    "created_today": "Created today",
-    "created_days_ago_one": "Created {{count}} day ago",
-    "created_days_ago_other": "Created {{count}} days ago",
     "last_7_days": "Last 7 days",
-    "no_activity": "No activity",
     "runs_one": "{{count}} run",
-    "runs_other": "{{count}} runs",
-    "failed_suffix": " · {{count}} failed ({{percent}}%)"
+    "runs_other": "{{count}} runs"
   },
   "row_actions": {
     "cancel_all_tasks": "Cancel all runs",
@@ -178,33 +161,22 @@
     "qoder_execution_note": "Model, tools and skills are set on the agent in Qoder Cloud Agents.",
     "section_access": "Access",
     "section_properties": "Properties",
-    "section_details": "Details",
-    "section_details_hint": "Read-only ownership and lifecycle information.",
-    "section_integrations": "Integrations",
     "prop_runtime": "Runtime",
     "prop_model": "Model",
     "prop_thinking": "Thinking",
     "prop_speed": "Speed",
-    "prop_visibility": "Visibility",
     "prop_concurrency": "Concurrency",
     "prop_owner": "Owner",
     "prop_created": "Created",
-    "prop_updated": "Updated",
     "avatar_label": "Avatar",
     "name_label": "Name",
     "description_label": "Description",
-    "change_avatar_aria": "Change avatar",
-    "avatar_updated_toast": "Avatar updated",
-    "avatar_upload_failed_toast": "Failed to upload avatar",
     "rename_title": "Rename agent",
-    "rename_placeholder": "Agent name",
     "rename_required": "Name is required",
-    "edit_description_title": "Edit description",
     "description_placeholder": "What does this agent do?",
     "cancel": "Cancel"
   },
   "overview": {
-    "attention_title": "Runs need attention",
     "attention_queued_one": "{{count}} run is queued while the runtime is unavailable.",
     "attention_queued_other": "{{count}} runs are queued while the runtime is unavailable."
   },
@@ -455,12 +427,7 @@
     "description_placeholder": "What does this agent do?",
     "access": {
       "private_title": "Only me",
-      "private_desc": "Only you can run this agent",
-      "public_title": "Shared",
-      "public_desc": "Choose who can run this agent",
-      "public_workspace_option": "Everyone in this workspace",
-      "public_members_group": "Specific people",
-      "public_targets_empty_hint": "Pick at least one option below — otherwise the agent stays private."
+      "private_desc": "Only you can run this agent"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Mine",
@@ -474,7 +441,6 @@
     "runtime_no_results": "No matching machines",
     "runtime_group_online": "{{online}}/{{total}} online",
     "duplicate_copy_suffix": " (Copy)",
-    "skill_attach_failed_toast": "Agent created, but failed to attach skills: {{error}}",
     "squad_join_failed_toast": "Agent \"{{name}}\" was created but couldn't join the squad: {{error}}. You can add it manually from Members.",
     "instructions": {
       "label": "Instructions",
@@ -494,10 +460,7 @@
     },
     "avatar": {
       "change_aria": "Change avatar",
-      "upload_aria": "Upload avatar",
-      "remove_aria": "Remove avatar",
-      "select_image_toast": "Please select an image file.",
-      "upload_failed_toast": "Avatar upload failed"
+      "remove_aria": "Remove avatar"
     }
   },
   "conversation_starters": {
@@ -547,8 +510,6 @@
       "char_count_other": "{{count}} characters"
     },
     "env": {
-      "intro_readonly": "Injected into the agent process at launch. Only workspace owners and admins can read or edit values; every reveal and edit is recorded in the workspace audit log.",
-      "empty_readonly": "No environment variables configured.",
       "intro_prefix": "Injected into the agent process at launch (e.g. ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -750,9 +711,7 @@
       "empty_title": "No skills assigned",
       "remove_failed_toast": "Failed to remove skill",
       "add_dialog_title": "Add skill",
-      "add_dialog_search_placeholder": "Search skills",
       "add_dialog_empty": "All workspace skills are already assigned.",
-      "add_dialog_no_match": "No skills match your search.",
       "add_dialog_empty_partial": "No more skills to add — this agent already has all of them.",
       "add_dialog_saving": "Adding...",
       "add_dialog_confirm_default": "Add",
@@ -760,9 +719,6 @@
       "add_dialog_confirm_other": "Add {{count}} skills",
       "add_dialog_cancel": "Cancel",
       "add_failed_toast": "Failed to add skill"
-    },
-    "integrations": {
-      "members_note": "View and manage messaging channels on the agent page."
     },
     "activity": {
       "status": {
@@ -850,29 +806,21 @@
   "access": {
     "section_title": "Who can run this agent",
     "tooltip": "Access · who may run this agent",
-    "trigger_private": "Only me",
-    "trigger_workspace": "Workspace",
     "scope_labels": {
       "workspace": "Workspace",
       "specific_people": "Specific people",
       "owner_only": "Owner only"
     },
     "trigger_members_empty": "Specific people",
-    "trigger_team": "Team",
     "private_title": "Only me",
     "private_desc": "Only you can run this agent",
-    "shared_title": "Shared",
-    "shared_desc": "Choose the workspace or specific people who can run this agent",
     "shared_target_required": "Select at least one person before saving.",
     "workspace_title": "Entire workspace",
     "workspace_desc": "All workspace members can run this agent",
     "members_title": "Specific people",
     "members_desc": "You and the people you pick can run this agent",
     "team_title": "Public to team",
-    "team_desc": "Grant access to a whole team",
-    "team_coming_soon": "Coming soon",
     "members_group": "People",
-    "public_group": "Public access",
     "owner_only_readonly": "Only the agent owner can change who can run this agent.",
     "members_empty": "No workspace members to choose from",
     "composio_switch_hint": "Heads up — this agent has connected apps enabled. Sharing it lets anyone with access use those apps through this agent.",
@@ -945,7 +893,6 @@
     "copy_workdir": "Copy working directory",
     "copy_project_directory": "Copy project directory",
     "close": "Close",
-    "fact_created": "Created {{time}}",
     "fact_took": "Took {{duration}}",
     "details_input": "Input",
     "details_output": "Output",
