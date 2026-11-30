@@ -19,19 +19,18 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@multica/ui/components/ui/context-menu";
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@multica/ui/components/ui/hover-card";
 import {
   ChevronRight,
   Brain,
   AlertCircle,
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
-  Copy,
-  PencilLine,
+  Pencil,
   RotateCw,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -900,16 +899,7 @@ function QuickActions({
     }
   };
 
-  const handleCopy = async (action: ChatQuickAction) => {
-    if (await copyText(action.prompt)) {
-      toast.success(t(($) => $.message_list.copied_toast));
-    } else {
-      toast.error(t(($) => $.message_list.copy_failed_toast));
-    }
-  };
-
   const regenerateLabel = t(($) => $.message_list.quick_actions_regenerate);
-  const editLabel = t(($) => $.message_list.quick_actions_edit);
 
   return (
     <div className="mt-2 border-t border-border/40 pt-2 animate-in fade-in slide-in-from-bottom-1 duration-300">
@@ -919,70 +909,13 @@ function QuickActions({
       >
         <QuickActionsHeading />
         {actions.slice(0, 3).map((action, index) => (
-          // Edit and copy act on the hidden prompt, not the label, so the
-          // user starts from exactly what a click would have sent. The menu
-          // hangs off a wrapper because a disabled button gets no contextmenu.
-          <ContextMenu key={`${action.label}-${index}`}>
-            <ContextMenuTrigger className="flex min-w-0 max-w-full items-center gap-0.5">
-              {/* The whole pill previews its hidden prompt on hover: clicking
-                  sends a message the user has never seen, in their name — the
-                  tooltip flips that from commit-then-learn to learn-then-commit. */}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant={action.primary ? "brandSubtle" : "outline"}
-                      size="sm"
-                      className="min-w-0 max-w-full px-3"
-                      disabled={blocked}
-                      onClick={() => void handleSelect(action)}
-                    />
-                  }
-                >
-                  <span className="truncate">{action.label}</span>
-                  {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-                </TooltipTrigger>
-                <TooltipContent side="top" className="max-w-sm whitespace-pre-wrap break-words">
-                  {action.prompt}
-                </TooltipContent>
-              </Tooltip>
-              {onEdit ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className="shrink-0 text-faint-foreground hover:text-foreground"
-                        disabled={blocked}
-                        aria-label={t(($) => $.message_list.quick_actions_edit_aria, {
-                          label: action.label,
-                        })}
-                        onClick={() => onEdit(action)}
-                      />
-                    }
-                  >
-                    <PencilLine aria-hidden="true" />
-                  </TooltipTrigger>
-                  <TooltipContent side="top">{editLabel}</TooltipContent>
-                </Tooltip>
-              ) : null}
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              {onEdit ? (
-                <ContextMenuItem disabled={blocked} onClick={() => onEdit(action)}>
-                  <PencilLine aria-hidden="true" />
-                  {editLabel}
-                </ContextMenuItem>
-              ) : null}
-              <ContextMenuItem onClick={() => void handleCopy(action)}>
-                <Copy aria-hidden="true" />
-                {t(($) => $.message_list.copy_action)}
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
+          <QuickActionChip
+            key={`${action.label}-${index}`}
+            action={action}
+            disabled={blocked}
+            onSend={() => void handleSelect(action)}
+            onEdit={onEdit ? () => onEdit(action) : undefined}
+          />
         ))}
         {onRegenerate ? (
           <Tooltip>
@@ -1011,6 +944,72 @@ function QuickActions({
         ) : null}
       </div>
     </div>
+  );
+}
+
+// The whole pill previews its hidden prompt on hover: clicking sends a message
+// the user has never seen, in their name — the card flips that from
+// commit-then-learn to learn-then-commit, and offers the same prompt as a
+// starting draft. Edit and Send both act on the hidden prompt, not the label,
+// so the user starts from exactly what a click would have sent. Shift-click
+// edits without waiting for the card. A disabled pill takes no pointer events,
+// so the card never opens while the row is inert.
+function QuickActionChip({
+  action,
+  disabled,
+  onSend,
+  onEdit,
+}: {
+  action: ChatQuickAction;
+  disabled: boolean;
+  onSend: () => void;
+  /** Absent where there is no composer to edit in. */
+  onEdit?: () => void;
+}) {
+  const { t } = useT("chat");
+  const [open, setOpen] = useState(false);
+
+  const run = (act: () => void) => {
+    setOpen(false);
+    act();
+  };
+
+  return (
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <HoverCardTrigger
+        delay={500}
+        render={
+          <Button
+            type="button"
+            variant={action.primary ? "brandSubtle" : "outline"}
+            size="sm"
+            className="max-w-full px-3"
+            disabled={disabled}
+            onClick={(event) => run(event.shiftKey && onEdit ? onEdit : onSend)}
+          />
+        }
+      >
+        <span className="truncate">{action.label}</span>
+        {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
+      </HoverCardTrigger>
+      <HoverCardContent side="top" align="start" sideOffset={8} className="w-80 p-0">
+        <p className="max-h-60 overflow-y-auto px-3 pt-3 pb-2 text-label whitespace-pre-wrap break-words">
+          {action.prompt}
+        </p>
+        <div className="flex justify-end gap-1.5 border-t border-border p-2">
+          {onEdit ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => run(onEdit)}>
+              <Pencil aria-hidden="true" />
+              {t(($) => $.message_list.quick_actions_edit)}
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" disabled={disabled} onClick={() => run(onSend)}>
+            {t(($) => $.message_list.quick_actions_send)}
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 

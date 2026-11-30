@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
@@ -48,9 +49,6 @@ vi.mock("react-virtuoso", () => ({
     );
   },
 }));
-
-const mockCopyText = vi.hoisted(() => vi.fn(async () => true));
-vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: mockCopyText }));
 
 import { ChatMessageList } from "./chat-message-list";
 
@@ -693,7 +691,7 @@ describe("ChatMessageList quick actions", () => {
   });
 });
 
-describe("ChatMessageList quick action edit and copy (#11756)", () => {
+describe("ChatMessageList quick action card (#11756)", () => {
   const action = {
     label: "Implement it",
     prompt: "Help me implement this approach",
@@ -727,52 +725,61 @@ describe("ChatMessageList quick action edit and copy (#11756)", () => {
     );
   }
 
-  it("edits the full prompt without sending it", async () => {
+  async function openCard() {
+    const user = userEvent.setup();
+    await user.hover(await screen.findByRole("button", { name: "Implement it" }));
+    await screen.findByText(action.prompt, {}, { timeout: 2000 });
+    return user;
+  }
+
+  it("shows the full prompt and edits it without sending", async () => {
     const onQuickAction = vi.fn();
     const onEditQuickAction = vi.fn();
     renderWithAction({ onQuickAction, onEditQuickAction });
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Edit before sending: Implement it" }),
-    );
+    const user = await openCard();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(onEditQuickAction).toHaveBeenCalledWith(action);
     expect(onQuickAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText(action.prompt)).not.toBeInTheDocument());
   });
 
-  it("offers edit and copy from the suggestion's context menu", async () => {
-    mockCopyText.mockClear();
+  it("sends the full prompt from the card", async () => {
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    renderWithAction({ onQuickAction, onEditQuickAction });
+
+    const user = await openCard();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onQuickAction).toHaveBeenCalledWith(action);
+    expect(onEditQuickAction).not.toHaveBeenCalled();
+  });
+
+  it("still sends on a plain click and edits on shift-click", async () => {
     const onQuickAction = vi.fn();
     const onEditQuickAction = vi.fn();
     renderWithAction({ onQuickAction, onEditQuickAction });
 
     const pill = await screen.findByRole("button", { name: "Implement it" });
-    fireEvent.contextMenu(pill);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy" }));
-    await waitFor(() => expect(mockCopyText).toHaveBeenCalledWith(action.prompt));
-
-    fireEvent.contextMenu(pill);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit before sending" }));
+    fireEvent.click(pill, { shiftKey: true });
     expect(onEditQuickAction).toHaveBeenCalledWith(action);
     expect(onQuickAction).not.toHaveBeenCalled();
-  });
 
-  it("still sends the prompt when the suggestion itself is clicked", async () => {
-    const onQuickAction = vi.fn();
-    const onEditQuickAction = vi.fn();
-    renderWithAction({ onQuickAction, onEditQuickAction });
-
-    fireEvent.click(await screen.findByRole("button", { name: "Implement it" }));
+    fireEvent.click(pill);
     expect(onQuickAction).toHaveBeenCalledWith(action);
-    expect(onEditQuickAction).not.toHaveBeenCalled();
+    expect(onEditQuickAction).toHaveBeenCalledTimes(1);
   });
 
-  it("omits the edit button where the surface has no composer to edit in", async () => {
-    renderWithAction({});
+  it("offers only Send where the surface has no composer to edit in", async () => {
+    const onQuickAction = vi.fn();
+    renderWithAction({ onQuickAction });
 
-    expect(await screen.findByRole("button", { name: "Implement it" })).toBeEnabled();
-    expect(
-      screen.queryByRole("button", { name: "Edit before sending: Implement it" }),
-    ).not.toBeInTheDocument();
+    await openCard();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Implement it" }), { shiftKey: true });
+    expect(onQuickAction).toHaveBeenCalledWith(action);
   });
 });
 
