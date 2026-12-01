@@ -120,7 +120,7 @@ QwenPaw, MiniMax Code e ZeroClaw são exceções: eles não aceitam um modelo es
 
 Para o Antigravity, use o seletor de modelos para escolher a variante exata de raciocínio exibida por `agy models`, incluindo qualquer sufixo. O Multica não possui uma configuração separada de **Raciocínio** para o Antigravity. Se você passar `--effort` em argumentos personalizados, o Antigravity verifica se ele pode ser combinado com o modelo selecionado.
 
-Os argumentos personalizados do agente também podem incluir `--settings` com JSON embutido ou com o caminho de um arquivo de configurações para aquela execução. O Multica só repassa esse argumento quando o comando selecionado lista `--settings` em `--help`. Se a verificação falhar ou a opção não estiver na lista, o Multica filtra o argumento. Os argumentos adicionais do Daemon continuam sem poder adicionar configurações, e o Multica mantém o controle das opções essenciais ao protocolo.
+Os argumentos personalizados do agente também podem incluir `--settings` com JSON embutido ou com o caminho de um arquivo de configurações para aquela execução. O Multica só repassa esse argumento quando o comando selecionado lista `--settings` em `--help`. Se a verificação falhar ou a opção não estiver na lista, o Multica filtra o argumento. Os argumentos adicionais do daemon continuam sem poder adicionar configurações, e o Multica mantém o controle das opções essenciais ao protocolo.
 
 O DeepSeek Harness anuncia seu catálogo de modelos a partir do próprio runtime (`dsh --profile multica --list-models`). Seus IDs de modelo usam o formato `provider/model` (por exemplo `deepseek-official/deepseek-chat`), portanto selecione o ID completo na lista.
 
