@@ -67,6 +67,9 @@ those waits in `blocked_by` with `via: stage`. They are computed from the
 current siblings and no dependency edges are stored, so moving, restaging or
 deleting a sibling immediately changes the wait. A later stage created as
 `todo` starts automatically once earlier stages end. Use this as the default.
+`in_review` does not end a stage: a delivered sub-issue waits there until
+someone moves it to a done or closed status, and only then does the next stage
+start.
 Create the later stage as `backlog` when the parent must review results before
 promoting it. Manual blockers combine with stage waits; a manual edge that
 cycles through a stage is rejected.
