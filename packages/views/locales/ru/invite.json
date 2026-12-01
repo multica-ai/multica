@@ -55,6 +55,17 @@
     "seats_unavailable": "Не удалось проверить число свободных мест. Повторите попытку.",
     "full_title": "В {{workspace}} нет свободных мест",
     "full_description": "Свяжитесь с тем, кто вас пригласил. Ссылка снова заработает после смены тарифа.",
-    "retry": "Повторить"
+    "retry": "Повторить",
+    "register_name": "Отображаемое имя",
+    "register_name_placeholder": "Необязательно",
+    "register_email": "Электронная почта",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "Пароль",
+    "register_password_hint": "Не менее 8 символов",
+    "register_action": "Создать аккаунт и присоединиться",
+    "registering": "Создание аккаунта...",
+    "have_account": "Уже есть аккаунт? Войти",
+    "register_fields_required": "Введите адрес электронной почты и пароль",
+    "register_failed": "Не удалось создать аккаунт. Возможно, ссылка устарела."
   }
 }

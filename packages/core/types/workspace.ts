@@ -80,6 +80,11 @@ export interface User {
    * NOT NULL DEFAULT '' at the column level, empty when unset.
    */
   profile_description: string;
+  /**
+   * Whether this account can sign in with a local password. Absent on
+   * servers that predate local password auth, which also never enable it.
+   */
+  has_password?: boolean;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
   /**

@@ -909,7 +909,21 @@
     "save": "프로필 업데이트",
     "saving": "업데이트 중...",
     "toast_avatar_failed": "아바타를 업로드하지 못했습니다",
-    "toast_profile_failed": "프로필을 업데이트하지 못했습니다"
+    "toast_profile_failed": "프로필을 업데이트하지 못했습니다",
+    "section_password": "비밀번호",
+    "password_label": "로컬 비밀번호",
+    "password_set_hint": "비밀번호를 설정하면 이메일 코드 없이 로그인할 수 있습니다.",
+    "password_change_hint": "이메일/비밀번호 로그인에 사용할 비밀번호를 변경합니다.",
+    "current_password": "현재 비밀번호",
+    "new_password": "새 비밀번호",
+    "confirm_password": "비밀번호 확인",
+    "password_set": "비밀번호 설정",
+    "password_update": "비밀번호 업데이트",
+    "password_saving": "저장 중...",
+    "password_saved": "비밀번호가 저장되었습니다",
+    "password_mismatch": "비밀번호가 일치하지 않습니다",
+    "password_too_short": "8자 이상 입력하세요",
+    "password_save_failed": "비밀번호를 저장하지 못했습니다"
   },
   "notifications": {
     "title": "인박스",

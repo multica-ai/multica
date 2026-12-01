@@ -14,6 +14,10 @@ interface ConfigState {
   cdnSigned: boolean;
   allowSignup: boolean;
   googleClientId: string;
+  // Self-hosted opt-in for local email/password sign-in and invite-link
+  // registration. Off for the managed cloud and for older servers that omit
+  // the field, so no password affordance is shown there.
+  passwordAuthEnabled: boolean;
   // Explicit self-host opt-in for RFC 1918 IPv4 CLI callback hosts. Defaults
   // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
   allowPrivateCliCallback: boolean;
@@ -64,6 +68,7 @@ interface ConfigState {
   setAuthConfig: (config: {
     allowSignup: boolean;
     googleClientId?: string;
+    passwordAuthEnabled?: boolean;
     allowPrivateCliCallback?: boolean;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
@@ -91,6 +96,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   cdnSigned: false,
   allowSignup: true,
   googleClientId: "",
+  passwordAuthEnabled: false,
   allowPrivateCliCallback: false,
   daemonServerUrl: "",
   daemonAppUrl: "",
@@ -112,6 +118,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   setAuthConfig: ({
     allowSignup,
     googleClientId = "",
+    passwordAuthEnabled = false,
     allowPrivateCliCallback = false,
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
@@ -119,6 +126,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     set({
       allowSignup,
       googleClientId,
+      passwordAuthEnabled,
       allowPrivateCliCallback,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,

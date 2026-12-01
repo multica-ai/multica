@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Label } from "@multica/ui/components/ui/label";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
+import { useConfigStore } from "@multica/core/config";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useT } from "../../i18n";
 import {
@@ -36,11 +39,17 @@ export function AccountTab() {
   const { t } = useT("settings");
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
+  const passwordAuthEnabled = useConfigStore((s) => s.passwordAuthEnabled);
 
   const [profileName, setProfileName] = useState(user?.name ?? "");
   const [profileDescription, setProfileDescription] = useState(
     user?.profile_description ?? "",
   );
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
 
   useEffect(() => {
     setProfileName(user?.name ?? "");
@@ -86,6 +95,39 @@ export function AccountTab() {
     enabled: !!user && !!profileName.trim() && !descriptionTooLong,
     isEqual: profilesEqual,
   });
+
+  const handlePasswordSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (newPassword.length < 8) {
+      setPasswordError(t(($) => $.account.password_too_short));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError(t(($) => $.account.password_mismatch));
+      return;
+    }
+    setSavingPassword(true);
+    setPasswordError("");
+    try {
+      const updated = await api.setPassword(
+        newPassword,
+        user?.has_password ? currentPassword : "",
+      );
+      setUser(updated);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success(t(($) => $.account.password_saved));
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error
+          ? error.message
+          : t(($) => $.account.password_save_failed),
+      );
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   return (
     <SettingsTab title={t(($) => $.page.tabs.profile)} scope="account">
@@ -186,6 +228,93 @@ export function AccountTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      {passwordAuthEnabled && (
+        <SettingsSection title={t(($) => $.account.section_password)}>
+          <SettingsCard>
+            <SettingsRow
+              anchor="password"
+              label={t(($) => $.account.password_label)}
+              description={
+                user?.has_password
+                  ? t(($) => $.account.password_change_hint)
+                  : t(($) => $.account.password_set_hint)
+              }
+              size="text"
+              align="start"
+            >
+              <form
+                onSubmit={handlePasswordSubmit}
+                className="w-full space-y-3"
+              >
+                {user?.has_password && (
+                  <div className="space-y-2">
+                    <Label htmlFor="account-current-password">
+                      {t(($) => $.account.current_password)}
+                    </Label>
+                    <Input
+                      id="account-current-password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(event) =>
+                        setCurrentPassword(event.target.value)
+                      }
+                      required
+                    />
+                  </div>
+                )}
+                <div className="space-y-2">
+                  <Label htmlFor="account-new-password">
+                    {t(($) => $.account.new_password)}
+                  </Label>
+                  <Input
+                    id="account-new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    minLength={8}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="account-confirm-password">
+                    {t(($) => $.account.confirm_password)}
+                  </Label>
+                  <Input
+                    id="account-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(event) =>
+                      setConfirmPassword(event.target.value)
+                    }
+                    required
+                  />
+                </div>
+                {passwordError && (
+                  <p className="text-body text-destructive">{passwordError}</p>
+                )}
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    disabled={
+                      savingPassword || !newPassword || !confirmPassword
+                    }
+                  >
+                    {savingPassword
+                      ? t(($) => $.account.password_saving)
+                      : user?.has_password
+                        ? t(($) => $.account.password_update)
+                        : t(($) => $.account.password_set)}
+                  </Button>
+                </div>
+              </form>
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
     </SettingsTab>
   );
 }

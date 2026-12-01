@@ -1052,6 +1052,9 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  /** Self-hosted opt-in for local email/password sign-in and invite-link
+   * registration. Absent/false on the managed cloud and older servers. */
+  password_auth_enabled?: boolean;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -3302,6 +3305,9 @@ export const UserSchema = z.object({
   language: z.string().nullable().default(null),
   profile_description: z.string().default(""),
   timezone: z.string().nullable().default(null),
+  // Absent on servers that predate local password auth; treat absence as
+  // "no password" rather than discarding the user.
+  has_password: z.boolean().optional(),
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),

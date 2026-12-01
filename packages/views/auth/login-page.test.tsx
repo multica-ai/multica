@@ -29,6 +29,7 @@ function renderWithI18n(ui: ReactElement) {
 
 const mockSendCode = vi.hoisted(() => vi.fn());
 const mockVerifyCode = vi.hoisted(() => vi.fn());
+const mockLoginWithPassword = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
@@ -61,6 +62,7 @@ vi.mock("@multica/core/auth", () => ({
       getState: () => ({
         sendCode: mockSendCode,
         verifyCode: mockVerifyCode,
+        loginWithPassword: mockLoginWithPassword,
       }),
     },
   ),
@@ -84,6 +86,7 @@ vi.mock("@multica/core/types", () => ({}));
 
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
+import { configStore } from "@multica/core/config";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -792,6 +795,64 @@ describe("LoginPage", () => {
     expect(
       screen.getByText(/sign in to multica/i),
     ).toBeInTheDocument();
+  });
+
+  // -------------------------------------------------------------------------
+  // Password sign-in
+  // -------------------------------------------------------------------------
+
+  describe("password sign-in", () => {
+    afterEach(() => {
+      configStore.setState({ passwordAuthEnabled: false });
+    });
+
+    it("hides the password method when the deployment does not enable it", () => {
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByRole("tab", { name: /password/i })).toBeNull();
+      expect(screen.queryByLabelText(/password/i)).toBeNull();
+    });
+
+    it("defaults to password mode and signs in with email and password", async () => {
+      configStore.setState({ passwordAuthEnabled: true });
+      mockLoginWithPassword.mockResolvedValue({});
+      mockApiListWorkspaces.mockResolvedValue([]);
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      expect(screen.getByRole("tab", { name: /password/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(
+        screen.getByText(/enter your email and password/i),
+      ).toBeInTheDocument();
+
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/email/i), "user@example.com");
+      await user.type(screen.getByLabelText(/password/i), "correct-password");
+      await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+
+      await waitFor(() => {
+        expect(mockLoginWithPassword).toHaveBeenCalledWith(
+          "user@example.com",
+          "correct-password",
+        );
+      });
+      expect(mockSetQueryData).toHaveBeenCalled();
+      expect(onSuccess).toHaveBeenCalled();
+    });
+
+    it("switching to the email-code tab keeps the code flow available", async () => {
+      configStore.setState({ passwordAuthEnabled: true });
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: /email code/i }));
+
+      expect(screen.queryByLabelText(/password/i)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: /continue/i }),
+      ).toBeInTheDocument();
+    });
   });
 
 });

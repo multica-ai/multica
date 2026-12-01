@@ -909,7 +909,21 @@
     "save": "プロフィールを更新",
     "saving": "更新中...",
     "toast_avatar_failed": "アバターをアップロードできませんでした",
-    "toast_profile_failed": "プロフィールを更新できませんでした"
+    "toast_profile_failed": "プロフィールを更新できませんでした",
+    "section_password": "パスワード",
+    "password_label": "ローカルパスワード",
+    "password_set_hint": "パスワードを設定すると、メールコードなしでログインできます。",
+    "password_change_hint": "メールアドレス/パスワードログインに使うパスワードを変更します。",
+    "current_password": "現在のパスワード",
+    "new_password": "新しいパスワード",
+    "confirm_password": "パスワードの確認",
+    "password_set": "パスワードを設定",
+    "password_update": "パスワードを更新",
+    "password_saving": "保存中...",
+    "password_saved": "パスワードを保存しました",
+    "password_mismatch": "パスワードが一致しません",
+    "password_too_short": "8 文字以上で入力してください",
+    "password_save_failed": "パスワードを保存できませんでした"
   },
   "notifications": {
     "title": "インボックス",

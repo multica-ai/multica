@@ -919,7 +919,21 @@
     "save": "Mettre à jour le profil",
     "saving": "Mise à jour...",
     "toast_avatar_failed": "Échec de l'envoi de l'avatar",
-    "toast_profile_failed": "Échec de la mise à jour du profil"
+    "toast_profile_failed": "Échec de la mise à jour du profil",
+    "section_password": "Mot de passe",
+    "password_label": "Mot de passe local",
+    "password_set_hint": "Définissez un mot de passe pour vous connecter sans code par e-mail.",
+    "password_change_hint": "Modifiez le mot de passe utilisé pour la connexion e-mail / mot de passe.",
+    "current_password": "Mot de passe actuel",
+    "new_password": "Nouveau mot de passe",
+    "confirm_password": "Confirmer le mot de passe",
+    "password_set": "Définir le mot de passe",
+    "password_update": "Mettre à jour le mot de passe",
+    "password_saving": "Enregistrement...",
+    "password_saved": "Mot de passe enregistré",
+    "password_mismatch": "Les mots de passe ne correspondent pas",
+    "password_too_short": "Utilisez au moins 8 caractères",
+    "password_save_failed": "Impossible d'enregistrer le mot de passe"
   },
   "notifications": {
     "title": "Boîte de réception",

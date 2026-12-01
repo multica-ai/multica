@@ -55,6 +55,17 @@
     "seats_unavailable": "Não foi possível verificar a capacidade de membros. Tente novamente.",
     "full_title": "{{workspace}} está cheio",
     "full_description": "Fale com quem enviou o convite. Este link voltará a funcionar assim que o espaço de trabalho atualizar o plano.",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "register_name": "Nome de exibição",
+    "register_name_placeholder": "Opcional",
+    "register_email": "E-mail",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "Senha",
+    "register_password_hint": "Pelo menos 8 caracteres",
+    "register_action": "Criar conta e entrar",
+    "registering": "Criando conta...",
+    "have_account": "Já tem uma conta? Entrar",
+    "register_fields_required": "E-mail e senha são obrigatórios",
+    "register_failed": "Não foi possível criar sua conta. O link pode ter expirado."
   }
 }

@@ -909,7 +909,21 @@
     "save": "更新资料",
     "saving": "更新中...",
     "toast_avatar_failed": "上传头像失败",
-    "toast_profile_failed": "更新资料失败"
+    "toast_profile_failed": "更新资料失败",
+    "section_password": "密码",
+    "password_label": "本地密码",
+    "password_set_hint": "设置密码后，无需邮箱验证码即可登录。",
+    "password_change_hint": "修改用于邮箱/密码登录的密码。",
+    "current_password": "当前密码",
+    "new_password": "新密码",
+    "confirm_password": "确认密码",
+    "password_set": "设置密码",
+    "password_update": "更新密码",
+    "password_saving": "正在保存...",
+    "password_saved": "密码已保存",
+    "password_mismatch": "两次输入的密码不一致",
+    "password_too_short": "至少使用 8 个字符",
+    "password_save_failed": "密码保存失败"
   },
   "notifications": {
     "title": "收件箱",

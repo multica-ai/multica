@@ -55,6 +55,17 @@
     "seats_unavailable": "暫時無法核驗成員席位，請稍後重試。",
     "full_title": "{{workspace}} 的成員已滿",
     "full_description": "請聯絡邀請你的人。工作區升級後，這個連結會恢復可用。",
-    "retry": "重試"
+    "retry": "重試",
+    "register_name": "顯示名稱",
+    "register_name_placeholder": "選填",
+    "register_email": "電子郵件",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "密碼",
+    "register_password_hint": "至少 8 個字元",
+    "register_action": "建立帳號並加入",
+    "registering": "正在建立帳號...",
+    "have_account": "已有帳號？登入",
+    "register_fields_required": "請輸入電子郵件與密碼",
+    "register_failed": "帳號建立失敗，連結可能已失效。"
   }
 }

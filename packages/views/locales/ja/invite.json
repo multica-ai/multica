@@ -55,6 +55,17 @@
     "seats_unavailable": "メンバー枠を確認できませんでした。もう一度お試しください。",
     "full_title": "{{workspace}} はメンバーが上限に達しています",
     "full_description": "招待した人に連絡してください。ワークスペースがアップグレードされると、このリンクは再び使えます。",
-    "retry": "もう一度試す"
+    "retry": "もう一度試す",
+    "register_name": "表示名",
+    "register_name_placeholder": "任意",
+    "register_email": "メールアドレス",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "パスワード",
+    "register_password_hint": "8 文字以上",
+    "register_action": "アカウントを作成して参加",
+    "registering": "アカウントを作成中...",
+    "have_account": "すでにアカウントをお持ちですか？ログイン",
+    "register_fields_required": "メールアドレスとパスワードを入力してください",
+    "register_failed": "アカウントを作成できませんでした。リンクが無効になっている可能性があります。"
   }
 }

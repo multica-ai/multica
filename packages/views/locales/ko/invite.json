@@ -55,6 +55,17 @@
     "seats_unavailable": "멤버 수용 인원을 확인하지 못했습니다. 다시 시도하세요.",
     "full_title": "{{workspace}}의 멤버 자리가 모두 찼습니다",
     "full_description": "초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 이 링크를 다시 사용할 수 있습니다.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "register_name": "표시 이름",
+    "register_name_placeholder": "선택 사항",
+    "register_email": "이메일",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "비밀번호",
+    "register_password_hint": "8자 이상",
+    "register_action": "계정 만들고 참여",
+    "registering": "계정 만드는 중...",
+    "have_account": "이미 계정이 있으신가요? 로그인",
+    "register_fields_required": "이메일과 비밀번호를 입력하세요",
+    "register_failed": "계정을 만들지 못했습니다. 링크가 만료되었을 수 있습니다."
   }
 }

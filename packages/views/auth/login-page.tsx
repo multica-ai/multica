@@ -20,6 +20,7 @@ import {
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
@@ -87,8 +88,14 @@ export function LoginPage({
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
+  const passwordAuthEnabled = useConfigStore((s) => s.passwordAuthEnabled);
   const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
+  // null until the user picks a method. The default follows the deployment:
+  // password where enabled, otherwise the email-code flow.
+  const [mode, setMode] = useState<"code" | "password" | null>(null);
+  const activeMode = mode ?? (passwordAuthEnabled ? "password" : "code");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -222,6 +229,60 @@ export function LoginPage({
       }
     },
     [email, onSuccess, cliCallback, onTokenObtained, qc, t],
+  );
+
+  const handlePasswordLogin = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const normalizedEmail = email.trim();
+      if (!normalizedEmail) {
+        setError(t(($) => $.common.email_required));
+        return;
+      }
+      if (!password) {
+        setError(t(($) => $.errors.password_required));
+        return;
+      }
+      setLoading(true);
+      setError("");
+      try {
+        if (cliCallback) {
+          // CLI path: verify the password, then require an explicit
+          // confirmation step before redirecting the token.
+          const { token, user } = await api.passwordLogin(
+            normalizedEmail,
+            password,
+          );
+          localStorage.setItem("multica_token", token);
+          api.setToken(token);
+          onTokenObtained?.();
+          pendingCliTokenRef.current = token;
+          authSourceRef.current = "verified";
+          setExistingUser(
+            user ?? ({ id: "", email: normalizedEmail, name: "" } as User),
+          );
+          setStep("cli_confirm");
+          setLoading(false);
+          return;
+        }
+
+        await useAuthStore
+          .getState()
+          .loginWithPassword(normalizedEmail, password);
+        const wsList = await api.listWorkspaces();
+        qc.setQueryData(workspaceKeys.list(), wsList);
+        onTokenObtained?.();
+        onSuccess();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : t(($) => $.errors.password_invalid),
+        );
+        setLoading(false);
+      }
+    },
+    [email, password, onSuccess, cliCallback, onTokenObtained, qc, t],
   );
 
   const handleResend = async () => {
@@ -393,7 +454,9 @@ export function LoginPage({
             {t(($) => $.signin.title)}
           </CardTitle>
           <CardDescription>
-            {t(($) => $.signin.description)}
+            {passwordAuthEnabled && activeMode === "password"
+              ? t(($) => $.signin.password_description)
+              : t(($) => $.signin.description)}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -406,7 +469,51 @@ export function LoginPage({
               </AlertDescription>
             </Alert>
           )}
-          <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
+          {passwordAuthEnabled && (
+            <div
+              className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+              role="tablist"
+              aria-label={t(($) => $.signin.method)}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeMode === "password"}
+                onClick={() => {
+                  setMode("password");
+                  setError("");
+                }}
+                className={
+                  activeMode === "password"
+                    ? "rounded bg-background px-3 py-1.5 text-body font-medium shadow-sm"
+                    : "rounded px-3 py-1.5 text-body text-muted-foreground hover:text-foreground"
+                }
+              >
+                {t(($) => $.signin.password_tab)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeMode === "code"}
+                onClick={() => {
+                  setMode("code");
+                  setError("");
+                }}
+                className={
+                  activeMode === "code"
+                    ? "rounded bg-background px-3 py-1.5 text-body font-medium shadow-sm"
+                    : "rounded px-3 py-1.5 text-body text-muted-foreground hover:text-foreground"
+                }
+              >
+                {t(($) => $.signin.code_tab)}
+              </button>
+            </div>
+          )}
+          <form
+            id="login-form"
+            onSubmit={activeMode === "password" ? handlePasswordLogin : handleSendCode}
+            className="space-y-4"
+          >
             <div className="space-y-2">
               <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
               <Input
@@ -419,6 +526,22 @@ export function LoginPage({
                 required
               />
             </div>
+            {passwordAuthEnabled && activeMode === "password" && (
+              <div className="space-y-2">
+                <Label htmlFor="login-password">
+                  {t(($) => $.signin.password)}
+                </Label>
+                <Input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder={t(($) => $.signin.password_placeholder)}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+            )}
             {error && (
               <p className="text-body text-destructive">{error}</p>
             )}
@@ -430,11 +553,17 @@ export function LoginPage({
             form="login-form"
             className="w-full"
             size="lg"
-            disabled={!email || loading}
+            disabled={
+              loading || !email || (activeMode === "password" && !password)
+            }
           >
-            {loading
-              ? t(($) => $.signin.sending)
-              : t(($) => $.signin.continue)}
+            {activeMode === "password"
+              ? loading
+                ? t(($) => $.signin.signing_in)
+                : t(($) => $.signin.sign_in)
+              : loading
+                ? t(($) => $.signin.sending)
+                : t(($) => $.signin.continue)}
           </Button>
           {(google || onGoogleLogin) && (
             <Button
