@@ -189,6 +189,12 @@ func writeRateLimitUnavailable(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": "service temporarily unavailable"})
 }
 
+// ClientIP is the client key the rate limiters use: the caller's IP, from
+// X-Forwarded-For only behind a trusted proxy, with IPv6 aggregated to /64.
+func ClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
+	return extractIP(r, trustedProxies)
+}
+
 // extractIP determines the client IP key for rate limiting purposes.
 // It only honors X-Forwarded-For when RemoteAddr is from a trusted proxy,
 // and aggregates IPv6 addresses to their /64 prefix.

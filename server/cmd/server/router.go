@@ -1671,19 +1671,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	})
 
 	// Live doc editing. Editors authenticate with a ticket from
-	// POST /api/docs/{id}/collab-ticket; the service calls back with the
-	// shared secret.
+	// POST /api/docs/{id}/collab-ticket. The service calls back on its own
+	// listener (collabCallbackRouter), not this one.
 	if h.Collab != nil {
-		r.Get("/collab", h.Collab.Proxy().ServeHTTP)
-		r.Route("/internal/collab/docs/{id}", func(r chi.Router) {
-			r.Use(h.RequireCollabSecret)
-			r.Get("/", h.GetCollabDoc)
-			r.Post("/store", h.StoreCollabDoc)
-		})
-		r.Route("/internal/collab/issues/{id}", func(r chi.Router) {
-			r.Use(h.RequireCollabSecret)
-			r.Get("/", h.GetCollabIssue)
-			r.Post("/store", h.StoreCollabIssue)
+		collabProxyTrust := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
+		r.Get("/collab", h.Collab.Proxy(
+			envPositiveInt("COLLAB_MAX_SOCKETS_PER_CLIENT", defaultCollabMaxSocketsPerClient),
+			func(r *http.Request) string { return middleware.ClientIP(r, collabProxyTrust) },
+		).ServeHTTP)
+		// A service still pointed at this listener hears why, instead of a
+		// 404 it would take for a deleted doc.
+		r.HandleFunc("/internal/collab/*", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "collab callbacks are served on COLLAB_CALLBACK_ADDR, not the public listener", http.StatusForbidden)
 		})
 	}
 

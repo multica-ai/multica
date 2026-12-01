@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -386,4 +387,5 @@ func TestEditIssueDescriptionWithoutLiveEditing(t *testing.T) {
 		t.Fatalf("stale quote must fail with the current text: %v", failed)
 	}
 	testutil.Call(t, testHandler.EditIssueDescription, edit()).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.EditIssueDescription, edit(collab.TextEdit{OldText: "e", NewText: strings.Repeat("x", 1<<20), ReplaceAll: true})).Want(http.StatusRequestEntityTooLarge)
 }
