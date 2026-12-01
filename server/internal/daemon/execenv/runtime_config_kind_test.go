@@ -77,8 +77,9 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 }
 
 // TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command
-// and the mention://doc form reach the brief only when the server's docs_v1
-// flag is on, so a deployment without Docs never points agents at it.
+// and the mention://doc form reach the brief only when the claim says the
+// server serves Docs, so an older server with Docs off never points agents at
+// it.
 func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 	t.Parallel()
 
