@@ -680,7 +680,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "jira": "Jira"
     },
     "groups": {
       "personal": "個人",
@@ -2238,5 +2239,39 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "jira": {
+    "section_title": "Jira",
+    "page_description": "連接 Jira Cloud 站點，透過「立即同步」將議題鏡像到本工作區。每個連線使用 Atlassian 帳號電子郵件與 API token。",
+    "connect_title": "連接 Jira 站點",
+    "connected_as": "已連線為 {{email}}",
+    "jql_label": "JQL",
+    "form_base_url_label": "Jira 站點 URL",
+    "form_email_label": "帳號電子郵件",
+    "form_token_label": "API token",
+    "form_token_placeholder": "API token",
+    "form_token_hint": "在 Atlassian 帳號設定中建立 API token（id.atlassian.com → Security → API tokens）。",
+    "form_jql_label": "JQL 篩選（選填）",
+    "form_jql_hint": "「立即同步」會匯入符合此 JQL 的議題。留空則匯入指派給已連線帳號的議題。",
+    "connect": "連接",
+    "connecting": "連接中...",
+    "disconnect": "中斷連線",
+    "disconnecting": "中斷中...",
+    "sync_now": "立即同步",
+    "syncing": "同步中...",
+    "not_configured": "此伺服器尚未設定 Jira 整合。請管理員設定",
+    "contact_admin": "請工作區管理員連接 Jira 站點。",
+    "error_bad_credentials": "Jira 拒絕了電子郵件/API token。請檢查後重試。",
+    "error_unreachable": "無法連線到 Jira 站點。請檢查 URL 後重試。",
+    "disconnect_confirm_title": "中斷此 Jira 站點？",
+    "disconnect_confirm_description": "將移除此站點的議題連結。已鏡像到 Multica 的議題會保留。此操作無法復原。",
+    "disconnect_confirm_cancel": "取消",
+    "disconnect_confirm_action": "中斷連線",
+    "toast_connected": "已連接 Jira 站點",
+    "toast_connect_failed": "無法連接 Jira",
+    "toast_disconnected": "已中斷 Jira 站點",
+    "toast_disconnect_failed": "無法中斷連線",
+    "toast_sync_summary": "同步完成：新建 {{created}}，更新 {{updated}}",
+    "toast_sync_failed": "同步失敗"
   }
 }

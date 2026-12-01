@@ -225,6 +225,10 @@ const (
 	EventVCSConnectionCreated = "vcs_connection:created"
 	EventVCSConnectionDeleted = "vcs_connection:deleted"
 
+	// Jira Cloud integration events (connection + Sync now)
+	EventJiraConnectionCreated = "jira_connection:created"
+	EventJiraConnectionDeleted = "jira_connection:deleted"
+
 	// Lark integration events. `created` covers both first-install
 	// (UNIQUE on (workspace_id, agent_id) means at most one row per
 	// agent) and re-install via UpsertLarkInstallation — front-ends

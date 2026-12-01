@@ -680,7 +680,8 @@
       "code": "コード",
       "channels": "メッセージング",
       "workflows": "ワークフロー",
-      "voice_input": "音声入力"
+      "voice_input": "音声入力",
+      "jira": "Jira"
     },
     "groups": {
       "personal": "個人",
@@ -2238,5 +2239,39 @@
     "cancel": "キャンセル",
     "toast_joined": "{{title}} に参加しました",
     "toast_failed": "プロジェクトに参加できませんでした。"
+  },
+  "jira": {
+    "section_title": "Jira",
+    "page_description": "Jira Cloud サイトを接続し、Sync now で課題をこのワークスペースに取り込みます。接続ごとに Atlassian アカウントのメールと API トークンを使います。",
+    "connect_title": "Jira サイトを接続",
+    "connected_as": "{{email}} として接続済み",
+    "jql_label": "JQL",
+    "form_base_url_label": "Jira サイト URL",
+    "form_email_label": "アカウントのメール",
+    "form_token_label": "API トークン",
+    "form_token_placeholder": "API トークン",
+    "form_token_hint": "Atlassian アカウント設定で API トークンを作成します（id.atlassian.com → Security → API tokens）。",
+    "form_jql_label": "JQL フィルター（任意）",
+    "form_jql_hint": "Sync now はこの JQL に一致する課題を取り込みます。空欄の場合は接続アカウントに割り当てられた課題を取り込みます。",
+    "connect": "接続",
+    "connecting": "接続中...",
+    "disconnect": "切断",
+    "disconnecting": "切断中...",
+    "sync_now": "今すぐ同期",
+    "syncing": "同期中...",
+    "not_configured": "このサーバーでは Jira 連携が設定されていません。管理者に設定を依頼してください",
+    "contact_admin": "ワークスペース管理者に Jira サイトの接続を依頼してください。",
+    "error_bad_credentials": "Jira がメール/API トークンを拒否しました。確認して再試行してください。",
+    "error_unreachable": "Jira サイトに到達できません。URL を確認して再試行してください。",
+    "disconnect_confirm_title": "この Jira サイトを切断しますか？",
+    "disconnect_confirm_description": "このサイトの課題リンクは削除されます。すでに Multica に取り込まれた課題は残ります。この操作は取り消せません。",
+    "disconnect_confirm_cancel": "キャンセル",
+    "disconnect_confirm_action": "切断",
+    "toast_connected": "Jira サイトを接続しました",
+    "toast_connect_failed": "Jira に接続できませんでした",
+    "toast_disconnected": "Jira サイトを切断しました",
+    "toast_disconnect_failed": "切断できませんでした",
+    "toast_sync_summary": "同期完了: 作成 {{created}}、更新 {{updated}}",
+    "toast_sync_failed": "同期に失敗しました"
   }
 }

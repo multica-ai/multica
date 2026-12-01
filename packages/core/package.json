@@ -164,6 +164,8 @@
     "./github/repo-ref": "./github/repo-ref.ts",
     "./github/stars": "./github/stars.ts",
     "./vcs": "./vcs/index.ts",
+    "./jira": "./jira/index.ts",
+    "./jira/queries": "./jira/queries.ts",
     "./vcs/queries": "./vcs/queries.ts",
     "./lark": "./lark/index.ts",
     "./lark/queries": "./lark/queries.ts",

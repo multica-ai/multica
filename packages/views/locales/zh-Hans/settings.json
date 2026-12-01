@@ -680,7 +680,8 @@
       "code": "代码",
       "channels": "消息渠道",
       "workflows": "工作流",
-      "voice_input": "语音输入"
+      "voice_input": "语音输入",
+      "jira": "Jira"
     },
     "groups": {
       "personal": "个人",
@@ -2238,5 +2239,39 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入项目失败。"
+  },
+  "jira": {
+    "section_title": "Jira",
+    "page_description": "连接 Jira Cloud 站点，通过「立即同步」将议题镜像到本工作区。每个连接使用 Atlassian 账号邮箱与 API token。",
+    "connect_title": "连接 Jira 站点",
+    "connected_as": "已连接为 {{email}}",
+    "jql_label": "JQL",
+    "form_base_url_label": "Jira 站点 URL",
+    "form_email_label": "账号邮箱",
+    "form_token_label": "API token",
+    "form_token_placeholder": "API token",
+    "form_token_hint": "在 Atlassian 账号设置中创建 API token（id.atlassian.com → Security → API tokens）。",
+    "form_jql_label": "JQL 过滤（可选）",
+    "form_jql_hint": "「立即同步」会导入匹配此 JQL 的议题。留空则导入分配给已连接账号的议题。",
+    "connect": "连接",
+    "connecting": "连接中...",
+    "disconnect": "断开",
+    "disconnecting": "断开中...",
+    "sync_now": "立即同步",
+    "syncing": "同步中...",
+    "not_configured": "此服务器尚未配置 Jira 集成。请管理员设置",
+    "contact_admin": "请工作区管理员连接 Jira 站点。",
+    "error_bad_credentials": "Jira 拒绝了邮箱/API token。请检查后重试。",
+    "error_unreachable": "无法访问 Jira 站点。请检查 URL 后重试。",
+    "disconnect_confirm_title": "断开此 Jira 站点？",
+    "disconnect_confirm_description": "将移除此站点的议题链接。已镜像到 Multica 的议题会保留。此操作无法撤销。",
+    "disconnect_confirm_cancel": "取消",
+    "disconnect_confirm_action": "断开",
+    "toast_connected": "已连接 Jira 站点",
+    "toast_connect_failed": "无法连接 Jira",
+    "toast_disconnected": "已断开 Jira 站点",
+    "toast_disconnect_failed": "无法断开连接",
+    "toast_sync_summary": "同步完成：新建 {{created}}，更新 {{updated}}",
+    "toast_sync_failed": "同步失败"
   }
 }

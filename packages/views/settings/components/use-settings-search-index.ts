@@ -359,6 +359,11 @@ export function useSettingsSearchIndex(
       { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
       { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
       {
+        tab: "jira",
+        title: t(($) => $.page.tabs.jira),
+        description: t(($) => $.jira.page_description),
+      },
+      {
         tab: "code",
         anchor: "repositories",
         title: t(($) => $.repositories.section_title),

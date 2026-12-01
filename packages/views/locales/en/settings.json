@@ -686,7 +686,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "jira": "Jira"
     },
     "groups": {
       "personal": "Personal",
@@ -2260,5 +2261,39 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "jira": {
+    "section_title": "Jira",
+    "page_description": "Connect a Jira Cloud site to mirror issues into this workspace with Sync now. Each connection uses an Atlassian account email and API token.",
+    "connect_title": "Connect a Jira site",
+    "connected_as": "Connected as {{email}}",
+    "jql_label": "JQL",
+    "form_base_url_label": "Jira site URL",
+    "form_email_label": "Account email",
+    "form_token_label": "API token",
+    "form_token_placeholder": "API token",
+    "form_token_hint": "Create an API token in your Atlassian account settings (id.atlassian.com → Security → API tokens).",
+    "form_jql_label": "JQL filter (optional)",
+    "form_jql_hint": "Sync now imports issues matching this JQL. Leave empty to import issues assigned to the connected account.",
+    "connect": "Connect",
+    "connecting": "Connecting...",
+    "disconnect": "Disconnect",
+    "disconnecting": "Disconnecting...",
+    "sync_now": "Sync now",
+    "syncing": "Syncing...",
+    "not_configured": "Jira integration is not configured on this server. Ask an administrator to set",
+    "contact_admin": "Ask a workspace admin to connect a Jira site.",
+    "error_bad_credentials": "Jira rejected the email/API token pair. Check both and try again.",
+    "error_unreachable": "Could not reach the Jira site. Check the URL and try again.",
+    "disconnect_confirm_title": "Disconnect this Jira site?",
+    "disconnect_confirm_description": "Issue links for this site will be removed. Issues already mirrored into Multica are kept. This cannot be undone.",
+    "disconnect_confirm_cancel": "Cancel",
+    "disconnect_confirm_action": "Disconnect",
+    "toast_connected": "Jira site connected",
+    "toast_connect_failed": "Could not connect to Jira",
+    "toast_disconnected": "Jira site disconnected",
+    "toast_disconnect_failed": "Could not disconnect",
+    "toast_sync_summary": "Sync complete: {{created}} created, {{updated}} updated",
+    "toast_sync_failed": "Sync failed"
   }
 }

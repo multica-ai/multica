@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	jiraintegration "github.com/multica-ai/multica/server/internal/integrations/jira"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
@@ -1537,6 +1538,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("vcs integration", "MULTICA_VCS_SECRET_KEY", err)
 	}
 
+	// Jira at-rest encryption: the box encrypts per-workspace API tokens.
+	// Without it, connect/sync handlers return 503 (so a misconfigured
+	// self-host never stores plaintext secrets).
+	if jiraKey, err := secretbox.LoadKey("MULTICA_JIRA_SECRET_KEY"); err == nil {
+		box, err := secretbox.New(jiraKey)
+		if err != nil {
+			slog.Error("jira: secretbox.New failed; jira integration disabled", "error", err)
+		} else {
+			h.JiraSecretBox = box
+			h.JiraClient = jiraintegration.NewHTTPClient(nil)
+			slog.Info("jira integration enabled")
+		}
+	} else {
+		logSecretboxGateDisabled("jira integration", "MULTICA_JIRA_SECRET_KEY", err)
+	}
+
 	// Plugin secrets use a dedicated deployment key. Keeping this separate from
 	// VCS and channel secrets gives operators an isolated rotation and blast
 	// radius; without it, saving a `secret` config field fails closed rather
@@ -1997,6 +2014,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// for the same reason as GitHub installations; connect /
 					// disconnect are admin-gated in the group below.
 					r.Get("/vcs/connections", h.ListVCSConnections)
+					// Jira connections — member-visible like VCS; connect /
+					// disconnect / sync are admin-gated below.
+					r.Get("/jira/connections", h.ListJiraConnections)
+					r.Get("/jira/connections/{connectionId}", h.GetJiraConnection)
 					r.Get("/qoder", h.GetQoderConnection)
 					r.Get("/qoder/agents", h.ListQoderAgents)
 					// Custom runtime profiles — listing/reading is member-visible
@@ -2106,6 +2127,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/qoder", h.DisconnectQoderConnection)
 					r.Post("/vcs/connections/{connectionId}/rotate-webhook", h.RotateVCSConnectionWebhook)
 					r.Delete("/vcs/connections/{connectionId}", h.DeleteVCSConnection)
+					// Jira connect / disconnect / Sync now (admin-only).
+					r.Post("/jira/connections", h.ConnectJira)
+					r.Post("/jira/connections/{connectionId}/sync", h.SyncJiraConnection)
+					r.Delete("/jira/connections/{connectionId}", h.DeleteJiraConnection)
 				})
 
 				// Chat-platform bots (Lark through Telegram) are installed, bound and

@@ -239,6 +239,10 @@ import type {
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
+  ConnectJiraRequest,
+  ConnectJiraResponse,
+  ListJiraConnectionsResponse,
+  SyncJiraConnectionResponse,
   ListLarkInstallationsResponse,
   BeginLarkInstallResponse,
   LarkInstallStatusResponse,
@@ -6146,6 +6150,36 @@ export class ApiClient {
       `/api/workspaces/${workspaceId}/vcs/connections/${connectionId}/rotate-webhook`,
       { method: "POST" },
     );
+  }
+
+  // Jira Cloud integration (connection + Sync now)
+  async listJiraConnections(workspaceId: string): Promise<ListJiraConnectionsResponse> {
+    return this.fetch(`/api/workspaces/${workspaceId}/jira/connections`);
+  }
+
+  async connectJira(
+    workspaceId: string,
+    body: ConnectJiraRequest,
+  ): Promise<ConnectJiraResponse> {
+    return this.fetch(`/api/workspaces/${workspaceId}/jira/connections`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async syncJiraConnection(
+    workspaceId: string,
+    connectionId: string,
+  ): Promise<SyncJiraConnectionResponse> {
+    return this.fetch(`/api/workspaces/${workspaceId}/jira/connections/${connectionId}/sync`, {
+      method: "POST",
+    });
+  }
+
+  async deleteJiraConnection(workspaceId: string, connectionId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/jira/connections/${connectionId}`, {
+      method: "DELETE",
+    });
   }
 
   // Lark integration
