@@ -67,15 +67,29 @@ Send the Bot a message. When the agent finishes, it replies with the result in t
 
 Add the Bot to a DingTalk group, then send `@your-bot <message>`. Every follow-up needs a fresh @-mention; the Bot processes only messages that @-mention it.
 
-### Send images
+### Send images, files, voice messages, and video
 
-Direct messages and group chats both support messages containing text and images. Supported image formats are PNG, JPEG, GIF, WebP, and BMP. Each message can contain up to 4 images, with a maximum size of 10 MB per image. Files and voice messages are not currently supported.
+In a direct message you can send images, files, voice messages, and video. Multica attaches them to the chat so the agent can open them.
+
+- Images: PNG, JPEG, GIF, WebP, or BMP, up to 10 MB each. A message carries at most 4 images to the agent; extra images are not attached.
+- Files, voice messages, and video: up to 20 MB each. Any file type is accepted.
+- For a voice message the agent also receives DingTalk's speech-to-text transcript.
+
+When something cannot be attached, the Bot replies with the reason and the agent is told the item is missing.
+
+In group chats, text and images work when you @-mention the Bot. DingTalk does not let you @-mention a Bot while sending a file, voice message, or video, so these never reach the Bot from a group: send them in a direct message. Quoting a file in a group gives the agent the file name only.
 
 In group messages that mix text and images, the text produced by the @-mention is also sent to the agent as part of the message. To strip the Bot's name from it, add the **DingTalk Group Basic Information Management** permission (`qyapi_chat_manage`).
 
 ### Follow up with a quoted message
 
-Use DingTalk's quote action to select a message, then enter your current input. In groups, you must still @-mention the Bot. Multica prepends supported quoted content supplied by the DingTalk callback to your current message as agent context. An `/issue`, `/new`, or `/clear` inside the quote is quoted content, not a command for the current turn.
+Use DingTalk's quote action to select a message, then enter your current input. In groups, you must still @-mention the Bot. Multica prepends supported quoted content supplied by the DingTalk callback to your current message as agent context. An `/issue`, `/new`, or `/clear` inside the quote is quoted content, not a command for the current turn. Quoted files, voice messages, and video are attached when DingTalk supplies them. A quoted merged chat history arrives as its title and summary only.
+
+### Forward messages to the Bot
+
+Forwarded messages, merged chat histories, and shared cards reach the agent as context marked as forwarded. A command such as `/issue` inside forwarded content is not run.
+
+In a merged chat history, the agent receives the text messages and the images embedded in them, in order. DingTalk does not give Bots the standalone images, voice messages, videos, or files of a merged history; the agent sees a marker in their place. Forward those items one by one instead. For a shared document card, the agent receives the link only.
 
 ### Message processing feedback
 
@@ -85,7 +99,7 @@ Reactions depend on DingTalk's API and may not update immediately. Check the Bot
 
 ### Create an issue with `/issue`
 
-Send `/issue <title>` or `/issue <title>{newline}<detailed description>` to create a new Multica issue and automatically assign it to the agent the Bot is bound to. Images in the same message are also added to the issue as attachments. Unlike regular chat messages, the `/issue` command leaves no record in Multica [Chat](/chat).
+Send `/issue <title>` or `/issue <title>{newline}<detailed description>` to create a new Multica issue and automatically assign it to the agent the Bot is bound to. Images in the same message and attachments from a quoted message are also added to the issue as attachments. Unlike regular chat messages, the `/issue` command leaves no record in Multica [Chat](/chat).
 
 ### Start a new Chat with `/new`
 

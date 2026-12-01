@@ -67,15 +67,29 @@ Envoyez un message au bot. Lorsque l'agent a terminé le travail, il répond ave
 
 Ajoutez le bot à un groupe DingTalk, puis envoyez `@your-bot <message>`. Vous devez @mentionner de nouveau le bot à chaque relance. Le bot ne traite que les messages qui le @mentionnent.
 
-### Envoyer des images
+### Envoyer des images, des fichiers, des messages vocaux et des vidéos
 
-Les messages directs comme les conversations de groupe prennent en charge les messages contenant du texte et des images. Les formats d'image pris en charge sont PNG, JPEG, GIF, WebP et BMP. Chaque message peut contenir jusqu'à 4 images, de 10 Mo maximum chacune. Les fichiers et les messages vocaux ne sont pas pris en charge pour le moment.
+En message direct, vous pouvez envoyer des images, des fichiers, des messages vocaux et des vidéos. Multica les joint à la discussion pour que l'agent puisse les ouvrir.
+
+- Images : PNG, JPEG, GIF, WebP ou BMP, 10 Mo maximum chacune. Un message transmet au plus 4 images à l'agent ; les images supplémentaires ne sont pas jointes.
+- Fichiers, messages vocaux et vidéos : 20 Mo maximum chacun. Tous les types de fichiers sont acceptés.
+- Pour un message vocal, l'agent reçoit aussi la transcription produite par la reconnaissance vocale de DingTalk.
+
+Lorsqu'un élément ne peut pas être joint, le bot répond en indiquant la raison et l'agent est informé que l'élément manque.
+
+Dans les conversations de groupe, le texte et les images fonctionnent lorsque vous @mentionnez le bot. DingTalk ne permet pas de @mentionner un bot en envoyant un fichier, un message vocal ou une vidéo : ces éléments ne parviennent donc jamais au bot depuis un groupe. Envoyez-les en message direct. Citer un fichier dans un groupe ne transmet à l'agent que le nom du fichier.
 
 Dans les messages de groupe contenant à la fois du texte et des images, la @mention du bot est aussi incluse dans le message envoyé à l'agent. Pour retirer précisément le nom du bot, ajoutez la permission **DingTalk Group Basic Information Management** (`qyapi_chat_manage`).
 
 ### Relancer en citant un message
 
-Utilisez l'action de citation de DingTalk pour sélectionner un message, puis saisissez votre texte. Dans les groupes, vous devez toujours @mentionner le bot. Multica ajoute en tête de votre message, comme contexte pour l'agent, le contenu cité pris en charge que fournit le rappel DingTalk. Un `/issue`, `/new` ou `/clear` présent dans la citation est du contenu cité, pas une commande pour le tour en cours.
+Utilisez l'action de citation de DingTalk pour sélectionner un message, puis saisissez votre texte. Dans les groupes, vous devez toujours @mentionner le bot. Multica ajoute en tête de votre message, comme contexte pour l'agent, le contenu cité pris en charge que fournit le rappel DingTalk. Un `/issue`, `/new` ou `/clear` présent dans la citation est du contenu cité, pas une commande pour le tour en cours. Les fichiers, messages vocaux et vidéos cités sont joints lorsque DingTalk les fournit. Un historique de discussion fusionné cité arrive uniquement sous la forme de son titre et de son résumé.
+
+### Transférer des messages au bot
+
+Les messages transférés, les historiques de discussion fusionnés et les cartes partagées parviennent à l'agent comme contexte marqué comme transféré. Une commande telle que `/issue` présente dans un contenu transféré n'est pas exécutée.
+
+Dans un historique de discussion fusionné, l'agent reçoit, dans l'ordre, les messages texte et les images qui y sont intégrées. DingTalk ne fournit pas aux bots les images, messages vocaux, vidéos et fichiers envoyés séparément dans un historique fusionné ; l'agent voit un marqueur à leur place. Transférez plutôt ces éléments un par un. Pour une carte de document partagée, l'agent ne reçoit que le lien.
 
 ### Retour sur le traitement des messages
 
@@ -85,7 +99,7 @@ Les réactions dépendent de l'API de DingTalk et peuvent ne pas se mettre à jo
 
 ### Créer une tâche avec `/issue`
 
-Envoyez `/issue <title>` ou `/issue <title>{newline}<detailed description>` pour créer une nouvelle tâche Multica et l'assigner automatiquement à l'agent lié au bot. Les images du même message sont aussi ajoutées à la tâche en pièces jointes. Contrairement aux messages de discussion ordinaires, la commande `/issue` ne laisse aucune trace dans la [Discussion](/chat) Multica.
+Envoyez `/issue <title>` ou `/issue <title>{newline}<detailed description>` pour créer une nouvelle tâche Multica et l'assigner automatiquement à l'agent lié au bot. Les images du même message et les pièces jointes d'un message cité sont aussi ajoutées à la tâche en pièces jointes. Contrairement aux messages de discussion ordinaires, la commande `/issue` ne laisse aucune trace dans la [Discussion](/chat) Multica.
 
 ### Démarrer une nouvelle discussion avec `/new`
 
