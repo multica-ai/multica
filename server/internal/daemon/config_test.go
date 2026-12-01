@@ -1899,3 +1899,37 @@ func TestApplyOpenclawOverride_CLITimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadConfig_DiskGuardThresholds(t *testing.T) {
+	stageFakeAgent(t)
+	overrides := Overrides{ServerURL: "http://localhost:8080", WorkspacesRoot: t.TempDir()}
+
+	cfg, err := LoadConfig(overrides)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.DiskLowFreeGB != DefaultDiskLowFreeGB || cfg.DiskCriticalFreeGB != DefaultDiskCriticalFreeGB || cfg.DiskCheckInterval != DefaultDiskCheckInterval {
+		t.Fatalf("disk guard defaults = %d GiB / %d GiB / %s", cfg.DiskLowFreeGB, cfg.DiskCriticalFreeGB, cfg.DiskCheckInterval)
+	}
+
+	t.Setenv("MULTICA_DAEMON_DISK_LOW_FREE_GB", "0")
+	t.Setenv("MULTICA_DAEMON_DISK_CRITICAL_FREE_GB", "0")
+	cfg, err = LoadConfig(overrides)
+	if err != nil {
+		t.Fatalf("LoadConfig with the guard disabled: %v", err)
+	}
+	if (&Daemon{cfg: cfg}).diskGuardEnabled() {
+		t.Fatal("both thresholds at 0 must disable the guard")
+	}
+
+	t.Setenv("MULTICA_DAEMON_DISK_LOW_FREE_GB", "4")
+	t.Setenv("MULTICA_DAEMON_DISK_CRITICAL_FREE_GB", "8")
+	if _, err := LoadConfig(overrides); err == nil {
+		t.Fatal("a critical threshold above the low threshold must be rejected")
+	}
+
+	t.Setenv("MULTICA_DAEMON_DISK_CRITICAL_FREE_GB", "-1")
+	if _, err := LoadConfig(overrides); err == nil {
+		t.Fatal("a negative threshold must be rejected")
+	}
+}
