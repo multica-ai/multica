@@ -25,7 +25,7 @@ func TestMigrateClaudeWorktreeTranscriptConfiguredDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 	priorDir, workDir := t.TempDir(), t.TempDir()
 	const sessionID = "session-configured-dir"
-	src := filepath.Join(configDir, "projects", encodeClaudeCwd(priorDir), sessionID+".jsonl")
+	src := filepath.Join(configDir, "projects", encodeTranscriptCwd(priorDir), sessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -34,10 +34,10 @@ func TestMigrateClaudeWorktreeTranscriptConfiguredDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := &execenv.Environment{WorkDir: workDir, LocalWorktree: &execenv.LocalWorktree{Continued: true}}
-	if !migrateClaudeWorktreeTranscript(env, sessionID, workDir, priorDir, nil, slog.Default()) {
+	if !migrateWorktreeTranscript(testTranscriptStore("claude", nil, nil), env, sessionID, workDir, priorDir, slog.Default()) {
 		t.Fatal("continued worktree did not migrate the transcript from CLAUDE_CONFIG_DIR")
 	}
-	dst := filepath.Join(configDir, "projects", encodeClaudeCwd(workDir), sessionID+".jsonl")
+	dst := filepath.Join(configDir, "projects", encodeTranscriptCwd(workDir), sessionID+".jsonl")
 	data, err := os.ReadFile(dst)
 	if err != nil || string(data) != transcript {
 		t.Fatalf("migrated transcript = %q, %v; want %q", data, err, transcript)
@@ -50,7 +50,7 @@ func TestMigrateClaudeWorktreeTranscriptRelativeConfigDir(t *testing.T) {
 	priorDir, workDir := filepath.Join(root, "prior", "worktree"), filepath.Join(root, "next", "worktree")
 	priorConfig, configDir := filepath.Join(root, "prior", "config"), filepath.Join(root, "next", "config")
 	const sessionID = "session-relative-config"
-	src := filepath.Join(priorConfig, "projects", encodeClaudeCwd(priorDir), sessionID+".jsonl")
+	src := filepath.Join(priorConfig, "projects", encodeTranscriptCwd(priorDir), sessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +58,10 @@ func TestMigrateClaudeWorktreeTranscriptRelativeConfigDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := &execenv.Environment{WorkDir: workDir, LocalWorktree: &execenv.LocalWorktree{Continued: true}}
-	if !migrateClaudeWorktreeTranscript(env, sessionID, workDir, priorDir, map[string]string{"CLAUDE_CONFIG_DIR": "../config"}, slog.Default()) {
+	if !migrateWorktreeTranscript(testTranscriptStore("claude", map[string]string{"CLAUDE_CONFIG_DIR": "../config"}, nil), env, sessionID, workDir, priorDir, slog.Default()) {
 		t.Fatal("relative config directory was not resolved separately for each worktree")
 	}
-	dst := filepath.Join(configDir, "projects", encodeClaudeCwd(workDir), sessionID+".jsonl")
+	dst := filepath.Join(configDir, "projects", encodeTranscriptCwd(workDir), sessionID+".jsonl")
 	if data, err := os.ReadFile(dst); err != nil || string(data) != "prior history" {
 		t.Fatalf("migrated transcript = %q, %v", data, err)
 	}
@@ -73,7 +73,7 @@ func TestMigrateClaudeWorktreeTranscriptFailureLogs(t *testing.T) {
 		t.Run(map[bool]string{false: "missing source", true: "unwritable destination"}[blockedDestination], func(t *testing.T) {
 			t.Parallel()
 			configDir, priorDir, workDir := t.TempDir(), t.TempDir(), t.TempDir()
-			src := filepath.Join(configDir, "projects", encodeClaudeCwd(priorDir), "session-1.jsonl")
+			src := filepath.Join(configDir, "projects", encodeTranscriptCwd(priorDir), "session-1.jsonl")
 			wantMessage, wantPath := "claude: cannot read prior session transcript", src
 			if blockedDestination {
 				if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
@@ -82,7 +82,7 @@ func TestMigrateClaudeWorktreeTranscriptFailureLogs(t *testing.T) {
 				if err := os.WriteFile(src, []byte("history"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				wantPath = filepath.Join(configDir, "projects", encodeClaudeCwd(workDir))
+				wantPath = filepath.Join(configDir, "projects", encodeTranscriptCwd(workDir))
 				if err := os.WriteFile(wantPath, []byte("blocking file"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -91,7 +91,7 @@ func TestMigrateClaudeWorktreeTranscriptFailureLogs(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			env := &execenv.Environment{WorkDir: workDir, LocalWorktree: &execenv.LocalWorktree{Continued: true}}
-			if migrateClaudeWorktreeTranscript(env, "session-1", workDir, priorDir, map[string]string{"CLAUDE_CONFIG_DIR": configDir}, logger) {
+			if migrateWorktreeTranscript(testTranscriptStore("claude", map[string]string{"CLAUDE_CONFIG_DIR": configDir}, nil), env, "session-1", workDir, priorDir, logger) {
 				t.Fatal("migration failure was treated as resumable")
 			}
 			var entry map[string]any
@@ -120,7 +120,7 @@ func TestMigrateClaudeWorktreeTranscriptRejectsUnsafeSessionID(t *testing.T) {
 	}
 	env := &execenv.Environment{WorkDir: workDir, LocalWorktree: &execenv.LocalWorktree{Continued: true}}
 	for _, sessionID := range []string{".", "..", "../victim", `..\victim`, "C:session", "session\x00"} {
-		if migrateClaudeWorktreeTranscript(env, sessionID, workDir, priorDir, map[string]string{"CLAUDE_CONFIG_DIR": configDir}, slog.Default()) {
+		if migrateWorktreeTranscript(testTranscriptStore("claude", map[string]string{"CLAUDE_CONFIG_DIR": configDir}, nil), env, sessionID, workDir, priorDir, slog.Default()) {
 			t.Fatalf("unsafe session id %q was accepted", sessionID)
 		}
 	}
@@ -185,7 +185,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	if _, err := os.Stat(first.WorkDir); !os.IsNotExist(err) {
 		t.Fatalf("prior worktree was not removed: %v", err)
 	}
-	src := filepath.Join(configDir, "projects", encodeClaudeCwd(first.WorkDir), first.SessionID+".jsonl")
+	src := filepath.Join(configDir, "projects", encodeTranscriptCwd(first.WorkDir), first.SessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	if err != nil || !strings.Contains(string(args), "--resume\n"+first.SessionID+"\n") || !strings.HasSuffix(string(args), configDir+"\n"+home+"\n") {
 		t.Fatalf("second turn did not receive the resume and effective env: %s, %v", args, err)
 	}
-	dst := filepath.Join(configDir, "projects", encodeClaudeCwd(second.WorkDir), first.SessionID+".jsonl")
+	dst := filepath.Join(configDir, "projects", encodeTranscriptCwd(second.WorkDir), first.SessionID+".jsonl")
 	if data, err := os.ReadFile(dst); err != nil || string(data) != transcript {
 		t.Fatalf("second turn transcript = %q, %v", data, err)
 	}

@@ -104,8 +104,6 @@
     "members_optional": "(facultatif)",
     "members_hint": "Le chef peut déléguer des sous-tâches à ces membres.",
     "members_placeholder": "Ajouter des agents ou des membres de l'espace de travail",
-    "members_selected_count_one": "{{count}} sélectionné",
-    "members_selected_count_other": "{{count}} sélectionnés",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Retirer {{name}}",
     "picker_search_placeholder": "Rechercher des agents et des membres...",
@@ -205,8 +203,6 @@
     "toast_link_subissues_all_failed": "Échec de la liaison des sous-tâches",
     "toast_link_subissues_partial": "Échec de la liaison de {{failed}} sous-tâches sur {{total}}",
     "toast_link_labels_failed": "Échec du rattachement des étiquettes",
-    "toast_set_properties_failed": "Impossible de définir {{count}} valeurs de propriétés personnalisées",
-    "recovery_projects_error": "Impossible de charger les projets.",
     "unavailable_property_removed": "Une propriété personnalisée qui n’est plus disponible a été retirée du brouillon. Vérifiez-le avant de le soumettre à nouveau.",
     "switch_to_agent": "Passer en mode agent",
     "switch_to_agent_tooltip": "Passer à la création avec un agent — décrivez en une ligne et laissez l'agent rédiger la tâche",
@@ -240,7 +236,6 @@
     },
     "agent": {
       "created_by": "Créé par",
-      "select_agent_aria": "Sélectionner un agent",
       "pick_an_agent": "Choisir un agent…",
       "all_actors": "Tous les agents et squads",
       "frequent_actors_aria": "Les plus utilisés",
@@ -269,7 +264,8 @@
       "error_daemon_version": "Le CLI du daemon de cet agent ({{current}}) est inférieur au minimum requis {{min}}. Mettez le daemon à jour pour utiliser la création avec un agent.",
       "error_unknown": "Échec de l'envoi. Réessayez.",
       "sub_issue_of": "Sous-tâche de {{identifier}}"
-    }
+    },
+    "recovery_projects_error": "Impossible de charger les projets."
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

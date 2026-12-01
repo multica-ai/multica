@@ -225,12 +225,18 @@ overrides:
   builder-util-runtime: 9.7.0
 
 patchedDependencies:
+  '@tiptap/react@3.31.3':
+    hash: 257c2ea2fdef78e4d43f6fa19f06a94dfda96e63a2e233982e10763c466e1732
+    path: patches/@tiptap__react@3.31.3.patch
   '@tiptap/y-tiptap@3.3.1':
     hash: 14d7ede9660b3b5d4a79d087e330a430d8ad458dfcaeca5dacba6e5a9f1d7bdd
     path: patches/@tiptap__y-tiptap@3.3.1.patch
   expo-modules-core@57.0.21:
     hash: 52e0bb7a9afc2d62b773afaf938f3be85fde749ce4047635e71547c1ba8cde0e
     path: apps/mobile/patches/expo-modules-core@57.0.21.patch
+  micromark-extension-gfm-autolink-literal@2.1.0:
+    hash: 20676bd882c25278e01dfb34676096201fab3bc6682ec1a65f62c021d84889c6
+    path: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
 
 importers:
 
@@ -1329,7 +1335,7 @@ importers:
         version: 3.31.3
       '@tiptap/react':
         specifier: 3.31.3
-        version: 3.31.3(@floating-ui/dom@1.7.6)(@tiptap/core@3.31.3(@tiptap/pm@3.31.3))(@tiptap/pm@3.31.3)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+        version: 3.31.3(patch_hash=257c2ea2fdef78e4d43f6fa19f06a94dfda96e63a2e233982e10763c466e1732)(@floating-ui/dom@1.7.6)(@tiptap/core@3.31.3(@tiptap/pm@3.31.3))(@tiptap/pm@3.31.3)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@tiptap/starter-kit':
         specifier: 3.31.3
         version: 3.31.3
@@ -15658,7 +15664,9 @@ snapshots:
       metro-runtime: 0.84.6
     transitivePeerDependencies:
       - '@babel/core'
+      - bufferutil
       - supports-color
+      - utf-8-validate
 
   '@react-native/normalize-colors@0.74.89': {}
 
@@ -16407,7 +16415,7 @@ snapshots:
       prosemirror-transform: 1.12.0
       prosemirror-view: 1.42.6
 
-  '@tiptap/react@3.31.3(@floating-ui/dom@1.7.6)(@tiptap/core@3.31.3(@tiptap/pm@3.31.3))(@tiptap/pm@3.31.3)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
+  '@tiptap/react@3.31.3(patch_hash=257c2ea2fdef78e4d43f6fa19f06a94dfda96e63a2e233982e10763c466e1732)(@floating-ui/dom@1.7.6)(@tiptap/core@3.31.3(@tiptap/pm@3.31.3))(@tiptap/pm@3.31.3)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
       '@tiptap/core': 3.31.3(@tiptap/pm@3.31.3)
       '@tiptap/pm': 3.31.3
@@ -21761,7 +21769,7 @@ snapshots:
     optionalDependencies:
       micromark-util-types: 2.0.2
 
-  micromark-extension-gfm-autolink-literal@2.1.0:
+  micromark-extension-gfm-autolink-literal@2.1.0(patch_hash=20676bd882c25278e01dfb34676096201fab3bc6682ec1a65f62c021d84889c6):
     dependencies:
       micromark-util-character: 2.1.1
       micromark-util-sanitize-uri: 2.0.1
@@ -21818,7 +21826,7 @@ snapshots:
 
   micromark-extension-gfm@3.0.0:
     dependencies:
-      micromark-extension-gfm-autolink-literal: 2.1.0
+      micromark-extension-gfm-autolink-literal: 2.1.0(patch_hash=20676bd882c25278e01dfb34676096201fab3bc6682ec1a65f62c021d84889c6)
       micromark-extension-gfm-footnote: 2.1.0
       micromark-extension-gfm-strikethrough: 2.1.0
       micromark-extension-gfm-table: 2.1.1

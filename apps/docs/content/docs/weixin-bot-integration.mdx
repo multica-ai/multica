@@ -3,7 +3,13 @@ title: WeChat Bot
 description: Scan a QR code to connect your WeChat account to a Multica agent through iLink.
 ---
 
+import { Callout } from "fumadocs-ui/components/callout";
+
 Multica connects to WeChat's iLink Bot service using the protocol implemented by Tencent's [OpenClaw Weixin plugin](https://github.com/Tencent/openclaw-weixin). This is a separate channel from WeCom. You do not need to install OpenClaw or run a desktop WeChat automation tool.
+
+<Callout type="info">
+WeChat support is [community-maintained](/community-maintained): it ships in every release, but carries no official support SLA. Report problems in [GitHub issues](https://github.com/multica-ai/multica/issues).
+</Callout>
 
 ## Connect
 
@@ -47,7 +53,7 @@ Generate a persistent encryption key:
 openssl rand -base64 32
 ```
 
-Store it as `MULTICA_WEIXIN_SECRET_KEY` on the API server and restart the server. Use the same key on every replica. Keep it with your deployment secrets and backups; changing it prevents existing credentials from being decrypted and requires reconnecting the bots. Without this key, connection controls are disabled. Docker Compose passes this variable through.
+Store it as `MULTICA_WEIXIN_SECRET_KEY` on the API server and restart the server. Without this key, connection controls are disabled. Docker Compose passes this variable through. Use the same key on every replica. Keep it with your deployment secrets and backups; losing it or replacing it directly prevents existing credentials from being decrypted and requires reconnecting the bots. To rotate it without reconnecting, deploy the retiring key in `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 The API server needs outbound HTTPS access to `ilinkai.weixin.qq.com`, WeChat's returned `*.weixin.qq.com` regional hosts, and `novac2c.cdn.weixin.qq.com`. No public webhook or inbound tunnel is needed. Browser clients receive only the QR display content and status; bot credentials and reply context are encrypted at rest on the server.
 

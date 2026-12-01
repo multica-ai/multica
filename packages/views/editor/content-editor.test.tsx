@@ -35,6 +35,7 @@ const providerProps = vi.hoisted<{ attachments: Attachment[] | undefined }>(
 
 const uploadAndInsertFileMock = vi.hoisted(() => vi.fn());
 const preprocessMarkdownMock = vi.hoisted(() => vi.fn((value: string) => value));
+const mockSerialize = vi.hoisted(() => vi.fn((json: { markdown: string }) => json.markdown));
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -109,6 +110,24 @@ const latestEditorOptions = vi.hoisted<{
   current?: { onUpdate?: (args: { editor: unknown }) => void };
 }>(() => ({}));
 
+const mockDocs = new Map<string, object>();
+function mockDoc(markdown: string) {
+  let doc = mockDocs.get(markdown);
+  if (!doc) {
+    doc = {
+      content: { size: 0 },
+      toJSON: () => ({ markdown }),
+      descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
+        for (const node of editorState.uploadingNodes) {
+          if (cb(node) === false) break;
+        }
+      },
+    };
+    mockDocs.set(markdown, doc);
+  }
+  return doc;
+}
+
 vi.mock("@tiptap/react", () => ({
   useEditor: (options: {
     onCreate?: (args: { editor: unknown }) => void;
@@ -130,6 +149,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
+        markdown: { serialize: mockSerialize },
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -144,13 +164,10 @@ vi.mock("@tiptap/react", () => ({
           get tr() {
             return emptyTr;
           },
-          doc: {
-            content: { size: 0 },
-            descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
-              for (const node of editorState.uploadingNodes) {
-                if (cb(node) === false) break;
-              }
-            },
+          // ProseMirror documents are immutable, and the editor caches
+          // serialization per document: hand out a new one per content.
+          get doc() {
+            return mockDoc(editorState.markdown);
           },
           selection: { empty: true, from: 0, to: 0 },
         },
@@ -397,6 +414,59 @@ describe("ContentEditor", () => {
     });
 
     expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses the initial document once, not on every render", () => {
+    vi.useFakeTimers();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("see dev.de");
+      return <ContentEditor value={draft} onUpdate={setDraft} debounceMs={0} />;
+    }
+
+    render(<SynchronizedDraftHost />);
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    editorState.markdown = "see dev.de, typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    // The host re-rendered with the emitted draft. That is an echo, and the
+    // initial document is not read again, so nothing linkifies the text.
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("serializes each document once across the update, its emit and the echoed value", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor
+          value={draft}
+          onUpdate={(md) => {
+            onUpdate(md);
+            setDraft(md);
+          }}
+          debounceMs={0}
+          flushPendingOnUnmount
+        />
+      );
+    }
+
+    render(<SynchronizedDraftHost />);
+    mockSerialize.mockClear();
+    editorState.markdown = "typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    expect(onUpdate).toHaveBeenCalledWith("typed");
+    expect(mockSerialize).toHaveBeenCalledTimes(1);
   });
 
   it("recognizes a synchronized value echo before preprocessing it", () => {

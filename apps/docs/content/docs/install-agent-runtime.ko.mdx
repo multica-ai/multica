@@ -86,6 +86,32 @@ Multica는 현재 다음 명령을 감지합니다.
 다음 도구는 로그인 외에 추가 설정이 필요합니다.
 
 <Accordions type="multiple">
+<Accordion title="Amp" id="amp">
+
+데몬이 실행되는 머신에 최신 [Amp CLI](https://ampcode.com/docs/cli)를 설치하세요. Amp는 macOS, Linux, 그리고 WSL을 통한 Windows를 지원합니다(Windows에서는 WSL 안에서 데몬을 실행하세요). 공식 비대화형 설정 안내에 따라 데몬 또는 에이전트 환경에 Amp 액세스 토큰 `AMP_API_KEY`를 설정하세요. 대화형 로그인이나 저장된 로그인 세션만으로는 이 어댑터에서 실행할 수 없습니다. 프롬프트나 사용자 지정 인자에 자격 증명을 넣지 마세요.
+
+런타임이 감지되면 에이전트를 만들 때 Amp 런타임을 선택하고 태스크를 할당합니다. `MULTICA_AMP_PATH`로 실행 파일을 덮어쓸 수 있습니다. 모델 필드를 비워 두면 Amp 기본값이 사용되며 `high` 같은 Amp **모드** 를 입력할 수도 있습니다. `MULTICA_AMP_MODEL`로 데몬 기본 모드를 설정하며, 실제 모델은 Amp가 관리합니다. `MULTICA_AMP_ARGS`와 에이전트 사용자 지정 인자는 `--settings-file`, `--features`, `--fast`, `--plugin-ready-timeout <초>`, `--timings`, `--visibility`, `--label`, `--no-archive-after-execute`를 허용합니다.
+
+Multica는 `amp --execute --stream-json --executor local`을 실행하고 표준 입력으로 프롬프트를 전달하며 저장된 스레드 ID만 이어갑니다. Amp는 `AGENTS.md`를 읽고 `.agents/skills/`에서 프로젝트 스킬을 찾습니다. MCP는 Amp에서 직접 설정하세요. Multica 관리 MCP, 실행 중 추가 메시지, `max_turns`, orb, 원격 러너는 지원하지 않으며 실행 시간은 태스크 타임아웃으로 제한합니다. 프로토콜, 모드, 실행 위치 덮어쓰기 옵션은 필터링되며, 추가 프롬프트, 하위 명령, 검증되지 않은 옵션은 시작 전에 오류를 반환합니다.
+
+미설치, `AMP_API_KEY` 누락, 시작 오류는 실패로 표시됩니다. 인증 오류 시 실행 환경의 액세스 토큰을 교체하세요. 성공적인 종료 `result`만 최종 답변으로 게시되며, 정상 종료나 어시스턴트의 `end_turn`만으로는 성공으로 처리되지 않습니다. 종료 결과를 받은 뒤 Amp에는 정리를 마칠 최대 10초의 유예가 주어집니다. 그 후 Multica가 프로세스를 중지하더라도 최종 답변은 유지되고 경고가 기록되지만, 유예 기간 중 0이 아닌 종료 코드가 감지되면 실패로 처리됩니다. Amp가 보고한 권한 거부는 실행 기록에 경고로 표시됩니다. 무인 실행에서 허용된 명령이 거부되면 실행 머신의 Amp 설정에서 `amp.permissions`를 확인하세요. 취소와 타임아웃은 소유한 로컬 프로세스 트리를 종료하고 관측된 스레드 ID를 유지합니다. [Amp 백그라운드 서브에이전트](https://ampcode.com/docs/cli/streaming-json)는 CLI 종료 후에도 Amp 서비스에서 계속 실행될 수 있으며, 이 어댑터에서는 원격 취소를 지원하지 않습니다. 엄격한 취소가 필요하면 비동기 서브에이전트를 피하고 저장된 Amp 스레드에서 남은 작업을 확인하세요.
+
+</Accordion>
+<Accordion title="Factory Droid" id="droid">
+
+[공식 안내](https://docs.factory.com/droid-exec/overview)에 따라 네이티브 Droid CLI를 설치하세요. Multica는 macOS, Windows, glibc 기반 Linux에서 Droid 1.8.0 이상을 지원합니다(Alpine 미지원). `droid`로 로그인하거나 데몬 환경 또는 에이전트 사용자 지정 환경에 `FACTORY_API_KEY`를 설정하세요. 자격 증명은 프롬프트나 사용자 지정 인자에 넣지 마세요.
+
+데몬이 `droid`를 감지하면 에이전트 생성 시 Droid 런타임을 선택하고 태스크를 할당합니다. 실행 중 어시스턴트와 도구 메시지가 스트리밍되고 완료 후 최종 응답이 게시됩니다. Multica에 모델 ID를 입력하지 않으면 Droid 기본 모델이 사용됩니다. 선택적 데몬 덮어쓰기 변수는 `MULTICA_DROID_PATH`, `MULTICA_DROID_MODEL`, `MULTICA_DROID_ARGS`입니다. 추론 강도는 `--reasoning-effort high` 같은 사용자 지정 인자로 설정할 수 있습니다.
+
+실행은 `droid exec --output-format stream-json --auto high`를 사용하며 `AGENTS.md`를 읽고 `.factory/skills/`에서 스킬을 찾습니다. 같은 작업 디렉터리에서 이어서 실행할 때는 저장된 세션 ID를 전달합니다. Droid가 세션을 확인하거나 도구를 사용하기 전에 이어하기가 실패하면 Multica가 새 세션으로 한 번 재시도할 수 있으며, 인증 및 네트워크 오류에서는 기존 세션을 유지하고 재시도하지 않습니다.
+
+사용자 지정 인자는 Droid의 도구 필터, 스펙 모드 설정, `--settings`, 세션 태그, `--disable-builtin-skills`도 허용합니다. MCP, 훅, 플러그인, 커스텀 Droid, BYOK 모델은 Droid에서 직접 설정하세요. Multica는 해당 설정을 관리하지 않으며 Mission 오케스트레이션, 실행 중 추가 메시지, `max_turns`도 지원하지 않습니다. 실행 시간은 태스크 타임아웃으로 제한합니다. 프로토콜, 작업 디렉터리, 모델, 세션, Mission 덮어쓰기 옵션은 사용자 지정 인자에서 필터링되며, 알 수 없는 옵션과 추가 위치 프롬프트는 시작 전에 거부됩니다. 네이티브 `stream-json` 출력을 지원하며 지원 중단된 `stream-json` 입력 모드는 사용하지 않습니다.
+
+`--auto high`에서도 Droid의 명령 정책이 태스크를 거부할 수 있으며, 실패 전 완료된 수정 사항은 작업 트리에 남습니다. 무인 태스크를 할당하기 전에 [공식 권한 규칙 명령](https://docs.factory.com/autonomy-and-safety/permission-rules)으로 실행 머신의 정책을 확인하세요.
+
+Droid를 찾을 수 없으면 데몬 머신에 설치하거나 `MULTICA_DROID_PATH`가 네이티브 실행 파일을 가리키도록 설정하세요. 인증 실패 시 다시 로그인하거나 실행 환경의 API 키를 교체하세요. 권한, 제공자, 프로토콜 오류는 실행 실패로 표시되며, 취소와 타임아웃은 소유한 프로세스 트리를 중지하고 각 최종 상태를 보고합니다. 완료 이벤트 없는 정상 종료는 실패로 처리되며 중간 설명 문구는 최종 결과로 게시되지 않습니다.
+
+</Accordion>
 <Accordion title="CodeArts" id="codearts">
 
 TUI만 확인하지 말고 `codearts run --model provider/model "OK만 응답하세요"`로 비대화형 모드도 확인하세요. 현재 CodeArts CLI에서는 사용자 지정 provider가 TUI에서 동작하더라도 `run`, `models`, `serve`에 여전히 [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html)가 필요할 수 있습니다. Multica는 `~/.codeartsdoer/codearts_cli.json` 또는 `.jsonc`에서 사용자 지정 모델을 찾을 수 있지만, 실행에는 `codearts run`을 사용하므로 해당 인증 요구 사항을 따릅니다.
@@ -112,6 +138,11 @@ Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행한 뒤 M
 데몬은 `dsh --profile multica --probe`가 성공한 경우에만 DeepSeek Harness를 등록합니다. `/health` 진단은 프로필 누락, 확인된 수동 복구 필요, 프로토콜 비호환, 프로브의 일시적 사용 불가를 구분합니다. 시작 실패 시 감지된 CLI 버전, 매니페스트 위치, 가능한 경우 민감 정보를 가린 진단 출력을 포함합니다.
 
 </Accordion>
+<Accordion title="Devin CLI" id="devin-cli">
+
+Devin은 클라우드 Devin VM이 아니라 `devin acp`를 통해 로컬에서 실행됩니다. 먼저 `devin auth login`을 실행하세요. Multica는 ACP의 `agentInfo.version`(`0.0.0-dev`일 수 있음)이 아니라 바이너리 자체의 버전을 확인합니다.
+
+</Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
 지원되는 Node.js 버전(`>=22.19 <23` 또는 `>=24 <27`)을 설치한 뒤 `npm install --global @minimax-ai/code@latest`를 실행하세요. npm 전역 설치는 `mcode`를 npm의 전역 실행 파일 디렉터리에 추가합니다. `command -v mcode` 또는 `Get-Command mcode`에서 찾지 못하면 해당 디렉터리를 `PATH`에 추가하세요. 그다음 `mcode login`을 실행합니다. 모델은 MiniMax Code가 관리하며 Multica는 ACP를 통해 이를 덮어쓸 수 없습니다.
@@ -136,7 +167,7 @@ QwenPaw 자체 설정에서 공급자와 모델을 선택하세요. Multica는 �
 
 Qoder 데스크톱 앱은 작동하지만 Multica 로컬 실행에서 인증 오류가 발생하면, 데몬 호스트에서 데몬을 실행하는 OS 사용자로 Qoder CLI를 열고 같은 모델을 테스트하세요. 실행 파일이 감지됐다는 것은 데몬이 파일을 찾을 수 있다는 뜻일 뿐입니다. CLI는 데몬 환경과 에이전트에 설정한 환경 변수를 사용해 시작합니다. Qoder 데스크톱 앱에서만 사용할 수 있는 자격 증명은 CLI에서 사용하지 못할 수 있습니다. CLI에서도 실패하면 CLI 로그인이나 공급자 설정을 완료한 뒤 Multica 실행을 재시도하세요.
 
-터미널 테스트에 성공해도 셸이 불러온 자격 증명이 데몬에 전달되지 않았을 수 있습니다. 공급자가 환경 변수로 키나 토큰을 받는다면 데몬의 시작 환경에 해당 변수를 설정한 뒤 데몬을 다시 시작하세요. 권한이 제한된 자격 증명은 에이전트의 **환경** 탭에서도 설정할 수 있습니다. 이 탭에 추가한 값은 [Multica 서버 데이터베이스에 평문으로 저장됩니다](/agents-create#환경-변수와-자격-증명).
+터미널 테스트에 성공해도 셸이 불러온 자격 증명이 데몬에 전달되지 않았을 수 있습니다. 공급자가 환경 변수로 키나 토큰을 받는다면 데몬의 시작 환경에 해당 변수를 설정한 뒤 데몬을 다시 시작하세요. 권한이 제한된 자격 증명은 에이전트의 **환경** 탭에서도 설정할 수 있습니다. 이 탭에 추가한 값은 [Multica 서버 데이터베이스에 저장됩니다](/agents-create#환경-변수와-자격-증명)(KMS 암호화를 구성한 경우 저장 시 암호화, 자체 호스팅 기본값은 평문 저장).
 
 </Accordion>
 </Accordions>
