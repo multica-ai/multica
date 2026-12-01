@@ -124,7 +124,7 @@ func (h *Handler) daemonHiddenProjects(w http.ResponseWriter, r *http.Request, w
 //     so the token must also be bound to the runtime's current owner;
 //     unbound tokens are accepted only for Qoder-managed daemons, whose
 //     tokens are governed by their cloud_agent_connection instead.
-//   - User credential (PAT / JWT / mcn_): the caller must be the runtime's
+//   - User credential (PAT / JWT): the caller must be the runtime's
 //     owner. A NULL owner fails closed; ownerless rows are only reachable by
 //     a daemon token for their own daemon.
 //

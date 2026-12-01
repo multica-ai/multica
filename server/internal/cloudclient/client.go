@@ -1,4 +1,4 @@
-package cloudruntime
+package cloudclient
 
 import (
 	"bytes"
@@ -26,7 +26,7 @@ var (
 // outbound request without taking a hard dependency on the metrics package.
 // A nil recorder is safely no-op'd.
 type RequestRecorder interface {
-	RecordCloudRuntimeRequest(op, status string, durationSeconds float64)
+	RecordCloudRequest(op, status string, durationSeconds float64)
 }
 
 type Config struct {
@@ -48,7 +48,7 @@ type Request struct {
 	RequestID string
 
 	// Op is the high-level operation label fed to the request metric (e.g.
-	// "provision", "terminate", "status", "gateway"). Empty defaults to a
+	// "billing", "status"). Empty defaults to a
 	// path-derived bucket — useful for ad-hoc proxy calls that don't have
 	// an obvious symbolic name.
 	Op string
@@ -95,7 +95,7 @@ func NewClient(cfg Config) *Client {
 }
 
 // SetRecorder lets callers attach a metrics recorder after construction —
-// useful for handler.New which builds the cloudruntime client before main.go
+// useful for handler.New which builds the cloud client before main.go
 // has decided whether the metrics listener is enabled.
 func (c *Client) SetRecorder(r RequestRecorder) {
 	if c == nil {
@@ -113,12 +113,12 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 		return nil, ErrDisabled
 	}
 
-	op := inferCloudRuntimeOp(req.Op, req.Method, req.Path)
+	op := inferCloudOp(req.Op, req.Method, req.Path)
 	start := time.Now()
 	resp, err := c.doInner(ctx, req)
 	if c.recorder != nil {
 		status := requestStatusBucket(resp, err)
-		c.recorder.RecordCloudRuntimeRequest(op, status, time.Since(start).Seconds())
+		c.recorder.RecordCloudRequest(op, status, time.Since(start).Seconds())
 	}
 	return resp, err
 }
@@ -129,7 +129,7 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidBaseURL, c.baseURL)
 	}
 	if !strings.HasPrefix(req.Path, "/") {
-		return nil, fmt.Errorf("cloud runtime path must start with /: %s", req.Path)
+		return nil, fmt.Errorf("cloud request path must start with /: %s", req.Path)
 	}
 
 	u := *base
@@ -185,7 +185,7 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 	if len(data) > maxResponseBodySize {
-		return nil, fmt.Errorf("cloud runtime response exceeds %d bytes", maxResponseBodySize)
+		return nil, fmt.Errorf("cloud response exceeds %d bytes", maxResponseBodySize)
 	}
 	return &Response{
 		StatusCode: resp.StatusCode,
@@ -194,10 +194,10 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 	}, nil
 }
 
-// inferCloudRuntimeOp returns the symbolic op label for the request metric.
+// inferCloudOp returns the symbolic op label for the request metric.
 // Callers may pin Request.Op explicitly; otherwise the bucket is derived
 // from the path so existing call sites don't need to change.
-func inferCloudRuntimeOp(op, method, path string) string {
+func inferCloudOp(op, method, path string) string {
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op != "" {
 		return op
@@ -205,25 +205,8 @@ func inferCloudRuntimeOp(op, method, path string) string {
 	switch {
 	case strings.Contains(path, "/billing"):
 		return "billing"
-	case strings.Contains(path, "/gateway") || strings.Contains(path, "/proxy"):
-		return "gateway"
-	case strings.Contains(path, "/exec"):
-		return "gateway"
-	case strings.Contains(path, "/start") || strings.Contains(path, "/provision") || strings.Contains(path, "/nodes/create"):
-		return "provision"
-	case strings.Contains(path, "/stop") || strings.Contains(path, "/terminate") || strings.Contains(path, "/reboot"):
-		return "terminate"
 	case strings.Contains(path, "/status") || strings.Contains(path, "/health") || strings.Contains(path, "/ready"):
 		return "status"
-	case strings.Contains(path, "/nodes"):
-		switch strings.ToUpper(strings.TrimSpace(method)) {
-		case "POST":
-			return "provision"
-		case "DELETE":
-			return "terminate"
-		default:
-			return "status"
-		}
 	}
 	return "fleet"
 }

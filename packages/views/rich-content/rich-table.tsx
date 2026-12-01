@@ -29,7 +29,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { ExtraProps } from "react-markdown";
 import { Maximize2, RotateCcw } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -211,6 +211,11 @@ function fitTables(fits: Iterable<TableFit>) {
 }
 
 // One observer for every table, so a width change is fitted in one callback.
+// A table is fitted first when the observer reports it, not while it mounts:
+// a document's tables mount one after another, and a fit read in between
+// laid the whole document out once per table. The observer reports every new
+// table in one callback, after layout and before paint, and that first fit is
+// rendered at once, so no table paints before it is fitted.
 const tableFits = new Map<Element, TableFit>();
 let fitObserver: ResizeObserver | null = null;
 let awaitedFonts: Promise<unknown> | null = null;
@@ -218,10 +223,14 @@ let awaitedFonts: Promise<unknown> | null = null;
 function watchFit(fit: TableFit): () => void {
   tableFits.set(fit.wrapper, fit);
   if (typeof ResizeObserver !== "undefined") {
-    fitObserver ??= new ResizeObserver((entries) =>
-      fitTables(entries.flatMap((entry) => tableFits.get(entry.target) ?? [])),
-    );
+    fitObserver ??= new ResizeObserver((entries) => {
+      const fits = entries.flatMap((entry) => tableFits.get(entry.target) ?? []);
+      if (fits.some((watched) => watched.fittedAt < 0)) flushSync(() => fitTables(fits));
+      else fitTables(fits);
+    });
     fitObserver.observe(fit.wrapper);
+  } else {
+    fitTables([fit]);
   }
   // Content widths change when a web font replaces its fallback. Once the
   // fonts have loaded, `ready` resolves at once and a second measure of every
@@ -347,7 +356,6 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
       max: null,
       fittedAt: -1,
     };
-    fitTables([fit]);
     return watchFit(fit);
   }, [widths, model]);
 
@@ -363,7 +371,14 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const next = measureEdges(wrapper, table);
     setEdges((prev) => (sameEdges(prev, next) ? prev : next));
   }, []);
-  useLayoutEffect(syncEdges, [syncEdges, columnWidths, model]);
+  // A mounting table leaves its first read to its observer below, which
+  // reports once the document is laid out; read here, every table mounting
+  // with a document would lay it out again.
+  const edgesObserved = useRef(false);
+  useLayoutEffect(() => {
+    if (edgesObserved.current || typeof ResizeObserver === "undefined") syncEdges();
+    edgesObserved.current = true;
+  }, [syncEdges, columnWidths, model]);
   useEffect(() => {
     const table = tableRef.current;
     if (!table || typeof ResizeObserver === "undefined") return;

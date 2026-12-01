@@ -1,4 +1,4 @@
-package cloudruntime
+package cloudclient
 
 import (
 	"context"
@@ -15,8 +15,8 @@ func TestClientDoForwardsFleetRequest(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Fatalf("method = %s, want POST", r.Method)
 		}
-		if r.URL.Path != "/base/api/v1/nodes" {
-			t.Fatalf("path = %s, want /base/api/v1/nodes", r.URL.Path)
+		if r.URL.Path != "/base/api/v1/billing/checkout-sessions" {
+			t.Fatalf("path = %s, want /base/api/v1/billing/checkout-sessions", r.URL.Path)
 		}
 		if r.URL.RawQuery != "limit=20&offset=0" {
 			t.Fatalf("query = %s, want limit=20&offset=0", r.URL.RawQuery)
@@ -37,21 +37,21 @@ func TestClientDoForwardsFleetRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read body: %v", err)
 		}
-		if got := string(body); got != `{"instance_type":"g5.xlarge"}` {
+		if got := string(body); got != `{"tier_id":"starter"}` {
 			t.Fatalf("body = %s", got)
 		}
 		w.Header().Set("X-Request-ID", "fleet-request-456")
 		w.WriteHeader(http.StatusCreated)
-		w.Write([]byte(`{"status":"launching"}`))
+		w.Write([]byte(`{"status":"open"}`))
 	}))
 	defer srv.Close()
 
 	client := NewClient(Config{BaseURL: srv.URL + "/base/"})
 	resp, err := client.Do(context.Background(), Request{
 		Method:    http.MethodPost,
-		Path:      "/api/v1/nodes",
+		Path:      "/api/v1/billing/checkout-sessions",
 		Query:     url.Values{"limit": []string{"20"}, "offset": []string{"0"}},
-		Body:      []byte(`{"instance_type":"g5.xlarge"}`),
+		Body:      []byte(`{"tier_id":"starter"}`),
 		UserID:    "01972f7e-7e8d-77ef-a13d-1b0ce3e9c001",
 		RequestID: "request-123",
 	})
@@ -64,7 +64,7 @@ func TestClientDoForwardsFleetRequest(t *testing.T) {
 	if got := resp.Header.Get("X-Request-ID"); got != "fleet-request-456" {
 		t.Fatalf("response X-Request-ID = %q", got)
 	}
-	if got := string(resp.Body); got != `{"status":"launching"}` {
+	if got := string(resp.Body); got != `{"status":"open"}` {
 		t.Fatalf("response body = %s", got)
 	}
 }

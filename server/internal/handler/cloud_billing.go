@@ -10,15 +10,14 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-// Cloud billing endpoints proxy to the same multica-cloud HTTP service
-// that backs cloud-runtime (Fleet and Billing share `:8080` per the
-// upstream README). All paths here forward verbatim to /api/v1/billing/*
-// on the cloud side, mirroring the cloud-runtime handler shape:
+// Cloud billing endpoints proxy to multica-cloud's shared `:8080` listener
+// through proxyCloud (cloud_proxy.go). All paths here forward verbatim to
+// /api/v1/billing/* on the cloud side:
 //
 //   - Owner-credit endpoints sit under /api/cloud-billing/* in our router.
 //     Workspace subscription endpoints sit under /api/cloud-subscriptions/*
@@ -32,7 +31,7 @@ import (
 //     upstream contract is explicit about this:
 //     "webhook 使用原始请求体进行签名校验，不要在反向代理里改写 body."
 //
-// Owner-credit paths share `proxyCloudRuntime`. Workspace subscriptions use a
+// Owner-credit paths share `proxyCloud`. Workspace subscriptions use a
 // small stricter wrapper to inject workspace_id and allowlist Idempotency-Key;
 // the webhook remains the only raw-body forwarder.
 
@@ -148,24 +147,24 @@ func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *ht
 }
 
 func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
 		Path:      path,
 		Body:      body,
 		UserID:    userID,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 		Op:        "billing",
 		Headers:   headers,
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudRuntimeResponse(w, resp)
+	writeCloudResponse(w, resp)
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
@@ -233,7 +232,7 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -306,7 +305,7 @@ func (h *Handler) PreviewCloudWorkspaceSubscriptionSeatPurchase(w http.ResponseW
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -336,7 +335,7 @@ func (h *Handler) PurchaseCloudWorkspaceSubscriptionSeats(w http.ResponseWriter,
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -378,7 +377,7 @@ func (h *Handler) PreviewCloudWorkspaceSubscriptionPlanChange(w http.ResponseWri
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -409,7 +408,7 @@ func (h *Handler) ChangeCloudWorkspaceSubscriptionPlan(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -471,7 +470,7 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionPortal(w http.ResponseWriter, 
 // Returns the caller's wallet balance. Cloud reads `X-User-ID`; we
 // stamp it from the authenticated context.
 func (h *Handler) GetCloudBillingBalance(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/balance", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/balance", cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -481,7 +480,7 @@ func (h *Handler) GetCloudBillingBalance(w http.ResponseWriter, r *http.Request)
 // The upstream supports `page` / `page_size`; we forward the query
 // string unchanged.
 func (h *Handler) ListCloudBillingTransactions(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/transactions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/transactions", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -492,7 +491,7 @@ func (h *Handler) ListCloudBillingTransactions(w http.ResponseWriter, r *http.Re
 // Returns paginated topup / bonus batches for the owner; same query
 // shape as transactions.
 func (h *Handler) ListCloudBillingBatches(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/batches", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/batches", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -500,7 +499,7 @@ func (h *Handler) ListCloudBillingBatches(w http.ResponseWriter, r *http.Request
 
 // ListCloudBillingTopups forwards GET /api/v1/billing/topups.
 func (h *Handler) ListCloudBillingTopups(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/topups", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/topups", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -514,7 +513,7 @@ func (h *Handler) ListCloudBillingTopups(w http.ResponseWriter, r *http.Request)
 // header so cloud can audit who's listing tiers — and so the contract
 // stays uniform if pricing later differentiates per-customer.
 func (h *Handler) ListCloudBillingPriceTiers(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/price-tiers", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/price-tiers", cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -522,10 +521,10 @@ func (h *Handler) ListCloudBillingPriceTiers(w http.ResponseWriter, r *http.Requ
 // CreateCloudBillingCheckoutSession forwards POST /api/v1/billing/checkout-sessions.
 //
 // Body shape (per upstream): `{tier_id, customer_email?}`. We don't
-// care about its contents — proxyCloudRuntime validates only that
+// care about its contents — proxyCloud validates only that
 // it's syntactically JSON and forwards the bytes.
 func (h *Handler) CreateCloudBillingCheckoutSession(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodPost, "/api/v1/billing/checkout-sessions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodPost, "/api/v1/billing/checkout-sessions", cloudProxyOptions{
 		withUserID: true,
 		withBody:   true,
 	})
@@ -553,7 +552,7 @@ func (h *Handler) GetCloudBillingCheckoutSession(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid session_id")
 		return
 	}
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/checkout-sessions/"+sessionID, cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/checkout-sessions/"+sessionID, cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -585,20 +584,20 @@ func isValidStripeSessionID(s string) bool {
 // CreateCloudBillingPortalSession forwards POST /api/v1/billing/portal-sessions.
 //
 // Body shape is upstream-defined; can be empty. We treat it as
-// optional JSON: cloud_runtime helper rejects empty bodies on
+// optional JSON: proxyCloud rejects empty bodies on
 // withBody=true, so for portal-sessions we explicitly do NOT mark
 // withBody and also send no body upstream. If the upstream contract
 // later requires a body, switch this to withBody and let cloud
 // validate.
 func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodPost, "/api/v1/billing/portal-sessions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodPost, "/api/v1/billing/portal-sessions", cloudProxyOptions{
 		withUserID: true,
 	})
 }
 
 // HandleCloudBillingStripeWebhook is the public ingress for Stripe
 // webhook deliveries. Three things are critical here and are *not*
-// shared with the standard proxyCloudRuntime path:
+// shared with the standard proxyCloud path:
 //
 //  1. NO authentication. Stripe POSTs from its own infrastructure;
 //     we don't have a user context and don't try to invent one.
@@ -635,8 +634,8 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //     missing-signature with 401 — so it does not change Stripe's
 //     own delivery dashboard view.
 func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
 
@@ -686,13 +685,13 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 
 	// Forward Stripe-Signature verbatim, plus Stripe's original
 	// Content-Type (so the upstream sees the exact same header set
-	// it would if Stripe were calling it directly). cloudruntime's
+	// it would if Stripe were calling it directly). The cloud client's
 	// default Content-Type would override `application/json;
 	// charset=utf-8` to plain `application/json`; signature
 	// verification doesn't care (HMAC is over the body), but
 	// preserving the exact header is cheap and removes a debug-time
 	// "why does this header look different?" surprise. Caller-
-	// supplied Headers in cloudruntime.Request override defaults, so
+	// supplied Headers in cloudclient.Request override defaults, so
 	// putting Content-Type here is enough.
 	headers := http.Header{}
 	if sigs := r.Header.Values(stripeSignatureHeader); len(sigs) > 0 {
@@ -702,20 +701,20 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		headers["Content-Type"] = cts
 	}
 
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    http.MethodPost,
 		Path:      "/api/v1/webhooks/stripe",
 		Body:      body,
 		Headers:   headers,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 		Op:        "billing",
 		// Intentionally no UserID — webhook is unauthenticated by
 		// design; injecting an empty header would still be harmless,
 		// but staying explicit makes the contract obvious to readers.
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudRuntimeResponse(w, resp)
+	writeCloudResponse(w, resp)
 }
