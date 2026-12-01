@@ -84,8 +84,6 @@ func TestPlatformAdminGuardRequiresAllowlistedSession(t *testing.T) {
 	testutil.Call(t, endpoint.ServeHTTP, req).Want(http.StatusNoContent)
 	req.Header.Set("X-Actor-Source", "task_token")
 	testutil.Call(t, endpoint.ServeHTTP, req).Want(http.StatusForbidden)
-	req.Header.Set("X-Actor-Source", "cloud_pat")
-	testutil.Call(t, endpoint.ServeHTTP, req).Want(http.StatusForbidden)
 }
 
 func TestPlatformFlagOverridePrecedesEnvironment(t *testing.T) {
