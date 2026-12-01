@@ -786,7 +786,7 @@ func TestCloudWorkspaceSubscriptionWritesRequireManagerRole(t *testing.T) {
 func TestCloudWorkspaceSubscriptionsRejectMachineActorsAtHandler(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 
-	for _, actorSource := range []string{"task_token", "cloud_pat"} {
+	for _, actorSource := range []string{"task_token"} {
 		t.Run(actorSource, func(t *testing.T) {
 			proxy := &fakeCloudRuntimeProxy{enabled: true}
 			useCloudRuntimeProxy(t, proxy)
