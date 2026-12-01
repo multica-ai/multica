@@ -326,6 +326,16 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 记忆多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只针对旧版守护进程留下、没有运行锁的临时目录：多久没有改动后删除。`0` 表示不删。带运行锁的临时目录在运行结束后就会删除，不受它影响 |
 
+### 磁盘空间不足 [#disk-pressure]
+
+剩余空间不足时守护进程的行为见[磁盘空间不足](/daemon-runtimes#disk-pressure)。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | 剩余空间（GB）低于该值时，守护进程停止领取运行并提前清理；上限为磁盘的 10%。`0` 关闭这一级 |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | 剩余空间（GB）低于该值时，守护进程停止占用空间最多的来源的运行；上限为磁盘的 3%。`0` 关闭这一级；不能超过上一项的阈值 |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | 检查剩余空间的间隔 |
+
 ### 守护进程日志 [#daemon-logs]
 
 守护进程默认按 `debug` 级别写日志。设置 `LOG_LEVEL`（`debug`、`info`、`warn` 或 `error`）可以修改，也可以用 `multica config set log_level info` 保存配置档案的默认值。环境变量优先于配置档案。

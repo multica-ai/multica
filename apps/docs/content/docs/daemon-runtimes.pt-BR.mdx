@@ -196,7 +196,8 @@ A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execu
 |---|---|
 | Tarefa | Quando a tarefa está em um status da categoria `done` ou `closed` e não foi atualizada há 24 horas |
 | Chat | 24 horas após a sessão ser arquivada; na próxima limpeza após a sessão ser excluída. Mantido enquanto a sessão não for arquivada |
-| Automação (Somente executar), criação rápida | Na próxima limpeza após o término da execução |
+| Automação (Somente executar) | Quando a execução termina; se a execução ainda não foi concluída no servidor, na próxima limpeza |
+| Criação rápida | Na próxima limpeza após o término da execução |
 | Sem proprietário encontrado (metadados ausentes ou o servidor não possui mais o registro) | Após 72 horas sem alterações no diretório |
 
 Enquanto a tarefa ainda está aberta, 12 horas após uma execução ser concluída apenas conteúdo regenerável é removido: diretórios `node_modules`, `.next` e `.turbo`, além destes caminhos exatos sob `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces` e `cache/remote_plugin_catalog`. Outros arquivos, incluindo bancos SQLite e seus arquivos WAL, permanecem. Diretórios gerenciados de execução de tarefas também são removidos 14 dias após a conclusão por padrão, estando a tarefa fechada ou não.
@@ -228,6 +229,15 @@ Um cache só é removido quando as três condições se cumprem: nenhum espaço 
 Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa como um `HERMES_HOME` isolado, com um `state.db` regular e seus journals SQLite dentro dele. Isso funciona tanto com ACP em processo quanto com Hermes via gateway. Armazenamentos de sessão existentes são reutilizados, e o histórico local da execução é migrado antes de a próxima execução começar.
 
 O Multica atualiza as skills e a configuração derivada do home a cada execução. A autenticação do provedor é preservada; adaptadores de mensageria e entrada HTTP são desativados para execuções gerenciadas. Estado do gateway do host, logs, sessões e tarefas cron ficam isolados. Qualquer gateway criado para a execução é encerrado ao final dela para que execuções futuras recebam seu próprio ambiente de execução.
+
+### Pouco espaço em disco [#disk-pressure]
+
+A cada 30 segundos, o daemon verifica o espaço livre do sistema de arquivos que contém a raiz dos workspaces.
+
+- Abaixo de 20 GB livres, ou 10% do disco se for menor, o daemon para de pegar novas execuções e faz uma limpeza antecipada. Essa limpeza remove o conteúdo regenerável de execuções concluídas sem esperar 12 horas. Execuções na fila aguardam no servidor; a coleta é retomada quando o espaço livre volta a ficar 25% acima do limite.
+- Abaixo de 5 GB livres, ou 3% do disco se for menor, o daemon também interrompe as execuções em andamento da automação, tarefa, chat ou documento que mais ocupa espaço em seus diretórios de execução. As execuções "Somente executar" de uma automação e as execuções das tarefas que ela criou contam juntas. Execuções interrompidas falham com `runtime_disk_full` e não são repetidas automaticamente. Uma origem que ocupa menos de 1 GB não é interrompida, e depois de interromper uma origem o daemon espera um minuto antes de escolher outra. As automações não são pausadas; suas próximas execuções aguardam até o espaço livre se recuperar.
+
+Somente os diretórios de execução são medidos. Arquivos que uma execução grava em outros lugares, como o diretório temporário do sistema ou o cache de uma ferramenta, também ocupam espaço, mas não são atribuídos a nenhuma origem. Para alterar os limites, veja [Variáveis de ambiente](/environment-variables#disk-pressure).
 
 ### Memória nativa e subagentes do Codex [#codex-memory]
 

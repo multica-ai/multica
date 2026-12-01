@@ -332,6 +332,16 @@ The daemon periodically cleans up run directories, repository caches, session re
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | How long Hermes memory stays unused before removal; `0` keeps it |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Only for temporary directories left by older daemons without a run lock: how long they must go unchanged before removal. `0` keeps them. Temporary directories with a run lock are removed when the run ends and are unaffected |
 
+### Low disk space [#disk-pressure]
+
+What the daemon does when free space runs low is described in [Low disk space](/daemon-runtimes#disk-pressure).
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | Free space in GB below which the daemon stops claiming runs and cleans up early, capped at 10% of the disk. `0` turns this level off |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | Free space in GB below which the daemon stops the runs of the source using the most space, capped at 3% of the disk. `0` turns this level off; it cannot exceed the low threshold |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | How often free space is checked |
+
 ### Daemon logs [#daemon-logs]
 
 The daemon logs at `debug` by default. Set `LOG_LEVEL` (`debug`, `info`, `warn` or `error`) to change it, or save a profile default with `multica config set log_level info`. The environment variable overrides the profile.
