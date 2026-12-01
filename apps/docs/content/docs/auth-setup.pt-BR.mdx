@@ -204,6 +204,65 @@ O mínimo é `60s`; qualquer valor menor é ajustado para `60s` e registra um av
 
 Reinicie o serviço de API após alterar esse valor. Ele se aplica a sessões emitidas ou reemitidas depois disso. Como as sessões são deslizantes, uma sessão existente adota o novo prazo na próxima vez em que for reemitida.
 
+## Login com e-mail e senha (auto-hospedado)
+
+Instâncias sem gateway SMTP podem permitir que os usuários entrem com uma senha local em vez de um código por e-mail. O recurso vem desativado:
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+Quando ativado:
+
+- A página de login oferece os métodos **Senha** e **Código por e-mail**; os fluxos de código por e-mail e Google continuam funcionando.
+- Um link de compartilhamento de workspace ativo mostra um formulário de cadastro em `/join?code=...`. Informar e-mail e senha cria a conta e entra no workspace em uma etapa. O link é a autorização de cadastro dessa conta, e `ACCESS_ALLOWED_EMAILS` continua valendo. Uma conta existente não pode ser assumida por um link de compartilhamento.
+- Usuários autenticados definem ou alteram a senha em **Configurações → Conta → Senha**. A primeira senha não exige a senha atual; alterar uma senha existente exige.
+- As senhas são armazenadas como hashes bcrypt (custo 12) e precisam ter pelo menos 8 caracteres. Falhas de login são limitadas por IP (`RATE_LIMIT_AUTH`, padrão de 5 por minuto; o cadastro por link usa `RATE_LIMIT_AUTH_REGISTER`, padrão de 20 por minuto) e por e-mail: 10 falhas consecutivas bloqueiam o e-mail por 15 minutos.
+
+### Primeiro administrador sem e-mail
+
+Enquanto a instância não tem usuários, a API cria uma conta a partir de variáveis de ambiente na inicialização:
+
+<Steps>
+<Step>
+
+Gere um hash bcrypt (custo 12) para a senha do administrador:
+
+```bash
+htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
+```
+
+</Step>
+<Step>
+
+Defina:
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+```
+
+</Step>
+<Step>
+
+Inicie o serviço de API e entre com esse e-mail e senha. Remova as duas variáveis de bootstrap depois; a conta só é criada enquanto não houver usuários, então mantê-las não tem efeito adicional.
+
+</Step>
+</Steps>
+
+A conta criada é um usuário comum, sem workspace. Entre, conclua o onboarding e crie o primeiro workspace; deixe `DISABLE_WORKSPACE_CREATION` sem definir nessa etapa.
+
+<Callout type="warning">
+A senha de bootstrap é lida uma vez na inicialização e nunca é registrada em log. Em arquivos `docker compose`, coloque o hash entre aspas para que `$` não seja expandido como variável.
+</Callout>
+
+### Contas criadas com código por e-mail
+
+Ativar senhas locais não cria nem altera senhas de contas existentes. Quem se cadastrou com código por e-mail ou Google entra como antes e depois define uma senha em **Configurações → Conta → Senha**; a partir daí os dois métodos funcionam. Ativar o recurso nunca dá a um visitante de link de compartilhamento acesso a uma conta existente.
+
+Se um usuário esquecer a senha e não houver entrega de e-mail, ainda não existe endpoint de redefinição por administrador; o operador pode repetir o fluxo de código por e-mail após configurar SMTP, ou criar uma nova conta.
+
 ## Próximos passos
 
 - [Variáveis de ambiente](/environment-variables) — referência completa das variáveis.

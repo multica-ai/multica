@@ -204,6 +204,65 @@ AUTH_TOKEN_TTL=720h
 
 修改後需要重啟 API 服務。這個值對之後簽發或續期的會話生效。會話會滑動續期，所以已有會話會在下次續期時用上新的有效期。
 
+## 電子郵件/密碼登入（自架）
+
+沒有 SMTP 閘道的執行個體可以讓使用者使用本機密碼登入，而不是電子郵件驗證碼。此功能預設關閉：
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+啟用後：
+
+- 登入頁提供**密碼**和**電子郵件驗證碼**兩種方式；電子郵件驗證碼和 Google 登入繼續可用。
+- 有效的工作區分享連結會在 `/join?code=...` 顯示註冊表單。填寫電子郵件和密碼即可建立帳號並加入該工作區。分享連結就是該帳號的註冊許可，`ACCESS_ALLOWED_EMAILS` 仍然生效。既有帳號不能透過分享連結被接管。
+- 已登入使用者可在**設定 → 帳戶 → 密碼**中設定或修改密碼。首次設定無需目前密碼，修改既有密碼需要提供目前密碼。
+- 密碼以 bcrypt 雜湊（cost 12）儲存，至少 8 個字元。登入失敗同時依 IP 限制（`RATE_LIMIT_AUTH`，預設每分鐘 5 次；邀請連結註冊使用 `RATE_LIMIT_AUTH_REGISTER`，預設每分鐘 20 次）並依電子郵件限制：連續失敗 10 次後鎖定該電子郵件 15 分鐘。
+
+### 無電子郵件時的首位管理員
+
+當執行個體中還沒有任何使用者時，API 會在啟動時依照環境變數建立一個帳號：
+
+<Steps>
+<Step>
+
+為管理員密碼產生 bcrypt 雜湊（cost 12）：
+
+```bash
+htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
+```
+
+</Step>
+<Step>
+
+設定：
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+```
+
+</Step>
+<Step>
+
+啟動 API 服務並用該電子郵件和密碼登入。之後移除這兩個 bootstrap 變數；帳號只會在沒有任何使用者時建立，保留它們不會產生額外影響。
+
+</Step>
+</Steps>
+
+建立的帳號是普通使用者，沒有工作區。登入、完成引導並建立第一個工作區；此步驟中不要設定 `DISABLE_WORKSPACE_CREATION`。
+
+<Callout type="warning">
+bootstrap 密碼只在啟動時讀取一次，且永遠不會寫入日誌。在 `docker compose` 檔案中請為雜湊加上引號，避免 `$` 被當作變數展開。
+</Callout>
+
+### 使用電子郵件驗證碼建立的帳號
+
+啟用本機密碼不會為既有帳號建立或修改密碼。使用電子郵件驗證碼或 Google 註冊的使用者仍按原方式登入，之後可在**設定 → 帳戶 → 密碼**中設定密碼；此後兩種方式都可用。啟用此功能不會讓分享連結的訪客取得既有帳號的存取權。
+
+如果使用者忘記密碼且無法投遞電子郵件，目前沒有管理員重設介面；維運可以在設定 SMTP 後重新走電子郵件驗證碼流程，或建立新帳號。
+
 ## 接下來
 
 - [環境變數](/environment-variables) — 完整變數參考。

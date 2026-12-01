@@ -204,6 +204,65 @@ The minimum is `60s`; anything shorter is clamped up to it and logs a warning at
 
 Restart the API service after changing it. The value applies to sessions issued or re-issued afterwards. Because sessions slide, an existing session picks up the new lifetime the next time it is re-issued.
 
+## Email/password sign-in (self-hosted)
+
+Instances without an SMTP gateway can let users sign in with a local password instead of an email code. This is opt-in:
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+When enabled:
+
+- The sign-in page offers **Password** and **Email code** methods; the email-code and Google flows keep working.
+- A live workspace share link shows a registration form at `/join?code=...`. Entering an email and password creates the account and joins that workspace in one step. The share link is the signup allowance for this account, and `ACCESS_ALLOWED_EMAILS` still applies. An existing account cannot be claimed through a share link.
+- Signed-in users set or change their password under **Settings → Account → Password**. Setting a first password needs no current password; changing one requires it.
+- Passwords are stored as bcrypt hashes (cost 12) and must be at least 8 characters. Failed sign-ins are limited per IP (`RATE_LIMIT_AUTH`, default 5 per minute; invite registration uses `RATE_LIMIT_AUTH_REGISTER`, default 20 per minute) and per email: 10 consecutive failures lock the email for 15 minutes.
+
+### First admin without email
+
+While the instance has no users, the API creates one account from environment variables at startup:
+
+<Steps>
+<Step>
+
+Generate a bcrypt hash (cost 12) for the admin password:
+
+```bash
+htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
+```
+
+</Step>
+<Step>
+
+Set:
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+```
+
+</Step>
+<Step>
+
+Start the API service and sign in with that email and password. Remove both bootstrap variables afterwards; the account is only created while no users exist, so leaving them set has no further effect.
+
+</Step>
+</Steps>
+
+The created account is a normal user without a workspace. Sign in, finish onboarding, and create the first workspace; leave `DISABLE_WORKSPACE_CREATION` unset for that step.
+
+<Callout type="warning">
+The bootstrap password is read once at startup and never logged. In `docker compose` files, quote the hash so `$` is not expanded as a variable.
+</Callout>
+
+### Accounts created with an email code
+
+Enabling local passwords does not create or change passwords for existing accounts. A user who signed up with an email code or Google signs in as before, then sets a password under **Settings → Account → Password**; afterwards both methods work. Enabling the feature never grants a share-link visitor access to an existing account.
+
+If a user forgets their password and email delivery is unavailable, there is no administrator reset endpoint yet; operators can re-run the email-code flow once SMTP is configured, or create a new account.
+
 ## Next steps
 
 - [Environment variables](/environment-variables) — the full variable reference.

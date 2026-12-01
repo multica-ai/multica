@@ -229,6 +229,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 ローカルの `http://localhost:3000`、または先ほど設定した `https://app.example.com` を開き、メールアドレスを入力して認証コードをリクエストします。
 
+インスタンスでローカルパスワードが有効な場合（`MULTICA_PASSWORD_AUTH_ENABLED=true`）、コードをリクエストする代わりにアカウントのパスワードでログインできます。[ログインとサインアップ](/auth-setup)を参照してください。
+
 デフォルトではメールサービスは設定されていません。コードをリクエストしたら、backend のログから読み取ります。
 
 ```bash

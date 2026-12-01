@@ -229,6 +229,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 打开本机的 `http://localhost:3000`，或刚才配置的 `https://app.example.com`，输入邮箱获取验证码。
 
+如果实例启用了本地密码（`MULTICA_PASSWORD_AUTH_ENABLED=true`），可以改用账号密码登录，无需获取验证码。参见[登录与注册](/auth-setup)。
+
 默认没有配置邮件服务。请求验证码后，可以从 backend 日志中读取：
 
 ```bash

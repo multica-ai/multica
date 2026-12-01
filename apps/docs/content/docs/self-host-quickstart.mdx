@@ -230,6 +230,8 @@ The last command prints `daemon_server_url`, the URL daemons use to reach the AP
 
 Open `http://localhost:3000` locally, or the `https://app.example.com` you just configured, and enter your email to request a verification code.
 
+If the instance enables local passwords (`MULTICA_PASSWORD_AUTH_ENABLED=true`), you can sign in with the password set for your account instead of requesting a code. See [Sign-in and signup](/auth-setup).
+
 No email service is configured by default. After requesting a code, read it from the backend logs:
 
 ```bash

@@ -134,6 +134,16 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 白名單的準確判斷順序見[登入與註冊](/auth-setup#註冊範圍控制)。
 
+
+### 電子郵件/密碼登入（自架）
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | 啟用本機電子郵件/密碼登入、邀請連結註冊和密碼設定。關閉時僅保留電子郵件驗證碼和 Google 登入 |
+| `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | 空 | 首個帳號的電子郵件；僅在執行個體沒有任何使用者時於啟動時建立 |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 空 | bootstrap 帳號密碼的 bcrypt 雜湊（cost 12）；不接受明文密碼 |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | 每個 IP 每分鐘允許的邀請連結註冊請求數 |
+
 ## 附件儲存
 
 沒有設定 `S3_BUCKET` 時，Multica 使用本地磁碟。

@@ -134,6 +134,16 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 
 allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입-범위-제어)을 참고하세요.
 
+
+### 이메일/비밀번호 로그인 (자가 호스팅)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | 로컬 이메일/비밀번호 로그인, 초대 링크 가입, 비밀번호 설정을 사용합니다. 끄면 이메일 코드와 Google 로그인만 사용할 수 있습니다 |
+| `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | 비어 있음 | 첫 계정의 이메일. 인스턴스에 사용자가 없는 동안에만 시작 시 생성됩니다 |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 비어 있음 | bootstrap 계정 비밀번호의 bcrypt 해시(cost 12). 평문은 허용되지 않습니다 |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | IP당 분당 초대 링크 가입 요청 수 |
+
 ## 첨부 파일 저장소
 
 `S3_BUCKET`을 설정하지 않으면 Multica가 로컬 디스크를 사용합니다.

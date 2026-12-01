@@ -229,6 +229,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 로컬 `http://localhost:3000` 또는 앞에서 설정한 `https://app.example.com`을 열고 이메일을 입력해 인증 코드를 받습니다.
 
+인스턴스에서 로컬 비밀번호가 활성화된 경우(`MULTICA_PASSWORD_AUTH_ENABLED=true`), 코드를 요청하는 대신 계정 비밀번호로 로그인할 수 있습니다. [로그인 및 가입](/auth-setup)을 참고하세요.
+
 기본 설정에는 이메일 서비스가 없습니다. 인증 코드를 요청한 뒤 backend 로그에서 확인할 수 있습니다.
 
 ```bash

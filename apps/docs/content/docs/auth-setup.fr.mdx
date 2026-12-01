@@ -204,6 +204,65 @@ La valeur minimale est `60s` ; toute valeur plus courte est ramenée à ce minim
 
 Redémarrez le service API après l'avoir modifiée. La valeur s'applique aux sessions émises ou réémises ensuite. Comme les sessions sont glissantes, une session existante adopte la nouvelle durée de vie lors de sa prochaine réémission.
 
+## Connexion e-mail / mot de passe (auto-hébergé)
+
+Les instances sans passerelle SMTP peuvent laisser les utilisateurs se connecter avec un mot de passe local au lieu d'un code par e-mail. L'option est désactivée par défaut :
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+Une fois activée :
+
+- La page de connexion propose les méthodes **Mot de passe** et **Code par e-mail** ; les connexions par code e-mail et Google continuent de fonctionner.
+- Un lien de partage d'espace de travail actif affiche un formulaire d'inscription sur `/join?code=...`. Saisir un e-mail et un mot de passe crée le compte et rejoint l'espace de travail en une étape. Le lien vaut autorisation d'inscription pour ce compte, et `ACCESS_ALLOWED_EMAILS` s'applique toujours. Un compte existant ne peut pas être repris via un lien de partage.
+- Les utilisateurs connectés définissent ou changent leur mot de passe dans **Paramètres → Compte → Mot de passe**. Le premier mot de passe n'exige pas le mot de passe actuel ; le changer l'exige.
+- Les mots de passe sont stockés sous forme de hachages bcrypt (coût 12) et doivent contenir au moins 8 caractères. Les échecs de connexion sont limités par IP (`RATE_LIMIT_AUTH`, 5 par minute par défaut ; l'inscription par lien utilise `RATE_LIMIT_AUTH_REGISTER`, 20 par minute par défaut) et par e-mail : 10 échecs consécutifs verrouillent l'e-mail pendant 15 minutes.
+
+### Premier administrateur sans e-mail
+
+Tant que l'instance n'a aucun utilisateur, l'API crée un compte à partir de variables d'environnement au démarrage :
+
+<Steps>
+<Step>
+
+Générez un hachage bcrypt (coût 12) pour le mot de passe administrateur :
+
+```bash
+htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
+```
+
+</Step>
+<Step>
+
+Définissez :
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+```
+
+</Step>
+<Step>
+
+Démarrez le service API et connectez-vous avec cet e-mail et ce mot de passe. Retirez ensuite les deux variables d'amorçage ; le compte n'est créé que tant qu'aucun utilisateur n'existe, donc les laisser définies n'a plus d'effet.
+
+</Step>
+</Steps>
+
+Le compte créé est un utilisateur ordinaire, sans espace de travail. Connectez-vous, terminez l'intégration et créez le premier espace de travail ; laissez `DISABLE_WORKSPACE_CREATION` non défini pour cette étape.
+
+<Callout type="warning">
+Le mot de passe d'amorçage est lu une fois au démarrage et n'est jamais journalisé. Dans les fichiers `docker compose`, mettez le hachage entre guillemets pour que `$` ne soit pas interprété comme une variable.
+</Callout>
+
+### Comptes créés avec un code par e-mail
+
+Activer les mots de passe locaux ne crée ni ne modifie le mot de passe des comptes existants. Un utilisateur inscrit avec un code par e-mail ou Google se connecte comme avant, puis définit un mot de passe dans **Paramètres → Compte → Mot de passe** ; les deux méthodes fonctionnent ensuite. Activer l'option ne donne jamais à un visiteur d'un lien de partage accès à un compte existant.
+
+Si un utilisateur oublie son mot de passe et que l'envoi d'e-mails est indisponible, aucun point de réinitialisation administrateur n'existe encore ; l'opérateur peut relancer le flux de code par e-mail après avoir configuré SMTP, ou créer un nouveau compte.
+
 ## Étapes suivantes
 
 - [Variables d'environnement](/environment-variables) — la référence complète des variables.
