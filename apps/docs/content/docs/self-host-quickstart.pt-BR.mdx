@@ -17,7 +17,7 @@ Auto-hospedar o Multica envolve duas partes:
 
 Elas podem ficar na mesma máquina ou em máquinas separadas. A auto-hospedagem substitui apenas a parte do Multica Cloud.
 
-Este guia usa Docker Compose. Para implantações em Kubernetes, consulte o [Guia de auto-hospedagem](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative) no repositório.
+Este guia usa Docker Compose. Para implantações em Kubernetes, consulte o [Implantação com Helm](#kubernetes-deployment-alternative) abaixo.
 
 ## Antes de começar
 
@@ -455,10 +455,88 @@ A versão que você acaba executando é resolvida pelo `docker compose pull`, qu
 
 O Helm tem seu próprio fluxo de atualização: defina `images.backend.tag` / `images.frontend.tag` para a release desejada no seu arquivo de values e execute `helm upgrade`. Alterar a tag modifica o pod spec, fazendo o Kubernetes baixar a nova imagem e atualizar os Deployments — esse é o caminho confiável.
 
-`kubectl -n multica rollout restart` **não** é uma atualização por si só. O chart vem com `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), então um nó que já tem essa tag em cache reutiliza a imagem antiga e o restart não muda nada silenciosamente — o mesmo tipo de armadilha de uma `MULTICA_IMAGE_TAG` fixada. Se quiser acompanhar uma tag flutuante dessa forma, defina primeiro `images.backend.pullPolicy` / `images.frontend.pullPolicy` como `Always`. Consulte o [Guia de auto-hospedagem](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative).
+`kubectl -n multica rollout restart` **não** é uma atualização por si só. O chart vem com `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), então um nó que já tem essa tag em cache reutiliza a imagem antiga e o restart não muda nada silenciosamente — o mesmo tipo de armadilha de uma `MULTICA_IMAGE_TAG` fixada. Se quiser acompanhar uma tag flutuante dessa forma, defina primeiro `images.backend.pullPolicy` / `images.frontend.pullPolicy` como `Always`. Consulte o [Implantação com Helm](#kubernetes-deployment-alternative).
 
 </Accordion>
 </Accordions>
+
+## Configuração manual com Docker Compose [#manual-docker-compose-setup]
+
+Se preferir executar as etapas do Compose diretamente, clone o repositório e crie o arquivo de configuração:
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+cp .env.example .env
+openssl rand -hex 32
+```
+
+Defina `JWT_SECRET` em `.env` com o valor aleatório gerado. O Compose exige essa variável, e o backend em produção rejeita valores de exemplo ou de desenvolvimento.
+
+```bash
+docker compose -f docker-compose.selfhost.yml pull
+docker compose -f docker-compose.selfhost.yml up -d
+```
+
+Para fixar uma release, defina `MULTICA_IMAGE_TAG` em `.env` com a tag exata publicada no GHCR. Se a tag desejada ainda não tiver sido publicada, faça checkout da versão que quer executar e use `make selfhost-build` ou o arquivo de configuração complementar do Compose:
+
+```bash
+docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build
+```
+
+O build local de `make selfhost-build` usa as tags `multica-backend:dev` e `multica-web:dev`, preservando as imagens publicadas já baixadas. Depois de iniciar os serviços, [verifique se estão prontos](#2-confirm-the-services-are-ready).
+
+## Implantação em Kubernetes com Helm [#kubernetes-deployment-alternative]
+
+Use um cluster com controlador Ingress e uma StorageClass padrão com suporte a `ReadWriteOnce`. Tenha `kubectl` e Helm configurados para o cluster. O chart cria o PostgreSQL, o backend, o frontend, volumes persistentes e Ingresses separados para o frontend e a API.
+
+1. Configure o DNS para os hosts do frontend e da API apontarem para o Ingress. Consulte os valores padrão do chart antes de instalar. Para usar seus próprios hosts, configure `ingress.frontend.host`, `ingress.backend.host` e os valores correspondentes em `backend.config`: `appUrl`, `frontendOrigin`, `localUploadBaseUrl` e `googleRedirectUri`.
+2. Crie o namespace e o Secret que o chart referencia:
+
+   ```bash
+   kubectl create namespace multica
+   kubectl -n multica create secret generic multica-secrets \
+     --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+     --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+     --from-literal=RESEND_API_KEY="" \
+     --from-literal=GOOGLE_CLIENT_SECRET="" \
+     --from-literal=CLOUDFRONT_PRIVATE_KEY="" \
+     --from-literal=MULTICA_DEV_VERIFICATION_CODE=""
+   ```
+
+3. Exporte os valores, edite os hosts e instale o chart OCI:
+
+   ```bash
+   helm show values oci://ghcr.io/multica-ai/charts/multica \
+     --version <chart-version> > my-values.yaml
+   helm install multica oci://ghcr.io/multica-ai/charts/multica \
+     --version <chart-version> -n multica -f my-values.yaml
+   kubectl -n multica get pods -w
+   ```
+
+A tag Git tem o prefixo `v`, que é removido na versão do chart. Por exemplo, a release `v0.3.5` publica o chart `0.3.5`, que seleciona por padrão imagens do backend e do frontend com a tag `v0.3.5`. Em um checkout local, também é possível usar `deploy/helm/multica` como caminho do chart.
+
+Depois que o backend estiver pronto, abra o endereço do frontend. Para produção, configure `RESEND_API_KEY` no Secret e reinicie o Deployment do backend. Para um teste sem e-mail, encontre o código de verificação nos logs:
+
+```bash
+kubectl -n multica logs -f deploy/multica-backend | grep "Verification code"
+```
+
+Instale o daemon em [um computador que alcança o Ingress](#5-connect-a-computer) e passe as duas URLs ao comando `multica setup self-host`. Para atualizar, use `helm upgrade` com a versão do chart correspondente à release. Se precisar selecionar imagens independentemente, ajuste `images.backend.tag` e `images.frontend.tag` no arquivo de valores antes de atualizar.
+
+## Telemetria anônima da implantação [#anonymous-deployment-telemetry]
+
+Por padrão, o servidor de API envia um resumo anônimo por implantação e por dia UTC a `https://telemetry.multica.ai/v1/telemetry/events`. O destino é fixo. O resumo inclui:
+
+- A versão da release e contagens em faixas de espaços de trabalho, membros humanos distintos, agentes ativos e daemons vistos nas últimas 24 horas.
+- Totais de execuções iniciadas, concluídas, com falha ou canceladas nas últimas 24 horas.
+- Contagens em faixas de membros que abriram a Web ou o Desktop com login e de membros que iniciaram pessoalmente uma execução nos últimos 1, 7 e 28 dias UTC completos. Automações e delegações entre agentes ficam fora dessa última contagem.
+
+As métricas são agregadas por implantação e excluem nomes, e-mails, endereços IP, identificadores de negócio, detalhes de máquinas ou repositórios, conteúdo de tarefas ou chats, prompts, resultados, credenciais, custos e logs. Esses dados não são usados em decisões de cobrança, licenciamento, autenticação ou segurança.
+
+Para desativar tanto a coleta quanto o envio, defina `DO_NOT_TRACK=1` ou `DO_NOT_TRACK=true` no servidor de API e recrie ou reinicie o backend. `ANALYTICS_DISABLED` controla separadamente a integração com o PostHog. A identidade da implantação permanece no PostgreSQL se a telemetria for reativada.
+
+Ao clonar um banco de produção para staging ou testes, desative a telemetria da cópia ou limpe a tabela `instance_telemetry_state` **na cópia** antes de iniciar seu servidor de API. Isso evita que dois ambientes compartilhem a mesma identidade e que os resumos do mesmo dia sejam tratados como duplicados.
 
 ## Problemas comuns
 
