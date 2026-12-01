@@ -196,7 +196,8 @@ Le tableau décrit la suppression complète des répertoires gérés par Multica
 |---|---|
 | Tâche | Quand la tâche est dans un statut de catégorie `done` ou `closed` et n'a pas été mise à jour depuis 24 heures |
 | Chat | 24 heures après l'archivage de la session ; au nettoyage suivant si la session est supprimée. Conservé tant que la session n'est pas archivée |
-| Automatisation (Exécution seule), création rapide | Au nettoyage suivant la fin de l'exécution |
+| Automatisation (Exécution seule) | À la fin de l'exécution ; si l'exécution n'est pas encore soldée, au nettoyage suivant |
+| Création rapide | Au nettoyage suivant la fin de l'exécution |
 | Sans propriétaire identifié (métadonnées absentes, ou enregistrement disparu côté serveur) | Après 72 heures sans modification du répertoire |
 
 Tant que la tâche reste ouverte, seul le contenu régénérable est supprimé 12 heures après la fin d'une exécution : `node_modules`, `.next`, `.turbo` et les chemins exacts `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog` sous `codex-home`. Les autres fichiers, dont les bases SQLite et leurs WAL, sont conservés. Les répertoires d'exécution de tâches gérés sont aussi supprimés entièrement 14 jours après la fin par défaut, que la tâche soit fermée ou non.
@@ -228,6 +229,15 @@ Un cache n'est supprimé que si les trois conditions sont réunies : aucun espac
 Les exécutions Hermes liées à une tâche ou à un chat utilisent le répertoire persistant de leur conversation comme `HERMES_HOME` isolé, avec un fichier `state.db` ordinaire et ses journaux SQLite à l’intérieur. Cette disposition fonctionne aussi bien avec l’ACP exécuté dans le processus qu’avec l’ACP passant par la Gateway. Les historiques existants sont réutilisés et les historiques locaux sont migrés avant l’exécution suivante.
 
 Multica actualise les skills et la configuration dérivée à chaque exécution. L’authentification du fournisseur de modèles est conservée ; les adaptateurs de messagerie et les points d’entrée HTTP sont désactivés pour les exécutions gérées. L’état de la Gateway, les journaux, les sessions et les tâches cron de l’hôte sont isolés. Toute Gateway propre à une exécution est arrêtée à la fin de celle-ci afin que les exécutions suivantes utilisent leur propre environnement.
+
+### Espace disque insuffisant [#disk-pressure]
+
+Toutes les 30 secondes, le daemon vérifie l'espace libre du système de fichiers qui contient la racine des espaces de travail.
+
+- Sous 20 Go libres, ou 10 % du disque si c'est moins, le daemon cesse de récupérer de nouvelles exécutions et lance un nettoyage anticipé. Ce nettoyage supprime le contenu régénérable des exécutions terminées sans attendre 12 heures. Les exécutions en file attendent sur le serveur ; la récupération reprend quand l'espace libre repasse 25 % au-dessus du seuil.
+- Sous 5 Go libres, ou 3 % du disque si c'est moins, le daemon arrête aussi les exécutions en cours de l'automatisation, de la tâche, du chat ou du document qui occupe le plus d'espace dans ses répertoires d'exécution. Les exécutions « Exécution seule » d'une automatisation et celles des tâches qu'elle a créées sont comptées ensemble. Les exécutions arrêtées échouent avec `runtime_disk_full` et ne sont pas relancées automatiquement. Une origine qui occupe moins de 1 Go n'est pas arrêtée, et après avoir arrêté une origine, le daemon attend une minute avant d'en choisir une autre. Les automatisations ne sont pas mises en pause ; leurs exécutions suivantes attendent que l'espace libre revienne.
+
+Seuls les répertoires d'exécution sont mesurés. Les fichiers qu'une exécution écrit ailleurs, comme le répertoire temporaire du système ou le cache d'un outil, consomment aussi de l'espace mais ne sont attribués à aucune origine. Pour modifier les seuils, voir [Variables d'environnement](/environment-variables#disk-pressure).
 
 ### Mémoire native et sous-agents de Codex [#codex-memory]
 

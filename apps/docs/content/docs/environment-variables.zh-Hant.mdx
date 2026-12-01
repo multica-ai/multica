@@ -322,6 +322,16 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響 |
 
+### 磁碟空間不足 [#disk-pressure]
+
+剩餘空間不足時守護程序的行為見[磁碟空間不足](/daemon-runtimes#disk-pressure)。
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | 剩餘空間（GB）低於該值時，守護程序停止領取執行並提前清理；上限為磁碟的 10%。`0` 關閉這一級 |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | 剩餘空間（GB）低於該值時，守護程序停止佔用空間最多的來源的執行；上限為磁碟的 3%。`0` 關閉這一級；不能超過上一項的閾值 |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | 檢查剩餘空間的間隔 |
+
 ### 守護程序日誌 [#daemon-logs]
 
 守護程序預設以 `debug` 層級寫入日誌。設定 `LOG_LEVEL`（`debug`、`info`、`warn` 或 `error`）可以修改，也可以用 `multica config set log_level info` 儲存設定檔的預設值。環境變數優先於設定檔。

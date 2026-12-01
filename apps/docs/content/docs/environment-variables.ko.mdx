@@ -326,6 +326,16 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 사용하지 않은 Hermes 메모리를 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 이전 버전 데몬이 남긴, 실행 잠금이 없는 임시 디렉터리만 대상. 변경 없이 얼마나 지나면 삭제할지. `0`이면 삭제하지 않음. 실행 잠금이 있는 임시 디렉터리는 실행이 끝나면 삭제되며 이 값의 영향을 받지 않음 |
 
+### 디스크 공간 부족 [#disk-pressure]
+
+남은 공간이 부족할 때 데몬의 동작은 [디스크 공간 부족](/daemon-runtimes#disk-pressure)을 참고하세요.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | 남은 공간(GB)이 이 값보다 적으면 데몬이 실행을 가져오지 않고 정리를 앞당깁니다. 상한은 디스크의 10%. `0`이면 이 단계를 끔 |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | 남은 공간(GB)이 이 값보다 적으면 공간을 가장 많이 쓰는 출처의 실행을 중지합니다. 상한은 디스크의 3%. `0`이면 이 단계를 끔. 위 행의 임계값을 넘을 수 없음 |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | 남은 공간을 확인하는 간격 |
+
 ### 데몬 로그 [#daemon-logs]
 
 데몬의 기본 로그 수준은 `debug`입니다. 바꾸려면 `LOG_LEVEL`(`debug`, `info`, `warn`, `error`)을 설정하거나 `multica config set log_level info`로 프로필 기본값을 저장합니다. 환경 변수가 프로필보다 우선합니다.

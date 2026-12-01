@@ -326,6 +326,16 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 使われていない Hermes メモリを削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない |
 
+### ディスク容量不足 [#disk-pressure]
+
+空き容量が少なくなったときのデーモンの動作は[ディスク容量不足](/daemon-runtimes#disk-pressure)を参照してください。
+
+| 変数 | デフォルト | 説明 |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | 空き容量（GB）がこの値を下回ると、デーモンは実行の取得を止めてクリーンアップを前倒しします。上限はディスクの 10%。`0` でこの段階を無効化 |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | 空き容量（GB）がこの値を下回ると、最も容量を使っている出どころの実行を停止します。上限はディスクの 3%。`0` でこの段階を無効化。上の行のしきい値を超えることはできません |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | 空き容量を確認する間隔 |
+
 ### デーモンのログ [#daemon-logs]
 
 デーモンの既定のログレベルは `debug` です。変更するには `LOG_LEVEL`（`debug`、`info`、`warn`、`error`）を設定するか、`multica config set log_level info` でプロファイルの既定値を保存します。環境変数がプロファイルより優先されます。

@@ -323,6 +323,16 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Durée d'inutilisation avant suppression de la mémoire Hermes ; `0` la conserve |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Uniquement pour les répertoires temporaires laissés par d'anciens daemons, sans verrou d'exécution : durée sans modification avant suppression. `0` les conserve. Les répertoires temporaires avec verrou sont supprimés à la fin de l'exécution et ne sont pas concernés |
 
+### Espace disque insuffisant [#disk-pressure]
+
+Le comportement du daemon quand l'espace libre manque est décrit dans [Espace disque insuffisant](/daemon-runtimes#disk-pressure).
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | Espace libre en Go sous lequel le daemon cesse de récupérer des exécutions et nettoie en avance, plafonné à 10 % du disque. `0` désactive ce niveau |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | Espace libre en Go sous lequel le daemon arrête les exécutions de l'origine qui occupe le plus d'espace, plafonné à 3 % du disque. `0` désactive ce niveau ; ne peut pas dépasser le seuil précédent |
+| `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | Fréquence de vérification de l'espace libre |
+
 ### Journaux du daemon [#daemon-logs]
 
 Le daemon journalise au niveau `debug` par défaut. Définissez `LOG_LEVEL` (`debug`, `info`, `warn` ou `error`) pour le changer, ou enregistrez une valeur par défaut pour le profil avec `multica config set log_level info`. La variable d’environnement est prioritaire sur le profil.

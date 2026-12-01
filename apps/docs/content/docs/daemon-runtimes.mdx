@@ -196,7 +196,8 @@ The table covers whole-directory cleanup for directories managed by Multica. Run
 |---|---|
 | Issue | Once the issue is in a status of the `done` or `closed` category and has not been updated for 24 hours |
 | Chat | 24 hours after the session is archived; on the next cleanup after the session is deleted. Kept for as long as the session is not archived |
-| Autopilot (Run Only), quick create | On the next cleanup after the run ends |
+| Autopilot (Run Only) | When the run ends; if the run has not settled yet, on the next cleanup |
+| Quick create | On the next cleanup after the run ends |
 | No owner found (missing metadata, or the server no longer has the record) | After 72 hours without changes to the directory |
 
 While the issue is still open, 12 hours after a run completes only regenerable content is removed: `node_modules`, `.next`, and `.turbo` directories, plus these exact paths under `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, and `cache/remote_plugin_catalog`. Other files, including SQLite databases and their WAL files, stay. Managed issue-run directories are also removed 14 days after completion by default, whether or not the issue is closed.
@@ -228,6 +229,15 @@ A cache is removed only when all three hold: no workspace or project references 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.
 
 Multica refreshes the home's skills and derived configuration for each run. Provider authentication is preserved; messaging adapters and HTTP ingress are disabled for managed tasks. Host gateway state, logs, sessions, and cron jobs are isolated. Any task-owned gateway is stopped at task completion so later tasks receive their own execution environment.
+
+### Low disk space [#disk-pressure]
+
+The daemon checks free space on the filesystem that holds the workspaces root every 30 seconds.
+
+- Below 20 GB free, or 10% of the disk if that is smaller, the daemon stops claiming new runs and runs cleanup early. That early cleanup removes the regenerable content of completed runs without waiting 12 hours. Queued runs wait on the server; claiming resumes once free space is 25% above the threshold again.
+- Below 5 GB free, or 3% of the disk if that is smaller, the daemon also stops the running runs of the autopilot, issue, chat, or doc that uses the most space in its run directories. An autopilot's Run Only runs and the runs of issues it created count together. Stopped runs fail with `runtime_disk_full` and are not retried automatically. A source using less than 1 GB is not stopped, and after stopping one source the daemon waits a minute before choosing another. Autopilots are not paused; their later runs wait until free space recovers.
+
+Only run directories are measured. Files a run writes elsewhere, such as the system temp directory or a tool's cache, still use free space but are not attributed to a source. To change the thresholds, see [Environment variables](/environment-variables#disk-pressure).
 
 ### Codex native memory and subagents [#codex-memory]
 
