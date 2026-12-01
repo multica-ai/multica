@@ -772,7 +772,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // after typing `1.`) parses into a caretless, schema-invalid item;
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
-        lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        // The watermark only gates emitting and syncing `value`, which a
+        // shared document does without; serializing it here was a pass over
+        // the whole document on every open.
+        if (!collaboration) lastEmittedRef.current = normalizeEditorMarkdown(ed);
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
