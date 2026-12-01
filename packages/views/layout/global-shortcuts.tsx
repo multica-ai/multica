@@ -21,7 +21,9 @@ import { useSearchStore, useCommandBarContextStore } from "@multica/core/command
 import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { useCommentComposerStore } from "@multica/core/issues/stores";
+// By module, not the stores barrel: suites that mock the barrel for the create
+// flow still mount GlobalShortcuts, and this must not break them.
+import { useCommentComposerStore } from "@multica/core/issues/stores/comment-composer-store";
 import { isImeComposing } from "@multica/core/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { timelineJumpFor } from "../issues/components/timeline-jump";
