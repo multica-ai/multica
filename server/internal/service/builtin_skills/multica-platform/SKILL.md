@@ -40,9 +40,10 @@ crosses domains needs each domain it touches — creating a squad, assigning it 
 issue, then writing a mention needs `squads.md`, `issues.md` and `mentions.md`,
 and skipping one of those means acting on a contract you have not read.
 
-What is never right is reading all of them because you are not sure. Each
-reference states its own contracts in full and none depends on another, so
-pick by domain and skip the rest.
+What is never right is reading all of them because you are not sure. Pick by
+domain and skip the rest; when a reference you opened points at another for
+part of a contract (stages and `--blocked-by` dependencies, direct-handoff
+mentions and squads), open that one too.
 
 ## Invariants
 
