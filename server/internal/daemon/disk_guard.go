@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -76,6 +77,15 @@ type diskPressureStop struct {
 func (e *diskPressureStop) Error() string {
 	return fmt.Sprintf("stopped by the daemon: the runtime's disk is nearly full (%s free, below %s); %s was using %s under its task directories",
 		formatBytes(int64(e.freeBytes)), formatBytes(int64(e.criticalBytes)), e.source.describe(), formatBytes(e.sourceBytes))
+}
+
+// diskFullMessage recognises the OS's disk-full text in an error that lost its
+// structure crossing a process boundary.
+func diskFullMessage(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "no space left on device") ||
+		strings.Contains(lower, "disk quota exceeded") ||
+		strings.Contains(lower, "not enough space on the disk")
 }
 
 func diskPressureStopFromContext(ctx context.Context) (*diskPressureStop, bool) {

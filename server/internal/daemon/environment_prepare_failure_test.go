@@ -10,8 +10,9 @@ import (
 )
 
 // TestTaskRunFailureReasonLabelsEnvironmentSetup is the daemon half of #7913.
-// The first four messages are the real ones: the Windows lock from the
-// original report, and the three shapes main produces today. The last two are
+// The first three messages are the real ones: the Windows lock from the
+// original report, and two shapes main produces today (a full disk has its own
+// reason; see TestTaskRunFailureReasonLabelsDiskFull). The last two are
 // the other half of what preparation does — the per-provider local config it
 // writes and validates. Every one of them is the machine running the agent
 // talking, and every one of them used to be handed to taskfailure.Classify —
@@ -23,8 +24,6 @@ func TestTaskRunFailureReasonLabelsEnvironmentSetup(t *testing.T) {
 		"windows lock": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
 			errors.New(`execenv: remove existing env: unlinkat C:\Users\u\multica_workspaces_p\ws\prefix\workdir: `+
 				"The process cannot access the file because it is being used by another process"))),
-		"disk full": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
-			errors.New("execenv: mkdir /home/u/multica_workspaces/ws: no space left on device"))),
 		"permission denied": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
 			errors.New("execenv: open ownership manifest: permission denied"))),
 		"reuse io error": asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w",

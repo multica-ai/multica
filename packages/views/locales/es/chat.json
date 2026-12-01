@@ -78,7 +78,7 @@
       "codex_semantic_inactivity": "El agente quedó inactivo y se detuvo antes de terminar. Inténtalo de nuevo.",
       "runtime_offline": "El agente está desconectado ahora mismo, así que no pudo responder. Inténtalo de nuevo cuando vuelva a estar en línea.",
       "runtime_access_denied": "No se puede acceder al runtime privado de este agente. Haz que el runtime sea público o vincula el agente a un runtime accesible.",
-      "runtime_disk_full": "La máquina que ejecuta el agente casi se quedó sin espacio en disco, así que esta ejecución se detuvo para proteger las demás ejecuciones de esa máquina. Libera espacio en disco en esa máquina y vuelve a intentarlo.",
+      "runtime_disk_full": "La máquina que ejecuta el agente casi no tiene espacio en disco, así que esta ejecución se detuvo o no pudo empezar. Libera espacio en disco en esa máquina y vuelve a intentarlo.",
       "runtime_recovery": "El agente se reinició antes de poder terminar. Inténtalo de nuevo.",
       "manual": "Se ha cancelado esta respuesta.",
       "skill_bundle_unavailable": "No se han podido descargar las skills del agente, así que nunca se puso en marcha. Suele ser un problema de conexión: inténtalo de nuevo.",

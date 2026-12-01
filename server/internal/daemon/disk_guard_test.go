@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestClassifyDiskLevel(t *testing.T) {
@@ -435,5 +437,30 @@ func TestReclaimFinishedAutopilotRunRoot_SkipsActiveRootAndOtherKinds(t *testing
 	d.reclaimFinishedAutopilotRunRoot(context.Background(), Task{ID: "taskkey", WorkspaceID: "ws", IssueID: "issue-1", OriginAutopilotID: "ap-1"}, issueRoot, logger)
 	if _, err := os.Stat(issueRoot); err != nil {
 		t.Fatalf("an issue task's env root was removed at task end: %v", err)
+	}
+}
+
+// A run that cannot start because the daemon's own write found the disk full
+// is the same condition the disk guard stops runs for, and needs the same
+// "free up disk space" guidance rather than the generic agent error copy.
+func TestTaskRunFailureReasonLabelsDiskFull(t *testing.T) {
+	t.Parallel()
+	enospc := &os.PathError{Op: "mkdir", Path: "/root/multica_workspaces/.task_roots/.pending-1", Err: diskFullErrno}
+	cases := map[string]error{
+		"task root record": fmt.Errorf("resolve stable task env root: %w", fmt.Errorf("execenv: create task root record: %w", enospc)),
+		"helper process text": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
+			errors.New("execenv: mkdir /home/u/multica_workspaces/ws: no space left on device"))),
+		"windows helper text": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
+			errors.New(`execenv: write C:\ws\.gc_meta.json: There is not enough space on the disk.`))),
+	}
+	for name, err := range cases {
+		if got := taskRunFailureReason(err); got != taskfailure.ReasonRuntimeDiskFull.String() {
+			t.Errorf("%s: taskRunFailureReason = %q, want runtime_disk_full", name, got)
+		}
+	}
+
+	// The same words in agent output are the agent's report, not the daemon's.
+	if got := taskRunFailureReason(errors.New("tool failed: write out.bin: no space left on device")); got == taskfailure.ReasonRuntimeDiskFull.String() {
+		t.Errorf("agent output quoting the OS text was classified as %q", got)
 	}
 }
