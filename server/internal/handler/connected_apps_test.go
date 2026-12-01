@@ -100,7 +100,7 @@ type appsFixture struct {
 	member  string
 }
 
-func newAppsFixture(t *testing.T) *appsFixture {
+func newAppsFixture(t *testing.T, opts ...func(*connectedapps.Config)) *appsFixture {
 	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -116,13 +116,17 @@ func newAppsFixture(t *testing.T) *appsFixture {
 	}
 	h := *testHandler
 	h.Composio = svc
-	apps, err := connectedapps.New(connectedapps.Config{
+	cfg := connectedapps.Config{
 		Queries:       h.Queries,
 		TxStarter:     testPool,
 		Composio:      svc,
 		TokenSecret:   connectedapps.DeriveTokenSecret([]byte("apps-test-secret")),
 		PublicBaseURL: "https://api.multica.test",
-	})
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	apps, err := connectedapps.New(cfg)
 	if err != nil {
 		t.Fatalf("connectedapps.New: %v", err)
 	}
@@ -130,6 +134,9 @@ func newAppsFixture(t *testing.T) *appsFixture {
 	h.ConnectedApps = apps
 	withComposioMCPAppsFlag(t, &h, true)
 
+	// Created before the agent so its cleanup runs after the agent's: tests
+	// hand the agent to this member, and agent.owner_id would block the delete.
+	member := createTestUserAndMember(t, "member")
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("apps-agent-%d", testSeq.Add(1)), nil)
 	issueID := createTestIssue(t, "apps confirmation test", "todo", "medium")
 	t.Cleanup(func() { deleteTestIssue(t, issueID) })
@@ -160,7 +167,7 @@ func newAppsFixture(t *testing.T) *appsFixture {
 
 	return &appsFixture{
 		h: &h, sdk: fake, agentID: agentID, issueID: issueID, taskID: taskID,
-		member: createTestUserAndMember(t, "member"),
+		member: member,
 	}
 }
 

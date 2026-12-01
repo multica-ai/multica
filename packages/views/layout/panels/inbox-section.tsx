@@ -6,14 +6,14 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
-import { AlarmClock, Archive, ArchiveRestore, BellOff, BookCheck, CheckCheck, ListChecks, MoreHorizontal, SlidersHorizontal } from "@multica/ui/icons";
+import { AlarmClock, Archive, ArchiveRestore, BellOff, BookCheck, Check, CheckCheck, CircleDot, Filter, ListChecks, MoreHorizontal } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
-import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { buttonVariants } from "@multica/ui/components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@multica/ui/components/ui/hover-card";
 import {
   DropdownMenu,
@@ -22,15 +22,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { inboxTypeGroup, useInboxFilterStore } from "@multica/core/inbox/filter-store";
+import { inboxFilterCount, inboxTypeGroup, useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import {
   useArchiveAllInbox,
   useArchiveAllReadInbox,
   useArchiveCompletedInbox,
   useMarkAllInboxRead,
   useMarkInboxRead,
+  useMarkInboxUnread,
 } from "@multica/core/inbox/mutations";
-import { useInboxUnreadCount } from "@multica/core/inbox/queries";
+import { deduplicateInboxItems, useInboxUnreadCount } from "@multica/core/inbox/queries";
 import { inboxRowTime, inboxSnoozeReturnedAt } from "@multica/core/inbox/snooze";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -43,10 +44,18 @@ import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
 import { getInboxDisplayTitle, inboxRowHref, isAutopilotQuotaNotice } from "../../inbox/components/inbox-display";
-import { inboxTabFromParam, inboxTabHref, type InboxTab } from "../../inbox/components/inbox-view";
+import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "../../inbox/components/inbox-view";
 import { InboxTabs } from "../../inbox/components/inbox-tabs";
+import { InboxArchiveAllDialog } from "../../inbox/components/inbox-archive-all-dialog";
+import { InboxContextMenuProvider, useInboxContextMenu } from "../../inbox/components/inbox-context-menu";
+import type { InboxRowActions } from "../../inbox/components/inbox-item-actions";
+import { InboxDeleteDialog } from "../../inbox/components/inbox-delete-dialog";
 import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
-import { useArchivedInboxRows, useSnoozedInboxRows } from "../../inbox/components/use-inbox-tab-rows";
+import {
+  useArchivedInboxRows,
+  useInboxTabPrefetch,
+  useSnoozedInboxRows,
+} from "../../inbox/components/use-inbox-tab-rows";
 import { useTypeLabels } from "../../inbox/components/inbox-detail-label";
 import { InboxActorAvatar, InboxActorLine } from "../../inbox/components/inbox-actor";
 import { InboxFilterMenu } from "../../inbox/components/inbox-filter-menu";
@@ -147,25 +156,50 @@ export function InboxSection({
   const compact = useSidebarTreeStore((s) => s.inboxSettings.compact);
   const unread = useInboxUnreadCount(wsId);
   const archive = useArchiveInboxWithUndo();
+  const restoreInbox = useRestoreInbox();
+  const markRead = useMarkInboxRead();
+  const markUnread = useMarkInboxUnread();
   const leave = useLeaveInboxRow();
+  const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
+  const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const { snooze } = useInboxSnooze();
+  const [deleteTarget, setDeleteTarget] = useState<{ item: InboxItem; view: InboxView } | null>(null);
+  const [retainedDeleteTarget, setRetainedDeleteTarget] = useState<{ item: InboxItem; view: InboxView } | null>(null);
+  if (deleteTarget !== null && retainedDeleteTarget?.item.id !== deleteTarget.item.id) {
+    setRetainedDeleteTarget(deleteTarget);
+  }
+  const activeDeleteTarget = deleteTarget ?? retainedDeleteTarget;
   const { searchParams, replace } = useNavigation();
   const isCompact = useIsCompact();
   const { list, rows: all, displayed, expanded, limit, setExpanded } = rows;
   const keptText = useKeptInboxRowText(wsId);
+  const keptAgents = useIssueAgentState(
+    wsId,
+    list.kept?.reason === "archived" ? (list.kept.item.issue_id ?? "") : "",
+  );
   const clearFilters = useInboxFilterStore((state) => state.clearFilters);
-  // On the Inbox page its URL names the tab; elsewhere the section keeps the
-  // one picked last.
+  // Follow the Inbox page's URL whenever navigation arrives at a new `/inbox`
+  // state, while letting the user switch sidebar tabs freely without closing
+  // an issue/notification currently open on the right.
   const onInboxPage = pathname === p.inbox();
   const pageTab = inboxTabFromParam(searchParams.get("view"));
+  // What the Inbox page has open, keyed as its tab groups rows.
+  const pageKey = onInboxPage ? searchParams.get("issue") : null;
+  const inboxUrl = onInboxPage ? `${pageTab}:${pageKey ?? ""}` : null;
   const storedTab = useInboxSelectionStore((s) => s.sectionTabByWorkspace[wsId] ?? "inbox");
+  const syncedUrl = useInboxSelectionStore((s) => s.sectionTabSyncedUrlByWorkspace[wsId]);
   const setSectionTab = useInboxSelectionStore((s) => s.setSectionTab);
-  const tab = onInboxPage ? pageTab : storedTab;
+  const clearSectionTabSync = useInboxSelectionStore((s) => s.clearSectionTabSync);
+  const tab = onInboxPage && syncedUrl !== inboxUrl ? pageTab : storedTab;
   useEffect(() => {
-    if (onInboxPage) setSectionTab(wsId, pageTab);
-  }, [onInboxPage, pageTab, setSectionTab, wsId]);
+    if (onInboxPage && inboxUrl !== null) {
+      if (syncedUrl !== inboxUrl) setSectionTab(wsId, pageTab, inboxUrl);
+    } else if (syncedUrl !== undefined) {
+      clearSectionTabSync(wsId);
+    }
+  }, [onInboxPage, inboxUrl, syncedUrl, pageTab, setSectionTab, clearSectionTabSync, wsId]);
   const selectTab = (next: InboxTab) => {
     // The open tab is the section's title: selecting it again folds the
     // section, as a click on another section's title does.
@@ -173,15 +207,16 @@ export function InboxSection({
       setCollapsed(!collapsed);
       return;
     }
-    setSectionTab(wsId, next);
+    setSectionTab(wsId, next, inboxUrl ?? undefined);
     if (collapsed) setCollapsed(false);
-    if (onInboxPage && next !== pageTab) replace(inboxTabHref(p, next));
+    // Keep an empty `/inbox` canvas in sync with the tab, but never dismiss an
+    // open issue/notification just because the user browsed another tab.
+    if (onInboxPage && !pageKey && next !== pageTab) replace(inboxTabHref(p, next));
   };
-  // What the Inbox page has open, keyed as its tab groups rows.
-  const pageKey = onInboxPage ? searchParams.get("issue") : null;
   const openRowKey = pageTab === "inbox" ? pageKey : null;
   const snoozed = useSnoozedInboxRows(wsId);
   const archived = useArchivedInboxRows(wsId, tab === "archived" && !collapsed);
+  const prefetchTab = useInboxTabPrefetch(wsId, archived);
   const leaveIfOpen = (item: InboxItem, cleared: LastInboxCleared) => {
     const key = inboxRowKey(item);
     if (key === openRowKey) leave(key, nextInboxRow(all, key), cleared);
@@ -199,14 +234,57 @@ export function InboxSection({
   }, [list.notifications]);
 
   const actionsRef = useRef<HTMLButtonElement>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  // The filter is the open tab's: a switch, from here or the Inbox page's
+  // URL, closes it rather than reopening it on the next tab.
+  const [filterTab, setFilterTab] = useState(tab);
+  if (filterTab !== tab) {
+    setFilterTab(tab);
+    setFilterOpen(false);
+  }
 
   const scrollRef = usePanelScrollRef();
   // Rows are memoized and re-render only when their own props change, not on
   // every navigation that re-renders this section (MUL-9609); the handlers
   // keep one identity and read this render's state when they run.
+  const archivedOpenKey = pageTab === "archived" ? pageKey : null;
+  const restoreArchivedItem = (item: InboxItem) => {
+    const key = inboxRowKey(item);
+    if (key === archivedOpenKey) {
+      leaveRow(wsId, key);
+      const next = nextInboxRow(archived.items, key);
+      const nextKey = next ? inboxRowKey(next) : "";
+      recordTransition(wsId, nextKey, "next");
+      replace(inboxTabHref(p, "archived", nextKey || null));
+    }
+    void restoreInbox(item.id);
+  };
+  const markItemRead = (id: string) => {
+    useInboxSelectionStore.getState().clearManualUnread(wsId, id);
+    markRead.mutate(id, {
+      onError: (err) =>
+        toast.error(
+          err instanceof Error && err.message ? err.message : tInbox(($) => $.errors.mark_read_failed),
+        ),
+    });
+  };
+  const markItemUnread = (item: InboxItem) => {
+    const key = inboxRowKey(item);
+    if (key === openRowKey) useInboxSelectionStore.getState().markManualUnread(wsId, item.id);
+    markUnread.mutate(item.id, {
+      onError: (err) => {
+        useInboxSelectionStore.getState().clearManualUnread(wsId, item.id);
+        toast.error(
+          err instanceof Error && err.message ? err.message : tInbox(($) => $.errors.mark_unread_failed),
+        );
+      },
+    });
+  };
+  const contextView: InboxView = tab === "archived" ? "archived" : "inbox";
   const latest = {
     prefetch: (item: InboxItem) => void prefetchRow(item),
+    markRead: (item: InboxItem) => markItemRead(item.id),
+    markUnread: (item: InboxItem) => markItemUnread(item),
     archive: (item: InboxItem) => {
       const key = inboxRowKey(item);
       archive(item.id, key);
@@ -247,6 +325,38 @@ export function InboxSection({
         clearedAt: Date.now(),
       });
     },
+    contextMarkRead: (id: string) => markItemRead(id),
+    contextMarkUnread: (id: string) => {
+      const target = all.find((item) => item.id === id);
+      if (target) markItemUnread(target);
+      else {
+        markUnread.mutate(id, {
+          onError: (err) =>
+            toast.error(
+              err instanceof Error && err.message ? err.message : tInbox(($) => $.errors.mark_unread_failed),
+            ),
+        });
+      }
+    },
+    contextAction: (id: string) => {
+      if (contextView === "archived") {
+        const target = archived.items.find((item) => item.id === id);
+        if (target) restoreArchivedItem(target);
+        return;
+      }
+      const target = all.find((item) => item.id === id);
+      if (target) latestRef.current.archive(target);
+    },
+    contextDelete: (id: string) => {
+      const source = contextView === "archived" ? archived.items : all;
+      const target = source.find((item) => item.id === id);
+      if (target) setDeleteTarget({ item: target, view: contextView });
+    },
+    contextUnsubscribeArchive: (id: string) => {
+      const target = all.find((item) => item.id === id);
+      if (target?.issue_id) latestRef.current.unsubscribe(target);
+    },
+    canUnsubscribe: unsubscribable,
   };
   const latestRef = useRef(latest);
   useLayoutEffect(() => {
@@ -254,10 +364,28 @@ export function InboxSection({
   });
   const handlers = useMemo<InboxRowHandlers>(() => ({
     prefetch: (item) => latestRef.current.prefetch(item),
+    markRead: (item) => latestRef.current.markRead(item),
+    markUnread: (item) => latestRef.current.markUnread(item),
     archive: (item) => latestRef.current.archive(item),
     unsubscribe: (item) => latestRef.current.unsubscribe(item),
     snooze: (item, until) => latestRef.current.snooze(item, until),
   }), []);
+  // Keep one stable identity for the context menu provider too: a fresh object
+  // every render would churn the context value and re-render every memoized row.
+  const contextMenuActions = useMemo<InboxRowActions>(() => ({
+    onMarkRead: (id) => latestRef.current.contextMarkRead(id),
+    onMarkUnread: (id) => latestRef.current.contextMarkUnread(id),
+    onAction: (id) => latestRef.current.contextAction(id),
+    onDelete: (id) => latestRef.current.contextDelete(id),
+    onUnsubscribeArchive: (id) => latestRef.current.contextUnsubscribeArchive(id),
+    canUnsubscribe: (item) => latestRef.current.canUnsubscribe(item),
+  }), []);
+  // Server-side `archive-all` ignores client filters and leaves snoozed issues
+  // alone, so the confirmation dialog counts every unfiltered active row group.
+  const totalActiveCount = useMemo(
+    () => deduplicateInboxItems(list.notifications).length,
+    [list.notifications],
+  );
   const renderRow = (item: InboxItem, measure?: RowMeasure) => (
     <InboxRow
       key={item.id}
@@ -269,13 +397,21 @@ export function InboxSection({
       href={inboxRowHref(p, item)}
       active={!!openRowKey && inboxRowKey(item) === openRowKey}
       compact={compact}
-      kept={list.kept?.item.id === item.id ? keptText.line(list.kept) : null}
+      kept={list.kept?.item.id === item.id ? keptText.line(list.kept, keptAgents) : null}
       settled={list.kept?.item.id === item.id && list.kept.reason !== "filtered"}
       updatesWhileSnoozed={item.issue_id ? (updatesWhileSnoozed.get(item.issue_id) ?? 0) : 0}
       unsubscribable={!!item.issue_id && unsubscribable(item)}
       handlers={handlers}
     />
   );
+
+  // Every tab shows rows or a note once it has loaded; until then it shows nothing.
+  const tabLoading =
+    tab === "inbox"
+      ? displayed.length === 0 && !list.filtered && list.load === "loading"
+      : tab === "snoozed"
+        ? snoozed.rows.length === 0 && snoozed.load === "loading"
+        : archived.items.length === 0 && !archived.query.isError && !archived.query.isSuccess;
 
   return (
     <PanelSection
@@ -284,6 +420,7 @@ export function InboxSection({
         <InboxTabs
           tab={tab}
           onSelect={selectTab}
+          onPrefetch={prefetchTab}
           unread={showCount ? unread : undefined}
           snoozed={snoozed.rows.length}
           expanded={!collapsed}
@@ -302,104 +439,202 @@ export function InboxSection({
               activeIssueIds={list.activeIssueIds}
               archived={tab === "archived"}
               sectionTrigger={{
-                className: cn(TREE_ROW_BUTTON_CLASS, "text-muted-foreground", SECTION_SETTINGS_REVEAL_CLASS),
-                // A filtered list says so even while the section is not hovered.
-                activeClassName: "w-auto gap-0.5 px-1 text-brand opacity-100 hover:text-brand",
+                className: cn(TREE_ROW_BUTTON_CLASS, "text-muted-foreground"),
+                // Shown only while filters are set: a filtered list says so
+                // even while the section is not hovered.
+                activeClassName: "w-auto gap-0.5 px-1 text-brand hover:text-brand",
               }}
+              opener={{ open: filterOpen, onClose: () => setFilterOpen(false), anchor: actionsRef }}
             />
           )}
-          <InboxSectionActions
-            wsId={wsId}
-            rows={all}
-            openRowKey={openRowKey}
-            bulk={tab === "inbox"}
-            triggerRef={actionsRef}
-            settingsOpen={settingsOpen}
-            onOpenSettings={() => setSettingsOpen(true)}
-            className={SECTION_SETTINGS_REVEAL_CLASS}
-          />
-          <InboxSectionSettings opener={{ open: settingsOpen, onOpenChange: setSettingsOpen, anchor: actionsRef }} />
+          <InboxSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />
+          {tab !== "snoozed" && (
+            <InboxSectionActions
+              wsId={wsId}
+              rows={all}
+              totalActiveCount={totalActiveCount}
+              openRowKey={openRowKey}
+              bulk={tab === "inbox"}
+              triggerRef={actionsRef}
+              filterOpen={filterOpen}
+              onOpenFilter={() => setFilterOpen(true)}
+              className={SECTION_SETTINGS_REVEAL_CLASS}
+            />
+          )}
         </div>
       }
     >
-      {tab === "snoozed" ? (
-        <SnoozedSectionList
-          wsId={wsId}
-          list={snoozed}
-          limit={limit}
-          openKey={pageTab === "snoozed" ? pageKey : null}
-        />
-      ) : tab === "archived" ? (
-        <ArchivedSectionList
-          archived={archived}
-          limit={limit}
-          openKey={pageTab === "archived" ? pageKey : null}
-        />
-      ) : displayed.length > 0 ? (
-        displayed.length > VIRTUALIZE_AFTER && scrollRef ? (
-          <VirtualInboxList items={displayed} compact={compact} renderRow={renderRow} />
-        ) : (
-          <PanelList data-sidebar-list={INBOX_LIST} className={compact ? undefined : "space-y-0.5"}>
-            <AnimatePresence initial={false}>
-              {displayed.map((item) => renderRow(item))}
-            </AnimatePresence>
-          </PanelList>
-        )
-      ) : list.load === "failed" ? (
-        // A list that never loaded is not an empty Inbox: say so and offer
-        // another try rather than "No notifications".
-        <div role="alert" className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-          <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.errors.load_failed)}</span>
-          <button
-            type="button"
-            disabled={list.retrying}
-            className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
-            onClick={list.retry}
-          >
-            {tInbox(($) => $.list.retry)}
-          </button>
-        </div>
-      ) : list.filtered ? (
-        <div className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-          <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.filters.empty)}</span>
-          <button
-            type="button"
-            className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => clearFilters(wsId)}
-          >
-            {tInbox(($) => $.filters.clear)}
-          </button>
-        </div>
-      ) : list.load === "loaded" ? (
-        <p className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-          {t(($) => $.panels.work.inbox_empty)}
-        </p>
-      ) : null}
-      {tab === "inbox" && all.length > limit && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded
-            ? t(($) => $.sidebar.show_fewer_pins)
-            : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
-        </button>
-      )}
-      {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
-      {isCompact && (
-        <PanelList>
-          <PanelLink
-            href={inboxTabHref(p, tab)}
-            icon={<span className="size-4" aria-hidden />}
-            label={t(($) => $.panels.work.inbox_all)}
-            active={onInboxPage && !pageKey && pageTab === tab}
-            className="text-caption"
+      <InboxTabBody tab={tab} loading={tabLoading}>
+        <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
+        {tab === "snoozed" ? (
+          <SnoozedSectionList
+            wsId={wsId}
+            list={snoozed}
+            limit={limit}
+            openKey={pageTab === "snoozed" ? pageKey : null}
           />
-        </PanelList>
-      )}
+        ) : tab === "archived" ? (
+          <ArchivedSectionList
+            wsId={wsId}
+            archived={archived}
+            limit={limit}
+            openKey={archivedOpenKey}
+          />
+        ) : displayed.length > 0 ? (
+          displayed.length > VIRTUALIZE_AFTER && scrollRef ? (
+            <VirtualInboxList items={displayed} compact={compact} renderRow={renderRow} />
+          ) : (
+            <PanelList data-sidebar-list={INBOX_LIST} className={compact ? undefined : "space-y-0.5"}>
+              <AnimatePresence initial={false}>
+                {displayed.map((item) => renderRow(item))}
+              </AnimatePresence>
+            </PanelList>
+          )
+        ) : list.load === "failed" ? (
+          // A list that never loaded is not an empty Inbox: say so and offer
+          // another try rather than "No notifications".
+          <div role="alert" className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+            <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.errors.load_failed)}</span>
+            <button
+              type="button"
+              disabled={list.retrying}
+              className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+              onClick={list.retry}
+            >
+              {tInbox(($) => $.list.retry)}
+            </button>
+          </div>
+        ) : list.filtered ? (
+          <div className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+            <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.filters.empty)}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+              onClick={() => clearFilters(wsId)}
+            >
+              {tInbox(($) => $.filters.clear)}
+            </button>
+          </div>
+        ) : list.load === "loaded" ? (
+          <p className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+            {t(($) => $.panels.work.inbox_empty)}
+          </p>
+        ) : null}
+        </InboxContextMenuProvider>
+        {activeDeleteTarget && (
+          <InboxDeleteDialog
+            key={activeDeleteTarget.item.id}
+            open={deleteTarget !== null}
+            item={activeDeleteTarget.item}
+            view={activeDeleteTarget.view}
+            onClose={() => setDeleteTarget(null)}
+            onOpenChangeComplete={(nextOpen) => {
+              if (!nextOpen) {
+                setRetainedDeleteTarget((prev) =>
+                  prev?.item.id === activeDeleteTarget.item.id ? null : prev,
+                );
+              }
+            }}
+            onDeleted={() => {
+              const { item: deleted, view: deletedView } = activeDeleteTarget;
+              const key = inboxRowKey(deleted);
+              if (deletedView === "archived") {
+                if (key === archivedOpenKey) {
+                  leaveRow(wsId, key);
+                  const next = nextInboxRow(archived.items, key);
+                  const nextKey = next ? inboxRowKey(next) : "";
+                  recordTransition(wsId, nextKey, "next");
+                  replace(inboxTabHref(p, "archived", nextKey || null));
+                }
+              } else if (key === openRowKey) {
+                leave(key, nextInboxRow(all, key));
+              }
+              toast.success(tInbox(($) => $.toasts.deleted));
+            }}
+          />
+        )}
+        {tab === "inbox" && all.length > limit && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? t(($) => $.sidebar.show_fewer_pins)
+              : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
+          </button>
+        )}
+        {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
+        {isCompact && (
+          <PanelList>
+            <PanelLink
+              href={inboxTabHref(p, tab)}
+              icon={<span className="size-4" aria-hidden />}
+              label={t(($) => $.panels.work.inbox_all)}
+              active={onInboxPage && !pageKey && pageTab === tab}
+              className="text-caption"
+            />
+          </PanelList>
+        )}
+      </InboxTabBody>
     </PanelSection>
+  );
+}
+
+/**
+ * The open tab's list. A switch fades the old rows out and the new ones in;
+ * while the next tab loads the list keeps the height it had, then eases to
+ * the new one, so the sections below it do not jump.
+ */
+function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: boolean; children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  // The height the list keeps from the switch until the next tab's rows are in.
+  const [held, setHeld] = useState<number | null>(null);
+  // The tab whose rows are in. A tab's rows mount once the previous rows have
+  // faded out, or at once when none were in (that tab was still loading).
+  const [shown, setShown] = useState<InboxTab | null>(loading ? null : tab);
+  const switchedTo = useRef(tab);
+
+  useLayoutEffect(() => {
+    if (switchedTo.current === tab) return;
+    switchedTo.current = tab;
+    if (!ref.current) return;
+    // Measured before paint, while the old rows are still in.
+    setHeld(ref.current.offsetHeight);
+  }, [tab, reduceMotion]);
+
+  if (reduceMotion) return <>{children}</>;
+  const holding = held !== null && (shown !== tab || loading);
+  return (
+    <motion.div
+      ref={ref}
+      data-inbox-body
+      initial={false}
+      animate={{ height: holding ? held : "auto" }}
+      transition={{ duration: holding ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
+      onAnimationComplete={() => {
+        if (!holding) setHeld(null);
+      }}
+      className={cn(held !== null && "overflow-hidden")}
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        {!loading && (
+          <motion.div
+            key={tab}
+            ref={(node) => {
+              if (node) setShown(tab);
+            }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+            exit={{ opacity: 0, transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+          >
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
@@ -499,26 +734,29 @@ function VirtualInboxList({
 function InboxSectionActions({
   wsId,
   rows,
+  totalActiveCount,
   openRowKey,
   bulk,
   triggerRef,
-  settingsOpen,
-  onOpenSettings,
+  filterOpen,
+  onOpenFilter,
   className,
 }: {
   wsId: string;
   rows: readonly InboxItem[];
+  totalActiveCount: number;
   openRowKey: string | null;
   /** Offers the bulk actions, which act on the live Inbox. */
   bulk: boolean;
   triggerRef: Ref<HTMLButtonElement>;
-  /** The settings hang from this menu's button, which stays shown meanwhile. */
-  settingsOpen: boolean;
-  onOpenSettings: () => void;
+  /** The filter hangs from this menu's button, which stays shown meanwhile. */
+  filterOpen: boolean;
+  onOpenFilter: () => void;
   className?: string;
 }) {
   const { t } = useT("layout");
   const { t: tInbox } = useT("inbox");
+  const { t: tIssues } = useT("issues");
   const qc = useQueryClient();
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxBatchWithUndo();
@@ -559,11 +797,13 @@ function InboxSectionActions({
   const archiveAll = useArchiveAllInbox();
   const archiveAllRead = useArchiveAllReadInbox();
   const archiveCompleted = useArchiveCompletedInbox();
+  const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
   const label = t(($) => $.panels.work.inbox_actions);
   const onError = (fallback: string) => (err: unknown) =>
     toast.error(err instanceof Error && err.message ? err.message : fallback);
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -577,7 +817,7 @@ function InboxSectionActions({
               "size-[var(--button-height-xs)]",
               "text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground data-popup-open:opacity-100",
               className,
-              settingsOpen && "bg-surface-selected text-foreground opacity-100",
+              filterOpen && "bg-surface-selected text-foreground opacity-100",
             )}
           />
         }
@@ -585,8 +825,13 @@ function InboxSectionActions({
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" className="w-auto min-w-48">
+        <DropdownMenuItem onClick={onOpenFilter}>
+          <Filter className="size-4" />
+          {tIssues(($) => $.filters.tooltip)}
+        </DropdownMenuItem>
         {bulk && (
           <>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() =>
                 markAllRead.mutate(undefined, { onError: onError(tInbox(($) => $.errors.mark_all_read_failed)) })
@@ -620,27 +865,27 @@ function InboxSectionActions({
               <ListChecks className="size-4" />
               {tInbox(($) => $.menu.archive_completed)}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() =>
-                archiveBatch(
-                  () => archiveAll.mutateAsync(),
-                  () => true,
-                  tInbox(($) => $.errors.archive_all_failed),
-                )
-              }
-            >
+            <DropdownMenuItem onClick={() => setArchiveAllConfirmOpen(true)}>
               <Archive className="size-4" />
               {tInbox(($) => $.menu.archive_all)}
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
           </>
         )}
-        <DropdownMenuItem onClick={onOpenSettings}>
-          <SlidersHorizontal className="size-4" />
-          {t(($) => $.panels.work.inbox_settings)}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <InboxArchiveAllDialog
+      open={archiveAllConfirmOpen}
+      count={totalActiveCount}
+      onClose={() => setArchiveAllConfirmOpen(false)}
+      onConfirm={() =>
+        archiveBatch(
+          () => archiveAll.mutateAsync(),
+          () => true,
+          tInbox(($) => $.errors.archive_all_failed),
+        )
+      }
+    />
+    </>
   );
 }
 
@@ -648,6 +893,8 @@ function InboxSectionActions({
 interface InboxRowHandlers {
   /** Warms the issue a row opens, so the click renders from cache. */
   prefetch: (item: InboxItem) => void;
+  markRead: (item: InboxItem) => void;
+  markUnread: (item: InboxItem) => void;
   archive: (item: InboxItem) => void;
   /** Unsubscribe & archive. */
   unsubscribe: (item: InboxItem) => void;
@@ -686,9 +933,12 @@ const InboxRow = memo(function InboxRow({
   handlers: InboxRowHandlers;
 }) {
   const onPrefetch = () => handlers.prefetch(item);
+  const onMarkRead = () => handlers.markRead(item);
+  const onMarkUnread = () => handlers.markUnread(item);
   const onArchive = () => handlers.archive(item);
   const onUnsubscribe = unsubscribable ? () => handlers.unsubscribe(item) : undefined;
   const onSnooze = (until: Date) => handlers.snooze(item, until);
+  const openContextMenu = useInboxContextMenu();
   const { t } = useT("inbox");
   const typeLabels = useTypeLabels();
   const timeAgo = useTimeAgo();
@@ -735,7 +985,28 @@ const InboxRow = memo(function InboxRow({
       <IssueAgentBadge agents={agents} />
     </span>
   );
-  const dot = <span data-mc="unread-dot" aria-hidden className="size-1.5 shrink-0 rounded-full bg-brand" />;
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
+  const dot = (
+    <AnimatePresence initial={false}>
+      {unread && (
+        <motion.span
+          key="unread-dot"
+          data-mc="unread-dot"
+          aria-hidden
+          initial={false}
+          animate={{ opacity: 1, scale: 1, width: 6 }}
+          exit={{
+            opacity: 0,
+            scale: 0,
+            width: 0,
+            transition: { duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT },
+          }}
+          className="h-1.5 shrink-0 rounded-full bg-brand"
+        />
+      )}
+    </AnimatePresence>
+  );
   // Leads the row like a Pinned or tree issue row. Display only: the link
   // covers the row, and the hover card already names the status.
   const statusIcon = status && (
@@ -765,8 +1036,6 @@ const InboxRow = memo(function InboxRow({
     </ShimmerText>
   );
 
-  const isPresent = useIsPresent();
-  const reduceMotion = useReducedMotion();
   const rowChildren = (
     <>
       <HoverCard
@@ -782,13 +1051,29 @@ const InboxRow = memo(function InboxRow({
           render={<div />}
           onPointerDown={dismissCard}
           onPointerLeave={() => setCardDismissed(false)}
+          onContextMenu={
+            !settled && openContextMenu
+              ? (event) => {
+                  dismissCard();
+                  openContextMenu(item, event);
+                }
+              : undefined
+          }
           // Enter on the focused link opens the issue too. Focus does not
           // move, so the card stays shut without the dismissed flag.
           onKeyDown={(event) => {
             if (event.key === "Enter") setCardOpen(false);
           }}
           {...panelRowAnchor(active)}
-          className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative", !compact && "items-start py-1.5")}
+          className={cn(
+            PANEL_ROW_CLASS,
+            panelRowStateClass(active),
+            "relative select-none data-[popup-open]:bg-surface-hover",
+            !compact && "items-start py-1.5",
+            // The agents hold the same right-edge slot as a tree row's avatars;
+            // a compact unread row ends with its dot, which keeps the other dots' column.
+            agents && !(compact && unread) && "pr-2",
+          )}
         >
           {statusIcon ||
             (compact ? (
@@ -858,7 +1143,7 @@ const InboxRow = memo(function InboxRow({
                   </span>
                   {/* The agents hold the title line's time slot, so the time moves down. */}
                   {agents && <span className={timeClass}>{timeAgo(at)}</span>}
-                  {unread && dot}
+                  {dot}
                 </span>
               </>
             )}
@@ -869,7 +1154,7 @@ const InboxRow = memo(function InboxRow({
           align="start"
           sideOffset={12}
           alignOffset={-8}
-          className={cn("w-72 p-3", cardDismissed && "data-closed:duration-0")}
+          className={cn("w-72 p-3", cardDismissed && "data-closed:animation-duration-0")}
         >
           <InboxRowCard
             item={item}
@@ -879,6 +1164,8 @@ const InboxRow = memo(function InboxRow({
               dismissCard();
               land();
             }}
+            onMarkRead={settled ? undefined : onMarkRead}
+            onMarkUnread={settled ? undefined : onMarkUnread}
             onArchive={settled ? undefined : onArchive}
             onUnsubscribe={settled ? undefined : onUnsubscribe}
             onSnooze={
@@ -907,7 +1194,7 @@ const InboxRow = memo(function InboxRow({
               className={cn(
                 rowButtonClass(compact),
                 "right-7",
-                snoozeOpen && "flex bg-surface-selected text-foreground",
+                snoozeOpen && "pointer-events-auto opacity-100 bg-surface-selected text-foreground",
               )}
               onClick={(event) => event.stopPropagation()}
             >
@@ -921,7 +1208,7 @@ const InboxRow = memo(function InboxRow({
           <button
             type="button"
             aria-label={archiveLabel}
-            className={cn(rowButtonClass(compact), "right-1.5", snoozeOpen && "flex")}
+            className={cn(rowButtonClass(compact), "right-1.5", snoozeOpen && "pointer-events-auto opacity-100")}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -974,12 +1261,18 @@ const InboxRow = memo(function InboxRow({
   );
 });
 
-/** A tab's rows past the section's limit wait behind "Show N more". */
-function useSectionLimit<T>(rows: readonly T[], limit: number) {
+/** A tab's rows past the section's limit wait behind "Show N more", keeping the open row visible. */
+function useSectionLimit<T>(rows: readonly T[], limit: number, openIndex = -1) {
   const [expanded, setExpanded] = useState(false);
+  const shown = expanded
+    ? rows
+    : openIndex >= limit
+      ? [...rows.slice(0, limit - 1), rows[openIndex]!]
+      : rows.slice(0, limit);
   return {
-    shown: expanded ? rows : rows.slice(0, limit),
+    shown,
     more: rows.length > limit,
+    hidden: Math.max(0, rows.length - shown.length),
     expanded,
     toggle: () => setExpanded((value) => !value),
   };
@@ -1008,7 +1301,7 @@ function SectionNote({ children, retry }: { children: ReactNode; retry?: { label
         <button
           type="button"
           disabled={retry.busy}
-          className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+          className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
           onClick={retry.run}
         >
           {retry.label}
@@ -1032,7 +1325,8 @@ function SnoozedSectionList({
 }) {
   const { t } = useT("inbox");
   const { unsnooze } = useInboxSnooze();
-  const { shown, more, expanded, toggle } = useSectionLimit(list.rows, limit);
+  const openIndex = openKey ? list.rows.findIndex((entry) => entry.issue_id === openKey) : -1;
+  const { shown, more, hidden, expanded, toggle } = useSectionLimit(list.rows, limit, openIndex);
   if (list.rows.length === 0) {
     if (list.load === "failed") {
       return (
@@ -1046,17 +1340,19 @@ function SnoozedSectionList({
   return (
     <>
       <PanelList data-sidebar-list={INBOX_LIST}>
-        {shown.map((entry) => (
-          <SnoozedSectionRow
-            key={entry.issue_id}
-            wsId={wsId}
-            entry={entry}
-            active={entry.issue_id === openKey}
-            onUnsnooze={() => unsnooze(entry.item_id, entry.issue_id)}
-          />
-        ))}
+        <AnimatePresence initial={false}>
+          {shown.map((entry) => (
+            <SnoozedSectionRow
+              key={entry.issue_id}
+              wsId={wsId}
+              entry={entry}
+              active={entry.issue_id === openKey}
+              onUnsnooze={() => unsnooze(entry.item_id, entry.issue_id)}
+            />
+          ))}
+        </AnimatePresence>
       </PanelList>
-      {more && <SectionMoreButton expanded={expanded} hidden={list.rows.length - limit} onToggle={toggle} />}
+      {more && <SectionMoreButton expanded={expanded} hidden={hidden} onToggle={toggle} />}
     </>
   );
 }
@@ -1075,21 +1371,38 @@ function SnoozedSectionRow({
   const { t } = useT("inbox");
   const locale = useLocale();
   const p = useWorkspacePaths();
-  const { data: issue } = useQuery(issueDetailOptions(wsId, entry.issue_id));
+  // The list carries the title and status; only an older server's leaves the row to fetch the issue.
+  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const backAt = formatSnoozeTime(new Date(entry.snoozed_until), new Date(), locale);
-  const title = issue?.title ?? entry.issue_identifier ?? "";
+  const title = issue?.title ?? entry.issue_title ?? entry.issue_identifier ?? "";
+  const status = issue?.status ?? entry.issue_status;
   const unsnoozeLabel = t(($) => $.snooze.unsnooze);
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
   return (
-    <li data-inbox-snoozed-row className="group/inbox relative">
+    <motion.li
+      data-inbox-snoozed-row={isPresent ? "" : undefined}
+      aria-hidden={!isPresent || undefined}
+      initial={false}
+      exit={{
+        opacity: 0,
+        height: 0,
+        marginTop: 0,
+        marginBottom: 0,
+        overflow: "hidden",
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      className={cn("group/inbox relative", !isPresent && "pointer-events-none")}
+    >
       <div {...panelRowAnchor(active)} className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative")}>
         <span aria-hidden className="flex size-3.5 shrink-0">
-          {issue && (
+          {status && (
             <StatusIcon
-              status={issue.status}
-              category={categoryOf(issue.status)}
-              color={colorOf(issue.status)}
-              icon={iconOf(issue.status)}
+              status={status}
+              category={categoryOf(status)}
+              color={colorOf(status)}
+              icon={iconOf(status)}
               className="size-3.5"
             />
           )}
@@ -1125,16 +1438,18 @@ function SnoozedSectionRow({
           <AlarmClock className="size-3" />
         </button>
       </TooltipHint>
-    </li>
+    </motion.li>
   );
 }
 
 /** The Archived tab, a page at a time under the Inbox filters. */
 function ArchivedSectionList({
+  wsId,
   archived,
   limit,
   openKey,
 }: {
+  wsId: string;
   archived: ReturnType<typeof useArchivedInboxRows>;
   limit: number;
   openKey: string | null;
@@ -1142,16 +1457,24 @@ function ArchivedSectionList({
   const { t } = useT("inbox");
   const p = useWorkspacePaths();
   const { replace } = useNavigation();
-  const { query, items } = archived;
+  const { query, items, filters } = archived;
+  const filtered = inboxFilterCount(filters) > 0;
+  const clearFilters = useInboxFilterStore((state) => state.clearFilters);
+  const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
+  const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
   const restoreInbox = useRestoreInbox();
-  const { shown, more, expanded, toggle } = useSectionLimit(items, limit);
+  const openIndex = openKey ? items.findIndex((item) => inboxRowKey(item) === openKey) : -1;
+  const { shown, more, hidden, expanded, toggle } = useSectionLimit(items, limit, openIndex);
   // Restoring the open row moves the page on to the next archived one, as
   // its own bar's restore does.
   const restore = (item: InboxItem) => {
     const key = inboxRowKey(item);
     if (key === openKey) {
+      leaveRow(wsId, key);
       const next = nextInboxRow(items, key);
-      replace(inboxTabHref(p, "archived", next ? inboxRowKey(next) : null));
+      const nextKey = next ? inboxRowKey(next) : "";
+      recordTransition(wsId, nextKey, "next");
+      replace(inboxTabHref(p, "archived", nextKey || null));
     }
     void restoreInbox(item.id);
   };
@@ -1163,29 +1486,49 @@ function ArchivedSectionList({
         </SectionNote>
       );
     }
+    if (filtered && query.isSuccess) {
+      return (
+        <div className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+          <span className="min-w-0 flex-1 truncate">{t(($) => $.filters.empty)}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            onClick={() => clearFilters(wsId)}
+          >
+            {t(($) => $.filters.clear)}
+          </button>
+        </div>
+      );
+    }
     return query.isSuccess ? <SectionNote>{t(($) => $.list.archived_empty)}</SectionNote> : null;
   }
   return (
     <>
       <PanelList data-sidebar-list={INBOX_LIST}>
-        {shown.map((item) => (
-          <ArchivedSectionRow
-            key={item.id}
-            item={item}
-            active={inboxRowKey(item) === openKey}
-            onRestore={() => restore(item)}
-          />
-        ))}
+        <AnimatePresence initial={false}>
+          {shown.map((item) => (
+            <ArchivedSectionRow
+              key={item.id}
+              item={item}
+              active={inboxRowKey(item) === openKey}
+              onRestore={() => restore(item)}
+            />
+          ))}
+        </AnimatePresence>
       </PanelList>
-      {more && <SectionMoreButton expanded={expanded} hidden={items.length - limit} onToggle={toggle} />}
-      {expanded && query.hasNextPage && (
+      {more && <SectionMoreButton expanded={expanded} hidden={hidden} onToggle={toggle} />}
+      {(!more || expanded) && query.hasNextPage && (
         <button
           type="button"
           disabled={query.isFetchingNextPage}
           className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption disabled:opacity-50")}
           onClick={() => void query.fetchNextPage()}
         >
-          {query.isFetchingNextPage ? t(($) => $.list.loading_more) : t(($) => $.list.load_more)}
+          {query.isFetchingNextPage
+            ? t(($) => $.list.loading_more)
+            : query.isFetchNextPageError
+              ? t(($) => $.list.retry)
+              : t(($) => $.list.load_more)}
         </button>
       )}
     </>
@@ -1211,9 +1554,29 @@ function ArchivedSectionRow({
   const status = item.issue_status;
   const restoreLabel = t(($) => $.detail.restore);
   const requestLanding = useInboxSelectionStore((s) => s.requestLanding);
+  const openContextMenu = useInboxContextMenu();
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
   return (
-    <li data-inbox-archived-row className="group/inbox relative">
-      <div {...panelRowAnchor(active)} className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative")}>
+    <motion.li
+      data-inbox-archived-row={isPresent ? "" : undefined}
+      aria-hidden={!isPresent || undefined}
+      initial={false}
+      exit={{
+        opacity: 0,
+        height: 0,
+        marginTop: 0,
+        marginBottom: 0,
+        overflow: "hidden",
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      className={cn("group/inbox relative", !isPresent && "pointer-events-none")}
+    >
+      <div
+        {...panelRowAnchor(active)}
+        onContextMenu={openContextMenu ? (event) => openContextMenu(item, event) : undefined}
+        className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative select-none data-[popup-open]:bg-surface-hover")}
+      >
         {status ? (
           <span aria-hidden className="flex shrink-0">
             <StatusIcon
@@ -1260,14 +1623,14 @@ function ArchivedSectionRow({
           <ArchiveRestore className="size-3" />
         </button>
       </TooltipHint>
-    </li>
+    </motion.li>
   );
 }
 
 /** A row's hover button. */
 function rowButtonClass(compact: boolean) {
   return cn(
-    "absolute z-10 hidden size-5 items-center justify-center rounded-md text-muted-foreground group-hover/inbox:flex group-focus-within/inbox:flex hover:bg-surface-selected hover:text-foreground",
+    "pointer-events-none absolute z-10 flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/inbox:pointer-events-auto group-hover/inbox:opacity-100 group-focus-within/inbox:pointer-events-auto group-focus-within/inbox:opacity-100 hover:bg-surface-selected hover:text-foreground motion-reduce:transition-none",
     // On the title's line, where the time was.
     compact ? "top-1/2 -translate-y-1/2" : "top-1.5",
   );
@@ -1297,6 +1660,8 @@ function InboxRowCard({
   href,
   title,
   onOpen,
+  onMarkRead,
+  onMarkUnread,
   onArchive,
   onUnsubscribe,
   onSnooze,
@@ -1305,6 +1670,8 @@ function InboxRowCard({
   href: string;
   title: string;
   onOpen: () => void;
+  onMarkRead?: () => void;
+  onMarkUnread?: () => void;
   /** Left out for a row kept after it left the Inbox. */
   onArchive?: () => void;
   onUnsubscribe?: () => void;
@@ -1317,12 +1684,13 @@ function InboxRowCard({
   const timeAgo = useTimeAgo();
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(item.workspace_id);
   const statusLabelOf = useStatusLabel(item.workspace_id);
-  const markRead = useMarkInboxRead();
   const { data: issue } = useQuery({ ...issueDetailOptions(item.workspace_id, item.issue_id ?? ""), enabled: !!item.issue_id });
   const unread = item.read !== true;
   // A comment gets its own block, so the line above names only the kind.
   const comment = item.type === "new_comment" && item.body ? item.body : null;
   const status = item.issue_status;
+  const onToggleRead = unread ? onMarkRead : onMarkUnread;
+  const hasIconActions = !!(onToggleRead || onSnooze || onArchive || onUnsubscribe);
 
   return (
     <div data-inbox-card className="flex flex-col gap-2">
@@ -1363,29 +1731,38 @@ function InboxRowCard({
         >
           {t(($) => $.panels.work.inbox_open)}
         </AppLink>
-        {unread && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => markRead.mutate(item.id)}>
-            {tInbox(($) => $.context_menu.mark_read)}
-          </Button>
-        )}
-        {onSnooze && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onSnooze}>
-            {tInbox(($) => $.snooze.action)}
-          </Button>
-        )}
-        {onArchive && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onArchive}>
-            {tInbox(($) => $.context_menu.archive)}
-          </Button>
-        )}
-        {onUnsubscribe && (
-          <IconButton
-            label={tInbox(($) => $.context_menu.unsubscribe_archive)}
-            className="ml-auto text-muted-foreground"
-            onClick={onUnsubscribe}
-          >
-            <BellOff />
-          </IconButton>
+        {/* The card is a fixed w-72: labelled actions past Open overflow it in most locales. */}
+        {hasIconActions && (
+          <div className="ml-auto flex items-center gap-0.5">
+            {onToggleRead && (
+              <IconButton
+                label={tInbox(($) => (unread ? $.context_menu.mark_read : $.context_menu.mark_unread))}
+                className="text-muted-foreground"
+                onClick={onToggleRead}
+              >
+                {unread ? <Check /> : <CircleDot />}
+              </IconButton>
+            )}
+            {onSnooze && (
+              <IconButton label={tInbox(($) => $.snooze.action)} className="text-muted-foreground" onClick={onSnooze}>
+                <AlarmClock />
+              </IconButton>
+            )}
+            {onArchive && (
+              <IconButton label={tInbox(($) => $.context_menu.archive)} className="text-muted-foreground" onClick={onArchive}>
+                <Archive />
+              </IconButton>
+            )}
+            {onUnsubscribe && (
+              <IconButton
+                label={tInbox(($) => $.context_menu.unsubscribe_archive)}
+                className="text-muted-foreground"
+                onClick={onUnsubscribe}
+              >
+                <BellOff />
+              </IconButton>
+            )}
+          </div>
         )}
       </div>
     </div>

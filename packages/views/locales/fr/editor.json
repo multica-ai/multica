@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "Impossible d'obtenir un lien de téléchargement. Réessayez dans un instant.",
+    "preparing_download": "Préparation du fichier…",
+    "download_ready": "{{filename}} est prêt",
+    "save_file": "Enregistrer",
     "copy_contents": "Copier le contenu",
     "contents_copied": "Contenu copié",
     "copy_failed": "Impossible de copier le contenu",
@@ -64,6 +67,7 @@
     "preview_too_large": "Le fichier est trop volumineux pour un aperçu. Veuillez le télécharger.",
     "preview_unsupported": "Ce type de fichier ne peut pas être prévisualisé.",
     "close": "Fermer",
+    "back": "Retour",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
     "remove": "Supprimer la pièce jointe",
     "previous": "Précédent",
@@ -155,7 +159,6 @@
     "in_progress": "Envoi…",
     "interrupted": "Envoi interrompu — le fichier n'a pas été enregistré. Joignez-le de nouveau.",
     "remove": "Supprimer",
-    "uploading_label": "Envoi de {{filename}}…",
     "failed_label": "Impossible d'envoyer {{filename}}"
   },
   "title_editor": {
@@ -259,5 +262,9 @@
     "turn_into": "Transformer en",
     "duplicate": "Dupliquer",
     "delete": "Supprimer"
+  },
+  "plain_text": {
+    "notice": "Trop long pour être mis en forme, affiché en texte brut.",
+    "download": "Télécharger en .txt"
   }
 }

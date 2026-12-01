@@ -1,6 +1,9 @@
 "use client";
 
-import { cloneElement, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, useEffect, useId, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import {
   Activity,
   BotOff,
@@ -16,6 +19,7 @@ import {
   Columns3,
   Eye,
   Filter,
+  Flag,
   FolderKanban,
   FolderMinus,
   List,
@@ -69,6 +73,7 @@ import {
 } from "@multica/core/issues/config";
 import { StatusIcon, PriorityIcon } from ".";
 import {
+  DATE_PRESET_LABEL_KEY,
   FilterOperator,
   RELATION_LABEL_KEY,
   useFilterChips,
@@ -94,9 +99,9 @@ import { useProjectStatusLabels } from "../../projects/components/labels";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { PropertyIcon } from "../../common/property-icon";
 import { sortDirectionLabelKey } from "../utils/sort-direction";
+import { SORT_LABEL_KEY } from "../utils/sort-label";
 import { LabelChip } from "../../labels/label-chip";
 import {
-  SORT_OPTIONS,
   GROUPING_OPTIONS,
   SWIMLANE_GROUPINGS,
   CARD_PROPERTY_OPTIONS,
@@ -106,6 +111,7 @@ import {
   type ActorFilterValue,
   type IssueDateField,
   type IssueDateFilter,
+  type IssueDatePreset,
   type IssueRelationFilter,
   type NegatableFilterDimension,
   type SortField,
@@ -114,6 +120,7 @@ import {
   type TableGrouping,
   type ViewMode,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import {
   advancedFilterSignature,
@@ -124,7 +131,7 @@ import {
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
 import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
-import { addDaysDateOnly, dateOnlyToLocalDate, formatDateOnly, toDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
@@ -216,7 +223,7 @@ function getActiveFilterCount(
       : selected.length;
     if (deltaCount > 0) count++;
   }
-  if (state.dateFilter) count++;
+  if (state.dateFilter && !sameIssueDateFilter(state.dateFilter, baseline?.date ?? null)) count++;
   if (state.agentRunningFilter && !baseline?.agentRunning) count++;
   if (state.agentIdleFilter && !baseline?.agentIdle) count++;
   if (state.unreadFilter && !baseline?.unread) count++;
@@ -379,18 +386,31 @@ export function ActorSubContent({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filteredMembers = members.filter((m) =>
-    m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+  const filteredMembers = useMemo(
+    () => members.filter((m) =>
+      m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+    ),
+    [members, query],
   );
-  const filteredAgents = agents.filter((a) =>
-    !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+  const filteredAgents = useMemo(
+    () => agents.filter((a) =>
+      !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+    ),
+    [agents, query],
   );
-  const filteredSquads = squads.filter((s) =>
-    !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+  const filteredSquads = useMemo(
+    () => squads.filter((s) =>
+      !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+    ),
+    [query, squads],
+  );
+  const selectedKeys = useMemo(
+    () => new Set(selected.map((actor) => `${actor.type}:${actor.id}`)),
+    [selected],
   );
 
   const isSelected = (type: "member" | "agent" | "squad", id: string) =>
-    selected.some((f) => f.type === type && f.id === id);
+    selectedKeys.has(`${type}:${id}`);
 
   return (
     <>
@@ -755,7 +775,7 @@ function DateSubContent({
   // itself stays open (menu-wide rule: filter edits never close the menu).
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [range, setRange] = useState<LocalDateRange | undefined>(() => {
-    if (!value) return undefined;
+    if (!value || "preset" in value) return undefined;
     const from = dateOnlyToLocalDate(value.from);
     if (!from) return undefined;
     return { from, to: dateOnlyToLocalDate(value.to) };
@@ -766,12 +786,9 @@ function DateSubContent({
     if (value) onChange({ ...value, field: next });
   };
 
-  const applyPreset = (days: 1 | 3 | 7) => {
-    onChange({
-      field,
-      from: addDaysDateOnly(1 - days),
-      to: todayDateOnly(),
-    });
+  const applyPreset = (preset: IssueDatePreset) => {
+    setRange(undefined);
+    onChange({ field, preset });
   };
 
   const applyCustom = () => {
@@ -805,13 +822,13 @@ function DateSubContent({
       {/* Presets set a filter value, same semantics as toggling a status
           checkbox — keep the menu open so multi-dimension refinement
           continues. Only Reset (terminal) closes. */}
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(1)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("today")}>
         {t(($) => $.filters.date_today)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(3)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_3_days")}>
         {t(($) => $.filters.date_last_3_days)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(7)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_7_days")}>
         {t(($) => $.filters.date_last_7_days)}
       </DropdownMenuItem>
 
@@ -962,6 +979,7 @@ const RELATION_ICONS: Record<IssueRelationFilter, typeof User> = {
   created: UserPen,
   my_agents: Bot,
   subscribed: BellRing,
+  blocked: Flag,
 };
 
 /** Read-only sentence form of the active filters, shown on hover so a closed
@@ -1167,9 +1185,11 @@ export function IssueFilterMenu({
   const activeKeys = activeAtOpen ?? new Set(chipByKey.keys());
   const dateFilterLabel = showDateFilter && dateFilter
     ? `${t(($) => $.filters[DATE_FIELD_LABEL_KEY[dateFilter.field]])}: ${
-        dateFilter.from === dateFilter.to
-          ? shortDateLabel(dateFilter.from)
-          : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? shortDateLabel(dateFilter.from)
+            : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
       }`
     : null;
 
@@ -1360,6 +1380,7 @@ export function IssueFilterMenu({
                       {dateFilterLabel}
                     </span>
                   )}
+                  {modifiedKeys?.has("date") && <ModifiedDot />}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-56">
                   <DateSubContent
@@ -1987,16 +2008,6 @@ export function IssueDisplayControls({
   );
   const hasActiveFilters = activeFilterCount > 0;
 
-  const SORT_LABEL_KEY: Record<typeof SORT_OPTIONS[number]["value"], "sort_manual" | "sort_status" | "sort_priority" | "sort_start_date" | "sort_due_date" | "sort_created" | "sort_updated" | "sort_title"> = {
-    position: "sort_manual",
-    status: "sort_status",
-    priority: "sort_priority",
-    start_date: "sort_start_date",
-    due_date: "sort_due_date",
-    created_at: "sort_created",
-    updated_at: "sort_updated",
-    title: "sort_title",
-  };
   const GROUPING_LABEL_KEY: Record<typeof GROUPING_OPTIONS[number]["value"], "group_status" | "group_assignee" | "group_project"> = {
     status: "group_status",
     assignee: "group_assignee",
@@ -2050,6 +2061,9 @@ export function IssueDisplayControls({
         : effectiveTableGrouping === "project"
           ? t(($) => $.table.columns.project)
           : t(($) => $.table.group_none);
+  const viewToggleIndicatorId = useId();
+  const prefersReducedMotion = useReducedMotion();
+  const viewToggleTransition = prefersReducedMotion ? { duration: 0 } : UI_INDICATOR_SPRING;
   // A Gantt layout persisted on a surface without Gantt renders as List.
   const layout: ViewMode = viewMode === "gantt" && !allowGantt ? "list" : viewMode;
   const layouts = LAYOUTS.filter(({ mode }) => mode !== "gantt" || allowGantt);
@@ -2139,18 +2153,30 @@ export function IssueDisplayControls({
                   layouts.length === 5 ? "grid-cols-5" : "grid-cols-4",
                 )}
               >
-                {layouts.map(({ mode, Icon }) => (
-                  <Toggle
-                    key={mode}
-                    pressed={layout === mode}
-                    onPressedChange={() => act.setViewMode(mode)}
-                    title={t(($) => $.view[mode])}
-                    className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-background"
-                  >
-                    <Icon className="size-4" />
-                    <span className="max-w-full truncate">{t(($) => $.view[mode])}</span>
-                  </Toggle>
-                ))}
+                {layouts.map(({ mode, Icon }) => {
+                  const active = layout === mode;
+                  return (
+                    <Toggle
+                      key={mode}
+                      pressed={active}
+                      onPressedChange={() => act.setViewMode(mode)}
+                      title={t(($) => $.view[mode])}
+                      className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={viewToggleIndicatorId}
+                          transition={viewToggleTransition}
+                          aria-hidden="true"
+                          data-slot="view-toggle-indicator"
+                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                        />
+                      )}
+                      <Icon className="relative z-10 size-4" />
+                      <span className="relative z-10 max-w-full truncate">{t(($) => $.view[mode])}</span>
+                    </Toggle>
+                  );
+                })}
               </div>
             )}
             <div className="space-y-3">

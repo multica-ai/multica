@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
@@ -18,15 +19,22 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@multica/ui/components/ui/hover-card";
+import {
   ChevronRight,
-  ChevronDown,
   Brain,
   AlertCircle,
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
-  Copy,
+  Pencil,
   RotateCw,
 } from "@multica/ui/icons";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
@@ -81,7 +89,7 @@ interface ChatMessageListProps {
    * Subtle reveal transition played once the list has landed at the live end
    * (`hasReachedLiveEnd`): directional glide for archive-advance (`"next"` /
    * `"prev"`), or gentle opacity fade for direct session switches (`"fade"`).
-   * Respects `prefers-reduced-motion` by degrading directional glides to fade.
+   * Skipped entirely under reduced motion (Appearance switch or system setting).
    */
   enterTransition?: ChatMessageEnterTransition | null;
   /** The list became visible to the reader — on reveal, and on each reactivation after it. */
@@ -102,6 +110,8 @@ interface ChatMessageListProps {
   transformContent?: (content: string) => string;
   /** Send the full hidden prompt behind an assistant follow-up chip. */
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  /** Put a follow-up chip's full prompt into the composer instead of sending it. */
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled?: boolean;
   /**
    * Regenerate the follow-up suggestions for the session's latest assistant
@@ -217,6 +227,7 @@ export function ChatMessageList({
   onLoadOlderMessages,
   transformContent,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled = false,
   onRegenerateQuickActions,
   quickActionsPendingMessageId = null,
@@ -249,16 +260,15 @@ export function ChatMessageList({
   // grazes full-bleed previews (image / HTML) at the edges.
   const fadeStyle = useScrollFade(scrollRef, 16);
   const reduceMotion = useReducedMotion();
+  const playedTransition = hasReachedLiveEnd && !reduceMotion ? enterTransition : null;
   const enterClass =
-    hasReachedLiveEnd && enterTransition
-      ? reduceMotion
-        ? "animate-chat-enter-fade"
-        : enterTransition === "next"
-          ? "animate-chat-enter-next"
-          : enterTransition === "prev"
-            ? "animate-chat-enter-prev"
-            : "animate-chat-enter-fade"
-      : undefined;
+    playedTransition === "next"
+      ? "animate-chat-enter-next"
+      : playedTransition === "prev"
+        ? "animate-chat-enter-prev"
+        : playedTransition === "fade"
+          ? "animate-chat-enter-fade"
+          : undefined;
 
   const pendingTaskId = pendingTask?.task_id ?? null;
   const wakeupsBySourceTask = useWakeupsBySourceTask(wakeups);
@@ -392,7 +402,7 @@ export function ChatMessageList({
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root
-      data-chat-enter-transition={hasReachedLiveEnd && enterTransition ? (reduceMotion ? "fade" : enterTransition) : undefined}
+      data-chat-enter-transition={playedTransition ?? undefined}
       style={fadeStyle}
       // The gutter lives on the scroll container, so it applies once to the
       // whole list — rows, header, footer — and the scrollbar still rides the
@@ -465,6 +475,7 @@ export function ChatMessageList({
               isPending={!!pendingTaskId && item.taskId === pendingTaskId}
               transformContent={transformContent}
               onQuickAction={onQuickAction}
+              onEditQuickAction={onEditQuickAction}
               quickActionsDisabled={quickActionsDisabled}
               onRegenerateQuickActions={onRegenerateQuickActions}
               latestAssistantMessageId={latestAssistantMessageId}
@@ -483,13 +494,17 @@ export function ChatMessageList({
       )}
     </div>
     </div>
-    {jumpToLiveEnd.visible && (
-      <JumpToLiveEndButton
-        hasNewReply={jumpToLiveEnd.hasNewReply}
-        onClick={jumpToLiveEnd.jump}
-        className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2"
-      />
-    )}
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+      <AnimatePresence initial={false}>
+        {jumpToLiveEnd.visible && (
+          <JumpToLiveEndButton
+            key="jump-to-live-end"
+            hasNewReply={jumpToLiveEnd.hasNewReply}
+            onClick={jumpToLiveEnd.jump}
+          />
+        )}
+      </AnimatePresence>
+    </div>
     </div>
     </PreviewSequenceProvider>
   );
@@ -544,6 +559,7 @@ const MessageBubble = memo(function MessageBubble({
   isPending,
   transformContent,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled,
   onRegenerateQuickActions,
   latestAssistantMessageId,
@@ -557,6 +573,7 @@ const MessageBubble = memo(function MessageBubble({
   isPending: boolean;
   transformContent?: (content: string) => string;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   latestAssistantMessageId: string | null;
@@ -630,6 +647,7 @@ const MessageBubble = memo(function MessageBubble({
         isPending={isPending}
         transformContent={transformContent}
         onQuickAction={onQuickAction}
+        onEditQuickAction={onEditQuickAction}
         quickActionsDisabled={quickActionsDisabled}
         onRegenerateQuickActions={onRegenerateQuickActions}
         canRegenerateQuickActions={message.id === latestAssistantMessageId}
@@ -665,6 +683,7 @@ function AssistantMessage({
   isPending,
   transformContent,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled,
   onRegenerateQuickActions,
   canRegenerateQuickActions = false,
@@ -677,6 +696,7 @@ function AssistantMessage({
   isPending: boolean;
   transformContent?: (content: string) => string;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   canRegenerateQuickActions?: boolean;
@@ -786,6 +806,7 @@ function AssistantMessage({
               actions={message.quick_actions ?? []}
               disabled={quickActionsDisabled || isPending}
               onSelect={onQuickAction}
+              onEdit={onEditQuickAction}
               onRegenerate={
                 onRegenerateQuickActions && canRegenerateQuickActions
                   ? () => onRegenerateQuickActions(message)
@@ -822,12 +843,15 @@ function QuickActions({
   actions,
   disabled,
   onSelect,
+  onEdit,
   onRegenerate,
   pending = false,
 }: {
   actions: ChatQuickAction[];
   disabled: boolean;
   onSelect: (action: ChatQuickAction) => void | Promise<unknown>;
+  /** Absent where there is no composer to edit in. */
+  onEdit?: (action: ChatQuickAction) => void;
   /** Present only on the session's latest turn — re-runs the suggestion pass. */
   onRegenerate?: () => void | Promise<unknown>;
   /**
@@ -885,29 +909,13 @@ function QuickActions({
       >
         <QuickActionsHeading />
         {actions.slice(0, 3).map((action, index) => (
-          // The whole pill previews its hidden prompt on hover: clicking
-          // sends a message the user has never seen, in their name — the
-          // tooltip flips that from commit-then-learn to learn-then-commit.
-          <Tooltip key={`${action.label}-${index}`}>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant={action.primary ? "brandSubtle" : "outline"}
-                  size="sm"
-                  className="max-w-full px-3"
-                  disabled={blocked}
-                  onClick={() => void handleSelect(action)}
-                />
-              }
-            >
-              <span className="truncate">{action.label}</span>
-              {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-sm whitespace-pre-wrap break-words">
-              {action.prompt}
-            </TooltipContent>
-          </Tooltip>
+          <QuickActionChip
+            key={`${action.label}-${index}`}
+            action={action}
+            disabled={blocked}
+            onSend={() => void handleSelect(action)}
+            onEdit={onEdit ? () => onEdit(action) : undefined}
+          />
         ))}
         {onRegenerate ? (
           <Tooltip>
@@ -936,6 +944,72 @@ function QuickActions({
         ) : null}
       </div>
     </div>
+  );
+}
+
+// The whole pill previews its hidden prompt on hover: clicking sends a message
+// the user has never seen, in their name — the card flips that from
+// commit-then-learn to learn-then-commit, and offers the same prompt as a
+// starting draft. Edit and Send both act on the hidden prompt, not the label,
+// so the user starts from exactly what a click would have sent. Shift-click
+// edits without waiting for the card. A disabled pill takes no pointer events,
+// so the card never opens while the row is inert.
+function QuickActionChip({
+  action,
+  disabled,
+  onSend,
+  onEdit,
+}: {
+  action: ChatQuickAction;
+  disabled: boolean;
+  onSend: () => void;
+  /** Absent where there is no composer to edit in. */
+  onEdit?: () => void;
+}) {
+  const { t } = useT("chat");
+  const [open, setOpen] = useState(false);
+
+  const run = (act: () => void) => {
+    setOpen(false);
+    act();
+  };
+
+  return (
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <HoverCardTrigger
+        delay={500}
+        render={
+          <Button
+            type="button"
+            variant={action.primary ? "brandSubtle" : "outline"}
+            size="sm"
+            className="max-w-full px-3"
+            disabled={disabled}
+            onClick={(event) => run(event.shiftKey && onEdit ? onEdit : onSend)}
+          />
+        }
+      >
+        <span className="truncate">{action.label}</span>
+        {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
+      </HoverCardTrigger>
+      <HoverCardContent side="top" align="start" sideOffset={8} className="w-80 p-0">
+        <p className="max-h-60 overflow-y-auto px-3 pt-3 pb-2 text-label whitespace-pre-wrap break-words">
+          {action.prompt}
+        </p>
+        <div className="flex justify-end gap-1.5 border-t border-border p-2">
+          {onEdit ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => run(onEdit)}>
+              <Pencil aria-hidden="true" />
+              {t(($) => $.message_list.quick_actions_edit)}
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" disabled={disabled} onClick={() => run(onSend)}>
+            {t(($) => $.message_list.quick_actions_send)}
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 
@@ -1034,8 +1108,20 @@ function MessageCopyButton({
   content: string;
 }) {
   const { t } = useT("chat");
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
   const handleCopy = async () => {
     if (await copyText(content)) {
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 2000);
       toast.success(t(($) => $.message_list.copied_toast));
     } else {
       toast.error(t(($) => $.message_list.copy_failed_toast));
@@ -1054,7 +1140,7 @@ function MessageCopyButton({
           />
         }
       >
-        <Copy />
+        <CopyCheckIcon copied={copied} />
       </TooltipTrigger>
       <TooltipContent side="top">
         {t(($) => $.message_list.copy_action)}
@@ -1177,11 +1263,12 @@ function FailureBubble({
           {rawError.trim() && (
             <Collapsible open={open} onOpenChange={setOpen}>
               <CollapsibleTrigger className="mt-0.5 flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
-                {open ? (
-                  <ChevronDown className="size-3" />
-                ) : (
-                  <ChevronRight className="size-3" />
-                )}
+                <ChevronRight
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                    open && "rotate-90",
+                  )}
+                />
                 <span>{t(($) => $.message_list.show_details)}</span>
               </CollapsibleTrigger>
               <CollapsibleContent>
@@ -1330,7 +1417,12 @@ function OuterProcessFold({
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+        <ChevronRight
+          className={cn(
+            "size-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
         <span>{t(($) => $.message_list.process_steps, { count: displayedStepCount })}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
@@ -1406,20 +1498,23 @@ function ToolCallRow({ item }: { item: ChatTimelineItem }) {
   });
   const hasInput = item.input && Object.keys(item.input).length > 0;
   const command = useMemo(() => readCommandInput(item.input), [item.input]);
+  const tooltip = [item.tool, summary].filter(Boolean).join(" · ");
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
-        <ChevronRight
-          className={cn(
-            "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
-            open && "rotate-90",
-            !hasInput && "invisible",
-          )}
-        />
-        <span className="font-medium text-foreground shrink-0">{item.tool}</span>
-        {summary && <span className="truncate text-muted-foreground">{summary}</span>}
-      </CollapsibleTrigger>
+      <TruncatedTooltip content={tooltip}>
+        <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
+          <ChevronRight
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              open && "rotate-90",
+              !hasInput && "invisible",
+            )}
+          />
+          <span className="max-w-[60%] shrink-0 truncate font-medium text-foreground">{item.tool}</span>
+          {summary && <span className="truncate text-muted-foreground">{summary}</span>}
+        </CollapsibleTrigger>
+      </TruncatedTooltip>
       {hasInput && (
         <CollapsibleContent>
           {command ? (
@@ -1456,7 +1551,10 @@ function ToolResultRow({ item }: { item: ChatTimelineItem }) {
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="flex w-full items-start gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
         <ChevronRight
-          className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform mt-0.5", open && "rotate-90")}
+          className={cn(
+            "h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none mt-0.5",
+            open && "rotate-90",
+          )}
         />
         <span className="text-muted-foreground truncate">
           {labelPrefix}{preview}
