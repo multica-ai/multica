@@ -58,7 +58,10 @@ func TestInterruptedRetryOtherThreadDoesNotBlock(t *testing.T) {
 	}
 	thread := f.Comment(t, util.UUIDToString(issue), "Another discussion")
 	id := f.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": row.RuntimeID, "status": "failed", "attempt": 1, "max_attempts": 2, "failure_reason": "timeout"})
-	f.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": row.RuntimeID, "status": "running", "comment_thread_id": thread})
+	owner := f.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": row.RuntimeID, "status": "running", "trigger_comment_id": thread})
+	if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=$1 AND comment_thread_id=$2", owner, thread); n != 1 {
+		t.Fatal("owner fixture must belong to the other discussion")
+	}
 	parent, err := f.q.GetAgentTask(ctx, parseTestUUID(t, id))
 	if err != nil {
 		t.Fatal(err)
