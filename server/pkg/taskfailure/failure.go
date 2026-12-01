@@ -220,12 +220,14 @@ const (
 	// settlement failures surface the same recovery guidance.
 	ReasonRuntimeAccessDenied Reason = "runtime_access_denied"
 
-	// ReasonRuntimeDiskFull: the daemon stopped a running task because free
-	// space on its workspaces filesystem fell below the critical threshold
-	// and the task belongs to the source (an autopilot, issue, chat or doc)
-	// using the most disk there. Non-retryable: the same runtime is still
-	// short on space, so recovery is freeing disk, not another attempt.
-	// Written by the daemon's disk pressure guard.
+	// ReasonRuntimeDiskFull: the runtime's disk is full. Either the daemon's
+	// disk pressure guard stopped the task because free space on the
+	// workspaces filesystem fell below the critical threshold and the task
+	// belongs to the source (an autopilot, issue, chat or doc) using the most
+	// disk there, or one of the daemon's own writes (typically while
+	// preparing the run) failed with the OS disk-full error. Non-retryable:
+	// the same runtime is still short on space, so recovery is freeing disk,
+	// not another attempt.
 	ReasonRuntimeDiskFull Reason = "runtime_disk_full"
 
 	// Agent process side: failure surfaced by the agent CLI / SDK as

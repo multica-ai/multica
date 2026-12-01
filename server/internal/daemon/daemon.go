@@ -6463,6 +6463,12 @@ func taskCancelAcknowledgement(result TaskResult, runErr error, provider string)
 }
 
 func taskRunFailureReason(err error) string {
+	// One of the daemon's own writes found the disk full, typically while
+	// preparing the run. Structural only: an agent quoting the same OS text in
+	// its output arrives as a string and is classified below.
+	if isDiskFullErr(err) {
+		return taskfailure.ReasonRuntimeDiskFull.String()
+	}
 	if errors.Is(err, errInvalidTaskIdentity) {
 		return taskfailure.ReasonInvalidTaskIdentity.String()
 	}
@@ -6496,6 +6502,11 @@ func taskRunFailureReason(err error) string {
 	// agent output (#7913).
 	var envSetupErr *environmentSetupError
 	if errors.As(err, &envSetupErr) {
+		// Preparation can run in a helper process, which returns its error as
+		// text; this text is the daemon's own, never agent output.
+		if diskFullMessage(err.Error()) {
+			return taskfailure.ReasonRuntimeDiskFull.String()
+		}
 		return taskfailure.ReasonEnvironmentPrepareFailed.String()
 	}
 	// Local worktree finalization ran after the agent process was already

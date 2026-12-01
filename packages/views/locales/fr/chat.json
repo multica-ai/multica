@@ -78,7 +78,7 @@
       "codex_semantic_inactivity": "L'agent est resté inactif et s'est arrêté avant de terminer. Veuillez réessayer.",
       "runtime_offline": "L'agent est actuellement hors ligne et n'a donc pas pu répondre. Veuillez réessayer dès son retour en ligne.",
       "runtime_access_denied": "Le runtime privé de cet agent n'est pas accessible. Rendez le runtime public ou associez l'agent à un runtime accessible.",
-      "runtime_disk_full": "La machine de l'agent n'avait presque plus d'espace disque : cette exécution a été arrêtée pour protéger les autres exécutions sur cette machine. Libérez de l'espace disque sur cette machine, puis réessayez.",
+      "runtime_disk_full": "La machine de l'agent n'a presque plus d'espace disque : cette exécution a été arrêtée ou n'a pas pu démarrer. Libérez de l'espace disque sur cette machine, puis réessayez.",
       "runtime_recovery": "L'agent a redémarré avant d'avoir pu terminer. Veuillez réessayer.",
       "runtime_access_revoked": "L'accès au runtime a été révoqué. Associez l'agent à un runtime accessible avant de lancer une nouvelle exécution.",
       "manual": "Cette réponse a été annulée.",
