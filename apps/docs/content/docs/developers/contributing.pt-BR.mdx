@@ -189,30 +189,6 @@ make check
 
 `make check` executa checagem de tipos TypeScript e testes unitários, testes em Go e testes E2E com Playwright. A CI também executa build e lint conforme o escopo alterado e roda testes específicos de plataforma ou de instalador.
 
-Para selecionar o ambiente explicitamente, use:
-
-```bash
-make check-main
-make check-worktree
-```
-
-Execute `make check-main` no checkout principal e `make check-worktree` na worktree. Os testes em Go criam seus próprios dados de teste. Os testes E2E criam espaços de trabalho e tarefas próprios. A verificação inicia a API e a Web quando esses serviços ainda não estão em execução.
-
-## Solução de problemas [#troubleshooting]
-
-- **Arquivo de ambiente ausente:** execute `cp .env.example .env` no checkout principal ou `make worktree-env` na worktree.
-- **Banco de dados ou porta inesperados:** confira `POSTGRES_DB`, `DATABASE_URL`, `PORT` e `FRONTEND_PORT` em `.env` ou `.env.worktree`, de acordo com o checkout. Evite compartilhar a saída, pois ela pode conter credenciais.
-- **Worktree usando o banco principal:** se houver um `.env` na worktree, retire-o de uso e execute `make worktree-env`, `make setup-worktree` e `make start-worktree`.
-- **PostgreSQL ainda ativo após parar a aplicação:** `make stop`, `make stop-main` e `make stop-worktree` param a API e a Web. Use `make db-down` para parar o PostgreSQL compartilhado, mantendo os bancos locais.
-
-Para listar os bancos no PostgreSQL compartilhado:
-
-```bash
-docker compose exec -T postgres psql -U multica -d postgres -At -c "select datname from pg_database order by datname;"
-```
-
-Para cenários avançados de teste isolado e desenvolvimento no Desktop, consulte o [guia de contribuição do repositório](https://github.com/multica-ai/multica/blob/main/CONTRIBUTING.md#full-stack-isolated-testing).
-
 ## Resetando o banco de dados de desenvolvimento atual
 
 Quando precisar de dados limpos, resete o banco de dados indicado pelo **arquivo de ambiente do checkout atual**:

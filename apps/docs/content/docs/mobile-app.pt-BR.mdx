@@ -101,19 +101,7 @@ Execute novamente o comando de build `pnpm ios:mobile:device:prod:release`. O iP
 Editar `.env.production` diretamente altera a configuração de produção do checkout atual. Mantenha valores pessoais no arquivo `.env.production.local` (ignorado pelo Git).
 </Callout>
 
-## Compilando para staging e desenvolvimento [#staging-and-development]
-
-Execute estes comandos na raiz do repositório, depois de instalar as dependências:
-
-| Objetivo | Comando |
-| --- | --- |
-| Desenvolver no iPhone com recarregamento rápido | `pnpm ios:mobile:device:staging` |
-| Usar o app de staging no iPhone sem o Mac por perto | `pnpm ios:mobile:device:staging:release` |
-| Testar no Simulador do iOS | `pnpm ios:mobile:staging` |
-
-O build Debug no iPhone precisa alcançar o Metro no Mac. Inicie-o com `pnpm dev:mobile:staging`. Se alterar `EXPO_PUBLIC_API_URL`, reinicie o Metro para carregar a nova URL no build Debug ou compile novamente o build Release, que incorpora a URL ao app.
-
-Para usar um backend de desenvolvimento, copie `apps/mobile/.env.example` para `apps/mobile/.env.development.local` e configure `EXPO_PUBLIC_API_URL` com o IP do Mac na rede local. Para assinar staging com sua própria Conta Apple, exporte `EXPO_BUNDLE_IDENTIFIER_STAGING` com um identificador em formato de domínio reverso sob seu controle. Se sua conta pertencer a mais de uma equipe, defina também `EXPO_APPLE_TEAM_ID` para selecionar a equipe de assinatura. Esta última variável vale para todas as variantes.
+Para desenvolvimento mobile, uso do Simulator ou conexão com staging, consulte [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) no repositório.
 
 ## Próximos passos
 

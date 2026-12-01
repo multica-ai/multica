@@ -50,7 +50,7 @@ Quando o trabalho termina, seu histórico permanece disponível após o fim da s
 
 O mesmo modelo se aplica a qualquer trabalho intelectual que envolva contexto, colaboração e revisão. Agentes podem organizar pesquisas, preparar resumos para clientes, redigir conteúdo, avançar no atendimento ou coordenar entregas a clientes. As pessoas gastam menos tempo transferindo informações entre ferramentas e acompanhando a passagem de tarefas. Podem dedicar mais tempo ao julgamento, aos relacionamentos, às decisões difíceis e ao trabalho pelo qual só elas podem responder.
 
-O Multica é um sistema operacional compartilhado para pessoas e agentes realizarem juntos trabalhos importantes, sob direção humana.
+O Multica não é uma empresa autônoma que opera fora do controle humano. O Multica é um sistema operacional compartilhado para pessoas e agentes realizarem juntos trabalhos importantes, sob direção humana.
 
 As pessoas definem a direção e continuam responsáveis. Os agentes dão andamento ao trabalho. O Multica preserva o entendimento compartilhado da equipe e o transforma em ação coordenada.
 
@@ -60,4 +60,4 @@ As pessoas definem a direção e continuam responsáveis. Os agentes dão andame
 
 ## Onde estamos nesse caminho
 
-Este documento descreve o futuro que o Multica está construindo. Consulte o [README em português](README.pt-BR.md) para ver o que já funciona hoje. Todos os recursos listados estão disponíveis e têm links para a documentação.
+Este documento descreve o futuro que o Multica está construindo. Ele não é uma lista de recursos. Para saber o que já funciona hoje, consulte o [README em português](README.pt-BR.md). Todos os recursos listados no README estão disponíveis e têm links para a documentação.
