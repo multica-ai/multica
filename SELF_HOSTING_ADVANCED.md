@@ -231,7 +231,6 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FF_DOCS_V1` | off | Workspace Docs. |
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
 
@@ -243,13 +242,12 @@ With Helm, list flags by key under `backend.config.featureFlags`; each becomes `
 backend:
   config:
     featureFlags:
-      docs_v1: true
       local_search_index: false
 ```
 
 ### Live Doc Co-editing (Optional)
 
-Docs (`FF_DOCS_V1=true`, see [Feature Flags](#feature-flags-optional)) work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|
