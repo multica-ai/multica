@@ -1424,6 +1424,18 @@
     }
   },
   "members": {
+    "import_button": "워크스페이스에서 가져오기",
+    "import_title": "멤버 가져오기",
+    "import_description": "초대 없이 바로 참여합니다. 소유자는 관리자로 참여하며 게스트는 가져오지 않습니다.",
+    "import_source_label": "가져올 워크스페이스",
+    "import_source_placeholder": "워크스페이스 선택",
+    "import_select_all": "모두 선택",
+    "import_empty": "이 워크스페이스의 모든 사람이 이미 멤버입니다.",
+    "import_submit": "가져오기 ({{count}})",
+    "importing": "가져오는 중...",
+    "toast_import_done": "가져옴: {{count}}",
+    "toast_import_skipped": "가져오지 못함: {{count}}",
+    "toast_import_failed": "멤버를 가져오지 못했습니다",
     "invite_title": "멤버 초대",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "초대",

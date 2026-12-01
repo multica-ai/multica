@@ -1697,6 +1697,18 @@
     }
   },
   "members": {
+    "import_button": "Importar de un espacio de trabajo",
+    "import_title": "Importar miembros",
+    "import_description": "Se unen al instante, sin invitación. Los propietarios se unen como administradores; los invitados no se importan.",
+    "import_source_label": "Desde el espacio de trabajo",
+    "import_source_placeholder": "Selecciona un espacio de trabajo",
+    "import_select_all": "Seleccionar todo",
+    "import_empty": "Todos los miembros de este espacio de trabajo ya están aquí.",
+    "import_submit": "Importar ({{count}})",
+    "importing": "Importando...",
+    "toast_import_done": "Importados: {{count}}",
+    "toast_import_skipped": "No importados: {{count}}",
+    "toast_import_failed": "No se pudieron importar los miembros",
     "invite_title": "Invitar miembro",
     "invite_email_placeholder": "usuario@empresa.com",
     "invite_button": "Invitar",

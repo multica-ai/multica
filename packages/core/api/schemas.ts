@@ -113,6 +113,7 @@ import type {
   SearchProjectsResponse,
   ShareLink,
   ShareLinkInfo,
+  ImportMembersResult,
   Skill,
   SkillImportResult,
   SkillSummary,
@@ -4951,6 +4952,34 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
   workspace_id: "",
   workspace_slug: "",
 };
+
+// Member import: direct add of members the requester manages in another
+// workspace. Unknown roles and skip reasons fall back to safe values.
+export const MemberImportSourceListSchema = z.array(z.object({
+  id: z.string(),
+  name: z.string().optional().default(""),
+  slug: z.string().optional().default(""),
+  candidate_count: z.number().optional().default(0),
+}).loose()).default([]);
+
+export const MemberImportCandidateListSchema = z.array(z.object({
+  user_id: z.string(),
+  name: z.string().optional().default(""),
+  email: z.string().optional().default(""),
+  avatar_url: z.string().nullable().optional().default(null),
+  source_role: z.string().optional().default("member"),
+  target_role: z.enum(["admin", "member"]).catch("member"),
+}).loose()).default([]);
+
+export const ImportMembersResponseSchema = z.object({
+  added: z.array(MemberWithUserSchema).optional().default([]),
+  skipped: z.array(z.object({
+    user_id: z.string(),
+    reason: z.enum(["not_in_source", "already_member", "member_limit_reached", "failed"]).catch("failed"),
+  }).loose()).optional().default([]),
+}).loose();
+
+export const EMPTY_IMPORT_MEMBERS_RESPONSE: ImportMembersResult = { added: [], skipped: [] };
 
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),

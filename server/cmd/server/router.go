@@ -1980,6 +1980,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						r.Put("/projects", h.SetMemberProjects)
 					})
 					r.Delete("/invitations/{invitationId}", h.RevokeInvitation)
+					// Direct import of members the requester also manages
+					// elsewhere; the source check lives in the handler.
+					r.Get("/member-import/sources", h.ListMemberImportSources)
+					r.Get("/member-import/candidates", h.ListMemberImportCandidates)
+					r.Post("/member-import", h.ImportMembers)
 					// Curating the shared MCP library is an admin action.
 					// Creating an entry binds it to no agent; an agent owner
 					// adds it to their own agent through the agent routes.

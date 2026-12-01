@@ -99,6 +99,7 @@ import {
 import { useCurrentWorkspace } from "@multica/core/paths";
 import {
   invitationListOptions,
+  memberImportSourcesOptions,
   memberListOptions,
   shareLinkListOptions,
   workspaceKeys,
@@ -116,6 +117,7 @@ import { resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { formatStripeMinorAmount } from "./billing-format";
 import { PaidFeatureNotice, usePaidFeatureErrorMessage } from "../../billing";
 import { GuestProjectsDialog, GuestProjectsField, useShareableProjects } from "./guest-projects";
+import { MemberImportDialog } from "./member-import-dialog";
 import {
   isSingleSeatInvitePreview,
   purchasedSeatIsReadyForInvitation,
@@ -492,6 +494,7 @@ export function MembersTab() {
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [shareLinkOpen, setShareLinkOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const requestedView = resolveSettingsLocation(
     navigation?.searchParams ?? new URLSearchParams(),
   ).section;
@@ -591,6 +594,10 @@ export function MembersTab() {
   // Only owners/admins may list share links; skip the request for plain
   // members (the server would 403) once the current member's role is known.
   const { data: shareLinks = [] } = useQuery(shareLinkListOptions(wsId, canManageWorkspace));
+  // Offered only when another managed workspace still has someone to bring.
+  const canImportMembers = (
+    useQuery(memberImportSourcesOptions(wsId, canManageWorkspace)).data ?? []
+  ).some((source) => source.candidate_count > 0);
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const subscriptionSummary = useQuery({
     ...workspaceSubscriptionSummaryOptions(wsId),
@@ -1230,10 +1237,18 @@ export function MembersTab() {
       scope="workspace"
       actions={
         canManageWorkspace ? (
-          <Button onClick={() => setInviteOpen(true)}>
-            <Plus />
-            {t(($) => $.members.invite_title)}
-          </Button>
+          <div className="flex items-center gap-2">
+            {canImportMembers ? (
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Users />
+                {t(($) => $.members.import_button)}
+              </Button>
+            ) : null}
+            <Button onClick={() => setInviteOpen(true)}>
+              <Plus />
+              {t(($) => $.members.invite_title)}
+            </Button>
+          </div>
         ) : undefined
       }
     >
@@ -1536,6 +1551,10 @@ export function MembersTab() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {canManageWorkspace && importOpen ? (
+        <MemberImportDialog wsId={wsId} open onOpenChange={setImportOpen} />
+      ) : null}
 
       <Dialog
         open={shareLinkOpen}

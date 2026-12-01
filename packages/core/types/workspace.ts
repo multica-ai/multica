@@ -145,6 +145,38 @@ export interface ShareLink {
   creator_email?: string;
 }
 
+/** A workspace whose members the viewer can import into another workspace. */
+export interface MemberImportSource {
+  id: string;
+  name: string;
+  slug: string;
+  /** Non-guest members of the source not yet in the target. */
+  candidate_count: number;
+}
+
+/** Imported members keep their role, except that an owner becomes an admin. */
+export type MemberImportRole = "admin" | "member";
+
+export interface MemberImportCandidate {
+  user_id: string;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+  source_role: MemberRole;
+  target_role: MemberImportRole;
+}
+
+export type MemberImportSkipReason =
+  | "not_in_source"
+  | "already_member"
+  | "member_limit_reached"
+  | "failed";
+
+export interface ImportMembersResult {
+  added: MemberWithUser[];
+  skipped: { user_id: string; reason: MemberImportSkipReason }[];
+}
+
 export interface ShareLinkInfo {
   workspace_name: string;
   workspace_slug: string;

@@ -1729,6 +1729,18 @@
     }
   },
   "members": {
+    "import_button": "Импорт из рабочего пространства",
+    "import_title": "Импорт участников",
+    "import_description": "Они присоединяются сразу, без приглашения. Владельцы становятся администраторами; гости не импортируются.",
+    "import_source_label": "Из рабочего пространства",
+    "import_source_placeholder": "Выберите рабочее пространство",
+    "import_select_all": "Выбрать всех",
+    "import_empty": "Все участники этого рабочего пространства уже здесь.",
+    "import_submit": "Импортировать ({{count}})",
+    "importing": "Импорт...",
+    "toast_import_done": "Импортировано: {{count}}",
+    "toast_import_skipped": "Не импортировано: {{count}}",
+    "toast_import_failed": "Не удалось импортировать участников",
     "invite_title": "Пригласить участника",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "Пригласить",

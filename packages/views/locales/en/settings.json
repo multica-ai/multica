@@ -1697,6 +1697,18 @@
     }
   },
   "members": {
+    "import_button": "Import from workspace",
+    "import_title": "Import members",
+    "import_description": "They join right away, without an invitation. Owners join as admins; guests are not imported.",
+    "import_source_label": "From workspace",
+    "import_source_placeholder": "Select a workspace",
+    "import_select_all": "Select all",
+    "import_empty": "Everyone in this workspace is already a member here.",
+    "import_submit": "Import ({{count}})",
+    "importing": "Importing...",
+    "toast_import_done": "Imported: {{count}}",
+    "toast_import_skipped": "Not imported: {{count}}",
+    "toast_import_failed": "Failed to import members",
     "invite_title": "Invite member",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "Invite",
