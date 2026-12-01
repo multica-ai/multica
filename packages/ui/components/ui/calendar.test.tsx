@@ -26,7 +26,7 @@ describe("Calendar keyboard focus", () => {
   ])("moves DOM focus with %s from %s to %s", async (key, selected, target) => {
     const onSelect = vi.fn();
     const { container } = render(
-      <Calendar mode="single" defaultMonth={selected} selected={selected} onSelect={onSelect} />,
+      <Calendar mode="single" selected={selected} defaultMonth={selected} onSelect={onSelect} />,
     );
     const initial = dayButton(container, selected);
     act(() => initial.focus());
@@ -46,8 +46,8 @@ describe("Calendar keyboard focus", () => {
     const { container } = render(
       <Calendar
         mode="single"
-        defaultMonth={selected}
         selected={selected}
+        defaultMonth={selected}
         disabled={disabled}
         onSelect={onSelect}
       />,
