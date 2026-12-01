@@ -11,24 +11,23 @@ import (
 	"net/url"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/logger"
 )
 
-const maxCloudRuntimeRequestBodySize = 1 << 20
+const maxCloudRequestBodySize = 1 << 20
 
-type cloudRuntimeProxyOptions struct {
+type cloudProxyOptions struct {
 	withUserID bool
 	withQuery  bool
 	withBody   bool
 }
 
-// proxyCloudRuntime forwards a request to multica-cloud through the shared
-// cloudruntime client. Cloud Billing and workspace subscription handlers use
-// it; the EC2 node proxy routes were removed (MUL-10482).
-func (h *Handler) proxyCloudRuntime(w http.ResponseWriter, r *http.Request, method, path string, opts cloudRuntimeProxyOptions) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+// proxyCloud forwards a request to multica-cloud through the shared cloud
+// client. Cloud Billing and workspace subscription handlers use it.
+func (h *Handler) proxyCloud(w http.ResponseWriter, r *http.Request, method, path string, opts cloudProxyOptions) {
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
 
@@ -44,7 +43,7 @@ func (h *Handler) proxyCloudRuntime(w http.ResponseWriter, r *http.Request, meth
 	var body []byte
 	if opts.withBody {
 		var ok bool
-		body, ok = readCloudRuntimeJSONBody(w, r)
+		body, ok = readCloudJSONBody(w, r)
 		if !ok {
 			return
 		}
@@ -55,23 +54,23 @@ func (h *Handler) proxyCloudRuntime(w http.ResponseWriter, r *http.Request, meth
 		query = r.URL.Query()
 	}
 
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
 		Path:      path,
 		Query:     query,
 		Body:      body,
 		UserID:    userID,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudRuntimeResponse(w, resp)
+	writeCloudResponse(w, resp)
 }
 
-func readCloudRuntimeJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxCloudRuntimeRequestBodySize)
+func readCloudJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxCloudRequestBodySize)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
@@ -94,14 +93,14 @@ func readCloudRuntimeJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, b
 	return data, true
 }
 
-func cloudRuntimeRequestID(r *http.Request) string {
+func cloudRequestID(r *http.Request) string {
 	if id := r.Header.Get("X-Request-ID"); id != "" {
 		return id
 	}
 	return chimw.GetReqID(r.Context())
 }
 
-func writeCloudRuntimeResponse(w http.ResponseWriter, resp *cloudruntime.Response) {
+func writeCloudResponse(w http.ResponseWriter, resp *cloudclient.Response) {
 	if requestID := resp.Header.Get("X-Request-ID"); requestID != "" {
 		w.Header().Set("X-Request-ID", requestID)
 	}
@@ -119,16 +118,18 @@ func writeCloudRuntimeResponse(w http.ResponseWriter, resp *cloudruntime.Respons
 	writeJSON(w, resp.StatusCode, map[string]string{"error": string(body)})
 }
 
-func writeCloudRuntimeError(w http.ResponseWriter, r *http.Request, err error) {
+// The cloud_runtime_* error codes predate the cloud client's name; the web
+// billing page and installed clients match on them, so they stay as is.
+func writeCloudError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, cloudruntime.ErrDisabled):
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
-	case errors.Is(err, cloudruntime.ErrInvalidBaseURL):
-		writeErrorCode(w, http.StatusInternalServerError, "cloud_runtime_misconfigured", "cloud runtime is misconfigured")
+	case errors.Is(err, cloudclient.ErrDisabled):
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
+	case errors.Is(err, cloudclient.ErrInvalidBaseURL):
+		writeErrorCode(w, http.StatusInternalServerError, "cloud_runtime_misconfigured", "Multica Cloud is misconfigured")
 	case errors.Is(err, context.DeadlineExceeded):
-		writeError(w, http.StatusGatewayTimeout, "cloud runtime request timed out")
+		writeError(w, http.StatusGatewayTimeout, "Multica Cloud request timed out")
 	default:
-		slog.Warn("cloud runtime request failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusBadGateway, "cloud runtime request failed")
+		slog.Warn("cloud request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusBadGateway, "Multica Cloud request failed")
 	}
 }

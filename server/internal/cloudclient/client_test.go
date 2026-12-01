@@ -1,4 +1,4 @@
-package cloudruntime
+package cloudclient
 
 import (
 	"context"

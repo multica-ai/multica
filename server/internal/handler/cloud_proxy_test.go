@@ -9,22 +9,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 )
 
-type fakeCloudRuntimeProxy struct {
+type fakeCloudProxy struct {
 	enabled bool
-	req     cloudruntime.Request
-	resp    *cloudruntime.Response
+	req     cloudclient.Request
+	resp    *cloudclient.Response
 	err     error
 	called  bool
 }
 
-func (f *fakeCloudRuntimeProxy) Enabled() bool {
+func (f *fakeCloudProxy) Enabled() bool {
 	return f.enabled
 }
 
-func (f *fakeCloudRuntimeProxy) Do(ctx context.Context, req cloudruntime.Request) (*cloudruntime.Response, error) {
+func (f *fakeCloudProxy) Do(ctx context.Context, req cloudclient.Request) (*cloudclient.Response, error) {
 	f.called = true
 	f.req = req
 	if f.err != nil {
@@ -33,16 +33,16 @@ func (f *fakeCloudRuntimeProxy) Do(ctx context.Context, req cloudruntime.Request
 	return f.resp, nil
 }
 
-func useCloudRuntimeProxy(t *testing.T, proxy cloudRuntimeProxy) {
+func useCloudProxy(t *testing.T, proxy cloudProxy) {
 	t.Helper()
 
-	prevProxy := testHandler.CloudRuntime
-	testHandler.CloudRuntime = proxy
-	t.Cleanup(func() { testHandler.CloudRuntime = prevProxy })
+	prevProxy := testHandler.CloudClient
+	testHandler.CloudClient = proxy
+	t.Cleanup(func() { testHandler.CloudClient = prevProxy })
 }
 
-func TestCloudRuntimeDisabledReturnsForbidden(t *testing.T) {
-	useCloudRuntimeProxy(t, &fakeCloudRuntimeProxy{enabled: false})
+func TestCloudProxyDisabledReturnsForbidden(t *testing.T) {
+	useCloudProxy(t, &fakeCloudProxy{enabled: false})
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
@@ -58,15 +58,15 @@ func TestCloudRuntimeDisabledReturnsForbidden(t *testing.T) {
 	}
 }
 
-func TestCloudRuntimeProxyForwardsQuery(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+func TestCloudProxyProxyForwardsQuery(t *testing.T) {
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusOK,
 			Body:       []byte(`{"items":[]}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/transactions?page=2&page_size=20", nil)
 	w := httptest.NewRecorder()
@@ -77,7 +77,7 @@ func TestCloudRuntimeProxyForwardsQuery(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 	if !proxy.called {
-		t.Fatal("cloud runtime proxy was not called")
+		t.Fatal("cloud proxy was not called")
 	}
 	if proxy.req.Method != http.MethodGet || proxy.req.Path != "/api/v1/billing/transactions" {
 		t.Fatalf("proxied request = %s %s", proxy.req.Method, proxy.req.Path)
@@ -90,15 +90,15 @@ func TestCloudRuntimeProxyForwardsQuery(t *testing.T) {
 	}
 }
 
-func TestCloudRuntimeNonJSONResponseIsWrapped(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+func TestCloudProxyNonJSONResponseIsWrapped(t *testing.T) {
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusBadGateway,
 			Body:       []byte("fleet failed\n"),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
@@ -116,15 +116,15 @@ func TestCloudRuntimeNonJSONResponseIsWrapped(t *testing.T) {
 	}
 }
 
-func TestCloudRuntimeEmptyResponseKeepsStatus(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+func TestCloudProxyEmptyResponseKeepsStatus(t *testing.T) {
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusNoContent,
 			Body:       nil,
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
@@ -139,17 +139,17 @@ func TestCloudRuntimeEmptyResponseKeepsStatus(t *testing.T) {
 	}
 }
 
-func TestCloudRuntimeProxyRejectsLargeBody(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+func TestCloudProxyProxyRejectsLargeBody(t *testing.T) {
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusCreated,
 			Body:       []byte(`{}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
-	body := bytes.NewReader(bytes.Repeat([]byte("a"), maxCloudRuntimeRequestBodySize+1))
+	body := bytes.NewReader(bytes.Repeat([]byte("a"), maxCloudRequestBodySize+1))
 	req := httptest.NewRequest(http.MethodPost, "/api/cloud-billing/checkout-sessions", body)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-User-ID", testUserID)
@@ -161,6 +161,6 @@ func TestCloudRuntimeProxyRejectsLargeBody(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 	if proxy.called {
-		t.Fatal("cloud runtime proxy should not be called")
+		t.Fatal("cloud proxy should not be called")
 	}
 }
