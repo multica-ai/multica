@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { NavigationProvider, useReportNavigating } from "../navigation";
 import type { NavigationAdapter } from "../navigation";
 import { NavigationProgress } from "./navigation-progress";
@@ -70,5 +70,28 @@ describe("NavigationProgress", () => {
     );
 
     expect(bar().getAttribute("data-visible")).toBe("false");
+  });
+
+  // A swap that settles before the fade-in starts never transitions opacity,
+  // so nothing may wait on `transitionend` to stop the infinite sweep.
+  it("unmounts the sweep after the fade-out without a transitionend", () => {
+    vi.useFakeTimers();
+    try {
+      const { bar, rerender } = renderBar(true);
+      expect(bar().firstElementChild).not.toBeNull();
+
+      rerender(
+        <NavigationProvider value={adapter}>
+          <NavigationProgress />
+          <Reporter pending={false} />
+        </NavigationProvider>,
+      );
+      expect(bar().firstElementChild).not.toBeNull();
+
+      act(() => vi.advanceTimersByTime(200));
+      expect(bar().firstElementChild).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
