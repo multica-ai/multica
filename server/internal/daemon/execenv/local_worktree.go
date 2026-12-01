@@ -1196,8 +1196,10 @@ func detachLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) (
 			"path", worktreePath, "admin_dir", adminDir, "output", out, "error", pruneErr)
 	}
 	if err := os.Rename(moved, worktreePath); err != nil {
-		// The worktree path is already free, so what remains is a stale
-		// registration, which the next prepare's prune drops.
+		// The worktree path is already free. The registration prune kept
+		// (a locked worktree, say) stays behind, as it would have if the
+		// in-place removal had failed; it needs `git worktree unlock` and
+		// a prune, by hand, before it goes.
 		if logger != nil {
 			logger.Warn("execenv: could not move the worktree back for removal", "path", worktreePath, "error", err)
 		}
@@ -1208,15 +1210,35 @@ func detachLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) (
 }
 
 // deleteDetachedWorktree deletes a directory detachLocalWorktreeDir moved
-// aside. A failure only costs disk space until the env root's GC reclaims it:
-// the branch already holds the work, and the worktree path is free.
+// aside. It runs after the repository lock is released, so its retries on
+// Windows (a handle an indexer or antivirus opened after the rename) hold up
+// only this task. A failure does not fail the task: the branch already holds
+// the work and the worktree path is free. Nothing reclaims the directory on
+// its own, though — env root GC keeps a local_directory env root, and the
+// artifact sweep cannot read a worktree whose registration is gone — so the
+// error names the path to delete by hand.
 func deleteDetachedWorktree(dir string, logger *slog.Logger) {
 	if dir == "" {
 		return
 	}
-	if err := removeDetachedWorktree(dir); err != nil && logger != nil {
-		logger.Warn("execenv: could not delete the detached worktree; the env root GC will reclaim it",
-			"path", dir, "error", err)
+	for attempt := 0; ; attempt++ {
+		err := removeDetachedWorktree(dir)
+		if err == nil {
+			return
+		}
+		if runtime.GOOS != "windows" || attempt >= worktreeRemoveMaxAttempts-1 {
+			if logger != nil {
+				logger.Error("execenv: could not delete the finalized worktree after releasing the repository lock; the task's branch holds its work, and the directory must be deleted by hand",
+					"path", dir, "error", err)
+			}
+			return
+		}
+		backoff := time.Duration(250*(1<<attempt)) * time.Millisecond
+		if logger != nil {
+			logger.Info("execenv: detached worktree deletion blocked (transient lock?); retrying",
+				"path", dir, "attempt", attempt+1, "backoff", backoff.String(), "error", err)
+		}
+		time.Sleep(backoff)
 	}
 }
 

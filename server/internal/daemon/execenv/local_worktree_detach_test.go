@@ -1,7 +1,9 @@
 package execenv
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,15 +156,21 @@ func TestFinalizeRemovesTheWorktreeInPlaceWhenItCannotBeMoved(t *testing.T) {
 }
 
 // Once the worktree is unregistered and its path is free, the delivery is
-// complete. A directory that cannot be deleted afterwards is disk space for
-// the env root GC, not a reason to report the delivered task as failed.
+// complete. A directory that cannot be deleted afterwards is not a reason to
+// report the delivered task as failed, but nothing reclaims it on its own, so
+// the daemon log must say, as an error, where it was left.
 func TestFinalizeSucceedsWhenTheDetachedWorktreeCannotBeDeleted(t *testing.T) {
 	repo := newTestRepo(t)
 	wt := prepareForTest(t, repo)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
-	swapDetachedWorktreeRemoval(t, func(string) error { return errors.New("permission denied") })
+	var leftover string
+	swapDetachedWorktreeRemoval(t, func(dir string) error {
+		leftover = dir
+		return errors.New("permission denied")
+	})
+	var logs bytes.Buffer
 
-	outcome, err := wt.Finalize(worktreeTestLogger())
+	outcome, err := wt.Finalize(slog.New(slog.NewTextHandler(&logs, nil)))
 
 	if err != nil {
 		t.Fatalf("Finalize: %v", err)
@@ -175,6 +183,15 @@ func TestFinalizeSucceedsWhenTheDetachedWorktreeCannotBeDeleted(t *testing.T) {
 	}
 	if n := registeredWorktreeCount(t, repo); n != 1 {
 		t.Errorf("%d worktrees registered after Finalize, want only the main one", n)
+	}
+	var reported bool
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "level=ERROR") && leftover != "" && strings.Contains(line, leftover) {
+			reported = true
+		}
+	}
+	if !reported {
+		t.Errorf("no error log names the leftover directory %q:\n%s", leftover, logs.String())
 	}
 }
 
