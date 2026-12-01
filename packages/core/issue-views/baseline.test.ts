@@ -132,3 +132,12 @@ describe("baselineFromQuery unread", () => {
     expect(issueViewFilterCount({ unreadFilter: true, statusFilters: ["todo"] })).toBe(2);
   });
 });
+
+describe("baselineFromQuery date filter", () => {
+  it("keeps a representable date and counts it as a condition", () => {
+    const query = { dateFilter: { field: "updated_at", preset: "last_7_days" } };
+    expect(baselineFromQuery(query).raw.dateFilter).toEqual({ field: "updated_at", preset: "last_7_days" });
+    expect(issueViewFilterCount(query)).toBe(1);
+    expect(baselineFromQuery({ dateFilter: { field: "title", preset: "today" } }).date).toBeNull();
+  });
+});

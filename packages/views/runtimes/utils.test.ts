@@ -397,14 +397,15 @@ describe("estimateCost", () => {
 
   it("prices current Codex models per OpenAI's official cache-aware rates", () => {
     // OpenAI's standard short-context rates. 5.6 is the first OpenAI generation to bill
-    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.1
-    // Sol and Terra use 0.05x), cacheWrite = 1.25x
+    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.2 Sol,
+    // GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x), cacheWrite = 1.25x
     // input. Cover every model x every token category so a wrong cache rate
     // can't hide behind an input-only assertion. `total` is 1M of each of the
     // four categories priced at its own rate.
     const cases = [
       { model: "gpt-6-astra", input: 10, cacheRead: 1, cacheWrite: 12.5, output: 50, total: 73.5 },
       { model: "gpt-6.1-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
+      { model: "gpt-6.2-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
       { model: "gpt-6.1-terra", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, total: 7.3 },
       { model: "gpt-6-sol", input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 10, total: 14.7 },
       { model: "gpt-6-luna", input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5, total: 0.735 },
@@ -652,7 +653,12 @@ describe("estimateCost", () => {
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {
-    for (const model of ["openai:gpt-6.1-sol", "openai/gpt-6.1-sol", "gpt-6.1-sol[1m]"]) {
+    for (const model of [
+      "openai:gpt-6.1-sol",
+      "openai/gpt-6.1-sol",
+      "gpt-6.1-sol[1m]",
+      "oai/gpt-6.2-sol",
+    ]) {
       expect(isModelPriced(model, "codex")).toBe(true);
       expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
     }
@@ -690,6 +696,8 @@ describe("estimateCost", () => {
     expect(isModelPriced("gpt-5-6-sol")).toBe(false);
     expect(isModelPriced("gpt-6-astra")).toBe(true);
     expect(isModelPriced("gpt-6-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6.2-sol-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-sol-pro")).toBe(false);
     expect(isModelPriced("gpt-6-1-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-terra-pro")).toBe(false);

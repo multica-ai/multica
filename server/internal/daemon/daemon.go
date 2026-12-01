@@ -7099,6 +7099,19 @@ func codexWorktreeResumeEligible(env *execenv.Environment, store string) bool {
 	return env != nil && env.LocalWorktree != nil && env.LocalWorktree.Continued && env.CodexHome != "" && store != ""
 }
 
+// piWorktreeResumeEligible permits the backend to move a native Pi session's
+// recorded cwd to this conversation's prepared worktree. The server's session
+// policy has already selected the prior session; unlike Codex, Pi's history is
+// in an independent file and does not require a branch to find its conversation.
+func piWorktreeResumeEligible(provider string, builtin bool, env *execenv.Environment, sessionID string, taskCtx execenv.TaskContextForEnv) bool {
+	if provider != "pi" || !builtin || env == nil || env.LocalWorktree == nil ||
+		(taskCtx.IssueID == "" && taskCtx.ChatSessionID == "") || !agent.IsManagedPiSessionPath(sessionID) {
+		return false
+	}
+	cwd, hasHeader := piSessionRecordedCwd(sessionID)
+	return hasHeader && cwd != ""
+}
+
 // encodeClaudeCwd mirrors Claude Code's on-disk projects directory naming: it
 // flattens the task's cwd by replacing every non-alphanumeric character with a
 // dash, so /home/u/repo resolves to ~/.claude/projects/-home-u-repo. The
@@ -7309,8 +7322,8 @@ func piSessionFilePresent(sessionID string) bool {
 // Note this says nothing about WHICH directory the resumed run will use. Pi
 // adopts the recorded cwd, so a session whose recorded cwd still exists but is
 // not this task's workdir resumes into the older directory. That is a separate
-// defect with a separate fix; this predicate deliberately keeps the existing
-// behaviour there rather than widening a crash fix into a semantic change.
+// case handled by managed worktree relocation before launching native Pi.
+// Other session sources retain this existence-only predicate.
 func piSessionCwdPresent(sessionID string) bool {
 	cwd, ok := piSessionRecordedCwd(sessionID)
 	if !ok || cwd == "" {
@@ -9150,10 +9163,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	claudeResumeReady := provider == "claude" && migrateClaudeWorktreeTranscript(
 		env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, sanitizeAgentEnv(agentEnvOverrides), taskLog,
 	)
+	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
-		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
+		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
 		claudeResumeReady,
 		taskLog,
@@ -9491,6 +9505,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		RelocatePiSessionCwd:       piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
 		// survived to here, the backend must disclose the loss when the live

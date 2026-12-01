@@ -120,6 +120,8 @@ QwenPaw, MiniMax Code e ZeroClaw são exceções: eles não aceitam um modelo es
 
 Para o Antigravity, use o seletor de modelos para escolher a variante exata de raciocínio exibida por `agy models`, incluindo qualquer sufixo. O Multica não possui uma configuração separada de **Raciocínio** para o Antigravity. Se você passar `--effort` em argumentos personalizados, o Antigravity verifica se ele pode ser combinado com o modelo selecionado.
 
+Os argumentos personalizados do agente também podem incluir `--settings` com JSON embutido ou com o caminho de um arquivo de configurações para aquela execução. O Multica só repassa esse argumento quando o comando selecionado lista `--settings` em `--help`. Se a verificação falhar ou a opção não estiver na lista, o Multica filtra o argumento. Os argumentos adicionais do daemon continuam sem poder adicionar configurações, e o Multica mantém o controle das opções essenciais ao protocolo.
+
 O DeepSeek Harness anuncia seu catálogo de modelos a partir do próprio runtime (`dsh --profile multica --list-models`). Seus IDs de modelo usam o formato `provider/model` (por exemplo `deepseek-official/deepseek-chat`), portanto selecione o ID completo na lista.
 
 <Callout type="info">
@@ -131,6 +133,8 @@ Nomes de modelos não são compartilhados entre ferramentas. Após trocar de fer
 Ferramentas marcadas com ✓ conseguem continuar uma sessão existente em uma execução posterior, desde que a sessão original ainda exista e a execução ocorra em um runtime que consiga acessá-la. O MiniMax Code 0.1.2 não anuncia capacidade de carregamento de sessão via ACP, então o Multica inicia uma nova sessão MCode em execuções posteriores.
 
 O Multica armazena o identificador de sessão retornado pela ferramenta. Na próxima vez que o trabalho continuar na mesma tarefa, o runtime tenta retomar essa sessão; se não conseguir, inicia uma nova sessão e prossegue. O Pi armazena um caminho de arquivo de sessão local, portanto depende mais do computador e do arquivo originais.
+
+No runtime integrado do Pi, os arquivos de sessão gerenciados pelo Multica preservam o histórico quando um recurso de diretório local prepara um novo worktree. O Multica atualiza o diretório de trabalho registrado antes de retomar a mesma sessão. Comandos personalizados e sessões fora do armazenamento gerenciado não são movidos.
 
 As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks#manual-retry).
 
