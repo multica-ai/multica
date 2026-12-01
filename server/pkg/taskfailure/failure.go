@@ -28,7 +28,7 @@
 //     api_invalid_request, skill_bundle_unavailable,
 //     runtime_cli_timeout, environment_prepare_failed,
 //     local_directory_missing, invalid_task_identity,
-//     runtime_access_denied
+//     runtime_access_denied, runtime_disk_full
 //
 //   - 14 agent-side values (with `agent_error.` prefix) produced by
 //     Classify(rawError) when the agent process surfaced an error string.
@@ -220,6 +220,14 @@ const (
 	// settlement failures surface the same recovery guidance.
 	ReasonRuntimeAccessDenied Reason = "runtime_access_denied"
 
+	// ReasonRuntimeDiskFull: the daemon stopped a running task because free
+	// space on its workspaces filesystem fell below the critical threshold
+	// and the task belongs to the source (an autopilot, issue, chat or doc)
+	// using the most disk there. Non-retryable: the same runtime is still
+	// short on space, so recovery is freeing disk, not another attempt.
+	// Written by the daemon's disk pressure guard.
+	ReasonRuntimeDiskFull Reason = "runtime_disk_full"
+
 	// Agent process side: failure surfaced by the agent CLI / SDK as
 	// an error string. Classify(rawError) is responsible for picking
 	// the right sub-reason from the string. IsAgentError returns true
@@ -328,6 +336,7 @@ var allReasons = []Reason{
 	ReasonLocalDirectoryMissing,
 	ReasonInvalidTaskIdentity,
 	ReasonRuntimeAccessDenied,
+	ReasonRuntimeDiskFull,
 
 	// Agent process side: provider errors.
 	ReasonAgentProviderAuthOrAccess,

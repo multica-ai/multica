@@ -24,6 +24,7 @@ export const FAILURE_REASON_I18N_KEYS = {
   environment_prepare_failed: "environment_prepare_failed",
   invalid_task_identity: "invalid_task_identity",
   runtime_access_denied: "runtime_access_denied",
+  runtime_disk_full: "runtime_disk_full",
 
   // Agent process side — provider.
   "agent_error.provider_auth_or_access":
@@ -137,11 +138,13 @@ const CANCELLATION_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "user_cancelled",
 ]);
 
-// Failures a retry cannot fix until someone changes configuration: the
-// non-retryable auth, quota, config, model, CLI, and runtime-ownership
-// reasons documented in server/pkg/taskfailure.
+// Failures a retry cannot fix until someone changes configuration or frees
+// resources: the non-retryable auth, quota, config, model, CLI,
+// runtime-ownership, and runtime disk reasons documented in
+// server/pkg/taskfailure.
 const ACTION_REQUIRED_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "runtime_access_denied",
+  "runtime_disk_full",
   "agent_error.provider_auth_or_access",
   "agent_error.provider_quota_limit",
   "agent_error.missing_config",

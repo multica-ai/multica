@@ -298,6 +298,7 @@
       "runtime_cli_timeout": "运行时 CLI 超时",
       "environment_prepare_failed": "环境准备失败",
       "runtime_access_denied": "无运行时权限",
+      "runtime_disk_full": "磁盘已满",
       "local_directory_missing": "文件夹不存在",
       "agent_error_provider_auth_or_access": "认证失败",
       "agent_error_provider_quota_limit": "配额已用尽",

@@ -78,6 +78,7 @@
       "codex_semantic_inactivity": "The agent went idle and stopped before finishing. Please try again.",
       "runtime_offline": "The agent is offline right now, so it couldn't reply. Please try again once it's back online.",
       "runtime_access_denied": "This agent's private runtime isn't accessible. Make the runtime public, or bind the agent to an accessible runtime.",
+      "runtime_disk_full": "The machine running the agent was almost out of disk space, so this run was stopped to protect the other runs there. Free up disk space on that machine, then try again.",
       "runtime_recovery": "The agent restarted before it could finish. Please try again.",
       "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",
       "manual": "This reply was cancelled.",
