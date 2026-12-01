@@ -53,7 +53,7 @@ Gere uma chave de criptografia persistente:
 openssl rand -base64 32
 ```
 
-Armazene-a como `MULTICA_WEIXIN_SECRET_KEY` no servidor de API e reinicie o servidor. Use a mesma chave em todas as réplicas. Guarde-a junto aos segredos e backups da sua implantação; alterá-la impede a descriptografia das credenciais existentes e exige reconectar os bots. Sem essa chave, os controles de conexão ficam desativados. O Docker Compose repassa essa variável automaticamente.
+Armazene-a como `MULTICA_WEIXIN_SECRET_KEY` no servidor de API e reinicie o servidor. Sem essa chave, os controles de conexão ficam desativados. O Docker Compose repassa essa variável automaticamente. Use a mesma chave em todas as réplicas. Guarde-a junto aos segredos e backups da sua implantação; perdê-la ou substituí-la diretamente impede a descriptografia das credenciais existentes e exige reconectar os bots. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 O servidor de API precisa de acesso HTTPS de saída para `ilinkai.weixin.qq.com`, para os hosts regionais `*.weixin.qq.com` retornados pelo WeChat e para `novac2c.cdn.weixin.qq.com`. Não é necessário webhook público nem túnel de entrada. Os clientes de navegador recebem apenas o conteúdo de exibição do QR code e o status; credenciais do bot e contexto de resposta ficam criptografados em repouso no servidor.
 

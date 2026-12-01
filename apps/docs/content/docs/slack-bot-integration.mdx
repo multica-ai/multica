@@ -204,7 +204,7 @@ Generate one like this:
 openssl rand -base64 32
 ```
 
-Restart the API server, then connect the Slack app. Keep this key long-term: if it is rotated or lost, existing tokens can no longer be decrypted and the Bot must be reconnected.
+Restart the API server, then connect the Slack app. Keep this key long-term: if it is lost or replaced directly, existing tokens can no longer be decrypted and the Bot must be reconnected. To rotate it without reconnecting, deploy the retiring key in `MULTICA_SLACK_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 Account binding links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN` when unset; it must point to a Multica address members can reach.
 
