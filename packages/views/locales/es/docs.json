@@ -70,10 +70,6 @@
   "view_history": "Ver historial",
   "outline": "Esquema",
   "link_copied": "Enlace copiado",
-  "unavailable": {
-    "title": "Documentos no está activado en este espacio de trabajo",
-    "description": "Este espacio de trabajo no tiene Documentos activado."
-  },
   "comments": {
     "title": "Comentarios",
     "add": "Comentar",
