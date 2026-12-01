@@ -1594,7 +1594,7 @@ func TestValidateThinkingLevel_ClaudeFallbackPassesSavedLevelThrough(t *testing.
 	}
 }
 
-// Codex app-server pinned effort to a fixed enum until 0.138.0; from then on
+// Codex app-server pinned effort to a fixed enum until 0.138.0-alpha.4; from then on
 // any advertised value is accepted and validated by Codex per model.
 func TestCodexCLIThinkingLevelsByVersion(t *testing.T) {
 	t.Parallel()
@@ -1604,7 +1604,13 @@ func TestCodexCLIThinkingLevelsByVersion(t *testing.T) {
 	}{
 		{version: "0.100.0", want: codexFixedEffortVocabulary},
 		{version: "0.137.0", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.1", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.3", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.4", want: nil},
+		{version: "codex-cli 0.138.0-alpha.10", want: nil},
+		{version: "codex-cli 0.138.0-beta.1", want: nil},
 		{version: "0.138.0", want: nil},
+		{version: "codex-cli 0.139.0-alpha.1", want: nil},
 		{version: "0.167.2", want: nil},
 	} {
 		if got := codexCLIThinkingLevels(tc.version); !reflect.DeepEqual(got, tc.want) {

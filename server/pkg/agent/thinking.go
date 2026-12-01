@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -273,24 +275,64 @@ const (
 	// Codex 0.133.0 is the first stable release containing the request-only
 	// `default` sentinel added by openai/codex#23537.
 	minCodexExplicitStandardServiceTierVersion = "0.133.0"
-	// Codex 0.138.0 is the first release whose app-server accepts any
-	// non-empty effort the model advertises. Earlier `turn/start` schemas
-	// pin effort to codexFixedEffortVocabulary and reject anything else.
-	minCodexDynamicEffortVersion = "0.138.0"
+	// Codex 0.138.0-alpha.4 is the first build whose app-server accepts any
+	// non-empty effort the model advertises. Earlier `turn/start` schemas,
+	// including 0.138.0-alpha.1 through alpha.3, pin effort to
+	// codexFixedEffortVocabulary and reject anything else.
+	minCodexDynamicEffortVersion    = "0.138.0"
+	minCodexDynamicEffortPrerelease = "alpha.4"
 )
 
 // codexFixedEffortVocabulary is the effort enum Codex app-server accepted
-// before minCodexDynamicEffortVersion.
+// before 0.138.0-alpha.4 (see minCodexDynamicEffortVersion).
 var codexFixedEffortVocabulary = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
 
 // codexCLIThinkingLevels reports the effort vocabulary the installed Codex
 // binary enforces regardless of model: the fixed enum before
-// minCodexDynamicEffortVersion, otherwise nil (validated per model by Codex).
+// minCodexDynamicEffortVersion-minCodexDynamicEffortPrerelease, otherwise nil
+// (validated per model by Codex). parseSemver ignores pre-release suffixes, so
+// 0.138.0 pre-releases are ordered here per SemVer.
 func codexCLIThinkingLevels(version string) []string {
-	if codexVersionAtLeast(version, minCodexDynamicEffortVersion) {
+	fixed := slices.Clone(codexFixedEffortVocabulary)
+	if !codexVersionAtLeast(version, minCodexDynamicEffortVersion) {
+		return fixed
+	}
+	if codexVersionAtLeast(version, "0.138.1") {
 		return nil
 	}
-	return slices.Clone(codexFixedEffortVocabulary)
+	m := codexPrereleaseRe.FindStringSubmatch(version)
+	if m == nil || comparePrerelease(m[1], minCodexDynamicEffortPrerelease) >= 0 {
+		return nil
+	}
+	return fixed
+}
+
+var codexPrereleaseRe = regexp.MustCompile(`\d+\.\d+\.\d+-([0-9A-Za-z.-]+)`)
+
+// comparePrerelease orders two SemVer pre-release strings: identifiers are
+// compared left to right, numeric ones numerically and below alphanumeric
+// ones, and a shorter list sorts first when all shared identifiers match.
+func comparePrerelease(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		an, aErr := strconv.Atoi(as[i])
+		bn, bErr := strconv.Atoi(bs[i])
+		switch {
+		case aErr == nil && bErr == nil:
+			if c := cmp.Compare(an, bn); c != 0 {
+				return c
+			}
+		case aErr == nil:
+			return -1
+		case bErr == nil:
+			return 1
+		default:
+			if c := strings.Compare(as[i], bs[i]); c != 0 {
+				return c
+			}
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
 }
 
 // codexDebugModelsResponse mirrors the JSON shape emitted by
