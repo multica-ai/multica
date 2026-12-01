@@ -758,9 +758,17 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 // list it picks from (MUL-9913). Category names stay plain text, as in
 // writeIssueStatusCommand (MUL-7379); the duplicate mark's full command is
 // duplicateOfCommandLine in the command list.
+//
+// A duplicate is not a closed status that fits: the CLI and the server accept
+// --duplicate-of only with `cancelled`, so a custom `duplicate` / `wont_fix`
+// status would be rejected or leave no link (MUL-10467). The status-map form
+// picks from the map's (closed) entries, because writeIssueStatusCommand lists
+// no catalog there and "no custom statuses" cannot be told.
 const (
-	issueStatusClosedRule  = "- The work won't be done — out of scope, not reproducible, a duplicate → a status in the closed category that fits (`cancelled` when there are no custom statuses); comment why first, and mark a duplicate with `--duplicate-of` (see `## Available Commands`).\n"
-	issueStatusNoWriteRule = "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
+	issueStatusClosedRule          = "- The work won't be done — out of scope, not reproducible → comment why first, then a status in the closed category that fits (`cancelled` when there are no custom statuses)." + issueStatusDuplicateRule
+	issueStatusClosedRuleStatusMap = "- The work won't be done — out of scope, not reproducible → comment why first, then a closed-category status from the map that fits." + issueStatusDuplicateRule
+	issueStatusDuplicateRule       = " A duplicate → the same comment, then always `cancelled` with `--duplicate-of <original>`, even where a custom closed status looks closer (see `## Available Commands`).\n"
+	issueStatusNoWriteRule         = "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
 )
 
 // writeIssueStatusRulesForWorkflow replaces the built-in status rules for an
@@ -795,7 +803,7 @@ func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv
 	b.WriteString("`[Project workflow]` is this issue's status map. When your work changes where the issue stands, set the status whose meaning matches.\n\n")
 	b.WriteString("- Entering a status that hands off reassigns the issue and starts its handler's run: go there only once your part is done. A status you handle starts your run by itself — add no wakeup for that. A status without a handler hands nothing off: the work stays yours until it is delivered or reaches one that does.\n")
 	b.WriteString("- At a step you handle, follow its Routes line. Otherwise, delivered work goes to the status meaning delivered; leave done-category statuses to a human unless Routes leads there or the map has no delivered status.\n")
-	b.WriteString(issueStatusClosedRule)
+	b.WriteString(issueStatusClosedRuleStatusMap)
 	b.WriteString("- Work continues beyond this turn → leave the status.\n")
 	b.WriteString("- You cannot proceed without something you are missing → comment what is missing, then: at a done- or closed-category status, its send-back route if it has one; elsewhere `blocked` when the map has it, else your step's send-back route when it has one.\n")
 	if ctx.IsSquadLeader {
