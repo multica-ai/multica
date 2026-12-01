@@ -25,6 +25,7 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
 import { useT } from "../i18n";
+import { SegmentedToggle } from "../common/segmented-toggle";
 import {
   validateCliCallback,
   formatCliCallbackHost,
@@ -470,44 +471,18 @@ export function LoginPage({
             </Alert>
           )}
           {passwordAuthEnabled && (
-            <div
-              className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
-              role="tablist"
-              aria-label={t(($) => $.signin.method)}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeMode === "password"}
-                onClick={() => {
-                  setMode("password");
-                  setError("");
-                }}
-                className={
-                  activeMode === "password"
-                    ? "rounded bg-background px-3 py-1.5 text-body font-medium shadow-sm"
-                    : "rounded px-3 py-1.5 text-body text-muted-foreground hover:text-foreground"
-                }
-              >
-                {t(($) => $.signin.password_tab)}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeMode === "code"}
-                onClick={() => {
-                  setMode("code");
-                  setError("");
-                }}
-                className={
-                  activeMode === "code"
-                    ? "rounded bg-background px-3 py-1.5 text-body font-medium shadow-sm"
-                    : "rounded px-3 py-1.5 text-body text-muted-foreground hover:text-foreground"
-                }
-              >
-                {t(($) => $.signin.code_tab)}
-              </button>
-            </div>
+            <SegmentedToggle
+              value={activeMode}
+              options={[
+                ["password", t(($) => $.signin.password_tab)],
+                ["code", t(($) => $.signin.code_tab)],
+              ]}
+              onChange={(next) => {
+                setMode(next);
+                setError("");
+              }}
+              buttonClassName="px-3 py-1.5 text-body"
+            />
           )}
           <form
             id="login-form"

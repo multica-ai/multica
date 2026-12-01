@@ -808,7 +808,7 @@ describe("LoginPage", () => {
 
     it("hides the password method when the deployment does not enable it", () => {
       renderWithI18n(<LoginPage onSuccess={onSuccess} />);
-      expect(screen.queryByRole("tab", { name: /password/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^password$/i })).toBeNull();
       expect(screen.queryByLabelText(/password/i)).toBeNull();
     });
 
@@ -818,8 +818,8 @@ describe("LoginPage", () => {
       mockApiListWorkspaces.mockResolvedValue([]);
       renderWithI18n(<LoginPage onSuccess={onSuccess} />);
 
-      expect(screen.getByRole("tab", { name: /password/i })).toHaveAttribute(
-        "aria-selected",
+      expect(screen.getByRole("button", { name: /^password$/i })).toHaveAttribute(
+        "aria-pressed",
         "true",
       );
       expect(
@@ -846,7 +846,7 @@ describe("LoginPage", () => {
       renderWithI18n(<LoginPage onSuccess={onSuccess} />);
 
       const user = userEvent.setup();
-      await user.click(screen.getByRole("tab", { name: /email code/i }));
+      await user.click(screen.getByRole("button", { name: /email code/i }));
 
       expect(screen.queryByLabelText(/password/i)).toBeNull();
       expect(
