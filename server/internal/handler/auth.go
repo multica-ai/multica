@@ -86,6 +86,10 @@ type UserResponse struct {
 	OnboardedAt             *string         `json:"onboarded_at"`
 	OnboardingQuestionnaire json.RawMessage `json:"onboarding_questionnaire"`
 	ProfileDescription      string          `json:"profile_description"`
+	// HasPassword reports whether this account can sign in with a local
+	// password. Additive: clients that do not read it simply never offer
+	// password setup.
+	HasPassword bool `json:"has_password"`
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
@@ -122,6 +126,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		OnboardedAt:             timestampToPtr(u.OnboardedAt),
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
+		HasPassword:             u.PasswordHash.Valid,
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
@@ -259,10 +264,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return user, false, nil
 	}
 
-	name := email
-	if at := strings.Index(email, "@"); at > 0 {
-		name = email[:at]
-	}
+	name := defaultUserName(email)
 	created, err := h.Queries.CreateUser(ctx, db.CreateUserParams{
 		Name:  name,
 		Email: email,
@@ -271,6 +273,16 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return db.User{}, false, err
 	}
 	return created, true, nil
+}
+
+// defaultUserName derives a display name from the email local part, used when
+// an account is created without one (email-code signup, share-link
+// registration, bootstrap admin).
+func defaultUserName(email string) string {
+	if at := strings.Index(email, "@"); at > 0 {
+		return email[:at]
+	}
+	return email
 }
 
 // signupSourceFromRequest reads the attribution cookie the web frontend

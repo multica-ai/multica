@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -285,19 +286,57 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	plan, ok := h.prepareShareJoin(w, r, user.ID, user.Email, code)
+	if !ok {
+		return
+	}
+	result, ok := h.completeShareJoin(w, r, plan, user.ID, user.Email, nil)
+	if !ok {
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"member":         h.memberWithUserResponse(result.member, result.user),
+		"workspace_id":   uuidToString(result.link.WorkspaceID),
+		"workspace_slug": result.workspaceSlug,
+	})
+}
+
+// shareJoinPlan is the pre-transaction half of joining through a share link:
+// the link preview, the member-limit decision, and the seat-capacity intent
+// reserved for this joiner. Both the authenticated join and invite-link
+// registration use it so the two entry points share one admission path.
+type shareJoinPlan struct {
+	link          db.WorkspaceShareLink
+	limit         memberLimit
+	capacityToken uuid.UUID
+}
+
+// shareJoinResult is a committed join.
+type shareJoinResult struct {
+	user          db.User
+	member        db.Member
+	link          db.WorkspaceShareLink
+	workspaceSlug string
+}
+
+// prepareShareJoin validates the link and the joiner before any transaction
+// opens. It performs every check that needs Entitlements or Cloud reads so
+// nothing external runs while the admission lock is held.
+func (h *Handler) prepareShareJoin(w http.ResponseWriter, r *http.Request, userID pgtype.UUID, email, code string) (*shareJoinPlan, bool) {
 	linkPreview, err := h.Queries.GetActiveShareLinkByCode(r.Context(), code)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
-		return
+		return nil, false
 	}
 	if _, memberErr := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-		UserID: user.ID, WorkspaceID: linkPreview.WorkspaceID,
+		UserID: userID, WorkspaceID: linkPreview.WorkspaceID,
 	}); memberErr == nil {
 		writeError(w, http.StatusConflict, "you are already a member of this workspace")
-		return
+		return nil, false
 	} else if !errors.Is(memberErr, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
 
 	// A joiner who also holds a pending email invitation takes the slot that
@@ -306,65 +345,81 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	holdsInvitation := false
 	if h.Entitlements != nil {
 		pending, pendingErr := h.Queries.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
-			WorkspaceID: linkPreview.WorkspaceID, InviteeEmail: strings.ToLower(user.Email),
+			WorkspaceID: linkPreview.WorkspaceID, InviteeEmail: strings.ToLower(email),
 		})
 		if pendingErr != nil && !errors.Is(pendingErr, pgx.ErrNoRows) {
 			writeError(w, http.StatusInternalServerError, "failed to join workspace")
-			return
+			return nil, false
 		}
 		holdsInvitation = pendingErr == nil && roleTakesMemberSlot(pending.Role)
 	}
-	memberLimit, err := h.memberLimitFor(r.Context(), linkPreview.WorkspaceID, linkPreview.Role, holdsInvitation)
+	limit, err := h.memberLimitFor(r.Context(), linkPreview.WorkspaceID, linkPreview.Role, holdsInvitation)
 	if err != nil {
 		if errors.Is(err, errMemberLimitReached) {
 			writeMemberLimitReached(w)
-			return
+			return nil, false
 		}
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
 
 	var capacityToken uuid.UUID
 	if h.seatCapacityEnabled() {
-		capacityToken, err = h.beginShareJoinCapacity(r.Context(), uuid.UUID(linkPreview.WorkspaceID.Bytes), uuid.UUID(linkPreview.ID.Bytes), uuid.UUID(user.ID.Bytes))
+		capacityToken, err = h.beginShareJoinCapacity(r.Context(), uuid.UUID(linkPreview.WorkspaceID.Bytes), uuid.UUID(linkPreview.ID.Bytes), uuid.UUID(userID.Bytes))
 		if err != nil {
 			writeSeatCapacityError(w, err)
-			return
+			return nil, false
 		}
 	}
+	return &shareJoinPlan{link: linkPreview, limit: limit, capacityToken: capacityToken}, true
+}
 
+// errShareJoinEmailTaken marks a registration whose email was inserted by a
+// concurrent request between the pre-check and the transaction.
+var errShareJoinEmailTaken = errors.New("share-link registration email already registered")
+
+// shareJoinUserCreator inserts the account inside the join transaction.
+// Registration uses it so a failed join never leaves an orphan account behind.
+type shareJoinUserCreator func(context.Context, *db.Queries) (db.User, error)
+
+// completeShareJoin runs the transactional half of a share-link join and
+// publishes its effects after the commit. createUser is nil for an
+// authenticated join; registration passes a callback that inserts the account
+// under the same transaction.
+func (h *Handler) completeShareJoin(w http.ResponseWriter, r *http.Request, plan *shareJoinPlan, userID pgtype.UUID, email string, createUser shareJoinUserCreator) (*shareJoinResult, bool) {
+	ctx := r.Context()
 	// Open the transaction first, then atomically claim the link. The claim is
 	// a conditional UPDATE that revalidates active/not-expired/below-max_uses
 	// and increments use_count in one statement, so concurrent joins cannot
 	// exceed max_uses and a join cannot race past a revocation/expiry.
-	tx, err := h.TxStarter.Begin(r.Context())
+	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
-	defer tx.Rollback(r.Context())
+	defer tx.Rollback(ctx)
 
 	qtx := h.Queries.WithTx(tx)
-	if err := memberLimit.lock(r.Context(), qtx); err != nil {
-		h.compensateCapacityIntent(r.Context(), capacityToken)
+	if err := plan.limit.lock(ctx, qtx); err != nil {
+		h.compensateCapacityIntent(ctx, plan.capacityToken)
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
 
-	link, err := qtx.ClaimShareLinkByID(r.Context(), linkPreview.ID)
+	link, err := qtx.ClaimShareLinkByID(ctx, plan.link.ID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
-		return
+		return nil, false
 	}
 
 	// Check if already a member — if so, roll back the claimed use count.
-	_, memberErr := qtx.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-		UserID:      user.ID,
+	_, memberErr := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      userID,
 		WorkspaceID: link.WorkspaceID,
 	})
 	if memberErr == nil {
 		writeError(w, http.StatusConflict, "you are already a member of this workspace")
-		return
+		return nil, false
 	}
 
 	// Settle a matching pending email invitation in the same transaction
@@ -377,16 +432,16 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	// idx_invitation_unique_pending guarantees at most one pending row per
 	// (workspace, email).
 	var settledInvitationID pgtype.UUID
-	pendingInv, pendingErr := qtx.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
+	pendingInv, pendingErr := qtx.GetPendingInvitationByEmail(ctx, db.GetPendingInvitationByEmailParams{
 		WorkspaceID:  link.WorkspaceID,
-		InviteeEmail: strings.ToLower(user.Email),
+		InviteeEmail: strings.ToLower(email),
 	})
 	switch {
 	case pendingErr == nil:
 		// AcceptInvitation re-checks status='pending' under the row lock, so
 		// a decline concluded concurrently leaves nothing to settle and the
 		// join still proceeds.
-		settled, settleErr := qtx.AcceptInvitation(r.Context(), pendingInv.ID)
+		settled, settleErr := qtx.AcceptInvitation(ctx, pendingInv.ID)
 		switch {
 		case settleErr == nil:
 			settledInvitationID = settled.ID
@@ -394,57 +449,79 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 			// Concluded elsewhere in between; its own path released the seat.
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to join workspace")
-			return
+			return nil, false
 		}
 	case errors.Is(pendingErr, pgx.ErrNoRows):
 		// No pending invitation for this email — the common case.
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
 
 	// A joiner whose pending member invitation was settled above takes the
 	// slot that invitation held, as accepting it would; otherwise the join is
 	// a new slot.
-	memberLimit.reserved = settledInvitationID.Valid && roleTakesMemberSlot(pendingInv.Role)
-	limitAdmission, err := memberLimit.admit(r.Context(), qtx)
+	plan.limit.reserved = settledInvitationID.Valid && roleTakesMemberSlot(pendingInv.Role)
+	limitAdmission, err := plan.limit.admit(ctx, qtx)
 	if err != nil {
-		_ = tx.Rollback(r.Context())
-		h.compensateCapacityIntent(r.Context(), capacityToken)
+		_ = tx.Rollback(ctx)
+		h.compensateCapacityIntent(ctx, plan.capacityToken)
 		if errors.Is(err, errMemberLimitReached) {
-			limitAdmission.record(r.Context())
+			limitAdmission.record(ctx)
 			writeMemberLimitReached(w)
-			return
+			return nil, false
 		}
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
 
-	member, err := qtx.CreateMember(r.Context(), db.CreateMemberParams{
+	var user db.User
+	if createUser != nil {
+		user, err = createUser(ctx, qtx)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			h.compensateCapacityIntent(ctx, plan.capacityToken)
+			if errors.Is(err, errShareJoinEmailTaken) {
+				writeError(w, http.StatusConflict, "an account with this email already exists; sign in to join this workspace")
+				return nil, false
+			}
+			slog.Warn("create share-link account failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to create account")
+			return nil, false
+		}
+	} else {
+		user, err = qtx.GetUser(ctx, userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load user")
+			return nil, false
+		}
+	}
+
+	member, err := qtx.CreateMember(ctx, db.CreateMemberParams{
 		WorkspaceID: link.WorkspaceID,
 		UserID:      user.ID,
 		Role:        link.Role,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
-			h.compensateCapacityIntent(r.Context(), capacityToken)
+			h.compensateCapacityIntent(ctx, plan.capacityToken)
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
-			return
+			return nil, false
 		}
 		writeError(w, http.StatusInternalServerError, "failed to create membership")
-		return
+		return nil, false
 	}
 
 	// Mark onboarded. A failure here must roll the whole join back, otherwise a
 	// first-time user could become a member while still blocked by onboarding.
-	if _, err := qtx.MarkUserOnboarded(r.Context(), user.ID); err != nil {
+	if _, err := qtx.MarkUserOnboarded(ctx, user.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to finalize onboarding")
-		return
+		return nil, false
 	}
-	if capacityToken != uuid.Nil {
-		if err := transitionCapacityIntentToConfirm(r.Context(), qtx, capacityToken, uuid.UUID(member.ID.Bytes), seatcapacity.ActionClaimShareJoin); err != nil {
+	if plan.capacityToken != uuid.Nil {
+		if err := transitionCapacityIntentToConfirm(ctx, qtx, plan.capacityToken, uuid.UUID(member.ID.Bytes), seatcapacity.ActionClaimShareJoin); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to join workspace")
-			return
+			return nil, false
 		}
 	}
 	if settledInvitationID.Valid && h.seatCapacityEnabled() {
@@ -452,55 +529,55 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		// mode); the share join's own confirmed claim now covers the seat,
 		// so release the invitation's reservation instead of double-charging
 		// the workspace for one joining user.
-		if err := enqueueCapacityRelease(r.Context(), qtx, uuid.UUID(link.WorkspaceID.Bytes), uuid.UUID(settledInvitationID.Bytes)); err != nil {
+		if err := enqueueCapacityRelease(ctx, qtx, uuid.UUID(link.WorkspaceID.Bytes), uuid.UUID(settledInvitationID.Bytes)); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to join workspace")
-			return
+			return nil, false
 		}
 	}
 
-	if err := tx.Commit(r.Context()); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
-		return
+		return nil, false
 	}
-	limitAdmission.record(r.Context())
-	if capacityToken != uuid.Nil {
-		h.confirmCapacityIntent(r.Context(), uuid.UUID(link.WorkspaceID.Bytes), capacityToken, uuid.UUID(member.ID.Bytes))
+	limitAdmission.record(ctx)
+	if plan.capacityToken != uuid.Nil {
+		h.confirmCapacityIntent(ctx, uuid.UUID(link.WorkspaceID.Bytes), plan.capacityToken, uuid.UUID(member.ID.Bytes))
 	}
 	if settledInvitationID.Valid && h.seatCapacityEnabled() {
 		// Best-effort immediate release of the settled invitation's
 		// reservation; if the capacity service is unavailable the enqueued
 		// release above is retried by the outbox worker.
-		h.compensateCapacityIntent(r.Context(), uuid.UUID(settledInvitationID.Bytes))
+		h.compensateCapacityIntent(ctx, uuid.UUID(settledInvitationID.Bytes))
 	}
 
 	wsID := uuidToString(link.WorkspaceID)
-	slog.Info("user joined via share link", "user_id", userID, "workspace_id", wsID)
+	slog.Info("user joined via share link", "user_id", uuidToString(user.ID), "workspace_id", wsID)
 
-	ws, err := h.Queries.GetWorkspace(r.Context(), link.WorkspaceID)
 	wsSlug := ""
-	if err == nil {
+	if ws, err := h.Queries.GetWorkspace(ctx, link.WorkspaceID); err == nil {
 		wsSlug = ws.Slug
 	}
 
 	memberResp := h.memberWithUserResponse(member, user)
-	h.publish(protocol.EventMemberAdded, wsID, "member", userID, map[string]any{
+	h.publish(protocol.EventMemberAdded, wsID, "member", uuidToString(user.ID), map[string]any{
 		"member": memberResp,
 	})
 	if settledInvitationID.Valid {
 		// Same signal the accept path sends: workspace admins refresh their
 		// pending-invitation list, and the joiner's own clients converge.
-		h.publish(protocol.EventInvitationAccepted, wsID, "member", userID, map[string]any{
+		h.publish(protocol.EventInvitationAccepted, wsID, "member", uuidToString(user.ID), map[string]any{
 			"invitation_id": uuidToString(settledInvitationID),
 			"member":        memberResp,
 		})
 	}
-	h.notifyDaemonWorkspacesChanged(userID)
+	h.notifyDaemonWorkspacesChanged(uuidToString(user.ID))
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"member":         memberResp,
-		"workspace_id":   wsID,
-		"workspace_slug": wsSlug,
-	})
+	return &shareJoinResult{
+		user:          user,
+		member:        member,
+		link:          link,
+		workspaceSlug: wsSlug,
+	}, true
 }
 
 func shareLinkToResponse(link db.WorkspaceShareLink) ShareLinkResponse {

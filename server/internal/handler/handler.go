@@ -77,6 +77,10 @@ type Config struct {
 	AllowSignup         bool
 	AllowedEmails       []string
 	AllowedEmailDomains []string
+	// PasswordAuthEnabled enables self-hosted email/password sign-in,
+	// invite-link registration, and password setup. Off by default so the
+	// managed cloud and existing deployments keep their current sign-in flows.
+	PasswordAuthEnabled bool
 	// DisableWorkspaceCreation, when true, makes POST /api/workspaces return
 	// 403 for every caller. There is no role/owner exception because the repo
 	// has no platform-admin concept; operators bootstrap the workspace with
