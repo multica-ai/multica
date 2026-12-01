@@ -53,14 +53,57 @@ const TABLE = [
   "| #9250 PATH key | none | 100 |",
 ].join("\n");
 
+// jsdom never lays out, so its observers never report. This one reports when
+// told to, to every observer at once, as a browser does after layout.
+const observers: [ResizeObserverCallback, Element[]][] = [];
+class ReportingResizeObserver {
+  targets: Element[] = [];
+  constructor(callback: ResizeObserverCallback) {
+    observers.push([callback, this.targets]);
+  }
+  observe(target: Element) {
+    this.targets.push(target);
+  }
+  unobserve(target: Element) {
+    this.targets.splice(this.targets.indexOf(target), 1);
+  }
+  disconnect() {
+    this.targets.length = 0;
+  }
+}
+function reportSizes() {
+  act(() =>
+    observers.forEach(([notify, targets]) =>
+      notify(
+        targets.map((target) => ({ target }) as ResizeObserverEntry),
+        {} as ResizeObserver,
+      ),
+    ),
+  );
+}
+
+// Renders, then lets the observers report the first layout.
+function renderContent(content: string) {
+  const view = render(<RichContent content={content} />);
+  reportSizes();
+  return view;
+}
+
 function renderTable() {
-  const view = render(<RichContent content={TABLE} />);
+  const view = renderContent(TABLE);
   const table = view.container.querySelector("table");
   if (!table) throw new Error("table not rendered");
   return { ...view, table };
 }
 
+beforeEach(() => {
+  observers.length = 0;
+  vi.stubGlobal("ResizeObserver", ReportingResizeObserver);
+});
+
 afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
   window.localStorage.clear();
   copyText.mockClear();
 });
@@ -122,13 +165,11 @@ describe("RichTable", () => {
     const natural = { "max-content": [500, 260, 90], "min-content": [200, 330, 64] };
     let available = 800;
     let measured: string[][] = [];
-    const observed: [ResizeObserverCallback, Element[]][] = [];
     const restores: (() => void)[] = [];
 
     beforeEach(() => {
       available = 800;
       measured = [];
-      observed.length = 0;
       natural["min-content"] = [200, 330, 64];
       // Records, at each measurement, how every table on the page is sized.
       const rect = vi
@@ -141,25 +182,7 @@ describe("RichTable", () => {
           return { width: natural[size]?.[this.cellIndex] ?? 0 } as DOMRect;
         });
       const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => available);
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          targets: Element[] = [];
-          constructor(callback: ResizeObserverCallback) {
-            observed.push([callback, this.targets]);
-          }
-          observe(target: Element) {
-            this.targets.push(target);
-          }
-          unobserve(target: Element) {
-            this.targets.splice(this.targets.indexOf(target), 1);
-          }
-          disconnect() {
-            this.targets.length = 0;
-          }
-        },
-      );
-      restores.push(rect.mockRestore, clientWidth.mockRestore, vi.unstubAllGlobals);
+      restores.push(rect.mockRestore, clientWidth.mockRestore);
     });
 
     afterEach(() => {
@@ -169,14 +192,7 @@ describe("RichTable", () => {
 
     const resizeTo = (width: number) => {
       available = width;
-      act(() =>
-        observed.forEach(([notify, targets]) =>
-          notify(
-            targets.map((target) => ({ target }) as ResizeObserverEntry),
-            {} as ResizeObserver,
-          ),
-        ),
-      );
+      reportSizes();
     };
     const cols = (table: HTMLTableElement) =>
       Array.from(table.querySelectorAll<HTMLElement>("colgroup col"), (col) => col.style.width);
@@ -199,8 +215,29 @@ describe("RichTable", () => {
       expect(measured).toHaveLength(2);
     });
 
-    it("measures every table that starts to overflow in one pass", () => {
+    it("reads no layout while tables mount, then fits them in one pass", () => {
+      available = 560;
+      const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      restores.push(reads.mockRestore);
       const { container } = render(<RichContent content={[TABLE, TABLE.replace("Intro", "Outro")].join("\n\n")} />);
+      // Mounting measured neither the columns nor the resize handles' edges.
+      expect(measured).toEqual([]);
+      expect(reads).not.toHaveBeenCalled();
+
+      reportSizes();
+      // Each content size is read with both tables already lifted to it.
+      expect(measured).toEqual([
+        ["min-content", "min-content"],
+        ["min-content", "min-content"],
+        ["max-content", "max-content"],
+        ["max-content", "max-content"],
+      ]);
+      for (const table of container.querySelectorAll("table")) expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+      expect(reads).toHaveBeenCalled();
+    });
+
+    it("measures every table that starts to overflow in one pass", () => {
+      const { container } = renderContent([TABLE, TABLE.replace("Intro", "Outro")].join("\n\n"));
       const tables = Array.from(container.querySelectorAll("table"));
       expect(tables).toHaveLength(2);
       measured = [];

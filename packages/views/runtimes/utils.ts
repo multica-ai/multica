@@ -303,10 +303,11 @@ const MODEL_PRICING: Record<
   "gpt-5.3-codex":      { input: 1.75, output: 14,   cacheRead: 0.175, cacheWrite: 1.75 },
 
   // -- Google: https://ai.google.dev/gemini-api/docs/pricing (2026-10-19;
-  //    Gemini 4 Neon and Hydrogen 2026-11-23).
+  //    Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and Carbon
+  //    2026-12-01).
   //    Standard API-equivalent token estimates, not subscription charges.
-  //    Argon's intro rate ends 2026-11-30; Flash 3.6/3.8, Robotics and
-  //    3.8 TTS promotions end 2026-12-31. Update the static rows at expiry.
+  //    Flash 3.6/3.8, Robotics and 3.8 TTS promotions end 2026-12-31.
+  //    Update the static rows at expiry.
   //    Google's deprecations page documents 3.5 Flash -> 3.6 and 3.7 -> 3.8
   //    routing; those aliases use their destination's current rate.
   //    Pro uses the <=200K request tier; totals lack per-request context
@@ -318,9 +319,8 @@ const MODEL_PRICING: Record<
   //    cannot distinguish their rates. Mirror server/internal/metrics/pricing.go. --
   "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
-  "gemini-4-argon": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-  // Gemini 4 Carbon shares Argon's intro rate through 2026-11-30 (checked 2026-11-11).
-  "gemini-4-carbon": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
   "gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   "gemini-3.7-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   "gemini-3.6-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -527,10 +527,7 @@ const MODEL_PRICING: Record<
   //    is the bill, so Cursor rows use it even where it differs from the
   //    vendor rows above — except temporary promotional rates, which are not
   //    used: GPT-5.6 Sol keeps its $5 / $30 list rate (Fast at 2x) rather
-  //    than the sheet's promo price, and Gemini 4 Carbon its $4 / $20 rate
-  //    from 2026-12-01 rather than the introductory $2 / $10 (the bare
-  //    gemini-4-carbon row above still carries the intro rate). Keys are the
-  //    Cursor base id left by `cursorBaseModel`, which drops the effort / thinking / fast
+  //    than the sheet's promo price. Keys are the Cursor base id left by `cursorBaseModel`, which drops the effort / thinking / fast
   //    variant parts — effort and thinking don't change per-token rates.
   //    A `-fast` row exists only where a Fast rate is published: on Cursor's
   //    sheet, or (where Cursor offers a Fast variant its sheet doesn't price)

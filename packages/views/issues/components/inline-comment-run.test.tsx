@@ -525,8 +525,21 @@ describe("InlineCommentRun", () => {
         if (!clipped(el)) return style;
         return { overflowX: "hidden", overflowY: "hidden" } as CSSStyleDeclaration;
       });
+      // An observer reports an element's size once after layout, as browsers do.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe(target: Element) {
+            queueMicrotask(() => this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver));
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
     });
     afterEach(() => {
+      vi.unstubAllGlobals();
       vi.mocked(window.getComputedStyle).mockRestore();
       for (const [key, descriptor] of Object.entries(descriptors)) {
         if (descriptor) Object.defineProperty(Element.prototype, key, descriptor);
@@ -547,7 +560,7 @@ describe("InlineCommentRun", () => {
 
       rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" }, true);
       await screen.findByText("Completed");
-      expect(status()).toHaveAttribute("tabindex", "0");
+      await waitFor(() => expect(status()).toHaveAttribute("tabindex", "0"));
 
       (document.activeElement as HTMLElement).blur();
       await user.tab();

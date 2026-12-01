@@ -443,8 +443,8 @@ describe("estimateCost", () => {
     const cases = [
       { model: "gemini-4-neon", input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
       { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
-      { model: "gemini-4-argon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-      { model: "gemini-4-carbon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+      { model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+      { model: "gemini-4-carbon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
       { model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.7-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.6-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -493,8 +493,8 @@ describe("estimateCost", () => {
       ["Gemini 3.5 Flash", "gemini-3.5-flash", 0.75],
       ["Gemini 3.5 Flash-Lite", "gemini-3.5-flash-lite", 0.3],
       ["Gemini 3.1 Pro", "gemini-3.1-pro", 2],
-      ["Gemini 4 Argon", "gemini-4-argon", 2],
-      ["Gemini 4 Carbon", "gemini-4-carbon", 2],
+      ["Gemini 4 Argon", "gemini-4-argon", 4],
+      ["Gemini 4 Carbon", "gemini-4-carbon", 4],
       ["Gemini 4 Neon", "gemini-4-neon", 3],
       ["Gemini 4 Hydrogen", "gemini-4-hydrogen", 1.5],
     ] as const) {
@@ -889,7 +889,6 @@ describe("estimateCost", () => {
     expect(cost("gemini-4-argon-medium")).toBeCloseTo(2 + 10 + 0.1, 5);
     expect(cost("gemini-4-hydrogen-high")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
     expect(cost("gemini-4-hydrogen-xhigh")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
-    // Cursor's post-intro Carbon rate, not the bare row's $2 / $10 intro rate.
     expect(cost("gemini-4-carbon-medium")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("muse-wonder-1.0-minimal")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("kimi-k3-max")).toBeCloseTo(3 + 15 + 0.3, 5);

@@ -299,6 +299,18 @@ describe("TruncatedTooltip focusable", () => {
     expect(text).not.toHaveAttribute("tabindex");
   });
 
+  it("measures once the observer first reports, not while mounting", () => {
+    const scrollWidth = vi.spyOn(Element.prototype, "scrollWidth", "get");
+    try {
+      renderWithTooltips(<Panel />);
+      expect(scrollWidth).not.toHaveBeenCalled();
+      act(() => triggerResizeObservers());
+      expect(scrollWidth).toHaveBeenCalled();
+    } finally {
+      scrollWidth.mockRestore();
+    }
+  });
+
   it("keeps the trigger's own ref and classes", () => {
     let node: HTMLElement | null = null;
     renderWithTooltips(
