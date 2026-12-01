@@ -770,6 +770,13 @@ type Daemon struct {
 	// deleted bare clone and an unrelated `not empty` cleanup failure.
 	bgSyncs sync.WaitGroup
 
+	// diskGuard tracks free space on the workspaces root's filesystem and the
+	// running tasks it may stop; see disk_guard.go. diskSpace overrides the
+	// free-space probe in tests. gcRequests asks gcLoop for an early pass.
+	diskGuard  diskGuard
+	diskSpace  func(path string) (free, total uint64, err error)
+	gcRequests chan struct{}
+
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
@@ -848,6 +855,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		reregisterNextAttempt:       make(map[string]time.Time),
 		reregisterLastCompletedAt:   make(map[string]time.Time),
 		cancelPollInterval:          5 * time.Second,
+		gcRequests:                  make(chan struct{}, 1),
 		taskSlotWait:                taskSlotWaitTimeout,
 		taskSupplementPollInterval:  defaultTaskSupplementPollInterval,
 		taskSupplementReadyInterval: defaultTaskSupplementReadyInterval,
@@ -2229,6 +2237,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
 	go d.gcLoop(ctx)
+	go d.diskGuardLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
@@ -2239,7 +2248,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// readiness wait blocks on, so success is reported only after startup
 	// actually completed, not merely because the health port came up.
 	d.ready.Store(true)
-	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, auto-update, token-renewal); health now reporting ready")
+	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, disk-guard, auto-update, token-renewal); health now reporting ready")
 	err = d.pollLoop(ctx, taskWakeups)
 	d.logger.Debug("daemon main loop returning", "error", err)
 	return err
@@ -5642,6 +5651,16 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			continue
 		}
 
+		// Claim nothing while the workspaces disk is short on space; queued
+		// tasks wait on the server. Runtimes woken meanwhile stay noted, so
+		// the first claim after recovery still force-rechecks them.
+		if d.diskGuard.underPressure() {
+			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+				return
+			}
+			continue
+		}
+
 		// Acquire at least one slot (blocking briefly), then grab any other free
 		// slots so a single batch claim can fill them all.
 		slotWait := d.taskSlotWait
@@ -6166,20 +6185,32 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	if resolveRootErr != nil {
 		taskLog.Error("resolve stable task env root", "error", resolveRootErr)
 	}
+	// Registered before the active-root guards below so it runs after they
+	// are released; the GC decision it reuses skips active roots.
+	finalEnvRoot := resolvedEnvRoot
+	defer func() { d.reclaimFinishedAutopilotRunRoot(ctx, task, finalEnvRoot, taskLog) }()
+	diskRoots := []string{resolvedEnvRoot}
 	if resolvedEnvRoot != "" {
 		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
 	if task.PriorWorkDir != "" {
 		if priorRoot := filepath.Dir(task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
 			defer d.markActiveEnvRoot(priorRoot)()
+			diskRoots = append(diskRoots, priorRoot)
 		}
 	}
+
+	// The disk pressure guard may stop this task; its cause on diskCtx tells
+	// that stop apart from every other cancellation below.
+	diskCtx, diskStop := context.WithCancelCause(ctx)
+	defer diskStop(nil)
+	defer d.diskGuard.track(task.ID, diskGuardTask{source: diskSourceForTask(task), roots: diskRoots, cancel: diskStop})()
 
 	// Create a cancellable context so we can interrupt the running agent
 	// when the server signals the task should stop — either the task reached
 	// a terminal state (completed/failed/cancelled) or the task row is
 	// deleted (404).
-	runCtx, runCancel := context.WithCancel(ctx)
+	runCtx, runCancel := context.WithCancel(diskCtx)
 	defer runCancel()
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
@@ -6199,6 +6230,9 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	}()
 
 	result, err := d.runner.run(runCtx, task, provider, slot.index, taskLog)
+	if result.EnvRoot != "" {
+		finalEnvRoot = result.EnvRoot
+	}
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -6250,6 +6284,31 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		}
 		return
 	default:
+	}
+
+	if stop, stopped := diskPressureStopFromContext(diskCtx); stopped {
+		taskLog.Warn("task stopped by the disk pressure guard", "source", stop.source.describe(), "error", err)
+		reason := taskfailure.ReasonRuntimeDiskFull.String()
+		message := stop.Error()
+		// Cleanup uncertainty blocks automatic restarts; it must not be
+		// replaced by the disk reason.
+		if result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+			reason = result.FailureReason
+			message = result.Comment + "; " + message
+		}
+		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
+			kind:             terminalTaskReportFail,
+			taskID:           task.ID,
+			errorMessage:     message,
+			branchName:       result.BranchName,
+			workDir:          result.WorkDir,
+			durableWorkDir:   result.DurableWorkDir,
+			failureReason:    reason,
+			retiredSessionID: result.RetiredSessionID,
+		}); failErr != nil {
+			taskLog.Error("fail task callback failed", "error", failErr)
+		}
+		return
 	}
 
 	if err != nil {

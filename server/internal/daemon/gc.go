@@ -58,8 +58,34 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			d.runGC(ctx)
+		case <-d.gcRequests:
+			d.logger.Info("gc: running an early pass for disk pressure")
+			d.runGC(ctx)
 		}
 	}
+}
+
+// requestGC asks gcLoop for an early pass. Requests made while one is already
+// pending coalesce into it.
+func (d *Daemon) requestGC() {
+	select {
+	case d.gcRequests <- struct{}{}:
+	default:
+	}
+}
+
+// artifactRetentionElapsed reports whether a task completed at completedAt has
+// outlived the artifact retention. Under disk pressure any completed task
+// qualifies: artifacts are regenerable, and the space is needed now. An
+// explicit MULTICA_GC_ARTIFACT_TTL=0 keeps artifacts even then.
+func (d *Daemon) artifactRetentionElapsed(completedAt time.Time) bool {
+	if d.cfg.GCArtifactTTL <= 0 || completedAt.IsZero() {
+		return false
+	}
+	if d.diskGuard.underPressure() {
+		return true
+	}
+	return time.Since(completedAt) > d.cfg.GCArtifactTTL
 }
 
 // gcStats accumulates byte counts and per-pattern hit counts for one GC cycle.
@@ -412,7 +438,7 @@ func (d *Daemon) applyGCActionWithChatMeta(ctx context.Context, taskDir string, 
 		// The completed-task TTL can be configured shorter than the artifact
 		// TTL. Removing the home must not accelerate other artifact cleanup.
 		meta, err := execenv.ReadGCMeta(taskDir)
-		if err == nil && d.cfg.GCArtifactTTL > 0 && !meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > d.cfg.GCArtifactTTL {
+		if err == nil && d.artifactRetentionElapsed(meta.CompletedAt) {
 			removed, bytes, perPattern := d.cleanTaskArtifacts(ctx, taskDir, d.cfg.GCArtifactPatterns)
 			recordArtifactCleanup(stats, removed, bytes, perPattern)
 		}
@@ -521,13 +547,10 @@ func (d *Daemon) taskDirGCDecision(ctx context.Context, taskDir string) (gcActio
 // task data does. The isActiveEnvRoot short-circuit above and the env-root
 // reservation in applyGCAction still keep a running task's cache intact.
 func (d *Daemon) applyManagedArtifactFallback(taskDir string, meta *execenv.GCMeta, action gcAction) gcAction {
-	if action != gcActionSkip || d.cfg.GCArtifactTTL <= 0 {
-		return action
-	}
 	// A zero CompletedAt means the task never reported completion through
 	// WriteGCMeta. Leave those to the per-kind legacy handling rather than
 	// guessing from an unrelated clock.
-	if meta.CompletedAt.IsZero() || time.Since(meta.CompletedAt) <= d.cfg.GCArtifactTTL {
+	if action != gcActionSkip || !d.artifactRetentionElapsed(meta.CompletedAt) {
 		return action
 	}
 	// completed_at never moves again for a task that stays non-terminal, so
@@ -675,7 +698,7 @@ func (d *Daemon) gcDecisionIssueResult(taskDir string, meta *execenv.GCMeta, res
 		return gcActionClean, gcRemovalDetails{reason: "completed task retention expired", status: result.Status, retention: d.cfg.GCCompletedTaskTTL}
 	}
 
-	if d.cfg.GCArtifactTTL > 0 && !meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > d.cfg.GCArtifactTTL {
+	if d.artifactRetentionElapsed(meta.CompletedAt) {
 		return gcActionCleanArtifacts, gcRemovalDetails{}
 	}
 
@@ -795,7 +818,7 @@ func (d *Daemon) gcDecisionDoc(taskDir string, meta *execenv.GCMeta) (gcAction, 
 	if idle > d.cfg.GCTTL {
 		return gcActionClean, gcRemovalDetails{reason: "idle doc env retention expired", retention: d.cfg.GCTTL}
 	}
-	if d.cfg.GCArtifactTTL > 0 && idle > d.cfg.GCArtifactTTL {
+	if d.artifactRetentionElapsed(meta.CompletedAt) {
 		return gcActionCleanArtifacts, gcRemovalDetails{}
 	}
 	return gcActionSkip, gcRemovalDetails{}
@@ -835,6 +858,50 @@ func (d *Daemon) gcDecisionAutopilotRun(ctx context.Context, taskDir string, met
 		return gcActionClean, gcRemovalDetails{reason: "autopilot run finished", status: status.Status}
 	}
 	return gcActionSkip, gcRemovalDetails{}
+}
+
+const (
+	autopilotRunReclaimAttempts   = 3
+	autopilotRunReclaimRetryDelay = 2 * time.Second
+)
+
+// reclaimFinishedAutopilotRunRoot removes a run-only autopilot task's env root
+// as soon as the server reports the run terminal, instead of at the next GC
+// pass. A frequently firing autopilot otherwise piles up one directory per run
+// for up to GCInterval. The run settles shortly after its task is reported, so
+// the check is retried briefly; a run still in flight (including one waiting
+// on an automatic retry) is left to the periodic pass.
+func (d *Daemon) reclaimFinishedAutopilotRunRoot(ctx context.Context, task Task, envRoot string, taskLog *slog.Logger) {
+	if !d.cfg.GCEnabled || d.client == nil || task.AutopilotRunID == "" || envRoot == "" {
+		return
+	}
+	if assignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); assignment != nil && !assignment.UsesWorktree() {
+		return
+	}
+	meta, ok := gcMetaForTask(task)
+	if !ok || meta.Kind != execenv.GCKindAutopilotRun {
+		return
+	}
+	for attempt := range autopilotRunReclaimAttempts {
+		if attempt > 0 && sleepWithContext(ctx, autopilotRunReclaimRetryDelay) != nil {
+			return
+		}
+		if d.isActiveEnvRoot(envRoot) || d.environments.servesFrom(envRoot) {
+			return
+		}
+		action, removal := d.gcDecisionAutopilotRun(ctx, envRoot, &meta)
+		switch action {
+		case gcActionClean:
+			if d.applyGCActionWithChatMeta(ctx, envRoot, action, &gcStats{byPattern: map[string]int{}}, &meta, removal) == 0 {
+				taskLog.Debug("finished autopilot run root not reclaimed; the periodic GC pass will retry", "env_root", envRoot)
+			}
+			return
+		case gcActionSkip:
+			continue
+		default:
+			return
+		}
+	}
 }
 
 // isAutopilotRunTerminal mirrors the run.status CHECK in

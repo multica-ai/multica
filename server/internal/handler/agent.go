@@ -574,6 +574,7 @@ type AgentTaskResponse struct {
 	ChatIntro                bool                 `json:"chat_intro,omitempty"`                  // legacy compatibility for historical is_agent_intro sessions; new agent creation no longer creates these chats
 	AutopilotRunID           string               `json:"autopilot_run_id,omitempty"`            // non-empty for autopilot-spawned tasks
 	AutopilotID              string               `json:"autopilot_id,omitempty"`                // autopilot that spawned this task
+	OriginAutopilotID        string               `json:"origin_autopilot_id,omitempty"`         // autopilot that created this task's issue (create_issue mode); the daemon uses it to attribute disk usage
 	AutopilotTitle           string               `json:"autopilot_title,omitempty"`             // autopilot title used as task context
 	AutopilotDescription     string               `json:"autopilot_description,omitempty"`       // autopilot description used as task prompt
 	AutopilotSource          string               `json:"autopilot_source,omitempty"`            // manual, schedule, webhook, or api

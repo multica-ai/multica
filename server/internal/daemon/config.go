@@ -89,6 +89,12 @@ const (
 	// reclaimed on liveness and never touch this knob.
 	DefaultGCTaskTempLegacyTTL     = time.Duration(0)
 	DefaultAutoUpdateCheckInterval = 6 * time.Hour // how often the daemon polls GitHub for a newer CLI release
+	// Disk pressure guard defaults (see disk_guard.go). Each threshold is
+	// additionally capped at a fraction of the disk so small disks are not held
+	// permanently below it.
+	DefaultDiskLowFreeGB      = 20
+	DefaultDiskCriticalFreeGB = 5
+	DefaultDiskCheckInterval  = 30 * time.Second
 )
 
 // DefaultGCArtifactPatterns lists basename matches that the GC loop treats as
@@ -127,6 +133,9 @@ type Config struct {
 	GCHermesMemoryTTL              time.Duration         // reclaim a per-agent Hermes memory store (<profile dir>/hermes-state/<agent>/<profile>) untouched for at least this long, so a deleted agent's memory does not sit on disk forever (default: 90d, set 0 to disable)
 	GCHermesSessionTTL             time.Duration         // reclaim a per-conversation Hermes session store (<profile dir>/hermes-sessions/<agent>/<profile>/<conversation>) untouched for at least this long, so a done or abandoned conversation's transcript does not accumulate forever (default: 14d, set 0 to disable)
 	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
+	DiskLowFreeGB                  int                   // below this much free space (GiB, capped at 10% of the disk) on the workspaces root's filesystem, stop claiming tasks and run GC early (default: 20; 0 disables)
+	DiskCriticalFreeGB             int                   // below this much free space (GiB, capped at 3% of the disk), stop the running tasks of the source using the most disk (default: 5; 0 disables)
+	DiskCheckInterval              time.Duration         // how often the disk pressure guard checks free space (default: 30s)
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
@@ -612,6 +621,28 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	gcRepoMaintenanceEnabled := boolFromEnv("MULTICA_GC_REPO_MAINTENANCE_ENABLED", true)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
 
+	diskLowFreeGB, err := intFromEnv("MULTICA_DAEMON_DISK_LOW_FREE_GB", DefaultDiskLowFreeGB)
+	if err != nil {
+		return Config{}, err
+	}
+	diskCriticalFreeGB, err := intFromEnv("MULTICA_DAEMON_DISK_CRITICAL_FREE_GB", DefaultDiskCriticalFreeGB)
+	if err != nil {
+		return Config{}, err
+	}
+	if diskLowFreeGB < 0 || diskCriticalFreeGB < 0 {
+		return Config{}, fmt.Errorf("MULTICA_DAEMON_DISK_LOW_FREE_GB and MULTICA_DAEMON_DISK_CRITICAL_FREE_GB must not be negative")
+	}
+	if diskLowFreeGB > 0 && diskCriticalFreeGB > diskLowFreeGB {
+		return Config{}, fmt.Errorf("MULTICA_DAEMON_DISK_CRITICAL_FREE_GB (%d) must not exceed MULTICA_DAEMON_DISK_LOW_FREE_GB (%d)", diskCriticalFreeGB, diskLowFreeGB)
+	}
+	diskCheckInterval, err := durationFromEnv("MULTICA_DAEMON_DISK_CHECK_INTERVAL", DefaultDiskCheckInterval)
+	if err != nil {
+		return Config{}, err
+	}
+	if diskCheckInterval <= 0 {
+		diskCheckInterval = DefaultDiskCheckInterval
+	}
+
 	// Auto-update config: default -> env override -> CLI override.
 	//
 	// Default is opt-in on Multica Cloud (api.multica.ai) and opt-out for
@@ -666,6 +697,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCHermesMemoryTTL:               gcHermesMemoryTTL,
 		GCHermesSessionTTL:              gcHermesSessionTTL,
 		GCTaskTempLegacyTTL:             gcTaskTempLegacyTTL,
+		DiskLowFreeGB:                   diskLowFreeGB,
+		DiskCriticalFreeGB:              diskCriticalFreeGB,
+		DiskCheckInterval:               diskCheckInterval,
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		AutoReloadEnabled:               autoReloadEnabled,
