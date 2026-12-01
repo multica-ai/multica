@@ -75,6 +75,7 @@
       "codex_semantic_inactivity": "AI 代理長時間無響應，已停止。請重試。",
       "runtime_offline": "AI 代理當前離線，暫時無法回覆。等它恢復線上後再試。",
       "runtime_access_denied": "無法存取此 AI 代理的私有執行時。請將該執行時設為公開，或將 AI 代理綁定到可存取的執行時。",
+      "runtime_disk_full": "執行 AI 代理的那臺機器磁碟空間幾乎用盡，為保護該機器上的其他執行，這次執行已被停止。請清出該機器的磁碟空間後再試一次。",
       "runtime_recovery": "AI 代理在完成前重啟了。請重試。",
       "runtime_access_revoked": "執行時訪問已撤銷。請先將 AI 代理繫結到可用的執行時，再開始新的執行。",
       "manual": "這次回覆已取消。",
