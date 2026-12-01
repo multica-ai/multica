@@ -156,6 +156,23 @@ describe("createLiveEndFollow", () => {
     expect(follow.onScroll(300)).toBe(false);
   });
 
+  it("attributes a notch whose device-pixel rounding overshoots the budget", () => {
+    // Scroll offsets are rounded to device pixels, so a 25px notch can move
+    // 25.3333px at 150% scaling. Without the slack the overshoot made the whole
+    // notch look like system movement and pinned it back to the live end.
+    const { follow } = makeFollow();
+    follow.input(25);
+    expect(follow.onScroll(25.3333)).toBe(false);
+    expect(follow.isFollowing()).toBe(true);
+  });
+
+  it("still pins a displacement more than one pixel past the budget", () => {
+    const { follow } = makeFollow();
+    follow.input(25);
+    expect(follow.onScroll(27)).toBe(true);
+    expect(follow.isFollowing()).toBe(true);
+  });
+
   it("releases for wheel notches spaced past the intent window", () => {
     // A discrete mouse wheel at reading pace: one notch per event, far more
     // than the window apart. Attributed displacement accumulates across

@@ -38,6 +38,10 @@
 // `atBottomThreshold`, so both judges of "at the bottom" agree.
 export const FOLLOW_EDGE_THRESHOLD = 120;
 
+// Device-pixel rounding can make a notch move slightly more than its input
+// budget; up to this much overshoot still counts as reader motion.
+const SUBPIXEL_SLACK = 1;
+
 // Maximum gap between an input and its confirming scroll, or between scrolls
 // in confirmed motion. DOM wiring normally clears unconfirmed input sooner,
 // after the next animation frame.
@@ -235,9 +239,10 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       }
       if (moved > 0 && inputFresh() && awayBudget > 0) {
         const attributed = Math.min(awayBudget, moved);
+        const overshoot = moved - attributed;
         awayBudget -= attributed;
         // Touch displacement need not match finger travel pixel-for-pixel.
-        if (touchHeld || attributed === moved) {
+        if (touchHeld || overshoot <= SUBPIXEL_SLACK) {
           awayTaken += moved;
           motionDirection = 1;
           motionSource = touchHeld ? "touch" : "input";
@@ -250,8 +255,9 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
         }
       } else if (moved < 0 && inputFresh() && towardBudget > 0) {
         const attributed = Math.min(towardBudget, -moved);
+        const overshoot = -moved - attributed;
         towardBudget -= attributed;
-        if (touchHeld || attributed === -moved) {
+        if (touchHeld || overshoot <= SUBPIXEL_SLACK) {
           awayTaken = Math.max(0, awayTaken + moved);
           motionDirection = -1;
           motionSource = touchHeld ? "touch" : "input";
