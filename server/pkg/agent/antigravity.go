@@ -94,6 +94,7 @@ func antigravityToolInput(parameters map[string]any) map[string]any {
 		{"CommandLine", "command", false},
 		{"AbsolutePath", "file_path", false},
 		{"TargetFile", "file_path", false},
+		{"Path", "file_path", false},
 		{"CodeContent", "content", true},
 		{"TargetContent", "old_string", true},
 		{"ReplacementContent", "new_string", true},

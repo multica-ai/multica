@@ -194,7 +194,7 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
-## External integrations
+## External integrations [#external-integrations]
 
 | Integration | Variable | Description |
 |---|---|---|

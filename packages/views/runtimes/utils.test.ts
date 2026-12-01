@@ -397,14 +397,15 @@ describe("estimateCost", () => {
 
   it("prices current Codex models per OpenAI's official cache-aware rates", () => {
     // OpenAI's standard short-context rates. 5.6 is the first OpenAI generation to bill
-    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.1
-    // Sol and Terra use 0.05x), cacheWrite = 1.25x
+    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.2 Sol,
+    // GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x), cacheWrite = 1.25x
     // input. Cover every model x every token category so a wrong cache rate
     // can't hide behind an input-only assertion. `total` is 1M of each of the
     // four categories priced at its own rate.
     const cases = [
       { model: "gpt-6-astra", input: 10, cacheRead: 1, cacheWrite: 12.5, output: 50, total: 73.5 },
       { model: "gpt-6.1-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
+      { model: "gpt-6.2-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
       { model: "gpt-6.1-terra", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, total: 7.3 },
       { model: "gpt-6-sol", input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 10, total: 14.7 },
       { model: "gpt-6-luna", input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5, total: 0.735 },
@@ -442,8 +443,8 @@ describe("estimateCost", () => {
     const cases = [
       { model: "gemini-4-neon", input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
       { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
-      { model: "gemini-4-argon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-      { model: "gemini-4-carbon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+      { model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+      { model: "gemini-4-carbon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
       { model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.7-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.6-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -492,8 +493,8 @@ describe("estimateCost", () => {
       ["Gemini 3.5 Flash", "gemini-3.5-flash", 0.75],
       ["Gemini 3.5 Flash-Lite", "gemini-3.5-flash-lite", 0.3],
       ["Gemini 3.1 Pro", "gemini-3.1-pro", 2],
-      ["Gemini 4 Argon", "gemini-4-argon", 2],
-      ["Gemini 4 Carbon", "gemini-4-carbon", 2],
+      ["Gemini 4 Argon", "gemini-4-argon", 4],
+      ["Gemini 4 Carbon", "gemini-4-carbon", 4],
       ["Gemini 4 Neon", "gemini-4-neon", 3],
       ["Gemini 4 Hydrogen", "gemini-4-hydrogen", 1.5],
     ] as const) {
@@ -652,7 +653,12 @@ describe("estimateCost", () => {
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {
-    for (const model of ["openai:gpt-6.1-sol", "openai/gpt-6.1-sol", "gpt-6.1-sol[1m]"]) {
+    for (const model of [
+      "openai:gpt-6.1-sol",
+      "openai/gpt-6.1-sol",
+      "gpt-6.1-sol[1m]",
+      "oai/gpt-6.2-sol",
+    ]) {
       expect(isModelPriced(model, "codex")).toBe(true);
       expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
     }
@@ -690,6 +696,8 @@ describe("estimateCost", () => {
     expect(isModelPriced("gpt-5-6-sol")).toBe(false);
     expect(isModelPriced("gpt-6-astra")).toBe(true);
     expect(isModelPriced("gpt-6-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6.2-sol-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-sol-pro")).toBe(false);
     expect(isModelPriced("gpt-6-1-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-terra-pro")).toBe(false);
@@ -881,7 +889,6 @@ describe("estimateCost", () => {
     expect(cost("gemini-4-argon-medium")).toBeCloseTo(2 + 10 + 0.1, 5);
     expect(cost("gemini-4-hydrogen-high")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
     expect(cost("gemini-4-hydrogen-xhigh")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
-    // Cursor's post-intro Carbon rate, not the bare row's $2 / $10 intro rate.
     expect(cost("gemini-4-carbon-medium")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("muse-wonder-1.0-minimal")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("kimi-k3-max")).toBeCloseTo(3 + 15 + 0.3, 5);
