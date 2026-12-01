@@ -322,7 +322,7 @@ O `make dev` detecta automaticamente seu ambiente (checkout principal ou worktre
 de variáveis de ambiente, instala as dependências, configura o banco de dados, executa as migrações
 e inicia todos os serviços.
 
-Consulte o [Guia de contribuição](https://multica.ai/docs/pt-BR/developers/contributing) para ver o fluxo completo, suporte a worktrees, testes e
+Consulte [CONTRIBUTING.md](CONTRIBUTING.md) para ver o fluxo completo, suporte a worktrees, testes e
 solução de problemas. O cliente iOS fica em [`apps/mobile/`](apps/mobile/) — o
 [guia para iPhone](https://multica.ai/docs/pt-BR/mobile-app#instalando-no-seu-iphone) explica como compilá-lo para o seu próprio dispositivo.
 
