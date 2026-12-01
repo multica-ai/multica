@@ -107,7 +107,7 @@ describe("annotation draft submission through the real composer", () => {
     await waitFor(() => expect(preview).toHaveBeenCalledWith("issue", expected, description ? undefined : "root", undefined));
     expect(popup(input).getByText("Will send with saved annotations (2) and draft text.")).toBeVisible();
     fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expected, undefined, undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expected, undefined, undefined, undefined, undefined));
     await waitFor(() => expect(useCommentDraftStore.getState().drafts[draftKey]).toBeUndefined());
     expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
     // Acceptance must also release the selection dismissal/submission lock.
@@ -130,7 +130,7 @@ describe("annotation draft submission through the real composer", () => {
       (input as HTMLElement & { editor: Editor }).editor.commands.setContent("Fast send", { contentType: "markdown" });
     });
     fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("> Child text\n\nFast send", undefined, undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("> Child text\n\nFast send", undefined, undefined, undefined, undefined));
     await waitFor(() => expect(useCommentDraftStore.getState().drafts[draftKey]).toBeUndefined());
     expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
   });
@@ -164,7 +164,7 @@ describe("annotation draft submission through the real composer", () => {
     const edit = await screen.findByRole("textbox", { name: "Comment" });
     await type(edit, "Updated existing note");
     fireEvent.keyDown(edit, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("> Child text\n\nUpdated existing note", undefined, undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("> Child text\n\nUpdated existing note", undefined, undefined, undefined, undefined));
   });
 
   it("keeps failed sends in the persisted draft and retries without duplicating the annotation", async () => {
@@ -200,7 +200,7 @@ describe("annotation draft submission through the real composer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The source changed or is unavailable");
     expect(input).toHaveTextContent("Retain this instruction");
     fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(composeAnnotatedReply("", [first, { ...saved("pending", "Child text"), sourceCommentId: "child", note: "Retain this instruction" }]), undefined, undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(composeAnnotatedReply("", [first, { ...saved("pending", "Child text"), sourceCommentId: "child", note: "Retain this instruction" }]), undefined, undefined, undefined, undefined));
   });
 
   it("blocks an extra annotation at the quota, while an existing annotation can still be saved and sent", async () => {
@@ -255,7 +255,7 @@ describe("annotation draft submission through the real composer", () => {
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /Won't start this time/ }));
       fireEvent.click(within(view.container).getByRole("button", { name: "Send" }));
     }
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(sendFrom === "popup" ? "> Child text\n\nPlease revise" : "Root reply body", undefined, [agentId], undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(sendFrom === "popup" ? "> Child text\n\nPlease revise" : "Root reply body", undefined, [agentId], undefined, undefined));
   });
 
   it("saves the note but respects the lower composer's in-flight upload gate", async () => {

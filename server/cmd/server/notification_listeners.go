@@ -817,10 +817,11 @@ func notifyMentionedMembers(
 			continue
 		}
 		if m.Type == "member" {
-			if _, err := util.ParseUUID(m.ID); err != nil {
+			id, err := util.ParseUUID(m.ID)
+			if err != nil {
 				continue
 			}
-			reach(m.ID, inbox.MentionViaMember)
+			reach(util.UUIDToString(id), inbox.MentionViaMember)
 		}
 	}
 
@@ -1184,11 +1185,29 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		// does not also get its `new_comment`, so one comment is one
 		// notification. A member who muted mentions still gets the comment.
 		mentions := parseMentions(commentContent)
-		mentioned := map[string]bool{}
+		exclude := map[string]bool{e.ActorID: true}
 		if len(mentions) > 0 {
-			skip := map[string]bool{e.ActorID: true}
-			mentioned = notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
-				issueTitle, commentContent, skip, commentDetails)
+			if len(e.SuppressedCommentMemberIDs) > 0 {
+				// Only silence directly mentioned members, including members who
+				// would otherwise get the same comment through a subscription.
+				suppressed := make(map[string]bool, len(e.SuppressedCommentMemberIDs))
+				for _, id := range e.SuppressedCommentMemberIDs {
+					suppressed[id] = true
+				}
+				for _, m := range mentions {
+					if m.Type != "member" {
+						continue
+					}
+					id, err := util.ParseUUID(m.ID)
+					if err == nil && suppressed[util.UUIDToString(id)] {
+						exclude[util.UUIDToString(id)] = true
+					}
+				}
+			}
+			for id := range notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
+				issueTitle, commentContent, exclude, commentDetails) {
+				exclude[id] = true
+			}
 		}
 
 		newCommentDetails := commentDetails
@@ -1197,7 +1216,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		}
 
 		notifySubscribers(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
-			mentioned, "new_comment", "info",
+			exclude, "new_comment", "info",
 			issueTitle, commentContent,
 			newCommentDetails)
 

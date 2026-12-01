@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -1444,6 +1445,8 @@ type CreateCommentRequest struct {
 	ParentID         *string  `json:"parent_id"`
 	AttachmentIDs    []string `json:"attachment_ids"`
 	SuppressAgentIDs []string `json:"suppress_agent_ids"`
+	// SuppressMemberIDs skips notifications for these directly mentioned members.
+	SuppressMemberIDs []string `json:"suppress_member_ids"`
 	// SteerTaskIDs are the running turns the author chose to add this comment
 	// to, instead of starting a follow-up run for their agents. A turn that
 	// has ended, or cannot take additional input, is never swapped for another
@@ -1730,6 +1733,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	suppressMemberIDs, ok := parseUUIDSliceOrBadRequest(w, req.SuppressMemberIDs, "suppress_member_ids")
+	if !ok {
+		return
+	}
 	steerTaskIDs, ok := parseUUIDSliceOrBadRequest(w, req.SteerTaskIDs, "steer_task_ids")
 	if !ok {
 		return
@@ -1968,13 +1975,24 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
-	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
-		"comment":             resp,
-		"issue_title":         issue.Title,
-		"issue_assignee_type": textToPtr(issue.AssigneeType),
-		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
-		"issue_status":        issue.Status,
-		"issue_revision":      created.IssueRevision,
+	suppressedMembers := make([]string, 0, len(suppressMemberIDs))
+	for _, id := range suppressMemberIDs {
+		suppressedMembers = append(suppressedMembers, uuidToString(id))
+	}
+	h.Bus.Publish(events.Event{
+		Type:                       protocol.EventCommentCreated,
+		WorkspaceID:                uuidToString(issue.WorkspaceID),
+		ActorType:                  authorType,
+		ActorID:                    authorID,
+		SuppressedCommentMemberIDs: suppressedMembers,
+		Payload: map[string]any{
+			"comment":             resp,
+			"issue_title":         issue.Title,
+			"issue_assignee_type": textToPtr(issue.AssigneeType),
+			"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
+			"issue_status":        issue.Status,
+			"issue_revision":      created.IssueRevision,
+		},
 	})
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
