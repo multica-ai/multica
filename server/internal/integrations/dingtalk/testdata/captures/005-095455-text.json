@@ -1,0 +1,38 @@
+{
+  "atUsers": [
+    {
+      "dingtalkId": "<dingtalkId-1>"
+    }
+  ],
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694924,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-5>",
+  "msgtype": "text",
+  "openThreadId": "<conversationId-1>",
+  "originalMsgId": "<originalMsgId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>",
+  "text": {
+    "content": " 这能看见吗",
+    "isReplyMsg": true,
+    "repliedMsg": {
+      "content": {
+        "summary": "Alice:[消息]\nAlice:[消息]\nAlice:[语音]\nAlice:[视频]",
+        "title": "群聊的聊天记录"
+      },
+      "createdAt": 1796146899502,
+      "msgId": "<originalMsgId-1>",
+      "msgType": "chatRecord",
+      "senderId": "<senderId-1>"
+    }
+  }
+}

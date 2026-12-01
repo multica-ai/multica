@@ -74,11 +74,11 @@ func TestInboundFromCallback_QuotedFallbackKinds(t *testing.T) {
 		{name: "sender id omitted without nickname", kind: "text", senderID: "platform author", content: botCallbackRepliedContent{Text: "selected"}, want: "> selected"},
 		{name: "unknown kind with text", content: botCallbackRepliedContent{Text: "selected"}, want: "> [quoted content unavailable]"},
 		{name: "empty unknown", want: "> [quoted content unavailable]"},
-		{name: "named file", kind: "file", content: botCallbackRepliedContent{FileName: "notes.txt"}, want: "> [File: notes.txt]"},
-		{name: "unnamed file", kind: "file", want: "> [File]"},
-		{name: "recognized audio", kind: "audio", content: botCallbackRepliedContent{Recognition: "spoken words"}, want: "> spoken words"},
-		{name: "unrecognized audio", kind: "audio", want: "> [Audio message]"},
-		{name: "video", kind: "video", want: "> [Video message]"},
+		{name: "named file", kind: "file", content: botCallbackRepliedContent{FileName: "notes.txt"}, want: "> [File unavailable: notes.txt]"},
+		{name: "unnamed file", kind: "file", want: "> [File unavailable]"},
+		{name: "recognized audio", kind: "audio", content: botCallbackRepliedContent{Recognition: "spoken words"}, want: "> [Audio unavailable]\n> Voice transcript: spoken words"},
+		{name: "unrecognized audio", kind: "audio", want: "> [Audio unavailable]"},
+		{name: "video", kind: "video", want: "> [Video unavailable]"},
 		{name: "unavailable picture with summary", kind: "picture", content: botCallbackRepliedContent{Text: "selected caption"}, want: "> [Image unavailable]\n> [quoted content unavailable]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,7 +126,7 @@ func TestDingTalkQuotedRichTextMissingMediaKeepsNodeOrder(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, media := renderDingTalkQuotedRichText(tc.content, 0)
+			body, media := renderDingTalkQuotedRichText(tc.content)
 			var indexes []int
 			for _, resource := range media {
 				indexes = append(indexes, resource.InlineIndex)

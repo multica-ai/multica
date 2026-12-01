@@ -404,7 +404,7 @@ func TestInboundFromCallback_QuotedPictureUsesNestedMediaAndOriginalIDFallback(t
 	cb.Text.IsReplyMsg = true
 	cb.Text.RepliedMsg = &botCallbackRepliedMessage{
 		MsgType: "picture", SenderNick: "Alice [Image]",
-		Content: botCallbackRepliedContent{DownloadCode: "dl-1", PictureDownloadCode: "pdl-1"},
+		Content: botCallbackRepliedContent{DownloadCode: "dl-1"},
 	}
 
 	msg, ok := inboundFromCallback(cb, "appkey-A")
@@ -421,7 +421,7 @@ func TestInboundFromCallback_QuotedPictureUsesNestedMediaAndOriginalIDFallback(t
 	if err != nil || len(raw.Media) != 1 {
 		t.Fatalf("quoted picture media = %+v, err=%v", raw.Media, err)
 	}
-	if resource := raw.Media[0]; resource.Ref != "dl-1" || resource.Alt != "pdl-1" || resource.InlineIndex != 0 {
+	if resource := raw.Media[0]; resource.Ref != "dl-1" || resource.kind() != channel.MsgTypeImage || resource.InlineIndex != 0 {
 		t.Fatalf("quoted picture resource = %+v", resource)
 	}
 }
@@ -462,7 +462,7 @@ func TestInboundFromCallback_QuotedRichTextPreservesTextAndImageOrder(t *testing
 			{Text: "literal [Image] before"},
 			{Type: "picture", DownloadCode: "dl-1"},
 			{Text: "\nafter"},
-			{Type: "picture", PictureDownloadCode: "pdl-2"},
+			{Type: "picture", DownloadCode: "dl-2"},
 		}},
 	}
 
@@ -479,7 +479,7 @@ func TestInboundFromCallback_QuotedRichTextPreservesTextAndImageOrder(t *testing
 		t.Fatalf("quoted rich-text media = %+v, err=%v", raw.Media, err)
 	}
 	if raw.Media[0].Ref != "dl-1" || raw.Media[0].InlineIndex != 1 ||
-		raw.Media[1].Ref != "pdl-2" || raw.Media[1].InlineIndex != 2 {
+		raw.Media[1].Ref != "dl-2" || raw.Media[1].InlineIndex != 2 {
 		t.Fatalf("quoted rich-text resources = %+v", raw.Media)
 	}
 }
@@ -706,7 +706,7 @@ func TestInboundFromCallback_PictureCarriesResolverMetadata(t *testing.T) {
 		t.Fatalf("picture message = %+v, ok=%v", msg, ok)
 	}
 	raw, err := decodeDingTalkRaw(msg)
-	if err != nil || len(raw.Media) != 1 || raw.Media[0].Ref != "dl-1" || raw.Media[0].Alt != "pdl-1" {
+	if err != nil || len(raw.Media) != 1 || raw.Media[0].Ref != "dl-1" || raw.Media[0].kind() != channel.MsgTypeImage {
 		t.Fatalf("raw media = %+v, err=%v", raw.Media, err)
 	}
 }
@@ -968,9 +968,9 @@ func TestInboundFromCallback_NonTextReplyKindsKeepQuotedContext(t *testing.T) {
 		msgType     string
 		currentText string
 	}{
-		{name: "audio", msgType: "audio", currentText: "[Audio message]"},
-		{name: "video", msgType: "video", currentText: "[Video message]"},
-		{name: "file", msgType: "file", currentText: "[File]"},
+		{name: "audio", msgType: "audio", currentText: "[Audio unavailable]"},
+		{name: "video", msgType: "video", currentText: "[Video unavailable]"},
+		{name: "file", msgType: "file", currentText: "[File unavailable]"},
 		{name: "unknown", msgType: "location", currentText: "[Unsupported DingTalk message]"},
 	}
 	for _, tt := range tests {

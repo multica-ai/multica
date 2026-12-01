@@ -1,0 +1,23 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "downloadCode": "<downloadCode-17>",
+    "fileId": "<fileId-5>",
+    "fileName": "中文文件名-测试报告.txt",
+    "spaceId": "<spaceId-1>"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147963967,
+  "isAdmin": true,
+  "msgId": "<msgId-31>",
+  "msgtype": "file",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

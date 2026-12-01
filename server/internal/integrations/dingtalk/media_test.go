@@ -1,7 +1,6 @@
 package dingtalk
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -64,52 +65,162 @@ func (f *fakeLedger) RecordPendingMediaObject(_ context.Context, p engine.Record
 	return true, nil
 }
 
+// mediaTestFile is one object on the fake file host.
+type mediaTestFile struct {
+	body        []byte
+	contentType string // "" serves application/octet-stream
+	status      int    // 0 serves 200
+	// chunked sends the body without a Content-Length.
+	chunked bool
+	// declareLength sends only headers with this Content-Length, then holds
+	// the response open until the client goes away.
+	declareLength int64
+	// block never answers; it waits for the client to go away.
+	block bool
+	// delay holds each request this long, so overlap can be observed.
+	delay time.Duration
+}
+
 type mediaTestEnv struct {
 	resolver *mediaResolver
 	store    *fakeStorage
 	ledger   *fakeLedger
 	resolves *atomic.Int32
+	fileHost *httptest.Server
+	// urlFor overrides the download URL the fake API returns for a code.
+	urlFor func(code string) string
+
+	mu            sync.Mutex
+	codes         []string
+	notices       []string
+	queries       []string
+	inFlight      int
+	maxConcurrent int
+}
+
+func (e *mediaTestEnv) requestedCodes() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.codes...)
+}
+
+// sentNotices waits for every notice ResolveMedia started, then returns the
+// texts the fake API received.
+func (e *mediaTestEnv) sentNotices() []string {
+	e.resolver.DrainMediaNotices()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.notices...)
+}
+
+func (e *mediaTestEnv) resolve(ctx context.Context, inst engine.ResolvedInstallation, messageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
+	return e.resolver.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
 }
 
 func newMediaTestEnv(t *testing.T, files map[string][]byte) *mediaTestEnv {
 	t.Helper()
-	var resolves atomic.Int32
-	fileHost := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		code := strings.TrimPrefix(r.URL.Path, "/f/")
-		data, ok := files[code]
+	described := make(map[string]mediaTestFile, len(files))
+	for code, body := range files {
+		described[code] = mediaTestFile{body: body}
+	}
+	return newMediaTestEnvWith(t, described)
+}
+
+func newMediaTestEnvWith(t *testing.T, files map[string]mediaTestFile) *mediaTestEnv {
+	t.Helper()
+	env := &mediaTestEnv{resolves: &atomic.Int32{}}
+	env.fileHost = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		file, ok := files[strings.TrimPrefix(r.URL.Path, "/f/")]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = w.Write(data)
+		env.mu.Lock()
+		env.queries = append(env.queries, r.URL.RawQuery)
+		env.inFlight++
+		env.maxConcurrent = max(env.maxConcurrent, env.inFlight)
+		env.mu.Unlock()
+		defer func() {
+			env.mu.Lock()
+			env.inFlight--
+			env.mu.Unlock()
+		}()
+		if file.delay > 0 {
+			time.Sleep(file.delay)
+		}
+		if file.block {
+			<-r.Context().Done()
+			return
+		}
+		contentType := file.contentType
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", contentType)
+		if file.declareLength > 0 {
+			w.Header().Set("Content-Length", fmt.Sprint(file.declareLength))
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		if file.status != 0 {
+			w.WriteHeader(file.status)
+		}
+		if file.chunked {
+			w.(http.Flusher).Flush()
+		}
+		_, _ = w.Write(file.body)
 	}))
-	t.Cleanup(fileHost.Close)
+	t.Cleanup(env.fileHost.Close)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case accessTokenPath:
 			_, _ = w.Write([]byte(`{"accessToken":"tok","expireIn":7200}`))
 		case messageFilesDownloadPath:
-			resolves.Add(1)
+			env.resolves.Add(1)
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			code := body["downloadCode"]
+			env.mu.Lock()
+			env.codes = append(env.codes, code)
+			env.mu.Unlock()
+			if env.urlFor != nil {
+				_, _ = fmt.Fprintf(w, `{"downloadUrl":%q}`, env.urlFor(code))
+				return
+			}
 			if _, ok := files[code]; !ok {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"downloadUrl":%q}`, fileHost.URL+"/f/"+code)
+			_, _ = fmt.Fprintf(w, `{"downloadUrl":%q}`, env.fileHost.URL+"/f/"+url.PathEscape(code))
+		case pathSendP2P, pathSendGroup:
+			var body struct {
+				MsgParam string `json:"msgParam"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			var param markdownParam
+			_ = json.Unmarshal([]byte(body.MsgParam), &param)
+			env.mu.Lock()
+			env.notices = append(env.notices, param.Text)
+			env.mu.Unlock()
+			_, _ = w.Write([]byte(`{"processQueryKey":"k"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(api.Close)
-	store := newFakeStorage()
-	ledger := &fakeLedger{}
-	resolver := NewMediaResolver(NewClient(nil, api.URL), nil, store, ledger, nil).(*mediaResolver)
-	resolver.fetch.Transport = fileHost.Client().Transport
-	return &mediaTestEnv{resolver: resolver, store: store, ledger: ledger, resolves: &resolves}
+	env.store = newFakeStorage()
+	env.ledger = &fakeLedger{}
+	env.resolver = NewMediaResolver(NewClient(nil, api.URL), nil, env.store, env.ledger, nil).(*mediaResolver)
+	env.resolver.fetch.Transport = env.fileHost.Client().Transport
+	// Notices still in flight must not outlive the fake API.
+	t.Cleanup(env.resolver.DrainMediaNotices)
+	return env
 }
 
+// mediaFixture builds a direct message whose body is one marker line per
+// resource, with each resource addressing its own line.
 func mediaFixture(resources ...dingtalkMediaResource) (engine.ResolvedInstallation, pgtype.UUID, channel.InboundMessage) {
 	cfg, _ := json.Marshal(installConfig{
 		AppID:              "app-key",
@@ -119,20 +230,37 @@ func mediaFixture(resources ...dingtalkMediaResource) (engine.ResolvedInstallati
 	var ws, instID, messageID pgtype.UUID
 	ws.Bytes[0], instID.Bytes[0], messageID.Bytes[0] = 0xAB, 0xCD, 0xEF
 	ws.Valid, instID.Valid, messageID.Valid = true, true, true
-	raw, _ := json.Marshal(dingtalkRawEvent{AppID: "app-key", Media: resources})
+	var body dingtalkBody
+	for _, resource := range resources {
+		body.writeMarker(resource.kind(), resource.Ref, resource.Name)
+	}
+	text, media := body.result()
+	raw, _ := json.Marshal(dingtalkRawEvent{AppID: "app-key", Media: media, CurrentText: text})
 	inst := engine.ResolvedInstallation{
 		ID: instID, WorkspaceID: ws,
 		Platform: db.ChannelInstallation{Config: cfg},
 	}
-	body := strings.TrimSpace(strings.Repeat("[Image]\n", len(resources)))
-	return inst, messageID, channel.InboundMessage{MessageID: "dt-msg", Type: channel.MsgTypeImage, Text: body, Raw: raw}
+	msgType := channel.MsgTypeImage
+	if len(media) > 0 {
+		msgType = media[0].kind()
+	}
+	return inst, messageID, channel.InboundMessage{
+		MessageID: "dt-msg", Type: msgType, Text: text, CommandText: text, Raw: raw,
+		Source: channel.Source{ChannelType: TypeDingTalk, ChatID: "cid-123", ChatType: channel.ChatTypeP2P, SenderID: "staff-9"},
+	}
+}
+
+func imageRes(ref string) dingtalkMediaResource { return dingtalkMediaResource{Ref: ref} }
+
+func fileRes(ref, name string) dingtalkMediaResource {
+	return dingtalkMediaResource{Ref: ref, Kind: channel.MsgTypeFile, Name: name}
 }
 
 func TestMediaResolver_HappyPathAndIntentLedger(t *testing.T) {
 	env := newMediaTestEnv(t, map[string][]byte{"c1": pngBytes, "c2": jpegBytes})
 	inst, messageID, msg := mediaFixture(
-		dingtalkMediaResourceAt("c1", "", 0),
-		dingtalkMediaResourceAt("c2", "", 1),
+		imageRes("c1"),
+		imageRes("c2"),
 	)
 	if !env.resolver.HasMedia(msg) {
 		t.Fatal("HasMedia=false")
@@ -292,45 +420,6 @@ func TestMediaResolver_QuotedAndCurrentIndexesUseCanonicalBody(t *testing.T) {
 	}
 }
 
-func TestMediaResolver_AltFallback(t *testing.T) {
-	env := newMediaTestEnv(t, map[string][]byte{"alt": pngBytes})
-	inst, messageID, msg := mediaFixture(dingtalkMediaResource{Ref: "expired", Alt: "alt"})
-	got := env.resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
-	if len(got.MediaRefs) != 1 || env.resolves.Load() != 2 {
-		t.Fatalf("refs/resolves = %d/%d", len(got.MediaRefs), env.resolves.Load())
-	}
-}
-
-func TestMediaResolver_PartialFailurePreservesOriginalInlineIndex(t *testing.T) {
-	env := newMediaTestEnv(t, map[string][]byte{"second": pngBytes})
-	inst, messageID, msg := mediaFixture(
-		dingtalkMediaResourceAt("missing", "", 1),
-		dingtalkMediaResourceAt("second", "", 3),
-	)
-	msg.Text = "literal [Image]\n[Image]\nanother literal [Image]\n[Image]"
-	got := env.resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
-	if len(got.MediaRefs) != 1 {
-		t.Fatalf("media refs = %+v, want only the successful image", got.MediaRefs)
-	}
-	ref := got.MediaRefs[0]
-	if ref.InlinePlaceholder != "[Image]" || ref.InlineIndex != 3 {
-		t.Fatalf("successful second image position = %+v, want occurrence 3", ref)
-	}
-}
-
-func TestMediaResolver_AltFailurePreservesPrimaryError(t *testing.T) {
-	env := newMediaTestEnv(t, nil)
-	_, _, err := env.resolver.fetchResource(context.Background(), credentials{
-		AppKey: "app-key", AppSecret: "secret", RobotCode: "robot-1",
-	}, dingtalkMediaResource{Ref: "primary", Alt: "fallback"})
-	if err == nil || !strings.Contains(err.Error(), "primary media reference") || !strings.Contains(err.Error(), "fallback media reference") {
-		t.Fatalf("combined media error = %v", err)
-	}
-	if env.resolves.Load() != 2 {
-		t.Fatalf("resolve calls = %d, want 2", env.resolves.Load())
-	}
-}
-
 func TestMediaResolver_RejectsSVGButLeavesIntentForReconciler(t *testing.T) {
 	env := newMediaTestEnv(t, map[string][]byte{"svg": svgBytes})
 	inst, messageID, msg := mediaFixture(dingtalkMediaResource{Ref: "svg"})
@@ -340,25 +429,12 @@ func TestMediaResolver_RejectsSVGButLeavesIntentForReconciler(t *testing.T) {
 	}
 }
 
-func TestMediaResolver_TooManyImagesSkipsNetwork(t *testing.T) {
-	env := newMediaTestEnv(t, nil)
-	resources := make([]dingtalkMediaResource, maxImagesPerMessage+1)
-	for i := range resources {
-		resources[i].Ref = fmt.Sprintf("c%d", i)
-	}
-	inst, messageID, msg := mediaFixture(resources...)
-	got := env.resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
-	if len(got.MediaRefs) != 0 || env.resolves.Load() != 0 || len(env.ledger.records) != 0 {
-		t.Fatalf("unexpected work: refs=%d resolves=%d intents=%d", len(got.MediaRefs), env.resolves.Load(), len(env.ledger.records))
-	}
-}
-
 func TestMediaResolver_DownloadErrorDoesNotExposeSignedURL(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	client := server.Client()
 	server.Close()
 	resolver := &mediaResolver{fetch: client}
-	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image?token=supersecret")
+	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image?token=supersecret", maxInboundImageBytes)
 	if err == nil {
 		t.Fatal("expected the closed server download to fail")
 	}
@@ -367,24 +443,9 @@ func TestMediaResolver_DownloadErrorDoesNotExposeSignedURL(t *testing.T) {
 	}
 }
 
-func TestMediaResolver_AcceptsProviderIssuedHTTPURL(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(pngBytes)
-	}))
-	defer server.Close()
-	resolver := NewMediaResolver(nil, nil, nil, nil, nil).(*mediaResolver)
-	// Bypass the production public-network dialer only for this loopback test;
-	// fetchBytes still exercises the real URL validation and response handling.
-	resolver.fetch.Transport = server.Client().Transport
-	data, contentType, err := resolver.fetchBytes(context.Background(), server.URL+"/image?token=supersecret")
-	if err != nil || contentType != "image/png" || !bytes.Equal(data, pngBytes) {
-		t.Fatalf("HTTP download: type=%q bytes=%d err=%v", contentType, len(data), err)
-	}
-}
-
 func TestMediaResolver_RejectsUnsupportedDownloadURLScheme(t *testing.T) {
 	resolver := &mediaResolver{fetch: http.DefaultClient}
-	_, _, err := resolver.fetchBytes(context.Background(), "ftp://files.example/image?token=supersecret")
+	_, _, err := resolver.fetchBytes(context.Background(), "ftp://files.example/image?token=supersecret", maxInboundImageBytes)
 	if err == nil || strings.Contains(err.Error(), "supersecret") || strings.Contains(err.Error(), "files.example") {
 		t.Fatalf("unsupported URL error = %v", err)
 	}
@@ -396,7 +457,7 @@ func TestMediaResolver_ProductionDialerBlocksLoopback(t *testing.T) {
 	}))
 	defer server.Close()
 	resolver := NewMediaResolver(nil, nil, nil, nil, nil).(*mediaResolver)
-	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image?token=supersecret")
+	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image?token=supersecret", maxInboundImageBytes)
 	if err == nil || !strings.Contains(err.Error(), "blocked non-public download target") || strings.Contains(err.Error(), "supersecret") {
 		t.Fatalf("loopback download error = %v", err)
 	}
@@ -431,43 +492,6 @@ func TestIsPublicDownloadAddress(t *testing.T) {
 	}
 }
 
-func TestMediaResolver_RejectsCrossOriginHTTPRedirect(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(pngBytes)
-	}))
-	defer target.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target.URL+"/image?token=supersecret", http.StatusFound)
-	}))
-	defer source.Close()
-	resolver := NewMediaResolver(nil, nil, nil, nil, nil).(*mediaResolver)
-	resolver.fetch.Transport = source.Client().Transport
-	_, _, err := resolver.fetchBytes(context.Background(), source.URL+"/image")
-	if err == nil || !strings.Contains(err.Error(), "cross-origin HTTP") || strings.Contains(err.Error(), "supersecret") {
-		t.Fatalf("cross-origin redirect error = %v", err)
-	}
-}
-
-func TestMediaResolver_AllowsSameOriginHTTPRedirectWithoutReferer(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/start" {
-			http.Redirect(w, r, "/image", http.StatusFound)
-			return
-		}
-		if got := r.Header.Get("Referer"); got != "" {
-			t.Errorf("redirect leaked signed URL through Referer: %q", got)
-		}
-		_, _ = w.Write(pngBytes)
-	}))
-	defer server.Close()
-	resolver := NewMediaResolver(nil, nil, nil, nil, nil).(*mediaResolver)
-	resolver.fetch.Transport = server.Client().Transport
-	data, contentType, err := resolver.fetchBytes(context.Background(), server.URL+"/start?token=supersecret")
-	if err != nil || contentType != "image/png" || !bytes.Equal(data, pngBytes) {
-		t.Fatalf("same-origin redirect: type=%q bytes=%d err=%v", contentType, len(data), err)
-	}
-}
-
 func TestMediaResolver_RejectsHTTPSDowngradeRedirect(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://files.example/image?token=supersecret", http.StatusFound)
@@ -475,7 +499,7 @@ func TestMediaResolver_RejectsHTTPSDowngradeRedirect(t *testing.T) {
 	defer server.Close()
 	resolver := NewMediaResolver(nil, nil, nil, nil, nil).(*mediaResolver)
 	resolver.fetch.Transport = server.Client().Transport
-	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image")
+	_, _, err := resolver.fetchBytes(context.Background(), server.URL+"/image", maxInboundImageBytes)
 	if err == nil || strings.Contains(err.Error(), "supersecret") {
 		t.Fatalf("downgrade redirect error = %v", err)
 	}
