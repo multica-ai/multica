@@ -119,7 +119,7 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 		}
 		rules.WriteString(file.body)
 	}
-	for _, want := range []string{"# Multica Agent Runtime", "### Workflow", "## Mentions", "## Output", "## Comment Formatting"} {
+	for _, want := range []string{"# Multica Agent Runtime", "## Shell Safety", "### Workflow", "## Mentions", "## Output", "## Comment Formatting"} {
 		if !hasHeading(rules.String(), want) {
 			t.Errorf("platform rule files are missing %q", want)
 		}
@@ -152,8 +152,10 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 	if len(reference) != 1 || reference[0].trigger != "model_decision" {
 		t.Fatalf("command catalogue must be one model_decision rule file: %+v", reference)
 	}
-	if strings.Contains(reference[0].body, "## Output") {
-		t.Error("command catalogue file must not carry platform rules")
+	for _, rule := range []string{"## Output", "`git stash`", "Git identity", "`2>&1`"} {
+		if strings.Contains(reference[0].body, rule) {
+			t.Errorf("command catalogue file must not carry platform rules, found %q", rule)
+		}
 	}
 }
 
