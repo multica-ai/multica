@@ -19,7 +19,7 @@ Cookies de navegador não servem para ser copiados em scripts ou na CLI; use um 
 
 Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
 
-Ao criar um token em **Configurações → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois que a janela é fechada, o Multica guarda apenas:
+Ao criar um token em **Configurações → Tokens de API**, você informa um nome, seleciona **Todos os espaços de trabalho** ou um único espaço de trabalho e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois que a janela é fechada, o Multica guarda apenas:
 
 - o hash do token;
 - os primeiros caracteres, para identificação;
@@ -30,6 +30,16 @@ O valor completo não pode ser recuperado. Se você perdê-lo, revogue o token a
 <Callout type="warning">
 Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou logs, e não o passe diretamente em comandos de shell que ficam salvos no histórico.
 </Callout>
+
+### Tokens de espaço de trabalho
+
+Escolher um único espaço de trabalho cria um token de espaço de trabalho. Ele começa com `mwt_` e age como você, com a sua função, apenas naquele espaço de trabalho:
+
+- uma requisição que indique outro espaço de trabalho é recusada, e as listas que abrangem toda a sua conta mostram apenas esse espaço de trabalho;
+- operações sobre a sua conta são recusadas, como gerenciar tokens, alterar o seu perfil e criar espaços de trabalho;
+- um daemon iniciado com ele registra runtimes apenas naquele espaço de trabalho.
+
+Um token de espaço de trabalho não se renova: ele deixa de funcionar na data de expiração, quando você sai do espaço de trabalho ou quando o espaço de trabalho é excluído. Use-o sempre que um único espaço de trabalho for suficiente, como em um job de CI, um script, uma integração de terceiros ou um host de execução dedicado.
 
 ## A CLI e os PATs
 
@@ -92,7 +102,7 @@ O servidor também reconhece duas credenciais usadas em cenários internos ou ge
 | `mcn_` | Conexões do Multica Cloud Node | Multica Cloud Fleet |
 | `mdt_` | Protocolo de autenticação de daemon com escopo de espaço de trabalho | Fluxos internos do servidor |
 
-Instalações comuns do Cloud, self-hosted e Desktop nunca precisam criá-las manualmente. A CLI e o daemon do lado do usuário sempre usam PATs `mul_`; não construa tokens com outros prefixos por conta própria.
+Instalações comuns do Cloud, self-hosted e Desktop nunca precisam criá-las manualmente. A CLI e o daemon do lado do usuário usam apenas tokens `mul_` e `mwt_`; não construa tokens com outros prefixos por conta própria.
 
 ## Próximos passos
 
