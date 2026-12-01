@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, CornerDownRight, Loader2, RotateCcw } from "@multica/ui/icons";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { toast } from "sonner";
 import { useCreateComment, useRetryTaskSupplement } from "@multica/core/issues/mutations";
 import { api } from "@multica/core/api";
@@ -129,7 +130,7 @@ function SteerReceipt({ issueId, entry, receipt }: {
   if (inFlight && !terminal) {
     return (
       <p role="status" className="flex items-center gap-1.5 text-caption text-muted-foreground">
-        <Loader2 aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
+        <Spinner aria-hidden className="size-3.5 motion-reduce:animate-none" />
         <span>{t(($) => $.inline_run.steer_waiting, { name })}</span>
       </p>
     );
