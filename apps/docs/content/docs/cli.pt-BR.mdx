@@ -41,17 +41,6 @@ Confirme a instalação:
 multica version
 ```
 
-Para compilar a CLI a partir do código-fonte, instale os [pré-requisitos de desenvolvimento](/developers/contributing) e execute:
-
-```bash
-git clone https://github.com/multica-ai/multica.git
-cd multica
-make build
-cp server/bin/multica /usr/local/bin/multica
-```
-
-Atualize uma instalação pelo Homebrew com `brew upgrade multica-ai/tap/multica`. Se instalou pelo script ou manualmente, use `multica update`.
-
 ## Primeira conexão
 
 Escolha o serviço ao qual está se conectando:
@@ -343,17 +332,6 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 Excluir um runtime que ainda tem agentes ativos vinculados é recusado por padrão. `multica runtime delete <id> --cascade` desvincula esses agentes, preserva a configuração e o histórico deles e cancela suas execuções ativas.
 
 Veja [Daemon e runtimes](/daemon-runtimes) para saber como funciona e como configurar perfis personalizados.
-
-Para configurar uma instância auto-hospedada manualmente, informe as URLs da API e da aplicação, faça login e inicie o daemon:
-
-```bash
-multica config set server_url http://localhost:8080
-multica config set app_url http://localhost:3000
-multica login
-multica daemon start
-```
-
-Use as URLs HTTPS reais se a instância estiver em outro servidor. Para diagnóstico e configuração do processo local, consulte [Daemon e runtimes](/daemon-runtimes).
 
 ## Ambientes [#environments]
 
