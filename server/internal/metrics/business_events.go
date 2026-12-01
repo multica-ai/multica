@@ -15,7 +15,7 @@ import (
 // Most provider boots land in 5–60s; the long tail catches stuck pulls.
 var runtimeReadyBuckets = []float64{1, 2.5, 5, 10, 30, 60, 120, 300, 600}
 
-// cloudRuntimeRequestBuckets covers outbound Fleet/Gateway calls from sub-100ms
+// cloudRuntimeRequestBuckets covers outbound Multica Cloud calls from sub-100ms
 // (status pings) to ~30s (provision). Aligns with cloudruntime.defaultTimeout.
 var cloudRuntimeRequestBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30}
 
@@ -452,7 +452,7 @@ func (m *BusinessMetrics) ObserveGithubPRMergeSeconds(seconds float64) {
 	m.events.githubPRMergeSeconds.Observe(seconds)
 }
 
-// RecordCloudRuntimeRequest counts an outbound Fleet/Gateway call by op +
+// RecordCloudRuntimeRequest counts an outbound Multica Cloud call by op +
 // status bucket and observes its duration.
 func (m *BusinessMetrics) RecordCloudRuntimeRequest(op, status string, durationSeconds float64) {
 	if m == nil || m.events == nil {
