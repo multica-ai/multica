@@ -329,8 +329,8 @@ Le comportement du daemon quand l'espace libre manque est décrit dans [Espace d
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|
-| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | Espace libre en Go sous lequel le daemon cesse de récupérer des exécutions et nettoie en avance, plafonné à 10 % du disque. `0` désactive ce niveau |
-| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | Espace libre en Go sous lequel le daemon arrête les exécutions de l'origine qui occupe le plus d'espace, plafonné à 3 % du disque. `0` désactive ce niveau ; ne peut pas dépasser le seuil précédent |
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `5` | Espace libre en Go sous lequel le daemon cesse de récupérer des exécutions et nettoie en avance, plafonné à 10 % du disque. `0` désactive ce niveau |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `1` | Espace libre en Go sous lequel le daemon arrête les exécutions de l'origine qui occupe le plus d'espace, plafonné à 3 % du disque. `0` désactive ce niveau ; ne peut pas dépasser le seuil précédent |
 | `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | Fréquence de vérification de l'espace libre |
 
 ### Journaux du daemon [#daemon-logs]

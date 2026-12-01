@@ -92,8 +92,8 @@ const (
 	// Disk pressure guard defaults (see disk_guard.go). Each threshold is
 	// additionally capped at a fraction of the disk so small disks are not held
 	// permanently below it.
-	DefaultDiskLowFreeGB      = 20
-	DefaultDiskCriticalFreeGB = 5
+	DefaultDiskLowFreeGB      = 5
+	DefaultDiskCriticalFreeGB = 1
 	DefaultDiskCheckInterval  = 30 * time.Second
 )
 
@@ -133,8 +133,8 @@ type Config struct {
 	GCHermesMemoryTTL              time.Duration         // reclaim a per-agent Hermes memory store (<profile dir>/hermes-state/<agent>/<profile>) untouched for at least this long, so a deleted agent's memory does not sit on disk forever (default: 90d, set 0 to disable)
 	GCHermesSessionTTL             time.Duration         // reclaim a per-conversation Hermes session store (<profile dir>/hermes-sessions/<agent>/<profile>/<conversation>) untouched for at least this long, so a done or abandoned conversation's transcript does not accumulate forever (default: 14d, set 0 to disable)
 	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
-	DiskLowFreeGB                  int                   // below this much free space (GiB, capped at 10% of the disk) on the workspaces root's filesystem, stop claiming tasks and run GC early (default: 20; 0 disables)
-	DiskCriticalFreeGB             int                   // below this much free space (GiB, capped at 3% of the disk), stop the running tasks of the source using the most disk (default: 5; 0 disables)
+	DiskLowFreeGB                  int                   // below this much free space (GiB, capped at 10% of the disk) on the workspaces root's filesystem, stop claiming tasks and run GC early (default: 5; 0 disables)
+	DiskCriticalFreeGB             int                   // below this much free space (GiB, capped at 3% of the disk), stop the running tasks of the source using the most disk (default: 1; 0 disables)
 	DiskCheckInterval              time.Duration         // how often the disk pressure guard checks free space (default: 30s)
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
