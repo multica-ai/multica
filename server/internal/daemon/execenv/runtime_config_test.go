@@ -213,7 +213,7 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		// Delivery is in_review, but stage barriers and the parent's
 		// child_done wakeup only count done/closed sub-issues, so the
 		// brief must not claim in_review advances either (MUL-10465).
-		"`in_review` neither starts a later stage nor wakes the parent",
+		"`in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.
