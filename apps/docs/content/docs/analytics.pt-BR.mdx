@@ -1,0 +1,136 @@
+---
+title: Análises
+description: Veja quanto os agentes custam, quantos tokens usaram, quanto tempo executaram e quais execuções falharam e por quê.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { UsageDemo } from "@/components/demos/usage-demo";
+
+A página **Análises** na barra lateral consolida o uso de agentes em todo o espaço de trabalho: custo, tokens, tempo de execução, quantidade de execuções e execuções com falha. Todo membro do espaço de trabalho pode abri-la. O uso próprio de cada runtime fica na página de detalhes do runtime, e quanto uma única tarefa custou fica no diálogo **Execuções** dela; ambos são detalhados abaixo.
+
+## Estrutura da página
+
+A página tem duas abas, **Uso** e **Erros**, que compartilham os filtros no canto superior direito:
+
+- **Período**: `1d`, `7d`, `30d` (padrão), `90d`, `180d`, `365d`. `1d` significa hoje, a partir da meia-noite no seu fuso horário, e não as últimas 24 horas.
+- **Projeto**: **Todos os projetos** por padrão. Com um projeto selecionado, apenas execuções das tarefas daquele projeto entram na contagem; execuções que não pertencem a nenhuma tarefa, como execuções de chat, ficam de fora.
+- **Atribuição** (exibido quando o espaço de trabalho tem squads): **Todas as atribuições** por padrão. Escolha **Apenas agentes individuais** para inspecionar execuções que não foram acionadas por nenhum squad, ou escolha um squad específico para restringir todos os gráficos, KPIs e listas em ambas as abas àquele squad — incluindo execuções do líder, execuções delegadas a membros e execuções em subtarefas criadas pelo squad.
+
+Os dias são cortados no seu fuso horário: o definido em **Configurações → Preferências → Fuso horário**, ou o do navegador caso você não tenha definido um. O cabeçalho mostra esse fuso horário e quando os dados foram atualizados pela última vez. O servidor consolida os números a cada 5 minutos e uma página aberta atualiza no mesmo intervalo, então uma execução recém-concluída pode levar alguns minutos para aparecer; o botão de atualizar busca os números mais recentes imediatamente.
+
+Alternar para a aba Erros adiciona `?tab=errors` ao endereço, para que um link enviado a um colega abra diretamente nessa aba.
+
+## Aba Uso
+
+Quatro indicadores ficam no topo:
+
+| Cartão | O que mostra |
+| --- | --- |
+| **Custo** | Custo estimado em USD; veja [Como o custo é calculado](#how-cost-is-calculated). Em **Todas as atribuições**, informa a parcela acionada por squads quando há uso de squads; quando filtrado para um squad, informa que membros delegados estão incluídos |
+| **Tokens** | Tokens de entrada, saída, leitura de cache e escrita de cache combinados, com entrada e saída detalhados abaixo |
+| **Tempo de execução** | Tempo total de execução das execuções finalizadas, desde o início até o término de cada uma |
+| **Execuções** | Execuções finalizadas no período e quantas delas falharam |
+
+Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora.
+
+O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
+
+O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido entre os quatro. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
+
+- Em **Agentes**, duas linhas agregadas mantêm a lista reconciliada com os totais acima:
+  - **Agentes excluídos**: uso de agentes que foram excluídos desde então, reunido em uma única linha.
+  - **Outros agentes**: agentes que você não pode ver, reunidos em uma única linha. Proprietários e administradores do espaço de trabalho veem todos os agentes criados por membros; um membro comum não vê agentes privados de outras pessoas, cujo uso aparece apenas aqui, sem nomes.
+- Em **Squads**, cada squad combina as execuções do líder e dos membros delegados; expanda a linha de um squad para ver o detalhamento por membro (com o líder sinalizado). Duas linhas adicionais mantêm os totais reconciliados: **Agentes individuais (fora de Squad)** — fixada na parte inferior para menções `@` e atribuições diretas — e **Squads excluídos**.
+- Quando filtrado para um único squad em **Atribuição**, o ranking muda diretamente para o detalhamento por membro daquele squad.
+
+Quando parte das execuções de um agente ou squad não reportou tokens, seus valores de Tokens e Custo trazem o prefixo `≥` e uma linha abaixo do nome indica quantas execuções não reportaram uso.
+
+No clipe abaixo, um espaço de trabalho com três agentes (Engineer, Reviewer e Docs) analisa o uso diário de tokens, muda para custo e para o ranking e depois inspeciona falhas na aba Erros.
+
+<UsageDemo />
+
+## Aba Erros [#errors-tab]
+
+No topo ficam **Execuções com falha**, **Taxa de falha** e **Agentes afetados**. A taxa é calculada sobre todas as execuções finalizadas no período, e o cartão mostra ambos os números abaixo.
+
+Abaixo deles:
+
+- **Erros diários** (ou Erros semanais): cada cor em uma barra representa uma classe de falha.
+- **Distribuição de falhas**: todas as falhas no período, divididas por classe. **Mostrar códigos de erro** troca pelos códigos brutos de motivo de falha, que você pode pesquisar nos logs ou colar em uma tarefa.
+- **Erros por agente** (ou **Erros por squad**): ordenados por quantidade de falhas por padrão, com tudo além dos 8 primeiros atrás de um botão para expandir. Ao ordenar por **Taxa**, entradas com menos de 10 execuções ficam por último, pois uma taxa com tão poucas execuções diz pouco. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads** para ver falhas por squad junto com **Agentes individuais (fora de Squad)** e **Squads excluídos**. Clicar no nome de um agente ou squad abre a página de detalhes dele.
+
+Os códigos de motivo de falha se dividem em sete classes:
+
+| Classe | Inclui | Correção usual |
+| --- | --- | --- |
+| Auth | Autenticação do provedor ou acesso negado, configuração ausente como uma chave de API | Faça login novamente na ferramenta de código com IA ou preencha a configuração |
+| Rate limit | Limites de taxa, capacidade insuficiente, cota ou saldo esgotado | Tente novamente mais tarde ou aumente o limite |
+| Timeout | Tempo limite da execução excedido, ferramenta sem responder, travamento do Codex | Reduza o escopo da tarefa ou ajuste o tempo limite |
+| Provider | Erros de servidor do provedor, falhas de rede, modelos indisponíveis, requisições rejeitadas | Tente novamente mais tarde ou troque para um modelo disponível |
+| Runtime | Runtime offline, reinicialização do daemon, expiração na fila, falha ao baixar pacote de skills, ferramenta ausente ou desatualizada, falha na preparação do ambiente | Verifique o computador que executou a tarefa |
+| Agent | Falha no processo da ferramenta, saída não interpretável, estouro de contexto, limite de iterações, agente informando que não pode continuar | Leia a transcrição, ajuste a tarefa e tente novamente |
+| Other | Falhas que não puderam ser classificadas | Confira o código de erro bruto e a transcrição |
+
+Para saber o que cada código significa e como tratá-lo, veja [Execuções · Referência de motivos de falha](/tasks#failure-reason-reference).
+
+## Como o custo é calculado [#how-cost-is-calculated]
+
+Todo custo em Análises é uma estimativa em USD, não uma fatura da ferramenta de código com IA nem do provedor de modelos:
+
+- O Multica traz uma tabela de preços públicos de modelos, precificados por milhão de tokens separadamente para entrada, saída, leitura de cache e escrita de cache, e multiplica por ela os tokens reportados.
+- Quando a ferramenta de código com IA reporta seu próprio custo (como faz o Grok Build, por exemplo), esse valor é usado diretamente em vez de uma estimativa.
+- Tokens de modelos ausentes na tabela continuam sendo contados, mas seu custo entra como $0. Você pode [definir preços personalizados](#custom-prices) para esses modelos a partir do uso de um runtime.
+- Alguns modelos cobram uma tarifa mais alta quando um prompt ultrapassa certo tamanho. Os dados consolidados não conseguem distinguir o tamanho de cada requisição, então tudo é calculado pela tarifa padrão, e essas execuções podem ficar subestimadas.
+
+Os tokens são reportados pela ferramenta de código com IA. Quando uma ferramenta não reporta nenhum, a execução ainda conta para tempo de execução e contagem de execuções, mas não adiciona tokens nem custo. O GitHub Copilot CLI atual, por exemplo, não inclui contagem de tokens na saída, então agentes que o usam exibem `≥` e a contagem não reportada no ranking.
+
+## Uso por runtime
+
+Abra **Runtimes** e acesse a página de detalhes de um runtime para ver o uso dele. O uso de um runtime privado é visível apenas para o proprietário; o uso de um runtime público é visível para todos os membros.
+
+- No topo aparecem **Custo**, **Economia de cache** e **Tokens**. O custo é comparado com o período anterior de mesma duração. A economia de cache estima quanto a mais as leituras de cache teriam custado na tarifa cheia de entrada, com a taxa de acerto de cache abaixo.
+- **Quando este runtime gastou**: custo ou tokens por dia ou por semana. A visualização **Mapa de calor** colore um quadrado para cada dia das últimas 26 semanas conforme o custo, independentemente do período selecionado acima.
+- **Custo por agente** e **Custo por modelo**: para quais agentes e quais modelos foi o custo do período.
+- **Tabela de detalhamento diário**: expande cada tipo de token por data e modelo.
+
+A página do runtime oferece `7d`, `30d`, `90d` e `180d`.
+
+## Preços personalizados [#custom-prices]
+
+Quando o período selecionado inclui modelos ausentes na tabela de preços, o uso do runtime mostra um aviso acima dos indicadores informando quantos modelos não possuem preço mantido e que os tokens deles estão excluídos do custo. Clique em **Definir preços personalizados**, informe as tarifas de entrada, saída, leitura de cache e escrita de cache de cada modelo em USD por milhão de tokens e salve. Depois que todos os modelos tiverem preço, um botão **Editar preços personalizados** permanece ali para ajustes futuros. Para remover o preço de um modelo, limpe todos os campos dele e salve, ou clique no botão de excluir ao lado.
+
+<Callout type="info">
+Preços personalizados são armazenados apenas no navegador ou no aplicativo desktop deste dispositivo. Eles não são sincronizados com sua conta nem compartilhados com outros membros do espaço de trabalho, e valem para todos os espaços de trabalho neste dispositivo. Outros membros continuam vendo $0 para esses modelos.
+</Callout>
+
+Preços personalizados se aplicam somente a modelos ausentes na tabela de preços; eles não sobrescrevem tarifas integradas e nunca substituem um custo reportado pela própria ferramenta de código com IA. Após salvar, Análises, uso de runtimes e diálogos de Execuções das tarefas neste dispositivo recalculam com as novas tarifas.
+
+## Custo por tarefa [#issue-cost]
+
+O **Log de execução** na barra lateral de cada tarefa mostra no cabeçalho quanto a tarefa já gastou. Clique em **Abrir linha do tempo** para abrir o diálogo **Execuções**:
+
+- O resumo no topo mostra **Gasto**, **Tokens** (e quanto veio do cache), **Saída**, **Tempo de agente** e **Execuções**. Tempo de agente é a soma das durações das execuções; o valor "decorrido" ao lado é o tempo desde o início da primeira execução até o fim da última. Ao lado de Execuções aparecem as contagens de execuções com falha, canceladas e ativas.
+- A visualização **Por execução** do gráfico desenha uma barra por execução para custo, tokens ou tempo de agente; **Acumulado** desenha o custo acumulado crescendo ao longo do tempo.
+- As faixas **Por agente** e **Por modelo** mostram quem e quais modelos geraram o custo.
+- Abaixo, as execuções são listadas por dia; **Detalhes da execução** mostra a composição do custo de uma execução e o quanto os acertos de cache economizaram.
+
+O rodapé do diálogo informa que o custo é estimado e cita quaisquer modelos sem preço.
+
+## Pela CLI
+
+```bash
+multica issue usage <issue-id>
+multica runtime usage <runtime-id> --days 30
+```
+
+`issue usage` imprime os totais de tokens de uma tarefa (entrada, saída, leitura de cache, escrita de cache) e as contagens de execuções. `RUNS` é o número de execuções finalizadas, `METERED_RUNS` quantas reportaram uso e `UNREPORTED` quantas não reportaram; quando alguma execução não reporta, os totais de tokens trazem o prefixo `>=` porque o valor real só pode ser maior.
+
+`runtime usage` lista os tokens de um runtime por data, provedor e modelo. `--days` tem padrão 90, até 365.
+
+Nenhuma das tabelas inclui estimativa de custo; adicione `--output json` para os dados brutos retornados pela API.
+
+## Próximos passos
+
+- [Execuções](/tasks) — log de execução, motivos de falha e novas tentativas.
+- [Daemon e runtimes](/daemon-runtimes) — em qual computador uma execução roda.
+- [Membros e funções](/members-roles) — quem pode ver quais agentes.

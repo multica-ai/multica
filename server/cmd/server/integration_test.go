@@ -10,17 +10,20 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -30,7 +33,21 @@ var (
 	testToken       string
 	testUserID      string
 	testWorkspaceID string
+
+	integrationSentCodesMu sync.Mutex
+	integrationSentCodes   = map[string]string{}
 )
+
+func lastIntegrationSentCode(t *testing.T, email string) string {
+	t.Helper()
+	integrationSentCodesMu.Lock()
+	code := integrationSentCodes[strings.ToLower(strings.TrimSpace(email))]
+	integrationSentCodesMu.Unlock()
+	if code == "" {
+		t.Fatalf("no verification code captured for %s", email)
+	}
+	return code
+}
 
 // jwtSecret is resolved at runtime via auth.JWTSecret() so it respects
 // the JWT_SECRET env var (set in .env) and stays in sync with the server.
@@ -74,7 +91,16 @@ func TestMain(m *testing.M) {
 	registerListeners(bus, hub)
 	// Same wiring as main.go: HTTP writes through the test server log activity.
 	registerActivityListeners(bus, db.New(pool))
-	router := NewRouter(pool, hub, bus, analytics.NoopClient{}, nil)
+	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(func(to, code string) error {
+		integrationSentCodesMu.Lock()
+		integrationSentCodes[strings.ToLower(strings.TrimSpace(to))] = code
+		integrationSentCodesMu.Unlock()
+		return nil
+	})
+	router, _ := NewRouterWithOptions(pool, hub, bus, analytics.NoopClient{}, nil, RouterOptions{
+		EmailService: emailSvc,
+	})
 	testServer = httptest.NewServer(router)
 
 	// Generate a JWT token directly for the test user
@@ -317,12 +343,19 @@ func TestSendCodeAndVerify(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Read code from DB
-	var code string
-	err = testPool.QueryRow(ctx, `SELECT code FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&code)
+	// Confirm plaintext code is not stored in DB and read delivered code from email hook.
+	var storedCode, storedHash string
+	err = testPool.QueryRow(ctx, `SELECT code, code_hash FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&storedCode, &storedHash)
 	if err != nil {
-		t.Fatalf("failed to read code from DB: %v", err)
+		t.Fatalf("failed to read code row from DB: %v", err)
 	}
+	if storedCode != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", storedCode)
+	}
+	if storedHash == "" {
+		t.Fatal("expected non-empty code_hash in DB")
+	}
+	code := lastIntegrationSentCode(t, email)
 
 	// Step 2: Verify code
 	body, _ = json.Marshal(map[string]string{"email": email, "code": code})
@@ -383,12 +416,19 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Read code from DB
-	var code string
-	err = testPool.QueryRow(ctx, `SELECT code FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&code)
+	// Confirm plaintext code is not stored in DB and read delivered code from email hook.
+	var storedCode, storedHash string
+	err = testPool.QueryRow(ctx, `SELECT code, code_hash FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&storedCode, &storedHash)
 	if err != nil {
-		t.Fatalf("failed to read code from DB: %v", err)
+		t.Fatalf("failed to read code row from DB: %v", err)
 	}
+	if storedCode != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", storedCode)
+	}
+	if storedHash == "" {
+		t.Fatal("expected non-empty code_hash in DB")
+	}
+	code := lastIntegrationSentCode(t, email)
 
 	// Verify code
 	body, _ = json.Marshal(map[string]string{"email": email, "code": code})
@@ -426,6 +466,49 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	if len(workspaces) != 0 {
 		t.Fatalf("expected 0 workspaces for new user, got %d", len(workspaces))
+	}
+}
+
+func TestAuthRoutesFailClosedWhenRedisUnavailable(t *testing.T) {
+	brokenRedis := redis.NewClient(&redis.Options{
+		Addr:        "127.0.0.1:1",
+		DialTimeout: 50 * time.Millisecond,
+		ReadTimeout: 50 * time.Millisecond,
+		MaxRetries:  0,
+	})
+	defer brokenRedis.Close()
+
+	hub := realtime.NewHub()
+	go hub.Run()
+	bus := events.New()
+	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(func(to, code string) error { return nil })
+
+	router, _ := NewRouterWithOptions(testPool, hub, bus, analytics.NoopClient{}, brokenRedis, RouterOptions{
+		EmailService: emailSvc,
+	})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		path    string
+		payload map[string]string
+	}{
+		{"/auth/send-code", map[string]string{"email": "redis-down@multica.ai"}},
+		{"/auth/verify-code", map[string]string{"email": "redis-down@multica.ai", "code": "123456"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			body, _ := json.Marshal(tc.payload)
+			resp, err := http.Post(srv.URL+tc.path, "application/json", bytes.NewReader(body))
+			if err != nil {
+				t.Fatalf("POST %s failed: %v", tc.path, err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				respBody, _ := io.ReadAll(resp.Body)
+				t.Fatalf("POST %s with unavailable Redis: expected 503, got %d: %s", tc.path, resp.StatusCode, respBody)
+			}
+		})
 	}
 }
 

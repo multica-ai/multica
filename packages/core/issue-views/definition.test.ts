@@ -162,3 +162,32 @@ describe("unread in a saved view", () => {
     expect(isIssueViewModified(legacy, store.getState()).filters).toBe(false);
   });
 });
+
+describe("a created or updated date in a saved view", () => {
+  const view = { query: { dateFilter: { field: "created_at", preset: "today" } }, display: {} };
+
+  it("saves the preset, not the day, and opens with it unmodified", () => {
+    const store = liveStateFor(view);
+    expect(store.getState().dateFilter).toEqual({ field: "created_at", preset: "today" });
+    expect(issueViewDefinitionFromState(store.getState()).query).toMatchObject({
+      dateFilter: { field: "created_at", preset: "today" },
+    });
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(false);
+  });
+
+  it("counts as a condition, so a date-only view is defined", () => {
+    expect(isIssueViewUndefined({ ...view, scope_variant: null })).toBe(false);
+  });
+
+  it("reports changing the date as a modified date filter", () => {
+    const store = liveStateFor(view);
+    store.getState().setDateFilter({ field: "created_at", preset: "last_7_days" });
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["date"]);
+  });
+
+  it("drops a date it cannot represent", () => {
+    const broken = { query: { dateFilter: { field: "created_at", preset: "someday" } }, display: {} };
+    expect(liveStateFor(broken).getState().dateFilter).toBeNull();
+  });
+});

@@ -39,7 +39,8 @@ Recurring work (every morning, every Friday) is not a chat wakeup: suggest an
 Autopilot instead.`
 
 func newChatWakeupCommand() *cobra.Command {
-	wake := &cobra.Command{Use: "wakeup", Short: "Come back to this conversation when something happens", Long: chatWakeupLong}
+	wake := &cobra.Command{Use: "wakeup", Short: "Come back to this conversation when something happens",
+		Long: "Come back to this conversation later. See `multica chat wakeup create --help` for when to create one and the condition kinds."}
 
 	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, Short: "Create a wakeup for this conversation", Long: chatWakeupLong,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runChatWakeupWrite(cmd, "") }}

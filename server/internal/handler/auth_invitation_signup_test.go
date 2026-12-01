@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -32,7 +33,9 @@ func restrictSignupHandler(t *testing.T) *Handler {
 	t.Setenv("SMTP_HOST", "")
 	h := *testHandler
 	h.cfg = Config{AllowSignup: false}
-	h.EmailService = service.NewEmailService()
+	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(recordTestVerificationCode)
+	h.EmailService = emailSvc
 	return &h
 }
 
@@ -79,18 +82,16 @@ func TestVerifyCodeRechecksSignupInvitation(t *testing.T) {
 			id := signupInvitation(t, email)
 			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 			h := restrictSignupHandler(t)
 			testutil.Call(t, h.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})).Want(http.StatusOK)
-			code, err := h.Queries.GetLatestVerificationCode(context.Background(), email)
-			if err != nil {
-				t.Fatal(err)
-			}
+			sentCode := lastSentVerificationCode(t, email)
 			changeSignupInvitation(t, id, state)
 			want := http.StatusForbidden
 			if state == "pending" {
 				want = http.StatusOK
 			}
-			resp := testutil.Call(t, h.VerifyCode, testutil.JSONRequest(http.MethodPost, "/auth/verify-code", map[string]string{"email": email, "code": code.Code})).Want(want)
+			resp := testutil.Call(t, h.VerifyCode, testutil.JSONRequest(http.MethodPost, "/auth/verify-code", map[string]string{"email": email, "code": sentCode})).Want(want)
 			count := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email)
 			if state != "pending" {
 				if count != 0 || len(resp.Result().Cookies()) != 0 {
@@ -181,8 +182,9 @@ func TestSignupInvitationLookupFailure(t *testing.T) {
 			case "verify-code":
 				handler = h.VerifyCode
 				body["code"] = "123456"
+				dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 				dbfx.Insert(t, "verification_code", testutil.Cols{
-					"email": email, "code": body["code"], "expires_at": testutil.Raw("now() + interval '10 minutes'"),
+					"email": email, "code": "", "code_hash": auth.HashVerificationCode(email, body["code"]), "expires_at": testutil.Raw("now() + interval '10 minutes'"),
 				})
 			case "google":
 				handler = h.GoogleLogin

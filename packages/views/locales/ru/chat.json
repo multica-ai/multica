@@ -40,7 +40,6 @@
     "placeholder_named": "Сообщение {{name}}…",
     "placeholder_default": "Начните сообщение…",
     "send_tooltip": "Отправить",
-    "queue_send_tooltip": "Добавить в очередь",
     "stop_tooltip": "Остановить",
     "send_failed_toast": "Не удалось отправить сообщение",
     "send_blocked_toast": "Сообщение не отправлено — у вас больше нет прав на использование этого агента",
@@ -115,6 +114,8 @@
     "quick_actions_aria": "Предложенные вопросы",
     "quick_actions_regenerate": "Обновить предложения",
     "quick_actions_regenerate_failed": "Не удалось обновить предложения. Попробуйте ещё раз.",
+    "quick_actions_edit": "Изменить",
+    "quick_actions_send": "Отправить",
     "tools_few": "{{count}} инструмента",
     "tools_many": "{{count}} инструментов",
     "process_steps_few": "{{count}} шага",
@@ -139,16 +140,12 @@
     },
     "stop_dialog": {
       "title": "Остановить этот запуск?",
-      "description_with_title": "Это отменит текущий запуск агента в «{{title}}». Частичный результат останется в чате.",
-      "description_default": "Это отменит текущий запуск агента. Частичный результат останется в чате.",
       "cancel": "Не останавливать",
       "confirm": "Остановить запуск",
       "confirming": "Останавливаем..."
     },
     "delete_dialog": {
       "title": "Удалить чат",
-      "description_with_title": "«{{title}}» и её сообщения будут удалены безвозвратно. Это действие нельзя отменить.",
-      "description_default": "Этот чат и все его сообщения будут удалены безвозвратно. Это действие нельзя отменить.",
       "cancel": "Отмена",
       "confirm": "Удалить",
       "confirming": "Удаление..."
@@ -177,13 +174,7 @@
   },
   "empty_state": {
     "first_time_title": "Общайтесь со своими агентами",
-    "first_time_intro": "✨ Они знают ваше рабочее пространство —",
-    "first_time_pillars": "задачи, проекты, навыки",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Попросите сводку, спланируйте день или передайте быструю задачу.",
-    "returning_title_named": "Привет, я {{name}}",
-    "returning_title_default": "Добро пожаловать в Multica",
-    "returning_subtitle": "Попробуйте спросить",
     "chat_with_named": "Чат с {{name}}"
   },
   "conversation_starters": {
@@ -263,7 +254,6 @@
     "you_prefix": "Вы: ",
     "no_messages": "Пока нет сообщений",
     "no_response_preview": "Нет текстового ответа",
-    "quick_agents": "Частые агенты",
     "add": "Добавить",
     "waiting": "Ожидание ответа",
     "pin": "Закрепить",

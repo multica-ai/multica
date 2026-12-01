@@ -102,7 +102,7 @@ MULTICA_LARK_SECRET_KEY=<base64-encoded 32-byte key>
 openssl rand -base64 32
 ```
 
-API サービスを再起動した後、エージェントの**メッセージング**ページから Bot を接続します。このキーは継続して保管してください。変更または紛失すると既存の認証情報を復号できなくなり、Bot の再接続が必要になります。
+API サービスを再起動した後、エージェントの**メッセージング**ページから Bot を接続します。このキーは継続して保管してください。紛失したり直接差し替えたりすると既存の認証情報を復号できなくなり、Bot の再接続が必要になります。既存の接続を切らずにローテーションするには、旧キーを `MULTICA_LARK_SECRET_KEY_PREVIOUS` に設定したうえで `server/cmd/rekey_secrets` で保存済みレコードを再暗号化してください。手順は[環境変数](/environment-variables#external-integrations)を参照してください。
 
 `MULTICA_LARK_HTTP_BASE_URL` と `MULTICA_LARK_CALLBACK_BASE_URL` は、プロキシやテストなどの特殊な環境でのみ使用します。通常は設定する必要はありません。
 
