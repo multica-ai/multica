@@ -189,7 +189,7 @@ publicada, use `make selfhost-build` a partir de um clone do repositório.
 
 Um servidor auto-hospedado envia uma vez por dia um resumo anônimo no nível da implantação: a versão
 da release e contagens agrupadas em faixas, sem nomes, conteúdo nem IDs. Defina `DO_NOT_TRACK=1` no
-servidor de API para desativar — [veja o que é coletado](https://multica.ai/docs/pt-BR/self-host-quickstart#anonymous-deployment-telemetry).
+servidor de API para desativar — [veja o que é coletado](https://multica.ai/docs/pt-BR/environment-variables#observabilidade-e-análises).
 
 </details>
 
@@ -260,7 +260,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Conectar minhas máquinas | [Daemon e runtimes](https://multica.ai/docs/pt-BR/daemon-runtimes) · [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install-agent-runtime) |
 | Conectar Git e ferramentas de chat | [GitHub](https://multica.ai/docs/pt-BR/github-integration) · [Git auto-hospedado](https://multica.ai/docs/pt-BR/vcs-integration) · [Canais](https://multica.ai/docs/pt-BR/channels) |
 | Rodar na minha própria infraestrutura | [Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart) · [Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) · [Variáveis de ambiente](https://multica.ai/docs/pt-BR/environment-variables) |
-| Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](https://multica.ai/docs/pt-BR/cli#daemon-e-runtimes) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
+| Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](CLI_AND_DAEMON.md) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
 | Operar o Multica pelo Codex, Claude Code ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
 | Comparar o Multica com outras ferramentas | [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linear-jira) · [OpenHands, Devin e Factory](https://multica.ai/docs/pt-BR/compare/openhands-devin-factory) · [Gerenciadores de worktrees](https://multica.ai/docs/pt-BR/compare/worktree-managers) |
 | Descobrir por que um agente travou | [Execuções](https://multica.ai/docs/pt-BR/tasks) · [Solução de problemas](https://multica.ai/docs/pt-BR/troubleshooting) |
