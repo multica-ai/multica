@@ -292,3 +292,66 @@ func TestJiraSync_WrongWorkspaceIs404(t *testing.T) {
 		t.Errorf("cross-workspace sync: status = %d, want 404", w.Code)
 	}
 }
+
+func TestJiraSync_EmptySearchIsOk(t *testing.T) {
+	ctx := context.Background()
+	box := withJiraBox(t)
+	testHandler.JiraClient = &mockJiraClient{searchResults: nil}
+	conn := seedJiraConnection(t, ctx, box, "https://acme.atlassian.net")
+	t.Cleanup(func() { cleanupJira(ctx) })
+
+	w := httptest.NewRecorder()
+	testHandler.SyncJiraConnection(w, jiraSyncReq(testWorkspaceID, uuidToString(conn.ID)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var resp JiraSyncResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Created != 0 || resp.Updated != 0 || resp.Total != 0 {
+		t.Errorf("empty sync = %+v, want zeros", resp)
+	}
+	var n int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM jira_issue_link WHERE connection_id = $1`, uuidToString(conn.ID)).Scan(&n); err != nil {
+		t.Fatalf("count links: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("links = %d, want 0 after empty sync", n)
+	}
+}
+
+func TestJiraList_DoesNotLeakToken(t *testing.T) {
+	ctx := context.Background()
+	box := withJiraBox(t)
+	testHandler.JiraClient = &mockJiraClient{}
+	_ = seedJiraConnection(t, ctx, box, "https://acme.atlassian.net")
+	t.Cleanup(func() { cleanupJira(ctx) })
+
+	req := httptest.NewRequest("GET", "/api/workspaces/"+testWorkspaceID+"/jira/connections", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", testWorkspaceID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	testHandler.ListJiraConnections(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	raw := w.Body.String()
+	for _, leak := range []string{"api-token", "api_token", "ApiTokenEncrypted", "api_token_encrypted"} {
+		if strings.Contains(raw, leak) {
+			t.Fatalf("list leaked %q: %s", leak, raw)
+		}
+	}
+	var payload struct {
+		Connections []JiraConnectionResponse `json:"connections"`
+		Configured  bool                     `json:"configured"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !payload.Configured || len(payload.Connections) != 1 {
+		t.Fatalf("payload = %+v", payload)
+	}
+}

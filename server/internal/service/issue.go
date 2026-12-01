@@ -927,6 +927,10 @@ func classifyOrigin(issue db.Issue, opts IssueCreateOpts) (source, taskID, autop
 		return analytics.SourceManual, originID, ""
 	case "autopilot":
 		return analytics.SourceAutopilot, "", originID
+	case "jira":
+		// Pull-sync mirrored issues (Settings → Sync now). No task/autopilot
+		// linkage; treat as API ingest so dashboards can segment without a warn.
+		return analytics.SourceAPI, "", ""
 	default:
 		slog.Warn("analytics: unknown issue origin type",
 			"origin_type", issue.OriginType.String,
