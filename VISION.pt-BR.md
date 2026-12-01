@@ -44,7 +44,7 @@ Quando a tarefa está clara, os agentes podem dar andamento a ela. Se ela mudar 
 
 Imagine um pedido relacionado ao produto que antes teria se perdido em uma conversa. No Multica, ele se torna um plano compartilhado. Os agentes investigam o problema, conectam as evidências relacionadas e identificam o que já se sabe e o que ainda exige uma decisão. Quando a equipe chega a um acordo sobre a abordagem, tarefas com escopo bem definido podem avançar em paralelo com vários agentes.
 
-A equipe revisa o trabalho em si, incluindo o plano, o documento, a implementação, o diff, a prévia, o resultado dos testes e as perguntas em aberto. As pessoas podem redirecionar o trabalho, elevar o nível de qualidade, aprovar a próxima etapa ou interrompê-la. Os agentes mantêm a coordenação de rotina em andamento e deixam claro o que fazem e por quê.
+A equipe dispensa apresentações de fachada sobre o andamento. Ela revisa o trabalho em si, incluindo o plano, o documento, a implementação, o diff, a prévia, o resultado dos testes e as perguntas em aberto. As pessoas podem redirecionar o trabalho, elevar o nível de qualidade, aprovar a próxima etapa ou interrompê-la. Os agentes mantêm a coordenação de rotina em andamento e deixam claro o que fazem e por quê.
 
 Quando o trabalho termina, seu histórico permanece disponível após o fim da sessão. A intenção original, as decisões, as ações, os artefatos produzidos e o resultado final continuam conectados. O próximo agente pode partir desse histórico. Um novo colega consegue entender o que aconteceu e por quê.
 
