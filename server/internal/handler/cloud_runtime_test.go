@@ -41,58 +41,13 @@ func useCloudRuntimeProxy(t *testing.T, proxy cloudRuntimeProxy) {
 	t.Cleanup(func() { testHandler.CloudRuntime = prevProxy })
 }
 
-// TestCreateCloudRuntimeNodeForwardsBody is the post-MUL-2671 happy
-// path for CreateCloudRuntimeNode: the handler no longer reads, asks
-// for, or auto-generates an mul_ PAT — Cloud now mints its own
-// node-scoped mcn_ PAT during /api/v1/nodes and ships it to the EC2
-// instance via SSM. Multica-api just forwards the request body and
-// the caller's user_id; there is no PAT plumbing on this endpoint.
-func TestCreateCloudRuntimeNodeForwardsBody(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
-		enabled: true,
-		resp: &cloudruntime.Response{
-			StatusCode: http.StatusCreated,
-			Header:     http.Header{"X-Request-Id": []string{"fleet-request-id"}},
-			Body:       []byte(`{"status":"launching"}`),
-		},
-	}
-	useCloudRuntimeProxy(t, proxy)
-
-	req := newRequest(http.MethodPost, "/api/cloud-runtime/nodes", map[string]any{
-		"instance_type": "g5.xlarge",
-	})
-	req.Header.Set("X-Request-ID", "api-request-id")
-	w := httptest.NewRecorder()
-
-	testHandler.CreateCloudRuntimeNode(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
-	}
-	if !proxy.called {
-		t.Fatal("cloud runtime proxy was not called")
-	}
-	if proxy.req.Method != http.MethodPost || proxy.req.Path != "/api/v1/nodes" {
-		t.Fatalf("proxied request = %s %s", proxy.req.Method, proxy.req.Path)
-	}
-	if proxy.req.UserID != testUserID {
-		t.Fatalf("proxied user id = %q", proxy.req.UserID)
-	}
-	if proxy.req.RequestID != "api-request-id" {
-		t.Fatalf("proxied request id = %q", proxy.req.RequestID)
-	}
-	if got := w.Header().Get("X-Request-ID"); got != "fleet-request-id" {
-		t.Fatalf("response request id = %q", got)
-	}
-}
-
 func TestCloudRuntimeDisabledReturnsForbidden(t *testing.T) {
 	useCloudRuntimeProxy(t, &fakeCloudRuntimeProxy{enabled: false})
 
-	req := newRequest(http.MethodGet, "/api/cloud-runtime/nodes", nil)
+	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
 
-	testHandler.ListCloudRuntimeNodes(w, req)
+	testHandler.GetCloudBillingBalance(w, req)
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
@@ -103,20 +58,20 @@ func TestCloudRuntimeDisabledReturnsForbidden(t *testing.T) {
 	}
 }
 
-func TestListCloudRuntimeNodesForwardsQuery(t *testing.T) {
+func TestCloudRuntimeProxyForwardsQuery(t *testing.T) {
 	proxy := &fakeCloudRuntimeProxy{
 		enabled: true,
 		resp: &cloudruntime.Response{
 			StatusCode: http.StatusOK,
-			Body:       []byte(`[]`),
+			Body:       []byte(`{"items":[]}`),
 		},
 	}
 	useCloudRuntimeProxy(t, proxy)
 
-	req := newRequest(http.MethodGet, "/api/cloud-runtime/nodes?limit=10&offset=20", nil)
+	req := newRequest(http.MethodGet, "/api/cloud-billing/transactions?page=2&page_size=20", nil)
 	w := httptest.NewRecorder()
 
-	testHandler.ListCloudRuntimeNodes(w, req)
+	testHandler.ListCloudBillingTransactions(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
@@ -124,11 +79,14 @@ func TestListCloudRuntimeNodesForwardsQuery(t *testing.T) {
 	if !proxy.called {
 		t.Fatal("cloud runtime proxy was not called")
 	}
-	if proxy.req.Method != http.MethodGet || proxy.req.Path != "/api/v1/nodes" {
+	if proxy.req.Method != http.MethodGet || proxy.req.Path != "/api/v1/billing/transactions" {
 		t.Fatalf("proxied request = %s %s", proxy.req.Method, proxy.req.Path)
 	}
-	if got := proxy.req.Query.Encode(); got != "limit=10&offset=20" {
+	if got := proxy.req.Query.Encode(); got != "page=2&page_size=20" {
 		t.Fatalf("proxied query = %q", got)
+	}
+	if proxy.req.UserID != testUserID {
+		t.Fatalf("proxied user id = %q, want %q", proxy.req.UserID, testUserID)
 	}
 }
 
@@ -142,10 +100,10 @@ func TestCloudRuntimeNonJSONResponseIsWrapped(t *testing.T) {
 	}
 	useCloudRuntimeProxy(t, proxy)
 
-	req := newRequest(http.MethodGet, "/api/cloud-runtime/healthz", nil)
+	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
 
-	testHandler.GetCloudRuntimeHealth(w, req)
+	testHandler.GetCloudBillingBalance(w, req)
 
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
@@ -168,10 +126,10 @@ func TestCloudRuntimeEmptyResponseKeepsStatus(t *testing.T) {
 	}
 	useCloudRuntimeProxy(t, proxy)
 
-	req := newRequest(http.MethodGet, "/api/cloud-runtime/healthz", nil)
+	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
 
-	testHandler.GetCloudRuntimeHealth(w, req)
+	testHandler.GetCloudBillingBalance(w, req)
 
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
@@ -181,23 +139,23 @@ func TestCloudRuntimeEmptyResponseKeepsStatus(t *testing.T) {
 	}
 }
 
-func TestCreateCloudRuntimeNodeRejectsLargeBody(t *testing.T) {
+func TestCloudRuntimeProxyRejectsLargeBody(t *testing.T) {
 	proxy := &fakeCloudRuntimeProxy{
 		enabled: true,
 		resp: &cloudruntime.Response{
 			StatusCode: http.StatusCreated,
-			Body:       []byte(`{"status":"launching"}`),
+			Body:       []byte(`{}`),
 		},
 	}
 	useCloudRuntimeProxy(t, proxy)
 
 	body := bytes.NewReader(bytes.Repeat([]byte("a"), maxCloudRuntimeRequestBodySize+1))
-	req := httptest.NewRequest(http.MethodPost, "/api/cloud-runtime/nodes", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/cloud-billing/checkout-sessions", body)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-User-ID", testUserID)
 	w := httptest.NewRecorder()
 
-	testHandler.CreateCloudRuntimeNode(w, req)
+	testHandler.CreateCloudBillingCheckoutSession(w, req)
 
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())

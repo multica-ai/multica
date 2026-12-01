@@ -48,7 +48,7 @@ type Request struct {
 	RequestID string
 
 	// Op is the high-level operation label fed to the request metric (e.g.
-	// "provision", "terminate", "status", "gateway"). Empty defaults to a
+	// "billing", "status", "gateway"). Empty defaults to a
 	// path-derived bucket — useful for ad-hoc proxy calls that don't have
 	// an obvious symbolic name.
 	Op string
@@ -207,23 +207,8 @@ func inferCloudRuntimeOp(op, method, path string) string {
 		return "billing"
 	case strings.Contains(path, "/gateway") || strings.Contains(path, "/proxy"):
 		return "gateway"
-	case strings.Contains(path, "/exec"):
-		return "gateway"
-	case strings.Contains(path, "/start") || strings.Contains(path, "/provision") || strings.Contains(path, "/nodes/create"):
-		return "provision"
-	case strings.Contains(path, "/stop") || strings.Contains(path, "/terminate") || strings.Contains(path, "/reboot"):
-		return "terminate"
 	case strings.Contains(path, "/status") || strings.Contains(path, "/health") || strings.Contains(path, "/ready"):
 		return "status"
-	case strings.Contains(path, "/nodes"):
-		switch strings.ToUpper(strings.TrimSpace(method)) {
-		case "POST":
-			return "provision"
-		case "DELETE":
-			return "terminate"
-		default:
-			return "status"
-		}
 	}
 	return "fleet"
 }

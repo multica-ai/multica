@@ -454,8 +454,8 @@ func TestTaskRunJudgesOwnershipByEveryoneBehindIt(t *testing.T) {
 		f.call(t, f.byOwner, http.MethodPatch, runtime, map[string]any{"visibility": "public"}), http.StatusOK)
 }
 
-// Chat-platform bots, chat-account bindings, personal Composio connections and
-// cloud runtime nodes act for whoever is signed in. Every such route refuses a
+// Chat-platform bots, chat-account bindings and personal Composio connections
+// act for whoever is signed in. Every such route refuses a
 // run, even one the owner started on their own runtime with their own agent.
 func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 	f := newRunAuthorityFixture(t)
@@ -466,7 +466,7 @@ func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 				return true
 			}
 		}
-		return strings.HasPrefix(pattern, "/api/integrations/composio/") || strings.HasPrefix(pattern, "/api/cloud-runtime/")
+		return strings.HasPrefix(pattern, "/api/integrations/composio/")
 	})
 	params := map[string]string{"id": f.db.WorkspaceID}
 	for _, name := range []string{"installationId", "sessionId", "loginId", "conversationId"} {
