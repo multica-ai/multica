@@ -194,7 +194,7 @@ Les déploiements situés derrière un proxy inverse doivent lister les plages d
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
-## Intégrations externes
+## Intégrations externes [#external-integrations]
 
 | Intégration | Variable | Description |
 |---|---|---|

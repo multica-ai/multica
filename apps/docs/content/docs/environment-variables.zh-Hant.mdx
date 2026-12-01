@@ -190,7 +190,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
-## 外部整合
+## 外部整合 [#external-integrations]
 
 | 整合 | 變數 | 說明 |
 |---|---|---|

@@ -194,7 +194,7 @@ Implantações atrás de um proxy reverso devem listar seus intervalos reais de 
 
 Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
 
-## Integrações externas
+## Integrações externas [#external-integrations]
 
 | Integração | Variável | Descrição |
 |---|---|---|
