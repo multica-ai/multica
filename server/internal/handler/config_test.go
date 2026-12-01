@@ -415,6 +415,34 @@ func TestGetConfigExposesAllowPrivateCliCallback(t *testing.T) {
 	}
 }
 
+func TestGetConfigExposesEmailLoginDisabled(t *testing.T) {
+	fetch := func() map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return cfg
+	}
+
+	t.Setenv("DISABLE_EMAIL_LOGIN", "")
+	if _, ok := fetch()["email_login_disabled"]; ok {
+		t.Fatal("email_login_disabled must be omitted when disabled")
+	}
+
+	t.Setenv("DISABLE_EMAIL_LOGIN", "true")
+	raw, ok := fetch()["email_login_disabled"]
+	if !ok || string(raw) != "true" {
+		t.Fatalf("email_login_disabled: want true with env on, got ok=%v raw=%s", ok, raw)
+	}
+}
+
 // TestGetConfigExposesServerVersion verifies /api/config reports the build
 // version main.go stamps into handler.Config via -X main.version on a
 // self-hosted deployment, so operators can confirm what's deployed from the

@@ -78,6 +78,8 @@ export function AuthInitializer({
         configStore.getState().setAuthConfig({
           allowSignup: cfg.allow_signup,
           googleClientId: cfg.google_client_id,
+          // Old servers omit this field — keep email login enabled by default.
+          emailLoginDisabled: cfg.email_login_disabled === true,
           // Explicit self-host opt-in; absent/false keeps CLI callbacks loopback-only.
           allowPrivateCliCallback: cfg.allow_private_cli_callback === true,
           // Old servers omit this field — treat that as "creation allowed"

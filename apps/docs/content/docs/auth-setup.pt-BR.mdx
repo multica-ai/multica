@@ -127,6 +127,8 @@ Reinicie o serviço de API.
 
 As URLs no Google Console e em `GOOGLE_REDIRECT_URI` precisam ser exatamente iguais, incluindo protocolo, porta e barra final. Depois de configurado, a página de login exibe o botão de entrar com Google; não é necessário refazer o build da imagem do frontend.
 
+Para exigir o login com Google e desativar completamente os códigos de verificação por e-mail, defina também `DISABLE_EMAIL_LOGIN=true` e reinicie o serviço de API. Isso faz `POST /api/auth/send-code` e `POST /api/auth/verify-code` retornarem `403` e oculta o formulário de e-mail na página de login.
+
 ## Restrições de cadastro [#signup-restrictions]
 
 Três variáveis juntas definem se uma nova conta pode ser criada:

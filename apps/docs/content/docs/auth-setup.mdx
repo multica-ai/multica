@@ -127,6 +127,8 @@ Restart the API service.
 
 The URLs in the Google Console and in `GOOGLE_REDIRECT_URI` must match exactly, including protocol, port, and trailing slash. Once configured, the sign-in page shows a Google sign-in button; the frontend image needs no rebuild.
 
+To require Google sign-in and disable email verification codes altogether, also set `DISABLE_EMAIL_LOGIN=true` and restart the API service. This rejects `POST /api/auth/send-code` and `POST /api/auth/verify-code` with `403` and hides the email form on the sign-in page.
+
 ## Signup restrictions
 
 Three variables together decide whether a new account can be created:

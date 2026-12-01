@@ -127,6 +127,8 @@ GOOGLE_REDIRECT_URI=https://multica.example.com/auth/callback
 
 Google Console 与 `GOOGLE_REDIRECT_URI` 中的地址必须完全一致，包括协议、端口和结尾斜杠。配置生效后，登录页会出现 Google 登录按钮；前端镜像不需要重新构建。
 
+如需仅允许 Google 登录并完全禁用邮箱验证码，请同时设置 `DISABLE_EMAIL_LOGIN=true` 并重启 API 服务。启用后，`POST /api/auth/send-code` 和 `POST /api/auth/verify-code` 会返回 `403`，登录页也会隐藏邮箱表单。
+
 ## 注册范围控制
 
 三个变量共同决定新账号能否创建：

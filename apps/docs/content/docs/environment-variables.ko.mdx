@@ -127,6 +127,7 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 | `ALLOW_SIGNUP` | `true` | allowlist가 없을 때 새 계정 생성 허용 여부 |
 | `ALLOWED_EMAILS` | 비어 있음 | 가입을 허용할 전체 이메일 주소, 쉼표로 구분 |
 | `ALLOWED_EMAIL_DOMAINS` | 비어 있음 | 가입을 허용할 이메일 도메인, 쉼표로 구분 |
+| `DISABLE_EMAIL_LOGIN` | `false` | 이메일 인증 코드 로그인을 비활성화하고(`POST /api/auth/send-code`와 `POST /api/auth/verify-code`가 403을 반환) 이메일 로그인 폼을 숨깁니다. 활성화하기 전에 다른 로그인 공급자(예: Google OAuth)를 설정하세요 |
 | `DISABLE_WORKSPACE_CREATION` | `false` | 모든 사용자의 새 워크스페이스 생성을 금지. owner/admin 예외 없음 |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 비어 있음 | 워크스페이스 생성을 허용할 전체 이메일 주소, 쉼표로 구분. 설정하면 그 외 사용자는 403을 받습니다. `DISABLE_WORKSPACE_CREATION=true`가 우선합니다. 다른 워크스페이스에 대한 접근 권한은 부여하지 않습니다 |
 | `ACCESS_ALLOWED_EMAILS` | 비어 있음 | 로그인과 API 호출을 허용할 계정, 쉼표로 구분: 전체 이메일 주소(`alice@example.com`) 또는 도메인 전체(`*@example.com`). 설정하면 기존 계정과 초대받은 사용자를 포함해 그 외 모든 요청은 403을 받습니다. 잘못된 항목이 있으면 백엔드가 시작되지 않습니다 |

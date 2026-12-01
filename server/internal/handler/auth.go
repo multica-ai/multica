@@ -40,6 +40,7 @@ func (e SignupError) Error() string {
 
 var ErrSignupProhibited = SignupError{Message: "user registration is disabled on this self-hosted instance"}
 var ErrEmailNotAllowed = SignupError{Message: "email address or domain not allowed on this instance"}
+var ErrEmailLoginDisabled = errors.New("email login is disabled on this instance")
 
 const (
 	googleLoginCodeAccountDisabled     = "account_disabled"
@@ -355,6 +356,11 @@ func contains(slice []string, s string) bool {
 }
 
 func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.DisableEmailLogin {
+		writeError(w, http.StatusForbidden, ErrEmailLoginDisabled.Error())
+		return
+	}
+
 	var req SendCodeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -460,6 +466,11 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.DisableEmailLogin {
+		writeError(w, http.StatusForbidden, ErrEmailLoginDisabled.Error())
+		return
+	}
+
 	var req VerifyCodeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

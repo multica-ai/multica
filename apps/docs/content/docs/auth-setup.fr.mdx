@@ -127,6 +127,8 @@ Redémarrez le service API.
 
 Les URL indiquées dans la Google Console et dans `GOOGLE_REDIRECT_URI` doivent correspondre exactement, y compris le protocole, le port et la barre oblique finale. Une fois la configuration terminée, la page de connexion affiche un bouton **Continuer avec Google** ; l'image du frontend n'a pas besoin d'être reconstruite.
 
+Pour imposer la connexion via Google et désactiver complètement les codes de vérification par e-mail, définissez également `DISABLE_EMAIL_LOGIN=true` puis redémarrez le service API. Les endpoints `POST /api/auth/send-code` et `POST /api/auth/verify-code` renvoient alors `403` et le formulaire e-mail est masqué sur la page de connexion.
+
 ## Restrictions d'inscription
 
 Trois variables déterminent ensemble si un nouveau compte peut être créé :

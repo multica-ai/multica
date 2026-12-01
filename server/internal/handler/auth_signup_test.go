@@ -51,6 +51,38 @@ func TestSignupGating(t *testing.T) {
 	}
 }
 
+func TestDisableEmailLoginRejectsCodeAuth(t *testing.T) {
+	for _, tc := range []struct {
+		path    string
+		body    map[string]string
+		handler func(h *Handler) http.HandlerFunc
+	}{
+		{
+			path:    "send-code",
+			body:    map[string]string{"email": "user@example.com"},
+			handler: func(h *Handler) http.HandlerFunc { return h.SendCode },
+		},
+		{
+			path:    "verify-code",
+			body:    map[string]string{"email": "user@example.com", "code": "123456"},
+			handler: func(h *Handler) http.HandlerFunc { return h.VerifyCode },
+		},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			h := newTestHandler(Config{AllowSignup: true, DisableEmailLogin: true})
+			req := testutil.JSONRequest(http.MethodPost, "/auth/"+tc.path, tc.body)
+			resp := testutil.Call(t, tc.handler(h), req).Want(http.StatusForbidden)
+			got := resp.Map()
+			if got["error"] != ErrEmailLoginDisabled.Error() {
+				t.Fatalf("error = %v, want %q", got["error"], ErrEmailLoginDisabled.Error())
+			}
+			if len(resp.Result().Cookies()) != 0 {
+				t.Fatal("disabled email login must not issue auth cookies")
+			}
+		})
+	}
+}
+
 func TestEmailCodeAllowlistErrors(t *testing.T) {
 	for _, path := range []string{"send-code", "verify-code"} {
 		t.Run(path, func(t *testing.T) {
