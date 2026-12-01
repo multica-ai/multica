@@ -358,14 +358,40 @@ func TestResolveTaskModelSelectionKeepsLiveOnlyCodexOverridesOnFallback(t *testi
 	}
 }
 
-func TestResolveTaskModelSelectionKeepsCodexEffortWhenSuccessfulCatalogOmitsModel(t *testing.T) {
+func TestResolveTaskModelSelectionCodexEffortWhenSuccessfulCatalogOmitsModel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
-	binary := filepath.Join(t.TempDir(), "codex")
-	script := `#!/bin/sh
+	for _, tc := range []struct {
+		name    string
+		version string
+		in      taskModelSelection
+		want    taskModelSelection
+	}{
+		{
+			name:    "dynamic effort CLI passes the level through",
+			version: "0.167.2",
+			in:      taskModelSelection{Model: "new-codex-model", ThinkingLevel: "max"},
+			want:    taskModelSelection{Model: "new-codex-model", ThinkingLevel: "max"},
+		},
+		{
+			name:    "fixed effort CLI drops a level outside its enum",
+			version: "0.137.0",
+			in:      taskModelSelection{Model: "new-codex-model", ThinkingLevel: "max"},
+			want:    taskModelSelection{Model: "new-codex-model", ThinkingLevelWarning: `Thinking level "max" was not applied: the installed CLI does not accept this thinking level. The runtime will use its default thinking level.`},
+		},
+		{
+			name:    "fixed effort CLI passes a level inside its enum through",
+			version: "0.137.0",
+			in:      taskModelSelection{Model: "new-codex-model", ThinkingLevel: "xhigh"},
+			want:    taskModelSelection{Model: "new-codex-model", ThinkingLevel: "xhigh"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := filepath.Join(t.TempDir(), "codex")
+			script := `#!/bin/sh
 if [ "$1" = "--version" ]; then
- echo 'codex-cli 0.167.2'
+ echo 'codex-cli ` + tc.version + `'
  exit 0
 fi
 if [ "$1" = "debug" ] && [ "$2" = "models" ]; then
@@ -374,12 +400,13 @@ if [ "$1" = "debug" ] && [ "$2" = "models" ]; then
 fi
 exit 99
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	want := taskModelSelection{Model: "new-codex-model", ThinkingLevel: "max"}
-	got := resolveTaskModelSelection(context.Background(), "codex", agent.Command{Path: binary}, want, quietTaskLog())
-	if got != want {
-		t.Fatalf("launch selection = %+v, want %+v", got, want)
+			if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			got := resolveTaskModelSelection(context.Background(), "codex", agent.Command{Path: binary}, tc.in, quietTaskLog())
+			if got != tc.want {
+				t.Fatalf("launch selection = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

@@ -273,7 +273,25 @@ const (
 	// Codex 0.133.0 is the first stable release containing the request-only
 	// `default` sentinel added by openai/codex#23537.
 	minCodexExplicitStandardServiceTierVersion = "0.133.0"
+	// Codex 0.138.0 is the first release whose app-server accepts any
+	// non-empty effort the model advertises. Earlier `turn/start` schemas
+	// pin effort to codexFixedEffortVocabulary and reject anything else.
+	minCodexDynamicEffortVersion = "0.138.0"
 )
+
+// codexFixedEffortVocabulary is the effort enum Codex app-server accepted
+// before minCodexDynamicEffortVersion.
+var codexFixedEffortVocabulary = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
+
+// codexCLIThinkingLevels reports the effort vocabulary the installed Codex
+// binary enforces regardless of model: the fixed enum before
+// minCodexDynamicEffortVersion, otherwise nil (validated per model by Codex).
+func codexCLIThinkingLevels(version string) []string {
+	if codexVersionAtLeast(version, minCodexDynamicEffortVersion) {
+		return nil
+	}
+	return slices.Clone(codexFixedEffortVocabulary)
+}
 
 // codexDebugModelsResponse mirrors the JSON shape emitted by
 // `codex debug models` (Codex 0.122.0+). Only the fields we
@@ -315,10 +333,12 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 		return Catalog{Models: codexStaticModels(), Fallback: true}
 	}
 	supportsExplicitStandard := codexSupportsExplicitStandardServiceTier(version)
+	cliLevels := codexCLIThinkingLevels(version)
 	if !codexSupportsDebugModels(version) {
 		return Catalog{
-			Models:   annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
-			Fallback: true,
+			Models:            annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
+			Fallback:          true,
+			CLIThinkingLevels: cliLevels,
 		}
 	}
 
@@ -328,7 +348,10 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 	if err == nil {
 		models, parseErr := parseCodexModelCatalog(raw)
 		if parseErr == nil && len(models) > 0 {
-			return Catalog{Models: annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard)}
+			return Catalog{
+				Models:            annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
+				CLIThinkingLevels: cliLevels,
+			}
 		}
 	}
 
@@ -337,14 +360,16 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 		models, parseErr := parseCodexModelCatalog(raw)
 		if parseErr == nil && len(models) > 0 {
 			return Catalog{
-				Models:   annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
-				Fallback: true,
+				Models:            annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
+				Fallback:          true,
+				CLIThinkingLevels: cliLevels,
 			}
 		}
 	}
 	return Catalog{
-		Models:   annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
-		Fallback: true,
+		Models:            annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
+		Fallback:          true,
+		CLIThinkingLevels: cliLevels,
 	}
 }
 

@@ -1593,3 +1593,22 @@ func TestValidateThinkingLevel_ClaudeFallbackPassesSavedLevelThrough(t *testing.
 		}
 	}
 }
+
+// Codex app-server pinned effort to a fixed enum until 0.138.0; from then on
+// any advertised value is accepted and validated by Codex per model.
+func TestCodexCLIThinkingLevelsByVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{version: "0.100.0", want: codexFixedEffortVocabulary},
+		{version: "0.137.0", want: codexFixedEffortVocabulary},
+		{version: "0.138.0", want: nil},
+		{version: "0.167.2", want: nil},
+	} {
+		if got := codexCLIThinkingLevels(tc.version); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("codexCLIThinkingLevels(%q) = %v, want %v", tc.version, got, tc.want)
+		}
+	}
+}
