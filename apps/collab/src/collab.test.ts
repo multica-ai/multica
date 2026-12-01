@@ -36,6 +36,8 @@ const mentionsIn = (content: string) =>
   [...content.matchAll(/mention:\/\/(member|agent)\/([0-9a-f-]{36})/g)].map((m) => `${m[1]}:${m[2]}`);
 /** When set, stores wait for it before answering. */
 let storeGate: { requested: number; release: Promise<void> } | null = null;
+/** When set, loads wait for it before answering. */
+let loadGate: { requested: number; release: Promise<void> } | null = null;
 let apiServer: HttpServer;
 let apiUrl = "";
 
@@ -65,6 +67,10 @@ beforeAll(async () => {
     const stored = () =>
       issue ? { revision: target.revision, mentions: mentionsIn(target.content) } : { revision: target.revision, title: "T" };
     if (req.method === "GET" && !route[3]) {
+      if (loadGate) {
+        loadGate.requested += 1;
+        await loadGate.release;
+      }
       return send(200, {
         workspace_id: "ws",
         title: issue ? "" : "T",
@@ -293,6 +299,15 @@ describe("collaboration server", () => {
     providers.push(again);
     await waitFor(() => denied.includes(TOO_LARGE_REASON));
     expect(fake.content).toBe("Short");
+
+    // Once the oversized copy unloads, writes through the API save again.
+    await waitFor(() => collab.server.hocuspocus.getDocumentsCount() === 0);
+    const written = await internal("write", { actor: ada, base_content: "Short", content: "Short, trimmed" });
+    expect(written.status).toBe(200);
+    const edited = await internal("edit", { actor: agent, edits: [{ old_text: "trimmed", new_text: "fixed" }] });
+    expect(edited.status).toBe(200);
+    expect(fake.content).toBe("Short, fixed");
+    expect(collab.store.isOversized(NAME)).toBe(true);
     // Let later tests join the doc again.
     expect(collab.store.isOversized(NAME, Date.now() + 60 * 60_000)).toBe(false);
   });
@@ -320,6 +335,22 @@ describe("collaboration server", () => {
     forger.destroy();
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(onServer(b.document.clientID)?.name).toBe("Bob");
+
+    // A connection speaks for a few client ids at most.
+    const extras = Array.from({ length: 10 }, (_, i) => {
+      const doc = new Y.Doc();
+      doc.clientID = 900_000 + i;
+      const awareness = new Awareness(doc);
+      awareness.setLocalState({ user: { name: "Extra" } });
+      return awareness;
+    });
+    for (const extra of extras) {
+      applyAwarenessUpdate(a.provider.awareness!, encodeAwarenessUpdate(extra, [extra.clientID]), "test");
+      extra.destroy();
+    }
+    await waitFor(() => extras.some((extra) => onServer(extra.clientID) !== undefined));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(extras.filter((extra) => onServer(extra.clientID) !== undefined)).toHaveLength(3);
   });
 
   it("rejects an edit whose quoted text someone else already changed", async () => {
@@ -872,6 +903,54 @@ describe("capacity", () => {
       const same = join(bob, NAME);
       await waitFor(() => same.provider.isSynced);
     } finally {
+      for (const provider of providers.splice(0)) provider.destroy();
+      await capped.server.destroy();
+    }
+  });
+
+  it("counts joins still waiting for their document to load", async () => {
+    const capped = createCollabServer(testConfig({ maxConnectionsPerActor: 1, maxDocumentsPerWorkspace: 1 }), codec, silent);
+    await capped.server.listen(0);
+    const url = `ws://127.0.0.1:${capped.server.address.port}`;
+    resetDoc("Hello");
+    resetIssue("Issue");
+    let release!: () => void;
+    loadGate = { requested: 0, release: new Promise<void>((resolve) => (release = resolve)) };
+    const gate = loadGate;
+    const join = (actor: Actor, name: string) => {
+      const denied: string[] = [];
+      const provider = new HocuspocusProvider({
+        url,
+        name,
+        document: new Y.Doc(),
+        token: () => ticket(actor, name),
+        onAuthenticationFailed: ({ reason }) => denied.push(reason),
+      });
+      providers.push(provider);
+      return { provider, denied };
+    };
+    try {
+      const first = join(ada, NAME);
+      await waitFor(() => gate.requested === 1);
+      // The doc is not loaded yet, nor Ada's connection open: both count.
+      const otherDoc = join(bob, ISSUE_NAME);
+      const secondTab = join(ada, NAME);
+      await waitFor(() => otherDoc.denied.includes(BUSY_REASON) && secondTab.denied.includes(BUSY_REASON));
+      // Joining the doc being loaded adds no document.
+      const sameDoc = join(bob, NAME);
+      release();
+      await waitFor(() => first.provider.isSynced && sameDoc.provider.isSynced);
+      for (const provider of providers.splice(0)) provider.destroy();
+      await waitFor(() => capped.server.hocuspocus.getDocumentsCount() === 0);
+
+      // A load that fails gives its place back.
+      loadGate = null;
+      const missing = join(ada, "doc:0193a1b2-c3d4-7e5f-8a9b-000000000000");
+      await waitFor(() => missing.denied.length > 0);
+      const after = join(ada, ISSUE_NAME);
+      await waitFor(() => after.provider.isSynced);
+    } finally {
+      loadGate = null;
       for (const provider of providers.splice(0)) provider.destroy();
       await capped.server.destroy();
     }

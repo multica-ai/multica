@@ -70,6 +70,9 @@ interface DocState {
    *  document. A load from it would insert that text again as new Yjs items,
    *  repeating it for every client that still holds this document. */
   stateBehind: boolean;
+  /** Editors typed this copy past what the API stores. Writes on top of it
+   *  are refused until it unloads; the next load reads the stored doc. */
+  oversized: boolean;
   /** Serializes persistence and server-side writes per document. */
   queue: Promise<unknown>;
 }
@@ -114,8 +117,9 @@ interface Logger {
 export class DocumentStore {
   private readonly states = new Map<string, DocState>();
   private readonly agentPresence = new Map<string, NodeJS.Timeout>();
-  /** Documents that grew past what the API stores, until joins are allowed
-   *  again (ms). */
+  /** Documents that grew past what the API stores, until live joins are
+   *  allowed again (ms): a returning editor's copy may still hold the text.
+   *  Writes through the API are not held up once the document unloads. */
   private readonly oversized = new Map<string, number>();
   hocuspocus!: Hocuspocus;
 
@@ -192,6 +196,7 @@ export class DocumentStore {
       contributors: new Map(),
       dirty: false,
       stateBehind: false,
+      oversized: false,
       queue: Promise.resolve(),
     });
     this.log.info("loaded", {
@@ -221,6 +226,10 @@ export class DocumentStore {
     let count = 0;
     for (const state of this.states.values()) if (state.workspaceId === workspaceId) count++;
     return count;
+  }
+
+  holds(name: string): boolean {
+    return this.states.has(name);
   }
 
   /** Joins are refused: the document grew past what the API stores. */
@@ -354,7 +363,7 @@ export class DocumentStore {
         const state = this.states.get(name)!;
         await this.persist(name, document, {});
         // What editors typed cannot be stored, so neither can a write on top.
-        if (this.isOversized(name)) return { status: "too_large", revision: state.revision };
+        if (state.oversized) return { status: "too_large", revision: state.revision };
         return fn(document, state);
       });
     } catch (error) {
@@ -462,6 +471,7 @@ export class DocumentStore {
    *  text goes with the document when it unloads. */
   private refuseOversized(name: string, document: Document, state: DocState): number {
     state.dirty = false;
+    state.oversized = true;
     state.contributors = new Map();
     this.oversized.set(name, Date.now() + OVERSIZED_REFUSE_MS);
     this.log.warn("live document too large to store; closing its connections", {

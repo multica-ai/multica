@@ -43,6 +43,24 @@ export const BUSY_REASON = "busy";
  *  a ticket lives (server/internal/handler/doc_collab.go docCollabTicketTTL). */
 const REVOCATION_KEEP_MS = 10 * 60_000;
 
+/** How long an admitted join counts against capacity at most before its
+ *  connection opens, should nothing report that it ended. */
+const JOIN_HOLD_MS = 60_000;
+
+/** Awareness client ids one connection may speak for; a tab uses one. */
+const MAX_AWARENESS_IDS = 4;
+
+/** A join admitted by onAuthenticate whose connection is not open yet:
+ *  that waits for the document to load, a round trip to the API. */
+interface Join {
+  actor: string;
+  workspaceId: string;
+  name: string;
+  until: number;
+}
+
+const actorKey = (actor: Pick<Actor, "type" | "id">) => `${actor.type}:${actor.id}`;
+
 /** A connection stays only as long as its ticket: tickets are minted after
  *  the API checks access, so asking for fresh ones is how a connection keeps
  *  proving it. */
@@ -125,28 +143,47 @@ export function createCollabServer(
   const revocations: Revocation[] = [];
   /** Per document, which connection each awareness client id belongs to. */
   const awarenessOwners = new Map<string, Map<number, string>>();
+  /** How many awareness client ids each connection holds. */
+  const awarenessClaims = new Map<string, number>();
+  /** By connection id. */
+  const joining = new Map<string, Join>();
+
+  function pruneRevocations(now: number) {
+    while (revocations.length && revocations[0]!.until <= now) revocations.shift();
+  }
 
   function revoked(ticket: Ticket, name: string, now = Date.now()): boolean {
-    while (revocations.length && revocations[0]!.until <= now) revocations.shift();
+    pruneRevocations(now);
     return revocations.some(
       (r) => ticket.issuedAt < r.notBefore && affects(r.req, ticket.workspaceId, ticket.actor, name),
     );
   }
 
-  /** Refuses a join the service has no room for. Documents already open
-   *  keep taking joins; only loading another one is refused. */
-  function checkCapacity(ticket: Ticket, name: string) {
+  /** Refuses a join the service has no room for, counting joins admitted
+   *  but still waiting for their document. Documents already open or
+   *  loading keep taking joins; only loading another one is refused. */
+  function checkCapacity(ticket: Ticket, name: string, now = Date.now()) {
+    const actor = actorKey(ticket.actor);
     let held = 0;
     for (const [, connection] of connections()) {
-      const actor = connection.context?.actor;
-      if (actor?.type === ticket.actor.type && actor.id === ticket.actor.id) held++;
+      const other = connection.context?.actor;
+      if (other && actorKey(other) === actor) held++;
+    }
+    const loading = new Set<string>();
+    for (const [id, join] of joining) {
+      if (join.until <= now) {
+        joining.delete(id);
+        continue;
+      }
+      if (join.actor === actor) held++;
+      if (join.workspaceId === ticket.workspaceId && !store.holds(join.name)) loading.add(join.name);
     }
     if (held >= config.maxConnectionsPerActor) {
-      log.warn("connection refused: too many for one actor", { actor: `${ticket.actor.type}:${ticket.actor.id}`, held });
+      log.warn("connection refused: too many for one actor", { actor, held });
       throw refuse("too many live connections", BUSY_REASON);
     }
-    if (server.hocuspocus.documents.has(name)) return;
-    if (store.documentsIn(ticket.workspaceId) >= config.maxDocumentsPerWorkspace) {
+    if (store.holds(name) || server.hocuspocus.documents.has(name) || loading.has(name)) return;
+    if (store.documentsIn(ticket.workspaceId) + loading.size >= config.maxDocumentsPerWorkspace) {
       log.warn("connection refused: workspace holds too many live documents", { workspace_id: ticket.workspaceId });
       throw refuse("too many live documents in this workspace", BUSY_REASON);
     }
@@ -176,15 +213,28 @@ export function createCollabServer(
       // Minted before access changed: the client asks for a new ticket.
       if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
       if (store.isOversized(documentName)) throw refuse("document is too large to edit live", TOO_LARGE_REASON);
+      // Nothing is awaited from the check to the hold, so joins arriving
+      // together each see the ones admitted before them.
       checkCapacity(verified, documentName);
+      const connectionId = randomUUID();
+      joining.set(connectionId, {
+        actor: actorKey(verified.actor),
+        workspaceId: verified.workspaceId,
+        name: documentName,
+        until: Date.now() + JOIN_HOLD_MS,
+      });
       if (verified.readOnly) connectionConfig.readOnly = true;
       return {
         actor: verified.actor,
         workspaceId: verified.workspaceId,
-        connectionId: randomUUID(),
+        connectionId,
         epoch,
         expiresAt: verified.expiresAt * 1000,
       };
+    },
+
+    async connected({ context }) {
+      if (context?.connectionId) joining.delete(context.connectionId);
     },
 
     // A fresh ticket the client sent when asked (see checkAccess). Thrown
@@ -212,7 +262,13 @@ export function createCollabServer(
     },
 
     async onLoadDocument({ documentName }) {
-      return store.load(documentName);
+      try {
+        return await store.load(documentName);
+      } catch (error) {
+        // Every join waiting for this load fails with it.
+        for (const [id, join] of joining) if (join.name === documentName) joining.delete(id);
+        throw error;
+      }
     },
 
     async beforeHandleMessage({ context, document }) {
@@ -226,20 +282,25 @@ export function createCollabServer(
 
     // Presence is what clients say about themselves, relayed to everyone in
     // the document. Who they are comes from their ticket instead, and a
-    // client may only speak for awareness client ids it was first to use, so
-    // it cannot pose as someone else or remove their caret.
+    // client may only speak for awareness client ids it was first to use, a
+    // few at most, so it cannot pose as someone else or remove their caret.
     async beforeHandleAwareness({ context, document, documentName, states, removedClients }) {
       if (!context?.connectionId) return;
+      const { connectionId } = context;
       let owners = awarenessOwners.get(documentName);
       if (!owners) awarenessOwners.set(documentName, (owners = new Map()));
-      const owns = (clientId: number) => {
+      const claim = (clientId: number) => {
         if (clientId === document.awareness.clientID) return false;
         const owner = owners.get(clientId);
-        if (owner === undefined) owners.set(clientId, context.connectionId);
-        return (owner ?? context.connectionId) === context.connectionId;
+        if (owner !== undefined) return owner === connectionId;
+        const claimed = awarenessClaims.get(connectionId) ?? 0;
+        if (claimed >= MAX_AWARENESS_IDS) return false;
+        owners.set(clientId, connectionId);
+        awarenessClaims.set(connectionId, claimed + 1);
+        return true;
       };
       for (const [clientId, state] of states) {
-        if (!owns(clientId)) {
+        if (!claim(clientId)) {
           states.delete(clientId);
           continue;
         }
@@ -248,12 +309,17 @@ export function createCollabServer(
           state.user = { ...user, id: context.actor.id, name: context.actor.name, kind: context.actor.type };
         }
       }
-      for (const clientId of removedClients) if (!owns(clientId)) removedClients.delete(clientId);
+      for (const clientId of removedClients) {
+        if (owners.get(clientId) !== connectionId) removedClients.delete(clientId);
+      }
     },
 
     async onDisconnect({ documentName, context }) {
+      if (!context?.connectionId) return;
+      joining.delete(context.connectionId);
+      awarenessClaims.delete(context.connectionId);
       const owners = awarenessOwners.get(documentName);
-      if (!owners || !context?.connectionId) return;
+      if (!owners) return;
       for (const [clientId, owner] of owners) if (owner === context.connectionId) owners.delete(clientId);
       if (owners.size === 0) awarenessOwners.delete(documentName);
     },
@@ -322,6 +388,7 @@ export function createCollabServer(
   function revalidate(req: RevalidateRequest): number {
     const now = Date.now();
     const dueBy = now + timing.revalidateGraceMs;
+    pruneRevocations(now);
     revocations.push({ req, notBefore: req.not_before ?? now, until: now + REVOCATION_KEEP_MS });
     let asked = 0;
     for (const [name, connection] of connections()) {
