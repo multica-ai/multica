@@ -164,6 +164,10 @@
     "sticky_comment_bar": {
       "title": "Fixar barra de comentários na parte inferior"
     },
+    "vim_mode": {
+      "title": "Modo Vim",
+      "hint": "Em uma página de tarefa, G e depois G vai para o topo, e Shift+G para o mais recente."
+    },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
       "steer": "Adicionar à execução atual",
@@ -556,6 +560,14 @@
       "goSettings": {
         "label": "Ir para Configurações",
         "description": "Abrir as configurações do espaço de trabalho."
+      },
+      "jumpToIssueTop": {
+        "label": "Ir para o topo",
+        "description": "Com o modo Vim ativado, rola a tarefa aberta até o topo."
+      },
+      "jumpToIssueLatest": {
+        "label": "Ir para o mais recente",
+        "description": "Com o modo Vim ativado, rola a tarefa aberta até o item mais recente."
       },
       "voiceInput": {
         "label": "Entrada de voz",
