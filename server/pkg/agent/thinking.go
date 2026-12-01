@@ -791,6 +791,11 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 		}
 		return ThinkingLevelCheck{Reason: fmt.Sprintf("model %q does not support this thinking level", target)}, nil
 	}
+	// A successful Codex discovery can silently return its bundled catalog.
+	// Omission does not establish that an explicit model rejects the effort.
+	if providerType == "codex" {
+		return ThinkingLevelCheck{}, fmt.Errorf("%w for model %q; cannot validate codex thinking level %q", errUnverifiedCatalog, model, value)
+	}
 	// Claude's picker lists selected family versions, not every model --model
 	// accepts. An omitted explicit model therefore has unknown capabilities.
 	// Keep malformed context modifiers rejected rather than treating them as
@@ -802,8 +807,8 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 }
 
 // errUnverifiedCatalog means the catalog cannot establish the capability,
-// either because discovery failed or because Claude's picker omitted the
-// explicit model. The daemon passes the saved value through on this error.
+// either because discovery failed or because a Claude or Codex catalog omitted
+// the explicit model. The daemon passes the saved value through on this error.
 var errUnverifiedCatalog = errors.New("model discovery could not verify the capability")
 
 // ThinkingRequiresExplicitModel reports whether a provider refuses to carry an

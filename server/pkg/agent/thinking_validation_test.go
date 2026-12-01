@@ -35,9 +35,12 @@ func TestCheckThinkingLevelWith(t *testing.T) {
 			{name: "fallback", provider: "claude", model: "listed", catalog: Catalog{Models: live.Models, Fallback: true}, unknown: true},
 			{name: "empty catalog", provider: "claude", model: "listed", unknown: true},
 			{name: "missing default", provider: "claude", catalog: Catalog{Models: []Model{{ID: "other"}}}, reason: "default model could not be resolved"},
-			{name: "Codex explicit", provider: "codex", model: "unlisted", catalog: live, reason: "not found"},
+			{name: "Codex explicit", provider: "codex", model: "unlisted", catalog: live, unknown: true},
 			{name: "OMP explicit", provider: "omp", model: "unlisted", catalog: live, reason: "not found"},
 			{name: "OpenCode explicit", provider: "opencode", model: "unlisted", catalog: live, reason: "not found"},
+			{name: "Codex listed", provider: "codex", model: "listed", catalog: live, valid: true},
+			{name: "Codex no effort", provider: "codex", model: "no-effort", catalog: live, reason: "does not advertise thinking-level control"},
+			{name: "Codex CLI vocabulary", provider: "codex", model: "unlisted", catalog: Catalog{Models: live.Models, CLIThinkingLevels: []string{"high"}}, reason: "CLI does not accept"},
 			{name: "Codex default", provider: "codex", catalog: live, reason: "codex requires an explicit model"},
 			{name: "OMP default", provider: "omp", catalog: live, reason: "omp requires an explicit model"},
 		} {
@@ -64,9 +67,11 @@ func TestCheckThinkingLevelWith(t *testing.T) {
 		}
 	}
 	t.Run("known unsupported level", func(t *testing.T) {
-		check, err := CheckThinkingLevelWith(func() (Catalog, error) { return live, nil }, "claude", "listed", "high")
-		if err != nil || check.Valid || !strings.Contains(check.Reason, "does not support this thinking level") {
-			t.Fatalf("got (%+v, %v), want a confirmed unsupported-level rejection", check, err)
+		for _, provider := range []string{"claude", "codex"} {
+			check, err := CheckThinkingLevelWith(func() (Catalog, error) { return live, nil }, provider, "listed", "high")
+			if err != nil || check.Valid || !strings.Contains(check.Reason, "does not support this thinking level") {
+				t.Fatalf("%s: got (%+v, %v), want a confirmed unsupported-level rejection", provider, check, err)
+			}
 		}
 	})
 	t.Run("lookup failure", func(t *testing.T) {

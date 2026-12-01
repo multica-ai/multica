@@ -357,3 +357,29 @@ func TestResolveTaskModelSelectionKeepsLiveOnlyCodexOverridesOnFallback(t *testi
 		})
 	}
 }
+
+func TestResolveTaskModelSelectionKeepsCodexEffortWhenSuccessfulCatalogOmitsModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	binary := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+ echo 'codex-cli 0.167.2'
+ exit 0
+fi
+if [ "$1" = "debug" ] && [ "$2" = "models" ]; then
+ echo '{"models":[{"slug":"listed-model","display_name":"Listed model","visibility":"list","supported_reasoning_levels":[{"effort":"high"}]}]}'
+ exit 0
+fi
+exit 99
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := taskModelSelection{Model: "new-codex-model", ThinkingLevel: "max"}
+	got := resolveTaskModelSelection(context.Background(), "codex", agent.Command{Path: binary}, want, quietTaskLog())
+	if got != want {
+		t.Fatalf("launch selection = %+v, want %+v", got, want)
+	}
+}

@@ -556,12 +556,12 @@ func TestValidateCapabilitiesPassThroughUnverifiedCatalog(t *testing.T) {
 		}
 	}
 
-	// A verified catalog still decides: a listed model without the value, or a
-	// model it does not list, drops the value without an error.
+	// A listed model still decides. An omitted Codex model has unknown effort
+	// capabilities even when the catalog otherwise looks verified.
 	verified := func() (Catalog, error) { return Catalog{Models: []Model{listed}}, nil }
 	for _, model := range []string{"listed", "unlisted"} {
-		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || err != nil {
-			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want (false, nil)", model, ok, err)
+		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || errors.Is(err, errUnverifiedCatalog) != (model == "unlisted") {
+			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want unknown only for an unlisted model", model, ok, err)
 		}
 		if ok, err := ValidateServiceTierWith(verified, "codex", model, "priority"); ok || err != nil {
 			t.Errorf("verified catalog, model %q tier: got (%v, %v), want (false, nil)", model, ok, err)
