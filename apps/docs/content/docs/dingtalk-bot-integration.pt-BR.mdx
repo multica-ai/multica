@@ -114,7 +114,7 @@ Gere uma com:
 openssl rand -base64 32
 ```
 
-Reinicie o serviço de API e depois conecte o DingTalk. Guarde essa chave permanentemente: se ela for alterada ou perdida, os tokens existentes não poderão ser descriptografados e a conexão precisará ser configurada novamente.
+Reinicie o serviço de API e depois conecte o DingTalk. Guarde essa chave permanentemente: se ela for perdida ou substituída diretamente, os tokens existentes não poderão ser descriptografados e a conexão precisará ser configurada novamente. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 As URLs de vínculo de conta usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN` quando não definida. A URL deve apontar para um endereço do Multica acessível aos membros.
 
