@@ -338,8 +338,8 @@ O que o daemon faz quando o espaço livre fica baixo está descrito em [Pouco es
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | Espaço livre em GB abaixo do qual o daemon para de pegar execuções e limpa antecipadamente, limitado a 10% do disco. `0` desativa este nível |
-| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | Espaço livre em GB abaixo do qual o daemon interrompe as execuções da origem que mais ocupa espaço, limitado a 3% do disco. `0` desativa este nível; não pode exceder o limite anterior |
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `5` | Espaço livre em GB abaixo do qual o daemon para de pegar execuções e limpa antecipadamente, limitado a 10% do disco. `0` desativa este nível |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `1` | Espaço livre em GB abaixo do qual o daemon interrompe as execuções da origem que mais ocupa espaço, limitado a 3% do disco. `0` desativa este nível; não pode exceder o limite anterior |
 | `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | Com que frequência o espaço livre é verificado |
 
 ### Logs do daemon [#daemon-logs]

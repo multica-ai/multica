@@ -338,8 +338,8 @@ What the daemon does when free space runs low is described in [Low disk space](/
 
 | Variable | Default | Description |
 |---|---|---|
-| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | Free space in GB below which the daemon stops claiming runs and cleans up early, capped at 10% of the disk. `0` turns this level off |
-| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | Free space in GB below which the daemon stops the runs of the source using the most space, capped at 3% of the disk. `0` turns this level off; it cannot exceed the low threshold |
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `5` | Free space in GB below which the daemon stops claiming runs and cleans up early, capped at 10% of the disk. `0` turns this level off |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `1` | Free space in GB below which the daemon stops the runs of the source using the most space, capped at 3% of the disk. `0` turns this level off; it cannot exceed the low threshold |
 | `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | How often free space is checked |
 
 ### Daemon logs [#daemon-logs]

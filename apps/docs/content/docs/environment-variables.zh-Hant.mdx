@@ -328,8 +328,8 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
-| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `20` | 剩餘空間（GB）低於該值時，守護程序停止領取執行並提前清理；上限為磁碟的 10%。`0` 關閉這一級 |
-| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `5` | 剩餘空間（GB）低於該值時，守護程序停止佔用空間最多的來源的執行；上限為磁碟的 3%。`0` 關閉這一級；不能超過上一項的閾值 |
+| `MULTICA_DAEMON_DISK_LOW_FREE_GB` | `5` | 剩餘空間（GB）低於該值時，守護程序停止領取執行並提前清理；上限為磁碟的 10%。`0` 關閉這一級 |
+| `MULTICA_DAEMON_DISK_CRITICAL_FREE_GB` | `1` | 剩餘空間（GB）低於該值時，守護程序停止佔用空間最多的來源的執行；上限為磁碟的 3%。`0` 關閉這一級；不能超過上一項的閾值 |
 | `MULTICA_DAEMON_DISK_CHECK_INTERVAL` | `30s` | 檢查剩餘空間的間隔 |
 
 ### 守護程序日誌 [#daemon-logs]
