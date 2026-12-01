@@ -107,7 +107,9 @@
     "quick_actions_heading": "Perguntas de acompanhamento",
     "quick_actions_aria": "Perguntas sugeridas",
     "quick_actions_regenerate": "Gerar novas sugestões",
-    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente."
+    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente.",
+    "quick_actions_edit": "Editar",
+    "quick_actions_send": "Enviar"
   },
   "session_history": {
     "untitled": "Sem título",
