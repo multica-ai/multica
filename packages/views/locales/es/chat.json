@@ -36,7 +36,6 @@
     "placeholder_named": "Mensaje para {{name}}…",
     "placeholder_default": "Escribe un mensaje…",
     "send_tooltip": "Enviar",
-    "queue_send_tooltip": "Encolar mensaje",
     "stop_tooltip": "Detener",
     "send_failed_toast": "No se ha podido enviar el mensaje",
     "send_blocked_toast": "Mensaje no enviado: ya no tienes permiso para usar este agente",
@@ -108,7 +107,9 @@
     "quick_actions_heading": "Preguntas de seguimiento",
     "quick_actions_aria": "Seguimientos sugeridos",
     "quick_actions_regenerate": "Regenerar sugerencias",
-    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo."
+    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
+    "quick_actions_edit": "Editar",
+    "quick_actions_send": "Enviar"
   },
   "session_history": {
     "untitled": "Sin título",
@@ -129,16 +130,12 @@
     },
     "stop_dialog": {
       "title": "¿Detener esta ejecución?",
-      "description_with_title": "Esto cancelará la ejecución actual del agente en \"{{title}}\". La salida parcial se mantendrá en el chat.",
-      "description_default": "Esto cancelará la ejecución actual del agente. La salida parcial se mantendrá en el chat.",
       "cancel": "Seguir ejecutando",
       "confirm": "Detener ejecución",
       "confirming": "Deteniendo..."
     },
     "delete_dialog": {
       "title": "Eliminar chat",
-      "description_with_title": "\"{{title}}\" y sus mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.",
-      "description_default": "Esta sesión de chat y sus mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.",
       "cancel": "Cancelar",
       "confirm": "Eliminar",
       "confirming": "Eliminando..."
@@ -167,13 +164,7 @@
   },
   "empty_state": {
     "first_time_title": "Chatea con tus agentes",
-    "first_time_intro": "✨ Conocen tu espacio de trabajo -",
-    "first_time_pillars": "tareas, proyectos, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Pide un resumen, planifica tu día o encarga una tarea rápida.",
-    "returning_title_named": "Hola, soy {{name}}",
-    "returning_title_default": "Bienvenido a Multica",
-    "returning_subtitle": "Prueba a preguntar",
     "chat_with_named": "Chatear con {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +244,6 @@
     "you_prefix": "Tú: ",
     "no_messages": "Aún no hay mensajes",
     "no_response_preview": "Sin respuesta de texto",
-    "quick_agents": "Agentes frecuentes",
     "add": "Añadir",
     "waiting": "Esperando respuesta",
     "pin": "Fijar",

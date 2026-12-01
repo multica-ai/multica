@@ -121,6 +121,25 @@ const copy = {
       in_place: "En mode Direct, les exécutions passent une par une directement dans votre dossier.",
     },
   },
+  "pt-BR": {
+    kicker: "MODO DE EXECUÇÃO",
+    title: "Duas execuções simultâneas na mesma pasta local",
+    tabs: { worktree: "Paralelo (worktree)", in_place: "Direto (no local)" } as Record<Mode, string>,
+    run1: "ENG-21 · Atualizar preços",
+    run2: "ENG-22 · Adicionar FAQ",
+    workingCopy: "Sua cópia local",
+    path: "~/Projects/marketing-site",
+    untouched: "Intacta na execução",
+    modifiedDirectly: "Editada diretamente, uma execução por vez",
+    waiting: "Aguarda o fim de ENG-21",
+    branch1: "agent/engineer/eng-21",
+    branch2: "agent/engineer/eng-22",
+    isolated: "Worktree isolado",
+    captions: {
+      worktree: "No modo Paralelo, cada execução recebe seu próprio git worktree e devolve uma branch `agent/...` para revisão. Sua cópia local permanece intacta.",
+      in_place: "No modo Direto, as execuções rodam uma por vez diretamente dentro da sua pasta. ENG-22 aguarda o bloqueio do diretório até ENG-21 terminar.",
+    },
+  },
 };
 
 export function LocalDirModeDemo() {

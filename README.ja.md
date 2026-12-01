@@ -35,7 +35,7 @@ Multica はソース公開型のワークスペースです。チームメイト
 
 [Web サイト](https://multica.ai) · [ドキュメント](https://multica.ai/docs/ja) · [クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [ダウンロード](https://multica.ai/download) · [ビジョン](VISION.md) · [セルフホスト](https://multica.ai/docs/ja/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
-**[English](README.md) | [简体中文](README.zh.md) | 日本語**
+**[English](README.md) | [简体中文](README.zh.md) | 日本語 | [Português (Brasil)](README.pt-BR.md)**
 
 </div>
 
@@ -254,7 +254,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
 ドキュメントは [English](https://multica.ai/docs)、[简体中文](https://multica.ai/docs/zh)、[繁體中文](https://multica.ai/docs/zh-Hant)、
-[한국어](https://multica.ai/docs/ko)、[Français](https://multica.ai/docs/fr) でもご覧いただけます。
+[한국어](https://multica.ai/docs/ko)、[Français](https://multica.ai/docs/fr)、[Português (Brasil)](https://multica.ai/docs/pt-BR) でもご覧いただけます。
 
 ---
 

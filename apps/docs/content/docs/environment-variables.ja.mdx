@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 さらにメールサービスを 1 つ選ぶ必要があります。選ばない場合、認証コードと招待はサーバーログに書き込まれるだけです。
 
 <Callout type="warning">
-`JWT_SECRET` は本番環境で必須です。`APP_ENV=production` の場合、値が空または既知のプレースホルダーだとバックエンドが起動を拒否します（`openssl rand -hex 32` で生成）。`MULTICA_DEV_VERIFICATION_CODE` も設定しないでください。
+許可リストに含まれる開発/テスト環境（`development`、`dev`、`local`、`test`）以外では `JWT_SECRET` が必須です。`APP_ENV` が空、`production`、`prod`、`staging`、またはその他の値の場合、値が空または既知のプレースホルダーだとバックエンドが起動を拒否します（`openssl rand -hex 32` で生成）。`MULTICA_DEV_VERIFICATION_CODE` も設定しないでください。
 </Callout>
 
 ## API とデータベース
@@ -42,7 +42,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 起動時の接続試行ごとのフォールバックタイムアウト。pgx ネイティブの `connect_timeout`、`PGCONNECT_TIMEOUT`、service 設定が優先されます |
 | `PORT` | `8080` | API のリッスンポート |
 | `JWT_SECRET` | 本番環境で必須 | ログイン JWT と一部の署名フローに使うシークレット。本番では空または既知のプレースホルダーだと起動を拒否 |
-| `APP_ENV` | 空 | プロダクションでは `production` を設定 |
+| `APP_ENV` | 空（本番扱い） | `development`、`dev`、`local`、`test` のみ開発用フォールバック（デフォルト `JWT_SECRET`・固定コード）を許可。空やその他の値（`production`、`prod`、`staging` を含む）はすべて本番として扱われます |
 | `AUTH_TOKEN_TTL` | `720h`（30 日） | ブラウザ JWT と cookie の有効期間。Go duration または正の整数秒を受け付けます。セッションは有効期間の半分を過ぎるとスライド更新され、使い続けている限り失効しません。`60s` 未満は `60s` に補正されます |
 | `LOG_LEVEL` | アプリのデフォルト | ログレベル |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 終了シグナル受信後、グレースフルシャットダウンを開始するまでの待機時間 |
@@ -54,6 +54,18 @@ Kubernetes で shutdown hold を設定する場合、`terminationGracePeriodSeco
 
 primary とレプリカの接続上限は独立しています。全 API プロセスの合計が PostgreSQL クラスターの接続上限に収まるように設定してください。レプリカ接続はデフォルトで 5 分後に再作成され、昇格後に読み取り専用状態を再検証します。接続失敗時はインフラストラクチャが透過的に primary へフォールバックし、短時間のパッシブサーキットを開きます。バックグラウンドのデータベースプローブは追加されません。アプリケーションはレプリカデータの最大経過時間を保証しないため、データベース層でレプリケーション遅延を監視し、整合性が必要な読み取りは primary に残してください。
 
+### シークレット暗号化とプロセス強化 [#secret-encryption]
+
+| 変数 | デフォルト | 説明 |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | 空（`JWT_SECRET` から導出） | メール認証コードの HMAC-SHA256 ダイジェスト用の専用シークレット（任意）。未設定の場合は HKDF-SHA256 で `JWT_SECRET` からドメイン分離された 32 バイト鍵を導出します |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | `data_encryption_key` テーブルから新しい鍵をポーリングする間隔（Go duration、最小 `1m`） |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` または `plaintext`。`plaintext` でも暗号化済みの値は読み取れ、ロールバック時の書き込みモードとして使用します |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true` にすると Linux 起動時のプロセス強化（コアダンプ無効化と non-dumpable 設定）を無効にします。デバッグ専用です |
+
+KMS ラップ済みデータ鍵の追加、ローテーション、ロールアウト、ロールバック手順（`./agent_secrets encrypt|reencrypt|decrypt|status`）はリポジトリの `docs/agent-secret-encryption.md` に記載されています。
+
 ## 公開アドレスとブラウザアクセス
 
 | 変数 | デフォルト | 説明 |
@@ -62,9 +74,9 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | `MULTICA_APP_URL` | `FRONTEND_ORIGIN` にフォールバック | ユーザーが到達できる Web アドレス。CLI ログインとアカウント連携リンクが使います |
 | `MULTICA_PUBLIC_URL` | 空 | 公開 API アドレス。webhook URL とランタイム接続案内に使われます |
 | `MULTICA_DAEMON_SERVER_URL` | `MULTICA_PUBLIC_URL`、次に `MULTICA_APP_URL` / `FRONTEND_ORIGIN` にフォールバック | API プロセスが `multica setup self-host` コマンドに埋め込むサーバー URL。デーモンから到達する API URL が公開 webhook URL と異なる場合に設定します |
-| `CORS_ALLOWED_ORIGINS` | 空 | 追加で許可する HTTP origin。カンマ区切り |
-| `ALLOWED_ORIGINS` | CORS / フロントエンド設定にフォールバック | WebSocket origin の許可リスト。カンマ区切り |
+| `CORS_ALLOWED_ORIGINS` | `FRONTEND_ORIGIN` にフォールバック | 許可するブラウザ origin。カンマ区切り。HTTP CORS と WebSocket の origin チェックの両方に使われます。設定すると `FRONTEND_ORIGIN` を置き換えるため、フロントエンドの origin も含めてください |
 | `COOKIE_DOMAIN` | 空 | フロントエンドと API の host が異なり、ブラウザが API ドメインへ直接アクセスする場合は必須。単一ドメイン構成では空のまま |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | セルフホストの LAN デプロイで `true` にすると、ループバック（`localhost`、`127.0.0.1`、`[::1]`）に加えて厳密に解析された RFC 1918 IPv4 アドレス（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）をブラウザ CLI ログインのコールバックホストとして許可します。Web アプリは実行時に `/api/config` から読み取るため、バックエンドの再起動のみで反映されます |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` は認証なしの `/api/config` エンドポイントから返され、クライアントが読み取れます。公開設定として扱い、認証情報・トークンなどのシークレットを含めないでください。
@@ -117,7 +129,8 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | `ALLOWED_EMAIL_DOMAINS` | 空 | 登録を許可するメールドメイン。カンマ区切り |
 | `DISABLE_WORKSPACE_CREATION` | `false` | すべてのユーザーのワークスペース新規作成を禁止。owner/admin の例外はありません |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | ワークスペースの新規作成を許可するメールアドレス（完全一致、カンマ区切り）。設定すると、それ以外のユーザーには 403 を返します。`DISABLE_WORKSPACE_CREATION=true` が優先されます。他のワークスペースへのアクセス権は付与しません |
-| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 非 production 環境で使う固定 6 桁のテスト認証コード |
+| `ACCESS_ALLOWED_EMAILS` | 空 | サインインと API 呼び出しを許可するアカウント（カンマ区切り）。完全一致のアドレス（`alice@example.com`）またはドメイン全体（`*@example.com`）。設定すると、既存アカウントや招待されたユーザーを含め、それ以外のすべてのリクエストに 403 を返します。不正なエントリがあるとバックエンドは起動しません |
+| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 桁のテスト認証コード。`APP_ENV` が `development`、`dev`、`local`、`test` の場合のみ有効 |
 
 allowlist の正確な判定順序は[ログインとサインアップ](/auth-setup#サインアップ制限)を参照してください。
 
@@ -179,9 +192,9 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 
 リバースプロキシ配下のデプロイでは、実際のプロキシのネットワーク範囲を設定してください。すべての送信元を無条件に信頼してはいけません。クライアントが転送元 IP を偽装できてしまいます。
 
-認証レート制限には `REDIS_URL` が必要です。未設定の場合、起動ログに認証レート制限が無効であることが表示されます。招待制限は Redis なしでもプロセス内メモリで動作し、Redis を設定すると複数レプリカで割り当てを共有します。設定済みの Redis が一時的に利用できない場合、認証レート制限はフェイルオープンしますが、招待作成は保護なしでメールを送らず、再試行可能な `503` を返します。
+`REDIS_URL` が未設定の場合、認証レート制限は上限付きのシングルノード・インメモリ IP 単位リミッター（IPv6 は `/64` で集約）にフォールバックし、招待制限もプロセス内メモリで動作します。`REDIS_URL` を設定すると両方が複数レプリカで共有され、設定済みの Redis が利用できない場合は認証ルートと招待作成のどちらもフェイルクローズして再試行可能な `503` を返します。
 
-## 外部連携
+## 外部連携 [#external-integrations]
 
 | 連携 | 変数 | 説明 |
 |---|---|---|
@@ -193,12 +206,17 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
 | Lark | `MULTICA_LARK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 エンコードされた 32 バイトの token 暗号化キー |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | base64 エンコードされた 32 バイトのスマートボットシークレット暗号化キー |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 エンコードされた 32 バイトの Bot token 暗号化キー |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
 | セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |
+| キーローテーション | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`（`LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）を無停止でローテーションするための旧 32 バイト base64 キー（任意）。サーバーは現在のキーで暗号化し、新旧どちらのキーの暗号文も復号できます |
 | テーマストア | `MULTICA_THEME_REGISTRY_URL` | 公式レジストリの fork など、別のレジストリの `index.json`。[テーマと外観](/themes#セルフホスト)を参照 |
+
+既存の接続を壊さずに連携キーをローテーションするには、新しいキーを `MULTICA_<NAME>_SECRET_KEY`、古いキーを `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` に設定してデプロイし、`server/cmd/rekey_secrets` で既存データを再暗号化（手順は `server/cmd/rekey_secrets/README.md`）した後、検証実行が終了コード 0 になってから `*_PREVIOUS` を削除してください。
 
 `GITHUB_APP_ID` と秘密鍵を設定しなくても、PR の関連付け・ミラー・マージ時のステータス変更は通常どおり動きますが、カードに CI とマージ可否のステータスが表示されず、「GitHub から選択」のリポジトリ入口も無効になります。
 

@@ -18,9 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -179,9 +180,9 @@ type Config struct {
 	GitExtraCACerts []byte
 }
 
-type cloudRuntimeProxy interface {
+type cloudProxy interface {
 	Enabled() bool
-	Do(ctx context.Context, req cloudruntime.Request) (*cloudruntime.Response, error)
+	Do(ctx context.Context, req cloudclient.Request) (*cloudclient.Response, error)
 }
 
 type RuntimeProfileRefreshNotifier interface {
@@ -299,9 +300,13 @@ type Handler struct {
 	WebhookAbsoluteIPRateLimiter WebhookRateLimiter
 	InvitationRateLimiters       InvitationRateLimiters
 	WebhookDeliveryWorker        *WebhookDeliveryWorker
-	CloudRuntime                 cloudRuntimeProxy
+	CloudClient                  cloudProxy
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
+	// Optional overrides for per-email verification code lockout policy. Zero
+	// values select the production defaults (10 consecutive failures → 15m).
+	VerificationLockoutThreshold int
+	VerificationLockoutDuration  time.Duration
 	// Lark integration. All three are nil when the Lark master key
 	// (MULTICA_LARK_SECRET_KEY) is unset; the corresponding HTTP
 	// handlers return 403 in that case so a misconfigured self-host
@@ -455,6 +460,11 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// AgentSecrets seals agent custom_env / custom_args / mcp_config and
+	// workspace MCP server configs at rest. Nil when no key is configured,
+	// which keeps plaintext storage (see internal/agentsecret). Wired in
+	// cmd/server/router.go after New.
+	AgentSecrets *agentsecret.Codec
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
@@ -563,7 +573,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		WebhookIPRateLimiter:         NewMemoryWebhookIPRateLimiter(DefaultWebhookIPRateLimit()),
 		WebhookAbsoluteIPRateLimiter: NewMemoryWebhookAbsoluteIPRateLimiter(DefaultWebhookAbsoluteIPRateLimit()),
 		InvitationRateLimiters:       NewMemoryInvitationRateLimiters(DefaultInvitationRateLimits()),
-		CloudRuntime: cloudruntime.NewClient(cloudruntime.Config{
+		CloudClient: cloudclient.NewClient(cloudclient.Config{
 			BaseURL: cfg.CloudURL,
 			Timeout: cfg.CloudTimeout,
 		}),
@@ -1040,16 +1050,34 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return db.Member{}, err
 	}
-	return h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
+	if err != nil {
+		return member, err
+	}
+	// A machine credential authenticates as its owner; its role is capped at
+	// what the people behind it could do.
+	return middleware.CapMachineRole(ctx, h.Queries, member)
 }
 
 func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string) (db.Member, bool) {
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
 		return db.Member{}, false
+	}
+
+	// A task token is bound to one workspace (stamped into X-Workspace-ID by
+	// Auth). Membership in another workspace does not authorize the token to
+	// access resources outside its bound workspace.
+	if isTaskTokenRequest(r) {
+		boundUUID, boundErr := util.ParseUUID(r.Header.Get("X-Workspace-ID"))
+		wsUUID, wsErr := util.ParseUUID(workspaceID)
+		if boundErr != nil || wsErr != nil || boundUUID != wsUUID {
+			writeError(w, http.StatusNotFound, notFoundMsg)
+			return db.Member{}, false
+		}
 	}
 
 	userID, ok := requireUserID(w, r)

@@ -4,7 +4,6 @@
     "new_agent": "新規エージェント",
     "search": "エージェントを検索",
     "show_archived": "アーカイブ済みを表示 ({{count}}) →",
-    "of_total": "{{total}} 件中 {{visible}} 件",
     "list_load_failed": "エージェントを読み込めませんでした",
     "list_load_failed_default": "エージェント一覧の取得中に問題が発生しました。",
     "try_again": "再試行",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "自分のもの",
     "all": "すべて"
-  },
-  "sort": {
-    "label_recent": "最近のアクティビティ",
-    "label_name": "名前",
-    "label_runs": "実行回数の多い順",
-    "label_created": "最近作成"
   },
   "availability": {
     "all": "すべて",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "他 {{count}} 件のエージェント"
   },
   "archived": {
-    "active_link": "アクティブなエージェント",
     "title": "アーカイブ済みエージェント"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "このフィルターで \"{{query}}\" に一致するエージェントがありません。",
     "no_archived": "まだアーカイブ済みのエージェントはありません。",
     "search_archived": "\"{{query}}\" に一致するアーカイブ済みエージェントがありません。",
-    "no_filter_match": "このフィルターに一致するエージェントがありません。",
-    "search_runtime_filtered": "\"{{machine}}\" 上に \"{{query}}\" に一致するエージェントがありません。",
-    "runtime_filtered": "\"{{machine}}\" 上にエージェントがありません。"
+    "no_filter_match": "このフィルターに一致するエージェントがありません。"
   },
   "columns": {
     "agent": "エージェント",
     "status": "ステータス",
     "workload": "作業量",
     "runtime": "ランタイム",
-    "activity_7d": "アクティビティ（7日）",
     "runs": "実行",
     "last_active": "最終アクティブ",
     "model": "モデル",
@@ -83,17 +72,12 @@
     "needs_runtime": "ランタイム未設定",
     "no_description": "説明なし",
     "fallback_runtime_cloud": "クラウド",
-    "fallback_runtime_local": "ローカル",
     "actions_aria": "行の操作",
     "task_count_other": "{{count}} 件の実行"
   },
   "activity_tooltip": {
-    "created_today": "今日作成",
-    "created_days_ago_other": "{{count}} 日前に作成",
     "last_7_days": "過去7日",
-    "no_activity": "アクティビティなし",
-    "runs_other": "{{count}} 回実行",
-    "failed_suffix": " · {{count}} 回失敗（{{percent}}%）"
+    "runs_other": "{{count}} 回実行"
   },
   "row_actions": {
     "cancel_all_tasks": "すべての実行をキャンセル",
@@ -169,33 +153,22 @@
     "qoder_execution_note": "モデル、ツール、スキルは Qoder Cloud Agents のエージェントで設定します。",
     "section_access": "アクセス",
     "section_properties": "プロパティ",
-    "section_details": "詳細",
-    "section_details_hint": "所有者とライフサイクルに関する読み取り専用情報です。",
-    "section_integrations": "連携",
     "prop_runtime": "ランタイム",
     "prop_model": "モデル",
     "prop_thinking": "思考",
     "prop_speed": "速度",
-    "prop_visibility": "公開範囲",
     "prop_concurrency": "同時実行数",
     "prop_owner": "オーナー",
     "prop_created": "作成日",
-    "prop_updated": "更新日",
     "avatar_label": "アバター",
     "name_label": "名前",
     "description_label": "説明",
-    "change_avatar_aria": "アバターを変更",
-    "avatar_updated_toast": "アバターを更新しました",
-    "avatar_upload_failed_toast": "アバターをアップロードできませんでした",
     "rename_title": "エージェント名を変更",
-    "rename_placeholder": "エージェント名",
     "rename_required": "名前は必須です",
-    "edit_description_title": "説明を編集",
     "description_placeholder": "このエージェントは何をしますか？",
     "cancel": "キャンセル"
   },
   "overview": {
-    "attention_title": "対応が必要な実行",
     "attention_queued_other": "ランタイムが利用できないため、{{count}}件の実行が待機中です。"
   },
   "sections": {
@@ -296,12 +269,7 @@
     "description_placeholder": "このエージェントは何をしますか？",
     "access": {
       "private_title": "自分のみ",
-      "private_desc": "このエージェントを実行できるのはあなただけです",
-      "public_title": "共有",
-      "public_desc": "このエージェントを実行できる人を選択します",
-      "public_workspace_option": "ワークスペース全員",
-      "public_members_group": "特定のメンバー",
-      "public_targets_empty_hint": "以下から少なくとも1つを選択してください。そうでないとエージェントはプライベートのままになります。"
+      "private_desc": "このエージェントを実行できるのはあなただけです"
     },
     "runtime_label": "ランタイム",
     "runtime_filter_mine": "自分のもの",
@@ -315,7 +283,6 @@
     "runtime_no_results": "一致するマシンがありません",
     "runtime_group_online": "{{online}}/{{total}} オンライン",
     "duplicate_copy_suffix": " (コピー)",
-    "skill_attach_failed_toast": "エージェントは作成されましたが、スキルを追加できませんでした: {{error}}",
     "squad_join_failed_toast": "エージェント \"{{name}}\" は作成されましたが、スクワッドに参加できませんでした: {{error}}。メンバーから手動で追加できます。",
     "instructions": {
       "label": "指示",
@@ -334,10 +301,7 @@
     },
     "avatar": {
       "change_aria": "アバターを変更",
-      "upload_aria": "アバターをアップロード",
-      "remove_aria": "アバターを削除",
-      "select_image_toast": "画像ファイルを選択してください。",
-      "upload_failed_toast": "アバターのアップロードに失敗しました"
+      "remove_aria": "アバターを削除"
     }
   },
   "conversation_starters": {
@@ -385,8 +349,6 @@
       "char_count_other": "{{count}} 文字"
     },
     "env": {
-      "intro_readonly": "エージェントプロセスの起動時に注入されます。値の読み取りや編集ができるのはワークスペースのオーナーと admin のみで、すべての表示と編集はワークスペースの監査ログに記録されます。",
-      "empty_readonly": "設定された環境変数はありません。",
       "intro_prefix": "エージェントプロセスの起動時に注入されます（例: ",
       "intro_separator": ", ",
       "intro_suffix": "）。",
@@ -587,18 +549,13 @@
       "empty_title": "割り当てられたスキルがありません",
       "remove_failed_toast": "スキルを削除できませんでした",
       "add_dialog_title": "スキルを追加",
-      "add_dialog_search_placeholder": "スキルを検索",
       "add_dialog_empty": "すべてのワークスペースのスキルがすでに割り当てられています。",
-      "add_dialog_no_match": "検索条件に一致するスキルがありません。",
       "add_dialog_empty_partial": "追加できるスキルがありません。このエージェントにはすでにすべてのスキルが割り当てられています。",
       "add_dialog_saving": "追加中...",
       "add_dialog_confirm_default": "追加",
       "add_dialog_confirm_other": "スキル {{count}} 件を追加",
       "add_dialog_cancel": "キャンセル",
       "add_failed_toast": "スキルを追加できませんでした"
-    },
-    "integrations": {
-      "members_note": "エージェントのページでメッセージチャネルを確認・管理できます。"
     },
     "activity": {
       "status": {
@@ -685,29 +642,21 @@
   "access": {
     "section_title": "このエージェントを実行できるユーザー",
     "tooltip": "アクセス · 誰がこのエージェントを実行できるか",
-    "trigger_private": "自分のみ",
-    "trigger_workspace": "ワークスペース",
     "scope_labels": {
       "workspace": "ワークスペース",
       "specific_people": "特定のメンバー",
       "owner_only": "オーナーのみ"
     },
     "trigger_members_empty": "特定のメンバー",
-    "trigger_team": "チーム",
     "private_title": "プライベート",
     "private_desc": "あなただけがこのエージェントを実行できます",
-    "shared_title": "共有",
-    "shared_desc": "このエージェントを実行できるワークスペースまたはメンバーを選択します",
     "shared_target_required": "保存する前に、ワークスペースまたは1人以上のメンバーを選択してください。",
     "workspace_title": "ワークスペースに公開",
     "workspace_desc": "このワークスペースの全員がこのエージェントを実行できます",
     "members_title": "特定のメンバーに公開",
     "members_desc": "あなたと選択した人がこのエージェントを実行できます",
     "team_title": "チームに公開",
-    "team_desc": "チーム全体にアクセス権を付与します",
-    "team_coming_soon": "近日公開",
     "members_group": "メンバー",
-    "public_group": "公開アクセス",
     "owner_only_readonly": "このエージェントを実行できる相手は、オーナーのみが変更できます。",
     "members_empty": "選択できるワークスペースメンバーがいません",
     "composio_switch_hint": "注意: このエージェントでは連携アプリが有効になっています。共有すると、アクセス権を持つメンバーがこのエージェント経由でそれらのアプリを利用できるようになります。",
@@ -779,7 +728,6 @@
     "copy_workdir": "作業ディレクトリをコピー",
     "copy_project_directory": "プロジェクトディレクトリをコピー",
     "close": "閉じる",
-    "fact_created": "作成 {{time}}",
     "fact_took": "所要 {{duration}}",
     "details_input": "入力",
     "details_output": "出力",

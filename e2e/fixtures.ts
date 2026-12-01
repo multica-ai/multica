@@ -5,7 +5,28 @@
  */
 
 import "./env";
+import { createHmac, hkdfSync } from "node:crypto";
 import pg from "pg";
+
+const DEFAULT_DEV_JWT_SECRET = "multica-dev-secret-change-in-production";
+const VERIFICATION_CODE_HKDF_INFO = "multica:verification-code-hmac:v1";
+
+function hashVerificationCodeForTest(email: string, code: string): string {
+  const rootSecret =
+    process.env.MULTICA_VERIFICATION_CODE_SECRET?.trim() ||
+    process.env.JWT_SECRET?.trim() ||
+    DEFAULT_DEV_JWT_SECRET;
+  const key = Buffer.from(
+    hkdfSync("sha256", Buffer.from(rootSecret, "utf8"), Buffer.alloc(0), Buffer.from(VERIFICATION_CODE_HKDF_INFO, "utf8"), 32),
+  );
+  const normalizedEmail = email.trim().toLowerCase();
+  const trimmedCode = code.trim();
+  return createHmac("sha256", key)
+    .update(normalizedEmail, "utf8")
+    .update(Buffer.from([0]))
+    .update(trimmedCode, "utf8")
+    .digest("hex");
+}
 
 // `||` (not `??`) so an empty `NEXT_PUBLIC_API_URL=` in .env still falls
 // back to localhost. dotenv sets unset-vs-empty both as "" — treating them
@@ -62,8 +83,9 @@ export class TestApiClient {
     await client.connect();
     try {
       // Keep each E2E login isolated so previous test runs do not trip the
-      // per-email send-code rate limit.
+      // per-email send-code rate limit or email lockout.
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       // Step 1: Send verification code
       const sendRes = await fetch(`${API_BASE}/auth/send-code`, {
@@ -75,9 +97,11 @@ export class TestApiClient {
         throw new Error(`send-code failed: ${sendRes.status}`);
       }
 
-      // Step 2: Read code from database
+      // Step 2: Confirm active verification row exists. Plaintext codes are
+      // no longer persisted in `verification_code.code`, so prefer the
+      // configured dev verification code or stamp a known HMAC digest for E2E.
       const result = await client.query(
-        "SELECT code FROM verification_code WHERE email = $1 AND used = FALSE AND expires_at > now() ORDER BY created_at DESC LIMIT 1",
+        "SELECT id, code FROM verification_code WHERE email = $1 AND used = FALSE AND expires_at > now() ORDER BY created_at DESC LIMIT 1",
         [email],
       );
       if (result.rows.length === 0) {
@@ -85,7 +109,15 @@ export class TestApiClient {
       }
 
       const configuredDevCode = process.env.MULTICA_DEV_VERIFICATION_CODE?.trim();
-      const code = configuredDevCode || result.rows[0].code;
+      let code = configuredDevCode || result.rows[0].code;
+      if (!code) {
+        code = "123456";
+        const codeHash = hashVerificationCodeForTest(email, code);
+        await client.query(
+          "UPDATE verification_code SET code_hash = $1 WHERE id = $2",
+          [codeHash, result.rows[0].id],
+        );
+      }
 
       // Step 3: Verify code to get JWT
       const verifyRes = await fetch(`${API_BASE}/auth/verify-code`, {
@@ -110,6 +142,7 @@ export class TestApiClient {
       }
 
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       return data;
     } finally {

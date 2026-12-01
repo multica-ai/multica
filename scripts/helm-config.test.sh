@@ -56,6 +56,18 @@ default_backend="$(
     --show-only templates/backend.yaml
 )"
 require_rendered_value "$default_backend" 'failureThreshold: 60'
+require_rendered_value "$default_backend" 'automountServiceAccountToken: false'
+require_rendered_value "$default_backend" 'allowPrivilegeEscalation: false'
+require_rendered_value "$default_backend" 'type: RuntimeDefault'
+reject_rendered_value "$default_backend" 'serviceAccountName:'
+irsa_backend="$(
+  helm template multica "$CHART_DIR" \
+    --set backend.serviceAccount.create=true \
+    --set-string 'backend.serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::123456789012:role/multica-api'
+)"
+require_rendered_value "$irsa_backend" 'kind: ServiceAccount'
+require_rendered_value "$irsa_backend" 'serviceAccountName: multica-backend'
+require_rendered_value "$irsa_backend" 'eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/multica-api'
 liveness_block="$(sed -n '/livenessProbe:/,/resources:/p' <<<"$default_backend")"
 require_rendered_value "$liveness_block" 'path: /health'
 reject_rendered_value "$liveness_block" 'path: /healthz'
