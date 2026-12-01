@@ -361,7 +361,7 @@ assert_start_api_collab() {
     launch_detached() {
       local arg wiring=""
       for arg in "$@"; do
-        case "$arg" in COLLAB_INTERNAL_URL=*) wiring="$arg" ;; esac
+        case "$arg" in COLLAB_INTERNAL_URL=*|COLLAB_CALLBACK_ADDR=*) wiring="${wiring:+$wiring }$arg" ;; esac
       done
       printf 'launch %s %s\n' "$1" "$wiring" >> "$events"
       printf '101\n' > "$(pid_file api)"
@@ -692,12 +692,12 @@ assert_start_api old-commit aaa1111 "100 fp-now" "is ours but not commit bbb2222
 # restarts an api whose wiring no longer matches.
 assert_start_api_collab selected-new "api collab web" 0 - \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab selected-wired "api collab web" 0 "http://localhost:14000" \
   "api already running on :18080" "" "http://localhost:14000"
 assert_start_api_collab running-unselected "api web" 1 "" \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab gone "api web" 0 "http://localhost:14000" \
   "points at a collab service that is not running; restarting it" \
   $'stop api\nlaunch api COLLAB_INTERNAL_URL=' ""
@@ -711,9 +711,9 @@ stopped_in="$(bash -c 'source "$1"; stop_order api collab web daemon' _ "$root_d
 assert_collab_secret
 assert_start_collab running 200 1 0 "collab already running on :14000 (pid 200)" ""
 assert_start_collab hung 200 0 0 "is ours but not answering /health; restarting it" \
-  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab fresh "" 1 0 "collab serving ws://localhost:14000 (pid 200)" \
-  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab foreign 999 1 1 "Port 14000 is busy: pid 999" ""
 assert_component_state collab-running collab 200 - 1 running "pid 200"
 assert_component_state collab-busy collab 200 - 0 busy "not answering /health"
