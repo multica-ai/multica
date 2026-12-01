@@ -114,6 +114,7 @@ import type {
   ShareLink,
   ShareLinkInfo,
   ImportMembersResult,
+  InstanceSSOSettings,
   Skill,
   SkillImportResult,
   SkillSummary,
@@ -1054,6 +1055,11 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  // The instance single sign-on button; absent when SSO is off or the server
+  // predates it.
+  sso?: { display_name: string } | null;
+  // False when SSO is the only sign-in method. Older servers omit it: true.
+  email_login_enabled?: boolean;
   posthog_key?: string;
   posthog_host?: string;
   analytics_environment?: string;
@@ -1366,6 +1372,8 @@ export const AppConfigSchema = z.object({
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
+  sso: z.object({ display_name: z.string().catch("") }).loose().nullable().optional().catch(null),
+  email_login_enabled: BooleanWithDefaultSchema(true),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
   analytics_environment: OptionalStringSchema,
@@ -1390,6 +1398,8 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   cdn_signed: false,
   allow_signup: true,
   google_client_id: "",
+  sso: null,
+  email_login_enabled: true,
   daemon_server_url: "",
   daemon_app_url: "",
   daemon_setup_target: "unknown",
@@ -3341,6 +3351,8 @@ export const UserSchema = z.object({
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
   star_prompt_starred_at: z.string().nullable().optional().catch(undefined),
+  // Instance admins configure instance-wide settings such as single sign-on.
+  is_instance_admin: z.boolean().optional().catch(false),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -4980,6 +4992,30 @@ export const ImportMembersResponseSchema = z.object({
 }).loose();
 
 export const EMPTY_IMPORT_MEMBERS_RESPONSE: ImportMembersResult = { added: [], skipped: [] };
+
+export const InstanceSSOSettingsSchema = z.object({
+  enabled: z.boolean().catch(false),
+  display_name: z.string().catch(""),
+  issuer_url: z.string().catch(""),
+  client_id: z.string().catch(""),
+  has_client_secret: z.boolean().catch(false),
+  scopes: z.string().catch("openid email profile"),
+  oidc_only: z.boolean().catch(false),
+  callback_url: z.string().catch(""),
+  secret_key_configured: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_INSTANCE_SSO_SETTINGS: InstanceSSOSettings = {
+  enabled: false,
+  display_name: "",
+  issuer_url: "",
+  client_id: "",
+  has_client_secret: false,
+  scopes: "openid email profile",
+  oidc_only: false,
+  callback_url: "",
+  secret_key_configured: false,
+};
 
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),

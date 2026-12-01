@@ -23,6 +23,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
+import { KeyRound } from "@multica/ui/icons";
 import { useT } from "../i18n";
 
 // Types
@@ -41,6 +42,11 @@ interface CliCallbackConfig {
   state: string;
 }
 
+export interface SSOLoginConfig {
+  displayName: string;
+  onLogin: () => void;
+}
+
 interface LoginPageProps {
   /** Logo element rendered above the title */
   logo?: ReactNode;
@@ -55,6 +61,14 @@ interface LoginPageProps {
   onTokenObtained?: () => void;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
+  /** The instance single sign-on provider. `onLogin` starts its flow: the web
+   *  app navigates to the server, Desktop hands off to the browser. */
+  sso?: SSOLoginConfig;
+  /** False when SSO is the only sign-in method. Instance admins can still
+   *  reveal the email form as a fallback. */
+  emailLoginEnabled?: boolean;
+  /** Error code from a failed SSO round trip (`?sso_error=`). */
+  ssoError?: string | null;
   /** Slot rendered at the bottom of the sign-in card, below the
    *  Google button. The web shell uses it for a "Prefer the desktop
    *  app?" prompt; desktop omits it (a download prompt inside the app
@@ -91,6 +105,28 @@ export function validateCliCallback(cliCallback: string): boolean {
   }
 }
 
+type AuthT = ReturnType<typeof useT<"auth">>["t"];
+
+/** Maps a server SSO error code to its message; unknown codes read as a generic failure. */
+function ssoErrorText(code: string, t: AuthT): string {
+  switch (code) {
+    case "sso_unavailable":
+      return t(($) => $.errors.sso.unavailable);
+    case "email_not_verified":
+      return t(($) => $.errors.sso.email_not_verified);
+    case "email_missing":
+      return t(($) => $.errors.sso.email_missing);
+    case "account_disabled":
+      return t(($) => $.errors.sso.account_disabled);
+    case "signup_prohibited":
+      return t(($) => $.errors.sso.signup_prohibited);
+    case "email_not_allowed":
+      return t(($) => $.errors.sso.email_not_allowed);
+    default:
+      return t(($) => $.errors.sso.failed);
+  }
+}
+
 // Component
 
 export function LoginPage({
@@ -100,6 +136,9 @@ export function LoginPage({
   cliCallback,
   onTokenObtained,
   onGoogleLogin,
+  sso,
+  emailLoginEnabled = true,
+  ssoError,
   extra,
 }: LoginPageProps) {
   const { t } = useT("auth");
@@ -111,6 +150,9 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [existingUser, setExistingUser] = useState<User | null>(null);
+  const [emailFallback, setEmailFallback] = useState(false);
+  const showEmailForm = emailLoginEnabled || emailFallback || !sso;
+  const ssoErrorMessage = ssoError ? ssoErrorText(ssoError, t) : "";
   // Tracks how the existing session was detected so handleCliAuthorize
   // uses the matching token source (cookie → issueCliToken, localStorage → direct).
   const authSourceRef = useRef<"cookie" | "localStorage">("cookie");
@@ -427,36 +469,58 @@ export function LoginPage({
               </AlertDescription>
             </Alert>
           )}
-          <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
-              <Input
-                id="login-email"
-                type="email"
-                placeholder={t(($) => $.common.email_placeholder)}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoFocus
-                required
-              />
-            </div>
-            {error && (
-              <p className="text-body text-destructive">{error}</p>
-            )}
-          </form>
+          {ssoErrorMessage && (
+            <Alert variant="destructive">
+              <AlertDescription>{ssoErrorMessage}</AlertDescription>
+            </Alert>
+          )}
+          {showEmailForm && (
+            <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
+                <Input
+                  id="login-email"
+                  type="email"
+                  placeholder={t(($) => $.common.email_placeholder)}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoFocus
+                  required
+                />
+              </div>
+              {error && (
+                <p className="text-body text-destructive">{error}</p>
+              )}
+            </form>
+          )}
         </CardContent>
         <CardFooter className="flex flex-col gap-3">
-          <Button
-            type="submit"
-            form="login-form"
-            className="w-full"
-            size="lg"
-            disabled={!email || loading}
-          >
-            {loading
-              ? t(($) => $.signin.sending)
-              : t(($) => $.signin.continue)}
-          </Button>
+          {showEmailForm && (
+            <Button
+              type="submit"
+              form="login-form"
+              className="w-full"
+              size="lg"
+              disabled={!email || loading}
+            >
+              {loading
+                ? t(($) => $.signin.sending)
+                : t(($) => $.signin.continue)}
+            </Button>
+          )}
+          {sso && (
+            <Button
+              type="button"
+              variant={showEmailForm ? "outline" : "default"}
+              className="w-full"
+              size="lg"
+              onClick={sso.onLogin}
+              disabled={loading}
+            >
+              <KeyRound />
+              {t(($) => $.signin.sso, { name: sso.displayName })}
+            </Button>
+          )}
           {(google || onGoogleLogin) && (
             <Button
               type="button"
@@ -485,6 +549,16 @@ export function LoginPage({
                 />
               </svg>
               {t(($) => $.signin.google)}
+            </Button>
+          )}
+          {!showEmailForm && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="w-full"
+              onClick={() => setEmailFallback(true)}
+            >
+              {t(($) => $.signin.email_instead)}
             </Button>
           )}
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}

@@ -108,6 +108,13 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `GOOGLE_CLIENT_SECRET` | 空 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | 必須與 Google Console 中的回撥地址完全一致 |
 
+### 單一登入
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | 空 | 可設定單一登入等執行個體層級設定的帳號，以逗號分隔。SSO 為唯一登入方式時，這些帳號仍可使用電子郵件驗證碼 |
+| `MULTICA_AUTH_SECRET_KEY` | 空 | Base64 編碼的 32 位元組金鑰，用於加密 OIDC 用戶端密鑰和登入狀態。未設定時無法設定單一登入 |
+
 ### 註冊範圍
 
 | 變數 | 預設值 | 說明 |

@@ -127,6 +127,46 @@ GOOGLE_REDIRECT_URI=https://multica.example.com/auth/callback
 
 Google Console 与 `GOOGLE_REDIRECT_URI` 中的地址必须完全一致，包括协议、端口和结尾斜杠。配置生效后，登录页会出现 Google 登录按钮；前端镜像不需要重新构建。
 
+## 单点登录 (OIDC)
+
+Multica 可以通过一个 OpenID Connect 身份提供商登录，例如 Keycloak、Authentik、Entra ID 或公司自己的 SSO。由实例管理员在应用内配置，设置好下面的变量后无需重启。
+
+<Steps>
+<Step>
+
+设置实例管理员和用于加密客户端密钥的密钥，然后重启 API 服务：
+
+```dotenv
+MULTICA_INSTANCE_ADMIN_EMAILS=admin@example.com
+MULTICA_AUTH_SECRET_KEY=<openssl rand -base64 32 的输出>
+```
+
+</Step>
+<Step>
+
+在身份提供商处创建使用 authorization code 流程的机密 OIDC 客户端，并注册以下重定向 URI：
+
+```text
+https://multica.example.com/auth/oidc/callback
+```
+
+主机为 `MULTICA_APP_URL`（或 `FRONTEND_ORIGIN`）。设置页面会显示可复制的准确 URI。
+
+</Step>
+<Step>
+
+以实例管理员身份登录，打开 **设置 → 单点登录**，填写按钮名称、Issuer URL、客户端 ID 和客户端密钥，然后点击 **测试连接** 和 **保存**。
+
+</Step>
+</Steps>
+
+之后 Web 和 Desktop 的登录页会显示 **使用 Company SSO 继续**（显示你设置的按钮名称），CLI 登录也会打开同一页面。
+
+- **账号**：首次 SSO 登录时，如果提供商报告邮箱已验证，就使用相同邮箱的账号，并把提供商身份绑定到该账号。之后按该身份查找账号，因此提供商处邮箱变更也仍是同一账号。未验证的邮箱会被拒绝。
+- **新账号** 遵循下面的[注册范围控制](#注册范围控制)，包括邀请。
+- **仅限单点登录** 会为除实例管理员外的所有人关闭邮箱验证码登录；管理员保留它，作为提供商不可用时的备用方式。移动端只支持邮箱验证码登录，因此开启后只有实例管理员能使用移动端。
+- 客户端密钥加密存储，不会再次显示。修改其他设置时留空即可保持不变。
+
 ## 注册范围控制
 
 三个变量共同决定新账号能否创建：

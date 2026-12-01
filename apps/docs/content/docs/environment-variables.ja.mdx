@@ -108,6 +108,13 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | `GOOGLE_CLIENT_SECRET` | 空 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Google Console のコールバックアドレスと完全に一致している必要があります |
 
+### シングルサインオン
+
+| 変数 | 既定値 | 説明 |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | 空 | シングルサインオンなどインスタンス全体の設定を行えるアカウント(カンマ区切り)。SSO が唯一のサインイン方法でもメールのコードを使えます |
+| `MULTICA_AUTH_SECRET_KEY` | 空 | OIDC クライアントシークレットとログイン状態を暗号化する、Base64 エンコードの 32 バイトキー。未設定ではシングルサインオンを設定できません |
+
 ### サインアップ範囲
 
 | 変数 | デフォルト | 説明 |

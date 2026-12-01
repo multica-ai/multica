@@ -200,6 +200,8 @@ import type {
   MemberImportSource,
   MemberImportCandidate,
   ImportMembersResult,
+  InstanceSSOSettings,
+  UpdateInstanceSSORequest,
   Autopilot,
   AutopilotTrigger,
   AutopilotRun,
@@ -651,6 +653,8 @@ import {
   MemberImportCandidateListSchema,
   ImportMembersResponseSchema,
   EMPTY_IMPORT_MEMBERS_RESPONSE,
+  InstanceSSOSettingsSchema,
+  EMPTY_INSTANCE_SSO_SETTINGS,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
   type IssueView,
@@ -4206,6 +4210,31 @@ export class ApiClient {
   async leaveWorkspace(workspaceId: string): Promise<void> {
     await this.fetch(`/api/workspaces/${workspaceId}/leave`, {
       method: "POST",
+    });
+  }
+
+  // Instance single sign-on (instance admins only)
+  async getInstanceSSO(): Promise<InstanceSSOSettings> {
+    const raw = await this.fetch<unknown>("/api/instance/sso");
+    return parseWithFallback(raw, InstanceSSOSettingsSchema, EMPTY_INSTANCE_SSO_SETTINGS, {
+      endpoint: "GET /api/instance/sso",
+    });
+  }
+
+  async updateInstanceSSO(data: UpdateInstanceSSORequest): Promise<InstanceSSOSettings> {
+    const raw = await this.fetch<unknown>("/api/instance/sso", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, InstanceSSOSettingsSchema, EMPTY_INSTANCE_SSO_SETTINGS, {
+      endpoint: "PUT /api/instance/sso",
+    });
+  }
+
+  async testInstanceSSO(issuerUrl: string): Promise<void> {
+    await this.fetch("/api/instance/sso/test", {
+      method: "POST",
+      body: JSON.stringify({ issuer_url: issuerUrl }),
     });
   }
 

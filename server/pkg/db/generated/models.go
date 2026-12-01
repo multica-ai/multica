@@ -1131,6 +1131,19 @@ type InboxItem struct {
 	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
 }
 
+type InstanceSsoProvider struct {
+	ID                    string             `json:"id"`
+	Enabled               bool               `json:"enabled"`
+	DisplayName           string             `json:"display_name"`
+	IssuerUrl             string             `json:"issuer_url"`
+	ClientID              string             `json:"client_id"`
+	ClientSecretEncrypted []byte             `json:"client_secret_encrypted"`
+	Scopes                string             `json:"scopes"`
+	OidcOnly              bool               `json:"oidc_only"`
+	UpdatedBy             pgtype.UUID        `json:"updated_by"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
 type InstanceTelemetryState struct {
 	Singleton         bool               `json:"singleton"`
 	InstanceID        pgtype.UUID        `json:"instance_id"`
@@ -2197,6 +2210,16 @@ type UserComposioConnection struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+}
+
+type UserIdentity struct {
+	ID          pgtype.UUID        `json:"id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	Issuer      string             `json:"issuer"`
+	Subject     string             `json:"subject"`
+	Email       string             `json:"email"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	LastLoginAt pgtype.Timestamptz `json:"last_login_at"`
 }
 
 type VcsCommitStatus struct {

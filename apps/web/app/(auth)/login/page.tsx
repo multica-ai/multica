@@ -62,6 +62,8 @@ function LoginPageContent() {
   const qc = useQueryClient();
   const { t } = useT("auth");
   const googleClientId = useConfigStore((state) => state.googleClientId);
+  const ssoDisplayName = useConfigStore((state) => state.ssoDisplayName);
+  const emailLoginEnabled = useConfigStore((state) => state.emailLoginEnabled);
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
@@ -167,6 +169,20 @@ function LoginPageContent() {
     .filter(Boolean)
     .join(",") || undefined;
 
+  // SSO runs on the server: it returns here with the same parameters, now
+  // signed in, and the effects above finish the desktop or CLI handoff.
+  const startSSO = () => {
+    const params = new URLSearchParams();
+    if (nextUrl) params.set("next", nextUrl);
+    if (platform) params.set("platform", platform);
+    if (cliCallbackRaw && validateCliCallback(cliCallbackRaw)) {
+      params.set("cli_callback", cliCallbackRaw);
+      if (cliState) params.set("cli_state", cliState);
+    }
+    const query = params.toString();
+    window.location.href = `/auth/oidc/start${query ? `?${query}` : ""}`;
+  };
+
   if (invalidCliCallback) return <CliCallbackError />;
 
   // While the desktop handoff is in progress (or has produced a token/error),
@@ -237,6 +253,9 @@ function LoginPageContent() {
           : undefined
       }
       onTokenObtained={setLoggedInCookie}
+      sso={ssoDisplayName ? { displayName: ssoDisplayName, onLogin: startSSO } : undefined}
+      emailLoginEnabled={emailLoginEnabled}
+      ssoError={searchParams.get("sso_error")}
       extra={
         <span className="text-caption text-muted-foreground">
           {t(($) => $.web.prefer_desktop)}{" "}

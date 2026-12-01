@@ -95,6 +95,8 @@ export interface User {
   star_prompt_shown_count?: number;
   star_prompt_last_shown_at?: string | null;
   star_prompt_starred_at?: string | null;
+  /** Configures instance-wide settings such as single sign-on. */
+  is_instance_admin?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -175,6 +177,33 @@ export type MemberImportSkipReason =
 export interface ImportMembersResult {
   added: MemberWithUser[];
   skipped: { user_id: string; reason: MemberImportSkipReason }[];
+}
+
+/** Instance-wide single sign-on settings, as instance admins see them. */
+export interface InstanceSSOSettings {
+  enabled: boolean;
+  display_name: string;
+  issuer_url: string;
+  client_id: string;
+  /** The secret itself never leaves the server. */
+  has_client_secret: boolean;
+  scopes: string;
+  oidc_only: boolean;
+  /** The redirect URI to register at the identity provider. */
+  callback_url: string;
+  /** False until MULTICA_AUTH_SECRET_KEY is set; saving is refused then. */
+  secret_key_configured: boolean;
+}
+
+export interface UpdateInstanceSSORequest {
+  enabled: boolean;
+  display_name: string;
+  issuer_url: string;
+  client_id: string;
+  /** Empty keeps the stored secret. */
+  client_secret: string;
+  scopes: string;
+  oidc_only: boolean;
 }
 
 export interface ShareLinkInfo {

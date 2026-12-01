@@ -29,6 +29,11 @@ type AppConfig struct {
 	// toggle signup or wire Google OAuth.
 	AllowSignup    bool   `json:"allow_signup"`
 	GoogleClientID string `json:"google_client_id,omitempty"`
+	// SSO is the instance's single sign-on button; omitted when none is
+	// usable. EmailLoginEnabled is false when SSO is the only sign-in method
+	// (instance admins still get the email code; the form says so).
+	SSO               *PublicSSOConfig `json:"sso,omitempty"`
+	EmailLoginEnabled bool             `json:"email_login_enabled"`
 	// WorkspaceCreationDisabled mirrors the server-side
 	// DISABLE_WORKSPACE_CREATION env var so the UI can hide every
 	// "Create workspace" affordance on self-hosted instances. Omitted
@@ -124,6 +129,10 @@ type AppConfig struct {
 	ServerVersion string `json:"server_version,omitempty"`
 }
 
+type PublicSSOConfig struct {
+	DisplayName string `json:"display_name"`
+}
+
 // GetConfig is mounted on the public (unauthenticated) route group because
 // the web app calls it before login to decide whether to render the Google
 // sign-in button and signup UI. Only add fields here that are safe to expose
@@ -142,6 +151,13 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",
 		GoogleClientID:                     os.Getenv("GOOGLE_CLIENT_ID"),
 		WorkspaceCreationDisabled:          os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
+	}
+	config.EmailLoginEnabled = true
+	if h.SSOSecretBox != nil {
+		if p, ok, err := h.loadSSOProvider(r.Context()); err == nil && ok && h.ssoUsable(p) {
+			config.SSO = &PublicSSOConfig{DisplayName: p.DisplayName}
+			config.EmailLoginEnabled = !p.OidcOnly
+		}
 	}
 	if h.Storage != nil {
 		config.CdnDomain = h.Storage.CdnDomain()

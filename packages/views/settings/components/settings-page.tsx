@@ -41,6 +41,8 @@ import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
 import { TokensTab } from "./tokens-tab";
+import { SSOTab } from "./sso-tab";
+import { useAuthStore } from "@multica/core/auth";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
@@ -141,6 +143,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     false,
   );
   const voiceInputAvailable = localVoiceAPI() !== undefined;
+  const isInstanceAdmin = useAuthStore((s) => s.user?.is_instance_admin === true);
   const entry = (
     value: string,
     label: string,
@@ -186,6 +189,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               ? [entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />)]
               : []),
             entry("tokens", t(($) => $.page.tabs.tokens), KeyRound, <TokensTab />),
+            ...(isInstanceAdmin
+              ? [entry("sso", t(($) => $.page.tabs.sso), Lock, <SSOTab />)]
+              : []),
           ],
         },
       ],

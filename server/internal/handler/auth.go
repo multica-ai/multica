@@ -85,6 +85,9 @@ type UserResponse struct {
 	StarPromptStarredAt   *string `json:"star_prompt_starred_at"`
 	CreatedAt             string  `json:"created_at"`
 	UpdatedAt             string  `json:"updated_at"`
+	// IsInstanceAdmin marks MULTICA_INSTANCE_ADMIN_EMAILS accounts, which see
+	// instance-wide settings such as single sign-on.
+	IsInstanceAdmin bool `json:"is_instance_admin"`
 }
 
 // MaxProfileDescriptionLen caps the user-supplied profile_description body.
@@ -117,6 +120,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		StarPromptStarredAt:     timestampToPtr(u.StarPromptStarredAt),
 		CreatedAt:               timestampToString(u.CreatedAt),
 		UpdatedAt:               timestampToString(u.UpdatedAt),
+		IsInstanceAdmin:         h.isInstanceAdminEmail(u.Email),
 	}
 }
 
@@ -333,6 +337,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return
 	}
+	if !h.requireEmailLoginAllowed(w, r, email) {
+		return
+	}
 
 	// Check signup restrictions before sending magic link
 	existingUser, err := h.Queries.GetUserByEmail(r.Context(), email)
@@ -425,6 +432,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		return
+	}
+	if !h.requireEmailLoginAllowed(w, r, email) {
 		return
 	}
 

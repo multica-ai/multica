@@ -45,6 +45,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/sso"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -90,6 +91,11 @@ type Config struct {
 	// decides who may create a workspace; it grants no cross-workspace
 	// visibility or admin rights (#9400).
 	WorkspaceCreationAllowedEmails []string
+	// InstanceAdminEmails are the accounts that configure instance-wide
+	// settings such as single sign-on (MULTICA_INSTANCE_ADMIN_EMAILS). They
+	// keep the email code login when SSO is made the only sign-in method, so
+	// a broken identity provider cannot lock the instance out.
+	InstanceAdminEmails []string
 	// VCSIntegrationEnabled gates the self-hosted Git provider integration
 	// (Forgejo / Gitea / GitLab) at the deployment level, independent of whether
 	// MULTICA_VCS_SECRET_KEY is set. It is the product boundary: the feature is
@@ -458,6 +464,12 @@ type Handler struct {
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
+	// SSOSecretBox seals the OIDC client secret at rest and the short-lived
+	// login state cookie. Nil when MULTICA_AUTH_SECRET_KEY is unset: SSO then
+	// cannot be saved or used, and the settings page says why.
+	SSOSecretBox *secretbox.Box
+	// SSOClient talks to the configured OIDC provider. Always non-nil.
+	SSOClient *sso.Client
 	// PRRefresh drives the GitHub API snapshot pipeline for PR cards (MUL-5265):
 	// webhook / page-visit / TTL triggers → authenticated GraphQL fetch →
 	// head-SHA-guarded atomic snapshot write. Always non-nil, but inert (every
@@ -532,6 +544,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// a disabled client, which turns the feature off rather than failing.
 	taskSvc.QuickActions = llmClient
 	h := &Handler{
+		SSOClient:                    sso.NewClient(nil),
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
 		DB:                           executor,

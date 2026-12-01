@@ -457,6 +457,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		AllowedEmailDomains:            splitAndTrim(os.Getenv("ALLOWED_EMAIL_DOMAINS")),
 		DisableWorkspaceCreation:       os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
 		WorkspaceCreationAllowedEmails: splitAndTrim(os.Getenv("WORKSPACE_CREATION_ALLOWED_EMAILS")),
+		InstanceAdminEmails:            splitAndTrim(os.Getenv("MULTICA_INSTANCE_ADMIN_EMAILS")),
 		VCSIntegrationEnabled:          os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
 		PublicURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
 		AppURL:                         appURLFromEnv(),
@@ -1483,6 +1484,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
 	}
 
+	// Single sign-on: the box seals the OIDC client secret and the login state
+	// cookie. Without it the SSO settings cannot be saved and no SSO button
+	// is offered.
+	if ssoKey, err := secretbox.LoadKey("MULTICA_AUTH_SECRET_KEY"); err == nil {
+		box, err := secretbox.New(ssoKey)
+		if err != nil {
+			slog.Error("sso: secretbox.New failed; single sign-on disabled", "error", err)
+		} else {
+			h.SSOSecretBox = box
+		}
+	} else {
+		logSecretboxGateDisabled("single sign-on", "MULTICA_AUTH_SECRET_KEY", err)
+	}
+
 	// VCS at-rest encryption: the box encrypts per-workspace access tokens and
 	// webhook secrets for token-based providers (Forgejo / Gitea / GitLab).
 	// Without it, connect/webhook handlers return 503 (so a misconfigured
@@ -1707,6 +1722,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authRL).Post("/auth/send-code", h.SendCode)
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
+	// Single sign-on (OIDC): browser redirects, so GET on both legs.
+	r.With(authVerifyRL).Get("/auth/oidc/start", h.OIDCStart)
+	r.With(authVerifyRL).Get("/auth/oidc/callback", h.OIDCCallback)
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -1886,6 +1904,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// string (Desktop, mobile). Browsers get theirs re-issued inline by
 		// middleware.Auth and never call this (MUL-7436).
 		r.Post("/api/auth/refresh", h.RefreshSession)
+		// Instance-wide single sign-on settings; the handlers admit only
+		// MULTICA_INSTANCE_ADMIN_EMAILS.
+		r.Get("/api/instance/sso", h.GetInstanceSSO)
+		r.Put("/api/instance/sso", h.UpdateInstanceSSO)
+		r.Post("/api/instance/sso/test", h.TestInstanceSSO)
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
