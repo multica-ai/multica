@@ -94,7 +94,8 @@ func explicitContextOverflow(lower string) bool {
 		"maximum context",
 		"prompt is too long",
 		"context size has been exceeded",
-	) || containsAny(lower, contextWindowExceededWitnesses...)
+	) || containsAny(lower, contextWindowExceededWitnesses...) ||
+		InputTokensOverModelLimit(lower)
 }
 
 // Classify maps a free-form error string from the agent runtime / CLI
@@ -477,6 +478,35 @@ var contextWindowExceededWitnesses = []string{
 	TerminalReasonPromptTooLong,
 }
 
+// inputTokensOverModelLimitRe matches the provider's 400 for a request larger
+// than the model's whole context window, worded by token counts rather than by
+// "context" or "prompt":
+//
+//	API Error: 400 This request has ~1234567 input tokens, but claude-opus-5-5 supports up to 1000000 tokens.
+//
+// None of rule 1's phrases appear in it, so it used to land in
+// agent_error.unknown: the over-full session stayed the resume pointer and
+// every later run on the issue, including a manual rerun, replayed the same
+// rejection.
+//
+// Both counts are required: the request's input tokens and the model's
+// maximum. Keep in sync with the GetLastTaskSession / GetLastChatTaskSession
+// resume queries (pkg/db/queries), which apply the same guard to rows an older
+// daemon left as agent_error.unknown.
+var inputTokensOverModelLimitRe = regexp.MustCompile(`(?i)[0-9][0-9,]*\s+input tokens\b.{0,200}?\bsupports up to\s+[0-9][0-9,]*\s+tokens\b`)
+
+// InputTokensOverModelLimit reports a request rejected because its input token
+// count exceeds the model's maximum. A per-minute quota can be worded with the
+// same counts ("... supports up to 1000000 tokens per minute"); that is a rate
+// limit to wait out, so it does not match.
+func InputTokensOverModelLimit(errText string) bool {
+	if errText == "" {
+		return false
+	}
+	return inputTokensOverModelLimitRe.MatchString(errText) &&
+		!isTokenRateLimit(strings.ToLower(errText))
+}
+
 // legacySkillBundlePrefix is the exact wrapper a pre-MUL-5370 daemon put on a
 // failed skill-bundle download. It is an unambiguous witness: no other code
 // path ever produced it, and a current daemon writes "skill bundle
@@ -794,7 +824,8 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// pair, not just a missing label; upgrading here retires the session the
 	// moment the server deploys.
 	if legacyContextOverflowReasons[reason] &&
-		containsAny(strings.ToLower(rawError), contextWindowExceededWitnesses...) {
+		(containsAny(strings.ToLower(rawError), contextWindowExceededWitnesses...) ||
+			InputTokensOverModelLimit(rawError)) {
 		return ReasonAgentContextOverflow
 	}
 	// #6522: the same gap once more. Rule 7 only decides where these land when

@@ -5977,6 +5977,13 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	if taskfailure.AuthMethodUnresolved(errorText) {
 		return true
 	}
+	// A request over the model's input token limit is rebuilt from the same
+	// transcript on resume, so it fails the same way every time. Rows written
+	// before Classify recognised this wording carry agent_error.unknown, and a
+	// manual rerun reads its source here rather than through GetLastTaskSession.
+	if taskfailure.InputTokensOverModelLimit(errorText) {
+		return true
+	}
 	// Same defense-in-depth for the provider-agnostic empty-message shape:
 	// a daemon too old to carry classifyPoisonedError's new branch reports
 	// agent_error.unknown, and without this the manual-retry path would
