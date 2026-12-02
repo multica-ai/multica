@@ -141,7 +141,8 @@ Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro
 |---|---|---|
 | `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | Ativa login local com e-mail e senha, cadastro por link de convite e definição de senha. Desativado, apenas código por e-mail e Google continuam disponíveis |
 | `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | vazio | E-mail da primeira conta, criada na inicialização apenas enquanto a instância não tiver usuários |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | vazio | Hash bcrypt (custo 12) da senha da conta de bootstrap; texto em claro não é aceito |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` | vazio | Senha da conta de bootstrap, transformada em hash na inicialização. Defina esta ou o hash, nunca as duas |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | vazio | Alternativa a `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`: um hash bcrypt (custo 12) pré-gerado |
 | `RATE_LIMIT_AUTH_REGISTER` | `20` | Requisições de cadastro por link de convite por IP e por minuto |
 
 ## Armazenamento de anexos [#attachment-storage]

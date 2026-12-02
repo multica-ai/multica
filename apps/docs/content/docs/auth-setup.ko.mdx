@@ -226,35 +226,28 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 <Steps>
 <Step>
 
-관리자 비밀번호의 bcrypt 해시(cost 12)를 생성합니다:
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-설정합니다:
+이메일과 비밀번호를 설정합니다:
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-API 서비스를 시작하고 해당 이메일과 비밀번호로 로그인합니다. 그런 다음 두 bootstrap 변수를 제거하세요. 계정은 사용자가 없을 때만 생성되므로 남겨 두어도 추가 효과는 없습니다.
+API 서비스를 시작하고 해당 이메일과 비밀번호로 로그인합니다. 그런 다음 `MULTICA_BOOTSTRAP_ADMIN_EMAIL`과 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`를 제거하세요. 계정은 사용자가 없을 때만 생성되므로 남겨 두어도 추가 효과는 없습니다.
 
 </Step>
 </Steps>
 
+비밀번호는 시작할 때 한 번만 읽고 bcrypt로 해시해 저장되며 로그에 남지 않습니다. 평문 시크릿을 허용하지 않는 환경에서는 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`로 생성한 bcrypt 해시(cost 12)를 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`에 설정할 수 있습니다. 비밀번호와 해시 중 하나만 설정하세요.
+
 생성된 계정은 워크스페이스가 없는 일반 사용자입니다. 로그인하고 온보딩을 마친 뒤 첫 워크스페이스를 만드세요. 이 단계에서는 `DISABLE_WORKSPACE_CREATION`을 설정하지 마세요.
 
 <Callout type="warning">
-bootstrap 비밀번호는 시작할 때 한 번만 읽고 로그에 남기지 않습니다. `docker compose` 파일에서는 `$`가 변수로 확장되지 않도록 해시를 따옴표로 감싸세요.
+첫 로그인 후 bootstrap 변수를 제거하세요. `docker compose` 파일에서 해시를 사용할 때는 `$`가 변수로 확장되지 않도록 따옴표로 감싸세요.
 </Callout>
 
 ### 이메일 코드로 만든 계정

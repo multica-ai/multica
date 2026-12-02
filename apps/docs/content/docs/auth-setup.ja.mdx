@@ -226,35 +226,28 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 <Steps>
 <Step>
 
-管理者パスワードの bcrypt ハッシュ（cost 12）を生成します：
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-設定します：
+メールアドレスとパスワードを設定します：
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-API サービスを起動し、そのメールアドレスとパスワードでログインします。その後、2 つの bootstrap 変数を削除してください。アカウントはユーザーが存在しない間だけ作成されるため、設定を残しても追加の effect はありません。
+API サービスを起動し、そのメールアドレスとパスワードでログインします。その後、`MULTICA_BOOTSTRAP_ADMIN_EMAIL` と `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` を削除してください。アカウントはユーザーが存在しない間だけ作成されるため、設定を残しても追加の effect はありません。
 
 </Step>
 </Steps>
 
+パスワードは起動時に一度だけ読み取られ、bcrypt でハッシュ化して保存され、ログには出力されません。平文のシークレットを禁止する環境では、`htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2` で生成した bcrypt ハッシュ（cost 12）を `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` に設定できます。パスワードとハッシュのどちらか一方のみを設定してください。
+
 作成されたアカウントはワークスペースを持たない通常のユーザーです。ログインしてオンボーディングを完了し、最初のワークスペースを作成してください。この手順では `DISABLE_WORKSPACE_CREATION` を設定しないでください。
 
 <Callout type="warning">
-bootstrap パスワードは起動時に一度だけ読み取られ、ログには出力されません。`docker compose` ファイルでは `$` が変数として展開されないよう、ハッシュを引用符で囲んでください。
+初回ログイン後に bootstrap 変数を削除してください。`docker compose` ファイルでハッシュを使う場合は、`$` が変数として展開されないよう引用符で囲んでください。
 </Callout>
 
 ### メールコードで作成したアカウント

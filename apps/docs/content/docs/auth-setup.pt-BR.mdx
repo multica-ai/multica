@@ -226,35 +226,28 @@ Enquanto a instância não tem usuários, a API cria uma conta a partir de vari�
 <Steps>
 <Step>
 
-Gere um hash bcrypt (custo 12) para a senha do administrador:
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-Defina:
+Defina o e-mail e a senha:
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-Inicie o serviço de API e entre com esse e-mail e senha. Remova as duas variáveis de bootstrap depois; a conta só é criada enquanto não houver usuários, então mantê-las não tem efeito adicional.
+Inicie o serviço de API e entre com esse e-mail e senha. Remova `MULTICA_BOOTSTRAP_ADMIN_EMAIL` e `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` depois; a conta só é criada enquanto não houver usuários, então mantê-las não tem efeito adicional.
 
 </Step>
 </Steps>
 
+A senha é lida uma vez na inicialização, transformada em hash bcrypt e nunca registrada em log. Implantações que proíbem segredos em texto claro podem definir `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` em vez disso, com um hash bcrypt (custo 12) gerado por `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`. Defina a senha ou o hash, nunca os dois.
+
 A conta criada é um usuário comum, sem workspace. Entre, conclua o onboarding e crie o primeiro workspace; deixe `DISABLE_WORKSPACE_CREATION` sem definir nessa etapa.
 
 <Callout type="warning">
-A senha de bootstrap é lida uma vez na inicialização e nunca é registrada em log. Em arquivos `docker compose`, coloque o hash entre aspas para que `$` não seja expandido como variável.
+Remova as variáveis de bootstrap após o primeiro login. Em arquivos `docker compose`, coloque um hash entre aspas para que `$` não seja expandido como variável.
 </Callout>
 
 ### Contas criadas com código por e-mail

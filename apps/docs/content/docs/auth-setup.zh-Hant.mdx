@@ -226,35 +226,28 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 <Steps>
 <Step>
 
-為管理員密碼產生 bcrypt 雜湊（cost 12）：
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-設定：
+設定電子郵件和密碼：
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-啟動 API 服務並用該電子郵件和密碼登入。之後移除這兩個 bootstrap 變數；帳號只會在沒有任何使用者時建立，保留它們不會產生額外影響。
+啟動 API 服務並用該電子郵件和密碼登入。之後移除 `MULTICA_BOOTSTRAP_ADMIN_EMAIL` 和 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`；帳號只會在沒有任何使用者時建立，保留它們不會產生額外影響。
 
 </Step>
 </Steps>
 
+密碼只在啟動時讀取一次，經 bcrypt 雜湊後儲存，永遠不會寫入日誌。禁止明文密鑰的部署可以改用 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`，值為用 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2` 產生的 bcrypt 雜湊（cost 12）。密碼和雜湊只能設定一個。
+
 建立的帳號是普通使用者，沒有工作區。登入、完成引導並建立第一個工作區；此步驟中不要設定 `DISABLE_WORKSPACE_CREATION`。
 
 <Callout type="warning">
-bootstrap 密碼只在啟動時讀取一次，且永遠不會寫入日誌。在 `docker compose` 檔案中請為雜湊加上引號，避免 `$` 被當作變數展開。
+首次登入後請移除 bootstrap 變數。在 `docker compose` 檔案中使用雜湊時請加引號，避免 `$` 被當作變數展開。
 </Callout>
 
 ### 使用電子郵件驗證碼建立的帳號

@@ -226,35 +226,28 @@ Tant que l'instance n'a aucun utilisateur, l'API crée un compte à partir de va
 <Steps>
 <Step>
 
-Générez un hachage bcrypt (coût 12) pour le mot de passe administrateur :
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-Définissez :
+Définissez l'e-mail et le mot de passe :
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-Démarrez le service API et connectez-vous avec cet e-mail et ce mot de passe. Retirez ensuite les deux variables d'amorçage ; le compte n'est créé que tant qu'aucun utilisateur n'existe, donc les laisser définies n'a plus d'effet.
+Démarrez le service API et connectez-vous avec cet e-mail et ce mot de passe. Retirez ensuite `MULTICA_BOOTSTRAP_ADMIN_EMAIL` et `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` ; le compte n'est créé que tant qu'aucun utilisateur n'existe, donc les laisser définies n'a plus d'effet.
 
 </Step>
 </Steps>
 
+Le mot de passe est lu une fois au démarrage, haché avec bcrypt et jamais journalisé. Les déploiements qui interdisent les secrets en clair peuvent définir `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` à la place, avec un hachage bcrypt (coût 12) généré par `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`. Définissez le mot de passe ou le hachage, jamais les deux.
+
 Le compte créé est un utilisateur ordinaire, sans espace de travail. Connectez-vous, terminez l'intégration et créez le premier espace de travail ; laissez `DISABLE_WORKSPACE_CREATION` non défini pour cette étape.
 
 <Callout type="warning">
-Le mot de passe d'amorçage est lu une fois au démarrage et n'est jamais journalisé. Dans les fichiers `docker compose`, mettez le hachage entre guillemets pour que `$` ne soit pas interprété comme une variable.
+Retirez les variables d'amorçage après la première connexion. Dans les fichiers `docker compose`, mettez un hachage entre guillemets pour que `$` ne soit pas interprété comme une variable.
 </Callout>
 
 ### Comptes créés avec un code par e-mail

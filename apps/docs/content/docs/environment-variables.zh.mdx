@@ -141,7 +141,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 |---|---|---|
 | `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | 启用本地邮箱/密码登录、邀请链接注册和密码设置。关闭时仅保留邮箱验证码和 Google 登录 |
 | `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | 空 | 首个账号的邮箱；仅在实例没有任何用户时于启动时创建 |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 空 | bootstrap 账号密码的 bcrypt 哈希（cost 12）；不接受明文密码 |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` | 空 | bootstrap 账号的密码，启动时哈希保存。与哈希变量只能设置一个 |
+| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 空 | `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` 的替代方案：预生成的 bcrypt 哈希（cost 12） |
 | `RATE_LIMIT_AUTH_REGISTER` | `20` | 每个 IP 每分钟允许的邀请链接注册请求数 |
 
 ## 附件存储

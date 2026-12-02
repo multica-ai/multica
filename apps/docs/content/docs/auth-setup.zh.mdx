@@ -226,35 +226,28 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 <Steps>
 <Step>
 
-为管理员密码生成 bcrypt 哈希（cost 12）：
-
-```bash
-htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2
-```
-
-</Step>
-<Step>
-
-设置：
+设置邮箱和密码：
 
 ```dotenv
 MULTICA_PASSWORD_AUTH_ENABLED=true
 MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH=$2y$12$...
+MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
 ```
 
 </Step>
 <Step>
 
-启动 API 服务并用该邮箱和密码登录。之后移除这两个 bootstrap 变量；账号只会在没有任何用户时创建，保留它们不会产生额外影响。
+启动 API 服务并用该邮箱和密码登录。之后移除 `MULTICA_BOOTSTRAP_ADMIN_EMAIL` 和 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`；账号只会在没有任何用户时创建，保留它们不会产生额外影响。
 
 </Step>
 </Steps>
 
+密码只在启动时读取一次，经 bcrypt 哈希后保存，永远不会写入日志。禁止明文密钥的部署可以改用 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`，值为用 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2` 生成的 bcrypt 哈希（cost 12）。密码和哈希只能设置一个。
+
 创建的账号是普通用户，没有工作区。登录、完成引导并创建第一个工作区；此步骤中不要设置 `DISABLE_WORKSPACE_CREATION`。
 
 <Callout type="warning">
-bootstrap 密码只在启动时读取一次，且永远不会写入日志。在 `docker compose` 文件中请给哈希加引号，避免 `$` 被当作变量展开。
+首次登录后请移除 bootstrap 变量。在 `docker compose` 文件中使用哈希时请加引号，避免 `$` 被当作变量展开。
 </Callout>
 
 ### 使用邮箱验证码创建的账号
