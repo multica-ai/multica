@@ -50,3 +50,17 @@ func TestNormalizeDaemonReasonUpgradesBunFetchTransportFailure(t *testing.T) {
 		}
 	}
 }
+
+// A legacy preparation failure whose setup-CLI stderr carries the sentence
+// died before any agent ran, so it stays environment_prepare_failed.
+func TestNormalizeDaemonReasonKeepsEnvironmentPrepareOverBunFetchTransport(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range legacyEnvironmentPrepareWitnesses {
+		in := prefix + " openclaw config: exit status 1: ECONNRESET: The socket connection was closed unexpectedly."
+		for _, legacy := range []string{string(ReasonAgentUnknown), string(ReasonAgentProcessFailure), "agent_error"} {
+			if got := NormalizeDaemonReason(legacy, in); got != ReasonEnvironmentPrepareFailed {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %s, want %s", legacy, in, got, ReasonEnvironmentPrepareFailed)
+			}
+		}
+	}
+}

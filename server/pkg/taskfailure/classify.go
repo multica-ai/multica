@@ -841,8 +841,11 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	// Same mixed-version gap for Bun's EPROTO / ECONNRESET wording. Classify
 	// must agree, so co-occurring auth, quota or capacity evidence keeps the
-	// more specific reason.
+	// more specific reason. A preparation-phase error that happens to carry
+	// the sentence (e.g. in a setup CLI's stderr) stays with the #7913
+	// upgrade below: no agent ever ran, so it is not a provider cut.
 	if legacyBunFetchTransportReasons[reason] && isBunFetchTransportFailure(lowerError) &&
+		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
 	}
