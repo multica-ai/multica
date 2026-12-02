@@ -55,6 +55,17 @@
     "seats_unavailable": "暂时无法核验成员席位，请稍后重试。",
     "full_title": "{{workspace}} 的成员已满",
     "full_description": "请联系邀请你的人。工作区升级后，这个链接会恢复可用。",
-    "retry": "重试"
+    "retry": "重试",
+    "register_name": "显示名称",
+    "register_name_placeholder": "可选",
+    "register_email": "邮箱",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "密码",
+    "register_password_hint": "至少 8 个字符",
+    "register_action": "创建账号并加入",
+    "registering": "正在创建账号...",
+    "have_account": "已有账号？登录",
+    "register_fields_required": "请输入邮箱和密码",
+    "register_failed": "账号创建失败，链接可能已失效。"
   }
 }

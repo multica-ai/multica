@@ -20,7 +20,7 @@ WHERE id = $2
     whats_new_seen_version IS NULL
     OR string_to_array(whats_new_seen_version, '.')::int[] < string_to_array($1::text, '.')::int[]
   )
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type AdvanceWhatsNewSeenVersionParams struct {
@@ -55,6 +55,9 @@ func (q *Queries) AdvanceWhatsNewSeenVersion(ctx context.Context, arg AdvanceWha
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -68,7 +71,7 @@ WHERE id = $1
   AND star_prompt_shown_count < $2::int
   AND created_at <= $3::timestamptz
   AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $4::timestamptz)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type ClaimStarPromptShowingParams struct {
@@ -109,6 +112,61 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
+	)
+	return i, err
+}
+
+const createFirstUserWithPassword = `-- name: CreateFirstUserWithPassword :one
+INSERT INTO "user" (id, name, email, password_hash, password_set_at, is_platform_admin)
+SELECT $1, $2, $3, $4, now(), true
+WHERE NOT EXISTS (SELECT 1 FROM "user")
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
+`
+
+type CreateFirstUserWithPasswordParams struct {
+	ID           pgtype.UUID `json:"id"`
+	Name         string      `json:"name"`
+	Email        string      `json:"email"`
+	PasswordHash pgtype.Text `json:"password_hash"`
+}
+
+// Creates the first account and grants it platform-admin rights, but only while
+// the user table is empty. No row comes back when setup already happened, which
+// the handler maps to 409. The NOT EXISTS guard runs inside the insert, so a
+// second setup request after the first commit sees the row and inserts nothing.
+func (q *Queries) CreateFirstUserWithPassword(ctx context.Context, arg CreateFirstUserWithPasswordParams) (User, error) {
+	row := q.db.QueryRow(ctx, createFirstUserWithPassword,
+		arg.ID,
+		arg.Name,
+		arg.Email,
+		arg.PasswordHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -116,7 +174,7 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 const createUser = `-- name: CreateUser :one
 INSERT INTO "user" (name, email, avatar_url)
 VALUES ($1, $2, $3)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type CreateUserParams struct {
@@ -147,12 +205,71 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
+	)
+	return i, err
+}
+
+const createUserWithPassword = `-- name: CreateUserWithPassword :one
+INSERT INTO "user" (id, name, email, password_hash, password_set_at)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    now()
+)
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
+`
+
+type CreateUserWithPasswordParams struct {
+	ID           pgtype.UUID `json:"id"`
+	Name         string      `json:"name"`
+	Email        string      `json:"email"`
+	PasswordHash pgtype.Text `json:"password_hash"`
+}
+
+// The id is generated by the caller so a share-link registration can reserve
+// seat capacity before the row exists and then insert the same identity inside
+// the join transaction.
+func (q *Queries) CreateUserWithPassword(ctx context.Context, arg CreateUserWithPasswordParams) (User, error) {
+	row := q.db.QueryRow(ctx, createUserWithPassword,
+		arg.ID,
+		arg.Name,
+		arg.Email,
+		arg.PasswordHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin FROM "user"
 WHERE id = $1
 `
 
@@ -178,12 +295,15 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin FROM "user"
 WHERE email = $1
 `
 
@@ -209,6 +329,9 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -253,13 +376,24 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetUs
 	return items, nil
 }
 
+const hasAnyUser = `-- name: HasAnyUser :one
+SELECT EXISTS (SELECT 1 FROM "user") AS has_users
+`
+
+func (q *Queries) HasAnyUser(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyUser)
+	var has_users bool
+	err := row.Scan(&has_users)
+	return has_users, err
+}
+
 const joinCloudWaitlist = `-- name: JoinCloudWaitlist :one
 UPDATE "user" SET
     cloud_waitlist_email = $2,
     cloud_waitlist_reason = $3,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type JoinCloudWaitlistParams struct {
@@ -293,6 +427,9 @@ func (q *Queries) JoinCloudWaitlist(ctx context.Context, arg JoinCloudWaitlistPa
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -301,7 +438,7 @@ const markStarPromptStarred = `-- name: MarkStarPromptStarred :one
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 // Keeps the first click time; repeating the call is a no-op.
@@ -327,6 +464,9 @@ func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (Us
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -336,7 +476,7 @@ UPDATE "user" SET
     onboarded_at = COALESCE(onboarded_at, now()),
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -361,6 +501,9 @@ func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, 
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -370,7 +513,7 @@ UPDATE "user" SET
     onboarding_questionnaire = COALESCE($1, onboarding_questionnaire),
     updated_at = now()
 WHERE id = $2
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type PatchUserOnboardingParams struct {
@@ -404,6 +547,52 @@ func (q *Queries) PatchUserOnboarding(ctx context.Context, arg PatchUserOnboardi
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
+	)
+	return i, err
+}
+
+const setUserPassword = `-- name: SetUserPassword :one
+UPDATE "user" SET
+    password_hash = $1,
+    password_set_at = now(),
+    updated_at = now()
+WHERE id = $2
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
+`
+
+type SetUserPasswordParams struct {
+	PasswordHash pgtype.Text `json:"password_hash"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) (User, error) {
+	row := q.db.QueryRow(ctx, setUserPassword, arg.PasswordHash, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }
@@ -421,7 +610,7 @@ UPDATE "user" SET
     END,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, password_hash, password_set_at, is_platform_admin
 `
 
 type UpdateUserParams struct {
@@ -474,6 +663,9 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.StarPromptShownCount,
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.IsPlatformAdmin,
 	)
 	return i, err
 }

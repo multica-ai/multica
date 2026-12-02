@@ -20,10 +20,12 @@ import {
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
 import { useT } from "../i18n";
+import { SegmentedToggle } from "../common/segmented-toggle";
 import {
   validateCliCallback,
   formatCliCallbackHost,
@@ -87,8 +89,15 @@ export function LoginPage({
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
+  const passwordAuthEnabled = useConfigStore((s) => s.passwordAuthEnabled);
+  const needsSetup = useConfigStore((s) => s.needsSetup);
   const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
+  // null until the user picks a method. The default follows the deployment:
+  // password where enabled, otherwise the email-code flow.
+  const [mode, setMode] = useState<"code" | "password" | null>(null);
+  const activeMode = mode ?? (passwordAuthEnabled ? "password" : "code");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -222,6 +231,60 @@ export function LoginPage({
       }
     },
     [email, onSuccess, cliCallback, onTokenObtained, qc, t],
+  );
+
+  const handlePasswordLogin = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const normalizedEmail = email.trim();
+      if (!normalizedEmail) {
+        setError(t(($) => $.common.email_required));
+        return;
+      }
+      if (!password) {
+        setError(t(($) => $.errors.password_required));
+        return;
+      }
+      setLoading(true);
+      setError("");
+      try {
+        if (cliCallback) {
+          // CLI path: verify the password, then require an explicit
+          // confirmation step before redirecting the token.
+          const { token, user } = await api.passwordLogin(
+            normalizedEmail,
+            password,
+          );
+          localStorage.setItem("multica_token", token);
+          api.setToken(token);
+          onTokenObtained?.();
+          pendingCliTokenRef.current = token;
+          authSourceRef.current = "verified";
+          setExistingUser(
+            user ?? ({ id: "", email: normalizedEmail, name: "" } as User),
+          );
+          setStep("cli_confirm");
+          setLoading(false);
+          return;
+        }
+
+        await useAuthStore
+          .getState()
+          .loginWithPassword(normalizedEmail, password);
+        const wsList = await api.listWorkspaces();
+        qc.setQueryData(workspaceKeys.list(), wsList);
+        onTokenObtained?.();
+        onSuccess();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : t(($) => $.errors.password_invalid),
+        );
+        setLoading(false);
+      }
+    },
+    [email, password, onSuccess, cliCallback, onTokenObtained, qc, t],
   );
 
   const handleResend = async () => {
@@ -382,6 +445,17 @@ export function LoginPage({
     );
   }
 
+  // First run: no accounts exist yet, so the only meaningful action is to
+  // create the platform administrator. The setup endpoint closes as soon as the
+  // first account exists.
+  if (needsSetup && passwordAuthEnabled) {
+    return (
+      <div className="flex min-h-svh items-center justify-center">
+        <SetupCard onSuccess={onSuccess} logo={logo} />
+      </div>
+    );
+  }
+
   // Email step
 
   return (
@@ -393,7 +467,9 @@ export function LoginPage({
             {t(($) => $.signin.title)}
           </CardTitle>
           <CardDescription>
-            {t(($) => $.signin.description)}
+            {passwordAuthEnabled && activeMode === "password"
+              ? t(($) => $.signin.password_description)
+              : t(($) => $.signin.description)}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -406,7 +482,25 @@ export function LoginPage({
               </AlertDescription>
             </Alert>
           )}
-          <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
+          {passwordAuthEnabled && (
+            <SegmentedToggle
+              value={activeMode}
+              options={[
+                ["password", t(($) => $.signin.password_tab)],
+                ["code", t(($) => $.signin.code_tab)],
+              ]}
+              onChange={(next) => {
+                setMode(next);
+                setError("");
+              }}
+              buttonClassName="px-3 py-1.5 text-body"
+            />
+          )}
+          <form
+            id="login-form"
+            onSubmit={activeMode === "password" ? handlePasswordLogin : handleSendCode}
+            className="space-y-4"
+          >
             <div className="space-y-2">
               <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
               <Input
@@ -419,6 +513,22 @@ export function LoginPage({
                 required
               />
             </div>
+            {passwordAuthEnabled && activeMode === "password" && (
+              <div className="space-y-2">
+                <Label htmlFor="login-password">
+                  {t(($) => $.signin.password)}
+                </Label>
+                <Input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder={t(($) => $.signin.password_placeholder)}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+            )}
             {error && (
               <p className="text-body text-destructive">{error}</p>
             )}
@@ -430,11 +540,17 @@ export function LoginPage({
             form="login-form"
             className="w-full"
             size="lg"
-            disabled={!email || loading}
+            disabled={
+              loading || !email || (activeMode === "password" && !password)
+            }
           >
-            {loading
-              ? t(($) => $.signin.sending)
-              : t(($) => $.signin.continue)}
+            {activeMode === "password"
+              ? loading
+                ? t(($) => $.signin.signing_in)
+                : t(($) => $.signin.sign_in)
+              : loading
+                ? t(($) => $.signin.sending)
+                : t(($) => $.signin.continue)}
           </Button>
           {(google || onGoogleLogin) && (
             <Button
@@ -470,5 +586,128 @@ export function LoginPage({
         </CardFooter>
       </Card>
     </div>
+  );
+}
+
+function SetupCard({ onSuccess, logo }: { onSuccess: () => void; logo?: ReactNode }) {
+  const { t } = useT("auth");
+  const qc = useQueryClient();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail) {
+      setError(t(($) => $.common.email_required));
+      return;
+    }
+    if (password.length < 8) {
+      setError(t(($) => $.setup.password_too_short));
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError(t(($) => $.setup.password_mismatch));
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      await useAuthStore.getState().setupInstance({
+        name: name.trim() || undefined,
+        email: normalizedEmail,
+        password,
+      });
+      const wsList = await api.listWorkspaces();
+      qc.setQueryData(workspaceKeys.list(), wsList);
+      onSuccess();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : t(($) => $.setup.failed),
+      );
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Card className="w-full max-w-sm">
+      <CardHeader className="text-center">
+        {logo && <div className="mx-auto mb-4">{logo}</div>}
+        <CardTitle className="text-display-sm">
+          {t(($) => $.setup.title)}
+        </CardTitle>
+        <CardDescription>{t(($) => $.setup.description)}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form id="setup-form" onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="setup-name">{t(($) => $.setup.name)}</Label>
+            <Input
+              id="setup-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={t(($) => $.setup.name_placeholder)}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="setup-email">{t(($) => $.common.email)}</Label>
+            <Input
+              id="setup-email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder={t(($) => $.common.email_placeholder)}
+              autoFocus
+              required
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="setup-password">{t(($) => $.setup.password)}</Label>
+            <Input
+              id="setup-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="setup-confirm-password">
+              {t(($) => $.setup.confirm_password)}
+            </Label>
+            <Input
+              id="setup-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              required
+            />
+          </div>
+          {error && <p className="text-body text-destructive">{error}</p>}
+        </form>
+      </CardContent>
+      <CardFooter>
+        <Button
+          type="submit"
+          form="setup-form"
+          className="w-full"
+          size="lg"
+          disabled={
+            loading || !email || !password || !confirmPassword
+          }
+        >
+          {loading
+            ? t(($) => $.setup.submitting)
+            : t(($) => $.setup.submit)}
+        </Button>
+      </CardFooter>
+    </Card>
   );
 }

@@ -6,8 +6,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, errorCode } from "@multica/core/api";
 import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
+import { Input } from "@multica/ui/components/ui/input";
+import { Label } from "@multica/ui/components/ui/label";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { isMemberLimitReachedError } from "@multica/core/billing";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import type { ShareLinkInfo, Workspace } from "@multica/core/types";
@@ -19,6 +22,7 @@ function JoinInner() {
   const searchParams = useSearchParams();
   const code = searchParams.get("code");
   const user = useAuthStore((s) => s.user);
+  const passwordAuthEnabled = useConfigStore((s) => s.passwordAuthEnabled);
   const queryClient = useQueryClient();
 
   const [info, setInfo] = useState<ShareLinkInfo | null>(null);
@@ -26,6 +30,9 @@ function JoinInner() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joined, setJoined] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   // The workspace has no free member slot; the link works again once it
   // upgrades.
   const [workspaceFull, setWorkspaceFull] = useState(false);
@@ -114,6 +121,53 @@ function JoinInner() {
       });
   };
 
+  const handleRegister = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!code) return;
+    if (!email.trim() || !password) {
+      setJoinError(t(($) => $.join.register_fields_required));
+      return;
+    }
+    setJoining(true);
+    setJoinError(null);
+    setWorkspaceFull(false);
+    useAuthStore
+      .getState()
+      .registerWithShareLink({
+        code,
+        email: email.trim(),
+        name: name.trim() || undefined,
+        password,
+      })
+      .then(async (result) => {
+        setJoined(true);
+        const list = await api.listWorkspaces().catch(() => [] as Workspace[]);
+        queryClient.setQueryData(workspaceKeys.list(), list);
+        const slug = result.workspaceSlug || info?.workspace_slug;
+        setTimeout(() => {
+          router.push(slug ? `/${slug}/issues` : "/");
+        }, 1200);
+      })
+      .catch((e) => {
+        const code = errorCode(e);
+        const msg = e instanceof Error ? e.message : "";
+        setJoining(false);
+        if (isMemberLimitReachedError(e)) {
+          setWorkspaceFull(true);
+          return;
+        }
+        if (code === "seat_capacity_full") {
+          setJoinError(t(($) => $.join.seats_full));
+          return;
+        }
+        if (code === "seat_capacity_unavailable") {
+          setJoinError(t(($) => $.join.seats_unavailable));
+          return;
+        }
+        setJoinError(msg || t(($) => $.join.register_failed));
+      });
+  };
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
       <Card className="w-full max-w-md">
@@ -142,9 +196,17 @@ function JoinInner() {
               </h1>
               <p className="text-center text-muted-foreground">{t(($) => $.join.full_description)}</p>
               {/* A slot can free up without the link changing (an invitation
-                  revoked, a member removed), so the join stays one click away. */}
+                  revoked, a member removed), so the join stays one click away.
+                  A visitor who was registering retries the registration, not
+                  the sign-in redirect. */}
               <div className="flex justify-center pt-2">
-                <Button variant="outline" onClick={handleJoin} disabled={joining}>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    user || !passwordAuthEnabled ? handleJoin() : handleRegister()
+                  }
+                  disabled={joining}
+                >
                   {joining ? t(($) => $.join.joining) : t(($) => $.join.retry)}
                 </Button>
               </div>
@@ -165,23 +227,82 @@ function JoinInner() {
                   {info.role === "admin" ? t(($) => $.join.role_admin) : t(($) => $.join.role_member)}
                 </Badge>
               </p>
-              {!user && (
+              {joinError && (
+                <p className="text-center text-body text-destructive">{joinError}</p>
+              )}
+              {!user && !passwordAuthEnabled && (
                 <p className="text-center text-body text-muted-foreground">
                   {t(($) => $.join.login_required)}
                 </p>
               )}
-              {joinError && (
-                <p className="text-center text-body text-destructive">{joinError}</p>
+              {!user && passwordAuthEnabled ? (
+                <form onSubmit={handleRegister} className="space-y-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="join-name">{t(($) => $.join.register_name)}</Label>
+                    <Input
+                      id="join-name"
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t(($) => $.join.register_name_placeholder)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="join-email">{t(($) => $.join.register_email)}</Label>
+                    <Input
+                      id="join-email"
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={t(($) => $.join.register_email_placeholder)}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="join-password">{t(($) => $.join.register_password)}</Label>
+                    <Input
+                      id="join-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                    <p className="text-caption text-muted-foreground">
+                      {t(($) => $.join.register_password_hint)}
+                    </p>
+                  </div>
+                  <div className="flex justify-center pt-1">
+                    <Button type="submit" disabled={joining || !email || !password}>
+                      {joining
+                        ? t(($) => $.join.registering)
+                        : t(($) => $.join.register_action)}
+                    </Button>
+                  </div>
+                  <p className="text-center text-body text-muted-foreground">
+                    <button
+                      type="button"
+                      className="text-primary underline-offset-4 hover:underline"
+                      onClick={() =>
+                        router.push(`/login?next=${encodeURIComponent(`/join?code=${code}`)}`)
+                      }
+                    >
+                      {t(($) => $.join.have_account)}
+                    </button>
+                  </p>
+                </form>
+              ) : (
+                <div className="flex justify-center gap-2 pt-2">
+                  <Button onClick={handleJoin} disabled={joining}>
+                    {joining
+                      ? t(($) => $.join.joining)
+                      : user
+                        ? t(($) => $.join.join)
+                        : t(($) => $.join.log_in_to_join)}
+                  </Button>
+                </div>
               )}
-              <div className="flex justify-center gap-2 pt-2">
-                <Button onClick={handleJoin} disabled={joining}>
-                  {joining
-                    ? t(($) => $.join.joining)
-                    : user
-                      ? t(($) => $.join.join)
-                      : t(($) => $.join.log_in_to_join)}
-                </Button>
-              </div>
             </>
           )}
         </CardContent>

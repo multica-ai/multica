@@ -909,7 +909,21 @@
     "save": "更新資料",
     "saving": "更新中...",
     "toast_avatar_failed": "上傳頭像失敗",
-    "toast_profile_failed": "更新資料失敗"
+    "toast_profile_failed": "更新資料失敗",
+    "section_password": "密碼",
+    "password_label": "本機密碼",
+    "password_set_hint": "設定密碼後，無需電子郵件驗證碼即可登入。",
+    "password_change_hint": "修改用於電子郵件/密碼登入的密碼。",
+    "current_password": "目前密碼",
+    "new_password": "新密碼",
+    "confirm_password": "確認密碼",
+    "password_set": "設定密碼",
+    "password_update": "更新密碼",
+    "password_saving": "正在儲存...",
+    "password_saved": "密碼已儲存",
+    "password_mismatch": "兩次輸入的密碼不一致",
+    "password_too_short": "至少使用 8 個字元",
+    "password_save_failed": "密碼儲存失敗"
   },
   "notifications": {
     "title": "收件箱",

@@ -230,6 +230,8 @@ O último comando imprime `daemon_server_url`, a URL que os daemons usam para al
 
 Abra `http://localhost:3000` localmente, ou o endereço `https://app.example.com` que você acabou de configurar, e informe seu e-mail para solicitar um código de verificação.
 
+Se a instância ativar senhas locais (`MULTICA_PASSWORD_AUTH_ENABLED=true`), você pode entrar com a senha da sua conta em vez de solicitar um código. Consulte [Login e cadastro](/auth-setup).
+
 Nenhum serviço de e-mail vem configurado por padrão. Depois de solicitar um código, leia-o nos logs do backend:
 
 ```bash

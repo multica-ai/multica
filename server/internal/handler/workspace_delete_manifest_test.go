@@ -25,7 +25,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_builder_draft":                workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
-	"data_encryption_key":                   workspaceDeleteKeep, // Global data keys, not workspace-owned.
+	"data_encryption_key":                workspaceDeleteKeep, // Global data keys, not workspace-owned.
 	"agent_skill":                        workspaceDelete,
 	"agent_task_queue":                   workspaceDelete,
 	"agent_to_label":                     workspaceDelete,
@@ -169,6 +169,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"vcs_commit_status":                  workspaceDelete,
 	"vcs_connection":                     workspaceDelete,
 	"vcs_pull_request":                   workspaceDelete,
+	"password_login_lockout":             workspaceDeleteKeep, // per-email sign-in budget, not workspace-owned
 	"verification_code":                  workspaceDeleteKeep,
 	"verification_code_lockout":          workspaceDeleteKeep,
 	"webhook_delivery":                   workspaceDelete,

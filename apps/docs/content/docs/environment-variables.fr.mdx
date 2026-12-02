@@ -134,6 +134,14 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 
 Pour l'ordre exact d'évaluation des listes d'autorisation, consultez [Connexion et inscription](/auth-setup#restrictions-dinscription).
 
+
+### Connexion e-mail / mot de passe (auto-hébergé)
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | Active la connexion locale par e-mail / mot de passe, l'inscription par lien d'invitation et la définition du mot de passe. Désactivé, seuls le code par e-mail et Google restent disponibles |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | Requêtes d'inscription par lien d'invitation par IP et par minute |
+
 ## Stockage des pièces jointes
 
 Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.

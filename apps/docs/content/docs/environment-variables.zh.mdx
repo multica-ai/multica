@@ -134,6 +134,14 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 白名单的准确判断顺序见[登录与注册](/auth-setup#注册范围控制)。
 
+
+### 邮箱/密码登录（自托管）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | 启用本地邮箱/密码登录、邀请链接注册和密码设置。关闭时仅保留邮箱验证码和 Google 登录 |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | 每个 IP 每分钟允许的邀请链接注册请求数 |
+
 ## 附件存储
 
 没有设置 `S3_BUCKET` 时，Multica 使用本地磁盘。

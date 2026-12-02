@@ -134,6 +134,14 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 
 For the exact allowlist evaluation order, see [Sign-in and signup](/auth-setup#signup-restrictions).
 
+
+### Email/password sign-in (self-hosted)
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | Enables local email/password sign-in, invite-link registration, and password setup. Off keeps email-code and Google sign-in only |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | Per-IP invite-link registration requests per minute |
+
 ## Attachment storage
 
 When `S3_BUCKET` is unset, Multica uses local disk.

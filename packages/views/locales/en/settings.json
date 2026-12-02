@@ -919,7 +919,21 @@
     "save": "Update profile",
     "saving": "Updating...",
     "toast_avatar_failed": "Failed to upload avatar",
-    "toast_profile_failed": "Failed to update profile"
+    "toast_profile_failed": "Failed to update profile",
+    "section_password": "Password",
+    "password_label": "Local password",
+    "password_set_hint": "Set a password to sign in without an email code.",
+    "password_change_hint": "Change the password used for email/password sign-in.",
+    "current_password": "Current password",
+    "new_password": "New password",
+    "confirm_password": "Confirm password",
+    "password_set": "Set password",
+    "password_update": "Update password",
+    "password_saving": "Saving...",
+    "password_saved": "Password saved",
+    "password_mismatch": "Passwords do not match",
+    "password_too_short": "Use at least 8 characters",
+    "password_save_failed": "Failed to save password"
   },
   "notifications": {
     "title": "Inbox",

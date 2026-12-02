@@ -55,6 +55,17 @@
     "seats_unavailable": "Member capacity could not be verified. Please try again.",
     "full_title": "{{workspace}} is full",
     "full_description": "Contact the person who invited you. This link works again once the workspace upgrades.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "register_name": "Display name",
+    "register_name_placeholder": "Optional",
+    "register_email": "Email",
+    "register_email_placeholder": "you@example.com",
+    "register_password": "Password",
+    "register_password_hint": "At least 8 characters",
+    "register_action": "Create account and join",
+    "registering": "Creating account...",
+    "have_account": "Already have an account? Sign in",
+    "register_fields_required": "Email and password are required",
+    "register_failed": "Failed to create your account. The link may have expired."
   }
 }

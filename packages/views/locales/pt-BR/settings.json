@@ -919,7 +919,21 @@
     "save": "Atualizar perfil",
     "saving": "Atualizando...",
     "toast_avatar_failed": "Falha ao enviar o avatar",
-    "toast_profile_failed": "Falha ao atualizar o perfil"
+    "toast_profile_failed": "Falha ao atualizar o perfil",
+    "section_password": "Senha",
+    "password_label": "Senha local",
+    "password_set_hint": "Defina uma senha para entrar sem código por e-mail.",
+    "password_change_hint": "Altere a senha usada para entrar com e-mail e senha.",
+    "current_password": "Senha atual",
+    "new_password": "Nova senha",
+    "confirm_password": "Confirmar senha",
+    "password_set": "Definir senha",
+    "password_update": "Atualizar senha",
+    "password_saving": "Salvando...",
+    "password_saved": "Senha salva",
+    "password_mismatch": "As senhas não coincidem",
+    "password_too_short": "Use pelo menos 8 caracteres",
+    "password_save_failed": "Não foi possível salvar a senha"
   },
   "notifications": {
     "title": "Caixa de entrada",

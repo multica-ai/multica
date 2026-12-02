@@ -229,6 +229,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 開啟本機的 `http://localhost:3000`，或剛才配置的 `https://app.example.com`，輸入信箱獲取驗證碼。
 
+如果執行個體啟用了本機密碼（`MULTICA_PASSWORD_AUTH_ENABLED=true`），可以改用帳號密碼登入，無需取得驗證碼。參見[登入與註冊](/auth-setup)。
+
 預設沒有配置郵件服務。請求驗證碼後，可以從 backend 日誌中讀取：
 
 ```bash

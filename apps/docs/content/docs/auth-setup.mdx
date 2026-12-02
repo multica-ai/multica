@@ -204,6 +204,55 @@ The minimum is `60s`; anything shorter is clamped up to it and logs a warning at
 
 Restart the API service after changing it. The value applies to sessions issued or re-issued afterwards. Because sessions slide, an existing session picks up the new lifetime the next time it is re-issued.
 
+## Email/password sign-in (self-hosted)
+
+Instances without an SMTP gateway can let users sign in with a local password instead of an email code. This is opt-in:
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+When enabled:
+
+- The sign-in page offers **Password** and **Email code** methods; the email-code and Google flows keep working.
+- A live workspace share link shows a registration form at `/join?code=...`. Entering an email and password creates the account and joins that workspace in one step. The share link is the signup allowance for this account, and `ACCESS_ALLOWED_EMAILS` still applies. An existing account cannot be claimed through a share link.
+- Signed-in users set or change their password under **Settings → Account → Password**. Setting a first password needs no current password; changing one requires it.
+- Passwords are stored as bcrypt hashes (cost 12) and must be at least 8 characters. Failed sign-ins are limited per IP (`RATE_LIMIT_AUTH`, default 5 per minute; invite registration uses `RATE_LIMIT_AUTH_REGISTER`, default 20 per minute) and per email: 10 consecutive failures lock the email for 15 minutes.
+
+### First-run administrator
+
+An empty instance has no accounts, so the sign-in page shows a one-time setup form instead of the login methods. The account created there becomes the platform administrator and is signed in automatically.
+
+<Steps>
+<Step>
+
+Set `MULTICA_PASSWORD_AUTH_ENABLED=true` and start the API service.
+
+</Step>
+<Step>
+
+Open the sign-in page, enter the administrator email and password, and submit. The password is stored as a bcrypt hash; no administrator credential is written to environment variables or logs.
+
+</Step>
+<Step>
+
+Finish onboarding and create the first workspace. The setup form disappears as soon as any account exists.
+
+</Step>
+</Steps>
+
+The setup endpoint only works while the `user` table is empty. Complete it before exposing the instance to an untrusted network; anyone who can reach the page during that window could claim the first account. When `ALLOWED_EMAILS` or `ALLOWED_EMAIL_DOMAINS` is set, the administrator email must pass the same allowlist used by sign-in.
+
+<Callout type="warning">
+An instance that already has accounts from an email code or Google before local auth was enabled keeps them unchanged; setup does not appear and no platform administrator is granted retroactively.
+</Callout>
+
+### Accounts created with an email code
+
+Enabling local passwords does not create or change passwords for existing accounts. A user who signed up with an email code or Google signs in as before, then sets a password under **Settings → Account → Password**; afterwards both methods work. Enabling the feature never grants a share-link visitor access to an existing account.
+
+If a user forgets their password and email delivery is unavailable, there is no administrator reset endpoint yet; operators can re-run the email-code flow once SMTP is configured, or create a new account.
+
 ## Next steps
 
 - [Environment variables](/environment-variables) — the full variable reference.

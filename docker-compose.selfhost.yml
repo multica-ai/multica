@@ -127,6 +127,9 @@ services:
       DISABLE_WORKSPACE_CREATION: ${DISABLE_WORKSPACE_CREATION:-}
       WORKSPACE_CREATION_ALLOWED_EMAILS: ${WORKSPACE_CREATION_ALLOWED_EMAILS:-}
       ACCESS_ALLOWED_EMAILS: ${ACCESS_ALLOWED_EMAILS:-}
+      # Optional local email/password sign-in. Off unless enabled; the first
+      # account created on an empty instance becomes the platform administrator.
+      MULTICA_PASSWORD_AUTH_ENABLED: ${MULTICA_PASSWORD_AUTH_ENABLED:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       # Managed Cloud stays off for self-hosting. All managed Cloud clients use
       # this single URL when it is configured.

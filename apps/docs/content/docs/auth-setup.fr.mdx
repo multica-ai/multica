@@ -204,6 +204,55 @@ La valeur minimale est `60s` ; toute valeur plus courte est ramenée à ce minim
 
 Redémarrez le service API après l'avoir modifiée. La valeur s'applique aux sessions émises ou réémises ensuite. Comme les sessions sont glissantes, une session existante adopte la nouvelle durée de vie lors de sa prochaine réémission.
 
+## Connexion e-mail / mot de passe (auto-hébergé)
+
+Les instances sans passerelle SMTP peuvent laisser les utilisateurs se connecter avec un mot de passe local au lieu d'un code par e-mail. L'option est désactivée par défaut :
+
+```dotenv
+MULTICA_PASSWORD_AUTH_ENABLED=true
+```
+
+Une fois activée :
+
+- La page de connexion propose les méthodes **Mot de passe** et **Code par e-mail** ; les connexions par code e-mail et Google continuent de fonctionner.
+- Un lien de partage d'espace de travail actif affiche un formulaire d'inscription sur `/join?code=...`. Saisir un e-mail et un mot de passe crée le compte et rejoint l'espace de travail en une étape. Le lien vaut autorisation d'inscription pour ce compte, et `ACCESS_ALLOWED_EMAILS` s'applique toujours. Un compte existant ne peut pas être repris via un lien de partage.
+- Les utilisateurs connectés définissent ou changent leur mot de passe dans **Paramètres → Compte → Mot de passe**. Le premier mot de passe n'exige pas le mot de passe actuel ; le changer l'exige.
+- Les mots de passe sont stockés sous forme de hachages bcrypt (coût 12) et doivent contenir au moins 8 caractères. Les échecs de connexion sont limités par IP (`RATE_LIMIT_AUTH`, 5 par minute par défaut ; l'inscription par lien utilise `RATE_LIMIT_AUTH_REGISTER`, 20 par minute par défaut) et par e-mail : 10 échecs consécutifs verrouillent l'e-mail pendant 15 minutes.
+
+### Administrateur de première installation
+
+Une instance vide n'a encore aucun compte : la page de connexion affiche donc un formulaire de configuration unique au lieu des méthodes habituelles. Le compte créé devient administrateur de la plateforme et est connecté automatiquement.
+
+<Steps>
+<Step>
+
+Définissez `MULTICA_PASSWORD_AUTH_ENABLED=true` et démarrez le service API.
+
+</Step>
+<Step>
+
+Ouvrez la page de connexion, saisissez l'e-mail et le mot de passe de l'administrateur, puis validez. Le mot de passe est stocké sous forme de hachage bcrypt ; aucun identifiant administrateur n'est écrit dans des variables d'environnement ou des journaux.
+
+</Step>
+<Step>
+
+Terminez l'intégration et créez le premier espace de travail. Le formulaire de configuration disparaît dès qu'un compte existe.
+
+</Step>
+</Steps>
+
+Le point de terminaison de configuration ne fonctionne que tant que la table `user` est vide. Terminez-le avant d'exposer l'instance à un réseau non fiable ; toute personne pouvant atteindre la page pendant cette fenêtre pourrait revendiquer le premier compte. Si `ALLOWED_EMAILS` ou `ALLOWED_EMAIL_DOMAINS` est défini, l'e-mail de l'administrateur doit passer la même liste d'autorisation que la connexion.
+
+<Callout type="warning">
+Une instance qui possède déjà des comptes créés par code e-mail ou Google avant l'activation de l'authentification locale les conserve ; le formulaire n'apparaît pas et aucun administrateur de plateforme n'est accordé rétroactivement.
+</Callout>
+
+### Comptes créés avec un code par e-mail
+
+Activer les mots de passe locaux ne crée ni ne modifie le mot de passe des comptes existants. Un utilisateur inscrit avec un code par e-mail ou Google se connecte comme avant, puis définit un mot de passe dans **Paramètres → Compte → Mot de passe** ; les deux méthodes fonctionnent ensuite. Activer l'option ne donne jamais à un visiteur d'un lien de partage accès à un compte existant.
+
+Si un utilisateur oublie son mot de passe et que l'envoi d'e-mails est indisponible, aucun point de réinitialisation administrateur n'existe encore ; l'opérateur peut relancer le flux de code par e-mail après avoir configuré SMTP, ou créer un nouveau compte.
+
 ## Étapes suivantes
 
 - [Variables d'environnement](/environment-variables) — la référence complète des variables.

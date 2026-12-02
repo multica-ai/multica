@@ -939,7 +939,21 @@
     "save": "Обновить профиль",
     "saving": "Обновление...",
     "toast_avatar_failed": "Не удалось загрузить аватар",
-    "toast_profile_failed": "Не удалось обновить профиль"
+    "toast_profile_failed": "Не удалось обновить профиль",
+    "section_password": "Пароль",
+    "password_label": "Локальный пароль",
+    "password_set_hint": "Задайте пароль, чтобы входить без кода по почте.",
+    "password_change_hint": "Измените пароль для входа по электронной почте и паролю.",
+    "current_password": "Текущий пароль",
+    "new_password": "Новый пароль",
+    "confirm_password": "Подтвердите пароль",
+    "password_set": "Задать пароль",
+    "password_update": "Обновить пароль",
+    "password_saving": "Сохранение...",
+    "password_saved": "Пароль сохранён",
+    "password_mismatch": "Пароли не совпадают",
+    "password_too_short": "Используйте не менее 8 символов",
+    "password_save_failed": "Не удалось сохранить пароль"
   },
   "notifications": {
     "title": "Входящие",

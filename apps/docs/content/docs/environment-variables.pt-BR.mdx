@@ -134,6 +134,14 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 
 Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).
 
+
+### Login com e-mail e senha (auto-hospedado)
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | Ativa login local com e-mail e senha, cadastro por link de convite e definição de senha. Desativado, apenas código por e-mail e Google continuam disponíveis |
+| `RATE_LIMIT_AUTH_REGISTER` | `20` | Requisições de cadastro por link de convite por IP e por minuto |
+
 ## Armazenamento de anexos [#attachment-storage]
 
 Quando `S3_BUCKET` não está definida, o Multica usa o disco local.

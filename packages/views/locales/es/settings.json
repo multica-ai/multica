@@ -919,7 +919,21 @@
     "save": "Actualizar perfil",
     "saving": "Actualizando...",
     "toast_avatar_failed": "Error al subir el avatar",
-    "toast_profile_failed": "Error al actualizar el perfil"
+    "toast_profile_failed": "Error al actualizar el perfil",
+    "section_password": "Contraseña",
+    "password_label": "Contraseña local",
+    "password_set_hint": "Define una contraseña para iniciar sesión sin código por correo.",
+    "password_change_hint": "Cambia la contraseña usada para iniciar sesión con correo y contraseña.",
+    "current_password": "Contraseña actual",
+    "new_password": "Nueva contraseña",
+    "confirm_password": "Confirmar contraseña",
+    "password_set": "Definir contraseña",
+    "password_update": "Actualizar contraseña",
+    "password_saving": "Guardando...",
+    "password_saved": "Contraseña guardada",
+    "password_mismatch": "Las contraseñas no coinciden",
+    "password_too_short": "Usa al menos 8 caracteres",
+    "password_save_failed": "No se pudo guardar la contraseña"
   },
   "notifications": {
     "title": "Bandeja de entrada",

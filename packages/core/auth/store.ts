@@ -49,6 +49,18 @@ export interface AuthState {
   sendCode: (email: string) => Promise<void>;
   verifyCode: (email: string, code: string) => Promise<User>;
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
+  loginWithPassword: (email: string, password: string) => Promise<User>;
+  registerWithShareLink: (input: {
+    code: string;
+    email: string;
+    name?: string;
+    password: string;
+  }) => Promise<{ user: User; workspaceSlug?: string }>;
+  setupInstance: (input: {
+    name?: string;
+    email: string;
+    password: string;
+  }) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -95,6 +107,42 @@ export function createAuthStore(options: AuthStoreOptions) {
 
     loginWithGoogle: async (code: string, redirectUri: string) => {
       const { token, user } = await api.googleLogin(code, redirectUri);
+      if (!cookieAuth) {
+        storage.setItem("multica_token", token);
+        api.setToken(token);
+      }
+      onLogin?.();
+      identifyAnalytics(user.id, { email: user.email, name: user.name });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      return user;
+    },
+
+    loginWithPassword: async (email: string, password: string) => {
+      const { token, user } = await api.passwordLogin(email, password);
+      if (!cookieAuth) {
+        storage.setItem("multica_token", token);
+        api.setToken(token);
+      }
+      onLogin?.();
+      identifyAnalytics(user.id, { email: user.email, name: user.name });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      return user;
+    },
+
+    registerWithShareLink: async (input) => {
+      const { token, user, workspace_slug } = await api.registerWithShareLink(input);
+      if (!cookieAuth) {
+        storage.setItem("multica_token", token);
+        api.setToken(token);
+      }
+      onLogin?.();
+      identifyAnalytics(user.id, { email: user.email, name: user.name });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      return { user, workspaceSlug: workspace_slug };
+    },
+
+    setupInstance: async (input) => {
+      const { token, user } = await api.setupInstance(input);
       if (!cookieAuth) {
         storage.setItem("multica_token", token);
         api.setToken(token);

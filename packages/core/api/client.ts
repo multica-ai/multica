@@ -702,6 +702,11 @@ export interface LoginResponse {
   user: User;
 }
 
+/** Invite-link registration also reports the workspace it joined. */
+export interface ShareLinkRegistrationResponse extends LoginResponse {
+  workspace_slug?: string;
+}
+
 /** Response header carrying the plan's enforced dashboard history limit. */
 export const DASHBOARD_HISTORY_LIMIT_HEADER = "X-Dashboard-History-Limit-Days";
 
@@ -1469,6 +1474,53 @@ export class ApiClient {
     return this.fetch("/auth/google", {
       method: "POST",
       body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    });
+  }
+
+  /** Local email/password sign-in (self-hosted instances that enable it). */
+  async passwordLogin(email: string, password: string): Promise<LoginResponse> {
+    return this.fetch("/auth/password/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+  }
+
+  /** Create the first platform-administrator account on an empty instance. */
+  async setupInstance(input: {
+    name?: string;
+    email: string;
+    password: string;
+  }): Promise<LoginResponse> {
+    return this.fetch("/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** Create an account through a live workspace share link and join it. */
+  async registerWithShareLink(input: {
+    code: string;
+    email: string;
+    name?: string;
+    password: string;
+  }): Promise<ShareLinkRegistrationResponse> {
+    return this.fetch("/api/share-links/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** Set or rotate the caller's local password. */
+  async setPassword(password: string, currentPassword = ""): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/password", {
+      method: "PATCH",
+      body: JSON.stringify({
+        password,
+        current_password: currentPassword,
+      }),
+    });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "PATCH /api/me/password",
     });
   }
 
