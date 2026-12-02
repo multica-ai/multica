@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -57,7 +57,7 @@ import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT, useTimeAgo } from "../../i18n";
-import { useRestoredScrollRef } from "../../platform/scroll-restoration";
+import { USER_SCROLL_EVENTS, useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
 import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./doc-live-session";
@@ -328,17 +328,39 @@ function DocEditor({ doc }: { doc: Doc }) {
   const { uploadWithToast } = useEditorUpload();
   const uploadFile = useCallback((file: File) => uploadWithToast(file), [uploadWithToast]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   // Desktop remounts the page on a tab switch; this puts the reader back where
-  // they were. The ref is also the outline's scroller, so set both.
+  // they were. A doc too long to format shows short loading lines until its
+  // editor is ready, which can take longer than a restore holds: until the
+  // body is in, the scroller stays unmarked, so a tab switch keeps the saved
+  // offset instead of the clamped one, and the offset is applied once the body
+  // lands. Scrolling the page in the meantime keeps the reader where they are.
   const scrollKey = `doc:${doc.id}`;
-  const restoreScrollRef = useRestoredScrollRef(scrollKey);
-  const setScrollEl = useCallback(
-    (el: HTMLDivElement | null) => {
-      scrollRef.current = el;
-      restoreScrollRef(el);
-    },
-    [restoreScrollRef],
-  );
+  const tooLongToFormat = useMemo(() => rendersAsPlainText(doc.content), [doc.content]);
+  const bodyShown = solo || showLiveEditor || !tooLongToFormat;
+  const [bodyLanded, setBodyLanded] = useState(bodyShown);
+  if (bodyShown && !bodyLanded) setBodyLanded(true);
+  const [scrolledFirst, setScrolledFirst] = useState(false);
+  const restoreScrollRef = useRestoredScrollRef(scrollKey, { disabled: scrolledFirst });
+  useEffect(() => {
+    if (!scrollEl || bodyLanded) return;
+    const onInput = () => setScrolledFirst(true);
+    for (const type of USER_SCROLL_EVENTS) scrollEl.addEventListener(type, onInput, { passive: true });
+    return () => {
+      for (const type of USER_SCROLL_EVENTS) scrollEl.removeEventListener(type, onInput);
+    };
+  }, [scrollEl, bodyLanded]);
+  const restoreTarget = bodyLanded ? scrollEl : null;
+  useLayoutEffect(() => {
+    if (!restoreTarget) return;
+    restoreScrollRef(restoreTarget);
+    return () => restoreScrollRef(null);
+  }, [restoreTarget, restoreScrollRef]);
+  // The same element is the outline's scroller.
+  const attachScroller = useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el;
+    setScrollEl(el);
+  }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Changes when the body switches between the static copy and an editor.
   const bodyKey = solo ? "solo" : showLiveEditor ? live!.generation : "static";
@@ -527,8 +549,8 @@ function DocEditor({ doc }: { doc: Doc }) {
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div
-        ref={setScrollEl}
-        data-tab-scroll-root={scrollKey}
+        ref={attachScroller}
+        data-tab-scroll-root={bodyShown ? scrollKey : undefined}
         className="@container min-h-0 min-w-0 flex-1 overflow-auto"
       >
         <div className="flex min-h-full">
@@ -599,7 +621,7 @@ function DocEditor({ doc }: { doc: Doc }) {
                       // A doc too long to format would stand in as its raw
                       // text: nothing like what the editor then shows, and a
                       // layout of all of it while the editor is loading.
-                      (rendersAsPlainText(doc.content) ? (
+                      (tooLongToFormat ? (
                         <DocBodySkeleton className="min-h-80" />
                       ) : (
                         <ReadonlyContent content={doc.content} className="min-h-80" />

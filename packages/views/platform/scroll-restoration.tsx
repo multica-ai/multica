@@ -162,7 +162,7 @@ export function useRestoredScrollOffset(containerKey: string): number | undefine
 const RESTORE_SETTLE_MS = 1500;
 
 /** Inputs that mean the user is scrolling the container themselves. */
-const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+export const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
 /**
  * Assign the saved offsets to a container that just attached, then hold them

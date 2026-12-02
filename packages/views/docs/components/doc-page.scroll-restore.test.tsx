@@ -1,9 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useDocDraftStore } from "@multica/core/docs";
 import type { Doc } from "@multica/core/types";
+import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
 import { DocPage } from "./doc-page";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import enDocs from "../../locales/en/docs.json";
@@ -12,12 +13,21 @@ import enIssues from "../../locales/en/issues.json";
 
 // Desktop remounts the page when its tab is switched away and back. The page
 // must mark its scroller for capture and put the reader back where they were.
-const { apiMock, live } = vi.hoisted(() => ({
+const { apiMock, live, collab } = vi.hoisted(() => ({
   apiMock: {
     getDoc: vi.fn(), updateDoc: vi.fn(), listDocTree: vi.fn(),
     listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
   },
   live: { answer: undefined as unknown },
+  // The session's mode, switchable mid-test: "checking" while it connects.
+  collab: {
+    mode: "solo" as "solo" | "checking",
+    listeners: new Set<() => void>(),
+    set(mode: "solo" | "checking") {
+      collab.mode = mode;
+      collab.listeners.forEach((fn) => fn());
+    },
+  },
 }));
 vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError: class extends Error {} }));
 vi.mock("@multica/core/hooks", async (original) => ({
@@ -54,12 +64,19 @@ vi.mock("../../editor", () => ({
 }));
 // The editor's session takes the prefetched answer; the page then edits solo
 // (as after a connect timeout), which renders the plain body.
-vi.mock("./use-doc-collab", () => ({
-  useDocCollab: () => {
-    live.answer = undefined;
-    return { mode: "solo" };
-  },
-}));
+vi.mock("./use-doc-collab", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (fn: () => void) => {
+    collab.listeners.add(fn);
+    return () => collab.listeners.delete(fn);
+  };
+  return {
+    useDocCollab: () => {
+      live.answer = undefined;
+      return { mode: useSyncExternalStore(subscribe, () => collab.mode) };
+    },
+  };
+});
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
 vi.mock("./doc-live-session", () => ({
   liveEditingOff: new Set(),
@@ -90,6 +107,7 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
+  collab.mode = "solo";
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
@@ -101,7 +119,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); qc.clear(); });
 
-function mount(scroll: ScrollRestorationAdapter) {
+function mount(scroll: ScrollRestorationAdapter, content = doc.content) {
+  apiMock.getDoc.mockResolvedValue({ ...doc, content });
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>
@@ -123,5 +142,43 @@ it("marks the doc's scroller for capture and restores its saved offset", async (
 it("starts at the top when nothing was saved", async () => {
   mount({ get: () => undefined });
   const scroller = (await screen.findByLabelText("Body")).closest<HTMLElement>("[data-tab-scroll-root]")!;
+  expect(scroller.scrollTop).toBe(0);
+});
+
+// A doc too long to format shows short loading lines until its editor is
+// ready, which can take longer than a restore holds the offset.
+const longDoc = `Steps ${"x".repeat(MAX_MARKDOWN_CHARS)}`;
+const saved = { get: (key: string) => (key === "doc:runbook" ? { top: 480, height: 1600 } : undefined) };
+
+async function waitForLoadingLines() {
+  const title = await screen.findByDisplayValue("Release runbook");
+  return title.closest<HTMLElement>(".overflow-auto")!;
+}
+
+it("waits for a slow body before restoring, and keeps the saved offset meanwhile", async () => {
+  collab.mode = "checking";
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    mount(saved, longDoc);
+    const scroller = await waitForLoadingLines();
+    // Unmarked: a tab switch now does not overwrite the saved offset.
+    expect(scroller.hasAttribute("data-tab-scroll-root")).toBe(false);
+    expect(scroller.scrollTop).toBe(0);
+    act(() => vi.advanceTimersByTime(2000));
+    act(() => collab.set("solo"));
+    expect(scroller.getAttribute("data-tab-scroll-root")).toBe("doc:runbook");
+    expect(scroller.scrollTop).toBe(480);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("leaves the reader where they are when they scroll before the body lands", async () => {
+  collab.mode = "checking";
+  mount(saved, longDoc);
+  const scroller = await waitForLoadingLines();
+  fireEvent.wheel(scroller);
+  act(() => collab.set("solo"));
+  expect(scroller.getAttribute("data-tab-scroll-root")).toBe("doc:runbook");
   expect(scroller.scrollTop).toBe(0);
 });
