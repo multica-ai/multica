@@ -53,7 +53,7 @@ var (
 // member-facing recovery guidance describe the actual failure.
 const concurrentRequestLimitWitness = "concurrent request limit"
 
-const claudeFiveHourLimitWitness = "hit your 5-hour limit"
+const fiveHourQuotaPhrase = "hit your 5-hour limit"
 
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
@@ -242,7 +242,7 @@ func classifyAgentErrorText(lower string) Reason {
 			// quote forms land here.
 			"hit your session limit",
 			"hit your weekly limit",
-			claudeFiveHourLimitWitness,
+			fiveHourQuotaPhrase,
 			"credits",
 			"quota",
 		):
@@ -801,11 +801,11 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		return ReasonAgentContextOverflow
 	}
 	lowerError := strings.ToLower(strings.TrimSpace(rawError))
-	// Older daemons can report Claude's five-hour quota as a generic failure
+	// Older daemons can report a five-hour quota as a generic failure
 	// or a transient rate limit. Preserve more specific classifications.
 	switch Reason(reason) {
 	case "agent_error", ReasonAgentUnknown, ReasonAgentProcessFailure, ReasonAgentProviderCapacityOrRateLimit:
-		if strings.Contains(lowerError, claudeFiveHourLimitWitness) && Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		if strings.Contains(lowerError, fiveHourQuotaPhrase) && Classify(rawError) == ReasonAgentProviderQuotaLimit {
 			return ReasonAgentProviderQuotaLimit
 		}
 	}

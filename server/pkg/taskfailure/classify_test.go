@@ -78,7 +78,7 @@ func TestClassifyRules(t *testing.T) {
 		{"hit your limit curly", "you\u2019ve hit your limit", ReasonAgentProviderQuotaLimit},
 		{"session limit ascii", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
 		{"session limit curly", "You\u2019ve hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
-		{"Claude five-hour limit", "You've hit your 5-hour limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"five-hour usage window", "You've hit your 5-hour limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
 		{"weekly limit", "You've hit your weekly limit \u00b7 resets Nov 3, 9am (UTC)", ReasonAgentProviderQuotaLimit},
 		{"credits", "Your account has 0 credits remaining", ReasonAgentProviderQuotaLimit},
 		{"quota", "quota exceeded for project foo", ReasonAgentProviderQuotaLimit},
@@ -307,7 +307,7 @@ func TestNormalizeDaemonReasonUpgradesConcurrentRequestLimit(t *testing.T) {
 	}
 }
 
-func TestNormalizeDaemonReasonUpgradesClaudeFiveHourLimit(t *testing.T) {
+func TestNormalizeDaemonReasonUpgradesFiveHourQuota(t *testing.T) {
 	t.Parallel()
 
 	const raw = "You\u2019ve hit your 5-hour limit \u00b7 resets 2pm (UTC)"
