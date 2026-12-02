@@ -384,6 +384,91 @@ func (s *S3Storage) DeleteKeys(ctx context.Context, keys []string) {
 	}
 }
 
+// ListObjects pages through ListObjectsV2 under prefix.
+func (s *S3Storage) ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error {
+	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket:  aws.String(s.bucket),
+		Prefix:  aws.String(prefix),
+		MaxKeys: aws.Int32(deleteBatchSize),
+	})
+	for paginator.HasMorePages() {
+		out, err := paginator.NextPage(ctx)
+		if err != nil {
+			return fmt.Errorf("s3 ListObjectsV2: %w", err)
+		}
+		if len(out.Contents) == 0 {
+			continue
+		}
+		page := make([]ObjectInfo, 0, len(out.Contents))
+		for _, obj := range out.Contents {
+			page = append(page, ObjectInfo{
+				Key:          aws.ToString(obj.Key),
+				Size:         aws.ToInt64(obj.Size),
+				LastModified: aws.ToTime(obj.LastModified),
+			})
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListChildPrefixes lists the "/"-delimited common prefixes under prefix.
+func (s *S3Storage) ListChildPrefixes(ctx context.Context, prefix string) ([]string, error) {
+	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket:    aws.String(s.bucket),
+		Prefix:    aws.String(prefix),
+		Delimiter: aws.String("/"),
+	})
+	var prefixes []string
+	for paginator.HasMorePages() {
+		out, err := paginator.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("s3 ListObjectsV2: %w", err)
+		}
+		for _, p := range out.CommonPrefixes {
+			prefixes = append(prefixes, aws.ToString(p.Prefix))
+		}
+	}
+	return prefixes, nil
+}
+
+// DeleteObjects uses multi-object delete on AWS S3, 1000 keys per request.
+// Other S3-compatible stores get one DeleteObject per key: GCS does not
+// implement multi-object delete, and several others reject the checksum the
+// SDK requires on it.
+func (s *S3Storage) DeleteObjects(ctx context.Context, keys []string) error {
+	if !s.usesAWSEndpoint() {
+		for _, key := range keys {
+			if err := s.DeleteObject(ctx, key); err != nil {
+				return fmt.Errorf("s3 DeleteObject %q: %w", key, err)
+			}
+		}
+		return nil
+	}
+	for start := 0; start < len(keys); start += deleteBatchSize {
+		batch := keys[start:min(start+deleteBatchSize, len(keys))]
+		ids := make([]types.ObjectIdentifier, len(batch))
+		for i, key := range batch {
+			ids[i] = types.ObjectIdentifier{Key: aws.String(key)}
+		}
+		out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(s.bucket),
+			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
+			return fmt.Errorf("s3 DeleteObjects: %w", err)
+		}
+		if len(out.Errors) > 0 {
+			first := out.Errors[0]
+			return fmt.Errorf("s3 DeleteObjects: %d of %d keys failed, first %q: %s %s",
+				len(out.Errors), len(batch), aws.ToString(first.Key), aws.ToString(first.Code), aws.ToString(first.Message))
+		}
+	}
+	return nil
+}
+
 func (s *S3Storage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:             aws.String(s.bucket),
