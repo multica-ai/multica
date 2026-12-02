@@ -143,7 +143,7 @@ func TestGetConfigOmitsPlatformCommandsWithOnlyBundledCLI(t *testing.T) {
 		GOARCH:        "amd64",
 	})
 	h := &Handler{
-		cfg: Config{PublicURL: "https://multica.internal", AppURL: "https://multica.internal"},
+		cfg:        Config{PublicURL: "https://multica.internal", AppURL: "https://multica.internal"},
 		CLIInstall: source,
 	}
 	cfg := getConfigForTest(t, h)
@@ -194,8 +194,7 @@ func TestGetCliInstallScriptInjectsDeploymentMirror(t *testing.T) {
 
 func TestGetCliReleaseAssetServesMirrorFile(t *testing.T) {
 	h, _ := newCLIInstallFixture(t)
-	req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/cli/releases/v0.4.20/checksums.txt", nil), "tag", "v0.4.20")
-	req = withURLParam(req, "asset", "checksums.txt")
+	req := withURLParams(httptest.NewRequest(http.MethodGet, "/api/cli/releases/v0.4.20/checksums.txt", nil), "tag", "v0.4.20", "asset", "checksums.txt")
 	w := httptest.NewRecorder()
 	h.GetCliReleaseAsset(w, req)
 	if w.Code != http.StatusOK {
@@ -211,8 +210,7 @@ func TestGetCliReleaseAssetServesMirrorFile(t *testing.T) {
 
 func TestGetCliReleaseAssetRejectsTraversal(t *testing.T) {
 	h, _ := newCLIInstallFixture(t)
-	req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/cli/releases/v0.4.20/..%2f..%2fetc%2fpasswd", nil), "tag", "v0.4.20")
-	req = withURLParam(req, "asset", "../../etc/passwd")
+	req := withURLParams(httptest.NewRequest(http.MethodGet, "/api/cli/releases/v0.4.20/..%2f..%2fetc%2fpasswd", nil), "tag", "v0.4.20", "asset", "../../etc/passwd")
 	w := httptest.NewRecorder()
 	h.GetCliReleaseAsset(w, req)
 	if w.Code != http.StatusNotFound {

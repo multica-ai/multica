@@ -133,6 +133,8 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
+	"releases/{tag}":                 {why: "a public CLI release tag, not a project object"},
+	"releases/{asset}":               {why: "a file in the public CLI release mirror"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each
