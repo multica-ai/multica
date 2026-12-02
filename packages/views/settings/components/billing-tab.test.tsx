@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   previewPlanChange: vi.fn(),
   changePlan: vi.fn(),
   checkPlanChange: vi.fn(),
+  startTrial: vi.fn(),
   changePlanPending: false,
   refetch: vi.fn(),
   refetchSummary: vi.fn(),
@@ -96,6 +97,7 @@ const mocks = vi.hoisted(() => ({
       changePlan: false,
       checkPlanChange: false,
       purchaseAutopilotRuns: false,
+      startTrial: false,
     },
     autopilotAddon: null,
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
@@ -155,6 +157,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
   useReconcileWorkspaceSubscriptionSeats: () => ({
     mutateAsync: mocks.checkPlanChange,
+    isPending: false,
+  }),
+  useStartWorkspaceTrial: () => ({
+    mutateAsync: mocks.startTrial,
     isPending: false,
   }),
 }));
@@ -332,6 +338,7 @@ describe("BillingTab", () => {
         changePlan: false,
         checkPlanChange: false,
         purchaseAutopilotRuns: false,
+        startTrial: false,
       },
       autopilotAddon: null,
       planChange: null,
@@ -465,6 +472,19 @@ describe("BillingTab", () => {
 
   it("renders nothing and issues no query when the feature flag is absent", () => {
     configStore.getState().setFeatureFlags({});
+    // Nothing that rides on the subscription read either: no trial offer, no
+    // discount.
+    mocks.summary.availableActions.startTrial = true;
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      },
+    };
 
     const { container } = renderWithI18n(<BillingTab />);
 
@@ -516,6 +536,51 @@ describe("BillingTab", () => {
     expect(
       screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the launch discount on the yearly plans only while it lasts", async () => {
+    const user = userEvent.setup();
+    const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: endsAt.toISOString(),
+      },
+    };
+    const note = `20% off the first year when you subscribe before ${new Intl.DateTimeFormat("en", {
+      dateStyle: "long",
+    }).format(endsAt)}`;
+    const { unmount } = renderWithI18n(<BillingTab />);
+
+    const yearly = screen.getByRole("button", { name: /Yearly/ });
+    expect(yearly).toHaveTextContent("20% off");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    await user.click(yearly);
+    expect(screen.getAllByText(note)).toHaveLength(2);
+    unmount();
+
+    // A cached price list that outlives the window shows nothing.
+    mocks.prices = {
+      ...mocks.prices,
+      launchDiscount: { ...mocks.prices.launchDiscount!, endsAt: new Date(Date.now() - 1000).toISOString() },
+    };
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByRole("button", { name: "Yearly" })).not.toHaveTextContent("off");
+  });
+
+  it("offers a workspace that predates trials to start one", async () => {
+    const user = userEvent.setup();
+    mocks.summary.availableActions.startTrial = true;
+    mocks.startTrial.mockResolvedValue({});
+    renderWithI18n(<BillingTab />);
+
+    expect(screen.getByText("Try Business free")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start Business trial" }));
+    expect(mocks.startTrial).toHaveBeenCalledTimes(1);
   });
 
   it("formats Stripe minor units for decimal, zero-decimal, and special currencies", () => {
@@ -1891,6 +1956,7 @@ describe("BillingTab", () => {
     Object.assign(mocks.summary.availableActions, {
       checkout: false,
       purchaseAutopilotRuns: false,
+      startTrial: false,
     });
 
     renderWithI18n(<BillingTab />);

@@ -9,6 +9,7 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
       token: () => Promise<string>;
       onSynced: (e: { state: boolean }) => void;
       onClose: (e: { event: { reason: string } }) => void;
+      onAuthenticationFailed: (e: { reason: string }) => void;
     };
     destroyed: boolean;
     tokensSent: number;
@@ -333,6 +334,24 @@ describe("doc sessions", () => {
     expect(providers).toHaveLength(1);
     provider.config.onSynced({ state: true });
     expect(session.getState().synced).toBe(true);
+    releaseDocSession(session, { discard: true });
+  });
+
+  it("joins again with a fresh ticket when a join is refused for a stale one, and only then", async () => {
+    vi.useFakeTimers();
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+
+    provider.config.onAuthenticationFailed({ reason: "busy" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(provider.tokensSent).toBe(0);
+
+    apiMock.createDocCollabTicket.mockResolvedValueOnce(ticket(docId, { token: "fresh" }));
+    provider.config.onAuthenticationFailed({ reason: "reauthenticate" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([provider.tokensSent, provider.syncs]).toEqual([1, 1]);
+    expect(JSON.parse(await provider.config.token()).ticket).toBe("fresh");
     releaseDocSession(session, { discard: true });
   });
 

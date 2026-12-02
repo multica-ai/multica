@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "ランタイム",
-    "connect_remote": "マシンを追加",
     "scope_mine": "自分のもの",
     "scope_all": "すべて",
     "live": "ライブ",
-    "live_tooltip": "リアルタイム更新 · オフライン検出は最大 75 秒",
     "filter_all": "すべて",
-    "filter_all_description": "このビューのすべてのランタイム",
     "empty": {
       "title": "まだランタイムがありません",
       "hint": "デスクトップ版はこのコンピューターを自動検出します。他のマシンはここで追加できます。"
@@ -32,8 +29,7 @@
       "other_machine": "他のマシンまたはサーバー",
       "other_machine_hint": "そのマシンで 2 つのコマンドを実行",
       "cloud_services": "クラウドサービス",
-      "qoder_manage_hint": "接続済み · 接続を管理",
-      "cloud_runtime_hint": "Multica がホストするクラウドノードを作成"
+      "qoder_manage_hint": "接続済み · 接続を管理"
     },
     "columns": {
       "name": "名前",
@@ -85,30 +81,16 @@
       "online": "オンライン",
       "issues": "問題"
     },
-    "section_local": "ローカル",
-    "section_remote": "リモート",
-    "section_cloud": "クラウド",
     "this_machine": "このマシン",
-    "local_badge": "ローカル · このマシン",
-    "pending_custom_runtimes": "登録待ちのカスタムランタイム",
     "daemon_title": "デーモン",
-    "busy_count_other": "使用中 {{count}} 個",
-    "no_matches_title": "マシンなし",
-    "no_matches_hint": "現在の検索またはフィルターに一致するマシンがありません。",
-    "select_machine": "マシンを選択して、そのランタイムを確認してください。",
-    "select_runtime": "組み込みランタイムは自動的に表示されます。設定を見るか、カスタムコマンドを追加してください。",
     "no_runtimes_title": "登録済みのランタイムがありません",
     "no_runtimes_hint": "このマシンのデーモンを起動または再接続してください。インストール済みの CLI ランタイムが自動的に表示されます。",
     "not_found_title": "マシンが見つかりません",
     "not_found_hint": "オフライン、削除済み、またはアクセスできなくなった可能性があります。",
     "metrics": {
       "runtimes": "ランタイム",
-      "runtimes_hint_other": "オンライン {{count}} 個",
       "health": "状態",
-      "health_clear": "問題なし",
-      "health_issues_other": "問題 {{count}} 件",
       "workload": "作業量",
-      "workload_value_idle": "アイドル",
       "workload_idle": "すべてアイドル",
       "workload_hint": "実行中 {{running}} 件 · キュー待ち {{queued}} 件",
       "cli": "CLI",
@@ -280,45 +262,6 @@
     "view_runtime": "ランタイムを表示",
     "create_agent": "エージェントを作成"
   },
-  "cloud_runtime": {
-    "action": "クラウドランタイム",
-    "title": "クラウドランタイム",
-    "description": "クラウドランタイムを作成します。",
-    "create_title": "新規ノード",
-    "nodes_title": "クラウドノード",
-    "refresh": "更新",
-    "nodes_empty": "クラウドノードなし",
-    "nodes_failed": "クラウドランタイムを利用できません",
-    "nodes_failed_hint": "クラウドノードを読み込めません。再試行してください。",
-    "node_fallback_name": "クラウドノード",
-    "create": "ノードを作成",
-    "creating": "作成中...",
-    "cancel": "キャンセル",
-    "toast_created": "クラウドランタイムノードを作成しました",
-    "toast_create_failed": "クラウドランタイムノードを作成できませんでした",
-    "delete": "ノードを削除",
-    "delete_confirm": "このクラウドノードを削除してもよろしいですか? この操作は元に戻せません。",
-    "toast_deleted": "クラウドノードを削除しました",
-    "toast_delete_failed": "クラウドノードを削除できませんでした",
-    "fields": {
-      "name": "名前",
-      "instance_type": "インスタンスタイプ",
-      "region": "リージョン",
-      "disk_size": "ディスクサイズ（GiB）",
-      "image_id": "イメージ ID（AMI）",
-      "subnet_id": "Subnet ID",
-      "key_name": "SSH キーペア",
-      "bootstrap_pat": "ブートストラップトークン（PAT）"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "インスタンスタイプは必須です",
-      "disk_size_invalid": "ディスクサイズは正の整数である必要があります"
-    }
-  },
   "update": {
     "cli_version_label": "CLI バージョン:",
     "version_unknown": "不明",
@@ -370,13 +313,11 @@
     "col_cost": "コスト · 7 日",
     "col_cli": "CLI",
     "cost_delta_flat": "変化なし",
-    "cli_managed_badge": "デスクトップ",
     "row_actions_aria": "行の操作",
     "edit_action": "カスタムランタイムを編集",
     "delete_action": "削除",
     "delete_profile_action": "ワークスペースから削除",
     "delete_permission_hint": "ランタイムの所有者とワークスペース管理者のみが、このランタイムを削除できます",
-    "delete_admin_hint": "ランタイムの所有者とワークスペース管理者のみが、ランタイムを削除できます。",
     "badge_builtin": "組み込み",
     "badge_custom": "カスタム",
     "badge_registering": "登録中",
@@ -675,10 +616,6 @@
       "remote": {
         "title": "ほかのマシンはコマンド 2 つ",
         "description": "サーバーや別のコンピューターに CLI をインストールし、multica setup を実行すれば接続できます。"
-      },
-      "cloud": {
-        "title": "クラウドノードも使える",
-        "description": "マシンを自分で管理したくないなら、Multica がホストするクラウドノードを作成できます。"
       }
     },
     "art": {
