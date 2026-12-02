@@ -264,20 +264,6 @@ func gatedReplyPost(post string) string {
 	return "    " + post + " && rm ./reply.md\n\n"
 }
 
-// BuildDocCommentReplyInstructions is the reply step of a doc discussion
-// run's per-turn prompt (MUL-9933): how to post this turn's reply under
-// threadID. A doc run gets no `## Comment Formatting` section, so the Windows
-// variant carries the file-first encoding rule itself.
-func BuildDocCommentReplyInstructions(docID, threadID string) string {
-	post := fmt.Sprintf("multica doc comment add %s --parent %s --content-file ./reply.md --output table", docID, threadID)
-	if runtimeGOOS == "windows" {
-		return "Write the reply to a UTF-8 file in your working directory with your file-write tool — never pipe via `--content-stdin` (PowerShell drops non-ASCII). Use the variant for the shell your command tool runs:\n\n" +
-			gatedReplyPost(post) +
-			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n"
-	}
-	return "Write the reply to a UTF-8 file in your working directory, then post it:\n\n" + gatedReplyPost(post)
-}
-
 // ThreadReplyTarget is one root-thread group a coalesced run must answer.
 // ThreadID labels the conversation (its root comment id); ParentID is the exact
 // `--parent` the agent must pass so its reply lands inside that thread.

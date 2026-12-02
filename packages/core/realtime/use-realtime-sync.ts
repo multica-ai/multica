@@ -1,6 +1,4 @@
 "use client";
-import { docKeys } from "../docs/queries";
-import { applyDocUpdated } from "../docs/realtime";
 
 import { weixinKeys } from "../weixin/queries";
 
@@ -727,7 +725,6 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: issueWorkflowKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: issueViewKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: issueViewPrefKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: docKeys.all(wsId) });
   }
   // Cross-workspace, so outside the wsId guard: a reconnect may have missed
   // inbox events from any workspace, so re-pull the switcher-dot summary.
@@ -1241,14 +1238,7 @@ export function useRealtimeSync(
       if (prefix === "task" && msg.type !== "task:progress") {
         const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown };
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
-        const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
-        const wsId = getCurrentWsId();
-        // A doc discussion run only changes that doc's run status.
-        if (docId) {
-          if (wsId) debouncedRefresh(`doc-task:${docId}`, () => {
-            qc.invalidateQueries({ queryKey: docKeys.tasks(wsId, docId) });
-          });
-        } else debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
+        if (!payload?.doc_id) debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
           qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
           // Events don't carry the ancestor chain needed to scope subtree projections.
           if (issueId) qc.invalidateQueries({ queryKey: issueKeys.tasksAll(), predicate: (q) => q.queryKey[3] === "subtree" });
@@ -1450,31 +1440,6 @@ export function useRealtimeSync(
       qc.invalidateQueries({ queryKey: issueKeys.attachments(issueId) });
     };
 
-    // Only the tree lists docs and folders; an open doc's body and comments
-    // are not touched by these.
-    const docUnsubs = ([
-      "doc:created", "doc_folder:created", "doc_folder:updated", "doc_folder:deleted",
-    ] as const).map((event) => ws.on(event, () => {
-      const wsId = getCurrentWsId();
-      if (wsId) void qc.invalidateQueries({ queryKey: docKeys.tree(wsId) });
-    }));
-    docUnsubs.push(ws.on("doc:updated", (p) => {
-      const wsId = getCurrentWsId();
-      if (wsId) applyDocUpdated(qc, wsId, p);
-    }));
-    docUnsubs.push(ws.on("doc:deleted", (p) => {
-      const wsId = getCurrentWsId();
-      if (!wsId) return;
-      void qc.invalidateQueries({ queryKey: docKeys.tree(wsId) });
-      const docId = (p as { doc_id?: string } | undefined)?.doc_id;
-      if (docId) void qc.invalidateQueries({ queryKey: docKeys.detail(wsId, docId) });
-    }));
-    // A discussion changed on one doc: refetch that doc's comments only.
-    docUnsubs.push(ws.on("doc_comment:changed", (p) => {
-      const wsId = getCurrentWsId();
-      const docId = (p as { doc_id?: string } | undefined)?.doc_id;
-      if (wsId && docId) void qc.invalidateQueries({ queryKey: docKeys.comments(wsId, docId) });
-    }));
     const unsubCommentCreated = ws.on("comment:created", (p) => {
       const { comment, issue_revision: issueRevision } = p as CommentCreatedPayload;
       if (!comment?.issue_id) return;
@@ -2170,7 +2135,6 @@ export function useRealtimeSync(
       unsubPropertyChanged.forEach((unsub) => unsub());
       unsubInboxNew();
       unsubInboxBatchArchived();
-      docUnsubs.forEach(unsub => unsub());
       unsubCommentCreated();
       unsubCommentUpdated();
       unsubCommentDeleted();

@@ -61,11 +61,6 @@ func SignTicket(secret string, t Ticket) string {
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// DocumentName is the collaboration service's name for a doc.
-func DocumentName(docID string) string {
-	return "doc:" + docID
-}
-
 // IssueDocumentName is the collaboration service's name for an issue's
 // description.
 func IssueDocumentName(issueID string) string {

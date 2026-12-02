@@ -4328,3 +4328,18 @@ func applyIssueBlockerFlags(ctx context.Context, client *cli.APIClient, cmd *cob
 	}
 	return nil
 }
+
+func readEditText(cmd *cobra.Command, flag string) (string, bool, error) {
+	if path, _ := cmd.Flags().GetString(flag + "-file"); path != "" {
+		if cmd.Flags().Changed(flag) {
+			return "", false, fmt.Errorf("pass only one of --%s and --%s-file", flag, flag)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", false, fmt.Errorf("read --%s-file: %w", flag, err)
+		}
+		return string(data), true, nil
+	}
+	v, _ := cmd.Flags().GetString(flag)
+	return v, cmd.Flags().Changed(flag), nil
+}

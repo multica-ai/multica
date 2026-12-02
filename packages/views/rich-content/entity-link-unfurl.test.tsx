@@ -186,6 +186,18 @@ describe("bare entity URLs in readonly content", () => {
     expect(queryByTestId("project-chip")).toBeNull();
   });
 
+  it("preserves old doc mention labels without opening or fetching the retired document", () => {
+    const { getByText, container } = renderContent("[Release guide](mention://doc/old-id)");
+    expect(getByText("Release guide")).toBeInTheDocument();
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("keeps a pasted old doc URL as a plain link", () => {
+    const url = `${APP_ORIGIN}/acme/docs/${PROJECT_ID}`;
+    const { container } = renderContent(url);
+    expect(container.querySelector(`a[href="${url}"]`)).not.toBeNull();
+  });
+
   it("leaves an external URL as a plain link", () => {
     const { queryByTestId, container } = renderContent(
       `https://github.com/multica-ai/multica/pull/1`,

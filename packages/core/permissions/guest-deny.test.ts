@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Agent, Comment, MemberRole, RuntimeDevice, Skill } from "../types";
-import { canDeleteDoc } from "../docs/deletion-permissions";
 import { canManageIssueView } from "../issue-views/queries";
 import { canDeleteIssue } from "../issues/deletion-permissions";
 import { canChangeProjectLead, canManageProjectAccess } from "../projects/access";
@@ -34,8 +33,6 @@ type Case = [name: string, allowedAs: MemberRole, check: (role: MemberRole) => b
 const cases: Case[] = [
   ["canDeleteIssue (own issue)", "member", (role) => canDeleteIssue({ creator_type: "member", creator_id: ME }, ME, role, agents)],
   ["canDeleteIssue (own agent's issue)", "member", (role) => canDeleteIssue({ creator_type: "agent", creator_id: myAgent.id }, ME, role, agents)],
-  ["canDeleteDoc (own doc)", "member", (role) => canDeleteDoc({ createdByType: "member", createdById: ME }, ME, role, agents)],
-  ["canDeleteDoc (own agent's doc)", "member", (role) => canDeleteDoc({ createdByType: "agent", createdById: myAgent.id }, ME, role, agents)],
   ["canDeleteProject (own project)", "member", (role) => canDeleteProject({ creator_type: "member", creator_id: ME }, ME, role, agents)],
   ["canManageProjectAccess (lead of a private project)", "member", (role) => canManageProjectAccess(ledProject, ME, role, ME)],
   ["canChangeProjectLead (workspace-visible project)", "member", (role) => canChangeProjectLead(openProject, ME, role, null)],

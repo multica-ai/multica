@@ -1110,7 +1110,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 					}
 				}
 				skip := map[string]bool{e.ActorID: true}
-				if editors, ok := payload["description_live_editors"].([]handler.DocContributor); ok {
+				if editors, ok := payload["description_live_editors"].([]handler.CollabContributor); ok {
 					for _, editor := range editors {
 						skip[editor.ID] = true
 					}

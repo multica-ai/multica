@@ -8,7 +8,7 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import type { DocCollaborator } from "../../docs/components/use-doc-collab";
+import type { DocCollaborator } from "../../editor/use-doc-collab";
 import { useT } from "../../i18n";
 
 /** Heads shown in the chip; a narrow header shows one fewer. */

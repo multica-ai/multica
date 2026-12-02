@@ -358,11 +358,11 @@ make destroy                 # stop, then drop the database and free the slot
 make gc                      # collect expired environments or ones whose checkout is gone
 ```
 
-Components are `api` (Go backend), `collab` (live doc co-editing), `web`
+Components are `api` (Go backend), `collab` (live issue description co-editing), `web`
 (Next.js), `daemon` (agent daemon) and `desktop` (Electron). Selecting any of
 them implies `api`. `collab` gets its own port and a secret generated for the
 environment, and the API is wired to it only while it runs, so leaving it out
-(`make up C=api,web`) just turns docs back to saving through the API. `make up` is
+(`make up C=api,web`) just turns issue descriptions back to saving through the API. `make up` is
 idempotent: re-running it against a live environment reuses the database, the
 profile and any component already healthy.
 

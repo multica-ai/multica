@@ -3129,9 +3129,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// not — because its absence is what tells an upgraded daemon it is talking
 	// to a server too old to have answered the question (MUL-5811).
 	resp.LeaderRoleResolved = true
-	// Docs are always on now; installed daemons still leave the doc lines out
-	// of the brief unless the claim says so.
-	resp.DocsEnabled = true
 	// Agent-trigger plugin hooks, as tools. A failure here degrades to no
 	// tools rather than failing the claim: a plugin that cannot be listed must
 	// not stop an agent from working on the issue.
@@ -4293,12 +4290,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		projectCtx.applyTo(&resp)
 	}
 
-	// Doc discussion run (MUL-9933): the workspace comes from the task
-	// context; the doc, discussion and resume session from their own rows.
+	// A task queued before workspace docs were retired cannot be delivered.
 	if task.DocID.Valid {
-		if failure := h.applyDocCommentClaim(r, task, &resp, runtimeID, runtimeWorkspaceID); failure != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
-		}
+		failure := h.failClaimedTaskBeforeLaunch(r.Context(), task, "Workspace docs are no longer available.",
+			taskfailure.ReasonInvalidTaskIdentity, "error_retired_task", http.StatusConflict, "task source is no longer available")
+		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}
 
 	// Quick-create task: no issue / chat / autopilot link — workspace and

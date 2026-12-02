@@ -284,3 +284,11 @@ UPDATE member
 SET pinned_at = CASE WHEN @pinned::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
 WHERE workspace_id = @workspace_id AND user_id = @user_id
 RETURNING pinned_at;
+
+-- name: DeleteWorkspaceDocs :exec
+WITH v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = @workspace_id),
+s AS (DELETE FROM doc_collab_state WHERE doc_collab_state.doc_id IN (SELECT id FROM doc WHERE doc.workspace_id = @workspace_id)),
+r AS (DELETE FROM doc_revision WHERE doc_revision.doc_id IN (SELECT id FROM doc WHERE doc.workspace_id = @workspace_id)),
+c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = @workspace_id),
+f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = @workspace_id)
+DELETE FROM doc WHERE doc.workspace_id = @workspace_id;

@@ -111,7 +111,7 @@ Les variables sont organisées en couches :
 
 - **Fondations** — couleurs, surfaces, ombres, `--radius`, échelle de texte et polices — sur lesquelles tout le reste repose. Changer `--surface` ou `--radius` déplace chaque composant qui les utilise.
 - **Composants et produit** — menus, boutons, lignes de navigation, lignes de tâches, tableau, couleurs de statut — qui reprennent par défaut une fondation. En définir une ne change que ce composant : `--menu-radius: 0` rend les menus carrés et rien d'autre.
-- **Contenu de l'éditeur** — titres, listes, tableaux, citations, liens, code et couleurs de syntaxe — qui style les descriptions de tâches, commentaires, discussions et documents.
+- **Contenu de l'éditeur** — titres, listes, tableaux, citations, liens, code et couleurs de syntaxe — qui style les descriptions de tâches, commentaires et discussions.
 
 L'app ne déclare jamais une variable de composant ; les composants la lisent avec leur valeur par défaut en repli. On peut donc la définir sur n'importe quel ancêtre, pas seulement sur `.theme-light` :
 

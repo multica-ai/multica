@@ -32,8 +32,6 @@ const (
 	kindQuickCreate
 	// kindChat: interactive chat session, no issue.
 	kindChat
-	// kindDocComment: answering a doc discussion (MUL-9933), no issue.
-	kindDocComment
 )
 
 // classifyTask maps a TaskContextForEnv to the single taskKind the slim
@@ -48,8 +46,6 @@ func classifyTask(ctx TaskContextForEnv) taskKind {
 	switch {
 	case ctx.ChatSessionID != "":
 		return kindChat
-	case ctx.DocID != "":
-		return kindDocComment
 	case ctx.QuickCreatePrompt != "":
 		return kindQuickCreate
 	case ctx.AutopilotRunID != "":

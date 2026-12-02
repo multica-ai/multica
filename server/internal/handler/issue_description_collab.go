@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -24,13 +25,19 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Live co-editing of issue descriptions (MUL-9778) runs on the same
-// collaboration service as docs (doc_collab.go), under the document name
+// Live co-editing of issue descriptions (MUL-9778) runs on the
+// collaboration service under the document name
 // "issue:<id>". The description stays an ordinary issue field: every live
 // save goes through UpdateIssue, so activity, mention notifications and
 // subscriptions follow it as they follow any other description change.
 
 const (
+	issueEditBodyMaxBytes    = 6 << 20
+	issueDescriptionEditsMax = 100
+	collabTicketTTL          = 5 * time.Minute
+	collabFlushTimeout       = 2 * time.Second
+	collabBodyMaxBytes       = 16 << 20
+
 	// Live saves come every 5 to 30 seconds while someone types. A writer
 	// whose base is more than this many description revisions old gets a
 	// revision conflict instead of a merge.
@@ -144,7 +151,7 @@ func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) d
 	if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType != "agent" {
 		return issue
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), collabFlushTimeout)
 	defer cancel()
 	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
 		slog.Warn("issue description collab flush failed", "issue_id", uuidToString(issue.ID), "error", err)
@@ -170,16 +177,16 @@ func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request
 	}
 	client := h.issueCollab(r.Context())
 	if client == nil {
-		writeJSON(w, http.StatusOK, DocCollabTicketResponse{Enabled: false})
+		writeJSON(w, http.StatusOK, CollabTicketResponse{Enabled: false})
 		return
 	}
-	var req DocCollabTicketRequest
+	var req CollabTicketRequest
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
 	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	expires := checked.Add(docCollabTicketTTL)
+	expires := checked.Add(collabTicketTTL)
 	document := collab.IssueDocumentName(uuidToString(issue.ID))
 	token := collab.SignTicket(client.Secret(), collab.Ticket{
 		Document:    document,
@@ -188,7 +195,7 @@ func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request
 		IssuedAt:    checked,
 		ExpiresAt:   expires,
 	})
-	resp := DocCollabTicketResponse{
+	resp := CollabTicketResponse{
 		Enabled: true, Token: token, Document: document, ExpiresAt: expires.UTC().Format(time.RFC3339),
 	}
 	if req.State {
@@ -197,14 +204,14 @@ func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// issueDescriptionCollabState is docCollabState for a description.
+// issueDescriptionCollabState is collabState for a description.
 func (h *Handler) issueDescriptionCollabState(ctx context.Context, issue db.Issue) string {
 	row, err := h.Queries.GetIssueDescriptionForCollab(ctx, issue.ID)
 	if err != nil || row.WorkspaceID != issue.WorkspaceID || row.Ystate == nil || !row.YstateRevision.Valid {
 		return ""
 	}
 	size := len(row.Ystate)
-	if row.YstateRevision.Int64 != row.DescriptionRevision || size > docCollabStateMaxBytes {
+	if row.YstateRevision.Int64 != row.DescriptionRevision || size > collabStateMaxBytes {
 		return ""
 	}
 	if size > 1<<20 && size > 4*len(row.Description.String) {
@@ -330,7 +337,7 @@ func (h *Handler) updateIssueDescriptionViaCollab(w http.ResponseWriter, r *http
 // instead of on their next save. It is merged into what they typed since.
 // Best effort: a session that misses it still folds it in when it next saves.
 func (h *Handler) syncIssueDescriptionCollab(r *http.Request, client *collab.Client, prev, issue db.Issue, actorType, actorID string) {
-	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), collabFlushTimeout)
 	defer cancel()
 	document := collab.IssueDocumentName(uuidToString(issue.ID))
 	loaded, err := client.Flush(ctx, document)
@@ -378,12 +385,12 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req EditIssueDescriptionRequest
-	r.Body = http.MaxBytesReader(w, r.Body, docBodyMaxBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, issueEditBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if len(req.Edits) == 0 || len(req.Edits) > docEditsMax {
+	if len(req.Edits) == 0 || len(req.Edits) > issueDescriptionEditsMax {
 		writeError(w, http.StatusBadRequest, "edits must contain between 1 and 100 edits")
 		return
 	}
@@ -498,12 +505,12 @@ func (h *Handler) GetCollabIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 type collabIssueStoreRequest struct {
-	BaseRevision int64            `json:"base_revision"`
-	Content      string           `json:"content"`
-	YState       string           `json:"ystate"`
-	Contributors []DocContributor `json:"contributors"`
-	TaskID       string           `json:"task_id"`
-	StateOnly    bool             `json:"state_only"`
+	BaseRevision int64               `json:"base_revision"`
+	Content      string              `json:"content"`
+	YState       string              `json:"ystate"`
+	Contributors []CollabContributor `json:"contributors"`
+	TaskID       string              `json:"task_id"`
+	StateOnly    bool                `json:"state_only"`
 	// SeenMentions are the mentions ("type:id") the live session has already
 	// stored, so a mention removed and typed again in the same session does
 	// not notify twice.
@@ -541,7 +548,7 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req collabIssueStoreRequest
-	r.Body = http.MaxBytesReader(w, r.Body, docCollabBodyMaxBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, collabBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -556,7 +563,7 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "ystate must be base64")
 		return
 	}
-	contributors := make([]DocContributor, 0, len(req.Contributors))
+	contributors := make([]CollabContributor, 0, len(req.Contributors))
 	for _, c := range req.Contributors {
 		if _, err := util.ParseUUID(c.ID); err != nil || (c.Type != "member" && c.Type != "agent") {
 			writeError(w, http.StatusBadRequest, "invalid contributor")
@@ -679,7 +686,7 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 // linkLiveDescriptionAttachments binds files that editors of a live session
 // uploaded and linked in the description, which the solo editor binds by
 // sending attachment_ids with its save.
-func linkLiveDescriptionAttachments(ctx context.Context, qtx *db.Queries, issue db.Issue, contributors []DocContributor) (int64, error) {
+func linkLiveDescriptionAttachments(ctx context.Context, qtx *db.Queries, issue db.Issue, contributors []CollabContributor) (int64, error) {
 	ids := referencedAttachmentIDs(issue.Description.String)
 	if len(ids) == 0 || len(contributors) == 0 {
 		return 0, nil
@@ -691,4 +698,98 @@ func linkLiveDescriptionAttachments(ctx context.Context, qtx *db.Queries, issue 
 	return qtx.LinkUnboundAttachmentsToIssue(ctx, db.LinkUnboundAttachmentsToIssueParams{
 		IssueID: issue.ID, WorkspaceID: issue.WorkspaceID, AttachmentIds: ids, UploaderIds: uploaders,
 	})
+}
+
+// CollabContributor is someone whose edits a version carries.
+type CollabContributor struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+func (h *Handler) collabActor(ctx context.Context, actorType, actorID string) collab.Actor {
+	actor := collab.Actor{Type: actorType, ID: actorID}
+	switch actorType {
+	case "agent":
+		if agent, err := h.Queries.GetAgent(ctx, parseUUID(actorID)); err == nil {
+			actor.Name = agent.Name
+		}
+	case "member":
+		// The service shows this name in presence in place of whatever the
+		// editor claims, so it falls back the way the editor's own label does.
+		if user, err := h.Queries.GetUser(ctx, parseUUID(actorID)); err == nil {
+			actor.Name = user.Name
+			if actor.Name == "" {
+				actor.Name = user.Email
+			}
+		}
+	}
+	return actor
+}
+
+// workspaceContributors keeps the contributors who belong to the workspace.
+// The service names them; a save must not credit someone outside the
+// workspace, or send mention notifications as them.
+func workspaceContributors(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, contributors []CollabContributor) []CollabContributor {
+	kept := make([]CollabContributor, 0, len(contributors))
+	for _, c := range contributors {
+		id := parseUUID(c.ID)
+		switch c.Type {
+		case "member":
+			if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: id, WorkspaceID: workspaceID}); err != nil {
+				continue
+			}
+		case "agent":
+			if agent, err := q.GetAgent(ctx, id); err != nil || agent.WorkspaceID != workspaceID {
+				continue
+			}
+		default:
+			continue
+		}
+		kept = append(kept, c)
+	}
+	if len(kept) < len(contributors) {
+		slog.Warn("collab store named contributors outside the workspace", "workspace_id", uuidToString(workspaceID), "named", len(contributors), "kept", len(kept))
+	}
+	return kept
+}
+
+type CollabTicketRequest struct {
+	// State asks for the Yjs state saved with the doc, so the editor can
+	// show the doc before its live session has synced.
+	State bool `json:"state"`
+}
+
+type CollabTicketResponse struct {
+	Enabled   bool   `json:"enabled"`
+	Token     string `json:"token,omitempty"`
+	Document  string `json:"document,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	// State is the base64 Yjs state saved with the doc's current revision.
+	// Omitted when there is none the live session would load as it is.
+	State string `json:"state,omitempty"`
+}
+
+// collabStateMaxBytes caps the state sent to an editor; a larger doc
+// waits for its live session instead.
+const collabStateMaxBytes = 2 << 20
+
+// RequireCollabSecret admits only the collaboration service.
+func (h *Handler) RequireCollabSecret(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		given := r.Header.Get(collab.SecretHeader)
+		if h.Collab == nil || subtle.ConstantTimeCompare([]byte(given), []byte(h.Collab.Secret())) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type collabDocResponse struct {
+	WorkspaceID    string  `json:"workspace_id"`
+	Title          string  `json:"title"`
+	Content        string  `json:"content"`
+	Revision       int64   `json:"revision"`
+	YState         *string `json:"ystate"`
+	YStateRevision *int64  `json:"ystate_revision"`
 }

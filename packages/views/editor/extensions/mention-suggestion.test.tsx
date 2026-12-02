@@ -4,7 +4,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { issueKeys, PAGINATED_CATEGORIES } from "@multica/core/issues/queries";
 import { projectKeys } from "@multica/core/projects/queries";
-import { docKeys } from "@multica/core/docs";
 import { statusCategoryOfKey } from "@multica/core/issues";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { IssueStatusCategory, ListIssuesCache } from "@multica/core/types";
@@ -124,7 +123,6 @@ function fakeQc(data: {
   }>;
   issues?: Array<{ id: string; identifier: string; title: string; status: string }>;
   projects?: Array<{ id: string; title: string; status: string; archived_at: string | null }>;
-  docs?: Array<{ id: string; title: string; updatedAt: string }>;
 }): QueryClient {
   const map = new Map<string, unknown>();
   map.set(JSON.stringify(workspaceKeys.members("ws-1")), data.members ?? []);
@@ -162,7 +160,6 @@ function fakeQc(data: {
     projects: data.projects ?? [],
     total: data.projects?.length ?? 0,
   });
-  map.set(JSON.stringify(docKeys.tree("ws-1")), { folders: [], docs: data.docs ?? [] });
   return {
     prefetchQuery: vi.fn(),
     getQueryData: (key: readonly unknown[]) => map.get(JSON.stringify(key)),
@@ -522,54 +519,10 @@ describe("createMentionSuggestion", () => {
     expect(items.filter((i) => i.type === "project").map((i) => i.id)).toEqual(["p-live"]);
   });
 
-  it("offers docs by title or pinyin, and recent docs before anything is typed", () => {
-    const qc = fakeQc({
-      docs: [
-        { id: "d-runbook", title: "Release runbook", updatedAt: "2026-11-01T00:00:00Z" },
-        { id: "d-arch", title: "架构说明", updatedAt: "2026-11-03T00:00:00Z" },
-        { id: "d-blank", title: "", updatedAt: "2026-11-04T00:00:00Z" },
-      ],
-    });
-    const docs = (query: string) =>
-      (createMentionSuggestion(qc).items!(itemArgs(query)) as MentionItem[])
-        .filter((i) => i.type === "doc")
-        .map((i) => i.id);
-
-    expect(docs("runbook")).toEqual(["d-runbook"]);
-    expect(docs("jg")).toEqual(["d-arch"]);
-    expect(docs("")).toEqual(["d-arch", "d-runbook"]);
-  });
-
-  it("loads the doc tree on the first mention when it is not cached", () => {
+  it("does not fetch the retired doc tree when a mention opens", () => {
     const qc = fakeQc({});
-    const getQueryData = qc.getQueryData.bind(qc);
-    qc.getQueryData = ((key: readonly unknown[]) =>
-      JSON.stringify(key) === JSON.stringify(docKeys.tree("ws-1"))
-        ? undefined
-        : getQueryData(key)) as QueryClient["getQueryData"];
-
     createMentionSuggestion(qc).items!(itemArgs(""));
-
-    expect(qc.prefetchQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: docKeys.tree("ws-1") }),
-    );
-  });
-
-  it("shows docs in their own section", () => {
-    render(
-      <I18nWrapper>
-        <MentionList
-          items={[{ id: "d-runbook", label: "Release runbook", type: "doc" }]}
-          query="run"
-          command={vi.fn()}
-        />
-      </I18nWrapper>,
-    );
-    const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
-      (el) => el.textContent,
-    );
-    expect(headings).toEqual(["Docs"]);
-    expect(screen.getByText("Release runbook")).toBeInTheDocument();
+    expect(qc.prefetchQuery).not.toHaveBeenCalled();
   });
 
   it("shows a project's description with its mention links as their labels", () => {
