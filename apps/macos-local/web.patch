@@ -768,22 +768,20 @@ index dbde472..b388c35 100644
    const [failedDarkSources, setFailedDarkSources] = useState(0);
  
 diff --git a/packages/views/dev-toolbar/registry.ts b/packages/views/dev-toolbar/registry.ts
-index 044a7c1..ff46cf9 100644
+index 4157edc..6d0931e 100644
 --- a/packages/views/dev-toolbar/registry.ts
 +++ b/packages/views/dev-toolbar/registry.ts
-@@ -1,4 +1,5 @@
- import { sourceSurveyDevFeature } from "../onboarding/dev-actions";
+@@ -1,3 +1,4 @@
 +import type {} from "@multica/core/config/edition";
  import { starPromptDevFeature } from "../star-prompt/dev-actions";
  import { whatsNewDevFeature } from "../whats-new/dev-actions";
  import { devCommands, type DevFeature } from "./actions";
-@@ -13,7 +14,7 @@ import { sessionPromptDevFeature } from "./session-prompt-dev-actions";
+@@ -12,6 +13,6 @@ import { sessionPromptDevFeature } from "./session-prompt-dev-actions";
  export const DEV_FEATURES: readonly DevFeature[] = [
    sessionPromptDevFeature,
    whatsNewDevFeature,
 -  starPromptDevFeature,
 +  ...(globalThis.MULTICA_PERSONAL_BUILD ? [] : [starPromptDevFeature]),
-   sourceSurveyDevFeature,
    queryCacheDevFeature,
    errorsDevFeature,
 diff --git a/packages/views/layout/account-menu.tsx b/packages/views/layout/account-menu.tsx
