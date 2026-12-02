@@ -81,7 +81,11 @@ import {
   type CollectionGroup,
 } from "../../layout/collection-list";
 import { cn } from "@multica/ui/lib/utils";
-import { useNavigation } from "../../navigation";
+import {
+  AppLink,
+  rowLinkInteractiveProps,
+  useNavigation,
+} from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { getMikaOnboarding, pickContentLang } from "../../onboarding/templates";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
@@ -91,8 +95,15 @@ import { ConnectRemoteDialog } from "./connect-remote-dialog";
 import { ProviderLogo } from "./provider-logo";
 import { RuntimeList, buildWorkloadIndex } from "./runtime-list";
 import { RuntimesIntro } from "./runtimes-intro";
-import { pendingRuntimeFromProfile } from "./pending-runtime";
-import { buildRuntimeMachines, type RuntimeMachine } from "./runtime-machines";
+import {
+  isPendingCustomRuntime,
+  pendingRuntimeFromProfile,
+} from "./pending-runtime";
+import {
+  buildRuntimeMachines,
+  runtimeRowLabel,
+  type RuntimeMachine,
+} from "./runtime-machines";
 import {
   HealthIcon,
   ProviderIconStack,
@@ -707,6 +718,9 @@ function RuntimeNameCell({
   onConnectQoder: () => void;
 }) {
   const { t } = useT("runtimes");
+  const paths = useWorkspacePaths();
+  const { t: tLayout } = useT("layout");
+  const settingsLabel = tLayout(($) => $.nav.settings);
   switch (row.kind) {
     case "machine": {
       const { machine } = row;
@@ -731,6 +745,7 @@ function RuntimeNameCell({
             ) : undefined
           }
           description={description}
+          trailing={<MachineSettingsLink machine={machine} />}
         />
       );
     }
@@ -747,7 +762,15 @@ function RuntimeNameCell({
           title={t(($) => $.qoder.cloud_title)}
           description={error || byQoder}
           trailing={
-            connection.configured ? undefined : (
+            connection.configured ? (
+              <AppLink
+                {...rowLinkInteractiveProps}
+                href={paths.runtimeDetail(QODER_RUNTIME_LOCATOR)}
+                className={buttonVariants({ variant: "outline", size: "xs" })}
+              >
+                {settingsLabel}
+              </AppLink>
+            ) : (
               <Button variant="outline" size="xs" onClick={onConnectQoder}>
                 {t(($) => $.page.rows.connect)}
               </Button>
@@ -785,6 +808,50 @@ function RuntimeNameCell({
       );
     }
   }
+}
+
+function MachineSettingsLink({ machine }: { machine: RuntimeMachine }) {
+  const paths = useWorkspacePaths();
+  const { t } = useT("layout");
+  const label = t(($) => $.nav.settings);
+  // Pending custom runtimes have no settings page yet.
+  const runtimes = machine.runtimes.filter(
+    (runtime) => !isPendingCustomRuntime(runtime),
+  );
+  if (runtimes.length === 0) return null;
+  if (runtimes.length === 1) {
+    return (
+      <AppLink
+        {...rowLinkInteractiveProps}
+        href={paths.runtimeSettings(machine.id, runtimes[0]!.id)}
+        className={buttonVariants({ variant: "outline", size: "xs" })}
+      >
+        {label}
+      </AppLink>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        {...rowLinkInteractiveProps}
+        render={<Button variant="outline" size="xs" />}
+      >
+        {label}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {runtimes.map((runtime) => (
+          <DropdownMenuItem
+            key={runtime.id}
+            render={
+              <AppLink href={paths.runtimeSettings(machine.id, runtime.id)} />
+            }
+          >
+            {runtimeRowLabel(runtime, machine.title)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function WorkloadText({

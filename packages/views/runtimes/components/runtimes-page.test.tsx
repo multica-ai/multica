@@ -32,6 +32,8 @@ vi.mock("@multica/core/auth", () => ({
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     runtimeDetail: (id: string) => `/runtimes/${id}`,
+    runtimeSettings: (machineId: string, id: string) =>
+      `/runtimes/${machineId}/runtime/${id}`,
   }),
   useRequiredWorkspaceSlug: () => "workspace-test",
 }));
@@ -137,12 +139,36 @@ function renderPage({
 }
 
 describe("RuntimesPage", () => {
+  it("offers a separate settings destination for each runtime on one machine", async () => {
+    renderPage({
+      runtimes: [
+        makeRuntime(),
+        makeRuntime({ id: "rt-codex", name: "Codex", provider: "codex" }),
+      ],
+    });
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Settings" }));
+    const items = within(await screen.findByRole("menu")).getAllByRole(
+      "menuitem",
+    );
+    expect(items.map((item) => item.getAttribute("href"))).toEqual(
+      expect.arrayContaining([
+        "/runtimes/local:daemon-1/runtime/rt-claude",
+        "/runtimes/local:daemon-1/runtime/rt-codex",
+      ]),
+    );
+  });
+
   it("lists machines and cloud services in one table", () => {
     renderPage();
 
     expect(screen.getByText("Machines")).toBeInTheDocument();
     expect(screen.getByText("Cloud services")).toBeInTheDocument();
     expect(screen.getByText("dev-machine.local")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Settings" }).getAttribute("href"),
+    ).toMatch(/\/runtime\/rt-claude$/);
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
     expect(screen.getByText("Cursor Cloud Agents")).toBeInTheDocument();
