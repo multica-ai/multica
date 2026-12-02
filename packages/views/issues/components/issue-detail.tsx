@@ -2049,15 +2049,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     return null;
   }, [timelineView.groups]);
-  // Squad handoffs say who holds the issue between comments, so their blocks
-  // open by default like the trailing one.
-  const handoffActivityGroupIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const g of timelineView.groups) {
-      if (g.type === "activities" && g.entries.some((e) => e.action === "squad_handoff")) ids.add(g.entries[0]!.id);
-    }
-    return ids;
-  }, [timelineView.groups]);
 
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
@@ -2168,7 +2159,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         // Mirrors renderItem: only the trailing block opens by default, and it
         // shows its latest entries until the reader asks for older ones.
         activityLines: (itemId) => {
-          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && (itemId === lastActivityGroupId || handoffActivityGroupIds.has(itemId)));
+          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && itemId === lastActivityGroupId);
           if (!expanded) return 0;
           const count = activityCounts.get(itemId) ?? 0;
           return itemId === lastActivityGroupId && !showOlderActivityIds.has(itemId)
@@ -2177,7 +2168,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, handoffActivityGroupIds]);
+    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -3701,7 +3692,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       ? true
       : collapsedActivityIds.has(item.id)
         ? false
-        : item.id === lastActivityGroupId || handoffActivityGroupIds.has(item.id);
+        : item.id === lastActivityGroupId;
     const truncateOlder = item.id === lastActivityGroupId;
     const showOlder = showOlderActivityIds.has(item.id);
     return (
