@@ -59,7 +59,8 @@ function responseFor(path: string, rows: ReturnType<typeof sessions>): unknown {
     case `/api/workspaces/${wsId}/members`:
     case "/api/agents": case "/api/runtimes": case "/api/squads":
     case "/api/agent-task-snapshot": case "/api/invitations": case "/api/inbox":
-    case "/api/inbox/unread-summary": case "/api/pins": case "/api/assignee-frequency":
+    case "/api/inbox/unread-summary": case "/api/inbox/snoozed":
+    case "/api/chat/my-wakeups": case "/api/pins": case "/api/assignee-frequency":
     case "/api/skills": case "/api/autopilots":
     case "/api/agent-run-counts": case "/api/agent-activity-30d":
       return [];
@@ -70,7 +71,7 @@ function responseFor(path: string, rows: ReturnType<typeof sessions>): unknown {
   if (!session) return undefined;
   switch (match[2]) {
     case "/messages/page": return { messages: [], limit: 50, has_more: false, next_cursor: null };
-    case "/messages": return [];
+    case "/messages": case "/wakeups": return [];
     case "/pending-task": case "/read": return {};
     case "/draft-restores": return { restores: [] };
     case "": return session;
@@ -193,6 +194,45 @@ test("compact chat list can select its last session", async ({ page, baseURL }) 
   await expect(page).toHaveURL(/session=aaaa1999/);
   expect(state.errors).toEqual([]);
   expect(state.unexpected).toEqual([]);
+});
+
+test("compact chat selection keeps the list in browser history", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL!, false, 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/perf/inbox");
+  await page.goto("/perf/chat");
+
+  const first = page.getByText("Session 0000", { exact: true })
+    .locator("xpath=ancestor::*[@tabindex='0'][1]");
+  await first.click({ timeout: 15_000 });
+  await expect(page).toHaveURL(/session=aaaa0000/);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+  await expect(first).toBeVisible();
+
+  await page.goForward();
+  await expect(page).toHaveURL(/session=aaaa0000/);
+  await expect(first).not.toBeVisible();
+
+  // Reload the conversation to discard page-local state. The in-app Back
+  // button should still use the original list entry.
+  await page.reload();
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+  await expect(first).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/perf\/inbox$/);
+
+  await page.goto("/perf/chat?session=aaaa0000-4444-4444-8444-444444444444");
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+  await expect(first).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/perf\/inbox$/);
+  expect(state.errors).toEqual([]);
 });
 
 for (const size of [0, 1]) {

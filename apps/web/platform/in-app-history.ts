@@ -21,3 +21,18 @@ export function canGoBackInApp(): boolean {
     | undefined;
   return navigation?.canGoBack === true;
 }
+
+export function pushWithReturnPath(path: string): void {
+  const from = window.location.pathname;
+  const to = new URL(path, window.location.href).href;
+  // Next's native history integration updates useSearchParams for this
+  // same-page navigation. The marker survives reload and history traversal.
+  window.history.pushState({ multicaReturnPath: { from, to } }, "", to);
+}
+
+export function backToReturnPath(path: string): boolean {
+  const entry = window.history.state?.multicaReturnPath;
+  if (entry?.from !== path || entry.to !== window.location.href) return false;
+  window.history.back();
+  return true;
+}

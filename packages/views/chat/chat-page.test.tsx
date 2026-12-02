@@ -84,6 +84,12 @@ vi.mock("./components/chat-thread-list", () => ({
       </button>
       <button
         type="button"
+        onClick={() => onSelectSession({ id: "session-10", agent_id: "agent-9" })}
+      >
+        select-other-thread
+      </button>
+      <button
+        type="button"
         onClick={() =>
           onArchive({ id: activeSessionId ?? "session-1", agent_id: "agent-1" })
         }
@@ -278,9 +284,11 @@ const agent: Agent = {
 const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
 function renderPage(search: string, { strict = false } = {}) {
+  const pushWithReturnPath = vi.fn();
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
+    pushWithReturnPath,
     replace,
     back: vi.fn(),
     pathname: "/acme/chat",
@@ -307,6 +315,7 @@ function renderPage(search: string, { strict = false } = {}) {
   };
   const view = render(makeUi());
   return {
+    pushWithReturnPath,
     replace,
     rerender: (
       { pathname, search }: { pathname?: string; search?: string } = {},
@@ -337,6 +346,33 @@ beforeEach(() => {
 });
 
 describe("ChatPage URL synchronization", () => {
+  it("keeps the compact list in history when a user opens a conversation", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockSelectSession.mockImplementationOnce(({ id }: { id: string }) => {
+      mockSetActiveSession(id);
+    });
+    const { pushWithReturnPath, replace, rerender } = renderPage("", { strict: true });
+    const row = () => screen.queryByRole("button", { name: "select-thread" });
+
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+
+    expect(pushWithReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat?session=session-9");
+    expect(replace).not.toHaveBeenCalled();
+    // The browser may still be committing the push. Keep the list visible
+    // until then so the conversation's Back button has a history entry to pop.
+    expect(row()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "select-other-thread" }));
+    rerender({ search: "session=session-9" });
+    expect(row()).not.toBeInTheDocument();
+
+    rerender({ search: "" }); // Browser Back
+    expect(row()).toBeInTheDocument();
+    rerender({ search: "session=session-9" }); // Browser Forward
+    expect(row()).not.toBeInTheDocument();
+    expect(pushWithReturnPath).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it.each(["/globex/issues", "/acme/issues"])(
     "does not redirect back to chat when the retained page observes %s",
     (pathname) => {
