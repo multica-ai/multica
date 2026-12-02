@@ -42,6 +42,7 @@ import { BoardView } from "../components/board-view";
 import { BOARD_COL_WIDTH } from "../components/board-column";
 import { BatchActionToolbar } from "../components/batch-action-toolbar";
 import { GanttView } from "../components/gantt-view";
+import { GraphView } from "../components/graph-view";
 import { ListView } from "../components/list-view";
 import { SwimLaneView } from "../components/swimlane-view";
 import { TableView } from "../components/table-view";
@@ -290,6 +291,13 @@ function IssueSurfaceContent({
         : controller.swimlaneIssues,
     [clientFilter, controller.swimlaneIssues],
   );
+  const graphIssues = useMemo(
+    () =>
+      clientFilter
+        ? controller.graphIssues.filter((issue) => clientFilter(issue))
+        : controller.graphIssues,
+    [clientFilter, controller.graphIssues],
+  );
   const renderContext = useMemo(
     () => ({ controller, issues, canCreate }),
     [controller, issues, canCreate],
@@ -425,6 +433,16 @@ function IssueSurfaceContent({
             {controller.viewMode === "gantt" && (
               <GanttView issues={controller.filteredGanttIssues} />
             )}
+            {controller.viewMode === "graph" && (
+              <GraphView
+                issues={graphIssues}
+                total={controller.graphTotal}
+                truncated={controller.graphTruncated}
+                isError={controller.graphError}
+                onRetry={controller.retryGraph}
+                projectMap={controller.projectMap}
+              />
+            )}
             {controller.viewMode === "swimlane" && (
               <SwimLaneView
                 issues={issues}
@@ -544,6 +562,28 @@ function FilteredEmptyState() {
 // header, issue-row-height rows) and `BoardView` (fixed-width columns, plain
 // one-line cards).
 function IssueSurfaceSkeleton({ mode }: { mode: string }) {
+  if (mode === "graph") {
+    return (
+      <div className="flex flex-1 min-h-0 flex-col">
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3">
+          <Skeleton className="h-6 w-40 rounded-md" />
+          <Skeleton className="h-6 w-24 rounded-md" />
+          <Skeleton className="h-6 w-24 rounded-md" />
+          <Skeleton className="h-6 w-20 rounded-md" />
+        </div>
+        <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-hidden bg-page-canvas">
+          <div className="relative h-56 w-80">
+            <Skeleton className="absolute top-6 left-12 size-6 rounded-full" />
+            <Skeleton className="absolute top-24 left-36 size-8 rounded-full" />
+            <Skeleton className="absolute top-10 right-12 size-5 rounded-full" />
+            <Skeleton className="absolute bottom-8 left-20 size-5 rounded-full" />
+            <Skeleton className="absolute right-16 bottom-10 size-6 rounded-full" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (mode === "list") {
     return (
       <div className="flex-1 min-h-0 overflow-hidden p-2 pt-0">

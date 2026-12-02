@@ -38,7 +38,7 @@ var (
 		"my":        {"any", "assigned", "created", "involved"},
 	}
 	viewVisibilities      = []string{"private", "workspace"}
-	viewModes             = []string{"board", "list", "table", "gantt", "swimlane"}
+	viewModes             = []string{"board", "list", "table", "gantt", "swimlane", "graph"}
 	viewGroupings         = []string{"status", "assignee", "project"}
 	viewTableGroupings    = []string{"none", "status", "assignee", "project"}
 	viewSwimlaneGroupings = []string{"parent", "project", "assignee"}

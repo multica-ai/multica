@@ -24,6 +24,7 @@ import {
   FolderMinus,
   List,
   ListTree,
+  Network,
   Search,
   SignalHigh,
   SlidersHorizontal,
@@ -1861,12 +1862,14 @@ const LAYOUTS: { mode: ViewMode; Icon: typeof List }[] = [
   { mode: "table", Icon: Table2 },
   { mode: "swimlane", Icon: Waves },
   { mode: "gantt", Icon: ChartGantt },
+  { mode: "graph", Icon: Network },
 ];
 
 export function IssueDisplayControls({
   scopedIssues,
   hideViewToggle = false,
   allowGantt = false,
+  allowGraph = true,
   dateFilter = null,
   onDateFilterChange,
   facetCountsExact = true,
@@ -1891,6 +1894,8 @@ export function IssueDisplayControls({
   // /my-issues, actor panel) ignore viewMode === "gantt" and would silently
   // fall back to List if the option were exposed there. Keep Gantt opt-in.
   allowGantt?: boolean;
+  /** Whether the surrounding surface supports the relationship graph view. */
+  allowGraph?: boolean;
   /**
    * Whether `scopedIssues` covers the surface's full window. Table does not
    * use loaded rows for counts; server-paged List, Board, and Swimlane follow
@@ -1931,6 +1936,12 @@ export function IssueDisplayControls({
   const tableColumnCount = useViewStore((s) => s.tableColumns.length);
   const showSubIssues = useViewStore((s) => s.showSubIssues);
   const hiddenStatuses = useViewStore((s) => s.hiddenStatuses);
+  const graphShowDependencies = useViewStore((s) => s.graphShowDependencies);
+  const graphShowParentChild = useViewStore((s) => s.graphShowParentChild);
+  const graphShowDuplicates = useViewStore((s) => s.graphShowDuplicates);
+  const graphShowOrphans = useViewStore((s) => s.graphShowOrphans);
+  const graphShowLabels = useViewStore((s) => s.graphShowLabels);
+  const graphShowArrows = useViewStore((s) => s.graphShowArrows);
   const act = useViewStoreApi().getState();
   const headerWsId = useWorkspaceId();
   const columnStatuses = useColumnStatuses();
@@ -2064,14 +2075,22 @@ export function IssueDisplayControls({
   const viewToggleIndicatorId = useId();
   const prefersReducedMotion = useReducedMotion();
   const viewToggleTransition = prefersReducedMotion ? { duration: 0 } : UI_INDICATOR_SPRING;
-  // A Gantt layout persisted on a surface without Gantt renders as List.
-  const layout: ViewMode = viewMode === "gantt" && !allowGantt ? "list" : viewMode;
-  const layouts = LAYOUTS.filter(({ mode }) => mode !== "gantt" || allowGantt);
+  // Layouts unsupported by this surface fall back to List.
+  const layout: ViewMode =
+    (viewMode === "gantt" && !allowGantt) || (viewMode === "graph" && !allowGraph)
+      ? "list"
+      : viewMode;
+  const layouts = LAYOUTS.filter(
+    ({ mode }) => (mode !== "gantt" || allowGantt) && (mode !== "graph" || allowGraph),
+  );
   const LayoutIcon = hideViewToggle
     ? SlidersHorizontal
     : LAYOUTS.find(({ mode }) => mode === layout)!.Icon;
   const hasLayoutOptions =
-    showColumnToggles || viewMode === "table" || availableCardPropertyOptions.length > 0;
+    showColumnToggles ||
+    viewMode === "table" ||
+    viewMode === "graph" ||
+    availableCardPropertyOptions.length > 0;
   const controlButtonClass = "h-8 w-8 gap-1 px-0 text-muted-foreground md:h-7 md:w-auto md:px-2.5";
   const controlLabelClass = "hidden md:inline @max-3xl/issue-header:hidden";
 
@@ -2150,7 +2169,11 @@ export function IssueDisplayControls({
                 aria-label={t(($) => $.view.section)}
                 className={cn(
                   "mb-3 grid gap-0.5 rounded-lg bg-muted p-0.5",
-                  layouts.length === 5 ? "grid-cols-5" : "grid-cols-4",
+                  layouts.length >= 6
+                    ? "grid-cols-3"
+                    : layouts.length === 5
+                      ? "grid-cols-5"
+                      : "grid-cols-4",
                 )}
               >
                 {layouts.map(({ mode, Icon }) => {
@@ -2292,6 +2315,7 @@ export function IssueDisplayControls({
                   </Select>
                 </div>
               )}
+              {viewMode !== "graph" && (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-caption font-medium text-muted-foreground">
                   {t(($) => $.display.ordering_section)}
@@ -2339,6 +2363,7 @@ export function IssueDisplayControls({
                   </Select>
                 </div>
               </div>
+              )}
               <label className="flex cursor-pointer items-center justify-between gap-3">
                 <span className="text-caption font-medium text-muted-foreground">
                   {t(($) => $.display.show_sub_issues)}
@@ -2426,6 +2451,68 @@ export function IssueDisplayControls({
                       </Button>
                     }
                   />
+                </div>
+              )}
+              {viewMode === "graph" && (
+                <div className="space-y-3">
+                  <div>
+                    <span className="text-caption font-medium text-muted-foreground">
+                      {t(($) => $.graph.relationships_group)}
+                    </span>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      <DisplayChip
+                        pressed={graphShowDependencies}
+                        onPressedChange={act.toggleGraphShowDependencies}
+                      >
+                        <span className="size-2 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
+                        <span>{t(($) => $.graph.edge_dependencies)}</span>
+                      </DisplayChip>
+                      <DisplayChip
+                        pressed={graphShowParentChild}
+                        onPressedChange={act.toggleGraphShowParentChild}
+                      >
+                        <span className="size-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+                        <span>{t(($) => $.graph.edge_parent_child)}</span>
+                      </DisplayChip>
+                      <DisplayChip
+                        pressed={graphShowDuplicates}
+                        onPressedChange={act.toggleGraphShowDuplicates}
+                      >
+                        <span className="size-2 shrink-0 rounded-full bg-muted-foreground" aria-hidden="true" />
+                        <span>{t(($) => $.graph.edge_duplicates)}</span>
+                      </DisplayChip>
+                    </div>
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <span className="text-caption font-medium text-muted-foreground">
+                      {t(($) => $.graph.show_isolated)}
+                    </span>
+                    <Switch
+                      size="sm"
+                      checked={graphShowOrphans}
+                      onCheckedChange={act.toggleGraphShowOrphans}
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <span className="text-caption font-medium text-muted-foreground">
+                      {t(($) => $.graph.show_labels)}
+                    </span>
+                    <Switch
+                      size="sm"
+                      checked={graphShowLabels}
+                      onCheckedChange={act.toggleGraphShowLabels}
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <span className="text-caption font-medium text-muted-foreground">
+                      {t(($) => $.graph.show_arrows)}
+                    </span>
+                    <Switch
+                      size="sm"
+                      checked={graphShowArrows}
+                      onCheckedChange={act.toggleGraphShowArrows}
+                    />
+                  </label>
                 </div>
               )}
               {availableCardPropertyOptions.length > 0 && (

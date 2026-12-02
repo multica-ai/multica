@@ -322,6 +322,21 @@ export function statusTableMethodsFromLegacy(
           next_cursor: null,
         };
       }
+      if (request.group.kind === "none") {
+        const issues = await allRows(listIssues, request.query);
+        return {
+          query_fingerprint: "test",
+          group_key: request.group_key,
+          parent_id: request.parent_id,
+          total: issues.length,
+          rows: issues.map((issue) => ({
+            issue,
+            direct_child_count: 0,
+          })),
+          branch_total: issues.length,
+          next_cursor: null,
+        };
+      }
       const rawStatus = request.group_key?.replace(/^status(_category)?:/, "");
       const category = ALL_STATUSES.find((value) => value === rawStatus);
       const builtIn = BUILT_IN_STATUS_ORDER.find((value) => value === rawStatus);

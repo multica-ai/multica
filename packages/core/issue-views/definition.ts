@@ -60,6 +60,12 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       swimlaneGrouping: state.swimlaneGrouping,
       ganttZoom: state.ganttZoom,
       ganttShowCompleted: state.ganttShowCompleted,
+      graphShowDependencies: state.graphShowDependencies,
+      graphShowParentChild: state.graphShowParentChild,
+      graphShowDuplicates: state.graphShowDuplicates,
+      graphShowOrphans: state.graphShowOrphans,
+      graphShowLabels: state.graphShowLabels,
+      graphShowArrows: state.graphShowArrows,
     },
   };
 }

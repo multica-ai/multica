@@ -2,9 +2,9 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Issue, Project } from "@multica/core/types";
+import type { Issue, IssueTableQuerySpec, Project } from "@multica/core/types";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { childIssueProgressOptions } from "@multica/core/issues/queries";
+import { childIssueProgressOptions, issueGraphOptions } from "@multica/core/issues/queries";
 import { issueSurfaceGanttOptions } from "@multica/core/issues/surface/repository";
 import type { IssueSurfaceQueryPlan } from "@multica/core/issues/surface/query-plan";
 import {
@@ -78,6 +78,11 @@ export interface IssueSurfaceData {
   ganttWorkingScopeIssues: Issue[] | undefined;
   filteredGanttIssues: Issue[];
   ganttIssues: Issue[];
+  graphIssues: Issue[];
+  graphTotal: number;
+  graphTruncated: boolean;
+  graphError: boolean;
+  retryGraph: () => void;
   visibleStatuses: IssueStatus[];
   columnStatuses: IssueStatus[];
   statusPagination: IssueStatusPagination;
@@ -112,6 +117,9 @@ export function useIssueSurfaceData({
   projectId,
   usesGantt,
   usesTable,
+  usesGraph,
+  graphQueryEnabled,
+  tableQuerySpec,
   serverStatusBranches,
   serverGroupBranches,
   ganttShowCompleted,
@@ -148,6 +156,9 @@ export function useIssueSurfaceData({
   projectId?: string;
   usesGantt: boolean;
   usesTable: boolean;
+  usesGraph: boolean;
+  graphQueryEnabled: boolean;
+  tableQuerySpec: IssueTableQuerySpec;
   serverStatusBranches: IssueStatusBranches;
   serverGroupBranches: IssueGroupBranches;
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
@@ -193,6 +204,13 @@ export function useIssueSurfaceData({
     ...issueSurfaceGanttOptions(wsId, projectId ?? "", queryPlan),
     enabled: usesGantt,
   });
+  const graphIssuesQuery = useQuery({
+    ...issueGraphOptions(wsId, tableQuerySpec),
+    enabled: usesGraph && graphQueryEnabled,
+  });
+  const retryGraph = useCallback(() => {
+    void graphIssuesQuery.refetch();
+  }, [graphIssuesQuery]);
   const projectsQuery = useQuery({
     ...projectListOptions(wsId),
     enabled: loadProjects,
@@ -217,8 +235,9 @@ export function useIssueSurfaceData({
     [projectData],
   );
   // Only where this surface applies a predicate itself does it wait on that
-  // predicate's data. Table and the server-status branches filter server-side.
-  const usesClientPredicates = !usesTable && (usesGantt || !serverStatusBranches.enabled);
+  // predicate's data. Table, Graph, and the server-status branches filter server-side.
+  const usesClientPredicates =
+    !usesTable && !usesGraph && (usesGantt || !serverStatusBranches.enabled);
   const projectCatalogDependency = filterDependencyState(
     usesClientPredicates &&
       (projectStatusFilters.length > 0 || advancedFilterUsesField(advancedFilter, "projectStatus")),
@@ -248,11 +267,16 @@ export function useIssueSurfaceData({
   // branch once the user restores it or selects it explicitly in a status
   // filter; no client-only exclusion happens here.
   const ganttIssues = ganttIssuesQuery.data ?? EMPTY_ISSUES;
+  const graphIssues = graphIssuesQuery.data?.issues ?? EMPTY_ISSUES;
+  const graphTotal = graphIssuesQuery.data?.total ?? 0;
+  const graphTruncated = graphIssuesQuery.data?.truncated ?? false;
   const surfaceIssues = usesGantt
     ? ganttIssues
-    : usesTable
-      ? EMPTY_ISSUES
-      : bucketedIssues;
+    : usesGraph
+      ? graphIssues
+      : usesTable
+        ? EMPTY_ISSUES
+        : bucketedIssues;
 
   const baseFilterState = useMemo<IssueFilterState>(
     () => ({
@@ -516,18 +540,22 @@ export function useIssueSurfaceData({
       ? serverGroupBranches.isLoading
       : usesGantt
         ? ganttIssuesQuery.isLoading
-        : serverStatusBranches.enabled
-          ? serverStatusBranches.isLoading
-          : false);
+        : usesGraph
+          ? graphIssuesQuery.isLoading
+          : serverStatusBranches.enabled
+            ? serverStatusBranches.isLoading
+            : false);
 
   // Placeholder-backed revalidation of the ACTIVE query only. First loads are
   // isLoading (no previous data to place-hold); gantt has no placeholder
   // phase (its key carries no sort/filter).
   const isRefreshing = serverGroupBranches.enabled
     ? serverGroupBranches.isRefreshing
-    : serverStatusBranches.enabled
-      ? serverStatusBranches.isRefreshing
-      : false;
+    : usesGraph
+      ? graphIssuesQuery.isFetching && !graphIssuesQuery.isLoading
+      : serverStatusBranches.enabled
+        ? serverStatusBranches.isRefreshing
+        : false;
 
   return {
     surfaceIssues,
@@ -537,6 +565,11 @@ export function useIssueSurfaceData({
     ganttWorkingScopeIssues,
     filteredGanttIssues,
     ganttIssues,
+    graphIssues,
+    graphTotal,
+    graphTruncated,
+    graphError: graphIssuesQuery.isError,
+    retryGraph,
     visibleStatuses,
     columnStatuses,
     statusPagination: serverStatusBranches.pagination,
@@ -561,12 +594,17 @@ export function useIssueSurfaceData({
       !relationDependency.error &&
       !usesGantt &&
       !usesTable &&
-      (serverStatusBranches.enabled
-        ? serverStatusBranches.isTotalKnown &&
-          serverStatusBranches.total === 0
-        : serverGroupBranches.enabled &&
-          !serverGroupBranches.isError &&
-          serverGroupBranches.total === 0),
+      (usesGraph
+        ? !graphIssuesQuery.isError &&
+          graphIssuesQuery.data !== undefined &&
+          graphIssuesQuery.data.total === 0 &&
+          graphIssuesQuery.data.issues.length === 0
+        : serverStatusBranches.enabled
+          ? serverStatusBranches.isTotalKnown &&
+            serverStatusBranches.total === 0
+          : serverGroupBranches.enabled &&
+            !serverGroupBranches.isError &&
+            serverGroupBranches.total === 0),
     projectCatalogDependency,
     relationDependency,
   };

@@ -36,7 +36,7 @@ export {
   type NegatableFilterDimension,
 };
 
-export type ViewMode = "board" | "list" | "table" | "gantt" | "swimlane";
+export type ViewMode = "board" | "list" | "table" | "gantt" | "swimlane" | "graph";
 export type GanttZoom = "day" | "week" | "month";
 /**
  * Board grouping. Besides the three built-ins, a select-type custom property
@@ -272,7 +272,7 @@ export function defaultSortDirection(field: SortField): SortDirection {
 
 /** Only expose card controls that the active renderer can honor. */
 export function cardPropertyOptionsForView(viewMode: ViewMode) {
-  if (viewMode === "table" || viewMode === "gantt") return [];
+  if (viewMode === "table" || viewMode === "gantt" || viewMode === "graph") return [];
   if (viewMode === "list") {
     return CARD_PROPERTY_OPTIONS.filter((option) => option.key !== "description");
   }
@@ -382,6 +382,12 @@ export interface IssueViewState {
   hiddenStatuses: IssueStatus[];
   ganttZoom: GanttZoom;
   ganttShowCompleted: boolean;
+  graphShowDependencies: boolean;
+  graphShowParentChild: boolean;
+  graphShowDuplicates: boolean;
+  graphShowOrphans: boolean;
+  graphShowLabels: boolean;
+  graphShowArrows: boolean;
   /** Active swimlane grouping dimension. */
   swimlaneGrouping: SwimlaneGrouping;
   /** Persisted lane order, keyed by grouping. Entries are raw lane ids
@@ -401,6 +407,12 @@ export interface IssueViewState {
   setViewMode: (mode: ViewMode) => void;
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
+  toggleGraphShowDependencies: () => void;
+  toggleGraphShowParentChild: () => void;
+  toggleGraphShowDuplicates: () => void;
+  toggleGraphShowOrphans: () => void;
+  toggleGraphShowLabels: () => void;
+  toggleGraphShowArrows: () => void;
   setGrouping: (grouping: IssueGrouping) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
   togglePriorityFilter: (priority: IssuePriority) => void;
@@ -492,6 +504,12 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   hiddenStatuses: [...DEFAULT_HIDDEN_STATUSES],
   ganttZoom: "week",
   ganttShowCompleted: false,
+  graphShowDependencies: true,
+  graphShowParentChild: true,
+  graphShowDuplicates: true,
+  graphShowOrphans: true,
+  graphShowLabels: true,
+  graphShowArrows: true,
   swimlaneGrouping: "assignee",
   swimlaneOrders: { parent: [], project: [], assignee: [] },
   collapsedSwimlanes: { parent: [], project: [], assignee: [] },
@@ -514,6 +532,18 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
   toggleGanttShowCompleted: () =>
     set((state) => ({ ganttShowCompleted: !state.ganttShowCompleted })),
+  toggleGraphShowDependencies: () =>
+    set((state) => ({ graphShowDependencies: !state.graphShowDependencies })),
+  toggleGraphShowParentChild: () =>
+    set((state) => ({ graphShowParentChild: !state.graphShowParentChild })),
+  toggleGraphShowDuplicates: () =>
+    set((state) => ({ graphShowDuplicates: !state.graphShowDuplicates })),
+  toggleGraphShowOrphans: () =>
+    set((state) => ({ graphShowOrphans: !state.graphShowOrphans })),
+  toggleGraphShowLabels: () =>
+    set((state) => ({ graphShowLabels: !state.graphShowLabels })),
+  toggleGraphShowArrows: () =>
+    set((state) => ({ graphShowArrows: !state.graphShowArrows })),
   setGrouping: (grouping) =>
     set((state) => ({
       grouping,
@@ -847,6 +877,12 @@ export const viewStorePersistOptions = (name: string) => ({
     hiddenStatuses: state.hiddenStatuses,
     ganttZoom: state.ganttZoom,
     ganttShowCompleted: state.ganttShowCompleted,
+    graphShowDependencies: state.graphShowDependencies,
+    graphShowParentChild: state.graphShowParentChild,
+    graphShowDuplicates: state.graphShowDuplicates,
+    graphShowOrphans: state.graphShowOrphans,
+    graphShowLabels: state.graphShowLabels,
+    graphShowArrows: state.graphShowArrows,
     swimlaneGrouping: state.swimlaneGrouping,
     swimlaneOrders: state.swimlaneOrders,
     collapsedSwimlanes: state.collapsedSwimlanes,
@@ -979,6 +1015,24 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
     unreadFilter: p.unreadFilter === undefined
       ? current.unreadFilter
       : p.unreadFilter === true,
+    graphShowDependencies: typeof p.graphShowDependencies === "boolean"
+      ? p.graphShowDependencies
+      : current.graphShowDependencies,
+    graphShowParentChild: typeof p.graphShowParentChild === "boolean"
+      ? p.graphShowParentChild
+      : current.graphShowParentChild,
+    graphShowDuplicates: typeof p.graphShowDuplicates === "boolean"
+      ? p.graphShowDuplicates
+      : current.graphShowDuplicates,
+    graphShowOrphans: typeof p.graphShowOrphans === "boolean"
+      ? p.graphShowOrphans
+      : current.graphShowOrphans,
+    graphShowLabels: typeof p.graphShowLabels === "boolean"
+      ? p.graphShowLabels
+      : current.graphShowLabels,
+    graphShowArrows: typeof p.graphShowArrows === "boolean"
+      ? p.graphShowArrows
+      : current.graphShowArrows,
     dateFilter: p.dateFilter === undefined
       ? current.dateFilter
       : sanitizeIssueDateFilter(p.dateFilter),

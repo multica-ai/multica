@@ -2290,4 +2290,42 @@ describe("useIssueSurfaceController", () => {
     ]);
     expect(getAgentTaskSnapshot).not.toHaveBeenCalled();
   });
+
+  it("loads graph issues through the canonical table rows channel and tracks emptiness", async () => {
+    const graphIssueA = makeIssue({ id: "graph-a", identifier: "SZ-1", status: "in_progress" });
+    const graphIssueB = makeIssue({
+      id: "graph-b",
+      identifier: "SZ-2",
+      status: "todo",
+      parent_issue_id: "graph-a",
+    });
+    fixtureRows = [graphIssueA, graphIssueB];
+    listIssues.mockResolvedValue({ issues: fixtureRows, total: 2 });
+
+    const store = getIssueSurfaceViewStore("project:p1");
+    act(() => store.getState().setViewMode("graph"));
+
+    const { result } = renderHook(
+      () =>
+        useIssueSurfaceController({
+          scope: { type: "project", projectId: "p1" },
+          modes: ["board", "list", "table", "swimlane", "gantt", "graph"],
+        }),
+      { wrapper: makeWrapper(qc, "project:p1") },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.viewMode).toBe("graph");
+    expect(result.current.allowGraph).toBe(true);
+    expect(result.current.graphIssues.map((i) => i.id).sort()).toEqual(["graph-a", "graph-b"]);
+    expect(result.current.graphTotal).toBe(2);
+    expect(result.current.graphTruncated).toBe(false);
+    expect(result.current.isEmpty).toBe(false);
+    expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        group: { kind: "none" },
+        hierarchy: { enabled: false },
+      }),
+    );
+  });
 });

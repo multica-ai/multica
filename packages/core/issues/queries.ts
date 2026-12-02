@@ -78,6 +78,10 @@ export const issueKeys = {
     wsId: string,
     request: IssueTableFacetsRequest,
   ) => [...issueKeys.tableAll(wsId), "facets", request] as const,
+  tableGraph: (
+    wsId: string,
+    query: IssueTableQuerySpec,
+  ) => [...issueKeys.tableAll(wsId), "graph", query] as const,
   tableRows: (
     wsId: string,
     query: IssueTableQuerySpec,
@@ -373,6 +377,98 @@ export function issueTableFacetsOptions(
   return queryOptions({
     queryKey: issueKeys.tableFacets(wsId, request),
     queryFn: () => api.listIssueTableFacets(request),
+  });
+}
+
+/** Page size for the issue relationship graph fetch (matches the Table rows cap). */
+export const ISSUE_GRAPH_PAGE_LIMIT = 100;
+
+/** Safety cap on graph nodes fetched for a single canvas. */
+export const ISSUE_GRAPH_MAX_ISSUES = 500;
+
+export interface IssueGraphResponse {
+  issues: Issue[];
+  total: number;
+  truncated: boolean;
+}
+
+async function fetchIssueGraphPageSequence(
+  query: IssueTableQuerySpec,
+  maxIssues: number,
+): Promise<IssueGraphResponse> {
+  const issues: Issue[] = [];
+  const seenIds = new Set<string>();
+  let total = 0;
+  let cursor: string | null = null;
+  let truncated = false;
+
+  while (issues.length < maxIssues) {
+    const limit = Math.min(ISSUE_GRAPH_PAGE_LIMIT, maxIssues - issues.length);
+    const page = await api.listIssueTableRows({
+      query,
+      group: { kind: "none" },
+      group_key: null,
+      hierarchy: { enabled: false },
+      parent_id: null,
+      page: { limit, cursor },
+    });
+    if (cursor === null) {
+      total = page.total;
+    }
+    for (const row of page.rows) {
+      if (seenIds.has(row.issue.id)) continue;
+      seenIds.add(row.issue.id);
+      issues.push(row.issue);
+    }
+    if (!page.next_cursor || page.rows.length === 0) {
+      cursor = null;
+      break;
+    }
+    cursor = page.next_cursor;
+  }
+
+  if (cursor !== null || total > issues.length) {
+    truncated = total > issues.length;
+  }
+
+  return {
+    issues,
+    total: Math.max(total, issues.length),
+    truncated,
+  };
+}
+
+async function fetchIssueGraph(
+  query: IssueTableQuerySpec,
+  maxIssues = ISSUE_GRAPH_MAX_ISSUES,
+): Promise<IssueGraphResponse> {
+  try {
+    return await fetchIssueGraphPageSequence(query, maxIssues);
+  } catch (err) {
+    // A concurrent write between pages can invalidate the keyset cursor with
+    // 409 Conflict; restart once from the head before surfacing an error.
+    if (err instanceof ApiError && err.status === 409) {
+      return fetchIssueGraphPageSequence(query, maxIssues);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Fetches issues matching the canonical surface query for the interactive
+ * relationship graph view. Uses the same server-owned Table rows endpoint
+ * (which already hydrates `parent_issue_id`, `blocked_by`, and `duplicate_of`)
+ * and lives under `issueKeys.tableAll(wsId)` so mutations and WebSocket events
+ * invalidate it automatically.
+ */
+export function issueGraphOptions(
+  wsId: string,
+  query: IssueTableQuerySpec,
+) {
+  return queryOptions({
+    queryKey: issueKeys.tableGraph(wsId, query),
+    queryFn: () => fetchIssueGraph(query),
+    placeholderData: keepPreviousData,
   });
 }
 
