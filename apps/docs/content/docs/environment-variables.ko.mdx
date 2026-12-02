@@ -47,6 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 앱 기본값 | 로그 수준 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 종료 신호를 받은 뒤 graceful shutdown을 시작하기 전 대기 시간 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 오프라인 런타임이 진행 중인 실행을 실패시키지 않고 재연결할 수 있는 유예 시간. `150s` 미만은 `150s`로 조정됨 |
+| `MULTICA_TASK_PRIORITY_AGING_PER_HOUR` | `1` | 대기 중인 실행이 대기 1시간마다 얻는 우선순위(우선순위 범위 0-4). 새로운 높은 우선순위 실행이 오래된 실행을 늦출 수는 있지만 무기한 굶기지는 않음. `0`이면 엄격하게 우선순위, 그다음 대기 순서로 배정 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 분석 페이지에서 365일 범위를 활성화합니다. 1년 단위 대시보드 쿼리가 데이터베이스에 너무 느리면 `off`로 설정하세요 |
 
