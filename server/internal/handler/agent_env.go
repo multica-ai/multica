@@ -285,7 +285,7 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	// AgentResponse — no env values are sent. Skills are reloaded so the
 	// broadcast doesn't tell subscribers the agent has no skills (#3459).
 	resp := h.agentToResponse(updated)
-	if err := h.attachAgentSkills(r.Context(), &resp, updated.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, updated.ID); err != nil {
 		slog.Warn("load agent skills after env update failed",
 			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(updated.ID))...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")

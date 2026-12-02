@@ -164,6 +164,10 @@ const (
 	// app that has none, giving an agent a team-account app or a higher level
 	// on one, and custom team rules.
 	FeatureTeamAppAccounts FeatureName = "team_app_accounts"
+	// FeatureSkillAccessMembers covers limiting who may view a skill to
+	// specific members: creating a skill that way, switching a skill to it,
+	// and adding someone to the list.
+	FeatureSkillAccessMembers FeatureName = "skill_access_members"
 )
 
 // Features lists every paid feature this consumer understands.
@@ -174,12 +178,14 @@ func Features() []FeatureName {
 		FeatureAgentInvocationMembers,
 		FeatureRuntimeMemberSharing,
 		FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers,
 	}
 }
 
 func (n FeatureName) Valid() bool {
 	switch n {
-	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts:
+	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers:
 		return true
 	default:
 		return false

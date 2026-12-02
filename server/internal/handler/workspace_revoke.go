@@ -231,6 +231,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 
+	// skill.visible_to has no FK either: drop this member from every skill's
+	// list here, so a re-invited user does not regain restricted skills.
+	if err := qtx.RemoveUserFromSkillVisibleTo(ctx, db.RemoveUserFromSkillVisibleToParams{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	}); err != nil {
+		return empty, err
+	}
+
 	// A private quick action is visible and runnable ONLY by its creator
 	// (quick_action carries no FK, so nothing removes it implicitly). Once the
 	// creator is gone the row is unreachable by every remaining member while

@@ -1967,6 +1967,10 @@ type Skill struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 	PluginInstallationID pgtype.UUID        `json:"plugin_installation_id"`
 	Revision             int64              `json:"revision"`
+	// workspace: every member may view the skill. members: only visible_to, the creator and workspace owners/admins.
+	Visibility string `json:"visibility"`
+	// User ids granted view access when visibility = members; never includes the creator, empty for workspace. Pruned when a member leaves the workspace.
+	VisibleTo []pgtype.UUID `json:"visible_to"`
 }
 
 type SkillFile struct {
