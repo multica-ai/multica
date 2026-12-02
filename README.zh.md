@@ -2,7 +2,7 @@
 
 **macOS 独立版（Apple Silicon）**：双击“应用程序”中的 `Multica Local`。应用内置 PostgreSQL、后端和网页运行环境，使用系统 WebKit，不要求安装 Docker、Node 或 Go。数据位于 `~/Library/Application Support/Multica Local/`；备份前先退出应用，并复制整个目录。独立版默认新建工作区，不读取或迁移 Docker 工作区。运行期间占用本机回环端口 39260–39262。
 
-从源码构建独立版用 `python3 macos-local/build.py`，需要 Apple Silicon Mac、Xcode 命令行工具、Node/npm 和 Docker，以及已初始化的个人版 Compose 配置。构建输出为本机签名的 `.app`，没有 Apple 公证。以下命令仅用于另一种部署方式（Docker）。
+从源码构建独立版用 `python3 macos-local/build.py`，需要 Apple Silicon Mac、Xcode 命令行工具、Node/npm 和 Docker，不需要初始化个人版 Compose。构建输出为本机签名的 `.app`，没有 Apple 公证。以下命令仅用于另一种部署方式（Docker）。
 
 Mac 独立版随应用启动本机 daemon。创建智能体时展开这台 Mac，选择已安装的 CLI，不需要下载桌面端、连接远程机器或创建 API Token。应用不会把工单分派到托管云运行时。执行任务时，所选 CLI 按你自己的登录及模型配置工作；如果使用在线模型，CLI 会向模型提供方发送执行所需的内容。退出应用也会停止本机 daemon。
 

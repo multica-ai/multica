@@ -31,13 +31,17 @@ def pack(spec):
     return cache / output("npm", "pack", "--ignore-scripts", "--silent", "--pack-destination", cache, spec)
 
 
-run("docker", "build", "--target", "mac-services", "--output", f"type=local,dest={cache}/services", ".")
-run("docker", "compose", "--env-file", Path.home()/".config/multica-personal/instance.env",
-    "-f", "docker-compose.personal.yml", "build", "frontend")
+services = stage / "services"
+run("docker", "build", "--target", "mac-services", "--output", f"type=local,dest={services}", ".")
+frontend_iid = stage / "frontend.iid"
+# The Compose tag is shared across worktrees. Package the image built here,
+# not whichever frontend most recently took that tag.
+run("docker", "build", "--load", "--iidfile", frontend_iid, "-f", "Dockerfile.web",
+    "--build-arg", "NEXT_PUBLIC_MULTICA_PERSONAL=1", ".")
 for name in ["api", "migrate", "multica"]:
-    shutil.copy2(cache / "services" / name, r / name)
+    shutil.move(services / name, r / name)
 shutil.copytree(root / "server/migrations", r / "migrations")
-cid = output("docker", "create", "multica-personal-frontend:latest")
+cid = output("docker", "create", frontend_iid.read_text().strip())
 try:
     run("docker", "cp", cid + ":/app", r / "web")
 finally:

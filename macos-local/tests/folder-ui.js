@@ -40,16 +40,19 @@ if (phase === "create") {
 } else {
   const section = await wait("resources section", () => match("h2", /^(Resources|资源)$/i)?.closest("section"));
   const add = /^(Add|添加)$/i;
-  await click(add, section);
   const folder = () => match('[role=menuitem]', /^(Local folder|本地文件夹)/i);
-  (await wait("enabled local folder menu", () => {
-    const el = folder();
-    return el && el.getAttribute("aria-disabled") !== "true" && el;
-  })).click();
-  await wait("selected Git path", () => visible(repo));
-  await wait("Git defaults to isolated worktree", () => match('[role=radio]', /worktree/)?.getAttribute("aria-checked") === "true");
-  await click(/^(Add folder|添加文件夹)$/i);
+  if (phase === "attach") {
+    await click(add, section);
+    (await wait("enabled local folder menu", () => {
+      const el = folder();
+      return el && el.getAttribute("aria-disabled") !== "true" && el;
+    })).click();
+    await wait("selected Git path", () => visible(repo));
+    await wait("Git defaults to isolated worktree", () => match('[role=radio]', /worktree/)?.getAttribute("aria-checked") === "true");
+    await click(/^(Add folder|添加文件夹)$/i);
+  }
   await wait("saved Git folder", () => section.innerText.includes(repo.split("/").pop()));
+  await wait("saved parallel mode", () => button(/^(Parallel|并行运行)$/i, section));
   await click(add, section);
   await wait("duplicate folder blocked", () => folder()?.getAttribute("aria-disabled") === "true");
 }

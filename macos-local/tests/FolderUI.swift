@@ -13,15 +13,16 @@ struct FolderUI {
         app.setActivationPolicy(.accessory)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        let selections: [String?] = [params["plain"]!, nil, params["repo"]!]
+        let restart = params["phase"] == "restart"
+        let selections: [String?] = restart ? [] : [params["repo"]!, params["plain"]!, nil]
         var processed = 0
         let picker = ProjectFolder(port: 39266) { panel, window, done in
             precondition(processed < selections.count && panel.canChooseDirectories && !panel.canChooseFiles)
             let choice = selections[processed]
             processed += 1
-            fputs("Picker \(processed): \(choice == nil ? "cancel" : "fixture")\n", stderr)
+            fputs("Picker \(processed): \(choice == nil ? "cancel" : "select")\n", stderr)
             if let choice {
-                // AppKit owns confirmation in a separate process. Supply only fixture URLs here.
+                // AppKit owns confirmation in a separate process. Supply the selected URL here.
                 done(URL(fileURLWithPath: choice, isDirectory: true))
             } else {
                 ProjectFolder.showSheet(panel, window, done)
@@ -50,7 +51,9 @@ struct FolderUI {
                 guard web.url?.path.hasSuffix("/issues") == true else { throw failure("Fixture login failed") }
                 let projects = login.deletingLastPathComponent().appendingPathComponent(params["slug"]!)
                     .appendingPathComponent("projects")
-                for (phase, url) in [("create", projects), ("attach", projects.appendingPathComponent(params["existing"]!))] {
+                let existing = projects.appendingPathComponent(params["existing"]!)
+                let phases = restart ? [("restart", existing)] : [("attach", existing), ("create", projects)]
+                for (phase, url) in phases {
                     fputs("Testing \(phase)\n", stderr)
                     web.load(URLRequest(url: url))
                     for _ in 0..<400 {
