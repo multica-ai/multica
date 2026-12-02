@@ -716,7 +716,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
-    // focus once it is shown.
+    // focus once it is shown, and neither refetches on `online` while hidden.
     const presenceFilters: QueryFilters[] = [
       { queryKey: agentTaskSnapshotKeys.all(wsId) },
       { queryKey: workspaceWorkingAgentsKeys.all(wsId) },
@@ -817,9 +817,9 @@ async function refreshWorkingAgentQueries(
   // captured before that event. With staleTime=Infinity it could otherwise
   // leave a completed run visible until another event happens to arrive.
   // `reuseInFlight` is for the refresh when a hidden page is shown again:
-  // markStaleWhileHidden already cancelled every request older than the
-  // events it held, so a request in flight now is TanStack's own focus refetch
-  // of the same data, and joining it saves a duplicate request.
+  // cancelInFlight already dropped every request older than the events it
+  // held, so a request in flight now is TanStack's own focus refetch of the
+  // same data, and joining it saves a duplicate request.
   if (!reuseInFlight) await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
   await runWithSyncCauses(causes, () =>
     Promise.all(filters.map((filter) => qc.invalidateQueries(filter, { cancelRefetch: !reuseInFlight }))),
@@ -827,13 +827,20 @@ async function refreshWorkingAgentQueries(
 }
 
 /**
- * Mark queries stale without requesting them while the page is hidden; they
- * are fetched once it is shown again. A request already in flight started
- * before the change, and its response would clear the mark, so it is
- * cancelled first.
+ * Drop requests in flight for a hidden page that has missed a change: they
+ * started before it, so their responses must not stand in for the refresh the
+ * page makes when it is shown again.
+ */
+async function cancelInFlight(qc: QueryClient, filters: QueryFilters[]): Promise<void> {
+  await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
+}
+
+/**
+ * Mark queries stale without requesting them while the page is hidden, for
+ * queries whose window-focus refetch reads them again once it is shown.
  */
 async function markStaleWhileHidden(qc: QueryClient, filters: QueryFilters[]): Promise<void> {
-  await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
+  await cancelInFlight(qc, filters);
   await Promise.all(filters.map((filter) => qc.invalidateQueries({ ...filter, refetchType: "none" })));
 }
 
@@ -1210,24 +1217,33 @@ export function useRealtimeSync(
       // Every open tab is its own client and receives every task event of its
       // workspace, and the presence snapshot stays mounted for the whole
       // workspace session, so each batch cost one round of these requests per
-      // open tab. A hidden page shows none of them: mark them stale, keep the
-      // batch dirty, and let the focus listener below flush it once when the
-      // page is shown.
+      // open tab. A hidden page shows none of them: keep the batch dirty and
+      // let the focus listener below flush it once when the page is shown.
+      // The batch does not mark them stale, so an `online` event does not
+      // refetch them while hidden either; the flush on show joins any
+      // window-focus refetch already in flight.
       if (!focusManager.isFocused()) {
-        void markStaleWhileHidden(qc, workingAgentQueryFilters(wsId));
+        void cancelInFlight(qc, workingAgentQueryFilters(wsId));
         return;
       }
       workingAgentTimers.set(wsId, setTimeout(() => {
         workingAgentTimers.delete(wsId);
-        if (!focusManager.isFocused()) {
-          void markStaleWhileHidden(qc, workingAgentQueryFilters(wsId));
-          return;
-        }
         void flushWorkingAgentRefresh(wsId);
       }, 1_000));
     };
     const unsubWorkingAgentFocus = focusManager.subscribe((focused) => {
-      if (!focused || disposed) return;
+      if (disposed) return;
+      if (!focused) {
+        // A batch still waiting on its timer is held like an event that
+        // arrives while hidden. Otherwise a page shown again before the timer
+        // fires would fetch twice: TanStack's focus refetch, then the timer.
+        for (const [wsId, timer] of [...workingAgentTimers]) {
+          clearTimeout(timer);
+          workingAgentTimers.delete(wsId);
+          void cancelInFlight(qc, workingAgentQueryFilters(wsId));
+        }
+        return;
+      }
       for (const wsId of [...workingAgentDirty]) {
         if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) continue;
         void flushWorkingAgentRefresh(wsId, { reuseInFlight: true });

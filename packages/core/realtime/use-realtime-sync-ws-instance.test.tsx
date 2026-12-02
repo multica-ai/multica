@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, focusManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -11,7 +11,7 @@ import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -881,6 +881,7 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
   describe("while the page is hidden", () => {
     afterEach(() => {
       focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
     });
 
     async function setPageVisible(visible: boolean) {
@@ -997,6 +998,70 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
       expect(snapshotFn).toHaveBeenCalledTimes(2);
       expect(workingFn).toHaveBeenCalledTimes(2);
       unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("makes one snapshot request when the page is shown again before a queued refresh fires", async () => {
+      const { emit } = mountRealtime();
+      let tasks: AgentTask[] = [];
+      const queryFn = vi.fn(async () => tasks);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      tasks = [{ id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask];
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(400);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toEqual(tasks);
+      unsubscribe();
+    });
+
+    it("does not refetch working-agent queries when the browser comes back online while hidden", async () => {
+      const { emit } = mountRealtime();
+      const snapshotFn = vi.fn(async () => [] as AgentTask[]);
+      const workingFn = vi.fn(async () => []);
+      const facetFn = vi.fn(async () => 0);
+      const observers = [
+        new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn }),
+        new QueryObserver(qc, { ...workspaceWorkingAgentsOptions("ws-1", "issue"), queryFn: workingFn }),
+        new QueryObserver(qc, { queryKey: workingFacet(), queryFn: facetFn }),
+      ];
+      const unsubscribes = observers.map((observer) => observer.subscribe(() => {}));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+      await act(async () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (const fn of [snapshotFn, workingFn, facetFn]) expect(fn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (const fn of [snapshotFn, workingFn, facetFn]) expect(fn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("still refetches stale presence when the browser comes back online while shown", async () => {
+      mountRealtime();
+      const queryFn = vi.fn(async () => [] as AgentTask[]);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      await act(async () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      unsubscribe();
     });
 
     it("makes no request on show when no event arrived while hidden", async () => {
