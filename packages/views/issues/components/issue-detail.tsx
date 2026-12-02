@@ -3572,7 +3572,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         </div>
     ),
     // Blockers, the issues this one blocks, and duplicates (MUL-10050).
-    relations: <IssueRelationsSection issue={issue} />,
+    relations: <IssueRelationsSection issue={issue} siblings={parentChildIssues} onUpdate={handleUpdateField} />,
     // Pull requests — unavailable when the workspace disables the PR sidebar
     // (or the GitHub master switch is off). Backend data is kept either
     // way so re-enabling restores the section instantly.

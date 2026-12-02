@@ -194,7 +194,7 @@ The **Relations** section in the issue sidebar groups unfinished blockers (**Blo
 
 ### Blockers and waiting work
 
-Choose **Wait for another task** to add a blocker that must end before this issue starts, or **Block another task** to make another issue wait for this one. Sub-issues in a later stage also list unfinished earlier-stage siblings with a **Stage** tag; stage blockers follow the parent and stage automatically and cannot be removed one by one. Adding a cycle or blocking an issue on itself is rejected.
+Choose **Wait for another task** to add a blocker that must end before this issue starts, or **Block another task** to make another issue wait for this one. Sub-issues in a later stage also list unfinished earlier-stage siblings. A stage blocker follows the parent's stages, so it has no remove button: its row offers **Change stage** instead, which names the other issue's stage and sets this issue's. On touch screens these row buttons are always shown. Adding a cycle or blocking an issue on itself is rejected.
 
 - Adding blockers does not change the issue's status — use the manual `blocked` status when work is held up by missing information or an external condition.
 - While unfinished blockers remain, assigning an agent or squad (or moving the issue out of `backlog`) does not start a run. Direct @-mentions and comment replies still run.
