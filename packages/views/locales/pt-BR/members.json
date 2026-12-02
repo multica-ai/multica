@@ -2,7 +2,8 @@
   "role": {
     "owner": "Proprietário",
     "admin": "Administrador",
-    "member": "Membro"
+    "member": "Membro",
+    "guest": "Convidado"
   },
   "card": {
     "unavailable": "Membro indisponível",
@@ -20,5 +21,20 @@
     "breadcrumb_fallback": "Membro",
     "not_found_title": "Membro não encontrado",
     "not_found_description": "Este membro pode ter saído do espaço de trabalho."
+  },
+  "page": {
+    "title": "Membros",
+    "search": "Buscar membros",
+    "manage": "Gerenciar membros nas Configurações",
+    "invite": "Convidar membro",
+    "no_matches": "Nenhum membro corresponde",
+    "you": "Você",
+    "table": {
+      "name": "Nome",
+      "role": "Função",
+      "joined": "Entrou em"
+    },
+    "load_failed": "Não foi possível carregar os membros",
+    "retry": "Tentar novamente"
   }
 }
