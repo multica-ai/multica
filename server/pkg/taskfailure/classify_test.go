@@ -78,6 +78,7 @@ func TestClassifyRules(t *testing.T) {
 		{"hit your limit curly", "you\u2019ve hit your limit", ReasonAgentProviderQuotaLimit},
 		{"session limit ascii", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
 		{"session limit curly", "You\u2019ve hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"Claude five-hour limit", "You've hit your 5-hour limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
 		{"weekly limit", "You've hit your weekly limit \u00b7 resets Nov 3, 9am (UTC)", ReasonAgentProviderQuotaLimit},
 		{"credits", "Your account has 0 credits remaining", ReasonAgentProviderQuotaLimit},
 		{"quota", "quota exceeded for project foo", ReasonAgentProviderQuotaLimit},
@@ -303,6 +304,23 @@ func TestNormalizeDaemonReasonUpgradesConcurrentRequestLimit(t *testing.T) {
 	}
 	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "you exceeded the token limit"); got != ReasonAgentContextOverflow {
 		t.Errorf("ordinary token overflow changed to %q", got)
+	}
+}
+
+func TestNormalizeDaemonReasonUpgradesClaudeFiveHourLimit(t *testing.T) {
+	t.Parallel()
+
+	const raw = "You\u2019ve hit your 5-hour limit \u00b7 resets 2pm (UTC)"
+	for _, reason := range []Reason{ReasonAgentUnknown, ReasonAgentProcessFailure, ReasonAgentProviderCapacityOrRateLimit, "agent_error"} {
+		if got := NormalizeDaemonReason(reason.String(), raw); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderQuotaLimit)
+		}
+	}
+	if got := NormalizeDaemonReason(ReasonAgentProviderCapacityOrRateLimit.String(), "API Error: 429 Too Many Requests"); got != ReasonAgentProviderCapacityOrRateLimit {
+		t.Errorf("plain 429 rate limit changed to %q", got)
+	}
+	if got := NormalizeDaemonReason(ReasonAgentUnknown.String(), "API Error: 401 Unauthorized: "+raw); got != ReasonAgentUnknown {
+		t.Errorf("authentication error changed to %q", got)
 	}
 }
 

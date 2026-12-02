@@ -53,6 +53,8 @@ var (
 // member-facing recovery guidance describe the actual failure.
 const concurrentRequestLimitWitness = "concurrent request limit"
 
+const claudeFiveHourLimitWitness = "hit your 5-hour limit"
+
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
 // isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
@@ -240,6 +242,7 @@ func classifyAgentErrorText(lower string) Reason {
 			// quote forms land here.
 			"hit your session limit",
 			"hit your weekly limit",
+			claudeFiveHourLimitWitness,
 			"credits",
 			"quota",
 		):
@@ -797,6 +800,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		containsAny(strings.ToLower(rawError), contextWindowExceededWitnesses...) {
 		return ReasonAgentContextOverflow
 	}
+	lowerError := strings.ToLower(strings.TrimSpace(rawError))
+	// Older daemons can report Claude's five-hour quota as a generic failure
+	// or a transient rate limit. Preserve more specific classifications.
+	switch Reason(reason) {
+	case "agent_error", ReasonAgentUnknown, ReasonAgentProcessFailure, ReasonAgentProviderCapacityOrRateLimit:
+		if strings.Contains(lowerError, claudeFiveHourLimitWitness) && Classify(rawError) == ReasonAgentProviderQuotaLimit {
+			return ReasonAgentProviderQuotaLimit
+		}
+	}
 	// #6522: the same gap once more. Rule 7 only decides where these land when
 	// THIS server classifies them, and it classifies only when the daemon sent
 	// no reason at all. An installed daemon predating that entry reports a
@@ -805,7 +817,6 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// allowlist on exactly the un-upgraded hosts most likely to be hitting a
 	// flaky provider. Upgrading here makes the retry work the moment the server
 	// deploys, without waiting on the daemon fleet.
-	lowerError := strings.ToLower(strings.TrimSpace(rawError))
 	switch Reason(reason) {
 	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
 		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
