@@ -161,8 +161,18 @@ export function ChatPage() {
       const base = wsPaths.chat();
       // Leaving a conversation opened from the compact list (archive, delete,
       // new chat) returns to the list's own entry instead of overwriting the
-      // conversation entry with a second copy of the list.
-      if (!live && current && backToReturnPath?.(base)) return;
+      // conversation entry with a second copy of the list. The session is
+      // still listed when the user leaves it; a session missing from the list
+      // was cleared as dangling (e.g. Forward to a deleted chat), and its URL
+      // is normalized in place so Forward does not bounce back.
+      if (
+        !live &&
+        current &&
+        c.sessions.some((s) => s.id === current) &&
+        backToReturnPath?.(base)
+      ) {
+        return;
+      }
       replace(live ? `${base}?session=${live}` : base);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates

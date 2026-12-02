@@ -99,6 +99,9 @@ vi.mock("./components/chat-thread-list", () => ({
     </div>
   ),
 }));
+const mockSessions = vi.hoisted(() => ({
+  current: [] as { id: string; agent_id: string }[],
+}));
 const mockCurrentSession = vi.hoisted(() => ({
   current: null as { id: string; agent_id: string } | null,
 }));
@@ -215,7 +218,7 @@ vi.mock("./components/use-chat-controller", async () => {
       agents: availableAgentsRef.current,
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
-      sessions: [],
+      sessions: mockSessions.current,
       activeSessionId: useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
@@ -346,6 +349,7 @@ beforeEach(() => {
   mockArchiveOutcome.current = { moved: false };
   mockHasMessages.current = false;
   mockCurrentSession.current = null;
+  mockSessions.current = [];
 });
 
 describe("ChatPage URL synchronization", () => {
@@ -378,6 +382,7 @@ describe("ChatPage URL synchronization", () => {
 
   it("returns to the list entry when a conversation opened from it is closed", () => {
     layout.width = FOLD_INNER_PORTRAIT;
+    mockSessions.current = [{ id: "session-9", agent_id: "agent-9" }];
     mockSelectSession.mockImplementationOnce(({ id }: { id: string }) => {
       mockSetActiveSession(id);
     });
@@ -398,8 +403,34 @@ describe("ChatPage URL synchronization", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("normalizes a dangling conversation entry in place after Forward", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockSessions.current = [{ id: "session-9", agent_id: "agent-9" }];
+    mockSelectSession.mockImplementationOnce(({ id }: { id: string }) => {
+      mockSetActiveSession(id);
+    });
+    const { backToReturnPath, replace, rerender } = renderPage("", { strict: true });
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+    rerender({ search: "session=session-9" });
+    backToReturnPath.mockReturnValue(true);
+    act(() => mockSetActiveSession(null)); // Delete
+    rerender({ search: "" });
+
+    // The delete settles, then Forward restores the deleted conversation's
+    // entry and the controller clears it as dangling.
+    mockSessions.current = [];
+    rerender({ search: "session=session-9" });
+    expect(storeRef.current.activeSessionId).toBe("session-9");
+    backToReturnPath.mockClear();
+    act(() => mockSetActiveSession(null));
+
+    expect(backToReturnPath).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/acme/chat");
+  });
+
   it("replaces the URL when the closed conversation was not opened from the list", () => {
     layout.width = FOLD_INNER_PORTRAIT;
+    mockSessions.current = [{ id: "session-1", agent_id: "agent-1" }];
     const { backToReturnPath, replace } = renderPage("session=session-1");
 
     act(() => mockSetActiveSession(null));
