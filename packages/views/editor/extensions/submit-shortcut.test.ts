@@ -387,12 +387,12 @@ describe("submitOnEnter composer behavior", () => {
       cancelable: true,
       isComposing: true,
     });
-    expect(press(editor, composingEvent)).toBe(false);
+    press(editor, composingEvent);
+    expect(submitCount).toBe(0);
 
     const safariImeCommit = event("Enter");
     Object.defineProperty(safariImeCommit, "keyCode", { value: 229 });
-    expect(press(editor, safariImeCommit)).toBe(false);
-
+    press(editor, safariImeCommit);
     expect(submitCount).toBe(0);
   });
 
@@ -448,9 +448,18 @@ describe("submitOnEnter composer behavior", () => {
     editors.push(editor);
     editor.commands.focus("end");
 
-    expect(press(editor, event("Enter"))).toBe(false);
-    expect(press(editor, event("Enter", { shiftKey: true }))).toBe(false);
+    press(editor, event("Enter"));
     expect(submitCount).toBe(0);
+    expect(editor.state.doc.childCount).toBe(2);
+
+    press(editor, event("Enter", { shiftKey: true }));
+    expect(submitCount).toBe(0);
+    expect(editor.state.doc.childCount).toBe(2);
+    let hasHardBreak = false;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "hardBreak") hasHardBreak = true;
+    });
+    expect(hasHardBreak).toBe(true);
   });
 });
 
