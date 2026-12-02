@@ -1,0 +1,1649 @@
+diff --git a/apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx b/apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx
+index 2076194..ddbdeb5 100644
+--- a/apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx
++++ b/apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx
+@@ -26,7 +26,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
+             <SearchCommand />
+             <WebNotificationBridge />
+             <FloatingChat />
+-            <StarPrompt />
++            {process.env.NEXT_PUBLIC_MULTICA_PERSONAL !== "1" && <StarPrompt />}
+             <WhatsNewDeck />
+           </>
+         }
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index d3b5401..cf8fabf 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -31,6 +31,10 @@
+    block, so ko users still get Korean fonts for Hangul). Kept in sync with
+    apps/desktop/src/renderer/src/globals.css. */
+ :root {
++  --font-inter: "Inter", "Helvetica Neue";
++  --font-geist-mono: "Geist Mono", Menlo;
++  --font-source-serif: "Source Serif 4", Georgia;
++  --font-jetbrains-mono: "JetBrains Mono", Menlo;
+   /* --font-ui and --font-cjk are set by the Appearance settings
+      (packages/core/appearance); unset, the stack is Inter + the CJK chain. */
+   --font-sans: var(--font-ui, var(--font-inter)), var(--font-cjk, var(--font-cjk-sans));
+diff --git a/apps/web/app/layout.tsx b/apps/web/app/layout.tsx
+index 1662d7e..8a35afb 100644
+--- a/apps/web/app/layout.tsx
++++ b/apps/web/app/layout.tsx
+@@ -1,9 +1,7 @@
+ import type { Metadata, Viewport } from "next";
+ import Script from "next/script";
+-import { Inter, Geist_Mono, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
+ import { ThemeProvider } from "@/components/theme-provider";
+ import { Toaster } from "@multica/ui/components/ui/sonner";
+-import { cn } from "@multica/ui/lib/utils";
+ import { WebProviders } from "@/components/web-providers";
+ import { getRequestLocale } from "@/lib/request-locale";
+ import { HTML_LANG } from "@/lib/html-lang";
+@@ -13,66 +11,8 @@ import {
+   resolveBrowserWsUrl,
+   resolveDevRemoteApiUrl,
+ } from "@/config/runtime-urls";
+-import { resolveGoogleAnalyticsId } from "@/config/google-analytics";
+-import { GoogleAnalytics } from "@/components/google-analytics";
+ import "./globals.css";
+ 
+-// Inter is the Latin UI face. next/font produces a hashed family (`__Inter_xxx`)
+-// plus a synthetic size-adjusted fallback face to prevent FOUT layout shift —
+-// both are exposed under the `--font-inter` CSS variable.
+-//
+-// The full `--font-sans` stack (Inter + the per-locale CJK fallback chain) is
+-// assembled in static CSS in ./globals.css, not here: it must be overridable per
+-// `<html lang>` (Japanese Kanji are Han ideographs and need a Japanese-first CJK
+-// stack), and a hashed family name can only be referenced from CSS via a variable.
+-// Keeping the CJK chain in CSS also keeps it CSP-safe and in sync with the desktop
+-// app, which defines the same chain in apps/desktop/src/renderer/src/globals.css.
+-//
+-// Italic is loaded explicitly: `style` defaults to `["normal"]`, and without a real
+-// italic face the ~20 semantic italic labels (chat empty states, model-picker's
+-// "Managed by runtime", dashboard/squad placeholders) plus every markdown <em> and
+-// blockquote rendered as browser-synthesized oblique. Keep in sync with desktop's
+-// `@fontsource-variable/inter/opsz-italic.css` import.
+-//
+-// The `opsz` axis lets Inter draw each size with its own cut: 14px and below
+-// keep the open text design, while titles and headings get Inter Display's
+-// tighter spacing and finer details automatically (`font-optical-sizing: auto`
+-// is the CSS default). Keep in sync with desktop's `opsz.css` import.
+-const inter = Inter({
+-  subsets: ["latin"],
+-  style: ["normal", "italic"],
+-  axes: ["opsz"],
+-  variable: "--font-inter",
+-});
+-// Mono font has no explicit CJK fallback: CJK chars in code blocks are inherently
+-// non-aligned with a mono grid (Chinese is proportional), so listing CJK fonts
+-// here would falsely signal alignment guarantees. Browser default fallback handles
+-// the rare mixed case correctly. `--font-mono` itself is composed in
+-// ./globals.css so the Appearance code font can replace it without losing the
+-// Geist family, which the monospace UI font still uses.
+-const geistMono = Geist_Mono({
+-  subsets: ["latin"],
+-  variable: "--font-geist-mono",
+-});
+-// Optional code font from the Appearance settings. Not preloaded: the face is
+-// only fetched once something renders with it.
+-const jetbrainsMono = JetBrains_Mono({
+-  subsets: ["latin"],
+-  variable: "--font-jetbrains-mono",
+-  preload: false,
+-});
+-// Editorial serif used for onboarding headlines and the Appearance "Serif"
+-// font. Italic support for h1 em accents (e.g. "...on one shared board.").
+-// Only loaded on routes that render the font; layout-shift-prevention handled
+-// by next/font's synthetic fallback metrics, same as Inter. No `fallback`:
+-// next/font writes it into the variable, and the stacks built on it in
+-// ./globals.css differ in whether they may end with a generic family.
+-const sourceSerif = Source_Serif_4({
+-  subsets: ["latin"],
+-  style: ["normal", "italic"],
+-  variable: "--font-source-serif",
+-});
+-
+ export const viewport: Viewport = {
+   width: "device-width",
+   initialScale: 1,
+@@ -88,7 +28,7 @@ export const viewport: Viewport = {
+ };
+ 
+ export const metadata: Metadata = {
+-  metadataBase: new URL("https://www.multica.ai"),
++  metadataBase: new URL("http://127.0.0.1:38130"),
+   title: {
+     default: SITE_TITLE,
+     template: TITLE_TEMPLATE,
+@@ -143,8 +83,7 @@ export default async function RootLayout({
+   const locale = await getRequestLocale();
+   const apiBaseUrl = resolveBrowserApiBaseUrl(process.env);
+   const wsUrl = resolveBrowserWsUrl(process.env);
+-  // Opt-in Google Analytics: omitted entirely unless GOOGLE_ANALYTICS_ID is set.
+-  const googleAnalyticsId = resolveGoogleAnalyticsId(process.env);
++  const personal = process.env.NEXT_PUBLIC_MULTICA_PERSONAL === "1";
+   // Dev toolbar: a status bar pinned to the bottom of the window. Opt-in per
+   // developer with VITE_DEV_TOOLBAR=1, the same convention and var prefix as
+   // react-grab below, so one variable enables it on web and desktop. Without
+@@ -159,27 +98,10 @@ export default async function RootLayout({
+     <html
+       lang={HTML_LANG[locale]}
+       suppressHydrationWarning
+-      className={cn("antialiased font-sans h-full", inter.variable, geistMono.variable, jetbrainsMono.variable, sourceSerif.variable)}
++      className="antialiased font-sans h-full"
+     >
+       <body className="h-full overflow-hidden">
+-        {/*
+-          react-grab: dev-only element inspector. Hold ⌘C (Mac) / Ctrl+C and click
+-          any element to copy its source path + line + component stack for pasting
+-          to an AI. Opt-in per developer: only loads when VITE_REACT_GRAB is set in
+-          a local, gitignored apps/web/.env.local — it never activates for anyone
+-          else. Both guards are read server-side, so the <Script> is omitted from
+-          the HTML entirely unless you opted in. The VITE_ prefix is shared with the
+-          desktop renderer (apps/desktop/src/renderer/src/main.tsx), where Vite only
+-          exposes VITE_-prefixed vars to client code, so one var name covers both
+-          apps. See https://www.react-grab.com/
+-        */}
+-        {process.env.NODE_ENV === "development" && process.env.VITE_REACT_GRAB && (
+-          <Script
+-            src="//unpkg.com/react-grab/dist/index.global.js"
+-            crossOrigin="anonymous"
+-            strategy="beforeInteractive"
+-          />
+-        )}
++        {personal && <Script src="/personal-navigation.js" strategy="beforeInteractive" />}
+         <ThemeProvider>
+           <WebProviders
+             locale={locale}
+@@ -191,7 +113,6 @@ export default async function RootLayout({
+           </WebProviders>
+           <Toaster />
+         </ThemeProvider>
+-        {googleAnalyticsId && <GoogleAnalytics measurementId={googleAnalyticsId} />}
+       </body>
+     </html>
+   );
+diff --git a/apps/web/features/auth/personal-entry.tsx b/apps/web/features/auth/personal-entry.tsx
+new file mode 100644
+index 0000000..24f7c0a
+--- /dev/null
++++ b/apps/web/features/auth/personal-entry.tsx
+@@ -0,0 +1,36 @@
++"use client";
++
++import { useEffect, useRef, useState } from "react";
++import { api } from "@multica/core/api";
++import { setLoggedInCookie } from "./auth-cookie";
++
++export function PersonalEntry() {
++  const started = useRef(false);
++  const [message, setMessage] = useState("正在打开本机工作区");
++  useEffect(() => {
++    function openWorkspace() {
++      const ticket = window.location.hash.slice(1);
++      if (started.current && !ticket) return;
++      started.current = true;
++      window.history.replaceState(null, "", "/login");
++      void (async () => {
++        if (ticket) {
++          const result = await fetch("/auth/personal/open", {
++            method: "POST",
++            headers: { "Content-Type": "application/json" },
++            body: JSON.stringify({ ticket }),
++          });
++          if (!result.ok) throw new Error();
++        }
++        const [workspace] = await api.listWorkspaces();
++        if (!workspace) throw new Error();
++        setLoggedInCookie();
++        window.location.replace(`/${encodeURIComponent(workspace.slug)}/issues`);
++      })().catch(() => setMessage("请在本机项目目录运行 make personal-open 打开工作区。"));
++    }
++    openWorkspace();
++    window.addEventListener("hashchange", openWorkspace);
++    return () => window.removeEventListener("hashchange", openWorkspace);
++  }, []);
++  return <main className="grid min-h-screen place-items-center"><p role="status">{message}</p></main>;
++}
+diff --git a/apps/web/next.config.ts b/apps/web/next.config.ts
+index 3251f19..1f465b8 100644
+--- a/apps/web/next.config.ts
++++ b/apps/web/next.config.ts
+@@ -39,6 +39,7 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
+   : undefined;
+ 
+ const nextConfig: NextConfig = {
++  compiler: { define: { "globalThis.MULTICA_PERSONAL_BUILD": process.env.NEXT_PUBLIC_MULTICA_PERSONAL === "1" } },
+   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
+   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
+   // lives in the root AGENTS.md.
+@@ -62,6 +63,23 @@ const nextConfig: NextConfig = {
+       { pathname: "/usecases/**", search: "" },
+     ],
+   },
++  async headers() {
++    if (process.env.NEXT_PUBLIC_MULTICA_PERSONAL !== "1") return [];
++    return [{
++      source: "/:path*",
++      headers: [
++        { key: "X-DNS-Prefetch-Control", value: "off" },
++        { key: "Referrer-Policy", value: "no-referrer" },
++        { key: "Content-Security-Policy", value: [
++          "default-src 'self'", "connect-src 'self' ws://127.0.0.1:38130",
++          "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'",
++          "img-src 'self' blob: data:", "font-src 'self' data:", "media-src 'self' blob: data:",
++          "worker-src 'self' blob:", "frame-src 'self' blob:", "object-src 'none'",
++          "form-action 'self'", "base-uri 'self'", "frame-ancestors 'none'",
++        ].join("; ") },
++      ],
++    }];
++  },
+   async rewrites() {
+     return {
+       // Run before file-system routes so /docs isn't shadowed by the
+diff --git a/apps/web/proxy.personal.ts b/apps/web/proxy.personal.ts
+new file mode 100644
+index 0000000..7e02b82
+--- /dev/null
++++ b/apps/web/proxy.personal.ts
+@@ -0,0 +1,40 @@
++import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
++import { LOCALE_COOKIE } from "@multica/core/i18n";
++import { MULTICA_LOCALE_HEADER, resolveLocaleFromSignals } from "./lib/locale-routing";
++import { runtimeRewriteDestination } from "./config/runtime-urls";
++
++// Do not import the marketing router or its visit reporter in a personal build.
++export function proxy(req: NextRequest, _event?: NextFetchEvent) {
++  const { pathname } = req.nextUrl;
++  if (/^\/(?:join|invite|invitations|billing|onboarding|lark|dingtalk|slack|wecom|telegram|weixin|workspaces\/new|auth\/callback)(?:\/|$)/.test(pathname)) {
++    return new NextResponse(null, { status: 404 });
++  }
++  const dest = runtimeRewriteDestination(pathname, process.env);
++  if (dest) {
++    const url = new URL(dest);
++    if (!["127.0.0.1", "backend"].includes(url.hostname) || url.protocol !== "http:") {
++      return new NextResponse(null, { status: 403 });
++    }
++    url.search = req.nextUrl.search;
++    return NextResponse.rewrite(url);
++  }
++  const slug = req.cookies.get("last_workspace_slug")?.value;
++  const legacy = /^\/(?:issues|projects|agents|squads|inbox|my-issues|autopilots|runtimes|skills|settings|usage)(?:\/|$)/.test(pathname);
++  if (pathname === "/" || legacy) {
++    const url = req.nextUrl.clone();
++    url.pathname = slug && req.cookies.has("multica_auth")
++      ? `/${encodeURIComponent(slug)}${legacy ? pathname : "/issues"}` : "/login";
++    return NextResponse.redirect(url);
++  }
++  const headers = new Headers(req.headers);
++  headers.set(MULTICA_LOCALE_HEADER, resolveLocaleFromSignals({
++    cookieLocale: req.cookies.get(LOCALE_COOKIE)?.value,
++    acceptLanguage: headers.get("accept-language"),
++  }));
++  return NextResponse.next({ request: { headers } });
++}
++
++export const config = { matcher: [
++  "/api", "/api/((?!upload-file(?:/|$)).*)", "/auth/:path*", "/v1/:path*",
++  "/ws", "/collab", "/((?!api|v1|_next/static|_next/image|favicon.ico|.*\\.).*)",
++] };
+diff --git a/apps/web/public/personal-navigation.js b/apps/web/public/personal-navigation.js
+new file mode 100644
+index 0000000..2074234
+--- /dev/null
++++ b/apps/web/public/personal-navigation.js
+@@ -0,0 +1,24 @@
++// CSP controls resource loads, not top-level navigation or new windows.
++// Issue descriptions and old imports can contain arbitrary link targets.
++(() => {
++  const local = (value) => {
++    try {
++      const url = new URL(value, location.href);
++      return url.origin === location.origin && ["http:", "https:", "blob:"].includes(url.protocol);
++    } catch {
++      return false;
++    }
++  };
++  const open = window.open.bind(window);
++  window.open = (url, ...args) => url && local(url) ? open(url, ...args) : null;
++  function preventExternal(event) {
++    const anchor = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
++    if (anchor && !local(anchor.href)) {
++      event.preventDefault();
++      event.stopImmediatePropagation();
++    }
++  }
++  for (const event of ["click", "auxclick", "contextmenu", "dragstart"]) {
++    window.addEventListener(event, preventExternal, true);
++  }
++})();
+diff --git a/packages/core/analytics/personal.ts b/packages/core/analytics/personal.ts
+new file mode 100644
+index 0000000..529e07b
+--- /dev/null
++++ b/packages/core/analytics/personal.ts
+@@ -0,0 +1,14 @@
++// Same public surface, without importing an SDK or buffering any user data.
++export interface AnalyticsConfig { key: string; host: string; appVersion?: string; environment?: string }
++export interface CaptureEventOptions { sendInstantly?: boolean; onCaptured?: () => void }
++export type ClientType = "desktop" | "web";
++export const EVENT_SCHEMA_VERSION = 2;
++export const detectClientType = () => "web" as const;
++export const initAnalytics = (_config: unknown) => false;
++const discard = (..._args: unknown[]): void => {};
++export const identify = discard;
++export const resetAnalytics = discard;
++export const captureEvent = discard;
++export const captureException = discard;
++export const setPersonProperties = discard;
++export const captureSignupSource = discard;
+diff --git a/packages/core/api/client.ts b/packages/core/api/client.ts
+index 9378dba..238f3df 100644
+--- a/packages/core/api/client.ts
++++ b/packages/core/api/client.ts
+@@ -37,6 +37,7 @@ import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters"
+ import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
+ import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
+ import { configStore } from "../config";
++import type {} from "../config/edition";
+ import type {
+   Issue,
+   IssuePriority,
+@@ -1594,6 +1595,7 @@ export class ApiClient {
+ 
+   /** Rejects with 409 when the server decides the prompt is not due. */
+   async claimStarPromptShowing(): Promise<User> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>("/api/me/star-prompt/claim", { method: "POST" });
+     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+       endpoint: "POST /api/me/star-prompt/claim",
+@@ -1601,6 +1603,7 @@ export class ApiClient {
+   }
+ 
+   async markStarPromptStarred(): Promise<User> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>("/api/me/star-prompt/starred", { method: "POST" });
+     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+       endpoint: "POST /api/me/star-prompt/starred",
+@@ -3299,6 +3302,7 @@ export class ApiClient {
+     runtimeId: string,
+     targetVersion: string,
+   ): Promise<RuntimeUpdate> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update`, {
+       method: "POST",
+       body: JSON.stringify({ target_version: targetVersion, queue_when_busy: true }),
+@@ -3310,12 +3314,14 @@ export class ApiClient {
+     runtimeId: string,
+     updateId: string,
+   ): Promise<RuntimeUpdate> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update/${updateId}`);
+     return parseRuntimeUpdate(raw, "GET /api/runtimes/:id/update/:updateId");
+   }
+ 
+   /** The machine's unfinished update, started through any of its runtimes. */
+   async getActiveUpdate(runtimeId: string): Promise<RuntimeUpdate | null> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) return null;
+     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update`);
+     return parseWithFallback(raw, ActiveRuntimeUpdateResponseSchema, { update: null }, {
+       endpoint: "GET /api/runtimes/:id/update",
+@@ -3323,6 +3329,7 @@ export class ApiClient {
+   }
+ 
+   async cancelUpdate(runtimeId: string, updateId: string): Promise<RuntimeUpdate> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update/${updateId}/cancel`, {
+       method: "POST",
+     });
+@@ -4372,6 +4379,7 @@ export class ApiClient {
+   // name/description/content/files in place while preserving the skill id and
+   // its agent bindings.
+   async refreshSkill(id: string): Promise<Skill> {
++    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
+     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
+       method: "POST",
+     });
+diff --git a/packages/core/appearance/theme-export.ts b/packages/core/appearance/theme-export.ts
+index 7af4e70..ca27a43 100644
+--- a/packages/core/appearance/theme-export.ts
++++ b/packages/core/appearance/theme-export.ts
+@@ -44,8 +44,7 @@ export function exportTheme(theme: Theme, target: ThemeExportTarget): ArchiveFil
+   };
+   const header = [
+     `/* ${target.name}, started from ${theme.name}.`,
+-    " * Variables, anchors and the manifest are in beta and may change without notice:",
+-    " * https://github.com/multica-ai/multica/blob/main/docs/theming.md */",
++    " * Variables, anchors and the manifest are in beta and may change without notice. */",
+   ].join("\n");
+   const css = [header, themeCssSource(theme)].filter(Boolean).join("\n\n");
+   return [
+diff --git a/packages/core/config/edition.ts b/packages/core/config/edition.ts
+new file mode 100644
+index 0000000..ffa6910
+--- /dev/null
++++ b/packages/core/config/edition.ts
+@@ -0,0 +1,5 @@
++// The web compiler folds reads at the use site; other platforms leave this unset.
++declare global {
++  var MULTICA_PERSONAL_BUILD: boolean | undefined;
++}
++export {};
+diff --git a/packages/core/github/stars.ts b/packages/core/github/stars.ts
+index bf57be4..eda66a0 100644
+--- a/packages/core/github/stars.ts
++++ b/packages/core/github/stars.ts
+@@ -1,4 +1,5 @@
+ import { queryOptions } from "@tanstack/react-query";
++import type {} from "../config/edition";
+ 
+ export const MULTICA_GITHUB_REPO = "multica-ai/multica";
+ export const MULTICA_GITHUB_URL = `https://github.com/${MULTICA_GITHUB_REPO}`;
+@@ -10,6 +11,7 @@ export const MULTICA_GITHUB_URL = `https://github.com/${MULTICA_GITHUB_REPO}`;
+  * spends their own IP's anonymous rate limit instead of a shared server one.
+  */
+ export async function fetchGithubStars(): Promise<number | null> {
++  if (globalThis.MULTICA_PERSONAL_BUILD) return null;
+   try {
+     const res = await fetch(`https://api.github.com/repos/${MULTICA_GITHUB_REPO}`, {
+       headers: { Accept: "application/vnd.github+json" },
+diff --git a/packages/core/issues/mutations.ts b/packages/core/issues/mutations.ts
+index 50dc876..19b0622 100644
+--- a/packages/core/issues/mutations.ts
++++ b/packages/core/issues/mutations.ts
+@@ -43,6 +43,7 @@ import { getCurrentWsId } from "../platform/workspace-storage";
+ import { useRecentContextStore } from "../chat/recent-context-store";
+ import { useRecentIssuesStore } from "./stores";
+ import { useStarPromptStore } from "../star-prompt";
++import type {} from "../config/edition";
+ import type { InboxItem, Issue, IssueReaction } from "../types";
+ import type {
+   CreateCommentSubIssueManualRequest,
+@@ -365,6 +366,7 @@ export function useUpdateIssue() {
+       // The server has committed — safe to flush any drift it reported now.
+       invalidateStaleListKeys(qc, reconcile.staleKeys);
+       if (
++        !globalThis.MULTICA_PERSONAL_BUILD &&
+         vars.status !== undefined &&
+         serverIssue.assignee_type === "agent" &&
+         serverIssue.assignee_id &&
+diff --git a/packages/core/package.json b/packages/core/package.json
+index 418853b..267dea5 100644
+--- a/packages/core/package.json
++++ b/packages/core/package.json
+@@ -24,6 +24,7 @@
+     "./api/schemas": "./api/schemas.ts",
+     "./api/ws-client": "./api/ws-client.ts",
+     "./config": "./config/index.ts",
++    "./config/edition": "./config/edition.ts",
+     "./auth": "./auth/index.ts",
+     "./workspace": "./workspace/index.ts",
+     "./workspace/queries": "./workspace/queries.ts",
+diff --git a/packages/core/runtimes/commands.test.ts b/packages/core/runtimes/commands.test.ts
+index b645d42..1f62b7e 100644
+--- a/packages/core/runtimes/commands.test.ts
++++ b/packages/core/runtimes/commands.test.ts
+@@ -17,15 +17,9 @@ describe("normalizeCommandURL", () => {
+ });
+ 
+ describe("daemonCommands", () => {
+-  it("only returns Cloud commands for a confirmed Cloud deployment", () => {
++  it("never generates a command targeting the cloud", () => {
+     const result = daemonCommands({ status: "ready", target: "cloud" });
+-    expect(result.status).toBe("ready");
+-    if (result.status !== "ready") {
+-      throw new Error("expected confirmed Cloud commands");
+-    }
+-    expect(result.setupCmd).toBe("multica setup");
+-    expect(result.tokenCmd).toContain("server_url https://api.multica.ai");
+-    expect(result.tokenCmd).toContain("app_url https://multica.ai");
++    expect(result).toEqual({ status: "unknown" });
+   });
+ 
+   it("returns self-host commands with the configured URLs", () => {
+diff --git a/packages/core/runtimes/commands.ts b/packages/core/runtimes/commands.ts
+index f94ecb5..a72c7ad 100644
+--- a/packages/core/runtimes/commands.ts
++++ b/packages/core/runtimes/commands.ts
+@@ -1,6 +1,3 @@
+-export const CLOUD_SERVER_URL = "https://api.multica.ai";
+-export const CLOUD_APP_URL = "https://multica.ai";
+-
+ export function normalizeCommandURL(url: string | undefined): string {
+   return url?.trim().replace(/\/+$/, "") ?? "";
+ }
+@@ -36,14 +33,5 @@ multica daemon start`,
+     };
+   }
+ 
+-  // Empty URLs are also returned by misconfigured self-hosted servers.
+-  if (config.target !== "cloud") return { status: "unknown" };
+-  return {
+-    status: "ready",
+-    setupCmd: "multica setup",
+-    tokenCmd: `multica config set server_url ${CLOUD_SERVER_URL}
+-multica config set app_url ${CLOUD_APP_URL}
+-multica login --token <YOUR_TOKEN>
+-multica daemon start`,
+-  };
++  return { status: "unknown" };
+ }
+diff --git a/packages/core/runtimes/qoder-schema.ts b/packages/core/runtimes/qoder-schema.ts
+index 5e471f0..c9f1877 100644
+--- a/packages/core/runtimes/qoder-schema.ts
++++ b/packages/core/runtimes/qoder-schema.ts
+@@ -9,8 +9,8 @@ export const MIN_RUN_TIMEOUT = 5;
+ export const MAX_RUN_TIMEOUT = 240;
+ // A PAT only works against the region that issued it.
+ export const QODER_REGIONS = {
+-  global: "https://api.qoder.com/api/v1/cloud",
+-  cn: "https://api.qoder.com.cn/api/v1/cloud",
++  global: "",
++  cn: "",
+ } as const;
+ export type QoderRegion = keyof typeof QODER_REGIONS;
+ 
+diff --git a/packages/core/workspace/workspace-url.ts b/packages/core/workspace/workspace-url.ts
+index 646baf1..38bc716 100644
+--- a/packages/core/workspace/workspace-url.ts
++++ b/packages/core/workspace/workspace-url.ts
+@@ -3,7 +3,7 @@
+ // deliberately omits `daemon_app_url` for the managed cloud (and for any
+ // self-hosted server that has not set MULTICA_APP_URL / FRONTEND_ORIGIN), so
+ // this literal must remain the ultimate fallback.
+-const BRAND_WORKSPACE_HOST = "multica.ai";
++const BRAND_WORKSPACE_HOST = "127.0.0.1";
+ 
+ /**
+  * Host rendered as the `<host>/<slug>` workspace URL prefix in the
+diff --git a/packages/views/agents/components/agent-detail-page.tsx b/packages/views/agents/components/agent-detail-page.tsx
+index f82d85c..35e5a29 100644
+--- a/packages/views/agents/components/agent-detail-page.tsx
++++ b/packages/views/agents/components/agent-detail-page.tsx
+@@ -94,7 +94,6 @@ import { AgentAppsSection } from "./agent-apps-section";
+ import { AgentInstructionsSection } from "./agent-instructions-section";
+ import { AgentPropertiesPanel } from "./agent-properties-panel";
+ import { describeCancelImpact } from "./agent-row-actions";
+-import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
+ import { AgentSkillsSection } from "./agent-skills-section";
+ import { AgentWorkDialog } from "./agent-work-dialog";
+ import { AgentWorkSections } from "./tabs/activity-tab";
+@@ -694,7 +693,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
+                 ) : null
+               }
+             />
+-            <AgentChannelLinks agent={agent} />
+             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
+           </div>
+ 
+@@ -705,7 +703,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
+             onViewAll={() => openWork(true)}
+           />
+ 
+-          <AgentChannelsSection agent={agent} />
+ 
+           <AgentInstructionsSection
+             agent={agent}
+diff --git a/packages/views/agents/create/choose-runtime-page.tsx b/packages/views/agents/create/choose-runtime-page.tsx
+index 7cad945..914de43 100644
+--- a/packages/views/agents/create/choose-runtime-page.tsx
++++ b/packages/views/agents/create/choose-runtime-page.tsx
+@@ -5,6 +5,7 @@ import { ChevronRight, Search } from "@multica/ui/icons";
+ import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { agentBuilderSessionListOptions } from "@multica/core/agents";
+ import { useAuthStore } from "@multica/core/auth";
++import { useFeatureEnabled } from "@multica/core/config";
+ import { useWorkspaceId } from "@multica/core/hooks";
+ import { useWorkspacePaths } from "@multica/core/paths";
+ import { qoderOptions } from "@multica/core/runtimes/qoder";
+@@ -54,6 +55,8 @@ export function ChooseRuntimePage({
+   bootstrapping = false,
+ }: ChooseRuntimePageProps = {}) {
+   const { t } = useT("agents");
++  const personal = useFeatureEnabled("personal_workspace");
++  if (personal) localDaemonId = "mac-native-local";
+   const wsId = useWorkspaceId();
+   const qc = useQueryClient();
+   const paths = useWorkspacePaths();
+@@ -67,7 +70,7 @@ export function ChooseRuntimePage({
+     runtimeListOptions(wsId),
+   );
+   const { data: members = [] } = useQuery(memberListOptions(wsId));
+-  const { data: qoderConnection } = useQuery(qoderOptions(wsId));
++  const { data: qoderConnection } = useQuery({ ...qoderOptions(wsId), enabled: !!wsId && !personal });
+   const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
+ 
+   useWSEvent("daemon:register", () => {
+@@ -90,7 +93,7 @@ export function ChooseRuntimePage({
+   const ownerName = (ownerId: string | null) =>
+     members.find((m) => m.user_id === ownerId)?.name ?? null;
+ 
+-  const qoder = qoderConnection ?? null;
++  const qoder = personal ? null : qoderConnection ?? null;
+   const qoderRuntime = groups.qoderRuntime;
+   const qoderState = qoder
+     ? qoderChoiceState(qoder, qoderRuntime?.status === "online")
+@@ -241,6 +244,7 @@ export function ChooseRuntimePage({
+ 
+           <div className="mt-5">
+             <RuntimeChoiceList
++              localOnly={personal}
+               local={groups.local}
+               localAvailable={hasLocalMachine}
+               localStarting={bootstrapping}
+diff --git a/packages/views/agents/create/runtime-choice-list.tsx b/packages/views/agents/create/runtime-choice-list.tsx
+index 13a839f..e5d8339 100644
+--- a/packages/views/agents/create/runtime-choice-list.tsx
++++ b/packages/views/agents/create/runtime-choice-list.tsx
+@@ -499,6 +499,7 @@ function QoderRow({
+ }
+ 
+ export interface RuntimeChoiceListProps {
++  localOnly?: boolean;
+   local: DeviceOption | null;
+   /** False on web, where no harness can run on the device in use. */
+   localAvailable: boolean;
+@@ -526,6 +527,7 @@ export interface RuntimeChoiceListProps {
+  * and cloud services. A machine folds to a single row until opened.
+  */
+ export function RuntimeChoiceList({
++  localOnly = false,
+   local,
+   localAvailable,
+   localStarting,
+@@ -560,14 +562,14 @@ export function RuntimeChoiceList({
+         .map((device) => filterDevice(device, query))
+         .filter((device): device is DeviceOption => device !== null)
+     : devices;
+-  const showWebRow = !localAvailable && !searching;
++  const showWebRow = !localOnly && !localAvailable && !searching;
+ 
+   const showQoder = !!qoder && !!qoderState && (!q || QODER_NAME.toLowerCase().includes(q));
+   const matchedCloud = cloud.filter((option) => harnessMatches(option, "", query));
+   const soon = COMING_SOON.filter((item) => !q || item.name.toLowerCase().includes(q));
+ 
+   const showMachines = matchedDevices.length > 0 || showWebRow || !searching;
+-  const showCloud = showQoder || matchedCloud.length > 0 || soon.length > 0;
++  const showCloud = !localOnly && (showQoder || matchedCloud.length > 0 || soon.length > 0);
+ 
+   if (!showMachines && !showCloud) {
+     return (
+@@ -653,7 +655,7 @@ export function RuntimeChoiceList({
+               />
+             );
+           })}
+-          {!searching ? (
++          {!localOnly && !searching ? (
+             <div className={cn(ROW, "h-10 text-caption text-muted-foreground")}>
+               {hiddenRemoteCount > 0 ? (
+                 <span className="flex min-w-0 items-center gap-1.5">
+diff --git a/packages/views/autopilots/components/webhook-event-filter-section.tsx b/packages/views/autopilots/components/webhook-event-filter-section.tsx
+index aa3f40b..89cebe6 100644
+--- a/packages/views/autopilots/components/webhook-event-filter-section.tsx
++++ b/packages/views/autopilots/components/webhook-event-filter-section.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { useEffect, useId, useRef } from "react";
+-import { X, Plus, Filter, ExternalLink } from "@multica/ui/icons";
++import { X, Plus, Filter } from "@multica/ui/icons";
+ import { cn } from "@multica/ui/lib/utils";
+ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+ import { Button } from "@multica/ui/components/ui/button";
+@@ -31,7 +31,6 @@ import {
+   type ConditionRowDraft,
+   type EventFilterDraft,
+ } from "./webhook-event-filter-draft";
+-import { isTraditionalChinese } from "../../common/docs-locale";
+ 
+ interface WebhookEventFilterSectionProps {
+   drafts: EventFilterDraft[];
+@@ -54,18 +53,11 @@ export function WebhookEventFilterSection({
+   onChange,
+   showErrors,
+ }: WebhookEventFilterSectionProps) {
+-  const { t, i18n } = useT("autopilots");
++  const { t } = useT("autopilots");
+   const idPrefix = useId();
+   const rootRef = useRef<HTMLDivElement>(null);
+   const payloadSupported = useConfigStore((state) => state.webhookPayloadConditionsSupported);
+   const { errors } = resolveEventFilterDrafts(drafts);
+-  const docsHref = isTraditionalChinese(i18n.language)
+-    ? `https://multica.ai/docs/zh-Hant/autopilots#${encodeURIComponent("事件過濾")}`
+-    : i18n.language?.startsWith("zh")
+-      ? `https://multica.ai/docs/zh/autopilots#${encodeURIComponent("事件过滤")}`
+-      : i18n.language?.startsWith("fr")
+-        ? `https://multica.ai/docs/fr/autopilots#${encodeURIComponent("filtres-dévénements")}`
+-        : "https://multica.ai/docs/autopilots#event-filters";
+ 
+   // A blocked save lands the user on the first field that blocked it.
+   useEffect(() => {
+@@ -119,16 +111,6 @@ export function WebhookEventFilterSection({
+       <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+         <Filter className="size-3" />
+         {t(($) => $.dialog.event_filter_label)}
+-        <a
+-          href={docsHref}
+-          target="_blank"
+-          rel="noopener noreferrer"
+-          aria-label={t(($) => $.dialog.event_filter_docs_link_label)}
+-          title={t(($) => $.dialog.event_filter_docs_link_label)}
+-          className="ml-0.5 inline-flex items-center text-faint-foreground hover:text-foreground transition-colors"
+-        >
+-          <ExternalLink className="size-3" />
+-        </a>
+       </div>
+ 
+       {drafts.map((rule) => {
+diff --git a/packages/views/common/composio-toolkit-logo.tsx b/packages/views/common/composio-toolkit-logo.tsx
+index dbde472..b388c35 100644
+--- a/packages/views/common/composio-toolkit-logo.tsx
++++ b/packages/views/common/composio-toolkit-logo.tsx
+@@ -3,13 +3,8 @@
+ import { useEffect, useState } from "react";
+ import { cn } from "@multica/ui/lib/utils";
+ 
+-const COMPOSIO_LOGO_BASE_URL = "https://logos.composio.dev/api";
+-
+-export function composioToolkitLogoUrl(slug: string, theme?: "dark") {
+-  const normalized = slug.trim().toLowerCase();
+-  if (!normalized) return "";
+-  const base = `${COMPOSIO_LOGO_BASE_URL}/${encodeURIComponent(normalized)}`;
+-  return theme === "dark" ? `${base}?theme=dark` : base;
++export function composioToolkitLogoUrl(_slug: string, _theme?: "dark"): string {
++  return "";
+ }
+ 
+ function uniqueNonEmpty(values: Array<string | null | undefined>) {
+@@ -39,8 +34,8 @@ export function ComposioToolkitLogo({
+   const initial = label.charAt(0).toUpperCase();
+   const dynamicLightLogo = composioToolkitLogoUrl(slug);
+   const dynamicDarkLogo = composioToolkitLogoUrl(slug, "dark");
+-  const lightSources = uniqueNonEmpty([fallbackLogo, dynamicLightLogo]);
+-  const darkSources = uniqueNonEmpty([dynamicDarkLogo, fallbackLogo, dynamicLightLogo]);
++  const lightSources = uniqueNonEmpty([dynamicLightLogo]);
++  const darkSources = uniqueNonEmpty([dynamicDarkLogo]);
+   const [failedLightSources, setFailedLightSources] = useState(0);
+   const [failedDarkSources, setFailedDarkSources] = useState(0);
+ 
+diff --git a/packages/views/dev-toolbar/registry.ts b/packages/views/dev-toolbar/registry.ts
+index 044a7c1..ff46cf9 100644
+--- a/packages/views/dev-toolbar/registry.ts
++++ b/packages/views/dev-toolbar/registry.ts
+@@ -1,4 +1,5 @@
+ import { sourceSurveyDevFeature } from "../onboarding/dev-actions";
++import type {} from "@multica/core/config/edition";
+ import { starPromptDevFeature } from "../star-prompt/dev-actions";
+ import { whatsNewDevFeature } from "../whats-new/dev-actions";
+ import { devCommands, type DevFeature } from "./actions";
+@@ -13,7 +14,7 @@ import { sessionPromptDevFeature } from "./session-prompt-dev-actions";
+ export const DEV_FEATURES: readonly DevFeature[] = [
+   sessionPromptDevFeature,
+   whatsNewDevFeature,
+-  starPromptDevFeature,
++  ...(globalThis.MULTICA_PERSONAL_BUILD ? [] : [starPromptDevFeature]),
+   sourceSurveyDevFeature,
+   queryCacheDevFeature,
+   errorsDevFeature,
+diff --git a/packages/views/layout/account-menu.tsx b/packages/views/layout/account-menu.tsx
+index ac22585..46cc41c 100644
+--- a/packages/views/layout/account-menu.tsx
++++ b/packages/views/layout/account-menu.tsx
+@@ -1,10 +1,6 @@
+ "use client";
+ 
+ import {
+-  ArrowUpRight,
+-  BookOpen,
+-  Download,
+-  History,
+   Keyboard,
+   Globe,
+   LogOut,
+@@ -17,6 +13,7 @@ import {
+ } from "@multica/ui/icons";
+ import { useAppearanceStore } from "@multica/core/appearance";
+ import { useAuthStore } from "@multica/core/auth";
++import { useFeatureEnabled } from "@multica/core/config";
+ import { useWorkspacePaths } from "@multica/core/paths";
+ import type { SupportedLocale } from "@multica/core/i18n";
+ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
+@@ -39,14 +36,10 @@ import {
+ } from "@multica/ui/components/ui/dropdown-menu";
+ import { cn } from "@multica/ui/lib/utils";
+ import { useLogout } from "../auth";
+-import { docsLocalePrefix } from "../common/docs-locale";
+ import { useLanguageSwitch } from "../common/use-language-switch";
+ import { useT } from "../i18n";
+ import { AppLink } from "../navigation";
+-import { isDesktopShell } from "../platform/local-directory";
+ import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
+-import { DISCORD_URL, DiscordIcon } from "./discord";
+-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+ import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
+ 
+ const THEMES = [
+@@ -68,19 +61,10 @@ function SubmenuLabel({ label, value }: { label: string; value?: React.ReactNode
+   );
+ }
+ 
+-function ExternalItem({ href, icon, label }: { href: string; icon: React.ReactNode; label: string }) {
+-  return (
+-    <DropdownMenuItem render={<a href={href} target="_blank" rel="noopener noreferrer" />}>
+-      {icon}
+-      <span className="min-w-0 flex-1 truncate">{label}</span>
+-      <ArrowUpRight className="size-3 text-faint-foreground" />
+-    </DropdownMenuItem>
+-  );
+-}
+-
+ /** The signed-in user's menu at the foot of the rail. */
+ export function AccountMenu() {
+-  const { t, i18n } = useT("layout");
++  const personal = useFeatureEnabled("personal_workspace");
++  const { t } = useT("layout");
+   const user = useAuthStore((s) => s.user);
+   const p = useWorkspacePaths();
+   const logout = useLogout();
+@@ -202,29 +186,17 @@ export function AccountMenu() {
+           </DropdownMenuItem>
+         </DropdownMenuGroup>
+         <DropdownMenuSeparator />
+-        <DropdownMenuGroup>
+-          <ExternalItem
+-            href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
+-            icon={<BookOpen />}
+-            label={t(($) => $.help.docs)}
+-          />
+-          <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
+-          <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
+-          {!isDesktopShell() && (
+-            <ExternalItem
+-              href={DOWNLOAD_URL}
+-              icon={<Download />}
+-              label={t(($) => $.help.download_desktop)}
+-            />
+-          )}
+-        </DropdownMenuGroup>
+-        <DropdownMenuSeparator />
+-        <DropdownMenuGroup>
+-          <DropdownMenuItem variant="destructive" onClick={logout}>
+-            <LogOut />
+-            {t(($) => $.sidebar.log_out)}
+-          </DropdownMenuItem>
+-        </DropdownMenuGroup>
++        {!personal && (
++          <>
++            <DropdownMenuSeparator />
++            <DropdownMenuGroup>
++              <DropdownMenuItem variant="destructive" onClick={logout}>
++                <LogOut />
++                {t(($) => $.sidebar.log_out)}
++              </DropdownMenuItem>
++            </DropdownMenuGroup>
++          </>
++        )}
+       </DropdownMenuContent>
+     </DropdownMenu>
+   );
+diff --git a/packages/views/layout/app-rail.tsx b/packages/views/layout/app-rail.tsx
+index 3997e9e..df7234f 100644
+--- a/packages/views/layout/app-rail.tsx
++++ b/packages/views/layout/app-rail.tsx
+@@ -57,7 +57,6 @@ import { AppLink, useIntentNavigate, useNavigation } from "../navigation";
+ import { AccountMenu } from "./account-menu";
+ import { useAppShell } from "./app-shell-context";
+ import { NewIssueButton, SearchButton } from "./global-actions";
+-import { HelpLauncher } from "./help-launcher";
+ import { isPathWithin } from "./panel-nav";
+ import { useTeamAgentStatus } from "./panels/team-status";
+ import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
+@@ -499,7 +498,6 @@ export function AppRail({
+         </DndContext>
+       )}
+       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+-        <HelpLauncher />
+         <TooltipHint label={t(($) => $.nav.settings)} side="right">
+           <AppLink
+             href={shell?.spaceHref("settings", p.settings()) ?? p.settings()}
+diff --git a/packages/views/layout/feature-intro.tsx b/packages/views/layout/feature-intro.tsx
+index e52653b..cbc67e0 100644
+--- a/packages/views/layout/feature-intro.tsx
++++ b/packages/views/layout/feature-intro.tsx
+@@ -9,13 +9,12 @@ import {
+ import {
+   ArrowLeft,
+   ArrowRight,
+-  BookOpen,
+   type IconComponent,
+ } from "@multica/ui/icons";
+-import { Button, buttonVariants } from "@multica/ui/components/ui/button";
++import { Button } from "@multica/ui/components/ui/button";
+ import { cn } from "@multica/ui/lib/utils";
+ import { docsLocalePrefix } from "../common/docs-locale";
+-import { useLocale, useT } from "../i18n";
++import { useT } from "../i18n";
+ 
+ export type FeatureDocsSlug =
+   | "squads"
+@@ -60,15 +59,12 @@ export function FeatureIntro({
+   title,
+   description,
+   action,
+-  docs,
+   secondaryAction,
+   footer,
+   columns,
+   aside = "card",
+   children,
+ }: FeatureIntroProps) {
+-  const { t } = useT("layout");
+-  const locale = useLocale();
+   const titleId = useId();
+ 
+   return (
+@@ -102,17 +98,7 @@ export function FeatureIntro({
+             </p>
+             <div className="mt-6 flex flex-wrap items-center gap-2">
+               {action}
+-              {secondaryAction ?? (
+-                <a
+-                  href={featureDocsHref(docs, locale)}
+-                  target="_blank"
+-                  rel="noopener noreferrer"
+-                  className={buttonVariants({ variant: "outline" })}
+-                >
+-                  <BookOpen aria-hidden="true" />
+-                  {t(($) => $.feature_intro.read_docs)}
+-                </a>
+-              )}
++              {secondaryAction}
+             </div>
+             {footer && <div className="mt-6 w-full">{footer}</div>}
+           </div>
+diff --git a/packages/views/layout/panels/team-panel.tsx b/packages/views/layout/panels/team-panel.tsx
+index 07fc45b..7cbbf85 100644
+--- a/packages/views/layout/panels/team-panel.tsx
++++ b/packages/views/layout/panels/team-panel.tsx
+@@ -11,6 +11,7 @@ import { agentTaskSnapshotOptions, type AgentPresenceDetail } from "@multica/cor
+ import { useAgentsViewStore } from "@multica/core/agents/stores";
+ import { useAuthStore } from "@multica/core/auth";
+ import { useChatStore } from "@multica/core/chat";
++import { useFeatureEnabled } from "@multica/core/config";
+ import { appsOverviewOptions } from "@multica/core/connected-apps";
+ import { canAssignAgentToIssue } from "@multica/core/permissions";
+ import { issueDetailOptions } from "@multica/core/issues/queries";
+@@ -419,7 +420,8 @@ export function TeamPanel() {
+   const mineCount = userId ? agents.filter((agent) => agent.owner_id === userId).length : 0;
+   const myRole = members.find((member) => member.user_id === userId)?.role;
+   const isAdmin = myRole === "owner" || myRole === "admin";
+-  const canInvite = isAdmin;
++  const personal = useFeatureEnabled("personal_workspace");
++  const canInvite = isAdmin && !personal;
+   const canManageAgent = (agent: Agent) => isAdmin || (!!userId && agent.owner_id === userId);
+   const canChatWith = (agent: Agent) =>
+     !agent.archived_at && canAssignAgentToIssue(agent, { userId: userId ?? null, role: myRole ?? null }).allowed;
+@@ -571,7 +573,7 @@ export function TeamPanel() {
+               active={isPathWithin(pathname, p.squads())}
+               trailing={<PanelCount value={liveSquads.length} />}
+             />
+-            <PanelLink
++            {!personal && <PanelLink
+               href={`${p.settings()}?tab=members`}
+               label={t(($) => $.panels.team.members, { count: members.length })}
+               active={isPathWithin(pathname, membersRoot)}
+@@ -589,7 +591,7 @@ export function TeamPanel() {
+                   ))}
+                 </span>
+               }
+-            />
++            />}
+           </PanelList>
+         </PanelSection>
+ 
+@@ -602,7 +604,7 @@ export function TeamPanel() {
+               active={isPathWithin(pathname, p.skills())}
+               trailing={<PanelCount value={skills.length} />}
+             />
+-            {appsAvailable && <AppsPanelLink wsId={wsId} />}
++            {!personal && appsAvailable && <AppsPanelLink wsId={wsId} />}
+             <PanelLink
+               href={p.runtimes()}
+               icon={<Monitor />}
+diff --git a/packages/views/layout/rail-workspaces.tsx b/packages/views/layout/rail-workspaces.tsx
+index a83dd86..c2e1fd1 100644
+--- a/packages/views/layout/rail-workspaces.tsx
++++ b/packages/views/layout/rail-workspaces.tsx
+@@ -6,7 +6,7 @@ import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus }
+ import { toast } from "sonner";
+ import { copyText } from "@multica/ui/lib/clipboard";
+ import type { api } from "@multica/core/api";
+-import { useConfigStore } from "@multica/core/config";
++import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
+ import {
+   inboxUnreadSummaryEnabled,
+   inboxUnreadSummaryOptions,
+@@ -278,6 +278,7 @@ function WorkspaceTileMenu({
+   const { data: members = [] } = useQuery(memberListOptions(workspace.id));
+   const role = members.find((member) => member.user_id === userId)?.role;
+   const isAdmin = role === "owner" || role === "admin";
++  const personal = useFeatureEnabled("personal_workspace");
+   const setPinned = useSetWorkspacePinned();
+   const settings = paths.workspace(workspace.slug).settings();
+   const pinned = !!workspace.pinned_at;
+@@ -315,7 +316,7 @@ function WorkspaceTileMenu({
+           <Settings />
+           {t(($) => $.rail.workspace_settings)}
+         </DropdownMenuItem>
+-        {isAdmin && (
++        {isAdmin && !personal && (
+           <DropdownMenuItem onClick={() => push(`${settings}?tab=members&invite=1`)}>
+             <UserPlus />
+             {t(($) => $.panels.team.invite_member)}
+diff --git a/packages/views/modals/feedback.tsx b/packages/views/modals/feedback.tsx
+index c8a1f3c..58d49d5 100644
+--- a/packages/views/modals/feedback.tsx
++++ b/packages/views/modals/feedback.tsx
+@@ -152,17 +152,6 @@ export function FeedbackModal({
+       <DialogContent className="sm:max-w-2xl !h-[28rem] p-0 gap-0 flex flex-col overflow-hidden">
+         <DialogHeader className="px-5 pt-4 pb-2 shrink-0">
+           <DialogTitle>{t(($) => $.feedback.title)}</DialogTitle>
+-          <p className="mt-1 text-caption text-muted-foreground">
+-            {t(($) => $.feedback.github_hint_prefix)}
+-            <a
+-              href="https://github.com/multica-ai/multica/issues"
+-              target="_blank"
+-              rel="noopener noreferrer"
+-              className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
+-            >
+-              {t(($) => $.feedback.github_hint_link)}
+-            </a>
+-          </p>
+         </DialogHeader>
+ 
+         <div className="flex-1 min-h-0 px-5 pb-3">
+diff --git a/packages/views/runtimes/components/qoder-detail-page.tsx b/packages/views/runtimes/components/qoder-detail-page.tsx
+index ea6950d..3810453 100644
+--- a/packages/views/runtimes/components/qoder-detail-page.tsx
++++ b/packages/views/runtimes/components/qoder-detail-page.tsx
+@@ -6,6 +6,7 @@ import { toast } from "sonner";
+ import { useQuery } from "@tanstack/react-query";
+ import type { Agent, AgentRuntime } from "@multica/core/types";
+ import { useAuthStore } from "@multica/core/auth";
++import { useFeatureEnabled } from "@multica/core/config";
+ import { useWorkspaceId } from "@multica/core/hooks";
+ import { useWorkspacePaths } from "@multica/core/paths";
+ import { useWorkspacePresenceMap } from "@multica/core/agents";
+@@ -87,6 +88,12 @@ export function isQoderLocator(
+  * manages the connection directly instead of listing harnesses on a machine.
+  */
+ export function QoderDetailPage() {
++  const personal = useFeatureEnabled("personal_workspace");
++  if (personal) return null;
++  return <CloudDetailPage />;
++}
++
++function CloudDetailPage() {
+   const { t } = useT("runtimes");
+   const wsId = useWorkspaceId();
+   const paths = useWorkspacePaths();
+diff --git a/packages/views/runtimes/components/runtime-detail-page.tsx b/packages/views/runtimes/components/runtime-detail-page.tsx
+index a74701b..910ee91 100644
+--- a/packages/views/runtimes/components/runtime-detail-page.tsx
++++ b/packages/views/runtimes/components/runtime-detail-page.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import { useCallback, useEffect, useMemo, useState } from "react";
++import type {} from "@multica/core/config/edition";
+ import {
+   AlertCircle,
+   MoreHorizontal,
+@@ -301,9 +302,9 @@ export function RuntimeDetailPage({
+   }
+ 
+   const Icon = machineIcon(machine);
+-  const updateRuntime = machineUpdateRuntime(machine, currentUserId, isAdmin);
+   const daemonActions = machine.isCurrent ? localMachineActions : null;
+-  const hasCliInfo = machineHasCliInfo(machine, updateRuntime);
++  const hasCliInfo = !globalThis.MULTICA_PERSONAL_BUILD &&
++    machineHasCliInfo(machine, machineUpdateRuntime(machine, currentUserId, isAdmin));
+   const summary = [
+     machine.subtitle,
+     machine.cliVersion ? `CLI ${machine.cliVersion}` : null,
+diff --git a/packages/views/runtimes/components/runtime-profiles-dialog.tsx b/packages/views/runtimes/components/runtime-profiles-dialog.tsx
+index 43805e6..66c5a62 100644
+--- a/packages/views/runtimes/components/runtime-profiles-dialog.tsx
++++ b/packages/views/runtimes/components/runtime-profiles-dialog.tsx
+@@ -5,7 +5,6 @@ import type { FormEvent } from "react";
+ import {
+   ChevronDown,
+   ChevronLeft,
+-  ExternalLink,
+   Loader2,
+   Pencil,
+   Plus,
+@@ -64,7 +63,6 @@ import {
+   type RuntimeCatalogSections,
+ } from "./runtime-profile-catalog";
+ import { useT } from "../../i18n";
+-import { customRuntimeDocsHref } from "./runtime-docs";
+ 
+ // The dialog runs in two surfaces that swap inside one Popup:
+ //   - "browse": custom-first master list + adaptive detail
+@@ -91,7 +89,7 @@ export function RuntimeProfilesDialog({
+   onProfileCreated?: (profile: RuntimeProfile) => void;
+   onClose: () => void;
+ }) {
+-  const { t, i18n } = useT("runtimes");
++  const { t } = useT("runtimes");
+   const { data: profiles = [], isLoading } = useQuery(
+     runtimeProfileListOptions(wsId),
+   );
+@@ -119,7 +117,6 @@ export function RuntimeProfilesDialog({
+     entries.find((entry) => entry.id === selectedId) ?? null;
+   const openCreateForm = () =>
+     setState({ surface: "form", mode: "create", step: "family" });
+-  const docsHref = customRuntimeDocsHref(i18n.language);
+ 
+   return (
+     <Dialog open onOpenChange={(open) => !open && onClose()}>
+@@ -180,16 +177,7 @@ export function RuntimeProfilesDialog({
+                     machine: machineName ?? t(($) => $.profiles.this_machine),
+                   })
+                 : t(($) => $.profiles.dialog_description)}
+-            </span>{" "}
+-            <a
+-              href={docsHref}
+-              target="_blank"
+-              rel="noopener noreferrer"
+-              className="mt-1 inline-flex items-center gap-1 rounded-sm font-medium text-foreground underline underline-offset-2 transition-colors hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+-            >
+-              {t(($) => $.profiles.learn_more)}
+-              <ExternalLink aria-hidden="true" className="h-3 w-3" />
+-            </a>
++            </span>
+           </DialogDescription>
+         </DialogHeader>
+ 
+diff --git a/packages/views/runtimes/components/runtimes-page.tsx b/packages/views/runtimes/components/runtimes-page.tsx
+index d595891..1f30b03 100644
+--- a/packages/views/runtimes/components/runtimes-page.tsx
++++ b/packages/views/runtimes/components/runtimes-page.tsx
+@@ -85,6 +85,7 @@ import { useNavigation } from "../../navigation";
+ import { useRestoredScrollRef } from "../../platform/scroll-restoration";
+ import { getMikaOnboarding, pickContentLang } from "../../onboarding/templates";
+ import { qoderOptions } from "@multica/core/runtimes/qoder";
++import { useFeatureEnabled } from "@multica/core/config";
+ import { QODER_RUNTIME_LOCATOR } from "./qoder-detail-page";
+ import { RemoteRuntimeDialog } from "./remote-runtime-dialog";
+ import { ConnectRemoteDialog } from "./connect-remote-dialog";
+@@ -175,12 +176,14 @@ export function RuntimesPage({
+   bootstrapping,
+ }: RuntimesPageProps = {}) {
+   const { t } = useT("runtimes");
++  const personal = useFeatureEnabled("personal_workspace");
++  if (personal) localDaemonId = "mac-native-local";
+   const isAuthLoading = useAuthStore((state) => state.isLoading);
+   const currentUserId = useAuthStore((state) => state.user?.id);
+   const wsId = useWorkspaceId();
+   const qc = useQueryClient();
+   const paths = useWorkspacePaths();
+-  const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
++  const { data: qoderConnection, isLoading: qoderLoading } = useQuery({ ...qoderOptions(wsId), enabled: !!wsId && !personal });
+   const navigation = useNavigation();
+   const [qoderDialogOpen, setQoderDialogOpen] = useState(false);
+   const [showConnectDialog, setShowConnectDialog] = useState(false);
+@@ -260,7 +263,7 @@ export function RuntimesPage({
+   const listLoading = isAuthLoading || runtimesLoading || profilesLoading;
+ 
+   const isDesktop = hasLocalMachine === true;
+-  const qoder = qoderConnection ?? null;
++  const qoder = personal ? null : qoderConnection ?? null;
+   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
+   // Qoder's runtime registers like a machine, but it is listed once, as a
+   // cloud service — never as a machine, even when this server cannot run
+@@ -292,12 +295,12 @@ export function RuntimesPage({
+     qoder !== null &&
+     (statusFilter === "all" ||
+       (qoderConfigured && matchesStatus(qoderIsOnline(qoder))));
+-  const visibleComingSoon = statusFilter === "all" ? COMING_SOON_SERVICES : [];
++  const visibleComingSoon = !personal && statusFilter === "all" ? COMING_SOON_SERVICES : [];
+   const showThisComputerRow =
+-    !filtering && !isDesktop && machineList.length === 0;
+-  const showAddMachineRow = !filtering && machineList.length === 0;
++    !personal && !filtering && !isDesktop && machineList.length === 0;
++  const showAddMachineRow = !personal && !filtering && machineList.length === 0;
+   const showIntro =
+-    !listLoading &&
++    !personal && !listLoading &&
+     !qoderLoading &&
+     !filtering &&
+     !isDesktop &&
+@@ -456,12 +459,12 @@ export function RuntimesPage({
+           count: machineList.length,
+           rows: machineRows,
+         },
+-        {
++        ...(!personal ? [{
+           key: "cloud",
+           label: t(($) => $.page.groups.cloud.title),
+           count: configuredCloudCount,
+           rows: cloudRows,
+-        },
++        }] : []),
+       ];
+   const rowHref = (row: RuntimeRow) =>
+     row.kind === "machine"
+@@ -486,7 +489,7 @@ export function RuntimesPage({
+             }))}
+           />
+         }
+-        actions={<AddRuntimeMenu {...addMenuProps} />}
++        actions={!personal && <AddRuntimeMenu {...addMenuProps} />}
+       />
+ 
+       {showIntro ? (
+diff --git a/packages/views/runtimes/components/update-section.tsx b/packages/views/runtimes/components/update-section.tsx
+index 945b9b4..6341e68 100644
+--- a/packages/views/runtimes/components/update-section.tsx
++++ b/packages/views/runtimes/components/update-section.tsx
+@@ -10,6 +10,7 @@ import {
+ } from "@multica/ui/icons";
+ import { Button } from "@multica/ui/components/ui/button";
+ import { api, ApiError } from "@multica/core/api";
++import type {} from "@multica/core/config/edition";
+ import type { RuntimeUpdate, RuntimeUpdateStatus } from "@multica/core/types";
+ import { useT } from "../../i18n";
+ 
+@@ -21,6 +22,7 @@ let cachedLatestVersion: string | null = null;
+ let cachedAt = 0;
+ 
+ async function fetchLatestVersion(): Promise<string | null> {
++  if (globalThis.MULTICA_PERSONAL_BUILD) return null;
+   if (cachedLatestVersion && Date.now() - cachedAt < CACHE_TTL_MS) {
+     return cachedLatestVersion;
+   }
+diff --git a/packages/views/settings/components/account-tab.tsx b/packages/views/settings/components/account-tab.tsx
+index 38056e5..e1c987c 100644
+--- a/packages/views/settings/components/account-tab.tsx
++++ b/packages/views/settings/components/account-tab.tsx
+@@ -88,7 +88,7 @@ export function AccountTab() {
+   });
+ 
+   return (
+-    <SettingsTab title={t(($) => $.page.tabs.profile)} scope="account">
++    <SettingsTab title={t(($) => $.page.tabs.profile)}>
+       <SettingsSection
+         title={t(($) => $.account.section_profile)}
+         action={
+diff --git a/packages/views/settings/components/appearance-tab.tsx b/packages/views/settings/components/appearance-tab.tsx
+index a3d6251..239dfd3 100644
+--- a/packages/views/settings/components/appearance-tab.tsx
++++ b/packages/views/settings/components/appearance-tab.tsx
+@@ -5,7 +5,6 @@ import { useShallow } from "zustand/react/shallow";
+ import { useQuery } from "@tanstack/react-query";
+ import { toast } from "sonner";
+ import {
+-  BookOpen,
+   ChevronDown,
+   Copy,
+   FileArchive,
+@@ -89,8 +88,6 @@ import { storeThemeState, storeThemesOptions } from "@multica/core/appearance/th
+ import { useConfigStore } from "@multica/core/config";
+ import { useLocale, useT } from "../../i18n";
+ import { SegmentedToggle } from "../../common/segmented-toggle";
+-import { docsLocalePrefix } from "../../common/docs-locale";
+-import { openExternal } from "../../platform/open-external";
+ import { themeFolderAPI } from "../../platform/theme-folder";
+ import { useThemeInstallDialog } from "../../common/theme-install-dialog";
+ import { ThemesButton, useStoreThemeInstall } from "./themes-dialog";
+@@ -348,10 +345,6 @@ function useThemeImport(): ThemeImport {
+   return { chooseZip: () => zipRef.current?.click(), chooseFolder: () => folderRef.current?.click(), element };
+ }
+ 
+-function themeGuideUrl(language: string): string {
+-  return `https://multica.ai/docs${docsLocalePrefix(language)}/developers/themes`;
+-}
+-
+ function downloadFile(data: Uint8Array<ArrayBuffer>, name: string, type: string) {
+   const url = URL.createObjectURL(new Blob([data], { type }));
+   const link = document.createElement("a");
+@@ -427,7 +420,6 @@ function StoreThemesRow() {
+  */
+ function OwnThemeRow({ theme }: { theme: Theme }) {
+   const { t } = useT("settings");
+-  const locale = useLocale();
+   const themeLabelFor = useThemeLabel();
+   const importer = useThemeImport();
+   const install = useInstalledThemesStore((s) => s.install);
+@@ -476,16 +468,6 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
+       anchor="theme-import"
+     >
+       <div className="flex items-center gap-2">
+-        <Button
+-          variant="ghost"
+-          size="icon-sm"
+-          className="text-muted-foreground"
+-          onClick={() => openExternal(themeGuideUrl(locale))}
+-          aria-label={t(($) => $.appearance.tools.guide)}
+-          title={t(($) => $.appearance.tools.guide)}
+-        >
+-          <BookOpen />
+-        </Button>
+         {folder ? (
+           <Button
+             variant="ghost"
+diff --git a/packages/views/settings/components/code-tab.tsx b/packages/views/settings/components/code-tab.tsx
+index 0ce6d0e..eaeb857 100644
+--- a/packages/views/settings/components/code-tab.tsx
++++ b/packages/views/settings/components/code-tab.tsx
+@@ -299,7 +299,7 @@ export function CodeTab() {
+               <>
+                 {t(($) => $.github.feature_co_author_description_prefix)}{" "}
+                 <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
+-                  {"Co-authored-by: multica-agent <github@multica.ai>"}
++                  {"Co-authored-by: multica-agent <agent@localhost>"}
+                 </code>
+                 {t(($) => $.github.feature_co_author_description_suffix)}
+               </>
+diff --git a/packages/views/settings/components/settings-page.tsx b/packages/views/settings/components/settings-page.tsx
+index cef9621..c732e88 100644
+--- a/packages/views/settings/components/settings-page.tsx
++++ b/packages/views/settings/components/settings-page.tsx
+@@ -7,10 +7,8 @@ import {
+   CreditCard,
+   FolderGit2,
+   Keyboard,
+-  KeyRound,
+   ListPlus,
+   Lock,
+-  MessagesSquare,
+   Mic,
+   Palette,
+   Search,
+@@ -40,11 +38,9 @@ import { useRestoredScrollRef } from "../../platform/scroll-restoration";
+ import { AccountTab } from "./account-tab";
+ import { PreferencesTab } from "./preferences-tab";
+ import { AppearanceTab } from "./appearance-tab";
+-import { TokensTab } from "./tokens-tab";
+ import { WorkspaceTab } from "./workspace-tab";
+ import { MembersTab } from "./members-tab";
+ import { CodeTab } from "./code-tab";
+-import { ChannelsTab } from "./channels-tab";
+ import { NotificationsTab } from "./notifications-tab";
+ import { LabelsTab } from "./labels-tab";
+ import { WorkflowsTab } from "../../workflows/workflows-tab";
+@@ -136,6 +132,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+   const paths = useWorkspacePaths();
+   const listCollapsed = useListColumnCollapsed();
+   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
++  const personal = useFeatureEnabled("personal_workspace");
+   const billingEnabled = useFeatureEnabled(
+     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+     false,
+@@ -185,7 +182,6 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+             ...(voiceInputAvailable
+               ? [entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />)]
+               : []),
+-            entry("tokens", t(($) => $.page.tabs.tokens), KeyRound, <TokensTab />),
+           ],
+         },
+       ],
+@@ -201,10 +197,10 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+             entry("workspace", t(($) => $.page.tabs.general), Settings, <WorkspaceTab />, {
+               adminOnly: true,
+             }),
+-            entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
++            ...(personal ? [] : [entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
+               adminOnly: true,
+-            }),
+-            ...(billingEnabled
++            })]),
++            ...(billingEnabled && !personal
+               ? [
+                   entry(
+                     "billing",
+@@ -242,19 +238,13 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+             ),
+           ],
+         },
+-        {
++        ...(personal ? [] : [{
+           key: "connections",
+           label: t(($) => $.page.groups.connections),
+           entries: [
+             entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
+               adminOnly: true,
+             }),
+-            entry(
+-              "channels",
+-              t(($) => $.page.tabs.channels),
+-              MessagesSquare,
+-              <ChannelsTab />,
+-            ),
+             entry("mcp", t(($) => $.page.tabs.mcp), Server, <McpTab />, {
+               adminOnly: true,
+             }),
+@@ -266,7 +256,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+                 ]
+               : []),
+           ],
+-        },
++        }]),
+       ],
+     },
+     ...(extraDeviceTabs.length
+diff --git a/packages/views/settings/components/use-settings-search-index.ts b/packages/views/settings/components/use-settings-search-index.ts
+index c263bf8..7a39fd6 100644
+--- a/packages/views/settings/components/use-settings-search-index.ts
++++ b/packages/views/settings/components/use-settings-search-index.ts
+@@ -7,7 +7,6 @@ import { notificationPreferenceOptions } from "@multica/core/notification-prefer
+ import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
+ import { useT } from "../../i18n";
+ import type { SettingsSearchEntry } from "./settings-search";
+-import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
+ import { browserNotificationSettingAvailable } from "./browser-notification-setting";
+ 
+ const NOTIFICATION_GROUPS = [
+@@ -239,11 +238,6 @@ export function useSettingsSearchIndex(
+             },
+           ]
+         : []),
+-      {
+-        tab: "tokens",
+-        title: t(($) => $.page.tabs.tokens),
+-        description: t(($) => $.tokens.purpose),
+-      },
+       {
+         tab: "shortcuts",
+         title: t(($) => $.page.tabs.shortcuts),
+@@ -384,12 +378,6 @@ export function useSettingsSearchIndex(
+         title: t(($) => $.pr_merge_status.label),
+         description: t(($) => $.pr_merge_status.description),
+       },
+-      ...CHANNEL_INTEGRATIONS.map((channel) => ({
+-        tab: "channels",
+-        integration: channel,
+-        title: t(($) => $[channel].section_title),
+-        description: t(($) => $[channel].page_description),
+-      })),
+       {
+         tab: "mcp",
+         title: t(($) => $.page.tabs.mcp),
+diff --git a/packages/views/skills/components/create-skill-dialog.tsx b/packages/views/skills/components/create-skill-dialog.tsx
+index 3e7ede6..581fe0b 100644
+--- a/packages/views/skills/components/create-skill-dialog.tsx
++++ b/packages/views/skills/components/create-skill-dialog.tsx
+@@ -992,9 +992,6 @@ export function CreateSkillDialog({
+             onChooseArchive={openArchivePicker}
+           />
+         )}
+-        {method === "url" && (
+-          <UrlForm onCreated={handleCreated} onCancel={onClose} />
+-        )}
+         {method === "runtime" && (
+           <RuntimeLocalSkillImportPanel
+             onImported={handleCreated}
+diff --git a/packages/views/skills/components/skill-detail-page.tsx b/packages/views/skills/components/skill-detail-page.tsx
+index d2e7c95..fdc4c45 100644
+--- a/packages/views/skills/components/skill-detail-page.tsx
++++ b/packages/views/skills/components/skill-detail-page.tsx
+@@ -1260,7 +1260,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
+         onOpenChange={setShowAddToAgents}
+       />
+ 
+-      <RefreshSkillDialog
++      {canRefresh && <RefreshSkillDialog
+         skill={skill}
+         origin={origin}
+         wsId={wsId}
+@@ -1275,7 +1275,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
+             exact: true,
+           });
+         }}
+-      />
++      />}
+     </div>
+   );
+ }
+diff --git a/packages/views/skills/components/skill-list-actions.tsx b/packages/views/skills/components/skill-list-actions.tsx
+index b202f54..0a9d298 100644
+--- a/packages/views/skills/components/skill-list-actions.tsx
++++ b/packages/views/skills/components/skill-list-actions.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import { useState } from "react";
++import type {} from "@multica/core/config/edition";
+ import {
+   Check,
+   ChevronRight,
+@@ -777,7 +778,7 @@ export function SkillBatchToolbar({
+           {t(($) => $.actions.add_to_agent)}
+         </Button>
+ 
+-        {updatable.length > 0 ? (
++        {!globalThis.MULTICA_PERSONAL_BUILD && (updatable.length > 0 ? (
+           updateButton
+         ) : (
+           <Tooltip>
+@@ -788,7 +789,7 @@ export function SkillBatchToolbar({
+               {t(($) => $.actions.update_none)}
+             </TooltipContent>
+           </Tooltip>
+-        )}
++        ))}
+ 
+         {allDeletable ? (
+           deleteButton
+@@ -810,14 +811,14 @@ export function SkillBatchToolbar({
+         open={addOpen}
+         onOpenChange={setAddOpen}
+       />
+-      <UpdateSkillsDialog
++      {!globalThis.MULTICA_PERSONAL_BUILD && <UpdateSkillsDialog
+         rows={updatable}
+         skippedCount={rows.length - updatable.length}
+         ctx={ctx}
+         open={updateOpen}
+         onOpenChange={setUpdateOpen}
+         onUpdated={onClear}
+-      />
++      />}
+       <DeleteSkillsDialog
+         rows={rows}
+         ctx={ctx}
+diff --git a/packages/views/skills/components/skill-list-controls.tsx b/packages/views/skills/components/skill-list-controls.tsx
+index 66afc8d..d89a5e6 100644
+--- a/packages/views/skills/components/skill-list-controls.tsx
++++ b/packages/views/skills/components/skill-list-controls.tsx
+@@ -309,7 +309,6 @@ export function SkillFilterMenu({
+ export const SKILL_CREATE_METHODS: { key: CreateSkillMethod; icon: typeof Plus }[] = [
+   { key: "manual", icon: Plus },
+   { key: "local", icon: FolderOpen },
+-  { key: "url", icon: Download },
+   { key: "runtime", icon: HardDrive },
+ ];
+ 
+diff --git a/packages/views/skills/lib/origin.ts b/packages/views/skills/lib/origin.ts
+index 1427fe0..670f165 100644
+--- a/packages/views/skills/lib/origin.ts
++++ b/packages/views/skills/lib/origin.ts
+@@ -1,4 +1,5 @@
+ import type { Skill, SkillSummary } from "@multica/core/types";
++import type {} from "@multica/core/config/edition";
+ 
+ /**
+  * Discriminated view over `Skill.config.origin` — the JSONB blob the backend
+@@ -38,6 +39,7 @@ export function readOrigin(skill: SkillSummary): OriginInfo {
+  * enforces the same rule on `POST /api/skills/:id/refresh`.
+  */
+ export function isRefreshableOrigin(origin: OriginInfo): boolean {
++  if (globalThis.MULTICA_PERSONAL_BUILD) return false;
+   return (
+     (origin.type === "github" || origin.type === "skills_sh" || origin.type === "clawhub") &&
+     typeof origin.source_url === "string" &&
+@@ -71,7 +73,7 @@ const ORIGIN_SOURCE_HOSTS: Partial<Record<OriginInfo["type"], readonly string[]>
+  * bare ClawHub slug), which are refreshable but meaningless as an `href`.
+  */
+ export function originSourceUrl(origin: OriginInfo | null): string | null {
+-  if (!origin) return null;
++  if (globalThis.MULTICA_PERSONAL_BUILD || !origin) return null;
+   const hosts = ORIGIN_SOURCE_HOSTS[origin.type];
+   if (!hosts) return null;
+   if (typeof origin.source_url !== "string" || origin.source_url.length === 0) {
+diff --git a/packages/views/whats-new/heroes.tsx b/packages/views/whats-new/heroes.tsx
+index 57a9897..9de2597 100644
+--- a/packages/views/whats-new/heroes.tsx
++++ b/packages/views/whats-new/heroes.tsx
+@@ -1,7 +1,6 @@
+ "use client";
+ 
+ import { useState, type CSSProperties, type ReactNode } from "react";
+-import { QRCode } from "react-qr-code";
+ import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
+ import { createShortcutChord } from "@multica/core/shortcuts";
+ import {
+@@ -564,9 +563,6 @@ function WeixinArt() {
+       <Surface className="top-4 left-6 w-[14rem]">
+         <div className="flex flex-col items-center px-4 pt-3 pb-6 text-center">
+           <span className="text-label font-semibold">{t(($) => $.channels.connect_title)}</span>
+-          <div className="mt-2.5 grid size-20 place-items-center rounded-md border bg-white">
+-            <QRCode value="https://multica.ai" size={64} />
+-          </div>
+           <span className="mt-2 text-caption text-muted-foreground">{t(($) => $.weixin.scan_hint)}</span>
+         </div>
+       </Surface>
+diff --git a/Dockerfile.web b/Dockerfile.web
+index 32e7e82..5b3aa88 100644
+--- a/Dockerfile.web
++++ b/Dockerfile.web
+@@ -51,11 +51,25 @@ COPY packages/ packages/
+ RUN pnpm install --frozen-lockfile --offline
+ 
+ ARG NEXT_PUBLIC_APP_VERSION=dev
++ARG NEXT_PUBLIC_MULTICA_PERSONAL=0
++ENV NEXT_PUBLIC_MULTICA_PERSONAL=$NEXT_PUBLIC_MULTICA_PERSONAL
++ENV NEXT_TELEMETRY_DISABLED=1
+ ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
+ ENV STANDALONE=true
+ 
+ # Build the web app (standalone output for minimal runtime)
+-RUN pnpm --filter @multica/web build
++RUN if [ "$NEXT_PUBLIC_MULTICA_PERSONAL" = 1 ]; then \
++      cd /app/apps/web/app && \
++      rm -r dingtalk lark slack telegram wecom '(landing)' auth billing join llms.txt \
++        '(auth)/invitations' '(auth)/invite' '(auth)/onboarding' '(auth)/workspaces' \
++        '[workspaceSlug]/(dashboard)/apps' && \
++      rm sitemap.ts robots.ts sitemap.test.ts robots.test.ts && \
++      cp /app/packages/core/analytics/personal.ts /app/packages/core/analytics/index.ts && \
++      cp ../proxy.personal.ts ../proxy.ts && \
++      printf '%s\n' 'export { PersonalEntry as default } from "@/features/auth/personal-entry";' \
++        | tee page.tsx > '(auth)/login/page.tsx'; \
++    fi
++RUN --network=none pnpm --filter @multica/web build
+ 
+ # --- Runtime ---
+ FROM node:22.23.4-alpine AS runner

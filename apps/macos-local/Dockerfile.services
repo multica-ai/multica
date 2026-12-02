@@ -1,0 +1,15 @@
+FROM golang:1.27.4-alpine AS services
+RUN apk add --no-cache git
+WORKDIR /src
+COPY server/go.mod server/go.sum ./server/
+RUN cd server && go mod download
+COPY server/ ./server/
+COPY macos-local/references/ /src/server/internal/service/builtin_skills/multica-platform/references/
+WORKDIR /src/server
+ENV CGO_ENABLED=0 GOOS=darwin GOARCH=arm64
+RUN go build -tags personal -trimpath -ldflags="-s -w" -o /out/api ./cmd/server && \
+    go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate && \
+    go build -tags personal -trimpath -ldflags="-s -w" -o /out/multica ./cmd/multica
+
+FROM scratch
+COPY --from=services /out/ /
