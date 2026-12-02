@@ -29,8 +29,7 @@
       "other_machine": "Outra máquina ou servidor",
       "other_machine_hint": "Execute dois comandos nessa máquina",
       "cloud_services": "Serviços na nuvem",
-      "qoder_manage_hint": "Conectado · gerenciar conexão",
-      "cloud_runtime_hint": "Provisione um nó na nuvem hospedado pelo Multica"
+      "qoder_manage_hint": "Conectado · gerenciar conexão"
     },
     "columns": {
       "name": "Nome",
@@ -270,43 +269,6 @@
     "success_description": "Máquina conectada. Agora você pode criar um agente.",
     "view_runtime": "Ver runtime",
     "create_agent": "Criar um agente"
-  },
-  "cloud_runtime": {
-    "action": "Runtime na nuvem",
-    "title": "Runtime na nuvem",
-    "description": "Crie um runtime na nuvem.",
-    "create_title": "Novo nó",
-    "nodes_title": "Nós na nuvem",
-    "refresh": "Atualizar",
-    "nodes_empty": "Nenhum nó na nuvem",
-    "nodes_failed": "Runtime na nuvem indisponível",
-    "nodes_failed_hint": "Não foi possível carregar os nós na nuvem. Tente novamente.",
-    "node_fallback_name": "Nó na nuvem",
-    "create": "Criar nó",
-    "creating": "Criando...",
-    "cancel": "Cancelar",
-    "toast_created": "Nó de runtime na nuvem criado",
-    "toast_create_failed": "Falha ao criar o nó de runtime na nuvem",
-    "delete": "Excluir nó",
-    "delete_confirm": "Tem certeza de que deseja excluir este nó na nuvem? Esta ação não pode ser desfeita.",
-    "toast_deleted": "Nó na nuvem excluído",
-    "toast_delete_failed": "Falha ao excluir o nó na nuvem",
-    "fields": {
-      "name": "Nome",
-      "instance_type": "Tipo de instância",
-      "region": "Região",
-      "disk_size": "Tamanho do disco (GiB)",
-      "image_id": "ID da imagem (AMI)",
-      "subnet_id": "ID da sub-rede",
-      "key_name": "Par de chaves SSH"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "disk_size_invalid": "O tamanho do disco deve ser um número inteiro positivo"
-    }
   },
   "update": {
     "cli_version_label": "Versão da CLI:",
@@ -671,10 +633,6 @@
       "remote": {
         "title": "Outra máquina, dois comandos",
         "description": "Instale a CLI em um servidor ou outro computador e execute multica setup para conectá-lo."
-      },
-      "cloud": {
-        "title": "Ou use um nó na nuvem",
-        "description": "Prefere não gerenciar máquinas? Crie um nó na nuvem hospedado pelo Multica."
       }
     },
     "art": {

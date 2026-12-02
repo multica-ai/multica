@@ -871,7 +871,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 // This allows cookie-authenticated browser sessions to obtain a bearer token
 // that can be handed off to the CLI via the cli_callback redirect.
 //
-// Machine credentials (mat_ task tokens, mcn_ cloud-node PATs) are refused
+// Machine credentials (mat_ task tokens) are refused
 // here as well as at the router (MUL-8154), so a route refactor cannot turn
 // a scoped agent credential into a long-lived session.
 func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
