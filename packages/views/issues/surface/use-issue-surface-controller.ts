@@ -20,7 +20,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
 import { statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
-import { dateOnlyToLocalDate, todayDateOnly } from "@multica/core/issues/date";
+import { todayDateOnly } from "@multica/core/issues/date";
 import { useIssueUnreadIds } from "@multica/core/issues/unread";
 import {
   advancedFilterToTableQuery,
@@ -57,6 +57,7 @@ import {
   effectiveNegatedFilters,
   propertyIdFromViewKey,
 } from "@multica/core/issues/stores/view-store";
+import { issueDateFilterRange } from "@multica/core/issues/stores/date-filter";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useAuthStore } from "@multica/core/auth";
 import { agentListOptions, involvedSquadIdsOptions } from "@multica/core/workspace/queries";
@@ -169,22 +170,13 @@ export interface IssueSurfaceController {
   ) => void;
 }
 
-function issueDateFilterToApiParams(filter: IssueDateFilter | null) {
-  if (!filter) return {};
-
-  const from = dateOnlyToLocalDate(filter.from);
-  const to = dateOnlyToLocalDate(filter.to);
-  if (!from || !to) return {};
-
-  const start = from <= to ? from : to;
-  const endSource = from <= to ? to : from;
-  const end = new Date(endSource);
-  end.setDate(end.getDate() + 1);
-
+function issueDateFilterToApiParams(filter: IssueDateFilter | null, today: string) {
+  const range = filter ? issueDateFilterRange(filter, today) : null;
+  if (!range) return {};
   return {
-    date_field: filter.field,
-    date_start: start.toISOString(),
-    date_end: end.toISOString(),
+    date_field: range.field,
+    date_start: range.start,
+    date_end: range.end,
   };
 }
 
@@ -392,9 +384,12 @@ export function useIssueSurfaceController({
     [createDefaults, queryPlan.createDefaults],
   );
 
+  // A preset resolves against the viewer's current day, so its range moves
+  // with the calendar; a custom range never does.
+  const dateToday = todayDateOnly();
   const dateParams = useMemo(
-    () => issueDateFilterToApiParams(dateFilter),
-    [dateFilter],
+    () => issueDateFilterToApiParams(dateFilter, dateToday),
+    [dateFilter, dateToday],
   );
   const effectivePropertyFilters = useMemo(() => {
     // While the catalog is still loading (or errored), persisted filters are

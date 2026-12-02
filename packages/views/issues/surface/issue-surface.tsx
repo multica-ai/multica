@@ -51,6 +51,7 @@ import { useWarmRoute } from "../../navigation";
 import { IssueContextMenuProvider } from "../actions";
 import { IssueSurfaceActionsProvider } from "./actions-context";
 import { IssuePeekHost } from "../components/issue-peek";
+import { IssueCursorProvider } from "./issue-cursor";
 import { IssueSurfaceSelectionProvider } from "./selection-context";
 import { ColumnStatusesProvider } from "./column-statuses-context";
 import type { IssueCreateDefaults, IssueSurfaceProps } from "./types";
@@ -378,6 +379,11 @@ function IssueSurfaceContent({
             />
           )
         ) : (
+          <IssueCursorProvider
+            issues={controller.viewMode === "table" ? tableLoadedIssues : issues}
+            selectable={shouldShowBatchToolbar && controller.viewMode !== "board"}
+            enabled={controller.viewMode === "list" || controller.viewMode === "table" || controller.viewMode === "board"}
+          >
           <div className={cn("flex flex-col flex-1 min-h-0", contentClassName)}>
             {controller.viewMode === "board" && (
               <BoardView
@@ -434,6 +440,7 @@ function IssueSurfaceContent({
               />
             )}
           </div>
+          </IssueCursorProvider>
         )}
         </IssuePeekHost>
         {shouldShowBatchToolbar && (
@@ -496,25 +503,17 @@ function FilteredEmptyState() {
   const { t } = useT("issues");
   const clearFilters = useViewStore((s) => s.clearFilters);
   const resetFiltersTo = useViewStore((s) => s.resetFiltersTo);
-  const setDateFilter = useViewStore((s) => s.setDateFilter);
   // Inside a saved view "clear" returns to the view's own conditions — the
   // baseline is not clearable from here (only the edit dialog changes it).
   const baseline = useViewBaseline();
-  const handleClear = baseline
-    ? () => {
-        resetFiltersTo(baseline.raw);
-        setDateFilter(null);
-      }
-    : clearFilters;
+  const handleClear = baseline ? () => resetFiltersTo(baseline.raw) : clearFilters;
   const baselineQuery = useMemo(
     () => (baseline ? issueViewSeedDefinition({ query: { ...baseline.raw }, display: {} }).query : null),
     [baseline],
   );
   // Only the view's own conditions are on, so there is nothing to clear.
   const atBaseline = useViewStore(
-    // Date intervals are user filters, but intentionally live outside the
-    // saved-view definition and its baseline snapshot.
-    (s) => !s.dateFilter && !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
+    (s) => !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
   );
 
   return (

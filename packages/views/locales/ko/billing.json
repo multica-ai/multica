@@ -104,6 +104,9 @@
       "unit_price_month": "사용자 좌석당 월 {{price}}",
       "unit_price_year_monthly": "사용자 좌석당 월 {{price}}, 연간 결제",
       "unit_price_year": "사용자 좌석당 연 {{price}}",
+      "launch_discount_badge": "{{percent}}% 할인",
+      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{percent}}% 할인",
+      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{percent}}% 할인",
       "price_at_checkout": "결제 시 활성 사용자 멤버 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
       "recommended": "추천",
       "features": {
@@ -345,6 +348,28 @@
         "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Pro 또는 Business가 필요합니다."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "멤버 기준 요금, 에이전트와 런타임은 무제한",
+    "intro": "Multica Cloud에 Free, Pro, Business 세 가지 요금제가 생겼습니다. 에이전트, 런타임, 직접 시작한 실행은 모든 요금제에서 무제한입니다.",
+    "trial_title_other": "{{workspace}}에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
+    "trial_title_without_name_other": "이 워크스페이스에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
+    "trial_body": "카드가 필요 없습니다. 비공개 프로젝트, 멤버 단위 접근 권한, 팀 앱 계정을 바로 쓸 수 있습니다.",
+    "unchanged_title": "지금은 아무것도 바뀌지 않습니다",
+    "unchanged_body": "출시 후 몇 주 동안은 한도를 집계만 하고 제한하지 않습니다. 이 워크스페이스가 Free 한도를 넘으면 제한이 시작되기 전에 알려 드립니다.",
+    "discount_title_first_year": "출시 혜택: 첫해 {{percent}}% 할인",
+    "discount_title_yearly": "출시 혜택: {{percent}}% 할인",
+    "discount_body": "{{date}} 전에 Pro 또는 Business를 연간 결제로 구독하세요.",
+    "view_plans": "요금제 보기",
+    "later": "나중에",
+    "start": "Business 체험 시작",
+    "started_other": "{{count}}일 Business 체험이 시작되었습니다",
+    "unavailable_title": "이 워크스페이스는 체험을 시작할 수 없습니다",
+    "unavailable_body": "이미 체험했거나 유료 요금제를 사용 중입니다.",
+    "failed": "체험을 시작하지 못했습니다. 다시 시도해 주세요.",
+    "card_title": "Business 무료 체험",
+    "card_description_other": "카드 없이 {{count}}일 동안 Business를 쓸 수 있습니다. 체험이 끝나면 워크스페이스는 Free로 돌아갑니다."
   },
   "storage_limit": {
     "title": "{{filename}}을(를) 업로드하지 못했습니다",

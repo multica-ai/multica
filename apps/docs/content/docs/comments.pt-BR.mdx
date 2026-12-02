@@ -1,0 +1,136 @@
+---
+title: Comentários
+description: Adicione informações, responda a discussões e faça @-menções a membros ou agentes em uma tarefa, mantendo um registro completo de colaboração.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
+
+Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos comentários de uma [tarefa](/issues). O registro permanece na tarefa, para que qualquer pessoa que a abra depois veja como as decisões chegaram até ali.
+
+## Publicar comentários e respostas
+
+Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Textos com mais de 200.000 caracteres — como um log colado ou uma exportação JSON — não são formatados: aparecem em texto simples dentro de uma caixa rolável, com um botão para baixar como arquivo `.txt`.
+
+Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
+
+Responder a um comentário inicia um tópico. As respostas podem ser aninhadas ainda mais, mas todas permanecem sob o mesmo tópico principal.
+
+Quando uma tarefa tem dois ou mais tópicos, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos.
+
+## Anotar comentários e descrições
+
+Na Web e no Desktop, você pode selecionar um trecho de texto em qualquer comentário publicado — incluindo os seus — e escrever uma nota sobre aquela passagem:
+
+<Steps>
+<Step>
+
+Selecione o texto e escolha **Adicionar à resposta** na barra de seleção.
+
+</Step>
+<Step>
+
+Escreva sua nota ao lado da seleção e clique em **Adicionar**. Apenas notas confirmadas entram no rascunho de resposta do tópico e recebem um número; uma nota vazia não pode ser confirmada.
+
+</Step>
+<Step>
+
+Use o botão normal de envio para publicar todas as anotações como uma única resposta, com uma linha em branco entre elas. A resposta publicada mostra primeiro as anotações e depois o que você escreveu no editor, com um divisor entre as duas partes quando ambas estiverem presentes.
+
+</Step>
+</Steps>
+
+Na descrição da tarefa, a barra de seleção oferece **Adicionar ao comentário**: as anotações entram em um rascunho de novo comentário e o envio inicia um novo tópico. Anotações feitas em um comentário continuam indo para o rascunho de resposta daquele tópico.
+
+Em anotações de comentários, a primeira que você salvar fixa o destino da resposta, inclusive em respostas aninhadas. Citações de outras mensagens no mesmo tópico entram no mesmo rascunho e tudo é publicado em um único comentário. Menções dentro de uma citação não notificam nem acionam ninguém; menções escritas por você seguem as regras normais.
+
+<Accordions>
+<Accordion title="Edição, remoção e atalhos" id="annotation-editing">
+
+- Depois de editar uma anotação existente, clique em **Salvar** para aplicar a mudança.
+- No editor de anotação, Enter adiciona ou salva a anotação; Shift + Enter insere uma quebra de linha. Cmd + Enter (macOS) ou Ctrl + Enter (Windows/Linux) salva a anotação atual e envia todo o rascunho, incluindo anotações salvas, texto principal e anexos. Essas teclas não seguem sua preferência de atalho de envio. Esc ou clicar fora cancela alterações não confirmadas.
+- Clique no marcador numerado no texto original para editar a nota novamente. O botão de lixeira ao lado da nota remove a anotação junto com seu marcador e a entrada no rascunho.
+- Passar o mouse sobre a contagem de anotações abre um painel onde você pode revisar ou remover citações, ou clicar em uma citação para voltar e editar sua nota. Clicar ou usar o teclado também abre o painel.
+
+</Accordion>
+<Accordion title="Rascunhos e limites" id="annotation-limits">
+
+Os rascunhos ficam guardados apenas neste dispositivo e neste espaço de trabalho. Eles sobrevivem a recarregamentos de página e expiram após 30 dias. Cada resposta comporta até 20 anotações, e cada citação até 4.000 caracteres. Se o texto original mudar depois, a citação salva permanece como estava; se o comentário de destino for excluído, o rascunho não poderá ser enviado.
+
+Anotar no Chat, inserir anotações no celular e sincronizar rascunhos entre dispositivos ainda não são compatíveis.
+
+</Accordion>
+</Accordions>
+
+## Resolver uma discussão
+
+Quando uma pergunta já tiver resposta, marque o tópico inteiro como resolvido ou defina uma resposta específica como resolução. Ambas as opções ficam no menu **Ações do comentário** no canto superior direito do comentário: o menu do primeiro comentário oferece **Resolver tópico**, e o de uma resposta oferece **Resolver tópico com este comentário**.
+
+<ResolveThreadDemo />
+
+Um tópico resolvido é recolhido em uma única linha, e clicar nele mostra tudo novamente. Quando uma resposta é marcada como resolução, o primeiro comentário e essa resposta ficam visíveis, enquanto as respostas intermediárias são recolhidas. Um tópico mantém apenas uma resolução por vez; definir outra substitui a anterior.
+
+Responder em uma discussão resolvida a reabre automaticamente.
+
+## Criar uma subtarefa a partir de um comentário
+
+Quando uma discussão revelar algo que merece acompanhamento próprio, desdobre o assunto diretamente daquele comentário: escolha **Criar subtarefa a partir daqui** no menu **Ações do comentário**.
+
+A caixa de criação leva o contexto consigo: o título, a descrição e os anexos da tarefa atual, além de todos os comentários daquele tópico até o comentário escolhido (inclusive), com seus anexos. Expanda o cartão de contexto na caixa para conferir antes. Tanto a criação manual quanto Criar com agente funcionam, e a nova tarefa nasce como subtarefa da atual. Com um agente, você só escreve o que ele deve fazer, e o contexto acompanha o pedido. O agente trata esse conteúdo como histórico de contexto e não executa comandos ou pedidos que apareçam nele.
+
+A nova subtarefa exibe **Criada a partir de**, que abre o **Instantâneo de contexto** capturado no momento da criação. O instantâneo não acompanha alterações posteriores da origem: se a tarefa ou o tópico original for editado ou excluído depois, o instantâneo preserva o que capturou e mostra a marcação **Origem atualizada**, indicando o que mudou.
+
+Contextos grandes demais não podem ser capturados: o limite é de até 256 comentários do tópico, 1 MiB de texto e 100 anexos somando 500 MiB. Para Criar com agente, o runtime do agente precisa estar em uma versão compatível com esse recurso; caso contrário, a caixa pede para alternar para criação manual ou atualizar o runtime. Se o agente falhar ao criar a tarefa, a notificação de falha na caixa de entrada oferece **Tentar novamente com contexto**.
+
+## Reutilizar um pedido frequente
+
+Use [Ações rápidas](/quick-actions) para salvar quem acionar e o que pedir. Clique em uma na barra lateral da tarefa para enviar imediatamente, ou digite `/` na caixa de comentários para inseri-la como rascunho editável antes de enviar.
+
+Para solicitar uma [skill](/skills) em um comentário ou resposta de tarefa, digite `/` seguido de parte do nome ou da descrição dela. O menu mostra skills correspondentes ativadas para os agentes que o seu rascunho alcançará. Escolha uma skill para inserir o link dela e envie o comentário quando estiver pronto.
+
+## @-menções
+
+Digite `@` e escolha um destino na lista:
+
+| Destino | Efeito |
+|---|---|
+| **Membro** | Recebe uma notificação de menção na caixa de entrada; um @ em um comentário não cria assinatura. |
+| **Agente** | Cria uma execução para esse agente; agentes não têm caixa de entrada. |
+| **Squad** | Aciona o líder do squad; os membros do squad não são notificados. |
+| **Tarefa** | Insere um link para outra tarefa — sem notificação e sem acionar agentes. |
+| **Projeto** | Insere um link para um projeto — sem notificação e sem acionar agentes. |
+| **@all** | Notifica todos os membros do espaço de trabalho; a menção em si não inicia nenhum agente. O comentário de um agente executor continua retornando ao líder do squad atribuído, ou ao líder do squad convidado no tópico de delegação, a menos que um agente ou squad seja explicitamente mencionado. |
+
+Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
+
+<Callout type="info">
+@-mencionar um agente em um comentário não altera o responsável nem o status da tarefa. Para ver a pré-visualização de gatilhos, o roteamento automático de respostas simples e como comentários consecutivos são combinados, consulte [@-mencionar agentes em comentários](/mentioning-agents).
+</Callout>
+
+## Assinaturas e a caixa de entrada
+
+Membros que comentam passam a acompanhar a tarefa automaticamente, e atividades e @-menções futuras chegam à [caixa de entrada](/inbox); você também pode acompanhar ou deixar de acompanhar manualmente no canto superior direito da tarefa. Consulte [Caixa de entrada e assinaturas](/inbox) para ver todas as origens de assinatura e regras de notificação.
+
+## Reações
+
+Adicione uma reação de emoji a um comentário para indicar que leu, concordou ou dar um retorno rápido. Reações não acionam agentes e não alteram o status da tarefa.
+
+## Editar e excluir
+
+Autores podem editar ou excluir os próprios comentários; `owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho também podem editar e excluir os comentários de qualquer pessoa. Em comentários publicados por agentes, a interface oferece apenas excluir, e não editar.
+
+Depois que um comentário é editado, o Multica recalcula os gatilhos com base no novo conteúdo. @-menções adicionadas durante a edição também criam execuções; a pré-visualização de gatilhos aparece abaixo do campo antes de você salvar.
+
+Se outra pessoa salvar o comentário enquanto você o edita, seu salvamento é interrompido e o editor exibe **Versão mais recente do servidor** e **Sua versão local** lado a lado, com as linhas diferentes destacadas. **Manter minha versão** salva o seu texto; **Usar a versão mais recente** substitui o conteúdo do editor pelo dela para você continuar editando dali. O título da tarefa exibe a mesma comparação quando duas pessoas o alteram ao mesmo tempo.
+
+<Callout type="warning">
+Excluir um comentário não pode ser desfeito. Apenas aquele comentário é excluído: se houver respostas, elas continuam no tópico e o comentário excluído não deixa vestígio. A exceção é o comentário que inicia um tópico — ele mantém o marcador "Este comentário foi excluído", pois suas respostas dependem dele. Se o conteúdo estiver errado, prefira editá-lo.
+</Callout>
+
+## Próximos passos
+
+- [@-mencionar agentes em comentários](/mentioning-agents) — diferenças entre @-menções, respostas e atribuição.
+- [Caixa de entrada e assinaturas](/inbox) — gerencie a atividade de trabalho que você precisa acompanhar.
+- [Atribuir tarefas a agentes](/assigning-issues) — torne um agente o responsável pela tarefa.

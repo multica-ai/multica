@@ -26,10 +26,10 @@ const (
 // parseChatQuickActionsOutput parses the suggestion pass's raw output into
 // sanitized actions. The pass is instructed to emit {"actions":[...]}, but this
 // parser is deliberately lenient — models wrap output in code fences, drop the
-// wrapper, or lead with a sentence often enough that strict parsing would
-// silently drop good suggestions. Anything unparseable degrades to "no
-// suggestions"; this output never reaches the transcript, so there is nothing
-// to leak.
+// wrapper, lead with a sentence, or follow the JSON with stray tokens often
+// enough that strict parsing would silently drop good suggestions. Anything
+// unparseable degrades to "no suggestions"; this output never reaches the
+// transcript, so there is nothing to leak.
 func parseChatQuickActionsOutput(raw string) []protocol.ChatQuickAction {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -85,14 +85,40 @@ func unmarshalChatQuickActions(raw string) ([]protocol.ChatQuickAction, bool) {
 	var wrapper struct {
 		Actions []protocol.ChatQuickAction `json:"actions"`
 	}
-	if err := json.Unmarshal([]byte(raw), &wrapper); err == nil && wrapper.Actions != nil {
-		return sanitizeChatQuickActions(wrapper.Actions), true
+	if trailing, err := decodeFirstJSONValue(raw, &wrapper); err == nil && wrapper.Actions != nil {
+		return acceptChatQuickActions(wrapper.Actions, trailing)
 	}
 	var candidates []protocol.ChatQuickAction
-	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
+	trailing, err := decodeFirstJSONValue(raw, &candidates)
+	if err != nil {
 		return nil, false
 	}
-	return sanitizeChatQuickActions(candidates), true
+	return acceptChatQuickActions(candidates, trailing)
+}
+
+// acceptChatQuickActions sanitizes a decoded value and reports whether it
+// settles the parse. A value followed by more output only settles it when it
+// yields at least one action: an empty leading value says nothing about a
+// fenced block or bracket span later in the reply, so those still get tried.
+func acceptChatQuickActions(candidates []protocol.ChatQuickAction, trailing bool) ([]protocol.ChatQuickAction, bool) {
+	actions := sanitizeChatQuickActions(candidates)
+	if trailing && len(actions) == 0 {
+		return nil, false
+	}
+	return actions, true
+}
+
+// decodeFirstJSONValue decodes the first JSON value in raw into v and reports
+// whether anything other than whitespace follows it. json.Unmarshal rejects
+// trailing data, and GPT-6 Luna in JSON mode sometimes ends a complete, valid
+// object with a stray token and a second copy of the object; rejecting the
+// whole reply for that throws away three good suggestions.
+func decodeFirstJSONValue(raw string, v any) (trailing bool, err error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(v); err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(raw[dec.InputOffset():]) != "", nil
 }
 
 // splitChatQuickActions separates one reserved trailing quick-actions fence

@@ -1,0 +1,456 @@
+---
+title: Variáveis de ambiente
+description: Configurações comuns de servidor, armazenamento, integrações e runtimes para hospedar o Multica por conta própria.
+---
+
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+import { Callout } from "fumadocs-ui/components/callout";
+
+O Multica lê variáveis de ambiente na inicialização do processo. Depois de alterar alguma, reinicie o processo afetado da API, do frontend web ou do daemon. O comando `docker compose restart` do Docker Compose não relê `.env`; recrie os contêineres com `up -d` para que as alterações tenham efeito.
+
+Esta página agrupa configurações voltadas à implantação; variáveis de teste e variáveis internas de execução não são abordadas aqui. Para o passo a passo completo de implantação, veja o [início rápido self-hosted](/self-host-quickstart).
+
+## Configuração mínima para produção
+
+```dotenv
+DATABASE_URL=postgres://user:password@postgres:5432/multica?sslmode=require
+JWT_SECRET=<long-random-secret>
+APP_ENV=production
+FRONTEND_ORIGIN=https://multica.example.com
+MULTICA_APP_URL=https://multica.example.com
+MULTICA_PUBLIC_URL=https://api.multica.example.com
+```
+
+Você também precisa escolher um serviço de e-mail; caso contrário, códigos de verificação e convites são gravados apenas no log do servidor.
+
+<Callout type="warning">
+`JWT_SECRET` é obrigatório fora dos ambientes de desenvolvimento/teste permitidos (`development`, `dev`, `local`, `test`): quando `APP_ENV` está vazio ou definido como `production`, `prod`, `staging` ou qualquer outro valor, o backend recusa iniciar se `JWT_SECRET` estiver vazio ou for um placeholder conhecido (gere um com `openssl rand -hex 32`). Não defina `MULTICA_DEV_VERIFICATION_CODE`.
+</Callout>
+
+## API e banco de dados
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `DATABASE_URL` | banco `multica` local | String de conexão do PostgreSQL |
+| `DATABASE_MAX_CONNS` | `25` | Número máximo de conexões com o banco por processo da API |
+| `DATABASE_MIN_CONNS` | `5` | Número mínimo de conexões mantidas por cada processo da API |
+| `DATABASE_SEARCH_WORK_MEM_MB` | `64` | Teto de `work_mem` do PostgreSQL em MB para cada nó do plano de busca; defina entre `1` e `64` para reduzir ou `0` para manter o padrão do banco/sessão |
+| `DATABASE_REPLICA_URL` | vazio | String de conexão opcional de réplica somente leitura do PostgreSQL; novas conexões são validadas como somente leitura, enquanto fluxos de negócio precisam optar explicitamente no código por leituras com consistência eventual |
+| `DATABASE_REPLICA_MAX_CONNS` | `10` | Número máximo de conexões com a réplica por processo da API |
+| `DATABASE_REPLICA_MIN_CONNS` | `0` | Número mínimo de conexões com a réplica mantidas por cada processo da API |
+| `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Orçamento de retentativas no nível do contêiner compartilhado entre migração e inicialização da API; defina `0` para uma tentativa fail-fast por fase |
+| `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout de fallback para cada tentativa de conexão na inicialização; `connect_timeout` nativo do pgx, `PGCONNECT_TIMEOUT` ou configurações de serviço têm precedência |
+| `PORT` | `8080` | Porta de escuta da API |
+| `JWT_SECRET` | obrigatório em produção | Segredo para JWTs de login e alguns fluxos de assinatura; produção recusa iniciar com valor vazio ou placeholders conhecidos |
+| `APP_ENV` | vazio (tratado como produção) | Apenas `development`, `dev`, `local` e `test` habilitam fallbacks de desenvolvimento (`JWT_SECRET` padrão e `MULTICA_DEV_VERIFICATION_CODE`); vazio ou qualquer outro valor (incluindo `production`, `prod`, `staging`) é tratado como produção |
+| `AUTH_TOKEN_TTL` | `720h` (30 dias) | Duração de JWTs e cookies do navegador; aceita uma duração no formato Go ou um inteiro positivo em segundos. Sessões são deslizantes: uma sessão em uso contínuo é reemitida em vez de expirar, a partir da metade da sua duração. Valores abaixo de `60s` são ajustados para `60s` |
+| `LOG_LEVEL` | padrão da aplicação | Nível de log |
+| `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
+| `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho; defina como `off` para os clientes buscarem pelo servidor |
+| `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
+
+Ao configurar uma espera de desligamento no Kubernetes, `terminationGracePeriodSeconds` deve exceder o tempo de espera somado ao tempo que o desligamento real precisa.
+
+Os limites de conexão do primário e da réplica são independentes. Calcule a soma deles entre todos os processos da API em relação ao limite máximo de conexões do cluster PostgreSQL. Conexões com a réplica são recicladas após cinco minutos por padrão para renovar a validação de somente leitura após promoções. Falhas de conexão com a réplica recaem de forma transparente para o primário e abrem um circuito passivo curto; nenhuma sonda de banco em segundo plano é adicionada. Leituras na réplica não têm limite de defasagem imposto pela aplicação, portanto monitore o atraso na camada do banco e mantenha leituras sensíveis à consistência no primário.
+
+### Criptografia de segredos e proteção do processo [#secret-encryption]
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | vazio (derivado de `JWT_SECRET`) | Segredo dedicado opcional para resumos HMAC-SHA256 dos códigos de verificação por e-mail; quando vazio, uma chave de 32 bytes separada por domínio é derivada de `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | vazio (texto simples) | Ativa a criptografia em repouso AES-256-GCM para `custom_env`, `custom_args`, `mcp_config` de agentes, configurações de servidores MCP do espaço de trabalho e overlays MCP por execução, fixando o ARN da chave AWS KMS usada para desembrulhar as linhas de `data_encryption_key`. Quando vazia, mantém armazenamento em texto simples com aviso na inicialização (recusa iniciar se já existirem chaves ou valores criptografados) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Duração no formato Go (mínimo `1m`) para consultar `data_encryption_key` em busca de novas chaves |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` ou `plaintext`; `plaintext` continua lendo valores criptografados e serve como modo de escrita para rollback |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Defina como `true` para desativar a proteção de inicialização no Linux (desabilitação de core dumps e marcação do processo como non-dumpable); apenas para depuração |
+
+A adição de chaves de dados protegidas por KMS, rotação, rollout e rollback (`./agent_secrets encrypt|reencrypt|decrypt|status`) estão documentados em `docs/agent-secret-encryption.md` no repositório.
+
+## URLs públicas e acesso pelo navegador
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `FRONTEND_ORIGIN` | vazio | Origem do frontend acessada pelos usuários; usada para CORS, cookies e links de convite |
+| `MULTICA_APP_URL` | recai em `FRONTEND_ORIGIN` | URL web acessível pelo usuário; usada pelo login da CLI e links de vinculação de conta |
+| `MULTICA_PUBLIC_URL` | vazio | URL pública da API; usada para URLs de webhook e instruções de conexão de runtimes |
+| `MULTICA_DAEMON_SERVER_URL` | recai em `MULTICA_PUBLIC_URL`, depois `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL de servidor que o processo da API insere em `multica setup self-host`; defina quando os daemons alcançam a API por uma URL diferente da URL pública de webhook |
+| `CORS_ALLOWED_ORIGINS` | recai em `FRONTEND_ORIGIN` | Origens de navegador permitidas, separadas por vírgula; valem tanto para o CORS HTTP quanto para a verificação de origem do WebSocket. Quando definida, substitui `FRONTEND_ORIGIN`, então inclua também a origem do frontend |
+| `COOKIE_DOMAIN` | vazio | Necessária quando o frontend e a API usam hosts diferentes e o navegador fala diretamente com o domínio da API; mantenha vazia em implantações de domínio único |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Defina como `true` em implantações self-hosted em LAN para permitir endereços IPv4 RFC 1918 estritamente validados (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) como hosts de callback de login da CLI no navegador, além de loopback (`localhost`, `127.0.0.1`, `[::1]`). Lida pelo app web em `/api/config` em tempo de execução (requer reiniciar o backend, sem rebuild do web) |
+
+<Callout type="warning">
+`MULTICA_DAEMON_SERVER_URL` é retornada pelo endpoint não autenticado `/api/config` e fica visível para os clientes. Trate-a como configuração pública; nunca coloque credenciais, tokens ou outros segredos nela.
+</Callout>
+
+Quando o frontend e a API rodam em hosts diferentes e o navegador fala diretamente com o domínio da API, você precisa definir `COOKIE_DOMAIN` — caso contrário, o navegador não consegue ler o cookie CSRF: toda requisição de escrita retorna `403 CSRF validation failed`, enquanto leituras funcionam normalmente. Use o domínio pai mais restrito que cubra ambos os hosts (`.agent.example.com` em vez de `.example.com`). Isso estende o cookie de sessão de login a todos os hosts sob esse domínio, o que só é aceitável quando todos eles são operados pela mesma parte confiável. Após alterá-la, limpe os cookies antigos em ambos os hosts e faça login novamente. Se você seguir a receita de mesma origem no [início rápido self-hosted](/self-host-quickstart#remote-access) (o navegador acessa apenas o domínio do app), mantenha-a vazia. Não use endereço IP — navegadores ignoram cookies cujo Domain é um IP.
+
+<Callout type="warning">
+Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de convite, atributos de segurança de cookies e verificações de origem WebSocket podem divergir do seu domínio real.
+</Callout>
+
+## E-mail e login
+
+### Resend
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `RESEND_API_KEY` | vazio | Defini-la habilita o Resend |
+| `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Endereço remetente; precisa pertencer a um domínio verificado |
+
+### SMTP
+
+O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `SMTP_HOST` | vazio | Host SMTP; defini-lo habilita SMTP |
+| `SMTP_PORT` | `25` | Valores comuns: 25, 587, 465 |
+| `SMTP_USERNAME` | vazio | Usuário; deixe vazio para relays anônimos |
+| `SMTP_PASSWORD` | vazio | Senha |
+| `SMTP_FROM_EMAIL` | recai em `RESEND_FROM_EMAIL` | Envelope From e cabeçalho From da mensagem |
+| `SMTP_TLS` | `starttls` | `implicit`, `smtps` ou `ssl` significa TLS implícito; a porta 465 ativa isso automaticamente |
+| `SMTP_TLS_INSECURE` | `false` | Pula a verificação de certificado; apenas redes internas confiáveis |
+| `SMTP_EHLO_NAME` | hostname | EHLO/FQDN exigido por relays restritivos |
+
+### Google OAuth
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | vazio | Client ID do Google OAuth |
+| `GOOGLE_CLIENT_SECRET` | vazio | Client Secret do Google OAuth |
+| `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Deve coincidir exatamente com a URL de callback no Google Console |
+
+### Escopo de cadastro
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `ALLOW_SIGNUP` | `true` | Define se novas contas podem ser criadas quando nenhuma lista de permissão está configurada |
+| `ALLOWED_EMAILS` | vazio | Endereços de e-mail completos permitidos para cadastro, separados por vírgula |
+| `ALLOWED_EMAIL_DOMAINS` | vazio | Domínios de e-mail permitidos para cadastro, separados por vírgula |
+| `DISABLE_WORKSPACE_CREATION` | `false` | Impede todos os usuários de criarem espaços de trabalho; sem exceção para `owner`/`admin` |
+| `WORKSPACE_CREATION_ALLOWED_EMAILS` | vazio | Endereços de e-mail completos autorizados a criar espaços de trabalho, separados por vírgula. Quando definida, todos os demais usuários recebem 403. `DISABLE_WORKSPACE_CREATION=true` tem precedência. Não concede acesso a outros espaços de trabalho |
+| `ACCESS_ALLOWED_EMAILS` | vazio | Contas autorizadas a entrar e chamar a API, separadas por vírgula: endereços exatos (`alice@example.com`) ou domínios inteiros (`*@example.com`). Quando definida, todos os demais recebem 403, incluindo contas existentes e usuários convidados. Uma entrada inválida impede o backend de iniciar |
+| `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos; tem efeito apenas quando `APP_ENV` é `development`, `dev`, `local` ou `test` |
+
+Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).
+
+## Armazenamento de anexos [#attachment-storage]
+
+Quando `S3_BUCKET` não está definida, o Multica usa o disco local.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Tamanho máximo do corpo para pré-visualizações online de texto/HTML, até `16MiB`. Aceita inteiros positivos em bytes ou `KB`/`KiB`, `MB`/`MiB` (unidades binárias). Valores válidos acima de `16MiB` são limitados a `16MiB`; valores inválidos usam o padrão. Limites maiores podem deixar as pré-visualizações no navegador mais lentas, especialmente destaque de sintaxe e renderização de Markdown. Reinicie a API após alterar. Os limites de upload e download não mudam. |
+
+### S3 ou armazenamento compatível
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `S3_BUCKET` | vazio | Nome do bucket; não use o hostname completo |
+| `S3_REGION` | `us-west-2` | Região onde o bucket está localizado |
+| `AWS_ACCESS_KEY_ID` | cadeia padrão de credenciais do SDK | Chave de acesso estática |
+| `AWS_SECRET_ACCESS_KEY` | cadeia padrão de credenciais do SDK | Chave secreta estática |
+| `AWS_ENDPOINT_URL` | vazio | Endpoint compatível com S3, como MinIO |
+| `S3_USE_PATH_STYLE` | `true` com endpoint personalizado | Define se usa endereçamento path-style |
+| `ATTACHMENT_DOWNLOAD_MODE` | `auto` | `auto`, `cloudfront`, `presign` ou `proxy` |
+| `ATTACHMENT_DOWNLOAD_URL_TTL` | `30m` | Validade das URLs assinadas de download |
+
+Quando `AWS_ENDPOINT_URL` aponta para o Google Cloud Storage, `Accept-Encoding` é automaticamente excluído da assinatura da requisição.
+
+Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por exemplo — não for acessível pelo navegador.
+
+### Disco local
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `LOCAL_UPLOAD_DIR` | `./data/uploads` | Diretório para arquivos e metadados; exige um volume persistente |
+| `LOCAL_UPLOAD_BASE_URL` | vazio | URL base pública opcional; quando vazia, URLs relativas no aplicativo são retornadas |
+
+### CloudFront
+
+| Variável | Descrição |
+|---|---|
+| `CLOUDFRONT_DOMAIN` | Domínio da CDN |
+| `CLOUDFRONT_KEY_PAIR_ID` | ID do par de chaves do CloudFront |
+| `CLOUDFRONT_PRIVATE_KEY` | Chave privada completa |
+| `CLOUDFRONT_PRIVATE_KEY_SECRET` | Use ao ler a chave privada do Secrets Manager |
+
+## Redis e limitação de taxa
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `REDIS_URL` | vazio | A única URL de conexão usada por todos os recursos apoiados em Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
+| `REDIS_CLUSTER_MODE` | `false` | Força o cliente Redis Cluster, inclusive para um único endpoint de configuração; o modo cluster exige banco 0 e `REALTIME_RELAY_MODE=sharded` |
+| `REDIS_DISABLE_CLIENT_NAME` | `false` | Defina `true` quando um Redis gerenciado bloquear `CLIENT SETNAME` |
+| `RATE_LIMIT_AUTH` | `5` | Requisições por minuto por IP para enviar código de verificação ou iniciar login com Google |
+| `RATE_LIMIT_AUTH_VERIFY` | `20` | Verificações de código por minuto por IP |
+| `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |
+| `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Convites de espaço de trabalho que todos os administradores podem criar por espaço de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
+| `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Convites que um único e-mail destinatário normalizado pode receber entre espaços de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
+| `RATE_LIMIT_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis, separados por vírgula, autorizados a fornecer `X-Forwarded-For` |
+| `MULTICA_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis para webhooks de automação e conexões em tempo real |
+
+Implantações atrás de um proxy reverso devem listar seus intervalos reais de proxy. Não confie indistintamente em todas as origens, pois clientes podem falsificar IPs encaminhados.
+
+Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
+
+## Integrações externas [#external-integrations]
+
+| Integração | Variável | Descrição |
+|---|---|---|
+| GitHub | `GITHUB_APP_SLUG` | Slug do GitHub App |
+| GitHub | `GITHUB_WEBHOOK_SECRET` | Segredo HMAC de webhook e assinatura de estado de conexão |
+| GitHub | `GITHUB_APP_CLIENT_ID` | Client ID do App. Necessário para verificar se o usuário que conecta tem acesso à instalação |
+| GitHub | `GITHUB_APP_CLIENT_SECRET` | Client Secret pareado ao Client ID; obrigatório para novas conexões |
+| GitHub | `GITHUB_APP_ID` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
+| GitHub | `GITHUB_APP_PRIVATE_KEY` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
+| Lark | `MULTICA_LARK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
+| Slack | `MULTICA_SLACK_SECRET_KEY` | Chave de criptografia de tokens de 32 bytes codificada em Base64 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Chave de criptografia de segredo de smart-bot de 32 bytes codificada em Base64 |
+| Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Chave de criptografia de token de bot de 32 bytes codificada em Base64 |
+| WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |
+| Git self-hosted | `MULTICA_VCS_INTEGRATION_ENABLED` | Chave da integração Forgejo/Gitea/GitLab; habilitada por padrão no compose |
+| Git self-hosted | `MULTICA_VCS_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 (`openssl rand -base64 32`); o recurso fica totalmente indisponível sem ela |
+| Rotação de chaves | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Chave anterior opcional de 32 bytes codificada em Base64 para rotação sem indisponibilidade de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Os servidores criptografam com a chave atual e abrem valores criptografados com qualquer uma das duas |
+| Loja de temas | `MULTICA_THEME_REGISTRY_URL` | `index.json` de outro registro, como um fork do oficial; veja [Temas e aparência](/themes#self-hosting) |
+
+Para rotacionar uma chave de integração sem quebrar conexões salvas, implante a nova chave em `MULTICA_<NAME>_SECRET_KEY` com a chave antiga em `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, recriptografe as linhas armazenadas com `server/cmd/rekey_secrets` (veja `server/cmd/rekey_secrets/README.md`) e remova `*_PREVIOUS` depois que a execução de verificação sair com código 0.
+
+Sem `GITHUB_APP_ID` e a chave privada, PRs continuam vinculando, espelhando e movendo tarefas ao fazer merge normalmente, mas os cartões não mostram status de CI nem de mergeabilidade, e a entrada de repositório "escolher do GitHub" fica desativada.
+
+Para etapas de configuração, veja [Integração com GitHub](/github-integration#self-hosting-setup), [Bot do Lark](/lark-bot-integration#self-hosting-setup), [Bot do Slack](/slack-bot-integration#self-hosting-setup) e [Bot do Telegram](/telegram-bot-integration#self-hosting-setup).
+
+## LLM no servidor
+
+Este grupo configura geração assistiva no servidor, como títulos de conversa; não são as credenciais da ferramenta de código com IA que os agentes usam para executar tarefas.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_LLM_API_KEY` | vazio | Chave de API compatível com OpenAI |
+| `MULTICA_LLM_BASE_URL` | vazio | Endpoint compatível com OpenAI |
+| `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | Usado quando uma requisição não especifica um modelo |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | Limite de retentativas por chamada; `0` desativa retentativas, `1`–`5` limita a N |
+| `MULTICA_LLM_DISABLE_THINKING` | `false` | Adiciona `chat_template_kwargs: {"enable_thinking": false}` a toda requisição, para gateways que respeitam esse campo |
+
+`MULTICA_LLM_MAX_RETRIES` é a fonte única da política de retentativas. Deixe sem valor para o padrão de 2, defina `0` para enviar exatamente uma requisição por chamada, ou defina de 1 a 5 para limitar as retentativas a esse número. É um teto, não uma cota: apenas falhas elegíveis para retentativa o consomem, e um sucesso ou o próprio prazo do chamador pode encerrar a chamada antes. Qualquer outro valor — negativo, não numérico ou acima de 5 — falha na inicialização em vez de ser corrigido silenciosamente. O teto é um orçamento de latência: o backoff começa em 0,5s e dobra até um limite de 8s, de modo que um orçamento maior ultrapassaria os prazos dos chamadores e transformaria uma falha recuperável em timeout. As retentativas cobrem falhas de conexão e HTTP 408, 409, 429 e 5xx; todas as outras respostas 4xx são retornadas como vieram. O servidor registra a política efetiva na inicialização como `llm retry policy`, sem credenciais na linha.
+
+`MULTICA_LLM_DISABLE_THINKING` serve para gateways cujos modelos executam uma etapa de raciocínio ("thinking") que domina o orçamento de latência das chamadas assistivas. Quando definida como `true` (ou `1`), o servidor adiciona `chat_template_kwargs: {"enable_thinking": false}` ao corpo de cada requisição; gateways que encaminham o campo — implantações no estilo vLLM/sglang e algumas rotas LiteLLM no estilo GLM/Qwen — pulam então a etapa de raciocínio. Endpoints padrão da OpenAI rejeitam campos desconhecidos no corpo, portanto habilite isso apenas quando seu upstream aceitar o campo. Modelos da família GPT-5.6 e o GPT-6 Luna já recebem `reasoning_effort: none` na requisição de perguntas de acompanhamento. A titulação automática de chat não envia campo de raciocínio; esta chave só a afeta quando o upstream configurado aceita `chat_template_kwargs`. Os valores aceitos são `true`/`false` e `1`/`0` (sem distinção entre maiúsculas e minúsculas); qualquer outro valor falha na inicialização. O log de inicialização reporta o estado efetivo junto com a política de retentativas.
+
+Dois recursos usam essa camada, e cada um envia conteúdo do chat para o endpoint configurado:
+
+- **Titulação automática de chat** — a primeira mensagem do usuário em uma nova sessão de chat, enviada literalmente. Anexos nunca são incluídos.
+- **Perguntas de acompanhamento** (os botões de sugestão abaixo de uma resposta do agente) — o trecho final da conversa: até 6 mensagens, com a resposta sendo respondida limitada a 3000 caracteres e cada mensagem anterior a 800.
+
+Quando tanto a chave de API quanto a URL base estão vazias, essa camada fica desativada e não faz nenhuma requisição externa — nenhum dos dois recursos acima envia nada. Essa é a configuração suportada quando sua política não permite que essa camada envie conteúdo de chat para fora da implantação: sessões de chat mantêm o título que o cliente deriva da primeira mensagem, os botões de perguntas de acompanhamento não aparecem e todo o restante não é afetado.
+
+<Callout type="info">
+Isto cobre apenas a camada assistiva. Executar um agente é um fluxo de dados separado: quando um agente responde a um chat, o seu daemon executa a ferramenta de código com IA desse agente usando as próprias credenciais da ferramenta e não repassa as configurações `MULTICA_LLM_*` acima para ela. (As variáveis de conexão com o Multica com escopo de execução de que o agente precisa são injetadas separadamente pelo daemon.) Esvaziar as variáveis acima não afeta esse fluxo — controle-o pela configuração do runtime do agente.
+</Callout>
+
+## Configuração do daemon [#daemon-configuration]
+
+As variáveis abaixo são lidas no computador que executa seus agentes, e não no contêiner da API.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_SERVER_URL` | `ws://localhost:8080/ws` | URL da API / WebSocket do Multica; também aceita `http(s)` |
+| `MULTICA_DAEMON_DEVICE_NAME` | hostname | Nome do dispositivo exibido na lista de runtimes |
+| `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Nome de exibição do runtime |
+| `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Intervalo de polling de execuções quando nenhum evento de despertar chega |
+| `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo de heartbeat |
+| `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
+| `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog |
+| `MULTICA_AGENT_TOOL_WATCHDOG` | igual a `MULTICA_AGENT_IDLE_WATCHDOG` | Limite de silêncio para uma única chamada de ferramenta; defina apenas para dar mais margem às ferramentas do que ao modelo, e `0` nunca força a parada de uma chamada de ferramenta. Shells em segundo plano do Cursor permanecem em andamento até que seus processos próprios terminem; nesse limite, o daemon encerra esses processos e dá ao Cursor um novo orçamento de watchdog para produzir o resultado final. Se não for possível confirmar a posse ou a limpeza dos processos, aplica-se a política comum de cancelamento de execução |
+| `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | Limite de silêncio específico do OpenCode |
+| `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | maior entre os orçamentos idle e tool, ou `10m` quando o watchdog do daemon está desligado | Limite de silêncio semântico do Codex. O temporizador do Codex não consegue ver se uma ferramenta está rodando. Quando `MULTICA_AGENT_IDLE_WATCHDOG` é `0`, o Codex mantém seu padrão próprio de `10m`, a menos que esta variável seja definida. |
+| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Substituição explícita do limite de falta de progresso no primeiro turno do Codex; `0` mantém o padrão. A espera efetiva do primeiro turno continua limitada por `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` e pelo timeout geral da execução — defina `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` estritamente acima deste valor (com alguma margem), ou a espera será truncada a ele e a retentativa de inicialização do catálogo de modelos será pulada. Valores iguais não bastam: o temporizador semântico é armado primeiro, então com durações iguais a retentativa ainda pode ser perdida |
+| `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
+| `MULTICA_CODEX_MEMORY` | desligado | Defina como `1`, `true`, `yes` ou `on` para manter a memória nativa do Codex em execuções gerenciadas pelo daemon; ela vem desligada por execução por padrão. Veja [Memória nativa e subagentes do Codex](/daemon-runtimes#codex-memory) |
+| `MULTICA_CODEX_MULTI_AGENT` | desligado | Mesmos valores; mantém os subagentes nativos do Codex. A execução conta como concluída quando a thread pai termina, portanto resultados que os subagentes ainda não devolveram são perdidos |
+| `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Período de carência após o cancelamento para o app-server do Codex confirmar `turn/interrupt` e emitir `turn/completed`, preservando o uso final de tokens antes do encerramento forçado do processo. Em hosts excepcionalmente lentos, ajuste a partir da latência de interrupção registrada nos logs do daemon |
+| `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Define se o daemon verifica e aplica atualizações da CLI automaticamente |
+| `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalo de verificação de atualizações |
+| `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Define se o daemon reinicia ao detectar um binário `multica` substituído em disco fora de banda (`brew upgrade`, novo download, build local). Independente de `MULTICA_DAEMON_AUTO_UPDATE` |
+| `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Diretório raiz para os diretórios de trabalho das execuções |
+| `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Somente Linux/macOS. Diretório pai para diretórios temporários privados por execução; deve ser um diretório absoluto existente e gravável, e um valor inválido faz o início da execução falhar em vez de recair em `/tmp`. Escolha um caminho curto — ferramentas filhas podem criar sockets AF_UNIX ali, e `sun_path` é limitado a 108 bytes no Linux e 104 no macOS |
+
+Para o contexto interno que o daemon injeta nas execuções dos agentes, veja [Ambiente de execução de tarefas](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` é uma dessas variáveis: o daemon a define como `isolated` apenas para execuções do Codex no Linux e no Windows, e ela não pode ser configurada manualmente. Variáveis `MULTICA_*` no próprio ambiente do daemon não são repassadas às execuções.
+
+A precedência é flag de linha de comando → variável de ambiente → `~/.multica/config.json` → padrão interno. Para detalhes sobre o watchdog, veja [Daemon e runtimes](/daemon-runtimes).
+
+No Linux e no macOS, o cancelamento de Pi e omp concede ao runtime dois segundos para encerrar suas ferramentas antes da finalização forçada, com um orçamento de limpeza de dez segundos. O daemon também retém identidades de processos descendentes observados, incluindo ferramentas desanexadas. O Windows usa a limpeza existente via Job Object próprio. O daemon libera os pipes de saída e publica o resultado após a limpeza. Verificações de identidade exigem pidfds no Linux (kernel 5.3 ou mais recente) ou sinalização de identidade de kernel suportada no macOS. Uma verificação final de limpeza com falha ou um processo sobrevivente produz `cleanup_unconfirmed`. A conclusão normal libera pipes e identificadores de rastreamento sem encerrar serviços em segundo plano no Linux e no macOS; interrupção, expiração do watchdog, expiração da janela de erro do provedor e saída do runtime com ferramenta inacabada usam o caminho conjunto de limpeza. Erros transitórios de observação são registrados em log e reavaliados durante a limpeza.
+
+Uma limpeza não confirmada bloqueia retentativas automáticas e inícios subsequentes para o mesmo agente naquele runtime. Verifique se há processos remanescentes em segundo plano e então reexecute a tarefa explicitamente; a conclusão bem-sucedida dessa execução manual libera o bloqueio. Para execuções que negociaram `pi-process-cleanup-v1` ao iniciar, o servidor aguarda uma confirmação explícita de limpeza durante o cancelamento pelo usuário; a ausência de confirmação permanece não confirmada após 30 segundos. Daemons mais antigos não negociam essa capacidade e mantêm seu comportamento anterior de cancelamento sem adquirir esse novo bloqueio de confirmação. Um daemon mais novo ainda faz a limpeza local contra um servidor mais antigo, que não consegue impor o bloqueio de continuação. Não é necessário rollout coordenado; outros runtimes mantêm seu comportamento anterior de cancelamento. Nenhuma nova variável de ambiente é necessária, e os limites de watchdog mantêm seu significado atual.
+
+A descoberta de descendentes funciona em melhor esforço: um processo que faz fork e muda de processo pai entre observações pode escapar da descoberta. Isso não é contenção no nível do sistema operacional, como um cgroup do Linux.
+
+### Limpeza e retenção [#gc]
+
+O daemon limpa periodicamente diretórios de execução, caches de repositórios, registros de sessão e diretórios temporários; o que é removido e quando está descrito em [Limpeza e retenção](/daemon-runtimes#cleanup). Durações aceitam a sintaxe de duração do Go mais `d` para dias (por exemplo `14d` ou `1d12h`).
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_GC_ENABLED` | `true` | Defina como `false` ou `0` para desligar todo o ciclo de limpeza |
+| `MULTICA_GC_INTERVAL` | `2h` | Intervalo entre execuções de limpeza; a primeira ocorre cerca de 30 segundos após o daemon iniciar |
+| `MULTICA_GC_TTL` | `24h` | Quanto tempo após uma tarefa entrar na categoria `done` ou `closed`, ou uma sessão de chat ser arquivada, seus diretórios de execução são removidos |
+| `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | Quanto tempo após a conclusão os diretórios gerenciados de execução de tarefa — ou apenas `codex-home` em execuções de diretório local — são removidos. Execuções locais mantêm logs do daemon, saída e sessões armazenadas externamente; homes com histórico local de sessão permanecem. `0` desativa essa expiração |
+| `MULTICA_GC_ORPHAN_TTL` | `72h` | Por quanto tempo um diretório sem proprietário encontrado precisa ficar sem alterações antes de ser removido |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | Quanto tempo após o término de uma execução o daemon espera para limpar conteúdo regenerável. Os padrões da próxima linha se aplicam a tarefas abertas e a chats não arquivados com diretórios de trabalho gerenciados. A mesma duração vale para o cache do Codex gerenciado pelo daemon. `0` mantém esses caches |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | Nomes de diretórios tratados como regeneráveis, separados por vírgula. Definir essa variável **substitui** a lista padrão, então inclua os padrões se ainda quiser mantê-los; entradas contendo `/` ou `\` são ignoradas |
+| `MULTICA_GC_REPO_TTL` | `30d` | Por quanto tempo um cache bare de repositório que não é mais referenciado e não tem worktrees precisa ficar sem checkout antes de ser removido; `0` mantém o cache |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Define se deve executar `git reflog expire` e `git gc` em um cache de repositório após remover branches antigos de agentes; `false` desativa apenas essa etapa |
+| `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Por quanto tempo registros de sessão do Codex ficam sem uso antes da remoção; `0` os mantém |
+| `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Por quanto tempo registros de sessão do Hermes ficam sem uso antes da remoção; `0` os mantém |
+| `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Por quanto tempo a memória do Hermes fica sem uso antes da remoção; `0` a mantém |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Apenas para diretórios temporários deixados por daemons antigos sem lock de execução: por quanto tempo precisam ficar sem alterações antes da remoção. `0` os mantém. Diretórios temporários com lock de execução são removidos quando a execução termina e não são afetados |
+
+### Logs do daemon [#daemon-logs]
+
+O daemon registra logs no nível `debug` por padrão. Defina `LOG_LEVEL` (`debug`, `info`, `warn` ou `error`) para alterar, ou salve um padrão no perfil com `multica config set log_level info`. A variável de ambiente sobrescreve o perfil.
+
+Quando o daemon roda em segundo plano (sem estar conectado a um terminal), ele grava os logs em `~/.multica/daemon.log`, ou em `~/.multica/profiles/<name>/daemon.log` para perfis nomeados, fazendo rotação por tamanho e compactando arquivos rotacionados com gzip.
+
+| Variável | Chave de perfil | Padrão | Descrição |
+|---|---|---|---|
+| `MULTICA_DAEMON_LOG_MAX_SIZE_MB` | `daemon_log_max_size_mb` | `20` | Tamanho em MB em que `daemon.log` é rotacionado |
+| `MULTICA_DAEMON_LOG_MAX_BACKUPS` | `daemon_log_max_backups` | `5` | Número máximo de arquivos rotacionados mantidos |
+| `MULTICA_DAEMON_LOG_MAX_AGE_DAYS` | `daemon_log_max_age_days` | `30` | Dias durante os quais os arquivos rotacionados são mantidos |
+
+Todas as três aceitam inteiros positivos. Defina as chaves do perfil com `multica --profile dev config set <key> <value>`; `config show` exibe os valores salvos. Passe `""` para limpar uma chave. As alterações valem no próximo início ou reinício do daemon. Valores válidos de ambiente sobrescrevem o perfil salvo; valores não definidos, em branco, zero, negativos, malformados ou com estouro recaem para um valor válido do perfil e depois para os padrões acima. Valores de tamanho e idade também precisam caber nas conversões de bytes e duração; `config set` rejeita valores inválidos. A retenção não pode ser desativada com zero. Um arquivo rotacionado é apagado assim que o limite de quantidade ou de idade é atingido. A saída de crash vai para `daemon.err.log` no mesmo diretório, que é renomeado para `daemon.err.log.1` na inicialização quando ultrapassa 5 MB.
+
+### Caminhos, modelos e argumentos por ferramenta
+
+Toda ferramenta integrada possui uma variável de caminho, `MULTICA_<PREFIX>_PATH`. Quando ela está definida, o daemon usa esse caminho em vez de procurar o comando no `PATH`; se o caminho não existir, a ferramenta não é registrada e o daemon não recorre a um comando de mesmo nome no `PATH`. A maioria das ferramentas também possui uma variável de modelo, `MULTICA_<PREFIX>_MODEL`, usada como modelo padrão deste computador quando o agente não tem nenhum selecionado. Quando ambos estão vazios, nenhum modelo é passado e a ferramenta decide.
+
+<Accordions>
+<Accordion title="Prefixo de variável para cada ferramenta" id="tool-env-prefixes" value="tool-env-prefixes">
+
+| Ferramenta | Prefixo | Variável de modelo |
+|---|---|---|
+| Amp | `MULTICA_AMP` | ✓ (seleciona um modo do Amp, ex.: `high`) |
+| Antigravity | `MULTICA_ANTIGRAVITY` | ✓ (o nome exato exibido por `agy models`) |
+| Claude Code | `MULTICA_CLAUDE` | ✓ |
+| CodeArts | `MULTICA_CODEARTS` | ✓ |
+| CodeBuddy | `MULTICA_CODEBUDDY` | ✓ |
+| Codex | `MULTICA_CODEX` | ✓ |
+| Cursor Agent | `MULTICA_CURSOR` | ✓ |
+| DeepSeek Harness | `MULTICA_DSH` | ✓ (um ID de modelo do catálogo do dsh, ex.: `deepseek-official/deepseek-chat`) |
+| DevEco Code | `MULTICA_DEVECO` | ✓ |
+| Devin CLI | `MULTICA_DEVIN` | ✓ |
+| Dim | `MULTICA_DIM` | ✓ (um ID de modelo do catálogo do dim) |
+| Factory Droid | `MULTICA_DROID` | ✓ |
+| GitHub Copilot CLI | `MULTICA_COPILOT` | ✓ |
+| Grok | `MULTICA_GROK` | ✓ |
+| Hermes | `MULTICA_HERMES` | ✓ |
+| Kimi CLI | `MULTICA_KIMI` | ✓ |
+| Kiro CLI | `MULTICA_KIRO` | ✓ |
+| MiniMax Code | `MULTICA_MCODE` | — |
+| Muse Code | `MULTICA_MUSE` | ✓ (um ID de modelo do catálogo do seu runtime) |
+| Oh-My-Pi | `MULTICA_OMP` | ✓ |
+| OpenClaw | `MULTICA_OPENCLAW` | ✓ |
+| OpenCode | `MULTICA_OPENCODE` | ✓ |
+| Pi | `MULTICA_PI` | ✓ |
+| Qoder CLI | `MULTICA_QODER` | ✓ |
+| Qoder CN CLI | `MULTICA_QODERCLICN` | ✓ |
+| Qwen Code | `MULTICA_QWEN` | ✓ |
+| QwenPaw | `MULTICA_QWENPAW` | — |
+| Reasonix | `MULTICA_REASONIX` | ✓ |
+| Trae CLI | `MULTICA_TRAECLI` | ✓ |
+| ZCode | `MULTICA_ZCODE` | ✓ |
+| ZeroClaw | `MULTICA_ZEROCLAW` | — (o próprio perfil do agente controla a seleção de modelo) |
+
+</Accordion>
+</Accordions>
+
+QwenPaw e MiniMax Code não têm variável de modelo porque o Multica nunca envia um modelo para eles; veja [Comparação de ferramentas de código com IA](/providers#model-sources). O DeepSeek Harness também possui `MULTICA_DSH_PROFILE_BUNDLE` e `MULTICA_DSH_PLUGIN_PATH`, detalhadas na próxima seção.
+
+Argumentos padrão para toda a máquina via `MULTICA_<PREFIX>_ARGS` são suportados atualmente para sete ferramentas — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid e QwenPaw — por meio de `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS` e `MULTICA_QWENPAW_ARGS`. Por exemplo:
+
+```dotenv
+MULTICA_CLAUDE_PATH=/opt/bin/claude
+MULTICA_CLAUDE_ARGS=--max-turns 40
+```
+
+### Instalação de perfil do DeepSeek Harness
+
+`MULTICA_DSH_PROFILE_BUNDLE` é uma lista separada por vírgulas de bundles para instalar no perfil `multica` quando esse perfil está ausente, tentados em ordem, onde cada entrada é uma especificação npm, um diretório ou um tarball empacotado. Ela não vem definida por padrão. O protocolo `--stdio` operado pelo Multica é fornecido por esse perfil, então uma variável vazia deixa a instalação do DSH intacta e o daemon relata o perfil ausente em vez de registrar um runtime inutilizável.
+
+A ponte do próprio Multica ainda não está em um registro npm público; como escolher um valor está explicado em [Instalar um runtime de agente](/install-agent-runtime). Tudo o que você definir aqui é instalado no home do DSH de todo host de daemon sem confirmação adicional, portanto trate isso como uma decisão de cadeia de suprimentos.
+
+A instalação é limitada de propósito: ela roda no máximo uma vez por ciclo de vida do daemon, apenas quando a sondagem informa que o perfil está genuinamente ausente, e uma falha é registrada com a própria saída do gerenciador de pacotes e tentada novamente apenas após um reinício do daemon. Uma sondagem que dá timeout ou responde com uma versão de protocolo não suportada por este daemon é reportada e nunca sobrescrita: o daemon não substitui um perfil colocado lá deliberadamente. Para diagnosticar, busque por `DSH runtime profile` no log do daemon; para desfazer uma instalação, apague `$DSH_HOME/profiles/multica` (padrão `~/.dsh/profiles/multica`).
+
+`MULTICA_DSH_PLUGIN_PATH` sobrescreve o diretório de onde a instalação resolve o pnpm. O DSH Desktop mantém o pnpm ao qual `dsh plugin` encaminha dentro do seu próprio diretório runtime-commands tanto no macOS quanto no Windows, e o daemon o encontra e coloca no início automaticamente, inclusive no layout versionado usado por versões mais novas do Desktop. Você só precisa dessa variável para uma instalação que o daemon não consiga encontrar ou para fazer a instalação usar um pnpm próprio. Defini-la substitui toda a busca: se o diretório não existir, a instalação recai para qualquer pnpm que esteja no `PATH` do daemon, e não para o empacotado. O Linux não possui DSH Desktop, então ali a instalação sempre usa o `PATH`.
+
+### Limpeza de processos em segundo plano do Cursor
+
+A limpeza verificada em segundo plano do Cursor exige Linux 6.9 ou mais recente (pidfds de grupo de processos), suporte do kernel do macOS para consultas de identidade de processo e sinalização via audit-token, ou um Job Object aninhado atribuído com sucesso no Windows. No macOS, cada processo é sinalizado usando uma versão de PID verificada pelo kernel; não é necessária associação ao mesmo grupo de sessão. Essas APIs do macOS são privadas e verificadas no momento da captura. Uma execução que não pode ser assumida retorna seu resultado original de ferramenta e usa o watchdog de inatividade comum, inclusive quando o watchdog de ferramentas é `0`. Trabalho já assumido permanece em andamento se a limpeza não puder ser confirmada. Com o watchdog de ferramentas definido como `0`, não existe esse limite: trabalho em segundo plano assumido mantém a execução ativa enquanto viver, então a execução fica limitada apenas por `MULTICA_AGENT_TIMEOUT`, que é `0` por padrão.
+
+Processos em segundo plano pertencentes ao Cursor também são encerrados quando a execução termina normalmente, evitando que um servidor em segundo plano iniciado por aquela execução sobreviva intencionalmente à finalização. O macOS consegue reconhecer filhos tardios por meio de identidades retidas do processo pai original, mas não consegue provar uma cadeia cujos processos intermediários desapareceram antes da observação. Esses processos, trabalhos que saem do grupo rastreado ou erros persistentes de posse/sinalização podem deixar processos em segundo plano para trás. A limpeza não confirmada é registrada em log e nunca concede uma janela de recuperação de limpeza bem-sucedida; processos desconhecidos não são encerrados apenas com base em seu PID numérico ou grupo de processos.
+
+### Persistindo configurações do daemon
+
+Configurações comuns do lado do daemon também podem ser gravadas em `~/.multica/config.json` em vez de depender de variáveis de ambiente do shell; perfis nomeados mantêm as suas em `~/.multica/profiles/<name>/config.json`:
+
+```bash
+multica config set poll_interval 10s
+multica config show
+```
+
+Chaves suportadas:
+
+| Chave | Padrão | Descrição |
+|---|---|---|
+| `server_url` | `ws://localhost:8080/ws` | URL da API / WebSocket do Multica |
+| `app_url` | vazio | URL web usada para login pelo navegador |
+| `workspace_id` | vazio | Espaço de trabalho padrão |
+| `device_name` | hostname | Nome do dispositivo exibido na lista de runtimes |
+| `runtime_name` | `Local Agent` | Nome de exibição do runtime |
+| `workspaces_root` | caminho específico do perfil em `~` | Diretório raiz para os diretórios de trabalho das execuções |
+| `max_concurrent_tasks` | `20` | Limite de execuções simultâneas; `0` ou vazio significa não definido |
+| `poll_interval` | `30s` | Intervalo de polling de execuções |
+| `ws_claim_poll_interval` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, independente de `poll_interval`; o daemon aplica jitter apenas para baixo |
+| `heartbeat_interval` | `15s` | Intervalo de heartbeat |
+| `log_level` | `debug` | Nível de log do daemon: `debug`, `info`, `warn` ou `error`. `LOG_LEVEL` tem precedência |
+| `agent_timeout` | ilimitado | Limite absoluto de tempo por execução |
+| `agent_idle_watchdog` | `2h` | Limite de silêncio quando nenhuma chamada de ferramenta está em andamento; `0s` desliga completamente o watchdog do daemon, incluindo `agent_tool_watchdog` |
+| `agent_tool_watchdog` | igual a `agent_idle_watchdog` | Limite de silêncio enquanto uma chamada de ferramenta está em andamento; `0s` significa que o watchdog do daemon nunca interrompe uma execução por uma chamada de ferramenta silenciosa, ficando a execução limitada apenas por `agent_timeout`, que é ilimitado por padrão |
+| `codex_semantic_inactivity_timeout` | derivado | Limite de silêncio semântico do Codex. Sem nada definido, usa o maior entre os orçamentos idle e tool; um orçamento tool igual a `0` recai no orçamento idle, e apenas quando todo o conjunto de watchdogs está desativado o Codex mantém seu próprio `10m` |
+| `codex_handshake_timeout` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
+| `disable_auto_update` | segue o ambiente | `true` desativa a atualização automática; `false` limpa a substituição local e volta para a variável de ambiente ou padrão |
+| `auto_update_check_interval` | `6h` | Intervalo de verificação de atualizações |
+| `disable_auto_reload` | segue o ambiente | `true` impede o daemon de acompanhar um binário substituído em disco; `false` limpa a substituição local. Resolvida separadamente de `disable_auto_update` |
+| `daemon_log_max_size_mb` | `20` | Tamanho em MB em que `daemon.log` rotaciona; veja [Logs do daemon](#daemon-logs) |
+| `daemon_log_max_backups` | `5` | Número máximo de arquivos de log rotacionados mantidos |
+| `daemon_log_max_age_days` | `30` | Dias durante os quais os arquivos de log rotacionados são mantidos |
+
+Algumas regras de valores:
+
+- Chaves de duração aceitam uma duração positiva no formato Go, como `10s` ou `2h`; valores negativos são sempre rejeitados. Apenas `agent_timeout`, `agent_idle_watchdog` e `agent_tool_watchdog` também aceitam `0s`: para `agent_timeout`, isso remove o limite de tempo da execução, e para as duas chaves de watchdog a tabela explica o que é desativado.
+- Passar uma string vazia limpa um valor persistido e volta para a variável de ambiente ou o padrão interno, por exemplo `multica config set poll_interval ""`.
+- `max_concurrent_tasks` exige um inteiro não negativo.
+- Valores relativos de `workspaces_root` são convertidos em caminhos absolutos ao serem salvos.
+
+## Observabilidade e análises
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `DO_NOT_TRACK` | vazio (telemetria ativada) | Defina `1` ou `true` (sem distinção entre maiúsculas e minúsculas) para interromper a coleta e o envio da telemetria anônima própria de instâncias self-hosted |
+| `ANALYTICS_DISABLED` | `false` | Defina `true` para desligar o envio ao PostHog |
+| `POSTHOG_API_KEY` | vazio | O envio fica desligado quando vazia; defina para usar seu próprio projeto PostHog |
+| `POSTHOG_HOST` | `https://us.i.posthog.com` | Host do PostHog |
+| `METRICS_ADDR` | vazio | Endereço de escuta das métricas Prometheus; vazio significa não iniciado |
+| `REALTIME_METRICS_TOKEN` | vazio | Token Bearer que protege `/health/realtime` |
+
+A telemetria própria de instâncias self-hosted envia um snapshot no nível da implantação por dia UTC para o endpoint fixo e não configurável `https://telemetry.multica.ai/v1/telemetry/events`. Ela contém a versão oficial do release; contagens agrupadas em faixas de espaços de trabalho, membros humanos distintos, agentes ativos e daemons ativos nas últimas 24 horas; contagens agregadas de execuções das 24 horas anteriores; e contagens em faixas de membros que abriram o app web ou desktop autenticado e de membros que iniciaram pessoalmente uma execução de agente (atribuição, menção, comentário, chat, execução manual ou reexecução — não automação nem delegação entre agentes) nos últimos 1, 7 e 28 dias UTC completos. Membros são contados por implantação e nunca são identificados. Nunca inclui nomes, endereços ou domínios de e-mail, endereços IP, identificadores de negócio, detalhes de host/dispositivo, repositórios, modelos/plugins, prompts/saídas, comentários/chats, caminhos, dados de tokens/custos, credenciais, erros, stacks ou logs. É usada apenas para entender a adoção de versões self-hosted, faixas de tamanho das implantações, uso agregado e atividade de membros — não para cobrança, licenciamento, autenticação ou decisões de segurança.
+
+`DO_NOT_TRACK` e `ANALYTICS_DISABLED` são independentes. A primeira controla esse snapshot anônimo próprio; a segunda controla a integração opcional com o PostHog.
+
+## Próximos passos
+
+- [Login e cadastro](/auth-setup) — métodos de login e restrições de cadastro.
+- [Solução de problemas](/troubleshooting) — diagnóstico por sintoma de problemas de implantação.
+- [Daemon e runtimes](/daemon-runtimes) — as contrapartes do lado do daemon para estas configurações.

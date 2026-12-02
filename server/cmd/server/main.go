@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/maintenance"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/processhardening"
 	"github.com/multica-ai/multica/server/internal/profiling"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/scheduler"
@@ -296,16 +297,12 @@ func backgroundServices(h *handler.Handler) (*service.TaskService, *service.Auto
 }
 
 // jwtSecretBootError returns a non-nil error when the combination of
-// JWT_SECRET and APP_ENV is unsafe to boot with: production must never run
-// on an empty or publicly-known default secret (auth.ValidateJWTSecret).
-// Non-production keeps the historical dev fallback (see auth.JWTSecret)
-// and only warns.
+// JWT_SECRET and APP_ENV is unsafe to boot with: only explicitly allowlisted
+// dev/test environments ("development", "dev", "local", "test") may use an
+// empty or publicly-known default secret; every other value (including empty
+// or "prod") is treated as production (fail-closed).
 func jwtSecretBootError(jwtSecret, appEnv string) error {
-	isProduction := strings.EqualFold(strings.TrimSpace(appEnv), "production")
-	if !isProduction {
-		return nil
-	}
-	return auth.ValidateJWTSecret(jwtSecret)
+	return auth.ValidateJWTSecretForEnv(jwtSecret, appEnv)
 }
 
 // newMainHTTPServer builds the public HTTP server with the production timeout
@@ -327,6 +324,12 @@ func newMainHTTPServer(addr string, handler http.Handler) *http.Server {
 
 func main() {
 	logger.Init()
+	if res, err := processhardening.Apply(os.Getenv); err != nil {
+		slog.Error("refusing to start: " + err.Error() + "; set " + processhardening.EnvAllowDump + "=true to skip")
+		os.Exit(1)
+	} else if res.Skipped {
+		slog.Warn("process dump protection disabled by " + processhardening.EnvAllowDump)
+	}
 	// Read the opt-out before constructing any telemetry dependency. In the
 	// disabled case no collector or HTTP client is ever created.
 	telemetryConfig := selfhosttelemetry.ConfigFromDoNotTrack(os.Getenv("DO_NOT_TRACK"))
@@ -341,14 +344,14 @@ func main() {
 		os.Exit(1)
 	}
 	if os.Getenv("JWT_SECRET") == "" {
-		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is not production).")
+		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is a dev/test environment).", "app_env", os.Getenv("APP_ENV"))
 	}
 	if os.Getenv("RESEND_API_KEY") == "" && strings.TrimSpace(os.Getenv("SMTP_HOST")) == "" {
 		slog.Warn("no email backend configured (RESEND_API_KEY and SMTP_HOST both empty) — verification codes will be printed to the log instead of emailed.")
 	}
 	if os.Getenv("MULTICA_DEV_VERIFICATION_CODE") != "" {
-		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
-			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is set but ignored because APP_ENV=production.")
+		if !auth.IsDevEnv(os.Getenv("APP_ENV")) {
+			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is set but ignored outside development/local/test environments.", "app_env", os.Getenv("APP_ENV"))
 		} else {
 			slog.Warn("MULTICA_DEV_VERIFICATION_CODE is enabled. Use it only for local development or private test instances.")
 		}
@@ -686,7 +689,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	accessAllowlist, err := auth.ParseAccessAllowlist(os.Getenv("ACCESS_ALLOWED_EMAILS"), accessAllowlistEmailLookup(queries))
+	if err != nil {
+		slog.Error("invalid ACCESS_ALLOWED_EMAILS", "error", err)
+		os.Exit(1)
+	}
+	auth.SetAccessAllowlist(accessAllowlist)
+
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	if err != nil {
+		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
+		os.Exit(1)
+	}
+
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
+		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
 		HTTPMetrics:         httpMetrics,
 		BusinessMetrics:     businessMetrics,
@@ -721,6 +738,7 @@ func main() {
 	heartbeatScheduler.RecoveryNotifier = h
 
 	srv := newMainHTTPServer(":"+port, r)
+	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
 	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
 	if maintenanceErr != nil {
@@ -885,6 +903,23 @@ func main() {
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	// Every replica polls the data key table so a key added by the key
+	// service is used for new writes without a restart. A replica started
+	// without the KMS configuration watches the table instead and shuts down
+	// once a key appears; the restart then refuses to start.
+	if agentSecrets != nil {
+		go agentSecrets.Run(sweepCtx)
+	} else {
+		go watchForDataKeys(sweepCtx, queries, dataKeyWatchInterval, func() {
+			select {
+			case quit <- syscall.SIGTERM:
+			default:
+			}
+		})
+	}
 
 	if metricsServer != nil {
 		go func() {
@@ -911,6 +946,17 @@ func main() {
 		}
 	}()
 
+	if collabCallbackServer != nil {
+		go func() {
+			slog.Info("collab callback server starting", "addr", collabCallbackServer.Addr)
+			if err := collabCallbackServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				// Live editing cannot load or save without it. The API keeps
+				// serving, and editors fall back to saving through it.
+				slog.Error("collab callback server disabled after startup error", "error", err)
+			}
+		}()
+	}
+
 	go func() {
 		slog.Info("server starting", "port", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -919,8 +965,6 @@ func main() {
 		}
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-quit
 	holdBeforeShutdown(sig, quit, shutdownHoldDuration)
 	// Restore the default behavior so another signal during graceful shutdown
@@ -956,6 +1000,13 @@ func main() {
 				os.Exit(1)
 			}
 			apiShutdownCancel()
+			if collabCallbackServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := collabCallbackServer.Shutdown(ctx); err != nil {
+					slog.Error("collab callback server forced to shutdown", "error", err)
+				}
+				cancel()
+			}
 		},
 		StopOutboundRelay: stopRelay,
 		CancelWorkers:     sweepCancel,
