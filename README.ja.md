@@ -249,12 +249,30 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | Git やチャットのツールを接続したい | [GitHub](https://multica.ai/docs/ja/github-integration) · [セルフホストの Git](https://multica.ai/docs/ja/vcs-integration) · [チャネル](https://multica.ai/docs/ja/channels) |
 | 自分のインフラストラクチャで動かしたい | [セルフホスト](SELF_HOSTING.md) · [セキュリティモデル](https://multica.ai/docs/ja/security-model) · [環境変数](https://multica.ai/docs/ja/environment-variables) |
 | スクリプトから操作したい | [CLI リファレンス](https://multica.ai/docs/ja/cli) · [CLI とデーモンのガイド](CLI_AND_DAEMON.md) · [認証トークン](https://multica.ai/docs/ja/auth-tokens) |
-| Codex、Claude Code、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Codex、Claude Code、Cursor から Multica を操作したい | [Agent skills マーケットプレイス](#agent-skills-マーケットプレイス) · [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | ほかのツールと比較したい | [Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) · [OpenHands、Devin、Factory](https://multica.ai/docs/ja/compare/openhands-devin-factory) · [worktree 管理ツール](https://multica.ai/docs/ja/compare/worktree-managers) |
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
 ドキュメントは [English](https://multica.ai/docs)、[简体中文](https://multica.ai/docs/zh)、[繁體中文](https://multica.ai/docs/zh-Hant)、
 [한국어](https://multica.ai/docs/ko)、[Français](https://multica.ai/docs/fr)、[Português (Brasil)](https://multica.ai/docs/pt-BR) でもご覧いただけます。
+
+---
+
+## Agent skills マーケットプレイス
+
+このリポジトリは [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)
+にエージェント非依存の skills プラグイン（`plugins/multica`）を同梱しています。ローカル
+CLI で Multica を操作する、この monorepo に貢献する、Multica UI アイコンを描く、という
+用途向けです。
+
+```sh
+# Claude Code
+claude plugin marketplace add multica-ai/multica
+claude plugin install multica@multica
+```
+
+Codex: `multica-ai/multica` を marketplace に追加し、`multica@multica` を有効にしてください。
+詳細は [`plugins/multica/README.md`](plugins/multica/README.md)。
 
 ---
 

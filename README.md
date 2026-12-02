@@ -253,13 +253,31 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | Connect Git and chat tools | [GitHub](https://multica.ai/docs/github-integration) · [Self-hosted Git](https://multica.ai/docs/vcs-integration) · [Channels](https://multica.ai/docs/channels) |
 | Run it on my own infrastructure | [Self-hosting](SELF_HOSTING.md) · [Security model](https://multica.ai/docs/security-model) · [Environment variables](https://multica.ai/docs/environment-variables) |
 | Script it | [CLI reference](https://multica.ai/docs/cli) · [CLI and daemon guide](CLI_AND_DAEMON.md) · [Auth tokens](https://multica.ai/docs/auth-tokens) |
-| Drive Multica from Codex, Claude Code, or Cursor | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Drive Multica from Codex, Claude Code, or Cursor | [Agent skills marketplace](#agent-skills-marketplace) · [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | Compare Multica with other tools | [Linear and Jira](https://multica.ai/docs/compare/linear-jira) · [OpenHands, Devin, Factory](https://multica.ai/docs/compare/openhands-devin-factory) · [Worktree managers](https://multica.ai/docs/compare/worktree-managers) |
 | Work out why an agent is stuck | [Runs](https://multica.ai/docs/tasks) · [Troubleshooting](https://multica.ai/docs/troubleshooting) |
 
 The docs are also available in [简体中文](https://multica.ai/docs/zh), [繁體中文](https://multica.ai/docs/zh-Hant),
 [日本語](https://multica.ai/docs/ja), [한국어](https://multica.ai/docs/ko), [Français](https://multica.ai/docs/fr),
 and [Português (Brasil)](https://multica.ai/docs/pt-BR).
+
+---
+
+## Agent skills marketplace
+
+This repository ships an agent-agnostic skills plugin at
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)
+(`plugins/multica`): operate Multica through the local CLI, contribute to this
+monorepo, and draw Multica UI icons.
+
+```sh
+# Claude Code
+claude plugin marketplace add multica-ai/multica
+claude plugin install multica@multica
+```
+
+Codex: add `multica-ai/multica` as a marketplace and enable `multica@multica`.
+Details: [`plugins/multica/README.md`](plugins/multica/README.md).
 
 ---
 
