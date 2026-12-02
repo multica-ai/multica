@@ -1043,6 +1043,11 @@ export const EMPTY_ISSUE_PROPERTIES_RESPONSE: IssuePropertiesResponse = {
 };
 
 export interface AppConfigResponse {
+  /** Deployment-provided CLI install commands. Absent on the managed cloud,
+   * older servers, and self-hosted deployments that do not host installers;
+   * the client keeps the GitHub commands in that case. */
+  cli_install_command_unix?: string;
+  cli_install_command_windows?: string;
   cdn_domain: string;
   attachment_public_url?: string;
   // True when the CDN domain serves private content via time-bounded signed
@@ -1362,6 +1367,8 @@ export const EMPTY_REFRESH_SESSION_RESPONSE: RefreshSessionResponse = {
 };
 
 export const AppConfigSchema = z.object({
+  cli_install_command_unix: OptionalStringSchema,
+  cli_install_command_windows: OptionalStringSchema,
   cdn_domain: z.string().default(""),
   attachment_public_url: OptionalStringSchema,
   cdn_signed: BooleanWithDefaultSchema(false),

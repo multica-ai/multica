@@ -6,6 +6,14 @@ export type AppConfigLoadStatus = "idle" | "loading" | "ready" | "error";
 
 interface ConfigState {
   configStatus: AppConfigLoadStatus;
+  // Deployment-provided CLI install commands. Empty means "use the public
+  // GitHub commands"; older servers and the managed cloud omit the fields.
+  cliInstallCommandUnix: string;
+  cliInstallCommandWindows: string;
+  setCliInstallCommands: (config: {
+    unix?: string;
+    windows?: string;
+  }) => void;
   cdnDomain: string;
   attachmentPublicUrl: string;
   // True when cdnDomain serves private content via time-bounded signed URLs
@@ -86,6 +94,13 @@ interface ConfigState {
 
 export const configStore = createStore<ConfigState>((set) => ({
   configStatus: "idle",
+  cliInstallCommandUnix: "",
+  cliInstallCommandWindows: "",
+  setCliInstallCommands: ({ unix = "", windows = "" }) =>
+    set({
+      cliInstallCommandUnix: unix,
+      cliInstallCommandWindows: windows,
+    }),
   cdnDomain: "",
   attachmentPublicUrl: "",
   cdnSigned: false,

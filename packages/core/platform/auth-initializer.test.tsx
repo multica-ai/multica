@@ -122,6 +122,8 @@ function renderInitializer({
 beforeEach(() => {
   vi.clearAllMocks();
   configStore.setState({
+    cliInstallCommandUnix: "",
+    cliInstallCommandWindows: "",
     daemonConfigStatus: "loading",
     daemonSetupTarget: "unknown",
     daemonServerUrl: "",
@@ -161,6 +163,31 @@ describe("AuthInitializer recovery", () => {
     expect(commands.tokenCmd).toContain("server_url https://api.example.com");
     expect(commands.tokenCmd).toContain("app_url https://app.example.com");
     expect(commands.tokenCmd).not.toContain("multica.ai");
+  });
+
+  it("loads deployment CLI install commands and clears them for an older server", async () => {
+    const response = {
+      cli_install_command_unix: "curl -fsSL https://multica.internal/api/cli/install.sh | bash",
+      cli_install_command_windows: "irm https://multica.internal/api/cli/install.ps1 | iex",
+    };
+    const first = renderInitializer({ api: makeApiWithConfigResponse(response) });
+    await waitFor(() => {
+      expect(configStore.getState().daemonConfigStatus).toBe("ready");
+    });
+    expect(configStore.getState()).toMatchObject({
+      cliInstallCommandUnix: response.cli_install_command_unix,
+      cliInstallCommandWindows: response.cli_install_command_windows,
+    });
+
+    first.unmount();
+    renderInitializer({ api: makeApiWithConfigResponse({}) });
+    await waitFor(() => {
+      expect(configStore.getState().daemonConfigStatus).toBe("ready");
+    });
+    expect(configStore.getState()).toMatchObject({
+      cliInstallCommandUnix: "",
+      cliInstallCommandWindows: "",
+    });
   });
 
   it.each([

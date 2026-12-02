@@ -74,6 +74,11 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 用户可访问的 Web 地址；CLI 登录和账号绑定链接使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公网 API 地址；用于 webhook URL 和运行时连接说明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 进程写入 `multica setup self-host` 命令的服务端地址；守护进程访问 API 的地址与公网 webhook 地址不同时设置 |
+| `MULTICA_CLI_RELEASE_DIR` | `/app/cli-releases` | 镜像的 CLI 发布资产（`<tag>/checksums.txt` 以及 `<tag>/multica-cli-<version>-<os>-<arch>.tar.gz` 或 `.zip`），由 `/api/cli/releases` 提供，内网无需访问 GitHub 也能安装运行时 |
+| `MULTICA_CLI_RELEASES_DIR` | `./cli-releases` | 仅 Compose 使用的宿主机目录，挂载到 `/app/cli-releases` |
+| `MULTICA_CLI_INSTALLER_DIR` | `/app/cli-installer` | 存放 `install.sh` 和 `install.ps1` 的目录；后端镜像已内置 |
+| `MULTICA_CLI_VERSION` | 空 | 固定部署平台提供的 CLI 版本；必须存在于发布目录中，或与服务端构建版本一致 |
+| `MULTICA_CLI_INSTALL_COMMAND_UNIX` / `MULTICA_CLI_INSTALL_COMMAND_WINDOWS` | 空 | `/api/config` 返回的完整安装命令；留空则使用部署平台托管的命令 |
 | `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允许的浏览器 origin，逗号分隔；同时用于 HTTP CORS 和 WebSocket origin 校验。设置后会替换 `FRONTEND_ORIGIN`，需要把前端地址一起写进去 |
 | `COOKIE_DOMAIN` | 空 | 前后端不同 host 且浏览器直接访问 API 域时必须设置；单域部署保持为空 |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自托管局域网部署可设为 `true`，在回环地址（`localhost`、`127.0.0.1`、`[::1]`）之外额外允许严格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作为浏览器 CLI 登录回调主机。Web 应用运行时从 `/api/config` 读取，修改后重启后端即可，无需重建前端 |

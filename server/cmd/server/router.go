@@ -1747,6 +1747,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	// Public API
 	r.Get("/api/config", h.GetConfig)
+	// Self-hosted CLI installers and mirrored release assets. Public for the
+	// same reason as the install itself is: the machine being added as a
+	// runtime has no account yet. Nothing here is user- or workspace-scoped.
+	r.Get("/api/cli/install.sh", h.GetCliInstallScript)
+	r.Get("/api/cli/install.ps1", h.GetCliInstallScript)
+	r.Get("/api/cli/releases/{tag}/{asset}", h.GetCliReleaseAsset)
 	r.With(contactSalesRL).Post("/api/contact-sales", h.CreateContactSales)
 	// The marketing site's shared footer star. Reads and spins live on
 	// separate paths because the limiter keys on path and IP.

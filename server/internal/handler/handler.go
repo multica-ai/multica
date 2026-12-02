@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/cliinstall"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -264,6 +265,11 @@ type Handler struct {
 	// MULTICA_THEME_REGISTRY_URL is invalid: its routes return 404 and
 	// /api/config omits it.
 	ThemeStore *themestore.Store
+	// CLIInstall serves the CLI installer scripts and release assets from
+	// this deployment, so airgapped self-hosted networks never contact
+	// GitHub to add a runtime. Configured from MULTICA_CLI_* at construction
+	// and never nil in production; tests may replace it.
+	CLIInstall *cliinstall.Source
 	// IssueStatusCatalog reads the workspace status catalog. Defaults to
 	// Queries; a test can substitute a counting wrapper to assert HOW MANY
 	// catalog reads a request performs, which is the only property that
@@ -566,6 +572,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		LivenessStore:                NewNoopLivenessStore(),
 		HeartbeatScheduler:           NewPassthroughHeartbeatScheduler(queries),
 		Storage:                      store,
+		CLIInstall:                   cliinstall.FromEnv(cfg.ServerVersion),
 		CFSigner:                     cfSigner,
 		Analytics:                    analyticsClient,
 		QoderRateLimiter:             NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 6, Window: time.Minute}),

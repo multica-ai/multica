@@ -423,6 +423,20 @@ These are configured on each user's machine, not on the server:
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
 
+### CLI install hosting (server)
+
+These serve the installer and release assets described in
+[Hosting the CLI Installer](SELF_HOSTING.md#hosting-the-cli-installer-airgapped-networks).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MULTICA_PUBLIC_URL` / `MULTICA_APP_URL` | empty | Public origin baked into the install commands returned by `/api/config` |
+| `MULTICA_CLI_RELEASE_DIR` | `/app/cli-releases` in the image | Directory of mirrored assets laid out as `<tag>/checksums.txt` and `<tag>/<archive>`; its presence switches the UI to the deployment-hosted install commands |
+| `MULTICA_CLI_RELEASES_DIR` | `./cli-releases` | Compose-only host directory mounted at `/app/cli-releases` |
+| `MULTICA_CLI_INSTALLER_DIR` | `/app/cli-installer` | Directory containing `install.sh` and `install.ps1`; the image ships them |
+| `MULTICA_CLI_VERSION` | empty | Pin the served tag; it must exist in the release directory or match the server build |
+| `MULTICA_CLI_INSTALL_COMMAND_UNIX` / `MULTICA_CLI_INSTALL_COMMAND_WINDOWS` | empty | Complete commands returned by `/api/config`, replacing the hosted defaults |
+
 Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
 `[::1]`) by default. For a browser on another LAN machine, enable
 `ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
