@@ -70,7 +70,8 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-vi.mock("@multica/core/paths", () => ({
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
   useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -165,6 +166,9 @@ beforeEach(() => {
 describe("MembersTab", () => {
   it("lists members with their role and marks the current user", () => {
     renderWithI18n(<MembersTab />);
+    expect(
+      screen.getByRole("link", { name: "View member directory" }),
+    ).toHaveAttribute("href", "/acme/members");
 
     expect(screen.getByRole("tab", { name: /Members\s*3/ })).toHaveAttribute(
       "aria-selected",

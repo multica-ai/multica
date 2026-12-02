@@ -1576,6 +1576,7 @@
     }
   },
   "members": {
+    "view_directory": "Ver a lista de membros",
     "invite_title": "Convidar membro",
     "invite_email_placeholder": "usuario@empresa.com",
     "invite_button": "Convidar",

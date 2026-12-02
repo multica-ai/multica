@@ -1560,6 +1560,7 @@
     }
   },
   "members": {
+    "view_directory": "查看成员名单",
     "invite_title": "邀请成员",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "邀请",

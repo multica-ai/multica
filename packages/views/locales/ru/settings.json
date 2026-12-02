@@ -1608,6 +1608,7 @@
     }
   },
   "members": {
+    "view_directory": "Посмотреть список участников",
     "invite_title": "Пригласить участника",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "Пригласить",

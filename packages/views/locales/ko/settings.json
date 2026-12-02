@@ -1395,6 +1395,7 @@
     }
   },
   "members": {
+    "view_directory": "구성원 목록 보기",
     "invite_title": "멤버 초대",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "초대",

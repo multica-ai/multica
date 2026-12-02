@@ -1576,6 +1576,7 @@
     }
   },
   "members": {
+    "view_directory": "View member directory",
     "invite_title": "Invite member",
     "invite_email_placeholder": "user@company.com",
     "invite_button": "Invite",

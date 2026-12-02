@@ -32,7 +32,7 @@ import type {
 } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Input } from "@multica/ui/components/ui/input";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Label } from "@multica/ui/components/ui/label";
 import {
@@ -100,7 +100,7 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   WORKSPACE_GUESTS_FLAG,
 } from "@multica/core/feature-flags";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import {
   invitationListOptions,
   memberListOptions,
@@ -1276,12 +1276,22 @@ export function MembersTab() {
       title={t(($) => $.page.tabs.members)}
       scope="workspace"
       actions={
-        canManageWorkspace ? (
-          <Button onClick={() => setInviteOpen(true)}>
-            <Plus />
-            {t(($) => $.members.invite_title)}
-          </Button>
-        ) : undefined
+        <>
+          {workspace && currentMember && currentMember.role !== "guest" && (
+            <AppLink
+              href={paths.workspace(workspace.slug).members()}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              {t(($) => $.members.view_directory)}
+            </AppLink>
+          )}
+          {canManageWorkspace && (
+            <Button onClick={() => setInviteOpen(true)}>
+              <Plus />
+              {t(($) => $.members.invite_title)}
+            </Button>
+          )}
+        </>
       }
     >
       {currentMember && !canManageWorkspace ? (
