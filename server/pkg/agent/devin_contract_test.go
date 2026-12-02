@@ -104,6 +104,19 @@ func TestDevinMissingCredentialsSurfaceSessionError(t *testing.T) {
 	}
 }
 
+func TestDevinEmptyResponseRemainsFailed(t *testing.T) {
+	result, _, requests := runDevinContract(t, ExecOptions{ResumeSessionID: "old-session"}, map[string]string{
+		"DEVIN_TEST_FAIL_RPC":  "session/prompt",
+		"DEVIN_TEST_RPC_ERROR": `{"code":-32021,"message":"No final response","data":{"errorKind":"empty_response","retryable":true}}`,
+	})
+	if result.Status != "failed" || result.ResumeRejected || !strings.Contains(result.Error, "empty_response") {
+		t.Fatalf("empty response must remain a prompt failure: %+v", result)
+	}
+	if count := strings.Count(requests, `"method":"session/prompt"`); count != 1 {
+		t.Errorf("got %d prompt requests, want 1", count)
+	}
+}
+
 func TestDevinAliasResolvedByCLIUsesCanonicalUsage(t *testing.T) {
 	// The launch flag is `opus`, but ACP returns a canonical value, not the flag.
 	result, _, requests := runDevinContract(t, ExecOptions{Model: "opus"}, map[string]string{

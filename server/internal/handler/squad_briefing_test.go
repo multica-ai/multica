@@ -159,16 +159,12 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 		for _, want := range []string{
 			// the rule and how it is recorded
 			"multica squad activity <issue-id> <outcome> --reason",
-			"record `no_action` and exit silently",
-			// what "silently" forbids — MUL-2168 was a leader posting
-			// "no reply needed. Exiting silently."
-			"posting NO comment at all",
-			"not one saying you are exiting",
+			"record `no_action`. If the call succeeds, post NO issue comment.",
+			"return a non-empty final reply to the runtime",
 			// MUL-6622 / #7487: the prohibition lapses when the call fails,
 			// because the server only rejects a leader comment once the
 			// no_action activity exists.
-			"holds only while the call succeeds",
-			"responsibility 3 applies",
+			"If recording fails, follow responsibility 3 instead.",
 			// one comment, not two — the fallback must not collide with the
 			// one-comment-per-turn rule
 			"never post a second comment",

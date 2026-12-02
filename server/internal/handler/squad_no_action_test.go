@@ -112,7 +112,14 @@ func TestCompleteTask_SquadLeaderNoActionDoesNotSynthesizeComment(t *testing.T) 
 	fx := newRunningSquadLeaderTaskFixture(t)
 	recordSquadLeaderEvaluationForTask(t, fx, "no_action")
 
-	completeRunningTask(t, fx, "No action needed. Exiting silently.")
+	const reply = "Recorded; no further action needed."
+	completeRunningTask(t, fx, reply)
+
+	var status, output string
+	dbfx.QueryRow(t, `SELECT status, result->>'output' FROM agent_task_queue WHERE id = $1`, fx.TaskID).Scan(&status, &output)
+	if status != "completed" || output != reply {
+		t.Fatalf("got status=%q output=%q, want completed with the final reply", status, output)
+	}
 
 	if got := countAgentCommentsForIssue(t, fx.IssueID, fx.LeaderID); got != 0 {
 		t.Fatalf("expected no squad leader comment after no_action completion, got %d", got)
