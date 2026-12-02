@@ -215,6 +215,20 @@ test("compact chat selection keeps the list in browser history", async ({ page, 
   await expect(page).toHaveURL(/session=aaaa0000/);
   await expect(first).not.toBeVisible();
 
+  const backButton = page.getByRole("button", { name: "Chat", exact: true });
+  await backButton.dblclick();
+  await expect(first).toBeVisible();
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+
+  await page.goForward();
+  await expect(page).toHaveURL(/session=aaaa0000/);
+
+  // A new Back after Forward must traverse the history again.
+  await backButton.click();
+  await expect(first).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/session=aaaa0000/);
+
   // Reload the conversation to discard page-local state. The in-app Back
   // button should still use the original list entry.
   await page.reload();
