@@ -194,7 +194,7 @@ A seção **Relações** na barra lateral da tarefa agrupa bloqueios não conclu
 
 ### Bloqueios e trabalho em espera
 
-Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa terminar antes de esta tarefa começar, ou **Bloquear outra tarefa** para fazer outra tarefa aguardar esta. Subtarefas em uma etapa posterior também listam irmãs não concluídas de etapas anteriores com a tag **Etapa**; bloqueios de etapa acompanham a tarefa pai e a etapa automaticamente e não podem ser removidos um a um. Criar um ciclo ou bloquear uma tarefa em si mesma é recusado.
+Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa terminar antes de esta tarefa começar, ou **Bloquear outra tarefa** para fazer outra tarefa aguardar esta. Subtarefas em uma etapa posterior também listam irmãs não concluídas de etapas anteriores. Bloqueios de etapa acompanham as etapas da tarefa pai, então não têm botão de remover: a linha oferece **Alterar etapa**, que mostra a etapa da outra tarefa e muda a etapa desta. Em telas sensíveis ao toque, esses botões da linha ficam sempre visíveis. Criar um ciclo ou bloquear uma tarefa em si mesma é recusado.
 
 - Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
 - Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de `backlog`) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
