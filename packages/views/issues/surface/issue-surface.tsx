@@ -9,6 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
 import { useQuery } from "@tanstack/react-query";
@@ -46,9 +47,11 @@ import { SwimLaneView } from "../components/swimlane-view";
 import { TableView } from "../components/table-view";
 import { useT } from "../../i18n";
 import { CollectionPageState } from "../../layout/collection-page";
+import { useWarmRoute } from "../../navigation";
 import { IssueContextMenuProvider } from "../actions";
 import { IssueSurfaceActionsProvider } from "./actions-context";
 import { IssuePeekHost } from "../components/issue-peek";
+import { IssueCursorProvider } from "./issue-cursor";
 import { IssueSurfaceSelectionProvider } from "./selection-context";
 import { ColumnStatusesProvider } from "./column-statuses-context";
 import type { IssueCreateDefaults, IssueSurfaceProps } from "./types";
@@ -252,6 +255,7 @@ function IssueSurfaceContent({
   // One polling owner for the whole surface; individual cards only select cache data.
   useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 10_000 });
   const { t } = useT("projects");
+  const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
     scope,
     modes,
@@ -277,6 +281,8 @@ function IssueSurfaceContent({
         : controller.issues,
     [clientFilter, controller.issues],
   );
+  const firstIssue = issues[0] ?? tableLoadedIssues[0];
+  useWarmRoute("issue", firstIssue ? paths.issueDetail(issueRouteRef(firstIssue)) : null);
   const swimlaneIssues = useMemo(
     () =>
       clientFilter
@@ -373,6 +379,11 @@ function IssueSurfaceContent({
             />
           )
         ) : (
+          <IssueCursorProvider
+            issues={controller.viewMode === "table" ? tableLoadedIssues : issues}
+            selectable={shouldShowBatchToolbar && controller.viewMode !== "board"}
+            enabled={controller.viewMode === "list" || controller.viewMode === "table" || controller.viewMode === "board"}
+          >
           <div className={cn("flex flex-col flex-1 min-h-0", contentClassName)}>
             {controller.viewMode === "board" && (
               <BoardView
@@ -429,6 +440,7 @@ function IssueSurfaceContent({
               />
             )}
           </div>
+          </IssueCursorProvider>
         )}
         </IssuePeekHost>
         {shouldShowBatchToolbar && (
@@ -491,25 +503,17 @@ function FilteredEmptyState() {
   const { t } = useT("issues");
   const clearFilters = useViewStore((s) => s.clearFilters);
   const resetFiltersTo = useViewStore((s) => s.resetFiltersTo);
-  const setDateFilter = useViewStore((s) => s.setDateFilter);
   // Inside a saved view "clear" returns to the view's own conditions — the
   // baseline is not clearable from here (only the edit dialog changes it).
   const baseline = useViewBaseline();
-  const handleClear = baseline
-    ? () => {
-        resetFiltersTo(baseline.raw);
-        setDateFilter(null);
-      }
-    : clearFilters;
+  const handleClear = baseline ? () => resetFiltersTo(baseline.raw) : clearFilters;
   const baselineQuery = useMemo(
     () => (baseline ? issueViewSeedDefinition({ query: { ...baseline.raw }, display: {} }).query : null),
     [baseline],
   );
   // Only the view's own conditions are on, so there is nothing to clear.
   const atBaseline = useViewStore(
-    // Date intervals are user filters, but intentionally live outside the
-    // saved-view definition and its baseline snapshot.
-    (s) => !s.dateFilter && !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
+    (s) => !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
   );
 
   return (

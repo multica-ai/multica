@@ -61,6 +61,42 @@ func isUsageLimit403(lower string) bool {
 	return httpForbiddenCodeRe.MatchString(lower) && strings.Contains(lower, "usage limit")
 }
 
+// tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
+// rejection: TPM (tokens per minute) and RPM (requests per minute).
+var tokenRateLimitRe = regexp.MustCompile(`(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)`)
+
+// isTokenRateLimit reports a per-minute quota rejection. It shares the "token"
+// and "limit" words that rule 1 matches ("Token usage exceeds the current model
+// TPM (tokens per minute) limit 1000000"), but it is a rate limit to wait out,
+// not a full context window.
+func isTokenRateLimit(lower string) bool {
+	return containsAny(lower, "per minute", "rate limit", "rate_limit_error") ||
+		tokenRateLimitRe.MatchString(lower)
+}
+
+// isTokenQuotaRejection is the quota case of rule 1's token + limit match.
+// Shared by Classify and NormalizeDaemonReason, like isUsageLimit403, so new
+// and old daemons land on the same reason.
+func isTokenQuotaRejection(lower string) bool {
+	// A request larger than the entire TPM allowance cannot succeed after the
+	// quota resets. Preserve its existing resume-unsafe overflow handling.
+	return strings.Contains(lower, "token") && strings.Contains(lower, "limit") &&
+		isTokenRateLimit(lower) && !strings.Contains(lower, "request too large")
+}
+
+// explicitContextOverflow reports wording that names the context window or the
+// prompt size outright. It wins over the quota guard, so a real overflow that
+// also mentions a limit still lands in context_overflow.
+func explicitContextOverflow(lower string) bool {
+	return containsAny(lower,
+		"context length",
+		"context_length_exceeded",
+		"maximum context",
+		"prompt is too long",
+		"context size has been exceeded",
+	) || containsAny(lower, contextWindowExceededWitnesses...)
+}
+
 // Classify maps a free-form error string from the agent runtime / CLI
 // to one of the 14 agent_error.* sub-reasons. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
@@ -95,6 +131,9 @@ func Classify(rawError string) Reason {
 		return ReasonAgentUnknown
 	}
 	lower := strings.ToLower(trimmed)
+	if reason := classifyTraePromptStreamFailure(lower); reason != "" {
+		return reason
+	}
 	// Cursor's adapter adds event counts to known transport failures. Those
 	// numbers are not HTTP status codes (event_count=429 is not a rate limit).
 	// Apply the existing precedence to the provider stderr, keeping real auth
@@ -114,6 +153,10 @@ func Classify(rawError string) Reason {
 		lower = strings.Join(lines, "\n")
 	}
 
+	return classifyAgentErrorText(lower)
+}
+
+func classifyAgentErrorText(lower string) Reason {
 	switch {
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
@@ -128,22 +171,21 @@ func Classify(rawError string) Reason {
 	case isUsageLimit403(lower):
 		return ReasonAgentProviderQuotaLimit
 
+	// 1a. Per-minute token or request quota (TPM / RPM). Rule 1's token +
+	//     limit clause matches this wording too, so the quota guard must come
+	//     first. The quota is a rate limit to wait out, not a full context
+	//     window; explicit overflow wording still wins.
+	case isTokenQuotaRejection(lower) && !explicitContextOverflow(lower):
+		return ReasonAgentProviderCapacityOrRateLimit
+
 	// 1. Context / token window overflow. Checked early so "token
 	//    limit" doesn't get swallowed by the broader "limit" / "quota"
 	//    rule below.
-	case containsAny(lower,
-		"context length",
-		"context_length_exceeded",
-		"maximum context",
-		"prompt is too long",
-		"context size has been exceeded",
-	),
-		containsAny(lower, contextWindowExceededWitnesses...),
+	case explicitContextOverflow(lower),
 		// SQL had `%token%limit%` — ILIKE wildcard between tokens. We
-		// approximate with both substrings present, which catches
-		// "token limit", "tokens per minute limit", etc., without the
-		// false positives a naive `Contains("token") || Contains("limit")`
-		// would generate.
+		// approximate with both substrings present, which catches "token
+		// limit" and similar wording. Per-minute quota wording goes to rule
+		// 1a above, so it never reaches this clause.
 		strings.Contains(lower, "token") && strings.Contains(lower, "limit"):
 		return ReasonAgentContextOverflow
 
@@ -281,7 +323,13 @@ func Classify(rawError string) Reason {
 	//    Cursor reports connect ETIMEDOUT and mid-stream RetriableError:
 	//    Connection stalled failures. Keep those failed resumes network-safe
 	//    instead of letting the exit-status wrapper trigger a fresh-session retry.
+	//    Bun's fetch (OpenCode's runtime) words a failed TLS handshake and a
+	//    peer-dropped socket as fixed sentences behind EPROTO / ECONNRESET.
+	//    OpenCode does not retry EPROTO itself, so the session ends on that
+	//    bare text, which used to land in agent_error.unknown (or
+	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
+		isBunFetchTransportFailure(lower),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -607,6 +655,19 @@ var legacyKiroDispatchFailureReasons = map[string]bool{
 	"agent_error":                          true,
 }
 
+// bunFetchTransportWitnesses are the fixed sentences Bun's fetch attaches to a
+// TLS handshake failure (EPROTO) and to a socket the peer closed mid-request
+// (ECONNRESET). They are Bun's own wording, not a generic phrase a local tool
+// or test would print, so either one identifies a provider transport cut.
+var bunFetchTransportWitnesses = []string{
+	"the tls handshake failed. does the server speak tls on this port",
+	"the socket connection was closed unexpectedly",
+}
+
+func isBunFetchTransportFailure(lower string) bool {
+	return containsAny(lower, bunFetchTransportWitnesses...)
+}
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -644,6 +705,16 @@ var legacyOpencodeStreamEndedReasons = map[string]bool{
 	"agent_error":                     true,
 }
 
+// legacyBunFetchTransportReasons are the buckets a daemon predating
+// isBunFetchTransportFailure lands Bun's EPROTO / ECONNRESET text in: unknown
+// for the bare message, process_failure once the CLI's exit-status wrapper is
+// appended, and the pre-MUL-1949 coarse agent_error.
+var legacyBunFetchTransportReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
 // legacyConcurrentRequestLimitReasons are the stale buckets emitted by daemons
 // whose classifiers let a generic token/context or HTTP 403 rule win over this
 // more specific wire shape. The raw witness keeps the upgrade narrow; unrelated
@@ -663,6 +734,13 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	string(ReasonAgentProviderAuthOrAccess): true,
 	string(ReasonAgentUnknown):              true,
 	"agent_error":                           true,
+}
+
+// legacyTokenRateLimitReasons are the buckets an older daemon lands a
+// per-minute token quota rejection in: context_overflow, from the token + limit
+// clause of its rule 1 before isTokenQuotaRejection existed.
+var legacyTokenRateLimitReasons = map[string]bool{
+	string(ReasonAgentContextOverflow): true,
 }
 
 // NormalizeDaemonReason upgrades a failure_reason reported by an older daemon
@@ -696,6 +774,13 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
 	}
+	// An older daemon whose rule 1 predates the quota guard reports a TPM or RPM
+	// rejection as context_overflow. Relabel it unless the text also names the
+	// context window outright.
+	if rawLower := strings.ToLower(rawError); legacyTokenRateLimitReasons[reason] &&
+		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
+		return ReasonAgentProviderCapacityOrRateLimit
+	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {
 		return ReasonSkillBundleUnavailable
@@ -721,6 +806,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// flaky provider. Upgrading here makes the retry work the moment the server
 	// deploys, without waiting on the daemon fleet.
 	lowerError := strings.ToLower(strings.TrimSpace(rawError))
+	switch Reason(reason) {
+	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
+		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
+			return refined
+		}
+	}
 	// Normalize before retry eligibility is evaluated so installed daemons
 	// receive the same bounded, resume-safe recovery as current ones. Retain
 	// Classify's precedence if a more specific provider failure is present.
@@ -748,6 +839,16 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 			strings.HasPrefix(lowerError, codeartsStreamEndedPrefix)) {
 		return ReasonAgentProviderNetwork
 	}
+	// Same mixed-version gap for Bun's EPROTO / ECONNRESET wording. Classify
+	// must agree, so co-occurring auth, quota or capacity evidence keeps the
+	// more specific reason. A preparation-phase error that happens to carry
+	// the sentence (e.g. in a setup CLI's stderr) stays with the #7913
+	// upgrade below: no agent ever ran, so it is not a provider cut.
+	if legacyBunFetchTransportReasons[reason] && isBunFetchTransportFailure(lowerError) &&
+		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
+		Classify(rawError) == ReasonAgentProviderNetwork {
+		return ReasonAgentProviderNetwork
+	}
 	// #7112: same mixed-version gap. A daemon predating the OpenClaw CLI
 	// timeout sentinel reports provider_network for a local config-discovery
 	// stall, which both misleads the user and burns auto-retries on a failure
@@ -769,8 +870,23 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if isAgentSideReason(reason) && hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) {
 		return ReasonEnvironmentPrepareFailed
 	}
+	// MUL-9665: a daemon predating ReasonLocalDirectoryMissing reports a
+	// deleted or moved project folder as the generic local_directory_error,
+	// which tells the user nothing about what to fix.
+	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
+		return ReasonLocalDirectoryMissing
+	}
 	return Reason(reason)
 }
+
+// legacyLocalDirectoryReason is the daemon's catchall for local_directory
+// failures. It sits outside the canonical taxonomy, so it has no constant.
+const legacyLocalDirectoryReason = "local_directory_error"
+
+// legacyLocalDirectoryMissingPrefix opens the error an older daemon's
+// validateLocalPath returns when the linked directory is gone. Compared
+// lowercased, like every witness here.
+const legacyLocalDirectoryMissingPrefix = "local_directory: path does not exist:"
 
 // containsAll reports whether s contains every one of the supplied substrings.
 // Used where a single phrase would be ambiguous and only the combination

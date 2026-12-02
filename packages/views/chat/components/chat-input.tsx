@@ -2,6 +2,9 @@
 
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Scan, TriangleAlert, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { toast } from "sonner";
@@ -32,6 +35,7 @@ import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
 import type { Attachment, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
+import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useT } from "../../i18n";
 import {
   useComposerVoice,
@@ -40,6 +44,7 @@ import {
   VoiceMicButton,
   VoiceSetupDialog,
   VoiceStrip,
+  type ComposerVoice,
 } from "../../voice";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply, EMPTY_REPLY_ANNOTATIONS, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
@@ -98,6 +103,14 @@ interface ChatInputProps {
   } | null;
   /** Consumes the request even when the composer cannot send right now. */
   onConversationStarterApplied?: () => void;
+  /** Text to put into the draft for editing, never sent. An empty draft takes
+   * it as is; an existing draft keeps its content and gets it appended. */
+  draftInsertRequest?: {
+    id: number;
+    content: string;
+  } | null;
+  /** Consumes the request even when the composer cannot take it right now. */
+  onDraftInsertApplied?: () => void;
   /**
    * Fired when — and only when — the restore's content/attachments were written
    * into the draft. A restore the composer cannot apply yet (the user has work
@@ -181,6 +194,8 @@ export function ChatInput({
   restoreDraftRequest,
   conversationStarterRequest,
   onConversationStarterApplied,
+  draftInsertRequest,
+  onDraftInsertApplied,
   onRestoreDraftApplied,
   uploadEnabled: uploadAllowed,
   onStop,
@@ -270,6 +285,7 @@ export function ChatInput({
   const hasNothingToSend = isEmpty && !inputDraft.trim() && annotations.length === 0;
   const appliedRestoreIdRef = useRef<string | null>(null);
   const appliedConversationStarterIdRef = useRef<number | null>(null);
+  const appliedDraftInsertIdRef = useRef<number | null>(null);
   const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
 
   // Leaving the page drops what was attached to it, so coming back later
@@ -366,6 +382,8 @@ export function ChatInput({
     attachments: draftAttachments,
     handleUpload,
     gate,
+    storageRefusal,
+    dismissStorageRefusal,
   } = useCoordinatedUploads(uploadBinding, storeUploads, {}, uploadGate, editorRef, {
     resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
     liveRegistryKey: `chat:${loadedDraftKey}`,
@@ -686,6 +704,39 @@ export function ChatInput({
     t,
   ]);
 
+  // Same once-per-click consumption as a starter, but nothing is sent. Text
+  // already in the draft stays, including an upload still in flight: its
+  // placeholder never reaches the markdown, so replacing the document would
+  // drop it. Appending through the editor keeps it and commits via onUpdate.
+  useLayoutEffect(() => {
+    if (!draftInsertRequest) return;
+    if (appliedDraftInsertIdRef.current === draftInsertRequest.id) return;
+    appliedDraftInsertIdRef.current = draftInsertRequest.id;
+    onDraftInsertApplied?.();
+    if (disabled || noAgent || editorDraftKeyRef.current !== draftKey) return;
+
+    const editor = editorRef.current;
+    if (!editor) return;
+    const pending = editor.flushPendingUpdate();
+    if (pending != null) commitDraft(draftKey, pending);
+    const draft = useChatStore.getState();
+    const hasDraft =
+      !!editor.getMarkdown().trim() ||
+      !!(draft.inputDrafts[draftKey] ?? "").trim() ||
+      (draft.inputDraftAttachments[draftKey]?.length ?? 0) > 0 ||
+      editor.hasActiveUploads();
+    const { content } = draftInsertRequest;
+    if (!content.trim()) return;
+    if (hasDraft) {
+      if (!editor.insertMarkdownAtEnd(content)) return;
+    } else {
+      commitDraft(draftKey, content);
+      editor.adoptContent(content);
+    }
+    setIsEmpty(false);
+    editor.focus("end");
+  }, [commitDraft, disabled, draftInsertRequest, draftKey, noAgent, onDraftInsertApplied]);
+
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
@@ -820,7 +871,7 @@ export function ChatInput({
                 type="button"
                 onClick={() => setAttachedPageKey(null)}
                 aria-label={t(($) => $.input.page_context_remove)}
-                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
                 <X aria-hidden className="size-3" />
               </button>
@@ -895,13 +946,23 @@ export function ChatInput({
         <VoiceHud voice={voice} />
         <VoiceSetupDialog voice={voice} />
         <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
-        {voice.showStrip && (
-          <div className="absolute inset-x-1.5 bottom-1 flex items-center">
-            <VoiceStrip voice={voice} />
-          </div>
+        {storageRefusal && (
+          <StorageLimitNotice
+            refusal={storageRefusal}
+            onDismiss={dismissStorageRefusal}
+            className="mx-2 mb-1"
+          />
         )}
-        {!voice.showStrip && (uploadEnabled || projectSelectionEnabled || leftAdornment) && (
-          <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1">
+        <ChatInputVoiceOverlay voice={voice} />
+        {(uploadEnabled || projectSelectionEnabled || leftAdornment) && (
+          <div
+            aria-hidden={voice.showStrip || undefined}
+            inert={voice.showStrip}
+            className={cn(
+              "absolute bottom-1.5 left-1.5 flex items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+              voice.showStrip && "pointer-events-none opacity-0",
+            )}
+          >
             {(uploadEnabled || projectSelectionEnabled) && (
               <ChatAddMenu
                 onSelectFile={uploadEnabled
@@ -916,7 +977,14 @@ export function ChatInput({
             {leftAdornment}
           </div>
         )}
-        <div className={cn("absolute bottom-1 right-1.5 flex items-center gap-1", voice.showStrip && "hidden")}>
+        <div
+          aria-hidden={voice.showStrip || undefined}
+          inert={voice.showStrip}
+          className={cn(
+            "absolute bottom-1 right-1.5 flex items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+            voice.showStrip && "pointer-events-none opacity-0",
+          )}
+        >
           <VoiceMicButton voice={voice} />
           {pageContext && (
             <IconButton
@@ -973,5 +1041,30 @@ export function ChatInput({
       </div>
     </div>
     </>
+  );
+}
+
+function ChatInputVoiceOverlay({ voice }: { voice: ComposerVoice }) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {voice.showStrip && (
+        <motion.div
+          key="voice-strip"
+          initial={reduceMotion ? false : { opacity: 0 }}
+          animate={{
+            opacity: 1,
+            transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+          }}
+          exit={{
+            opacity: 0,
+            transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+          }}
+          className="absolute inset-x-1.5 bottom-1 flex items-center"
+        >
+          <VoiceStrip voice={voice} />
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

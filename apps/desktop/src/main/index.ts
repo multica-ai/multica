@@ -14,6 +14,7 @@ import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
 import { createElectronBusyInstallPrompt, setupAutoUpdater } from "./updater";
+import { getEffectiveDialogLocale, setAppDialogLocale } from "./dialog-locale";
 import {
   prepareDaemonForUpdateInstall,
   resumeDaemonAfterAbortedUpdateInstall,
@@ -89,6 +90,7 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
+import { PendingDesktopAuthManager } from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
@@ -176,6 +178,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
     if (!window.isDestroyed()) window.close();
   },
 );
+const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
@@ -323,10 +326,19 @@ function handleDeepLink(url: string): void {
     const parsed = new URL(url);
     if (parsed.protocol !== `${PROTOCOL}:`) return;
 
-    // multica://auth/callback?token=<jwt>
+    // multica://auth/callback?token=<jwt>&nonce=<nonce>
     if (parsed.hostname === "auth" && parsed.pathname === "/callback") {
       const token = parsed.searchParams.get("token");
-      if (token) dispatchToMainRenderer("auth:token", token);
+      const nonce = parsed.searchParams.get("nonce");
+      const result = pendingDesktopAuth.verifyCallback(token, nonce);
+      if (result.ok) {
+        dispatchToMainRenderer("auth:token", result.token);
+      } else {
+        console.warn(
+          `[security] ignored auth deep link (${result.reason}) without a matching pending login nonce`,
+        );
+        dispatchToMainRenderer("auth:callback-rejected", result.reason);
+      }
       return;
     }
 
@@ -340,7 +352,11 @@ function handleDeepLink(url: string): void {
       return;
     }
 
-    if (parsed.hostname === "open" && parsed.pathname === "/issue") {
+    // multica://open/issue?url=… and multica://open/chat?url=…
+    if (
+      parsed.hostname === "open" &&
+      (parsed.pathname === "/issue" || parsed.pathname === "/chat")
+    ) {
       // Keep the source instance in the payload. The authenticated renderer
       // validates it against runtime config before opening a workspace tab.
       dispatchToMainRenderer("issue:open", url);
@@ -361,6 +377,10 @@ let lastKnownSystemLocale = "en";
 
 function getSystemLocale(): string {
   return app.getPreferredSystemLanguages()[0] ?? "en";
+}
+
+function getEffectiveLocale(): string {
+  return getEffectiveDialogLocale(getSystemLocale);
 }
 
 function loadRenderer(window: BrowserWindow): void {
@@ -575,8 +595,9 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
 
   installRendererRecoveryHandlers(window as unknown as RendererRecoveryWindow, {
     isDev: is.dev,
-    showReloadPrompt: createElectronReloadPrompt((options) =>
-      dialog.showMessageBox(window, options),
+    showReloadPrompt: createElectronReloadPrompt(
+      (options) => dialog.showMessageBox(window, options),
+      getEffectiveLocale,
     ),
     getDiagnosticContext: () => {
       // No `windowUrl`: it is an absolute install path (`/Users/<name>/...`
@@ -665,8 +686,9 @@ function createIssueWindow(context: IssueWindowContext): void {
   }
   installRendererRecoveryHandlers(window as unknown as RendererRecoveryWindow, {
     isDev: is.dev,
-    showReloadPrompt: createElectronReloadPrompt((options) =>
-      dialog.showMessageBox(window, options),
+    showReloadPrompt: createElectronReloadPrompt(
+      (options) => dialog.showMessageBox(window, options),
+      getEffectiveLocale,
     ),
     getDiagnosticContext: () => {
       // No `windowUrl`: it is an absolute install path (`/Users/<name>/...`
@@ -821,6 +843,20 @@ if (!gotTheLock) {
     // (the renderer itself runs sandboxed).
     ipcMain.handle("shell:openExternal", (_event, url: string) => {
       return openExternalSafely(url);
+    });
+
+    // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
+    // the main process. The callback deep link is accepted only if it returns
+    // this exact nonce while the login is pending.
+    ipcMain.handle("auth:start-browser-login", () => {
+      if (!runtimeConfigResult.ok) {
+        return { ok: false, reason: "no_runtime_config" } as const;
+      }
+      const { url } = pendingDesktopAuth.beginLogin(
+        runtimeConfigResult.config.appUrl,
+      );
+      void openExternalSafely(url);
+      return { ok: true } as const;
     });
 
     // Renderer requests its own window close (e.g. Cmd+W on the last main
@@ -1073,6 +1109,10 @@ if (!gotTheLock) {
       applyUnreadBadge();
     });
 
+    ipcMain.on("locale:set", (_event, rawLocale: unknown) => {
+      setAppDialogLocale(typeof rawLocale === "string" ? rawLocale : null);
+    });
+
     desktopInitialized = true;
     for (const saved of loadWindowSession(windowStateFile())) {
       createMainWindow(saved);
@@ -1090,7 +1130,7 @@ if (!gotTheLock) {
           return parent && !parent.isDestroyed()
             ? dialog.showMessageBox(parent, options)
             : dialog.showMessageBox(options);
-        }),
+        }, getEffectiveLocale),
       },
     });
     setupDaemonManager(

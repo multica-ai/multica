@@ -162,12 +162,12 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 
 	memberLimit, err := h.memberLimitFor(r.Context(), requester.WorkspaceID, role, false)
 	if err != nil {
-		if errors.Is(err, errMemberLimitReached) {
+		if isLimitReached(err) {
 			// Like a full seat ledger, a full workspace admits nobody until its
 			// members or plan change, so repeated attempts spend the actor
 			// budget only.
 			h.consumeInvitationActorAdmission(r, admission)
-			writeMemberLimitReached(w)
+			writeLimitReached(w, err)
 			return
 		}
 		slog.Warn("member limit check failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
@@ -241,13 +241,12 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 	} else {
 		inv, err = h.Queries.CreateInvitation(r.Context(), createParams)
 	}
-	if err == nil || errors.Is(err, errMemberLimitReached) {
+	if err == nil || isLimitReached(err) {
 		limitAdmission.record(r.Context())
 	}
 	if err != nil {
 		h.compensateCapacityIntent(r.Context(), invitationID)
-		if errors.Is(err, errMemberLimitReached) {
-			writeMemberLimitReached(w)
+		if writeLimitReached(w, err) {
 			return
 		}
 		if isUniqueViolation(err) {
@@ -266,7 +265,12 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 
 	// Notify the invitee in real time if they are a registered user.
 	userID := requestUserID(r)
-	eventPayload := map[string]any{"invitation": resp}
+	// The event reaches every member, so it leaves out the projects, which
+	// may include private ones (ListWorkspaceInvitations filters them per
+	// viewer). Clients refetch on it rather than reading the payload.
+	eventInvitation := resp
+	eventInvitation.ProjectIDs = nil
+	eventPayload := map[string]any{"invitation": eventInvitation}
 	var workspaceName string
 	if ws, err := h.Queries.GetWorkspace(r.Context(), requester.WorkspaceID); err == nil {
 		workspaceName = ws.Name
@@ -313,24 +317,34 @@ func (h *Handler) ListWorkspaceInvitations(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to list invitations")
 		return
 	}
+	// A guest invitation's projects are listed only where the viewer can see
+	// them, as on the members list.
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
 
-	resp := make([]InvitationResponse, len(rows))
-	for i, row := range rows {
-		resp[i] = InvitationResponse{
+	includeGuests := clientRendersGuestRole(r)
+	resp := make([]InvitationResponse, 0, len(rows))
+	for _, row := range rows {
+		if projectaccess.IsGuestRole(row.Role) && !includeGuests {
+			continue
+		}
+		resp = append(resp, InvitationResponse{
 			ID:            uuidToString(row.ID),
 			WorkspaceID:   uuidToString(row.WorkspaceID),
 			InviterID:     uuidToString(row.InviterID),
 			InviteeEmail:  row.InviteeEmail,
 			InviteeUserID: uuidToPtr(row.InviteeUserID),
 			Role:          row.Role,
-			ProjectIDs:    uuidsToStrings(row.ProjectIds),
+			ProjectIDs:    visibleProjectIDs(hidden, uuidsToStrings(row.ProjectIds)),
 			Status:        row.Status,
 			CreatedAt:     timestampToString(row.CreatedAt),
 			UpdatedAt:     timestampToString(row.UpdatedAt),
 			ExpiresAt:     timestampToString(row.ExpiresAt),
 			InviterName:   row.InviterName,
 			InviterEmail:  row.InviterEmail,
-		}
+		})
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -559,13 +573,12 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "invitation has expired")
 		return
 	}
-	// The invitation already holds its slot. A refusal leaves it pending, so
-	// the invitee can still accept once the workspace upgrades. A guest takes
-	// neither a member slot nor a seat.
+	// The invitation already holds its slot, a guest slot for a guest. A
+	// refusal leaves it pending, so the invitee can still accept once the
+	// workspace upgrades. A guest takes no seat.
 	memberLimit, err := h.memberLimitFor(r.Context(), inv.WorkspaceID, inv.Role, true)
 	if err != nil {
-		if errors.Is(err, errMemberLimitReached) {
-			writeMemberLimitReached(w)
+		if writeLimitReached(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to accept invitation")
@@ -613,9 +626,9 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	limitAdmission, err := memberLimit.admit(r.Context(), qtx)
 	if err != nil {
 		_ = tx.Rollback(r.Context())
-		if errors.Is(err, errMemberLimitReached) {
+		if isLimitReached(err) {
 			limitAdmission.record(r.Context())
-			writeMemberLimitReached(w)
+			writeLimitReached(w, err)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to accept invitation")

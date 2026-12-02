@@ -114,7 +114,7 @@ Generate one with:
 openssl rand -base64 32
 ```
 
-Restart the API service, then connect DingTalk. Keep this key permanently: if it is changed or lost, existing tokens cannot be decrypted and the connection must be set up again.
+Restart the API service, then connect DingTalk. Keep this key permanently: if it is lost or replaced directly, existing tokens cannot be decrypted and the connection must be set up again. To rotate it without reconnecting, deploy the retiring key in `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 Account-linking URLs use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN` when it is unset. The URL must point to a Multica address that members can access.
 

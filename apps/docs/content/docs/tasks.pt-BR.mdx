@@ -1,0 +1,195 @@
+---
+title: Execuções
+description: Como uma execução individual de agente é enfileirada, executada, interrompida e repetida.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
+
+Toda vez que um agente começa a trabalhar, o Multica cria uma **execução** que registra o que disparou o trabalho, para qual agente ele foi, até onde avançou e se foi bem-sucedido.
+
+## Tarefas e execuções
+
+Uma tarefa guarda o objetivo, a discussão, o responsável e o status final de um trabalho; uma execução registra uma única rodada de execução de agente sobre aquele trabalho.
+
+| | Tarefa | Execução |
+| --- | --- | --- |
+| O que registra | Um trabalho que evolui ao longo do tempo | Uma única execução de agente |
+| Quanto tempo dura | Pode ser discutida, ajustada e reatribuída várias vezes | Do disparo até conclusão, falha ou cancelamento |
+| Cardinalidade | Uma tarefa pode abranger muitas execuções | Cada execução recebe seu próprio registro |
+
+A mesma tarefa pode passar por diferentes agentes em sequência ou rodar novamente após uma falha. Cada execução gera um novo registro; registros anteriores nunca são sobrescritos.
+
+## Origens de disparo
+
+Cada ação abaixo dispara uma execução:
+
+- Atribuir uma tarefa a um agente ou a um squad.
+- Mencionar um agente em um comentário.
+- Enviar uma mensagem para um agente no chat.
+- Uma Automação disparada por agendamento ou evento externo.
+- Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
+
+O agente recebe um contexto diferente conforme o ponto de entrada, mas a execução funciona da mesma maneira: o Multica cria uma execução, um runtime a assume e esse runtime invoca a ferramenta de código com IA configurada no agente.
+
+## Ciclo de vida da execução
+
+Uma execução normalmente passa pelos seguintes estados:
+
+| Estado | Significado |
+| --- | --- |
+| `deferred` | Agendada para disparar mais tarde; entra na fila no horário programado |
+| `queued` | Aguardando um runtime assumi-la |
+| `dispatched` | Um runtime assumiu a execução e está iniciando a ferramenta de código com IA |
+| `waiting_local_directory` | Aguardando o diretório local de destino ou um slot de execução do daemon antes de iniciar |
+| `running` | A ferramenta de código com IA está em execução |
+| `completed` | A execução terminou normalmente |
+| `failed` | A execução encontrou um erro ou foi interrompida |
+| `cancelled` | A execução foi interrompida manualmente |
+
+Quando o runtime está online, uma nova execução costuma começar rapidamente; se o runtime ficar offline depois que a execução entrar na fila, ela permanece enfileirada até o runtime se recuperar. Esperar muito tempo não faz uma execução na fila expirar: um runtime que continua enviando heartbeats está ocupado, não ausente, então sua fila pode drenar pelo tempo que for necessário. Uma execução na fila só falha quando **ambas** as condições ocorrem: o runtime ficou silencioso além do prazo de tolerância de reconexão **e** a própria execução ficou na fila por esse mesmo tempo. A segunda condição cobre trabalhos atribuídos a uma máquina que já estava suspensa: em vez de falhar imediatamente, a execução recebe um prazo completo de tolerância para você acordar a máquina.
+
+<Callout type="info">
+Se o sistema já souber que o runtime de destino está offline antes do disparo, algumas ações imediatas avisam que a execução não pode iniciar agora, em vez de criar uma execução que nada conseguirá assumir.
+</Callout>
+
+Um runtime com heartbeat saudável pode conduzir execuções longas; o servidor nunca encerra uma execução à força apenas porque está rodando há bastante tempo. O próprio runtime decide se o processo travou com base na atividade real; consulte [Variáveis de ambiente](/environment-variables#daemon-configuration) para ver as configurações relacionadas.
+
+## Visualizando o histórico de execuções
+
+Todas as execuções geradas por uma tarefa ficam listadas na seção **Registro de execução** da barra lateral direita da tarefa. A seção vem expandida por padrão: execuções ativas permanecem fixadas no topo, seguidas pelas 3 execuções finalizadas mais recentes em **Recentes**; clique em **Abrir linha do tempo** para ver as mais antigas. Cada linha exibe a origem do disparo, o agente executor e o estado. Se você não vir a seção, abra a barra lateral pelo botão de painel no cabeçalho da tarefa; em telas estreitas, ela começa recolhida.
+
+Com a página aberta, o registro se atualiza pela conexão em tempo real: novas execuções, mudanças de status e comentários do agente aparecem sem recarregar.
+
+Enquanto um agente está trabalhando, o cabeçalho da tarefa também exibe um indicador ao vivo como "Engineer está trabalhando". Passar o cursor sobre ele mostra as mesmas execuções ativas, para você acompanhar o progresso sem sair da página.
+
+No registro de execução você pode:
+
+- Clicar em **Ver transcrição** em uma linha para ver as mensagens do agente, chamadas de ferramentas e saídas de erro. Em uma execução ainda em andamento, a transcrição continua sendo transmitida ao vivo enquanto o diálogo estiver aberto, e o botão **Mais recentes primeiro** inverte a ordem dos eventos.
+- Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
+- Tentar novamente uma execução que falhou ou foi cancelada.
+
+O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
+
+<RunLifecycleDemo />
+
+![Registro de execução: linha do tempo de status, resumo do agente e chamadas individuais de ferramentas](/images/docs/task-transcript.webp)
+
+<Callout type="warning">
+Alterar o responsável ou o status de uma tarefa não interrompe uma execução que já começou; para interrompê-la, pare-a no registro de execução. Excluir uma tarefa cancela suas execuções ativas.
+</Callout>
+
+O cabeçalho do registro de execução mostra quanto a tarefa já gastou até o momento. **Abrir linha do tempo** abre o diálogo **Execuções**, que soma **Gasto**, **Tokens** e **Tempo de agente**, exibe o gráfico de custo por execução ou acumulado, divide os valores por agente e por modelo e contabiliza execuções com falha e canceladas. Os custos são estimativas; consulte [Análises](/analytics#issue-cost) para entender como são calculados e ver o uso de todo o espaço de trabalho.
+
+Quando um agente tem **Restringir detalhes de ferramentas** ativado (em **Configurações → Acesso → Logs de execução** do agente), somente o proprietário do agente e `owner` e `admin` do espaço de trabalho veem as entradas e saídas de ferramentas nas transcrições e nos detalhes da execução exibidos ao clicar em **Ver atividade** sob um comentário. A barra de ferramentas da transcrição exibe o aviso **Detalhes de ferramentas visíveis apenas para o proprietário e administradores**. Os demais — incluindo outros membros e agentes que usam tokens de tarefa ou credenciais de máquina — continuam vendo o raciocínio, as respostas, quais ferramentas foram executadas e quanto tempo levaram, enquanto o servidor remove as entradas e saídas de ferramentas e as exibe como **Oculto** tanto na transcrição quanto nos detalhes sob o comentário (e o resumo **Produziu**, derivado das entradas de ferramentas, é omitido). Consulte [Permissões e acesso](/agents#permissions-and-access).
+
+## Falhas e novas tentativas automáticas [#failures-and-automatic-retries]
+
+Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas.
+
+Erros retornados pelo próprio agente geralmente não são repetidos automaticamente. Credenciais expiradas, cota esgotada, erro de configuração ou um modelo incapaz de atender à solicitação exigem corrigir a causa primeiro e depois acionar uma nova tentativa manual.
+
+O modo **apenas executar** de uma Automação não faz nova tentativa automática, para evitar sobreposição com o próximo disparo agendado. O modo **criar tarefa** produz execuções normais de tarefa, portanto falhas de infraestrutura continuam sendo repetidas segundo as regras acima. Ambos os modos mostram o resultado final no histórico de execuções da Automação.
+
+Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`.
+
+## Referência de motivos de falha [#failure-reason-reference]
+
+Os motivos de falha exibidos no registro de execução e em [Análises](/analytics#errors-tab) se dividem em dois grupos: códigos sem prefixo são registrados pela plataforma; códigos `agent_error.*` são classificados a partir dos erros da própria ferramenta de código com IA.
+
+<Tabs items={["Lado da plataforma", "Lado da ferramenta (agent_error.*)"]}>
+<Tab value="Lado da plataforma" id="platform-reasons">
+
+| Motivo | Significado | O que fazer |
+| --- | --- | --- |
+| `runtime_offline` | O runtime ficou offline durante a execução | Restaure o runtime e tente novamente; consulte [Daemon e runtimes](/daemon-runtimes) |
+| `queued_expired` | O runtime ficou sem enviar heartbeat além do prazo de tolerância de reconexão e a execução também ficou na fila por esse mesmo tempo | Confirme que o runtime está online e tente novamente |
+| `runtime_recovery` | O daemon recuperou uma execução interrompida após reiniciar | Tente novamente diretamente |
+| `environment_prepare_failed` | O daemon não conseguiu preparar o ambiente de execução para esta rodada — seu diretório de trabalho ou a configuração local do runtime gravada nele | Leia o erro bruto para identificar qual etapa falhou e verifique a máquina: espaço em disco, permissões, diretório ainda em uso ou configuração local da ferramenta de código com IA |
+| `local_directory_missing` | A pasta local vinculada ao projeto não existe mais no computador que executa o agente — foi excluída ou movida depois de vinculada | Restaure a pasta no mesmo caminho e tente novamente. Para usar um novo local, remova a pasta antiga em **Recursos** (menu **⋯** → **Remover**) e vincule a nova pelo Desktop naquele computador — navegadores não conseguem selecionar pastas; consulte [Recursos do projeto](/project-resources) |
+| `cancelled` | Interrompida manualmente ou cancelada junto com um arquivamento ou exclusão | Nada a fazer |
+| `timeout` | Excedeu o limite de tempo de execução configurado no daemon | Reduza o escopo da tarefa ou ajuste `agent_timeout` no daemon |
+| `iteration_limit` | Atingiu o limite de iterações de uma execução | Reduza o escopo da tarefa |
+| `agent_blocked` | O agente informou que não consegue prosseguir | Forneça o que foi pedido no comentário dele |
+| `api_invalid_request` | A API do modelo recusou esta conversa: a solicitação foi rejeitada como inválida (por exemplo, uma imagem ilegível) ou o modelo se recusou a responder | A próxima execução inicia automaticamente uma nova sessão. Se a mesma solicitação continuar sendo recusada, reformule-a ou troque de modelo |
+| `codex_semantic_inactivity` | O Codex ficou tempo demais sem produzir saída útil e foi considerado travado | Tente novamente ou ajuste o tempo limite de inatividade do Codex |
+
+</Tab>
+<Tab value="Lado da ferramenta (agent_error.*)" id="agent-error-reasons">
+
+O prefixo `agent_error.` é omitido nesta tabela.
+
+| Motivo | Significado | O que fazer |
+| --- | --- | --- |
+| `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo (401/403) | Faça login novamente nessa ferramenta de código com IA ou verifique a chave de API |
+| `provider_quota_limit` | Cota ou saldo esgotado | Recarregue o saldo ou troque de conta |
+| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
+| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
+| `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
+| `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
+| `context_overflow` | O contexto excedeu a janela do modelo | Reduza o escopo da tarefa ou o tamanho da entrada |
+| `missing_config` | Falta uma configuração obrigatória, como uma chave de API | Preencha as variáveis de ambiente do agente ou a configuração da ferramenta |
+| `runtime_missing_executable` | O executável da ferramenta de código com IA não foi encontrado | Reinstale a ferramenta; consulte [Instalar ferramentas de código com IA](/install-agent-runtime) |
+| `runtime_version_unsupported` | A versão da ferramenta de código com IA está antiga demais | Atualize a ferramenta |
+| `process_failure` | O processo da ferramenta encerrou de forma anormal | Verifique o registro da execução para localizar a causa e tente novamente |
+| `empty_or_unparseable_output` | A ferramenta não produziu saída ou produziu saída impossível de analisar | Tente novamente; verifique a instalação da ferramenta se o erro voltar a ocorrer |
+| `agent_timeout` | A ferramenta foi encerrada após ficar tempo demais sem responder | Tente novamente ou reduza o escopo da tarefa |
+| `unknown` | Falha não classificada | Verifique o erro bruto no registro da execução |
+
+</Tab>
+</Tabs>
+
+## Nova tentativa manual [#manual-retry]
+
+Clicar no botão de tentar novamente em uma linha do registro de execução chama **o agente que tratou aquela execução na ocasião**. Mesmo que a tarefa tenha sido reatribuída depois, a nova tentativa não troca para o novo responsável.
+
+Sempre que possível, uma nova tentativa preserva os arquivos que a execução anterior já gravou no diretório local. Se a sessão original ainda estiver íntegra e o mesmo runtime assumir a nova tentativa, ela continua aquela sessão. Erros que corrompem a sessão, como estouro de contexto ou solicitações inválidas, iniciam uma nova sessão sobre o diretório de trabalho original. Quando o diretório original não existe mais, um novo diretório de trabalho é usado.
+
+Encontre a execução de origem e tente novamente pela CLI:
+
+```bash
+multica issue runs <issue-id> --full-id
+multica issue rerun-task <run-id>
+```
+
+Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para iniciar uma sessão e um diretório de trabalho novos.
+
+O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma sessão e um diretório de trabalho novos.
+
+## Conclusão da execução e conclusão da tarefa
+
+`completed` significa apenas que essa execução específica terminou normalmente; não confirma que o objetivo da tarefa foi atingido. Depois que uma execução termina, você ainda pode revisar o resultado, continuar discutindo, adicionar requisitos ou disparar o agente novamente. Se a tarefa está concluída ou não é indicado pelo status dela.
+
+## Referência rápida de estados e tempos limite
+
+Os valores abaixo são os padrões do servidor.
+
+| Estado | Significado | Tempo limite e consequência |
+| --- | --- | --- |
+| `deferred` | Agendada para disparar mais tarde | Entra em `queued` no horário programado e então segue as regras abaixo |
+| `queued` | Aguardando um runtime assumi-la | Aguarda enquanto o runtime continuar enviando heartbeats e, em todos os casos, por pelo menos um prazo de tolerância de reconexão após entrar na fila; só falha quando ambas as janelas expirarem e não é repetida automaticamente |
+| `dispatched` | Assumida; a ferramenta está iniciando | Considerada falha após mais de **5 minutos** neste estado |
+| `waiting_local_directory` | Aguardando o diretório local e capacidade de execução | Não tem tempo limite próprio; retoma a inicialização assim que o diretório e um slot de execução do daemon ficarem livres |
+| `running` | A ferramenta de código com IA está em execução | Sem limite fixo de duração; a disponibilidade segue o heartbeat do runtime — um a cada 15 segundos; um runtime que perde o heartbeat é marcado como offline em no máximo cerca de 3 minutos. Suas execuções só falham quando o heartbeat ficar ausente por mais tempo que o prazo de tolerância de reconexão (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 horas por padrão); uma reinicialização do daemon as recupera diretamente |
+
+Em caso de desconexão confirmada do Trae CLI do tipo `llm response empty stream`, a nova tentativa automática também exige que o daemon verifique que nenhuma chamada de ferramenta começou no turno. Se alguma ferramenta tiver sido iniciada ou se o histórico de execução estiver indisponível, confira o registro de execução antes de tentar novamente manualmente.
+
+A nova tentativa automática cobre apenas as falhas transitórias abaixo e se aplica somente a execuções vinculadas a uma tarefa ou a um chat (excluindo o modo **apenas executar** de Automação):
+
+| Motivo de falha elegível para nova tentativa automática | Limite de tentativas |
+| --- | --- |
+| Runtime offline | 2 por padrão (primeira execução + 1 nova tentativa) |
+| Recuperada após reinicialização do daemon | 2 por padrão |
+| Tempo limite de execução julgado pela plataforma | 2 por padrão |
+| Codex travado sem saída útil | 2 por padrão |
+| Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
+| Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+
+Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
+
+## Próximos passos
+
+- [Daemon e runtimes](/daemon-runtimes) — em qual computador uma execução acontece.
+- [Atribuir tarefas a agentes](/assigning-issues) — dispare uma execução a partir de uma tarefa.
+- [Mencionar agentes](/mentioning-agents) — adicione requisitos em comentários ou traga outros agentes.
