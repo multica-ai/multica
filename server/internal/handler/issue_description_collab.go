@@ -146,7 +146,7 @@ func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) d
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
 	defer cancel()
-	if err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
+	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
 		slog.Warn("issue description collab flush failed", "issue_id", uuidToString(issue.ID), "error", err)
 		return issue
 	}
@@ -161,6 +161,9 @@ func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) d
 // description. Guests are refused by the guest route list before this runs;
 // the issue loader applies project visibility.
 func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request) {
+	// Dated before access is checked, so a revocation that lands meanwhile
+	// turns the ticket away (apps/collab revalidate).
+	checked := time.Now()
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
@@ -176,12 +179,13 @@ func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request
 	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	expires := time.Now().Add(docCollabTicketTTL)
+	expires := checked.Add(docCollabTicketTTL)
 	document := collab.IssueDocumentName(uuidToString(issue.ID))
 	token := collab.SignTicket(client.Secret(), collab.Ticket{
 		Document:    document,
 		WorkspaceID: workspaceID,
 		Actor:       h.collabActor(r.Context(), actorType, actorID),
+		IssuedAt:    checked,
 		ExpiresAt:   expires,
 	})
 	resp := DocCollabTicketResponse{
@@ -321,6 +325,31 @@ func (h *Handler) updateIssueDescriptionViaCollab(w http.ResponseWriter, r *http
 	return true, true
 }
 
+// syncIssueDescriptionCollab hands a description written directly, past the
+// live session, to that session if anyone has it open, so editors see it now
+// instead of on their next save. It is merged into what they typed since.
+// Best effort: a session that misses it still folds it in when it next saves.
+func (h *Handler) syncIssueDescriptionCollab(r *http.Request, client *collab.Client, prev, issue db.Issue, actorType, actorID string) {
+	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	defer cancel()
+	document := collab.IssueDocumentName(uuidToString(issue.ID))
+	loaded, err := client.Flush(ctx, document)
+	if err == nil && loaded {
+		write := collab.WriteRequest{
+			Actor:       h.collabActor(ctx, actorType, actorID),
+			BaseContent: &prev.Description.String,
+			Content:     &issue.Description.String,
+		}
+		if task := h.wakeupSourceTaskID(r); task.Valid {
+			write.TaskID = uuidToString(task)
+		}
+		_, err = client.Write(ctx, document, write)
+	}
+	if err != nil {
+		slog.Warn("issue description collab sync failed", "issue_id", uuidToString(issue.ID), "error", err)
+	}
+}
+
 // issueUpdateOnlyDescription reports whether an UpdateIssue body changes
 // nothing but the description.
 func issueUpdateOnlyDescription(raw map[string]json.RawMessage) bool {
@@ -413,12 +442,12 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	content, failure := collab.ApplyTextEdits(current.Description.String, req.Edits)
-	if failure != nil {
+	content, failure := collab.ApplyTextEdits(current.Description.String, req.Edits, issueDescriptionMaxBytes)
+	if failure != nil && failure.Reason != "too_large" {
 		writeIssueDescriptionEditFailed(w, failure, current.DescriptionRevision, current.Description.String)
 		return
 	}
-	if len(content) > issueDescriptionMaxBytes {
+	if failure != nil || len(content) > issueDescriptionMaxBytes {
 		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
 		return
 	}
@@ -538,6 +567,18 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 	if len(req.SeenMentions) > issueDescriptionSeenMentionsMax {
 		req.SeenMentions = req.SeenMentions[:issueDescriptionSeenMentionsMax]
 	}
+	// The workspace is read ahead of the locked row below: the first
+	// contributor is the write's actor, which the transaction is opened as.
+	owner, err := h.Queries.GetIssueDescriptionForCollab(r.Context(), issueUUID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "issue not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to store issue description")
+		}
+		return
+	}
+	contributors = workspaceContributors(r.Context(), h.Queries, owner.WorkspaceID, contributors)
 
 	actorType, actorID := "system", ""
 	if len(contributors) > 0 {

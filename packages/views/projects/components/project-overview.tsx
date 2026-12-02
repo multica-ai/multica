@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
@@ -22,7 +22,7 @@ import { useT } from "../../i18n";
 import { ProjectIcon } from "./project-icon";
 import { ProjectResourcesSection } from "./project-resources-section";
 
-const TAB_TRIGGER_CLASS = "h-full rounded-none px-2.5 group-data-horizontal/tabs:after:bottom-0";
+const TAB_TRIGGER_CLASS = "h-full rounded-none px-2.5";
 
 /** Overview / Issues / Activity switch, sized to sit in a page header and underline at its bottom edge. */
 export function ProjectTabs({
@@ -35,13 +35,36 @@ export function ProjectTabs({
   issueCount: number;
 }) {
   const { t } = useT("projects");
+  const tabsListRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const list = tabsListRef.current;
+    if (!list || list.scrollWidth <= list.clientWidth) return;
+
+    // A tab selected by the URL or restored from storage may never receive focus.
+    const selected = list.querySelector('[aria-selected="true"]');
+    if (!selected) return;
+
+    const listBounds = list.getBoundingClientRect();
+    const tabBounds = selected.getBoundingClientRect();
+    if (tabBounds.left < listBounds.left) {
+      list.scrollBy({ left: tabBounds.left - listBounds.left, behavior: "instant" });
+    } else if (tabBounds.right > listBounds.right) {
+      list.scrollBy({ left: tabBounds.right - listBounds.right, behavior: "instant" });
+    }
+  }, [tab]);
+
   return (
     <Tabs
       value={tab}
       onValueChange={(value) => onTabChange(value as ProjectTab)}
-      className="shrink-0 self-stretch"
+      className="min-w-0 self-stretch"
     >
-      <TabsList variant="line" className="gap-0 p-0 group-data-horizontal/tabs:h-full">
+      <TabsList
+        ref={tabsListRef}
+        variant="line"
+        className="min-w-0 max-w-full justify-start gap-0 overflow-x-auto p-0 group-data-horizontal/tabs:h-full"
+      >
         <TabsTrigger value="overview" className={TAB_TRIGGER_CLASS}>
           {t(($) => $.detail.tab_overview)}
         </TabsTrigger>
@@ -199,6 +222,9 @@ export function ProjectOverviewBody({
             placeholder={t(($) => $.detail.description_placeholder)}
             onUpdate={(md) => onUpdate({ description: md || null })}
             debounceMs={1500}
+            // Switching tabs or leaving the page within the debounce must keep
+            // what the user last typed.
+            flushPendingOnUnmount
           />
         </ObjectSection>
 

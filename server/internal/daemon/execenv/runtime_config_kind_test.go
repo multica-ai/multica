@@ -77,14 +77,15 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 }
 
 // TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command
-// and the mention://doc form reach the brief only when the server's docs_v1
-// flag is on, so a deployment without Docs never points agents at it.
+// and the mention://doc form reach the brief only when the claim says the
+// server serves Docs, so an older server with Docs off never points agents at
+// it.
 func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 	t.Parallel()
 
 	for _, enabled := range []bool{false, true} {
 		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", DocsEnabled: enabled})
-		for _, line := range []string{"`multica doc list|search|get|create|edit|update|move|folder`", "mention://doc/<doc-id>"} {
+		for _, line := range []string{"`multica doc list|search|get|create|edit|update|move|history|restore|comment|folder`", "mention://doc/<doc-id>"} {
 			if got := strings.Contains(out, line); got != enabled {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
 			}

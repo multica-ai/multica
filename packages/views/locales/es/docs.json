@@ -59,7 +59,8 @@
     "title": "Historial",
     "current": "Actual",
     "restore": "Restaurar esta versión",
-    "loading": "Cargando..."
+    "loading": "Cargando...",
+    "from_discussion": "Desde el comentario: {{quote}}"
   },
   "not_found": {
     "title": "Documento no encontrado",
@@ -69,10 +70,6 @@
   "view_history": "Ver historial",
   "outline": "Esquema",
   "link_copied": "Enlace copiado",
-  "unavailable": {
-    "title": "Documentos no está activado en este espacio de trabajo",
-    "description": "Este espacio de trabajo no tiene Documentos activado."
-  },
   "comments": {
     "title": "Comentarios",
     "add": "Comentar",
@@ -80,6 +77,7 @@
     "resolved": "Resueltos {{count}}",
     "close": "Cerrar comentarios",
     "quote_missing": "El texto comentado cambió",
+    "quote_changed": "Texto cambiado",
     "reply_placeholder": "Responde o menciona con @…",
     "new_placeholder": "Añade un comentario o menciona con @ a alguien...",
     "submit": "Comentar",
@@ -97,6 +95,7 @@
       "save": "No se pudo publicar el comentario",
       "delete": "No se pudo eliminar el comentario",
       "resolve": "No se pudo actualizar el comentario"
-    }
+    },
+    "run_waiting_retry": "Esperando para reintentar"
   }
 }

@@ -18,7 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
-const inboxAccessNote = "Agent tasks may read and change the runtime owner's inbox only when that owner is the task's verified upstream human originator; cloud-node credentials are refused."
+const inboxAccessNote = "Agent tasks may read and change the runtime owner's inbox only when that owner is the task's verified upstream human originator."
 
 var inboxCmd = &cobra.Command{
 	Use:   "inbox",

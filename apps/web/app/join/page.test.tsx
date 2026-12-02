@@ -247,6 +247,27 @@ describe("JoinPage", () => {
     await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument());
   });
 
+  it("explains a join the workspace's guest limit refused", async () => {
+    const user = userEvent.setup();
+    authStateRef.state.user = { id: "u1", email: "a@b.com" };
+    mockJoinByShareLink.mockRejectedValue(
+      new ApiError("server fallback", 403, "Forbidden", { code: "guest_limit_reached" }),
+    );
+
+    render(<JoinPage />, { wrapper: createWrapper() });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Join workspace" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("This workspace has reached its guest limit. Ask an admin to add seats."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("server fallback")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Acme is full" })).not.toBeInTheDocument();
+  });
+
   it("replaces the join action with the full state when the member limit refuses", async () => {
     const user = userEvent.setup();
     authStateRef.state.user = { id: "u1", email: "a@b.com" };

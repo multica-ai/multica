@@ -114,7 +114,7 @@ Générez-en une avec :
 openssl rand -base64 32
 ```
 
-Redémarrez le service API, puis connectez DingTalk. Conservez cette clé de façon permanente : si elle est modifiée ou perdue, les jetons existants ne peuvent plus être déchiffrés et la connexion doit être reconfigurée.
+Redémarrez le service API, puis connectez DingTalk. Conservez cette clé de façon permanente : si elle est perdue ou remplacée directement, les jetons existants ne peuvent plus être déchiffrés et la connexion doit être reconfigurée. Pour la renouveler sans reconnecter le bot, déployez l'ancienne clé dans `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 Les URL d'association de compte utilisent `MULTICA_APP_URL`, ou `FRONTEND_ORIGIN` si elle n'est pas définie. L'URL doit pointer vers une adresse Multica accessible aux membres.
 
