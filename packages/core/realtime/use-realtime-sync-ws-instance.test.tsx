@@ -765,7 +765,8 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
       wrapper: createWrapper(qc),
     });
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
-    return { ...hook, emit: (type: string) => onAny({ type, payload: {} } as never) };
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+    return { ...hook, emit: (type: string) => onAny({ type, payload: {} } as never), reconnect };
   }
 
   it("only invalidates working facets and queries whose membership depends on working state", async () => {
@@ -932,6 +933,70 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
       expect(queryFn).toHaveBeenCalledTimes(1);
       expect(observer.getCurrentResult().data).toBe(0);
       unsubscribe();
+    });
+
+    it("shares one snapshot request with the focus refetch once its stale time has passed", async () => {
+      const { emit } = mountRealtime();
+      let tasks: AgentTask[] = [];
+      const queryFn = vi.fn(async () => tasks);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      tasks = [{ id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask];
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toEqual(tasks);
+      unsubscribe();
+    });
+
+    it("does not let a request from before a held event answer the refresh on show", async () => {
+      const { emit } = mountRealtime();
+      let finishFirst!: (value: number) => void;
+      const queryFn = vi.fn(async () => 0).mockImplementationOnce(() => new Promise<number>((resolve) => { finishFirst = resolve; }));
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      await setPageVisible(true);
+      finishFirst(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
+    it("holds the presence refresh of a reconnect until the page is shown", async () => {
+      const { reconnect } = mountRealtime();
+      const snapshotFn = vi.fn(async () => [] as AgentTask[]);
+      const workingFn = vi.fn(async () => []);
+      const snapshot = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn });
+      const working = new QueryObserver(qc, { queryKey: workspaceWorkingAgentsKeys.list("ws-1", "issue"), queryFn: workingFn, staleTime: 30_000, refetchOnWindowFocus: true });
+      const unsubscribes = [snapshot.subscribe(() => {}), working.subscribe(() => {})];
+      await vi.advanceTimersByTimeAsync(0);
+      await setPageVisible(false);
+      await act(async () => {
+        await reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(snapshotFn).toHaveBeenCalledTimes(1);
+      expect(workingFn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(snapshotFn).toHaveBeenCalledTimes(2);
+      expect(workingFn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
     });
 
     it("makes no request on show when no event arrived while hidden", async () => {

@@ -714,8 +714,15 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
+    // Every open tab reconnects, and these two stay mounted for the whole
+    // workspace session. A hidden page only marks them; both refetch on window
+    // focus once it is shown.
+    const presenceFilters: QueryFilters[] = [
+      { queryKey: agentTaskSnapshotKeys.all(wsId) },
+      { queryKey: workspaceWorkingAgentsKeys.all(wsId) },
+    ];
+    if (focusManager.isFocused()) presenceFilters.forEach((filter) => qc.invalidateQueries(filter));
+    else void markStaleWhileHidden(qc, presenceFilters);
     qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: chatKeys.all(wsId) });
@@ -764,12 +771,9 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
   qc.invalidateQueries({ queryKey: workspaceKeys.list() });
 }
 
-async function refreshWorkingAgentQueries(
-  qc: QueryClient,
-  wsId: string,
-  causes: SyncCauses,
-): Promise<void> {
-  const filters: QueryFilters[] = [
+/** Queries whose membership follows task lifecycle (working / idle agents). */
+function workingAgentQueryFilters(wsId: string): QueryFilters[] {
+  return [
     { queryKey: workspaceWorkingAgentsKeys.all(wsId) },
     { queryKey: agentTaskSnapshotKeys.all(wsId) },
     {
@@ -800,13 +804,37 @@ async function refreshWorkingAgentQueries(
       },
     },
   ];
+}
+
+async function refreshWorkingAgentQueries(
+  qc: QueryClient,
+  wsId: string,
+  causes: SyncCauses,
+  { reuseInFlight = false }: { reuseInFlight?: boolean } = {},
+): Promise<void> {
+  const filters = workingAgentQueryFilters(wsId);
   // A lifecycle event during the FIRST fetch must not dedupe onto a response
   // captured before that event. With staleTime=Infinity it could otherwise
   // leave a completed run visible until another event happens to arrive.
-  await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
+  // `reuseInFlight` is for the refresh when a hidden page is shown again:
+  // markStaleWhileHidden already cancelled every request older than the
+  // events it held, so a request in flight now is TanStack's own focus refetch
+  // of the same data, and joining it saves a duplicate request.
+  if (!reuseInFlight) await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
   await runWithSyncCauses(causes, () =>
-    Promise.all(filters.map((filter) => qc.invalidateQueries(filter))),
+    Promise.all(filters.map((filter) => qc.invalidateQueries(filter, { cancelRefetch: !reuseInFlight }))),
   );
+}
+
+/**
+ * Mark queries stale without requesting them while the page is hidden; they
+ * are fetched once it is shown again. A request already in flight started
+ * before the change, and its response would clear the mark, so it is
+ * cancelled first.
+ */
+async function markStaleWhileHidden(qc: QueryClient, filters: QueryFilters[]): Promise<void> {
+  await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
+  await Promise.all(filters.map((filter) => qc.invalidateQueries({ ...filter, refetchType: "none" })));
 }
 
 type SyncEventHandler = Parameters<WSClient["on"]>[1];
@@ -1156,13 +1184,13 @@ export function useRealtimeSync(
     const workingAgentDirty = new Set<string>();
     const workingAgentCauses = new Map<string, SyncCauses>();
     let disposed = false;
-    const flushWorkingAgentRefresh = async (wsId: string) => {
+    const flushWorkingAgentRefresh = async (wsId: string, options?: { reuseInFlight?: boolean }) => {
       workingAgentDirty.delete(wsId);
       workingAgentInFlight.add(wsId);
       const causes = workingAgentCauses.get(wsId) ?? [];
       workingAgentCauses.delete(wsId);
       try {
-        await refreshWorkingAgentQueries(qc, wsId, causes);
+        await refreshWorkingAgentQueries(qc, wsId, causes, options);
       } finally {
         workingAgentInFlight.delete(wsId);
         // Serialize slow requests: cancelling our own refresh every second
@@ -1182,12 +1210,19 @@ export function useRealtimeSync(
       // Every open tab is its own client and receives every task event of its
       // workspace, and the presence snapshot stays mounted for the whole
       // workspace session, so each batch cost one round of these requests per
-      // open tab. A hidden page shows none of them: keep the batch dirty and
-      // let the focus listener below flush it once when the page is shown.
-      if (!focusManager.isFocused()) return;
+      // open tab. A hidden page shows none of them: mark them stale, keep the
+      // batch dirty, and let the focus listener below flush it once when the
+      // page is shown.
+      if (!focusManager.isFocused()) {
+        void markStaleWhileHidden(qc, workingAgentQueryFilters(wsId));
+        return;
+      }
       workingAgentTimers.set(wsId, setTimeout(() => {
         workingAgentTimers.delete(wsId);
-        if (!focusManager.isFocused()) return;
+        if (!focusManager.isFocused()) {
+          void markStaleWhileHidden(qc, workingAgentQueryFilters(wsId));
+          return;
+        }
         void flushWorkingAgentRefresh(wsId);
       }, 1_000));
     };
@@ -1195,7 +1230,7 @@ export function useRealtimeSync(
       if (!focused || disposed) return;
       for (const wsId of [...workingAgentDirty]) {
         if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) continue;
-        void flushWorkingAgentRefresh(wsId);
+        void flushWorkingAgentRefresh(wsId, { reuseInFlight: true });
       }
     });
 
