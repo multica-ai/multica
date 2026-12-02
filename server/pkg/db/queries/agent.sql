@@ -789,6 +789,26 @@ SELECT
     (SELECT ok FROM fence) AS fence_ok,
     (SELECT count(*) FROM reassigned) AS reassigned_tasks;
 
+-- name: CancelQueuedTasksByIssueAndAgent :many
+-- Cancels one agent's not-yet-claimed (queued / deferred) tasks on an issue.
+-- Called when an issue leaves in_review or its assignee changes, for the agent
+-- that held it: those runs were planned for a state the issue is no longer in.
+--
+-- Dispatched, running and waiting rows are deliberately left alone:
+-- interrupting work in flight is CancelTask's job (MUL-4113), and the agent
+-- making the change may itself be the running task. Rows that answer a comment
+-- (trigger_comment_id, or comments coalesced into the row) are kept too: a
+-- comment addressed to the agent is a request in its own right, whoever owns
+-- the issue now.
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+WHERE issue_id = $1 AND agent_id = $2
+  AND status IN ('queued', 'deferred')
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+RETURNING *;
+
 -- name: CancelAgentTasksByAgent :many
 -- Bulk-cancel every active (queued/dispatched/running) task for an agent.
 -- Returns the affected rows so callers can broadcast task:cancelled events.
