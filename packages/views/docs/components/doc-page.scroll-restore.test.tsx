@@ -19,11 +19,12 @@ const { apiMock, live, collab } = vi.hoisted(() => ({
     listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
   },
   live: { answer: undefined as unknown },
-  // The session's mode, switchable mid-test: "checking" while it connects.
+  // The session's mode, switchable mid-test: "checking" while it connects,
+  // "live" with a generation once its editor can show the doc.
   collab: {
-    mode: "solo" as "solo" | "checking",
+    mode: "solo" as "solo" | "checking" | number,
     listeners: new Set<() => void>(),
-    set(mode: "solo" | "checking") {
+    set(mode: "solo" | "checking" | number) {
       collab.mode = mode;
       collab.listeners.forEach((fn) => fn());
     },
@@ -55,13 +56,17 @@ vi.mock("../../navigation", () => ({
     <a href={href} className={className}>{children}</a>
   ),
 }));
-vi.mock("../../editor", () => ({
-  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (value: string) => void }) => (
-    <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
-  ),
+vi.mock("../../editor", async () => {
+  const { useEffect } = await import("react");
+  return {
+  ContentEditor: ({ value, onUpdate, onReady }: { value?: string; onUpdate?: (value: string) => void; onReady?: () => void }) => {
+    useEffect(() => onReady?.(), [onReady]);
+    return <textarea aria-label="Body" value={value ?? "live body"} onChange={(event) => onUpdate?.(event.target.value)} />;
+  },
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
-}));
+  };
+});
 // The editor's session takes the prefetched answer; the page then edits solo
 // (as after a connect timeout), which renders the plain body.
 vi.mock("./use-doc-collab", async () => {
@@ -73,7 +78,13 @@ vi.mock("./use-doc-collab", async () => {
   return {
     useDocCollab: () => {
       live.answer = undefined;
-      return { mode: useSyncExternalStore(subscribe, () => collab.mode) };
+      const mode = useSyncExternalStore(subscribe, () => collab.mode);
+      if (typeof mode !== "number") return { mode };
+      return {
+        mode: "live", ready: true, synced: true, connected: true, slow: false,
+        collaboration: {}, collaborators: [], generation: mode,
+        locate: () => null, watchCarets: () => () => {},
+      };
     },
   };
 });
@@ -181,4 +192,49 @@ it("leaves the reader where they are when they scroll before the body lands", as
   act(() => collab.set("solo"));
   expect(scroller.getAttribute("data-tab-scroll-root")).toBe("doc:runbook");
   expect(scroller.scrollTop).toBe(0);
+});
+
+it("keeps the reader's place when a rebuilt live session shows loading lines again", async () => {
+  const store: Record<string, { top: number; height: number }> = {};
+  const unmarked = vi.fn();
+  // Desktop's capture on a tab switch reads every marked scroller.
+  const switchAway = () => {
+    const el = document.querySelector<HTMLElement>("[data-tab-scroll-root]");
+    if (!el) return unmarked();
+    store[el.getAttribute("data-tab-scroll-root")!] = { top: el.scrollTop, height: el.scrollHeight };
+  };
+  collab.mode = 1;
+  const first = mount({ get: (key) => store[key] }, longDoc);
+  const body = await screen.findByLabelText("Body");
+  const scroller = body.closest<HTMLElement>("[data-tab-scroll-root]")!;
+  scroller.scrollTop = 900;
+  fireEvent.scroll(scroller);
+  // The live session is rebuilt: loading lines stand in until its new editor.
+  act(() => collab.set("checking"));
+  expect(screen.queryByLabelText("Body")).toBeNull();
+  expect(scroller.scrollTop).toBe(900);
+  expect((scroller.firstElementChild as HTMLElement).style.minHeight).toBe("900px");
+  switchAway();
+  expect(unmarked).not.toHaveBeenCalled();
+  expect(store["doc:runbook"]?.top).toBe(900);
+  first.unmount();
+  // Switching back remounts the page; the session comes back.
+  act(() => collab.set(2));
+  live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
+  mount({ get: (key) => store[key] }, longDoc);
+  const again = (await screen.findByLabelText("Body")).closest<HTMLElement>("[data-tab-scroll-root]")!;
+  expect(again.scrollTop).toBe(900);
+});
+
+it("keeps the reader's place when a rebuilt session's body comes back in the same page", async () => {
+  collab.mode = 1;
+  mount({ get: () => undefined }, longDoc);
+  const scroller = (await screen.findByLabelText("Body")).closest<HTMLElement>("[data-tab-scroll-root]")!;
+  scroller.scrollTop = 700;
+  fireEvent.scroll(scroller);
+  act(() => collab.set("checking"));
+  act(() => collab.set(2));
+  await screen.findByLabelText("Body");
+  expect(scroller.scrollTop).toBe(700);
+  expect((scroller.firstElementChild as HTMLElement).style.minHeight).toBe("");
 });

@@ -335,6 +335,8 @@ function DocEditor({ doc }: { doc: Doc }) {
   // body is in, the scroller stays unmarked, so a tab switch keeps the saved
   // offset instead of the clamped one, and the offset is applied once the body
   // lands. Scrolling the page in the meantime keeps the reader where they are.
+  // Once landed it stays marked; a later fallback to loading lines is held
+  // in place below.
   const scrollKey = `doc:${doc.id}`;
   const tooLongToFormat = useMemo(() => rendersAsPlainText(doc.content), [doc.content]);
   const bodyShown = solo || showLiveEditor || !tooLongToFormat;
@@ -356,6 +358,30 @@ function DocEditor({ doc }: { doc: Doc }) {
     restoreScrollRef(restoreTarget);
     return () => restoreScrollRef(null);
   }, [restoreTarget, restoreScrollRef]);
+  // A rebuilt live session puts a long doc back to loading lines. Hold the
+  // page's height meanwhile so the reader's place survives, both for a tab
+  // switch in the meantime and for the body's return.
+  const lastTopRef = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!scrollEl) return;
+    const onScroll = () => {
+      lastTopRef.current = scrollEl.scrollTop;
+    };
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => scrollEl.removeEventListener("scroll", onScroll);
+  }, [scrollEl]);
+  const holdingPlace = bodyLanded && !bodyShown;
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!holdingPlace || !scrollEl || !content) return;
+    const top = lastTopRef.current;
+    content.style.minHeight = `${top + scrollEl.clientHeight}px`;
+    if (scrollEl.scrollTop !== top) scrollEl.scrollTop = top;
+    return () => {
+      content.style.minHeight = "";
+    };
+  }, [holdingPlace, scrollEl]);
   // The same element is the outline's scroller.
   const attachScroller = useCallback((el: HTMLDivElement | null) => {
     scrollRef.current = el;
@@ -550,10 +576,10 @@ function DocEditor({ doc }: { doc: Doc }) {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div
         ref={attachScroller}
-        data-tab-scroll-root={bodyShown ? scrollKey : undefined}
+        data-tab-scroll-root={bodyLanded ? scrollKey : undefined}
         className="@container min-h-0 min-w-0 flex-1 overflow-auto"
       >
-        <div className="flex min-h-full">
+        <div ref={contentRef} className="flex min-h-full">
           <div className="min-w-0 flex-1">
             <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
               {draft.backup && (
