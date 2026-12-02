@@ -52,9 +52,9 @@ vi.mock("../../editor", () => ({
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
 // The live session is still connecting: no editor yet.
-vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "checking" }) }));
+vi.mock("../../editor/use-doc-collab", () => ({ useDocCollab: () => ({ mode: "checking" }) }));
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
-vi.mock("./doc-live-session", () => ({
+vi.mock("../../editor/doc-live-session", () => ({
   liveEditingOff: new Set(),
   peekDocLive: () => live.answer,
   findDocSession: () => undefined,

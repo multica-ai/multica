@@ -4,8 +4,8 @@ import * as Y from "yjs";
 import { useAuthStore } from "@multica/core/auth";
 import { configStore } from "@multica/core/config";
 import { useWS } from "@multica/core/realtime";
-import type { EditorCollaboration } from "../../editor/extensions";
-import { COLLAB_FIELD, createDocumentCodec } from "../../editor/schema/codec";
+import type { EditorCollaboration } from "./extensions";
+import { COLLAB_FIELD, createDocumentCodec } from "./schema/codec";
 import {
   acquireDocSession,
   colorFor,

@@ -7,7 +7,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useWS } from "@multica/core/realtime";
 import { useWarmRoute } from "../../navigation";
-import { findDocSession, liveEditingOff, prefetchDocLive } from "./doc-live-session";
+import { findDocSession, liveEditingOff, prefetchDocLive } from "../../editor/doc-live-session";
 
 /** A pointer passing over a list is not heading for every row in it. */
 const HOVER_INTENT_MS = 80;

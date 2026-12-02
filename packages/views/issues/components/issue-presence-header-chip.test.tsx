@@ -2,7 +2,7 @@
 
 import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { DocCollaborator } from "../../docs/components/use-doc-collab";
+import type { DocCollaborator } from "../../editor/use-doc-collab";
 import { renderWithI18n } from "../../test/i18n";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
 

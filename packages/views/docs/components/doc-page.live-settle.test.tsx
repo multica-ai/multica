@@ -54,14 +54,14 @@ vi.mock("../../editor", () => ({
 }));
 // The editor's session takes the prefetched answer; the page then edits solo
 // (as after a connect timeout), which renders the plain body.
-vi.mock("./use-doc-collab", () => ({
+vi.mock("../../editor/use-doc-collab", () => ({
   useDocCollab: () => {
     live.answer = undefined;
     return { mode: "solo" };
   },
 }));
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
-vi.mock("./doc-live-session", () => ({
+vi.mock("../../editor/doc-live-session", () => ({
   liveEditingOff: new Set(),
   peekDocLive: () => live.answer,
   findDocSession: () => undefined,

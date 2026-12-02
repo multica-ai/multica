@@ -65,9 +65,9 @@ vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
-vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "solo" }) }));
+vi.mock("../../editor/use-doc-collab", () => ({ useDocCollab: () => ({ mode: "solo" }) }));
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
-vi.mock("./doc-live-session", () => ({
+vi.mock("../../editor/doc-live-session", () => ({
   liveEditingOff: new Set(["ws://collab.test/collab"]),
   peekDocLive: () => undefined,
   findDocSession: () => undefined,
