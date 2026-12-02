@@ -631,7 +631,11 @@
     "loading": "Carregando...",
     "jump_to_latest": "Ir para o mais recente",
     "new_comments_one": "{{count}} novo comentário",
-    "new_comments_other": "{{count}} novos comentários"
+    "new_comments_other": "{{count}} novos comentários",
+    "quiet_runs_one": "executou uma vez sem comentar",
+    "quiet_runs_other": "executou {{count}} vezes sem comentar",
+    "quiet_runs_mixed_one": "{{count}} execução sem comentários",
+    "quiet_runs_mixed_other": "{{count}} execuções sem comentários"
   },
   "activity": {
     "created": "criou esta tarefa",
