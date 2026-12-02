@@ -118,3 +118,65 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 		})
 	}
 }
+
+// A failed lookup sends zeros. For the same head they must not erase counts an
+// earlier lookup stored; after a push to a new head, zeros (hidden) are right.
+func TestVCSWebhook_GitlabFailedStatsLookupKeepsStoredCounts(t *testing.T) {
+	ctx := context.Background()
+	box := withVCSBox(t)
+	var fail atomic.Bool
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"project":{"mergeRequest":{"diffStatsSummary":{"additions":26,"deletions":2,"fileCount":3}}}}}`))
+	}))
+	defer gitlab.Close()
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
+	t.Cleanup(func() { cleanupVCS(ctx, "") })
+
+	deliver := func(title, headSHA, updatedAt string) [3]int32 {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{
+			"object_kind": "merge_request",
+			"user":        map[string]any{"username": "alice"},
+			"project":     map[string]any{"path_with_namespace": "acme/widget"},
+			"object_attributes": map[string]any{
+				"iid": 42, "title": title, "state": "opened", "action": "update",
+				"source_branch": "feat", "url": gitlab.URL + "/acme/widget/-/merge_requests/42",
+				"updated_at":  updatedAt,
+				"last_commit": map[string]any{"id": headSHA},
+			},
+		})
+		w := httptest.NewRecorder()
+		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+			"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret,
+		}, raw))
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("expected 202, got %d (%s)", w.Code, w.Body.String())
+		}
+		var got [3]int32
+		var title2 string
+		if err := testPool.QueryRow(ctx,
+			`SELECT additions, deletions, changed_files, title FROM vcs_pull_request WHERE connection_id = $1 AND pr_number = 42`,
+			connID).Scan(&got[0], &got[1], &got[2], &title2); err != nil {
+			t.Fatalf("merge request was not mirrored: %v", err)
+		}
+		if title2 != title {
+			t.Fatalf("title = %q, want %q (event was not applied)", title2, title)
+		}
+		return got
+	}
+
+	if got := deliver("Add widget", "aaaa", "2026-12-01T10:00:00Z"); got != [3]int32{26, 2, 3} {
+		t.Fatalf("first delivery stats = %v, want [26 2 3]", got)
+	}
+	fail.Store(true)
+	if got := deliver("Add widget (renamed)", "aaaa", "2026-12-01T10:05:00Z"); got != [3]int32{26, 2, 3} {
+		t.Fatalf("failed lookup on the same head erased stats: %v", got)
+	}
+	if got := deliver("Add widget (pushed)", "bbbb", "2026-12-01T10:10:00Z"); got != [3]int32{} {
+		t.Fatalf("failed lookup on a new head kept stale stats: %v", got)
+	}
+}

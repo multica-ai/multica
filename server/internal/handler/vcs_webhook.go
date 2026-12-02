@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -145,6 +146,11 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 		if pr, err := provider.ParsePullRequest(body); err != nil {
 			slog.Warn("vcs: bad pull_request payload", "provider", conn.Provider, "err", err)
 		} else {
+			// The provider calls below share one budget so the webhook answers
+			// well inside GitLab's default 10-second delivery timeout: under a
+			// system hook, the stats lookup only gets what the access check left.
+			lookupCtx, cancelLookups := context.WithTimeout(r.Context(), vcsWebhookLookupBudget)
+			defer cancelLookups()
 			if systemHook {
 				ws, err := h.Queries.GetWorkspace(r.Context(), conn.WorkspaceID)
 				if err != nil {
@@ -162,7 +168,7 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 						writeError(w, http.StatusInternalServerError, "access token error")
 						return
 					}
-					readable, err := checker.RepositoryReadable(r.Context(), conn.InstanceUrl, pr.RepoOwner, pr.RepoName, token)
+					readable, err := checker.RepositoryReadable(lookupCtx, conn.InstanceUrl, pr.RepoOwner, pr.RepoName, token)
 					if err != nil {
 						slog.Warn("vcs: system-hook repository access lookup failed", "provider", conn.Provider, "err", err)
 						writeError(w, http.StatusServiceUnavailable, "repository access lookup failed")
@@ -173,7 +179,7 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			pr = h.fillVCSPullRequestStats(r.Context(), conn, provider, pr)
+			pr = h.fillVCSPullRequestStats(lookupCtx, conn, provider, pr)
 			h.mirrorVCSPullRequest(r.Context(), conn, pr)
 		}
 	case vcs.EventCIStatus:
@@ -188,10 +194,15 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+// vcsWebhookLookupBudget caps the provider calls one pull request event can make
+// (system-hook access check plus diff stats lookup).
+const vcsWebhookLookupBudget = 5 * time.Second
+
 // fillVCSPullRequestStats looks up diff stats for providers whose webhook
-// payload omits them (GitLab). The lookup is best effort: any failure keeps the
-// payload's zeros, which the UI already treats as "unknown", and the pull
-// request is still mirrored.
+// payload omits them (GitLab). The lookup is best effort: on failure the event
+// keeps the payload's zeros and the pull request is still mirrored. The upsert
+// then keeps any counts already stored for the same head, so a failed lookup
+// never erases them.
 func (h *Handler) fillVCSPullRequestStats(ctx context.Context, conn db.VcsConnection, provider vcs.Provider, ev vcs.PullRequestEvent) vcs.PullRequestEvent {
 	fetcher, ok := provider.(vcs.PullRequestStatsFetcher)
 	if !ok || ev.Additions != 0 || ev.Deletions != 0 || ev.ChangedFiles != 0 {
@@ -206,6 +217,8 @@ func (h *Handler) fillVCSPullRequestStats(ctx context.Context, conn db.VcsConnec
 	}
 	stats, err := fetcher.PullRequestStats(ctx, conn.InstanceUrl, ev.RepoOwner, ev.RepoName, ev.Number, token)
 	if err != nil {
+		// err holds a fixed category and at most an HTTP status, never
+		// provider response content.
 		slog.Warn("vcs: pull request stats lookup failed", "provider", conn.Provider, "err", err)
 		return ev
 	}
