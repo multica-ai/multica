@@ -114,7 +114,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 openssl rand -base64 32
 ```
 
-API サービスを再起動した後、DingTalk に接続します。このキーは長期間保存してください。変更または紛失すると、既存のトークンを復号できず、再接続が必要になります。
+API サービスを再起動した後、DingTalk に接続します。このキーは長期間保存してください。紛失したり直接差し替えたりすると、既存のトークンを復号できず、再接続が必要になります。既存の接続を切らずにローテーションするには、旧キーを `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` に設定したうえで `server/cmd/rekey_secrets` で保存済みレコードを再暗号化してください。手順は[環境変数](/environment-variables#external-integrations)を参照してください。
 
 アカウント連携リンクは `MULTICA_APP_URL` を使用し、未設定の場合は `FRONTEND_ORIGIN` にフォールバックします。メンバーがアクセスできる Multica のアドレスを指定してください。
 

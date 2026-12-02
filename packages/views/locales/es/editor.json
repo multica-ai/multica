@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "No se ha podido obtener un enlace de descarga. Inténtalo de nuevo en un momento.",
+    "preparing_download": "Preparando archivo…",
+    "download_ready": "{{filename}} está listo",
+    "save_file": "Guardar",
     "copy_contents": "Copiar contenido",
     "contents_copied": "Contenido copiado",
     "copy_failed": "No se pudo copiar el contenido",
@@ -64,6 +67,7 @@
     "preview_too_large": "El archivo es demasiado grande para previsualizar. Descárgalo.",
     "preview_unsupported": "Este tipo de archivo no se puede previsualizar.",
     "close": "Cerrar",
+    "back": "Volver",
     "open_in_new_tab": "Abrir en una pestaña nueva",
     "remove": "Quitar adjunto",
     "previous": "Anterior",

@@ -102,7 +102,7 @@ MULTICA_LARK_SECRET_KEY=<base64로 인코딩한 32바이트 키>
 openssl rand -base64 32
 ```
 
-API 서비스를 다시 시작한 뒤 에이전트의 **메신저** 페이지에서 Bot을 연결하세요. 이 키는 장기간 보관해야 합니다. 키를 바꾸거나 잃어버리면 기존 자격 증명을 복호화할 수 없으므로 다시 연결해야 합니다.
+API 서비스를 다시 시작한 뒤 에이전트의 **메신저** 페이지에서 Bot을 연결하세요. 이 키는 장기간 보관해야 합니다. 키를 잃어버리거나 바로 교체하면 기존 자격 증명을 복호화할 수 없으므로 다시 연결해야 합니다. 기존 연결을 끊지 않고 키를 순환하려면 이전 키를 `MULTICA_LARK_SECRET_KEY_PREVIOUS`에 설정한 뒤 `server/cmd/rekey_secrets`로 저장된 레코드를 다시 암호화하세요. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
 
 `MULTICA_LARK_HTTP_BASE_URL`과 `MULTICA_LARK_CALLBACK_BASE_URL`은 프록시, 테스트 같은 특수한 배포에서만 사용하며 일반적으로 설정할 필요가 없습니다.
 
