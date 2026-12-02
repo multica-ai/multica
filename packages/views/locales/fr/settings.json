@@ -177,6 +177,11 @@
       "hint": "Les miniatures raccourcissent les longs fils ; cliquez sur une image pour l’afficher en taille réelle."
     },
     "comments_title": "Commentaires et discussion",
+    "inbox_title": "Boîte de réception",
+    "inbox_bar": {
+      "title": "Barre d'actions",
+      "hint": "Affiche le statut, l'assigné, Reporter et Archiver sous une tâche ouverte depuis la boîte de réception. Désactivée, le statut et l'assigné passent dans l'en-tête et les raccourcis restent actifs."
+    },
     "region_title": "Langue et région",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {
