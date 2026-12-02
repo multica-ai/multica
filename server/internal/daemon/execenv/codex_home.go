@@ -415,8 +415,6 @@ func codexSessionStoreKey(profile string, task TaskContextForEnv) string {
 	if storeID == "" {
 		if chatID := sanitizePathSegment(task.ChatSessionID); chatID != "" {
 			storeID = "chat_" + chatID
-		} else if docID := sanitizePathSegment(task.DocID); docID != "" {
-			storeID = "doc_" + docID
 		} else {
 			return ""
 		}

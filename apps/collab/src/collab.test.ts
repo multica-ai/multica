@@ -15,7 +15,7 @@ import { signTicket, verifyTicket, type Actor } from "./ticket";
 
 const SECRET = "test-secret";
 const DOC_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-const NAME = `doc:${DOC_ID}`;
+const NAME = `issue:${DOC_ID}`;
 const ada: Actor = { type: "member", id: "11111111-1111-1111-1111-111111111111", name: "Ada" };
 const bob: Actor = { type: "member", id: "22222222-2222-2222-2222-222222222222", name: "Bob" };
 const agent: Actor = { type: "agent", id: "33333333-3333-3333-3333-333333333333", name: "Lambda" };
@@ -26,7 +26,7 @@ interface FakeDoc {
   revision: number;
   ystate: string | null;
   ystateRevision: number | null;
-  stores: { contributors: string[]; content: string; message?: string; live?: boolean; seen?: string[] }[];
+  stores: { contributors: string[]; content: string; live?: boolean; seen?: string[] }[];
 }
 let fake: FakeDoc;
 const ISSUE_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
@@ -59,28 +59,24 @@ beforeAll(async () => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    const route = /^\/internal\/collab\/(docs|issues)\/([^/]+)(\/store)?$/.exec(req.url ?? "");
-    const issue = route?.[1] === "issues";
-    const target = route && route[2] === (issue ? ISSUE_ID : DOC_ID) ? (issue ? fakeIssue : fake) : null;
+    const route = /^\/internal\/collab\/issues\/([^/]+)(\/store)?$/.exec(req.url ?? "");
+    const target = route?.[1] === ISSUE_ID ? fakeIssue : route?.[1] === DOC_ID ? fake : null;
     if (!route || !target) return send(404, {});
-    // Issues have no title; their stores answer with the mentions stored.
-    const stored = () =>
-      issue ? { revision: target.revision, mentions: mentionsIn(target.content) } : { revision: target.revision, title: "T" };
-    if (req.method === "GET" && !route[3]) {
+    const stored = () => ({ revision: target.revision, mentions: mentionsIn(target.content) });
+    if (req.method === "GET" && !route[2]) {
       if (loadGate) {
         loadGate.requested += 1;
         await loadGate.release;
       }
       return send(200, {
         workspace_id: "ws",
-        title: issue ? "" : "T",
         content: target.content,
         revision: target.revision,
         ystate: target.ystate,
         ystate_revision: target.ystateRevision,
       });
     }
-    if (req.method === "POST" && route[3]) {
+    if (req.method === "POST" && route[2]) {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       if (storeGate && !body.state_only) {
         storeGate.requested += 1;
@@ -101,7 +97,6 @@ beforeAll(async () => {
       target.stores.push({
         contributors: body.contributors.map((c: Actor) => c.id),
         content: body.content,
-        message: body.message,
         live: body.live,
         seen: body.seen_mentions,
       });
@@ -214,7 +209,6 @@ describe("collaboration server", () => {
     const result = await internal("edit", {
       actor: agent,
       edits: [{ old_text: "Status: draft", new_text: "Status: approved" }],
-      message: "approve",
     });
     expect(result.status).toBe(200);
     await waitFor(() => markdown(a.document).includes("approved"));
@@ -225,7 +219,6 @@ describe("collaboration server", () => {
     expect(human!.contributors).toEqual([ada.id]);
     expect(human!.content).toBe("Intro (Ada)\n\nStatus: draft\n\nOutro");
     expect(agentStore!.contributors).toEqual([agent.id]);
-    expect(agentStore!.message).toBe("approve");
     // Editors see the agent in their presence list while it writes.
     const users = () => [...a.provider.awareness!.getStates().values()].map((s) => s.user?.name);
     await waitFor(() => users().includes(agent.name));
@@ -420,39 +413,6 @@ describe("collaboration server", () => {
     expect(markdown(a.document)).toBe("One\n\nTwo (Ada)");
   });
 
-  it("refuses a restore from a revision someone has since saved over, keeping their text", async () => {
-    resetDoc("Old body");
-    const a = await connect(ada);
-    typeInto(a.document, 0, 8, " (Ada)");
-    await waitFor(() => markdown(a.document).includes("Ada"));
-    // The caller read revision 1; Ada's pending edit is saved as revision 2
-    // before the restore is checked.
-    const stale = await internal("write", {
-      actor: agent,
-      base_revision: 1,
-      content: "Restored body",
-      action: "restore",
-      action_ref: 1,
-    });
-    expect(stale.status).toBe(409);
-    expect(stale.body.error).toBe("revision_conflict");
-    expect(stale.body.revision).toBe(2);
-    expect(stale.body.content).toBe("Old body (Ada)");
-    expect(fake.content).toBe("Old body (Ada)");
-    expect(markdown(a.document)).toBe("Old body (Ada)");
-
-    const fresh = await internal("write", {
-      actor: agent,
-      base_revision: 2,
-      content: "Restored body",
-      action: "restore",
-      action_ref: 1,
-    });
-    expect(fresh.status).toBe(200);
-    await waitFor(() => markdown(a.document) === "Restored body");
-    expect(fake.content).toBe("Restored body");
-  });
-
   describe("keeps what Markdown cannot express", () => {
     const image = { type: "image", attrs: { src: "https://cdn.example.com/a.png", alt: "a", width: 800, height: 600 } };
     const file = { type: "fileCard", attrs: { href: "https://cdn.example.com/f.pdf", filename: "f.pdf", fileSize: 12345 } };
@@ -577,17 +537,15 @@ describe("collaboration server", () => {
       const a = await directWriteDuringLiveEdit("One (agent)\n\nTwo");
       const expected = "One (agent)\n\nTwo (Ada)";
       expect(fake.content).toBe(expected);
-      expect(fake.stores.at(-1)!.message).toBeUndefined();
       await waitFor(() => markdown(a.document) === expected);
     });
 
-    it("keeping both copies of a block both sides changed, in a labeled version", async () => {
+    it("keeping both copies of a block both sides changed, without losing either edit", async () => {
       const a = await directWriteDuringLiveEdit("One\n\nTwo (agent)");
       const expected = "One\n\nTwo (Ada)\n\nTwo (agent)";
       expect(fake.content).toBe(expected);
       const store = fake.stores.at(-1)!;
       expect(store.contributors).toEqual([ada.id]);
-      expect(store.message).toMatch(/^Kept both sides of 1 conflicting edit:/);
       await waitFor(() => markdown(a.document) === expected);
     });
   });
@@ -697,7 +655,7 @@ describe("issue descriptions", () => {
     expect(result.body.revision).toBe(8);
     await waitFor(() => markdown(a.document) === "Status: approved");
     expect(fakeIssue.stores).toEqual([
-      { contributors: [agent.id], content: "Status: approved", message: undefined, live: false, seen: [] },
+      { contributors: [agent.id], content: "Status: approved", live: false, seen: [] },
     ]);
   });
 
@@ -945,7 +903,7 @@ describe("capacity", () => {
 
       // A load that fails gives its place back.
       loadGate = null;
-      const missing = join(ada, "doc:0193a1b2-c3d4-7e5f-8a9b-000000000000");
+      const missing = join(ada, "issue:0193a1b2-c3d4-7e5f-8a9b-000000000000");
       await waitFor(() => missing.denied.length > 0);
       const after = join(ada, ISSUE_NAME);
       await waitFor(() => after.provider.isSynced);
@@ -958,6 +916,12 @@ describe("capacity", () => {
 });
 
 describe("tickets", () => {
+  it("rejects retired doc sessions before loading their contents", async () => {
+    const response = await internal("flush", {}, `doc:${DOC_ID}`);
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe("unknown document");
+  });
+
   it("dates a ticket from an API without iat a ticket lifetime before it expires", () => {
     const payload = Buffer.from(
       JSON.stringify({ d: NAME, w: "ws", t: "member", i: ada.id, n: "Ada", ro: false, exp: 4102444800 }),

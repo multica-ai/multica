@@ -24,7 +24,7 @@ export const TOO_LARGE_REASON = "content-too-large";
  *  last stored. */
 export const OVERSIZED_REFUSE_MS = 10 * 60_000;
 const EPOCH_KEY = "epoch";
-/** The API refuses to store more Markdown than this (docContentMaxSize). */
+/** The API refuses to store more Markdown than this (issueDescriptionMaxBytes). */
 export const MAX_CONTENT_BYTES = 2 << 20;
 const META_MAP = "meta";
 /** A saved Yjs state keeps the id of everything ever typed, so it outgrows
@@ -33,10 +33,10 @@ const META_MAP = "meta";
 export const COMPACT_STATE_MIN_BYTES = 1 << 20;
 export const COMPACT_STATE_RATIO = 4;
 
-/** `doc:<uuid>` is a doc; `issue:<uuid>` is an issue's description. */
+/** `issue:<uuid>` is an issue's description. */
 export function parseDocumentName(name: string): { type: DocumentType; id: string } | null {
-  const match = /^(doc|issue):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(name);
-  return match ? { type: match[1] as DocumentType, id: match[2]!.toLowerCase() } : null;
+  const match = /^issue:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(name);
+  return match ? { type: "issue", id: match[1]!.toLowerCase() } : null;
 }
 
 export function documentEpoch(doc: Y.Doc): string | undefined {
@@ -79,30 +79,22 @@ interface DocState {
 
 export interface WriteRequest {
   actor: Actor;
-  /** Stored revision and content the writer based `content` on. A restore
-   *  replaces the whole document, so it is refused unless `base_revision` is
-   *  still the stored revision once pending edits are saved. */
+  /** Stored revision and content the writer based `content` on. */
   base_revision?: number;
   base_content?: string;
   content?: string;
-  title?: string;
-  message?: string;
-  action?: "edit" | "restore";
-  action_ref?: number;
   task_id?: string;
 }
 
 export interface EditRequest {
   actor: Actor;
   edits: TextEdit[];
-  message?: string;
   task_id?: string;
 }
 
 export type WriteResult =
-  | { status: "ok"; revision: number; content: string; title: string; merged: boolean }
+  | { status: "ok"; revision: number; content: string; merged: boolean }
   | { status: "conflict"; revision: number; content: string; conflicts: MergeConflict[] }
-  | { status: "stale"; revision: number; content: string }
   | { status: "edit_failed"; revision: number; content: string; failure: EditFailure }
   | { status: "too_large"; revision: number }
   | { status: "gone" };
@@ -243,7 +235,6 @@ export class DocumentStore {
 
   forget(name: string) {
     this.states.delete(name);
-    this.lastTitle.delete(name);
     clearTimeout(this.agentPresence.get(name));
     this.agentPresence.delete(name);
   }
@@ -261,15 +252,12 @@ export class DocumentStore {
   /** Whole-document write: three-way merged into the live document. */
   write(name: string, req: WriteRequest): Promise<WriteResult> {
     return this.withDocument(name, req.actor, async (document, state) => {
-      if (req.action === "restore" && req.base_revision !== undefined && req.base_revision !== state.revision) {
-        return { status: "stale", revision: state.revision, content: this.codec.ydocToMarkdown(document) };
-      }
       let merged = false;
       if (req.content !== undefined) {
         const current = this.codec.ydocToJSON(document);
         const incoming = this.codec.parse(req.content);
         let next = incoming;
-        if (req.action !== "restore" && req.base_content !== undefined) {
+        if (req.base_content !== undefined) {
           const base = this.codec.parse(req.base_content);
           if (this.codec.serialize(base) !== this.codec.serialize(current)) {
             const result = mergeDocuments(this.codec, base, current, incoming);
@@ -327,7 +315,7 @@ export class DocumentStore {
     name: string,
     document: Document,
     state: DocState,
-    req: { actor: Actor; title?: string; message?: string; action?: "edit" | "restore"; action_ref?: number; task_id?: string },
+    req: { actor: Actor; task_id?: string },
     merged: boolean,
   ): Promise<WriteResult> {
     this.showAgentPresence(name, document, req.actor);
@@ -336,12 +324,10 @@ export class DocumentStore {
       status: "ok",
       revision: stored,
       content: state.persisted,
-      title: this.lastTitle.get(name) ?? "",
       merged,
     };
   }
 
-  private readonly lastTitle = new Map<string, string>();
 
   /** Runs `fn` on the loaded document with its queue held. Pending editor
    *  changes are persisted first, so the write gets a version of its own. */
@@ -383,22 +369,20 @@ export class DocumentStore {
     return run;
   }
 
-  /** Writes the live document back to the API when it changed, or when the
-   *  request carries a title, message or action of its own. */
+  /** Writes changes back to the issue description. */
   private async persist(
     name: string,
     document: Document,
-    req: { actor?: Actor; title?: string; message?: string; action?: "edit" | "restore"; action_ref?: number; task_id?: string },
+    req: { actor?: Actor; task_id?: string },
     attempt = 0,
   ): Promise<number> {
     const state = this.states.get(name);
     if (!state) throw new GoneError(name);
     const explicit = req.actor !== undefined;
-    const own = req.title !== undefined || !!req.action || !!req.message;
-    if (!explicit && !own && !state.dirty) return state.revision;
+    if (!explicit && !state.dirty) return state.revision;
     state.dirty = false;
     const content = this.codec.ydocToMarkdown(document);
-    const stateOnly = content === state.persisted && !own;
+    const stateOnly = content === state.persisted;
     if (stateOnly && !state.stateBehind) return state.revision;
     if (!stateOnly && tooLarge(content)) return this.refuseOversized(name, document, state);
     // Taken now, not cleared after the store: someone typing while it is in
@@ -416,12 +400,9 @@ export class DocumentStore {
       ystate: Buffer.from(Y.encodeStateAsUpdate(document)).toString("base64"),
       contributors: contributors.map(({ type, id }) => ({ type, id })),
       ...(stateOnly ? { state_only: true } : {}),
-      ...(req.title !== undefined ? { title: req.title } : {}),
-      ...(req.message ? { message: req.message } : {}),
-      ...(req.action ? { action: req.action } : {}),
-      ...(req.action_ref ? { action_ref: req.action_ref } : {}),
       ...(req.task_id ? { task_id: req.task_id } : {}),
-      ...(state.type === "issue" ? { seen_mentions: [...state.seenMentions], live: !explicit } : {}),
+      seen_mentions: [...state.seenMentions],
+      live: !explicit,
     };
     let result;
     try {
@@ -445,16 +426,15 @@ export class DocumentStore {
       giveBack();
       state.dirty = true;
       if (attempt >= 2) throw new Error(`doc ${state.id}: store kept conflicting`);
-      const note = this.reconcile(name, document, state, result.content);
+      this.reconcile(name, document, state, result.content);
       state.revision = result.revision;
-      return this.persist(name, document, note && !req.message ? { ...req, message: note } : req, attempt + 1);
+      return this.persist(name, document, req, attempt + 1);
     }
     state.revision = result.revision;
     state.persisted = content;
     state.stateBehind = false;
     state.loadedRaw = null;
     for (const mention of result.mentions) state.seenMentions.add(mention);
-    this.lastTitle.set(name, result.title);
     this.log.info("stored", {
       [state.type]: state.id,
       revision: result.revision,
@@ -486,9 +466,8 @@ export class DocumentStore {
 
   /** Folds a change stored without this service into the live document.
    *  Its writer was already told it succeeded, so a block both sides changed
-   *  keeps both copies, live first, and the returned note labels the version
-   *  that saves them. */
-  private reconcile(name: string, document: Document, state: DocState, storedContent: string): string | null {
+   *  keeps both copies, live first. */
+  private reconcile(name: string, document: Document, state: DocState, storedContent: string): void {
     const base = this.codec.parse(state.persisted);
     const stored = this.codec.parse(storedContent);
     const live = this.codec.ydocToJSON(document);
@@ -498,12 +477,11 @@ export class DocumentStore {
     state.stateBehind = true;
     if (result.ok) {
       this.applyParsed(document, result.doc, origin);
-      return null;
+      return;
     }
     this.applyParsed(document, result.both, origin);
     const count = result.conflicts.length;
     this.log.warn("stored change conflicts with live edits; keeping both", { doc: state.id, name, conflicts: count });
-    return `Kept both sides of ${count} conflicting edit${count === 1 ? "" : "s"}: live text first, then a change saved while live editing was unavailable`;
   }
 
   /** Shows the writing agent in everyone's presence list for a moment. */

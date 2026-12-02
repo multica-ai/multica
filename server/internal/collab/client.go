@@ -54,19 +54,14 @@ type WriteRequest struct {
 	BaseRevision int64   `json:"base_revision,omitempty"`
 	BaseContent  *string `json:"base_content,omitempty"`
 	Content      *string `json:"content,omitempty"`
-	Title        *string `json:"title,omitempty"`
-	Message      string  `json:"message,omitempty"`
-	Action       string  `json:"action,omitempty"`
-	ActionRef    *int32  `json:"action_ref,omitempty"`
 	TaskID       string  `json:"task_id,omitempty"`
 }
 
 // EditRequest is a list of find-and-replace edits against the live text.
 type EditRequest struct {
-	Actor   Actor      `json:"actor"`
-	Edits   []TextEdit `json:"edits"`
-	Message string     `json:"message,omitempty"`
-	TaskID  string     `json:"task_id,omitempty"`
+	Actor  Actor      `json:"actor"`
+	Edits  []TextEdit `json:"edits"`
+	TaskID string     `json:"task_id,omitempty"`
 }
 
 // MergeConflict is a block both sides changed differently.
@@ -77,11 +72,8 @@ type MergeConflict struct {
 
 // Result statuses.
 const (
-	StatusOK       = "ok"
-	StatusConflict = "conflict"
-	// StatusStale: a restore named a revision that is no longer the stored
-	// one once pending edits are saved. Nothing was written.
-	StatusStale      = "stale"
+	StatusOK         = "ok"
+	StatusConflict   = "conflict"
 	StatusEditFailed = "edit_failed"
 	StatusGone       = "gone"
 	// StatusTooLarge: the write would make the doc larger than the API stores.
@@ -103,7 +95,7 @@ type Result struct {
 }
 
 // Write, Edit and Flush address a live document by its service name:
-// DocumentName for a doc, IssueDocumentName for an issue description.
+// IssueDocumentName for an issue description.
 func (c *Client) Write(ctx context.Context, document string, req WriteRequest) (Result, error) {
 	return c.call(ctx, document, "write", req)
 }
@@ -126,9 +118,9 @@ type RevalidateRequest struct {
 	WorkspaceID string `json:"workspace_id"`
 	// Actor limits it to one person's or agent's connections; Name is unused.
 	Actor *Actor `json:"actor,omitempty"`
-	// Document limits it to one document (DocumentName, IssueDocumentName).
+	// Document limits it to one document (IssueDocumentName).
 	Document string `json:"document,omitempty"`
-	// Type limits it to documents of a type: "doc" or "issue".
+	// Type limits it to documents of a type.
 	Type string `json:"type,omitempty"`
 	// NotBefore (Unix ms) is when access was revoked: tickets under req
 	// issued earlier are refused from then on, so a client cannot keep its

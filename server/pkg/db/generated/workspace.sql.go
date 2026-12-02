@@ -215,6 +215,20 @@ func (q *Queries) DeleteWorkspace(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const deleteWorkspaceDocs = `-- name: DeleteWorkspaceDocs :exec
+WITH v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = $1),
+s AS (DELETE FROM doc_collab_state WHERE doc_collab_state.doc_id IN (SELECT id FROM doc WHERE doc.workspace_id = $1)),
+r AS (DELETE FROM doc_revision WHERE doc_revision.doc_id IN (SELECT id FROM doc WHERE doc.workspace_id = $1)),
+c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = $1),
+f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = $1)
+DELETE FROM doc WHERE doc.workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceDocs(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceDocs, workspaceID)
+	return err
+}
+
 const getDaemonWorkspace = `-- name: GetDaemonWorkspace :one
 SELECT id, name
 FROM workspace

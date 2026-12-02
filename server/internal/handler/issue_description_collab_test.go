@@ -75,7 +75,7 @@ func TestStoreCollabIssueUsesTheDescriptionsOwnRevision(t *testing.T) {
 	mention := "[@Bob](mention://member/" + testUserID + ")"
 	storeIssueDescription(t, id, map[string]any{
 		"base_revision": base, "content": "One " + mention, "live": true,
-		"contributors":  []DocContributor{{Type: "member", ID: testUserID}},
+		"contributors":  []CollabContributor{{Type: "member", ID: testUserID}},
 		"seen_mentions": []string{"member:someone-else"},
 	}).Want(http.StatusOK).JSON(&stored)
 	if stored.Revision != base+1 || len(stored.Mentions) != 1 || stored.Mentions[0] != "member:"+testUserID {
@@ -87,7 +87,7 @@ func TestStoreCollabIssueUsesTheDescriptionsOwnRevision(t *testing.T) {
 	putIssueForTest(t, id, map[string]any{"status": "in_progress", "priority": "high"}).Want(http.StatusOK)
 	storeIssueDescription(t, id, map[string]any{
 		"base_revision": stored.Revision, "content": "One two " + mention, "live": true,
-		"contributors": []DocContributor{{Type: "member", ID: testUserID}},
+		"contributors": []CollabContributor{{Type: "member", ID: testUserID}},
 	}).Want(http.StatusOK).JSON(&stored)
 	after := getIssueForTest(t, id)
 	if after.Description == nil || *after.Description != "One two "+mention || after.Status != "in_progress" || *after.DescriptionRevision != base+2 {
@@ -99,7 +99,7 @@ func TestStoreCollabIssueUsesTheDescriptionsOwnRevision(t *testing.T) {
 		Content  string `json:"content"`
 	}
 	storeIssueDescription(t, id, map[string]any{
-		"base_revision": base, "content": "stale", "contributors": []DocContributor{},
+		"base_revision": base, "content": "stale", "contributors": []CollabContributor{},
 	}).Want(http.StatusConflict).JSON(&conflict)
 	if conflict.Revision != base+2 || conflict.Content != "One two "+mention {
 		t.Fatalf("stale store must report the stored description: %+v", conflict)
@@ -178,7 +178,7 @@ func TestUpdateIssueDescriptionGoesThroughTheLiveSession(t *testing.T) {
 		testHandler.StoreCollabIssue(stored, withURLParam(newRequest("POST", "/internal/collab/issues/"+id+"/store", map[string]any{
 			"base_revision": *start.DescriptionRevision, "content": *got.Content,
 			"ystate":       base64.StdEncoding.EncodeToString([]byte{1}),
-			"contributors": []DocContributor{{Type: got.Actor.Type, ID: got.Actor.ID}},
+			"contributors": []CollabContributor{{Type: got.Actor.Type, ID: got.Actor.ID}},
 		}), "id", id))
 		if stored.Code != http.StatusOK {
 			t.Errorf("store: %d %s", stored.Code, stored.Body.String())
@@ -326,7 +326,7 @@ func TestUpdateIssueDescriptionMergesFromTheFirstRevision(t *testing.T) {
 	// created, writes another.
 	storeIssueDescription(t, id, map[string]any{
 		"base_revision": *start.DescriptionRevision, "content": "## A\n\none, edited\n\n## B\n\ntwo",
-		"contributors": []DocContributor{{Type: "member", ID: testUserID}},
+		"contributors": []CollabContributor{{Type: "member", ID: testUserID}},
 	}).Want(http.StatusOK)
 	putIssueForTest(t, id, map[string]any{
 		"description": "## A\n\none\n\n## B\n\ntwo, by the agent", "description_base_revision": *start.DescriptionRevision,
@@ -345,8 +345,8 @@ func TestIssueCollabTicketFollowsTheFlag(t *testing.T) {
 	service := httptest.NewServer(http.NotFoundHandler())
 	service.Close()
 	useCollab(t, service.URL)
-	ticket := func() DocCollabTicketResponse {
-		var resp DocCollabTicketResponse
+	ticket := func() CollabTicketResponse {
+		var resp CollabTicketResponse
 		testutil.Call(t, testHandler.CreateIssueCollabTicket, withURLParam(newRequest("POST", "/api/issues/"+id+"/collab-ticket", map[string]any{"state": true}), "id", id)).Want(http.StatusOK).JSON(&resp)
 		return resp
 	}
@@ -388,4 +388,15 @@ func TestEditIssueDescriptionWithoutLiveEditing(t *testing.T) {
 	}
 	testutil.Call(t, testHandler.EditIssueDescription, edit()).Want(http.StatusBadRequest)
 	testutil.Call(t, testHandler.EditIssueDescription, edit(collab.TextEdit{OldText: "e", NewText: strings.Repeat("x", 1<<20), ReplaceAll: true})).Want(http.StatusRequestEntityTooLarge)
+}
+
+func useCollab(t *testing.T, url string) {
+	t.Helper()
+	client, err := collab.NewClient(url, "test-collab-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := testHandler.Collab
+	testHandler.Collab = client
+	t.Cleanup(func() { testHandler.Collab = previous })
 }

@@ -37,11 +37,25 @@ func TestCollabCallbacksStayOffThePublicListener(t *testing.T) {
 		}
 	}
 
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/api/docs"},
+		{http.MethodGet, "/api/docs/search"},
+		{http.MethodGet, "/api/docs/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},
+		{http.MethodPost, "/api/docs/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b/collab-ticket"},
+		{http.MethodPost, "/api/doc-folders"},
+	} {
+		if code := call(router, c.method, c.path, ""); code != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", c.method, c.path, code)
+		}
+	}
 	callbacks := newCollabCallbackServer(h, "")
 	if callbacks == nil || callbacks.Addr != defaultCollabCallbackAddr {
 		t.Fatalf("callback server = %+v", callbacks)
 	}
-	if code := call(callbacks.Handler, http.MethodGet, "/internal/collab/docs/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", "wrong"); code != http.StatusUnauthorized {
+	if code := call(callbacks.Handler, http.MethodGet, "/internal/collab/docs/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", "s3cret"); code != http.StatusNotFound {
+		t.Fatalf("retired callback = %d, want 404", code)
+	}
+	if code := call(callbacks.Handler, http.MethodGet, "/internal/collab/issues/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", "wrong"); code != http.StatusUnauthorized {
 		t.Fatalf("callback without the secret = %d, want 401", code)
 	}
 	if code := call(callbacks.Handler, http.MethodGet, "/api/me", "s3cret"); code != http.StatusNotFound {

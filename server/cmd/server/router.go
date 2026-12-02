@@ -869,7 +869,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	})
 
 	// Live doc editing. Editors authenticate with a ticket from
-	// POST /api/docs/{id}/collab-ticket. The service calls back on its own
+	// the issue description collab-ticket endpoint. The service calls back on its own
 	// listener (collabCallbackRouter), not this one.
 	if h.Collab != nil {
 		collabProxyTrust := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
@@ -1626,43 +1626,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Commercial (server/ee) workspace routes; none in an open-source build.
 			extension.MountWorkspaceRoutes(r, h)
-
-			// Docs
-			r.Route("/api/docs", func(r chi.Router) {
-				r.Get("/", h.ListDocTree)
-				r.Post("/", h.CreateDoc)
-				r.Get("/search", h.SearchDocs)
-				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetDoc)
-					r.Patch("/", h.UpdateDoc)
-					r.Post("/edits", h.EditDoc)
-					r.Post("/collab-ticket", h.CreateDocCollabTicket)
-					r.With(handler.RequireHumanActor).Delete("/", h.DeleteDoc)
-					r.Post("/move", h.MoveDoc)
-					r.Get("/versions", h.ListDocVersions)
-					r.Get("/versions/{number}", h.GetDocVersion)
-					r.Get("/task-runs", h.ListDocTaskRuns)
-					r.Route("/comments", func(r chi.Router) {
-						r.Get("/", h.ListDocComments)
-						// Agents reply in discussions; the rest stays with people.
-						r.Post("/", h.CreateDocComment)
-						r.Group(func(r chi.Router) {
-							r.Use(handler.RequireHumanActor)
-							r.Post("/{docCommentId}/resolve", h.ResolveDocComment)
-							r.Post("/{docCommentId}/reopen", h.ReopenDocComment)
-							r.Delete("/{docCommentId}", h.DeleteDocComment)
-						})
-					})
-				})
-			})
-			r.Route("/api/doc-folders", func(r chi.Router) {
-				r.Post("/", h.CreateDocFolder)
-				r.Route("/{id}", func(r chi.Router) {
-					r.Patch("/", h.UpdateDocFolder)
-					r.With(handler.RequireHumanActor).Delete("/", h.DeleteDocFolder)
-					r.Post("/move", h.MoveDocFolder)
-				})
-			})
 
 			// Projects
 			r.Route("/api/projects", func(r chi.Router) {

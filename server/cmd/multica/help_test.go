@@ -28,3 +28,14 @@ func TestHelpRendersLongOnEveryCommand(t *testing.T) {
 	}
 	walk(rootCmd)
 }
+
+func renderHelp(t *testing.T, cmd *cobra.Command) string {
+	t.Helper()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	defer cmd.SetOut(nil)
+	if err := cmd.Help(); err != nil {
+		t.Fatalf("render %s help: %v", cmd.CommandPath(), err)
+	}
+	return out.String()
+}

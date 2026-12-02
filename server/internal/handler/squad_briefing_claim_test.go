@@ -234,24 +234,6 @@ func TestClaim_NonLeaderTask_NoBriefing(t *testing.T) {
 	}
 }
 
-// TestClaim_DocsEnabled pins docs_enabled on the claim: installed daemons
-// write `multica doc` into the agent brief only when the server says so, so
-// it stays on even where a deployment still sets FF_DOCS_V1=false.
-func TestClaim_DocsEnabled(t *testing.T) {
-	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
-	}
-	withFeatureFlag(t, testHandler, "docs_v1", false)
-	ctx := context.Background()
-	fx := newSquadBriefingClaimFixture(t, ctx, "Docs enabled")
-	enqueueClaimTask(t, ctx, fx, false /*isLeader*/, true /*withSquadID*/)
-
-	_, _, _, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
-	if !strings.Contains(raw, `"docs_enabled":true`) {
-		t.Fatalf("docs_enabled missing from claim: %s", raw)
-	}
-}
-
 // TestClaim_LeaderTaskWithDanglingSquadID_NoBriefing is the load-bearing
 // contract for dropping the FK on agent_task_queue.squad_id (migration 127):
 // when a squad is hard-deleted AFTER a leader task was enqueued, the task row
