@@ -26,10 +26,10 @@ const (
 // parseChatQuickActionsOutput parses the suggestion pass's raw output into
 // sanitized actions. The pass is instructed to emit {"actions":[...]}, but this
 // parser is deliberately lenient — models wrap output in code fences, drop the
-// wrapper, or lead with a sentence often enough that strict parsing would
-// silently drop good suggestions. Anything unparseable degrades to "no
-// suggestions"; this output never reaches the transcript, so there is nothing
-// to leak.
+// wrapper, lead with a sentence, or follow the JSON with stray tokens often
+// enough that strict parsing would silently drop good suggestions. Anything
+// unparseable degrades to "no suggestions"; this output never reaches the
+// transcript, so there is nothing to leak.
 func parseChatQuickActionsOutput(raw string) []protocol.ChatQuickAction {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -85,14 +85,23 @@ func unmarshalChatQuickActions(raw string) ([]protocol.ChatQuickAction, bool) {
 	var wrapper struct {
 		Actions []protocol.ChatQuickAction `json:"actions"`
 	}
-	if err := json.Unmarshal([]byte(raw), &wrapper); err == nil && wrapper.Actions != nil {
+	if err := decodeFirstJSONValue(raw, &wrapper); err == nil && wrapper.Actions != nil {
 		return sanitizeChatQuickActions(wrapper.Actions), true
 	}
 	var candidates []protocol.ChatQuickAction
-	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
+	if err := decodeFirstJSONValue(raw, &candidates); err != nil {
 		return nil, false
 	}
 	return sanitizeChatQuickActions(candidates), true
+}
+
+// decodeFirstJSONValue decodes the first JSON value in raw into v and ignores
+// whatever follows it. json.Unmarshal rejects trailing data, and GPT-6 Luna in
+// JSON mode sometimes ends a complete, valid object with a stray token and a
+// second copy of the object; rejecting the whole reply for that throws away
+// three good suggestions.
+func decodeFirstJSONValue(raw string, v any) error {
+	return json.NewDecoder(strings.NewReader(raw)).Decode(v)
 }
 
 // splitChatQuickActions separates one reserved trailing quick-actions fence

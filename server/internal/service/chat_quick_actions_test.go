@@ -104,6 +104,20 @@ func TestParseChatQuickActionsOutputToleratesFencesAndProse(t *testing.T) {
 	}
 }
 
+func TestParseChatQuickActionsOutputIgnoresJunkAfterTheJSON(t *testing.T) {
+	t.Parallel()
+	// The shape GPT-6 Luna sometimes returns in JSON mode: a complete object,
+	// a stray token, then a second copy of the object.
+	raw := `{"actions":[{"label":"Clarify safeguards","prompt":"Explain the safeguards","primary":true},` +
+		`{"label":"Add the site rule","prompt":"Add the site rule to the ticket"}]}` +
+		"<|im_end|>\n\n" +
+		`{"actions":[{"label":"Second copy","prompt":"Never shown"}]}`
+	actions := parseChatQuickActionsOutput(raw)
+	if len(actions) != 2 || actions[0].Label != "Clarify safeguards" || !actions[0].Primary || actions[1].Label != "Add the site rule" {
+		t.Fatalf("junk after a complete object must not drop its actions: %+v", actions)
+	}
+}
+
 func TestParseChatQuickActionsOutputDegradesToNone(t *testing.T) {
 	t.Parallel()
 	for name, raw := range map[string]string{
