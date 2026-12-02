@@ -109,14 +109,14 @@ function plainText(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
 }
 
 /**
- * The live session of a doc, or of an issue's description (`kind`). A host
+ * The live session of an issue's description. A host
  * that stays mounted while `docId` changes gets a fresh state for each. With
  * `enabled` false nothing is asked and the host edits solo, as for a guest.
  */
 export function useDocCollab(
   docId: string,
   content: string,
-  kind: LiveKind = "doc",
+  kind: LiveKind = "issue",
   enabled = true,
 ): DocCollabState {
   const { collabUrl } = useWS();

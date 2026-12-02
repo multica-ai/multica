@@ -20,8 +20,14 @@ import "../issues/stores/comment-draft-store";
 import "../projects/draft-store";
 import "../feedback/draft-store";
 import "../agents/manual-draft-store";
-import "../docs/draft-store";
 import { registerDraftCleanup } from "./cleanup-registry";
+
+// Old knowledge-base drafts remain private and must still be cleared on logout.
+registerDraftCleanup({
+  storageKey: "doc-drafts",
+  workspaceScoped: true,
+  resetInMemory: () => {},
+});
 
 // Retired: drafts for a running turn now live in the thread's reply draft.
 // Keep clearing the old persisted key so text written before the move never

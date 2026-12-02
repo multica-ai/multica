@@ -50,10 +50,13 @@ const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   settings: ["settings", "config", "preferences", "设置", "配置"],
 };
 
-const NAV_PAGE_KEYS = (Object.keys(WORKSPACE_PAGES) as WorkspacePageKey[]).filter((key) => key !== "docs");
+type SearchPageKey = Exclude<WorkspacePageKey, "docs">;
+const NAV_PAGE_KEYS = (Object.keys(WORKSPACE_PAGES) as WorkspacePageKey[]).filter(
+  (key): key is SearchPageKey => key !== "docs",
+);
 
 export interface NavPage {
-  key: WorkspacePageKey;
+  key: SearchPageKey;
   label: string;
   keywords: string[];
 }
