@@ -1213,7 +1213,6 @@ export function useRealtimeSync(
       // refresh into a different workspace's cache.
       workingAgentDirty.add(wsId);
       workingAgentCauses.set(wsId, holdSyncCauses(workingAgentCauses.get(wsId)));
-      if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) return;
       // Every open tab is its own client and receives every task event of its
       // workspace, and the presence snapshot stays mounted for the whole
       // workspace session, so each batch cost one round of these requests per
@@ -1222,10 +1221,16 @@ export function useRealtimeSync(
       // The batch does not mark them stale, so an `online` event does not
       // refetch them while hidden either; the flush on show joins any
       // window-focus refetch already in flight.
+      // This runs before the in-flight check: a refresh still waiting on a
+      // slow request started before this event, so it is cancelled too. That
+      // ends the refresh, leaving the batch to the flush on show rather than
+      // to whenever the slow request returns. A visible page keeps the
+      // serialized trailing refresh below.
       if (!focusManager.isFocused()) {
         void cancelInFlight(qc, workingAgentQueryFilters(wsId));
         return;
       }
+      if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) return;
       workingAgentTimers.set(wsId, setTimeout(() => {
         workingAgentTimers.delete(wsId);
         void flushWorkingAgentRefresh(wsId);

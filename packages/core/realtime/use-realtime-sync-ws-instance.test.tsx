@@ -1064,6 +1064,60 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
       unsubscribe();
     });
 
+    it("does not let a slow request from a visible refresh hold back an event received while hidden", async () => {
+      const { emit } = mountRealtime();
+      const task = { id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask;
+      let running = false;
+      const snapshotFn = vi.fn(async () => (running ? [task] : []));
+      let finishSlowFacet!: (value: number) => void;
+      const facetFn = vi.fn(async (): Promise<number> => (running ? 1 : 0));
+      qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), []);
+      qc.setQueryData(workingFacet(), 0);
+      const snapshot = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn });
+      const facet = new QueryObserver(qc, { queryKey: workingFacet(), queryFn: facetFn });
+      const unsubscribes = [snapshot.subscribe(() => {}), facet.subscribe(() => {})];
+      running = true;
+      facetFn.mockImplementationOnce(() => new Promise<number>((resolve) => { finishSlowFacet = resolve; }));
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(snapshot.getCurrentResult().data).toEqual([task]);
+
+      running = false;
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(snapshot.getCurrentResult().data).toEqual([]);
+      expect(facet.getCurrentResult().data).toBe(0);
+
+      finishSlowFacet(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(facet.getCurrentResult().data).toBe(0);
+      expect(snapshotFn).toHaveBeenCalledTimes(2);
+      expect(facetFn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("keeps serializing a continuous stream while the page stays visible", async () => {
+      const { emit } = mountRealtime();
+      let finishSlow!: (value: number) => void;
+      const queryFn = vi.fn(async () => 0).mockImplementationOnce(() => new Promise<number>((resolve) => { finishSlow = resolve; }));
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(1_000);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      finishSlow(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
     it("makes no request on show when no event arrived while hidden", async () => {
       mountRealtime();
       const queryFn = vi.fn(async () => 0);
