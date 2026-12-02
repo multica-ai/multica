@@ -9,10 +9,12 @@ import { create } from "zustand";
  */
 interface RenderedRouteStore {
   pathname: string | null;
+  errorPageMounted: boolean;
   setPathname: (pathname: string) => void;
 }
 
 export const useRenderedRouteStore = create<RenderedRouteStore>((set) => ({
   pathname: null,
+  errorPageMounted: false,
   setPathname: (pathname) => set({ pathname }),
 }));

@@ -101,16 +101,16 @@ const server = createServer((request, response) => {
   response.end(JSON.stringify(payload ?? { message: "Unsupported synthetic endpoint" }));
 });
 
-function ReadyShell() {
+function ReadyShell({ initialPath }: { initialPath: string }) {
   const user = useAuthStore((state) => state.user);
   const { data } = useQuery(workspaceListOptions());
   const [ready, setReady] = useState(false);
   queryClient = useQueryClient();
   useEffect(() => {
     if (!user || !data?.length || ready) return;
-    useTabStore.getState().switchWorkspace("synthetic-a", "/synthetic-a/projects");
+    useTabStore.getState().switchWorkspace("synthetic-a", initialPath);
     setReady(true);
-  }, [user, data, ready]);
+  }, [user, data, ready, initialPath]);
   return ready ? <DesktopShell /> : null;
 }
 
@@ -132,14 +132,18 @@ async function notify(workspace: string) {
   await waitFor(() => expect(getAppRouter().state.location.pathname).toMatch(new RegExp(`^/${workspace}/(inbox|issues/)`)), NETWORK_WAIT);
 }
 
-async function mountShell() {
+function renderShell(initialPath: string) {
   render(
     <CoreProvider apiBaseUrl={baseUrl} wsUrl={baseUrl.replace("http", "ws") + "/ws"}
       locale="en" resources={RESOURCES} identity={{ platform: "desktop", os: "macos" }}
       localeAdapter={createDesktopLocaleAdapter("en")}>
-      <ReadyShell />
+      <ReadyShell initialPath={initialPath} />
     </CoreProvider>,
   );
+}
+
+async function mountShell() {
+  renderShell("/synthetic-a/projects");
   await waitFor(() => expect(document.querySelector('[data-slot="app-rail"]')).toBeInTheDocument(), NETWORK_WAIT);
 }
 
@@ -185,6 +189,15 @@ afterAll(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
+
+it("uncovers the recovery button when the restored path has no workspace layout", async () => {
+  renderShell("/synthetic-a/docs/old");
+  const recovery = await screen.findByRole("button", { name: /go to issues/i }, NETWORK_WAIT);
+  await waitFor(() => expect(screen.queryByRole("status", { name: /loading workspace/i })).toBeNull());
+  fireEvent.click(recovery);
+  await waitFor(() => expect(getAppRouter().state.location.pathname).toBe("/synthetic-a/issues"), NETWORK_WAIT);
+  await waitFor(() => expect(document.querySelector('[data-slot="app-rail"]')).toBeInTheDocument(), NETWORK_WAIT);
+}, TEST_TIMEOUT);
 
 it("resets completed search rows through a native notification workspace switch", async () => {
   await mountShell();
