@@ -86,7 +86,6 @@
       "plugins_v1": "外掛",
       "triage_v1": "分流",
       "local_search_index": "本機搜尋索引",
-      "docs_v1": "文件",
       "issue_description_live": "即時編輯任務描述",
       "dashboard_history_365d": "365 天儀表板歷史記錄"
     }

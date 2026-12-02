@@ -86,7 +86,6 @@
       "plugins_v1": "Extensions",
       "triage_v1": "Triage",
       "local_search_index": "Index de recherche local",
-      "docs_v1": "Documents",
       "issue_description_live": "Édition en direct des descriptions de tâches",
       "dashboard_history_365d": "Historique du tableau de bord sur 365 jours"
     }
