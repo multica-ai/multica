@@ -36,7 +36,8 @@
   "tree": {
     "more": "{{title}} 더 보기",
     "empty": "아직 문서가 없습니다",
-    "new_doc_in": "'{{title}}'에 새 문서"
+    "new_doc_in": "'{{title}}'에 새 문서",
+    "empty_folder": "빈 폴더"
   },
   "editor": {
     "placeholder": "입력하거나 /로 명령어...",
@@ -96,5 +97,51 @@
       "resolve": "댓글을 업데이트할 수 없습니다"
     },
     "run_waiting_retry": "재시도 대기 중"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "이 폴더는 비어 있습니다",
+      "description": "\"{{title}}\"에 문서를 만들거나 사이드바에서 문서를 끌어오세요."
+    },
+    "folder_not_found": {
+      "title": "폴더를 찾을 수 없습니다",
+      "description": "삭제되었을 수 있습니다."
+    },
+    "load_error": {
+      "title": "문서를 불러올 수 없습니다",
+      "fallback": "문제가 발생했습니다. 다시 시도하세요."
+    }
+  },
+  "intro": {
+    "title": "에이전트와 함께 팀 지식을 관리하세요",
+    "description": "온보딩 체크리스트, 프로젝트 결정 사항, 운영 매뉴얼을 워크스페이스에 모아 두세요. 멤버와 에이전트 모두 읽고 편집할 수 있고, 모든 변경을 되돌릴 수 있습니다.",
+    "slides": {
+      "library": {
+        "title": "팀 지식을 한곳에",
+        "description": "문서와 폴더는 워크스페이스 전체의 것입니다. 모든 멤버가 열고 편집할 수 있습니다."
+      },
+      "agents": {
+        "title": "@에이전트로 이어서 작성",
+        "description": "문장을 선택해 댓글을 달고 에이전트를 @멘션하면 토론에서 답하고 문서도 직접 수정합니다."
+      },
+      "history": {
+        "title": "모든 변경을 되돌릴 수 있습니다",
+        "description": "기록에 모든 버전이 남아 누가 무엇을 바꿨는지 보고 복원할 수 있습니다."
+      }
+    },
+    "art": {
+      "folder": "팀",
+      "doc_title": "신규 입사자 체크리스트",
+      "doc_meta": "Mia · 2시간 전 편집",
+      "heading": "첫 주",
+      "task_accounts": "GitHub와 Multica 계정 만들기",
+      "task_guide": "엔지니어링 가이드 읽기",
+      "task_issue": "첫 태스크 맡기",
+      "quote": "롤백 전에 worker를 멈춘 다음 migrate down을 실행합니다.",
+      "comment": "롤백 단계를 보완하고 확인 명령도 추가해 줘",
+      "edited_doc": "문서를 수정했습니다",
+      "change": "운영 매뉴얼 · 4단계 추가",
+      "from_comment": "댓글에서"
+    }
   }
 }

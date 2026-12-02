@@ -36,7 +36,8 @@
   "tree": {
     "more": "Más acciones para {{title}}",
     "empty": "Aún no hay documentos",
-    "new_doc_in": "Nuevo documento en {{title}}"
+    "new_doc_in": "Nuevo documento en {{title}}",
+    "empty_folder": "Carpeta vacía"
   },
   "editor": {
     "placeholder": "Escribe o pulsa / para ver los comandos...",
@@ -97,5 +98,51 @@
       "resolve": "No se pudo actualizar el comentario"
     },
     "run_waiting_retry": "Esperando para reintentar"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Esta carpeta está vacía",
+      "description": "Crea un documento en \"{{title}}\" o arrastra uno desde la barra lateral."
+    },
+    "folder_not_found": {
+      "title": "Carpeta no encontrada",
+      "description": "Puede haberse eliminado."
+    },
+    "load_error": {
+      "title": "No se pudieron cargar los documentos",
+      "fallback": "Algo salió mal. Inténtalo de nuevo."
+    }
+  },
+  "intro": {
+    "title": "Mantén el conocimiento del equipo con tus agentes",
+    "description": "Guarda checklists de incorporación, decisiones de proyecto y manuales de operación en tu espacio de trabajo. Miembros y agentes pueden leerlos y editarlos, y cada cambio se puede restaurar.",
+    "slides": {
+      "library": {
+        "title": "El conocimiento del equipo en un solo lugar",
+        "description": "Los documentos y carpetas pertenecen a todo el espacio de trabajo. Cualquier miembro puede abrirlos y editarlos."
+      },
+      "agents": {
+        "title": "@ un agente para seguir escribiendo",
+        "description": "Comenta un fragmento y menciona a un agente. Responde en la discusión y puede editar el documento."
+      },
+      "history": {
+        "title": "Cada cambio se puede restaurar",
+        "description": "El historial guarda cada versión: ve quién cambió qué y restáurala."
+      }
+    },
+    "art": {
+      "folder": "Equipo",
+      "doc_title": "Checklist de incorporación",
+      "doc_meta": "Mia · editado hace 2 horas",
+      "heading": "Primera semana",
+      "task_accounts": "Crear cuentas de GitHub y Multica",
+      "task_guide": "Leer la guía de ingeniería",
+      "task_issue": "Tomar una primera tarea",
+      "quote": "Antes de revertir, detén los workers y luego ejecuta migrate down.",
+      "comment": "completa los pasos de reversión y añade un comando para verificarlos",
+      "edited_doc": "editó el documento",
+      "change": "Manual · 4 pasos añadidos",
+      "from_comment": "Desde un comentario"
+    }
   }
 }

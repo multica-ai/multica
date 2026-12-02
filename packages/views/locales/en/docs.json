@@ -36,7 +36,8 @@
   "tree": {
     "more": "More actions for {{title}}",
     "empty": "No docs yet",
-    "new_doc_in": "New doc in {{title}}"
+    "new_doc_in": "New doc in {{title}}",
+    "empty_folder": "Empty folder"
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",
@@ -97,5 +98,51 @@
       "resolve": "Could not update the comment"
     },
     "run_waiting_retry": "Waiting to retry"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "This folder is empty",
+      "description": "Create a doc in \"{{title}}\", or drag one here from the sidebar."
+    },
+    "folder_not_found": {
+      "title": "Folder not found",
+      "description": "It may have been deleted."
+    },
+    "load_error": {
+      "title": "Couldn't load docs",
+      "fallback": "Something went wrong. Try again."
+    }
+  },
+  "intro": {
+    "title": "Keep team knowledge with your agents",
+    "description": "Put onboarding checklists, project decisions, and runbooks in your workspace. Members and agents can read and edit them, and every change can be restored.",
+    "slides": {
+      "library": {
+        "title": "Team knowledge in one place",
+        "description": "Docs and folders belong to the whole workspace. Every member can open and edit them."
+      },
+      "agents": {
+        "title": "@ an agent to keep writing",
+        "description": "Comment on a passage and @ an agent. It replies in the discussion and can edit the doc."
+      },
+      "history": {
+        "title": "Every change can be restored",
+        "description": "History keeps every version, so you can see who changed what and restore it."
+      }
+    },
+    "art": {
+      "folder": "Team",
+      "doc_title": "Onboarding checklist",
+      "doc_meta": "Mia · edited 2 hours ago",
+      "heading": "Week one",
+      "task_accounts": "Set up GitHub and Multica accounts",
+      "task_guide": "Read the engineering guide",
+      "task_issue": "Pick up a first issue",
+      "quote": "Before rolling back, stop the workers, then run migrate down.",
+      "comment": "add the full rollback steps and a command to verify them",
+      "edited_doc": "edited the doc",
+      "change": "Runbook · added 4 steps",
+      "from_comment": "From a comment"
+    }
   }
 }
