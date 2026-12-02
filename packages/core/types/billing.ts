@@ -219,6 +219,10 @@ export interface WorkspaceSubscriptionEntitlements {
     autopilotRuns: WorkspaceEntitlementLimit;
     /** Attachment storage in bytes (MUL-9489); absent from older Cloud. */
     storageBytes?: WorkspaceEntitlementLimit | null;
+    /** Dashboard history range in days. Null when Cloud did not send it. */
+    dashboardHistoryDays?: WorkspaceEntitlementLimit | null;
+    /** Monthly app calls (MUL-10047); absent from older Cloud. */
+    appToolCalls?: WorkspaceEntitlementLimit | null;
   };
   currentPeriodEnd: string | null;
   snapshotExpiresAt: string | null;
@@ -255,6 +259,11 @@ export interface WorkspaceSubscriptionSummary {
      * that predates add-ons.
      */
     purchaseAutopilotRuns: boolean;
+    /**
+     * Start the Business trial of a workspace created before automatic trials
+     * launched: once, never after paying. False on a cloud that predates it.
+     */
+    startTrial: boolean;
   };
   /**
    * This month's autopilot add-ons. Null on Free, without a subscription, and
@@ -342,7 +351,39 @@ export interface WorkspaceSubscriptionPrices {
    * on a cloud that predates add-ons.
    */
   autopilotAddon: WorkspaceAutopilotAddonPrice | null;
+  /**
+   * The discount a yearly checkout started now gets. Null when there is none,
+   * and on a cloud that predates launch discounts. Checkout applies it exactly
+   * when Cloud sends it here.
+   */
+  launchDiscount?: WorkspaceLaunchDiscount | null;
+  /**
+   * Each plan's limits, from the same configuration Cloud enforces. Null when
+   * Cloud did not send them (an older Cloud) or they could not be read.
+   */
+  planLimits?: WorkspacePlanLimits | null;
 }
+
+/** A Stripe Coupon on yearly subscriptions bought before `endsAt`. */
+export interface WorkspaceLaunchDiscount {
+  interval: "year";
+  /** Percent off each discounted invoice, above 0 and below 100. */
+  percentOff: number;
+  /** Stripe's Coupon duration: `repeating` lasts `durationInMonths`. */
+  duration: "once" | "repeating" | "forever";
+  durationInMonths: number | null;
+  /** Checkouts started from this time on are not discounted. */
+  endsAt: string;
+}
+
+export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;
+
+export interface WorkspacePlanLimit {
+  /** Calendar days the dashboard can read on this plan; null when unknown. */
+  dashboardHistoryDays: number | null;
+}
+
+export type WorkspacePlanLimits = Record<WorkspacePlanLimitPlan, WorkspacePlanLimit>;
 
 /** Autopilot runs bought this month, valid until the month ends. */
 export interface WorkspaceAutopilotAddonSummary {
@@ -526,6 +567,19 @@ export type WorkspaceFeatureState = "available" | "locked";
 
 export interface WorkspaceFeatures {
   features: Partial<Record<PaidFeature, WorkspaceFeatureState>>;
+  /**
+   * Numeric plan limits the server applies. The API client always fills it;
+   * optional so hand-built values (tests, older caches) need not.
+   */
+  limits?: WorkspaceFeatureLimits;
+}
+
+export interface WorkspaceFeatureLimits {
+  /**
+   * How many calendar days back the dashboard can read (MUL-9490). Null when
+   * nothing is enforced: off, observed, or self-hosted.
+   */
+  dashboardHistoryDays: number | null;
 }
 
 /**
@@ -547,9 +601,40 @@ export interface StorageUsage {
   reached: boolean | null;
 }
 
+/**
+ * The plan's monthly app call limit (MUL-10047): calls agents send to
+ * connected apps, shared by the workspace. `off` means no limit applies,
+ * which is also every self-hosted workspace; the figures are null then.
+ */
+export interface AppCallUsage {
+  action: "off" | "observe" | "enforce";
+  used: number | null;
+  limit: number | null;
+  /** Set only under enforce: observe never refuses a call. */
+  reached: boolean | null;
+  resetAt: string | null;
+  /** This period's calls per person, for owners and admins; empty otherwise. */
+  members: AppCallMemberUsage[];
+}
+
+export interface AppCallMemberUsage {
+  /** Null for runs no person started. */
+  userId: string | null;
+  calls: number;
+}
+
 export interface MemberLimit {
   action: "off" | "observe" | "enforce";
   limit: number | null;
   members: number | null;
+  pendingInvitations: number | null;
+}
+
+/** The plan's guest limit (MUL-10513), which grows with paid seats. */
+export interface GuestLimit {
+  action: "off" | "observe" | "enforce";
+  limit: number | null;
+  guests: number | null;
+  /** Pending guest invitations; each holds a guest slot. */
   pendingInvitations: number | null;
 }

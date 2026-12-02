@@ -81,17 +81,6 @@ func TestAvailableCommandsKeepsCompressedContracts(t *testing.T) {
 					"a clean, fully pushed checkout on another branch starts over on a new branch",
 					"`--fresh` discards uncommitted and untracked files",
 					"push any you still need first",
-					// Git identity: the scoped override and the two prohibitions.
-					"keep it unless asked",
-					"`git config --worktree user.name` / `user.email`",
-					"plain or `--local` config can leak into a shared cache",
-					"never change the global identity",
-					// Stash: the list is shared across checkouts (MUL-8989), so
-					// the prohibition and both safe alternatives stay here.
-					"share a single `git stash` list",
-					"never use `git stash` / `git stash pop` there",
-					"make a temporary commit",
-					"keep the SHA from `git stash create` and restore it with `git stash apply <sha>`",
 				} {
 					if !strings.Contains(ac, want) {
 						t.Errorf("Available Commands lost %q\n---\n%s", want, ac)
@@ -111,6 +100,53 @@ func TestAvailableCommandsKeepsCompressedContracts(t *testing.T) {
 				} {
 					if strings.Contains(ac, banned) {
 						t.Errorf("Available Commands carries %q\n---\n%s", banned, ac)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestShellSafetyKeepsGitRulesOutOfTheCommandReference pins the Git rules to
+// their own section in every kind that renders the full Available Commands.
+// They are not `multica` flag detail: a runtime that reads Available Commands
+// only on demand (Antigravity's split rule files) would never open it before
+// running `git stash`, so the rules must not drift back into that section.
+func TestShellSafetyKeepsGitRulesOutOfTheCommandReference(t *testing.T) {
+	t.Parallel()
+	for kind, ctx := range availableCommandsKinds {
+		for _, provider := range []string{"claude", "codex"} {
+			kind, ctx, provider := kind, ctx, provider
+			t.Run(kind+"/"+provider, func(t *testing.T) {
+				t.Parallel()
+				brief := buildMetaSkillContent(provider, ctx)
+				start := strings.Index(brief, "\n## Shell Safety\n")
+				if start < 0 {
+					t.Fatalf("brief has no ## Shell Safety section:\n%s", brief)
+				}
+				section := brief[start+1:]
+				if end := strings.Index(section[len("## Shell Safety\n"):], "\n## "); end >= 0 {
+					section = section[:len("## Shell Safety\n")+end]
+				}
+				ac := availableCommandsSection(t, brief)
+				for _, want := range []string{
+					// Git identity: the scoped override and the two prohibitions.
+					"keep it unless asked",
+					"`git config --worktree user.name` / `user.email`",
+					"plain or `--local` config can leak into a shared cache",
+					"never change the global identity",
+					// Stash: the list is shared across checkouts (MUL-8989), so
+					// the prohibition and both safe alternatives stay here.
+					"share a single `git stash` list",
+					"never use `git stash` / `git stash pop` there",
+					"make a temporary commit",
+					"keep the SHA from `git stash create` and restore it with `git stash apply <sha>`",
+				} {
+					if !strings.Contains(section, want) {
+						t.Errorf("Shell Safety lost %q\n---\n%s", want, section)
+					}
+					if strings.Contains(ac, want) {
+						t.Errorf("Available Commands carries Git rule %q, which on-demand readers miss", want)
 					}
 				}
 			})

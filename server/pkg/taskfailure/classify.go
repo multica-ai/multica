@@ -131,6 +131,9 @@ func Classify(rawError string) Reason {
 		return ReasonAgentUnknown
 	}
 	lower := strings.ToLower(trimmed)
+	if reason := classifyTraePromptStreamFailure(lower); reason != "" {
+		return reason
+	}
 	// Cursor's adapter adds event counts to known transport failures. Those
 	// numbers are not HTTP status codes (event_count=429 is not a rate limit).
 	// Apply the existing precedence to the provider stderr, keeping real auth
@@ -150,6 +153,10 @@ func Classify(rawError string) Reason {
 		lower = strings.Join(lines, "\n")
 	}
 
+	return classifyAgentErrorText(lower)
+}
+
+func classifyAgentErrorText(lower string) Reason {
 	switch {
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
@@ -316,7 +323,13 @@ func Classify(rawError string) Reason {
 	//    Cursor reports connect ETIMEDOUT and mid-stream RetriableError:
 	//    Connection stalled failures. Keep those failed resumes network-safe
 	//    instead of letting the exit-status wrapper trigger a fresh-session retry.
+	//    Bun's fetch (OpenCode's runtime) words a failed TLS handshake and a
+	//    peer-dropped socket as fixed sentences behind EPROTO / ECONNRESET.
+	//    OpenCode does not retry EPROTO itself, so the session ends on that
+	//    bare text, which used to land in agent_error.unknown (or
+	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
+		isBunFetchTransportFailure(lower),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -642,6 +655,19 @@ var legacyKiroDispatchFailureReasons = map[string]bool{
 	"agent_error":                          true,
 }
 
+// bunFetchTransportWitnesses are the fixed sentences Bun's fetch attaches to a
+// TLS handshake failure (EPROTO) and to a socket the peer closed mid-request
+// (ECONNRESET). They are Bun's own wording, not a generic phrase a local tool
+// or test would print, so either one identifies a provider transport cut.
+var bunFetchTransportWitnesses = []string{
+	"the tls handshake failed. does the server speak tls on this port",
+	"the socket connection was closed unexpectedly",
+}
+
+func isBunFetchTransportFailure(lower string) bool {
+	return containsAny(lower, bunFetchTransportWitnesses...)
+}
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -674,6 +700,16 @@ const (
 // old bucket cannot be describing some other, better-identified cause — it is
 // the same failure under a label that predates knowing what it was.
 var legacyOpencodeStreamEndedReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
+// legacyBunFetchTransportReasons are the buckets a daemon predating
+// isBunFetchTransportFailure lands Bun's EPROTO / ECONNRESET text in: unknown
+// for the bare message, process_failure once the CLI's exit-status wrapper is
+// appended, and the pre-MUL-1949 coarse agent_error.
+var legacyBunFetchTransportReasons = map[string]bool{
 	string(ReasonAgentProcessFailure): true,
 	string(ReasonAgentUnknown):        true,
 	"agent_error":                     true,
@@ -770,6 +806,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// flaky provider. Upgrading here makes the retry work the moment the server
 	// deploys, without waiting on the daemon fleet.
 	lowerError := strings.ToLower(strings.TrimSpace(rawError))
+	switch Reason(reason) {
+	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
+		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
+			return refined
+		}
+	}
 	// Normalize before retry eligibility is evaluated so installed daemons
 	// receive the same bounded, resume-safe recovery as current ones. Retain
 	// Classify's precedence if a more specific provider failure is present.
@@ -795,6 +837,16 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if legacyOpencodeStreamEndedReasons[reason] &&
 		(strings.HasPrefix(lowerError, opencodeStreamEndedPrefix) ||
 			strings.HasPrefix(lowerError, codeartsStreamEndedPrefix)) {
+		return ReasonAgentProviderNetwork
+	}
+	// Same mixed-version gap for Bun's EPROTO / ECONNRESET wording. Classify
+	// must agree, so co-occurring auth, quota or capacity evidence keeps the
+	// more specific reason. A preparation-phase error that happens to carry
+	// the sentence (e.g. in a setup CLI's stderr) stays with the #7913
+	// upgrade below: no agent ever ran, so it is not a provider cut.
+	if legacyBunFetchTransportReasons[reason] && isBunFetchTransportFailure(lowerError) &&
+		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
+		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
 	}
 	// #7112: same mixed-version gap. A daemon predating the OpenClaw CLI

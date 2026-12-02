@@ -17,7 +17,7 @@
     },
     "heading_dropdown": {
       "text": "Texto",
-      "normal_text": "Texto normal",
+      "normal_text": "Texto",
       "heading_1": "Encabezado 1",
       "heading_2": "Encabezado 2",
       "heading_3": "Encabezado 3"
@@ -44,7 +44,7 @@
     "image_copied": "Imagen copiada",
     "copy_image_failed": "No se ha podido copiar la imagen",
     "canvas_label": "Lienzo de imagen. Arrastra para desplazar, rueda para hacer zoom, doble clic para alternar el tamaño real.",
-    "unavailable": "Esa imagen ya no está disponible: se omitió."
+    "unavailable": "Esta imagen ya no está disponible y se ha omitido."
   },
   "canvas": {
     "zoom_in": "Acercar",
@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "No se ha podido obtener un enlace de descarga. Inténtalo de nuevo en un momento.",
+    "preparing_download": "Preparando archivo…",
+    "download_ready": "{{filename}} está listo",
+    "save_file": "Guardar",
     "copy_contents": "Copiar contenido",
     "contents_copied": "Contenido copiado",
     "copy_failed": "No se pudo copiar el contenido",
@@ -64,6 +67,7 @@
     "preview_too_large": "El archivo es demasiado grande para previsualizar. Descárgalo.",
     "preview_unsupported": "Este tipo de archivo no se puede previsualizar.",
     "close": "Cerrar",
+    "back": "Volver",
     "open_in_new_tab": "Abrir en una pestaña nueva",
     "remove": "Quitar adjunto",
     "previous": "Anterior",
@@ -104,7 +108,7 @@
     "copy_failed": "No se ha podido copiar"
   },
   "mention": {
-    "group_users": "Usuarios",
+    "group_users": "Miembros",
     "group_issues": "Tareas",
     "group_projects": "Proyectos",
     "group_docs": "Documentos",
@@ -128,8 +132,6 @@
   "code_block": {
     "html_preview": "Vista previa HTML",
     "copy_code": "Copiar código",
-    "show_preview": "Mostrar vista previa",
-    "show_source": "Mostrar código fuente",
     "fullscreen": "Pantalla completa",
     "close_preview": "Cerrar"
   },
@@ -141,7 +143,6 @@
     "in_progress": "Subiendo…",
     "interrupted": "Subida interrumpida: el archivo no se guardó. Adjúntalo de nuevo.",
     "remove": "Quitar",
-    "uploading_label": "Subiendo {{filename}}…",
     "failed_label": "No se ha podido subir {{filename}}"
   },
   "title_editor": {
@@ -174,7 +175,10 @@
     "error_mermaid": "No se ha podido dibujar este diagrama",
     "error_at_line": "{{message}} (línea {{line}})",
     "view_source": "Ver fuente",
-    "copy_error": "Copiar error"
+    "copy_error": "Copiar error",
+    "title": "Título",
+    "rename": "Cambiar nombre",
+    "add_title": "Añadir título"
   },
   "table": {
     "reset_widths": "Restablecer anchos",
@@ -258,5 +262,9 @@
     "turn_into": "Convertir en",
     "duplicate": "Duplicar",
     "delete": "Eliminar"
+  },
+  "plain_text": {
+    "notice": "Demasiado largo para darle formato; se muestra como texto sin formato.",
+    "download": "Descargar como .txt"
   }
 }

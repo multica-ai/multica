@@ -263,6 +263,25 @@ describe("InvitationsPage", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("explains a join the workspace's guest limit refused", async () => {
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    acceptInvitation.mockRejectedValue(
+      new ApiError("server fallback", 403, "Forbidden", { code: "guest_limit_reached" }),
+    );
+    renderPage();
+    await waitFor(() => screen.getByText("Acme"));
+
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Acme has reached its guest limit. Ask an admin to add seats."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("server fallback")).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("pins and highlights the linked invitation for an onboarded user", async () => {
     auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
     const linked = mkInvite("inv-2", "ws-2", "Beta");
@@ -306,7 +325,7 @@ describe("InvitationsPage", () => {
       expect(screen.getByText(/doesn't belong to your account/)).toBeInTheDocument(),
     );
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Go to dashboard" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "Go to workspace" })).toHaveAttribute(
         "href",
         "/home/issues",
       ),

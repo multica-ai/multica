@@ -57,3 +57,6 @@ func releasePiSessionFileLock(f *os.File) {
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, overlapped)
 	_ = f.Close()
 }
+
+// The existing stable sidecar already protects an atomic transcript replacement.
+func lockPiSessionReplacement(string) (*os.File, error) { return nil, nil }

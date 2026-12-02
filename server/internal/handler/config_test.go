@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/themestore"
@@ -386,6 +387,34 @@ func TestGetConfigExposesWorkspaceCreationDisabled(t *testing.T) {
 	}
 }
 
+func TestGetConfigExposesAllowPrivateCliCallback(t *testing.T) {
+	fetch := func() map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return cfg
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "")
+	if _, ok := fetch()["allow_private_cli_callback"]; ok {
+		t.Fatal("allow_private_cli_callback must be omitted when disabled")
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "true")
+	raw, ok := fetch()["allow_private_cli_callback"]
+	if !ok || string(raw) != "true" {
+		t.Fatalf("allow_private_cli_callback: want true with env on, got ok=%v raw=%s", ok, raw)
+	}
+}
+
 // TestGetConfigExposesServerVersion verifies /api/config reports the build
 // version main.go stamps into handler.Config via -X main.version on a
 // self-hosted deployment, so operators can confirm what's deployed from the
@@ -481,6 +510,9 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	if cfg.FeatureFlags["plugins_v1"] {
 		t.Fatalf("plugins_v1: want false by default, got true")
 	}
+	if !cfg.FeatureFlags["dashboard_history_365d"] {
+		t.Fatal("dashboard_history_365d: want true by default")
+	}
 	for _, retired := range []string{"private_plugins_v1", "remote_mcp_plugins_v1"} {
 		if _, published := cfg.FeatureFlags[retired]; published {
 			t.Fatalf("retired Plugin sub-flag %q must not be published", retired)
@@ -497,6 +529,9 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	}
 	if !cfg.FeatureFlags["agents_agent_builder"] {
 		t.Fatalf("agents_agent_builder: want true for installed clients, got false")
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("docs_v1: want true for installed clients")
 	}
 	// MUL-5345: hang stack capture is gone from this build, but v0.4.13–v0.4.18 are
 	// installed and still hold a debugger channel open on every renderer whenever
@@ -561,6 +596,24 @@ func TestGetConfigKeepsProjectWorkflowsEnabledForInstalledClients(t *testing.T) 
 	}
 	if !cfg.FeatureFlags["project_workflows_v1"] {
 		t.Fatal("retired project_workflows_v1 overrides must not hide workflows in installed clients")
+	}
+}
+
+func TestGetConfigKeepsDocsEnabledForInstalledClients(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, "docs_v1", false)
+
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("a leftover FF_DOCS_V1=false must not hide Docs in installed clients")
 	}
 }
 
@@ -705,5 +758,19 @@ func TestGetConfigReportsTheThemeStore(t *testing.T) {
 	testHandler.ThemeStore = store
 	if raw := fetch()["theme_store_enabled"]; string(raw) != "true" {
 		t.Fatalf("theme_store_enabled: want true, got %s", raw)
+	}
+}
+
+func TestGetConfigDashboardHistory365dFlagCanBeTurnedOff(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, featureflags.DashboardHistory365d, false)
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if enabled, published := cfg.FeatureFlags["dashboard_history_365d"]; !published || enabled {
+		t.Fatalf("dashboard_history_365d: want published false when turned off, got published=%v enabled=%v", published, enabled)
 	}
 }

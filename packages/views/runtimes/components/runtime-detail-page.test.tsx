@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
-import type { AgentRuntime } from "@multica/core/types";
+import type { AgentRuntime, RuntimeProfile } from "@multica/core/types";
 import {
   agentListOptions,
   memberListOptions,
@@ -21,6 +21,11 @@ const TEST_RESOURCES = {
 };
 const WS = "ws-test";
 
+const { apiMock, navigationMock } = vi.hoisted(() => ({
+  apiMock: { deleteRuntime: vi.fn() },
+  navigationMock: { push: vi.fn(), replace: vi.fn() },
+}));
+
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: unknown) => unknown) =>
@@ -34,7 +39,13 @@ vi.mock("@multica/core/paths", () => ({
   }),
 }));
 vi.mock("@multica/core/realtime", () => ({ useWSEvent: () => {} }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: apiMock,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../../navigation", () => ({
+  useNavigation: () => navigationMock,
   AppLink: ({ href, children, ...props }: { href: string; children: ReactNode }) => (
     <a href={href} {...props}>
       {children}
@@ -95,19 +106,41 @@ function makeRuntime(overrides: Partial<AgentRuntime> = {}): AgentRuntime {
   };
 }
 
+function makeProfile(overrides: Partial<RuntimeProfile> = {}): RuntimeProfile {
+  return {
+    id: "profile-1",
+    workspace_id: WS,
+    display_name: "My Agent",
+    protocol_family: "claude",
+    command_name: "my-agent",
+    description: null,
+    fixed_args: [],
+    visibility: "workspace",
+    created_by: "user-1",
+    enabled: true,
+    created_at: new Date(NOW - 60_000).toISOString(),
+    updated_at: new Date(NOW - 60_000).toISOString(),
+    ...overrides,
+  };
+}
+
 function renderPage({
   runtimeId = "rt-claude",
   runtimes = [makeRuntime()],
+  role = "owner",
+  profiles = [],
 }: {
   runtimeId?: string;
   /** `null` leaves the runtime list unseeded, so the page renders loading. */
   runtimes?: AgentRuntime[] | null;
+  role?: "owner" | "admin" | "member";
+  profiles?: RuntimeProfile[];
 } = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   if (runtimes) qc.setQueryData(runtimeListOptions(WS).queryKey, runtimes);
-  qc.setQueryData(runtimeProfileListOptions(WS).queryKey, []);
+  qc.setQueryData(runtimeProfileListOptions(WS).queryKey, profiles);
   qc.setQueryData(agentListOptions(WS).queryKey, []);
   qc.setQueryData(agentTaskSnapshotOptions(WS).queryKey, []);
   qc.setQueryData(memberListOptions(WS).queryKey, [
@@ -115,7 +148,7 @@ function renderPage({
       id: "member-1",
       workspace_id: WS,
       user_id: "user-1",
-      role: "owner",
+      role,
       created_at: new Date(NOW).toISOString(),
       name: "Jiayuan",
       email: "jiayuan@example.com",
@@ -138,6 +171,11 @@ function renderPage({
 }
 
 describe("RuntimeDetailPage", () => {
+  beforeEach(() => {
+    apiMock.deleteRuntime.mockReset();
+    navigationMock.replace.mockReset();
+  });
+
   it("binds creation to the selected machine when viewing another computer", () => {
     renderPage({
       runtimeId: "rt-remote",
@@ -177,7 +215,7 @@ describe("RuntimeDetailPage", () => {
     expect(header).toHaveTextContent("Studio Mac");
     expect(within(header).queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Studio Mac" })).toBeInTheDocument();
-    expect(screen.getByText("This device")).toBeInTheDocument();
+    expect(screen.getByText("This machine")).toBeInTheDocument();
 
     const daemon = screen.getByRole("heading", { level: 2, name: "Daemon" }).closest("section")!;
     expect(within(daemon).getByRole("button", { name: "Start" })).toBeInTheDocument();
@@ -219,5 +257,78 @@ describe("RuntimeDetailPage", () => {
       "href",
       "/runtimes",
     );
+  });
+
+  describe("Delete runtime in the ⋯ menu", () => {
+    async function openHeaderMenu() {
+      fireEvent.click(
+        within(screen.getByRole("banner")).getByRole("button", { name: "More actions" }),
+      );
+      await screen.findByRole("menuitem", { name: "Rename machine" });
+    }
+
+    it("offers Delete runtime when the machine has one runtime the viewer can delete", async () => {
+      renderPage();
+
+      await openHeaderMenu();
+      expect(screen.getByRole("menuitem", { name: "Delete runtime" })).toBeInTheDocument();
+    });
+
+    it("leaves it out when the machine has more than one runtime", async () => {
+      renderPage({
+        runtimes: [
+          makeRuntime(),
+          makeRuntime({ id: "rt-codex", name: "Codex (dev-machine.local)", provider: "codex" }),
+        ],
+      });
+
+      await openHeaderMenu();
+      expect(screen.queryByRole("menuitem", { name: "Delete runtime" })).not.toBeInTheDocument();
+    });
+
+    it("leaves it out when a member views someone else's runtime", () => {
+      renderPage({
+        role: "member",
+        runtimes: [
+          makeRuntime({ daemon_id: "daemon-remote", owner_id: "user-2", visibility: "public" }),
+        ],
+      });
+
+      expect(
+        within(screen.getByRole("banner")).queryByRole("button", { name: "More actions" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("leaves it out for a runtime started from a custom profile", async () => {
+      renderPage({
+        runtimes: [makeRuntime({ profile_id: "profile-1" })],
+        profiles: [makeProfile()],
+      });
+
+      await openHeaderMenu();
+      expect(screen.queryByRole("menuitem", { name: "Delete runtime" })).not.toBeInTheDocument();
+    });
+
+    it("confirms with the runtime delete dialog and leaves the page once the server deletes it", async () => {
+      let resolveDelete!: () => void;
+      apiMock.deleteRuntime.mockReturnValue(
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+      );
+      renderPage();
+
+      await openHeaderMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete runtime" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).getByRole("heading", { name: "Delete this runtime?" })).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete runtime" }));
+      await waitFor(() => expect(apiMock.deleteRuntime).toHaveBeenCalledWith("rt-claude"));
+      expect(navigationMock.replace).not.toHaveBeenCalled();
+
+      resolveDelete();
+      await waitFor(() => expect(navigationMock.replace).toHaveBeenCalledWith("/runtimes"));
+    });
   });
 });

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPreflightIssue11037RecoversFromEmptyForbidden(t *testing.T) {
@@ -84,5 +85,43 @@ func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
 				t.Fatalf("workspace requests = %d, want %d", got, tc.attempts)
 			}
 		})
+	}
+}
+
+func TestPreflightWorkspaceRetryStopsOnShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var workspaceRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tokens/current/renew" {
+			_, _ = w.Write([]byte(`{"renewed":false}`))
+			return
+		}
+		workspaceRequests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	waiting := make(chan struct{})
+	previousSleep := retrySleep
+	retrySleep = func(ctx context.Context, _ time.Duration) error {
+		close(waiting)
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	t.Cleanup(func() { retrySleep = previousSleep })
+	d := &Daemon{client: NewClient(server.URL), logger: captureLogger(&bytes.Buffer{})}
+	d.client.SetToken("mul_test")
+	if err := d.preflightAuth(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("startup after shutdown = %v, want context cancellation", err)
+	}
+	select {
+	case <-waiting:
+	default:
+		t.Fatal("startup did not enter retry backoff")
+	}
+	if got := workspaceRequests.Load(); got != 1 {
+		t.Fatalf("workspace requests after shutdown = %d, want 1", got)
 	}
 }
