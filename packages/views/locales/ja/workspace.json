@@ -86,7 +86,6 @@
       "plugins_v1": "プラグイン",
       "triage_v1": "トリアージ",
       "local_search_index": "ローカル検索インデックス",
-      "docs_v1": "ドキュメント",
       "issue_description_live": "課題の説明をリアルタイム編集",
       "dashboard_history_365d": "365 日間のダッシュボード履歴"
     }

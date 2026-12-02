@@ -42,6 +42,7 @@ func TestPlatformSettingsOverrideAndReset(t *testing.T) {
 	update(featureflags.PluginsV1, `{"value":true}`, http.StatusNoContent)
 	update(settingAllowWorkspaceCreation, `{"value":"true"}`, http.StatusBadRequest)
 	update("jwt_secret", `{"value":true}`, http.StatusNotFound)
+	update("docs_v1", `{"value":false}`, http.StatusNotFound)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 	var public AppConfig
@@ -87,15 +88,15 @@ func TestPlatformAdminGuardRequiresAllowlistedSession(t *testing.T) {
 }
 
 func TestPlatformFlagOverridePrecedesEnvironment(t *testing.T) {
-	t.Setenv("FF_DOCS_V1", "true")
+	t.Setenv("FF_PLUGINS_V1", "true")
 	provider := featureflag.NewChainProvider(platformFlagProvider{}, featureflag.NewEnvProvider("FF_"))
 	flags := featureflag.NewService(provider)
 	ctx := t.Context()
-	if !flags.IsEnabled(context.WithValue(ctx, platformSettingsContextKey{}, platformSettings{}), featureflags.DocsV1, false) {
+	if !flags.IsEnabled(context.WithValue(ctx, platformSettingsContextKey{}, platformSettings{}), featureflags.PluginsV1, false) {
 		t.Fatal("environment default was lost")
 	}
-	override := platformSettings{featureflags.DocsV1: json.RawMessage("false")}
-	decision := flags.Decision(context.WithValue(ctx, platformSettingsContextKey{}, override), featureflags.DocsV1, true)
+	override := platformSettings{featureflags.PluginsV1: json.RawMessage("false")}
+	decision := flags.Decision(context.WithValue(ctx, platformSettingsContextKey{}, override), featureflags.PluginsV1, true)
 	if decision.Enabled || decision.Source != "platform" {
 		t.Fatalf("explicit false did not override the environment: %+v", decision)
 	}

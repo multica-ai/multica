@@ -86,7 +86,6 @@
       "plugins_v1": "플러그인",
       "triage_v1": "트리아지",
       "local_search_index": "로컬 검색 인덱스",
-      "docs_v1": "문서",
       "issue_description_live": "이슈 설명 실시간 편집",
       "dashboard_history_365d": "365일 대시보드 기록"
     }
