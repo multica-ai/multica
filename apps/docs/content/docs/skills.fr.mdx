@@ -106,9 +106,28 @@ Dans le journal d’exécution de la tâche, ouvrez l’exécution et sélection
 
 Les lignes d’outils affichent les appels signalés par l’environnement d’exécution. Si OpenCode lance directement un script d’un skill, le journal peut afficher uniquement la commande shell. Consultez la sortie des outils pour savoir ce qui a été exécuté.
 
+## Qui peut voir un skill [#access]
+
+L'**Accès** d'un skill est soit **Tout le monde** dans l'espace de travail, par défaut, soit **Membres précis**. Modifiez-le dans la section **Accès** de la page du skill, ou depuis la CLI :
+
+```bash
+multica skill update <skill-id> --visibility members --visible-to <user-id>
+```
+
+- Le créateur du skill et les `owner` et `admin` de l'espace de travail le voient toujours. Les autres membres ne voient un skill réservé à des membres précis que s'ils figurent sur sa liste ; pour tous les autres, il n'apparaît ni dans la liste des skills ni dans les sélecteurs de skills, et un lien vers lui indique qu'ils n'y ont pas accès.
+- Les agents continuent d'utiliser tous les skills qui leur sont ajoutés. Sur la page d'un agent, les membres qui ne voient pas l'un de ses skills voient à la place le nombre de skills restreints. Ils ne peuvent pas ajouter un tel skill à un agent, mais peuvent le retirer d'un agent qu'ils gèrent.
+- Une exécution d'agent peut lire un skill restreint via la CLI quand le skill est ajouté à cet agent, ou quand la personne qui a déclenché l'exécution et le propriétaire de l'agent peuvent tous deux le voir.
+- Un membre qui quitte l'espace de travail est retiré de la liste de chaque skill.
+
+Le créateur et les `owner` et `admin` de l'espace de travail peuvent modifier l'Accès.
+
+<Callout type="info">
+L'Accès décide qui peut trouver et ouvrir un skill, pas ce qu'un agent en dit. Toute personne qui peut exécuter un agent utilisant le skill peut l'interroger sur son contenu, et les journaux d'exécution peuvent l'afficher. Pour un skill qui doit rester privé, limitez aussi qui peut exécuter ces agents et activez **Restreindre les détails des outils** (voir [Permissions et accès](/agents#permissions-et-accès)).
+</Callout>
+
 ## Droits de modification
 
-Tout membre de l'espace de travail peut créer ou importer un skill. Le créateur ainsi que les `owner` et `admin` de l'espace de travail peuvent le modifier ou le supprimer ; les autres membres peuvent le consulter et l'utiliser, mais pas écraser son contenu.
+Tout membre de l'espace de travail peut créer ou importer un skill. Le créateur ainsi que les `owner` et `admin` de l'espace de travail peuvent le modifier ou le supprimer ; les autres membres qui le voient peuvent l'utiliser, mais pas écraser son contenu.
 
 La suppression est définitive et retire le skill de tous les agents en même temps.
 

@@ -108,9 +108,28 @@ In the issue’s execution log, open the run and select the **Context received**
 
 Tool rows show the calls the runtime reported. If OpenCode runs a skill script directly, the log may show only the shell command. Check the tool output to see what ran.
 
+## Who can see a skill [#access]
+
+A skill's **Access** is either **Everyone** in the workspace, the default, or **Specific members**. Change it in the **Access** section of the skill page, or from the CLI:
+
+```bash
+multica skill update <skill-id> --visibility members --visible-to <user-id>
+```
+
+- The skill's creator and workspace `owner`s and `admin`s always see it. Other members see a skill limited to specific members only when they are on its list; for everyone else it does not appear in the skills list or skill pickers, and a link to it shows that they don't have access.
+- Agents keep using every skill added to them. On an agent's page, members who can't see one of its skills see a count of restricted skills instead. They can't add such a skill to an agent, but they can remove it from an agent they manage.
+- An agent run can read a limited skill through the CLI when the skill is added to that agent, or when both the person who triggered the run and the agent's owner can see it.
+- A member who leaves the workspace is removed from every skill's list.
+
+The creator and workspace `owner`s and `admin`s can change Access.
+
+<Callout type="info">
+Access decides who can find and open a skill, not what an agent says about it. Anyone who can run an agent that uses the skill can ask the agent about its content, and run logs can show it. For a skill that must stay private, also limit who can run those agents and turn on **Restrict tool details** (see [Permissions and Access](/agents#permissions-and-access)).
+</Callout>
+
 ## Edit permissions
 
-Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members can view and use it, but cannot overwrite its content.
+Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members who can see it can use it, but cannot overwrite its content.
 
 Deletion is permanent and removes the skill from all agents at the same time.
 

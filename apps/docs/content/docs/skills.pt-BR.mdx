@@ -108,9 +108,28 @@ No registro de execução da tarefa, abra a execução e selecione o ícone **Co
 
 As linhas de ferramentas mostram as chamadas relatadas pelo runtime. Se o OpenCode executar um script de skill diretamente, o registro pode mostrar apenas o comando de shell. Verifique a saída da ferramenta para ver o que foi executado.
 
+## Quem pode ver uma skill [#access]
+
+O **Acesso** de uma skill é **Todos** no espaço de trabalho, o padrão, ou **Membros específicos**. Altere-o na seção **Acesso** da página da skill ou pela CLI:
+
+```bash
+multica skill update <skill-id> --visibility members --visible-to <user-id>
+```
+
+- O criador da skill e os `owner` e `admin` do espaço de trabalho sempre a veem. Os outros membros só veem uma skill limitada a membros específicos se estiverem na lista dela; para os demais, ela não aparece na lista de skills nem nos seletores de skills, e um link para ela informa que eles não têm acesso.
+- Os agentes continuam usando todas as skills adicionadas a eles. Na página de um agente, membros que não veem uma das skills dele veem, no lugar, a quantidade de skills restritas. Eles não podem adicionar essa skill a um agente, mas podem removê-la de um agente que gerenciam.
+- Uma execução de agente pode ler uma skill restrita pela CLI quando a skill foi adicionada a esse agente, ou quando a pessoa que iniciou a execução e o proprietário do agente podem vê-la.
+- Um membro que sai do espaço de trabalho é removido da lista de todas as skills.
+
+O criador e os `owner` e `admin` do espaço de trabalho podem alterar o Acesso.
+
+<Callout type="info">
+O Acesso decide quem pode encontrar e abrir uma skill, não o que um agente diz sobre ela. Quem pode executar um agente que usa a skill pode perguntar ao agente sobre o conteúdo dela, e os logs de execução podem mostrá-lo. Para uma skill que precisa continuar privada, limite também quem pode executar esses agentes e ative **Restringir detalhes de ferramentas** (consulte [Permissões e acesso](/agents#permissions-and-access)).
+</Callout>
+
 ## Permissões de edição
 
-Qualquer membro do espaço de trabalho pode criar ou importar uma skill. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros podem visualizá-la e usá-la, mas não sobrescrever seu conteúdo.
+Qualquer membro do espaço de trabalho pode criar ou importar uma skill. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros que podem vê-la podem usá-la, mas não sobrescrever seu conteúdo.
 
 A exclusão é permanente e remove a skill de todos os agentes ao mesmo tempo.
 
