@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -32,10 +30,6 @@ const (
 	defaultPasswordLoginLockoutDuration  = 15 * time.Minute
 
 	passwordLoginInvalidCredentials = "invalid email or password"
-
-	bootstrapAdminEmailEnv    = "MULTICA_BOOTSTRAP_ADMIN_EMAIL"
-	bootstrapAdminPasswordEnv = "MULTICA_BOOTSTRAP_ADMIN_PASSWORD"
-	bootstrapAdminHashEnv     = "MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH"
 )
 
 type PasswordLoginRequest struct {
@@ -145,24 +139,9 @@ func (h *Handler) PasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = h.Queries.DeleteExpiredPasswordLoginLockouts(r.Context())
 
-	tokenString, err := h.issueJWT(user)
-	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
-			return
-		}
-		slog.Warn("password sign-in failed", append(logger.RequestAttrs(r), "error", err, "email", email)...)
-		writeError(w, http.StatusInternalServerError, "failed to generate token")
+	tokenString, ok := h.establishSession(w, r, user)
+	if !ok {
 		return
-	}
-
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
-		slog.Warn("failed to set auth cookies", "error", err)
-	}
-	if h.CFSigner != nil {
-		for _, cookie := range h.CFSigner.SignedCookies(time.Now().Add(auth.AuthTokenTTL())) {
-			http.SetCookie(w, cookie)
-		}
 	}
 
 	slog.Info("user logged in with password", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "email", user.Email)...)
@@ -265,19 +244,9 @@ func (h *Handler) RegisterViaShareLink(w http.ResponseWriter, r *http.Request) {
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(result.user.ID), result.user.Email, signupSourceFromRequest(r)))
 	slog.Info("user registered via share link", "user_id", uuidToString(result.user.ID), "workspace_id", uuidToString(result.link.WorkspaceID))
 
-	tokenString, err := h.issueJWT(result.user)
-	if err != nil {
-		slog.Warn("share-link registration sign-in failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to generate token")
+	tokenString, ok := h.establishSession(w, r, result.user)
+	if !ok {
 		return
-	}
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
-		slog.Warn("failed to set auth cookies", "error", err)
-	}
-	if h.CFSigner != nil {
-		for _, cookie := range h.CFSigner.SignedCookies(time.Now().Add(auth.AuthTokenTTL())) {
-			http.SetCookie(w, cookie)
-		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -342,79 +311,118 @@ func (h *Handler) SetMyPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.userToResponse(updated))
 }
 
-// BootstrapPasswordAdmin creates the operator-configured first account when
-// the instance still has no users. It reads MULTICA_BOOTSTRAP_ADMIN_EMAIL and
-// either MULTICA_BOOTSTRAP_ADMIN_PASSWORD (a plaintext password hashed at
-// startup) or the pre-generated MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH. It runs
-// on every boot; the insert itself only happens while the user table is empty.
-func (h *Handler) BootstrapPasswordAdmin(ctx context.Context) {
-	email := strings.ToLower(strings.TrimSpace(os.Getenv(bootstrapAdminEmailEnv)))
-	password := os.Getenv(bootstrapAdminPasswordEnv)
-	hash := strings.TrimSpace(os.Getenv(bootstrapAdminHashEnv))
-	if email == "" && password == "" && hash == "" {
-		return
-	}
-	if !h.passwordAuthEnabled() {
-		slog.Warn("bootstrap admin skipped: password authentication is disabled")
-		return
-	}
-	if email == "" {
-		slog.Error("bootstrap admin skipped: " + bootstrapAdminEmailEnv + " must be set")
-		return
-	}
-	if !isUsableEmail(email) {
-		slog.Error("bootstrap admin skipped: " + bootstrapAdminEmailEnv + " is not a valid email")
-		return
-	}
-	passwordHash, err := resolveBootstrapAdminHash(password, hash)
-	if err != nil {
-		slog.Error("bootstrap admin skipped: " + err.Error())
-		return
-	}
-
-	user, err := h.Queries.BootstrapFirstUser(ctx, db.BootstrapFirstUserParams{
-		Name:         defaultUserName(email),
-		Email:        email,
-		PasswordHash: passwordHash,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		slog.Info("bootstrap admin skipped: instance already has users", "email", email)
-		return
-	}
-	if err != nil {
-		slog.Error("bootstrap admin failed", "email", email, "error", err)
-		return
-	}
-	slog.Info("bootstrap admin account created", "user_id", uuidToString(user.ID), "email", email)
+type SetupRequest struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
-// resolveBootstrapAdminHash turns the configured bootstrap credential into the
-// bcrypt hash stored on the account. The plaintext password is the friendly
-// default; the hash form stays available for deployments that forbid plaintext
-// secrets. Exactly one of the two must be set, and neither value is ever
-// logged.
-func resolveBootstrapAdminHash(password, hash string) (string, error) {
-	if password != "" && hash != "" {
-		return "", fmt.Errorf("set only one of %s or %s", bootstrapAdminPasswordEnv, bootstrapAdminHashEnv)
+// SetupInstance creates the first account on an empty instance and grants it
+// platform-administrator rights. It is the self-hosted first-run flow and keeps
+// no administrator credential in environment variables, so the password is only
+// ever sent by the operator's browser and stored as a bcrypt hash.
+// POST /auth/setup
+//
+// The endpoint only succeeds while the user table is empty. Once any account
+// exists it answers 409; completing setup before exposing the instance to an
+// untrusted network is the operator's responsibility.
+func (h *Handler) SetupInstance(w http.ResponseWriter, r *http.Request) {
+	if !h.passwordAuthEnabled() {
+		writeError(w, http.StatusNotFound, "password authentication is not enabled on this instance")
+		return
 	}
-	if hash != "" {
-		if err := auth.ValidatePasswordHash(hash); err != nil {
-			return "", fmt.Errorf("%s is not a valid bcrypt hash: %w", bootstrapAdminHashEnv, err)
-		}
-		return hash, nil
+
+	var req SetupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
 	}
-	if password == "" {
-		return "", fmt.Errorf("set %s or %s", bootstrapAdminPasswordEnv, bootstrapAdminHashEnv)
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !isUsableEmail(email) {
+		writeError(w, http.StatusBadRequest, "a valid email is required")
+		return
 	}
-	passwordHash, err := auth.HashPassword(password)
+	if err := auth.ValidatePassword(req.Password); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if auth.IsTemporarilyDisabledUserEmail(email) {
+		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		return
+	}
+	if !auth.IsEmailAccessAllowed(email) {
+		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
+		return
+	}
+
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = defaultUserName(email)
+	}
+
+	passwordHash, err := auth.HashPassword(req.Password)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", bootstrapAdminPasswordEnv, err)
+		writeError(w, http.StatusInternalServerError, "failed to create account")
+		return
 	}
-	return passwordHash, nil
+	user, err := h.Queries.CreateFirstUserWithPassword(r.Context(), db.CreateFirstUserWithPasswordParams{
+		ID:           uuidToPG(uuid.New()),
+		Name:         name,
+		Email:        email,
+		PasswordHash: pgtype.Text{String: passwordHash, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "this instance is already set up")
+		return
+	}
+	if err != nil {
+		if isUniqueViolation(err) {
+			writeError(w, http.StatusConflict, "this instance is already set up")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create account")
+		return
+	}
+
+	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r)))
+	slog.Info("platform administrator account created", "user_id", uuidToString(user.ID))
+
+	tokenString, ok := h.establishSession(w, r, user)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, LoginResponse{
+		Token: tokenString,
+		User:  h.userToResponse(user),
+	})
+}
+
+// establishSession issues the JWT and writes the auth cookies for a caller that
+// just passed an interactive sign-in. It returns false after writing the error.
+func (h *Handler) establishSession(w http.ResponseWriter, r *http.Request, user db.User) (string, bool) {
+	tokenString, err := h.issueJWT(user)
+	if err != nil {
+		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+			return "", false
+		}
+		slog.Warn("failed to issue session token", append(logger.RequestAttrs(r), "error", err, "user_id", uuidToString(user.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to generate token")
+		return "", false
+	}
+	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+		slog.Warn("failed to set auth cookies", "error", err)
+	}
+	if h.CFSigner != nil {
+		for _, cookie := range h.CFSigner.SignedCookies(time.Now().Add(auth.AuthTokenTTL())) {
+			http.SetCookie(w, cookie)
+		}
+	}
+	return tokenString, true
 }
 
 // isUsableEmail is the lightweight shape check used by local registration and
-// bootstrap. It rejects values the UI cannot correct (missing local part,
+// first-run setup. It rejects values the UI cannot correct (missing local part,
 // whitespace) without attempting full RFC parsing.
 func isUsableEmail(email string) bool {
 	at := strings.Index(email, "@")

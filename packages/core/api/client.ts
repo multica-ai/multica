@@ -1485,6 +1485,18 @@ export class ApiClient {
     });
   }
 
+  /** Create the first platform-administrator account on an empty instance. */
+  async setupInstance(input: {
+    name?: string;
+    email: string;
+    password: string;
+  }): Promise<LoginResponse> {
+    return this.fetch("/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
   /** Create an account through a live workspace share link and join it. */
   async registerWithShareLink(input: {
     code: string;

@@ -56,6 +56,11 @@ export interface AuthState {
     name?: string;
     password: string;
   }) => Promise<{ user: User; workspaceSlug?: string }>;
+  setupInstance: (input: {
+    name?: string;
+    email: string;
+    password: string;
+  }) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -134,6 +139,18 @@ export function createAuthStore(options: AuthStoreOptions) {
       identifyAnalytics(user.id, { email: user.email, name: user.name });
       set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
       return { user, workspaceSlug: workspace_slug };
+    },
+
+    setupInstance: async (input) => {
+      const { token, user } = await api.setupInstance(input);
+      if (!cookieAuth) {
+        storage.setItem("multica_token", token);
+        api.setToken(token);
+      }
+      onLogin?.();
+      identifyAnalytics(user.id, { email: user.email, name: user.name });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      return user;
     },
 
     loginWithToken: async (token: string) => {

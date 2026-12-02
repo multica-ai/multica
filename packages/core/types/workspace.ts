@@ -85,6 +85,11 @@ export interface User {
    * servers that predate local password auth, which also never enable it.
    */
   has_password?: boolean;
+  /**
+   * Instance-level administrator, granted to the first account created on a
+   * self-hosted instance. Absent on older servers and the managed cloud.
+   */
+  is_platform_admin?: boolean;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
   /**

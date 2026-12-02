@@ -32,14 +32,17 @@ VALUES (
 )
 RETURNING *;
 
--- name: BootstrapFirstUser :one
--- Creates the operator-configured first account only while the instance still
--- has no users. The NOT EXISTS guard makes this safe to run on every boot, and
--- ON CONFLICT keeps two replicas bootstrapping the same email from failing.
-INSERT INTO "user" (name, email, password_hash, password_set_at)
-SELECT sqlc.arg('name')::text, sqlc.arg('email')::text, sqlc.arg('password_hash')::text, now()
+-- name: HasAnyUser :one
+SELECT EXISTS (SELECT 1 FROM "user") AS has_users;
+
+-- name: CreateFirstUserWithPassword :one
+-- Creates the first account and grants it platform-admin rights, but only while
+-- the user table is empty. No row comes back when setup already happened, which
+-- the handler maps to 409. The NOT EXISTS guard runs inside the insert, so a
+-- second setup request after the first commit sees the row and inserts nothing.
+INSERT INTO "user" (id, name, email, password_hash, password_set_at, is_platform_admin)
+SELECT sqlc.arg('id'), sqlc.arg('name'), sqlc.arg('email'), sqlc.arg('password_hash'), now(), true
 WHERE NOT EXISTS (SELECT 1 FROM "user")
-ON CONFLICT (email) DO NOTHING
 RETURNING *;
 
 -- name: SetUserPassword :one

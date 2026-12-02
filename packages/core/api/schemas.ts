@@ -1055,6 +1055,9 @@ export interface AppConfigResponse {
   /** Self-hosted opt-in for local email/password sign-in and invite-link
    * registration. Absent/false on the managed cloud and older servers. */
   password_auth_enabled?: boolean;
+  /** True while the instance has no accounts yet and the first-run
+   * administrator setup should replace the normal login form. */
+  needs_setup?: boolean;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -3308,6 +3311,9 @@ export const UserSchema = z.object({
   // Absent on servers that predate local password auth; treat absence as
   // "no password" rather than discarding the user.
   has_password: z.boolean().optional(),
+  // Set for the first account created on a self-hosted instance. Absent on
+  // older servers and on the managed cloud.
+  is_platform_admin: z.boolean().optional(),
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),

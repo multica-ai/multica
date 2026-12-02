@@ -2205,6 +2205,7 @@ type User struct {
 	StarPromptStarredAt   pgtype.Timestamptz `json:"star_prompt_starred_at"`
 	PasswordHash          pgtype.Text        `json:"password_hash"`
 	PasswordSetAt         pgtype.Timestamptz `json:"password_set_at"`
+	IsPlatformAdmin       bool               `json:"is_platform_admin"`
 }
 
 type UserComposioConnection struct {

@@ -503,15 +503,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
-	// Self-hosted instances without an email gateway create their first admin
-	// from environment variables. The insert only runs while the user table is
-	// empty, so this is safe on every boot; a failure is logged and must not
-	// stop the server from starting.
-	{
-		bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), 10*time.Second)
-		h.BootstrapPasswordAdmin(bootstrapCtx)
-		cancelBootstrap()
-	}
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
 	invitationRateLimits.Actor.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_ACTOR_10M", invitationRateLimits.Actor.Limit)
 	invitationRateLimits.Workspace.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_WORKSPACE_24H", invitationRateLimits.Workspace.Limit)
@@ -1759,6 +1750,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
 	r.With(authRL).Post("/auth/password/login", h.PasswordLogin)
+	r.With(authRL).Post("/auth/setup", h.SetupInstance)
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API

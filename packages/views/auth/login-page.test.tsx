@@ -30,6 +30,7 @@ function renderWithI18n(ui: ReactElement) {
 const mockSendCode = vi.hoisted(() => vi.fn());
 const mockVerifyCode = vi.hoisted(() => vi.fn());
 const mockLoginWithPassword = vi.hoisted(() => vi.fn());
+const mockSetupInstance = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
@@ -63,6 +64,7 @@ vi.mock("@multica/core/auth", () => ({
         sendCode: mockSendCode,
         verifyCode: mockVerifyCode,
         loginWithPassword: mockLoginWithPassword,
+        setupInstance: mockSetupInstance,
       }),
     },
   ),
@@ -803,7 +805,7 @@ describe("LoginPage", () => {
 
   describe("password sign-in", () => {
     afterEach(() => {
-      configStore.setState({ passwordAuthEnabled: false });
+      configStore.setState({ passwordAuthEnabled: false, needsSetup: false });
     });
 
     it("hides the password method when the deployment does not enable it", () => {
@@ -852,6 +854,39 @@ describe("LoginPage", () => {
       expect(
         screen.getByRole("button", { name: /continue/i }),
       ).toBeInTheDocument();
+    });
+
+    it("shows the first-run administrator setup when the instance is empty", async () => {
+      configStore.setState({ passwordAuthEnabled: true, needsSetup: true });
+      mockSetupInstance.mockResolvedValue({});
+      mockApiListWorkspaces.mockResolvedValue([]);
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      expect(
+        screen.getByText(/create the administrator account/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^sign in$/i })).toBeNull();
+
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/^email$/i), "admin@example.com");
+      await user.type(screen.getByLabelText(/^password$/i), "setup-password");
+      await user.type(
+        screen.getByLabelText(/^confirm password$/i),
+        "setup-password",
+      );
+      await user.click(
+        screen.getByRole("button", { name: /create administrator account/i }),
+      );
+
+      await waitFor(() => {
+        expect(mockSetupInstance).toHaveBeenCalledWith({
+          name: undefined,
+          email: "admin@example.com",
+          password: "setup-password",
+        });
+      });
+      expect(mockSetQueryData).toHaveBeenCalled();
+      expect(onSuccess).toHaveBeenCalled();
     });
   });
 

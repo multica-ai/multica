@@ -90,6 +90,9 @@ type UserResponse struct {
 	// password. Additive: clients that do not read it simply never offer
 	// password setup.
 	HasPassword bool `json:"has_password"`
+	// IsPlatformAdmin marks the first account created on a self-hosted
+	// instance. Additive and instance-level: workspace roles stay unchanged.
+	IsPlatformAdmin bool `json:"is_platform_admin"`
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
@@ -127,6 +130,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
 		HasPassword:             u.PasswordHash.Valid,
+		IsPlatformAdmin:         u.IsPlatformAdmin,
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),

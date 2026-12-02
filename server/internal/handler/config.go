@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,6 +35,10 @@ type AppConfig struct {
 	// deployments that enable it. Omitted when false so deployments that keep
 	// the email-code / Google flows see an unchanged response.
 	PasswordAuthEnabled bool `json:"password_auth_enabled,omitempty"`
+	// NeedsSetup reports that the instance has no accounts yet, so the sign-in
+	// page offers the first-run administrator setup instead of the normal login
+	// methods. Omitted once any account exists.
+	NeedsSetup bool `json:"needs_setup,omitempty"`
 	// AllowPrivateCliCallback mirrors ALLOW_PRIVATE_CLI_CALLBACK so self-hosted
 	// deployments on a private LAN can explicitly opt in to RFC 1918 IPv4 CLI
 	// callbacks. Omitted when false so loopback-only remains the safe default.
@@ -156,6 +161,11 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Storage != nil {
 		config.CdnDomain = h.Storage.CdnDomain()
+	}
+	if hasUser, err := h.Queries.HasAnyUser(r.Context()); err != nil {
+		slog.Warn("failed to read instance setup state", "error", err)
+	} else {
+		config.NeedsSetup = !hasUser
 	}
 	config.AttachmentPublicURL = h.cfg.PublicURL
 	config.CdnSigned = h.CFSigner != nil
