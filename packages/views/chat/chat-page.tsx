@@ -50,7 +50,8 @@ import { ChatPeekScope } from "./components/chat-peek-scope";
 export function ChatPage() {
   const { t } = useT("chat");
   const { t: tIssues } = useT("issues");
-  const { pathname, searchParams, push, replace } = useNavigation();
+  const { pathname, searchParams, push, replace, pushWithReturnPath, backToReturnPath } =
+    useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
   // App Router can retain this page after navigation. Once the URL belongs
@@ -75,6 +76,7 @@ export function ChatPage() {
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
   const urlNew = searchParams.get("new") === "1";
+  const pendingListSelection = useRef<ChatSession | null>(null);
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -93,7 +95,16 @@ export function ChatPage() {
 
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
-    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) {
+      pendingListSelection.current = null;
+      return;
+    }
+    const selection = pendingListSelection.current;
+    pendingListSelection.current = null;
+    if (selection && selection.id === urlSession) {
+      c.handleSelectSession(selection);
+      return;
+    }
     if (resumesLastChat) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
@@ -153,12 +164,26 @@ export function ChatPage() {
       : null;
 
   const handleSelect = (session: ChatSession) => {
+    if (pendingListSelection.current) return;
     supersedeAgentIntent();
     if (session.id !== c.activeSessionId) {
       setSessionTransition({ sessionId: session.id, direction: "fade" });
     }
-    c.handleSelectSession(session);
     setComposingNew(false);
+    if (
+      isSurfaceActive &&
+      isCompact &&
+      pushWithReturnPath &&
+      !c.activeSessionId &&
+      !urlSession &&
+      !urlAgent
+    ) {
+      // Let the URL commit before showing the conversation's Back button.
+      pendingListSelection.current = session;
+      pushWithReturnPath(`${wsPaths.chat()}?session=${session.id}`);
+      return;
+    }
+    c.handleSelectSession(session);
   };
 
   const handleArchive = (session: ChatSession) => {
@@ -295,8 +320,10 @@ export function ChatPage() {
   );
   const backToList = () => {
     setSessionTransition(null);
-    c.setActiveSession(null);
     setComposingNew(false);
+    if (!urlSession || !backToReturnPath?.(wsPaths.chat())) {
+      c.setActiveSession(null);
+    }
   };
 
   const hasActiveWakeup =
