@@ -86,7 +86,6 @@
       "plugins_v1": "插件",
       "triage_v1": "分诊",
       "local_search_index": "本地搜索索引",
-      "docs_v1": "文档",
       "issue_description_live": "实时编辑任务描述",
       "dashboard_history_365d": "365 天仪表盘历史"
     }
