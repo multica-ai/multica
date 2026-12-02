@@ -36,7 +36,8 @@
   "tree": {
     "more": "Plus d'actions pour {{title}}",
     "empty": "Aucun document",
-    "new_doc_in": "Nouveau document dans {{title}}"
+    "new_doc_in": "Nouveau document dans {{title}}",
+    "empty_folder": "Dossier vide"
   },
   "editor": {
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
@@ -97,5 +98,51 @@
       "resolve": "Impossible de mettre à jour le commentaire"
     },
     "run_waiting_retry": "En attente d'une nouvelle tentative"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Ce dossier est vide",
+      "description": "Créez un document dans \"{{title}}\" ou glissez-en un depuis la barre latérale."
+    },
+    "folder_not_found": {
+      "title": "Dossier introuvable",
+      "description": "Il a peut-être été supprimé."
+    },
+    "load_error": {
+      "title": "Impossible de charger les documents",
+      "fallback": "Une erreur s'est produite. Réessayez."
+    }
+  },
+  "intro": {
+    "title": "Entretenez le savoir de l'équipe avec vos agents",
+    "description": "Rassemblez checklists d'intégration, décisions de projet et procédures d'exploitation dans votre espace de travail. Membres et agents peuvent les lire et les modifier, et chaque changement peut être restauré.",
+    "slides": {
+      "library": {
+        "title": "Le savoir de l'équipe au même endroit",
+        "description": "Les documents et dossiers appartiennent à tout l'espace de travail. Chaque membre peut les ouvrir et les modifier."
+      },
+      "agents": {
+        "title": "@ un agent pour continuer",
+        "description": "Commentez un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
+      },
+      "history": {
+        "title": "Chaque changement se restaure",
+        "description": "L'historique garde chaque version : voyez qui a changé quoi et restaurez-la."
+      }
+    },
+    "art": {
+      "folder": "Équipe",
+      "doc_title": "Checklist d'intégration",
+      "doc_meta": "Mia · modifié il y a 2 heures",
+      "heading": "Première semaine",
+      "task_accounts": "Créer les comptes GitHub et Multica",
+      "task_guide": "Lire le guide d'ingénierie",
+      "task_issue": "Prendre une première tâche",
+      "quote": "Avant un rollback, arrêtez les workers, puis lancez migrate down.",
+      "comment": "complète les étapes de rollback et ajoute une commande de vérification",
+      "edited_doc": "a modifié le document",
+      "change": "Procédure · 4 étapes ajoutées",
+      "from_comment": "Depuis un commentaire"
+    }
   }
 }
