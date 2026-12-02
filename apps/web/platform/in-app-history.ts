@@ -38,11 +38,14 @@ export function backToReturnPath(path: string): boolean {
   // Consume repeated Back requests until this history traversal commits.
   if (returnPathBackPending) return true;
   returnPathBackPending = true;
-  window.addEventListener(
-    "popstate",
-    () => { returnPathBackPending = false; },
-    { once: true },
-  );
+  const finishTraversal = () => {
+    returnPathBackPending = false;
+    window.removeEventListener("popstate", finishTraversal);
+    window.removeEventListener("pagehide", finishTraversal);
+  };
+  window.addEventListener("popstate", finishTraversal);
+  // A cached document can be hidden before receiving a popstate.
+  window.addEventListener("pagehide", finishTraversal);
   window.history.back();
   return true;
 }
