@@ -667,6 +667,7 @@
       "issue": "Tarefa",
       "notifications": "Notificações",
       "tokens": "Tokens de API",
+      "security": "Segurança",
       "general": "Geral",
       "github": "GitHub",
       "labs": "Labs",
@@ -1024,6 +1025,33 @@
       "granted": "Este navegador pode exibir banners de notificação.",
       "denied": "Bloqueado pelo seu navegador. Ative as notificações para este site nas configurações do navegador.",
       "enabled_badge": "Ativado"
+    }
+  },
+  "security": {
+    "title": "Segurança",
+    "description": "Gerencie as configurações de segurança da sua conta.",
+    "two_factor": {
+      "label": "Entrar com app autenticador",
+      "hint_unavailable": "Entrar com app autenticador não está disponível neste servidor.",
+      "hint_enabled": "Você pode entrar com códigos do seu app autenticador.",
+      "hint_disabled": "Configure um app autenticador como alternativa aos códigos por e-mail.",
+      "unavailable_badge": "Indisponível",
+      "setup_button": "Configurar",
+      "disable_button": "Desativar",
+      "setup_title": "Configurar entrada com app autenticador",
+      "setup_scan_qr": "Escaneie este QR code com seu app autenticador (Google Authenticator, Authy, 1Password etc.).",
+      "setup_manual": "Ou digite esta chave secreta manualmente:",
+      "setup_next": "Próximo — digitar código",
+      "setup_verify": "Digite o código de 6 dígitos do seu app autenticador para confirmar a configuração.",
+      "setup_success": "Entrada com app autenticador ativada.",
+      "setup_invalid": "Código inválido. Tente novamente.",
+      "setup_init_error": "Falha ao iniciar a configuração do TOTP. Tente novamente.",
+      "disable_title": "Desativar entrada com app autenticador",
+      "disable_prompt": "Digite o código de 6 dígitos do seu app autenticador para desativar este método de entrada.",
+      "disable_success": "Entrada com app autenticador desativada.",
+      "disable_invalid": "Código inválido. Tente novamente.",
+      "disable_locked": "Muitos códigos inválidos. Aguarde 15 minutos e tente novamente.",
+      "confirm": "Confirmar"
     }
   },
   "tokens": {
@@ -1624,6 +1652,15 @@
         "label": "Convidado",
         "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
       }
+    },
+    "totp_reset": {
+      "menu_item": "Redefinir autenticador",
+      "confirm_title": "Redefinir o autenticador de {{name}}?",
+      "confirm_description": "Isso desativa a entrada com autenticador de {{name}} em toda a conta Multica — não apenas neste espaço de trabalho. A pessoa precisará configurá-lo de novo em Configurações → Segurança para entrar com um código do autenticador. Enquanto isso, ainda poderá entrar com um código por e-mail.",
+      "cancel": "Cancelar",
+      "confirm": "Redefinir autenticador",
+      "success": "Autenticador de {{name}} redefinido",
+      "error": "Falha ao redefinir o autenticador"
     },
     "share_links_create_title": "Criar link de compartilhamento",
     "share_links_create_button": "Gerar",
