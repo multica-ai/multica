@@ -69,6 +69,46 @@ func createUserWithoutPassword(t *testing.T) db.User {
 	return user
 }
 
+func TestResolveBootstrapAdminHash(t *testing.T) {
+	passwordHash, err := auth.HashPassword("bootstrap-password")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+
+	resolved, err := resolveBootstrapAdminHash("bootstrap-password", "")
+	if err != nil {
+		t.Fatalf("plaintext password: %v", err)
+	}
+	if !auth.VerifyPassword(resolved, "bootstrap-password") {
+		t.Fatal("resolved hash does not verify the configured password")
+	}
+
+	resolved, err = resolveBootstrapAdminHash("", passwordHash)
+	if err != nil {
+		t.Fatalf("pre-generated hash: %v", err)
+	}
+	if resolved != passwordHash {
+		t.Fatal("pre-generated hash must be stored unchanged")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		password string
+		hash     string
+	}{
+		{"both set", "bootstrap-password", passwordHash},
+		{"neither set", "", ""},
+		{"weak password", "short", ""},
+		{"invalid hash", "", "not-a-bcrypt-hash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := resolveBootstrapAdminHash(tc.password, tc.hash); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
 func TestPasswordLogin(t *testing.T) {
 	h := passwordAuthHandler()
 	user := createUserWithPassword(t, "correct-password")

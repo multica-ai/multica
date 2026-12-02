@@ -131,6 +131,7 @@ services:
       # .env.example for the bootstrap-admin hash format.
       MULTICA_PASSWORD_AUTH_ENABLED: ${MULTICA_PASSWORD_AUTH_ENABLED:-}
       MULTICA_BOOTSTRAP_ADMIN_EMAIL: ${MULTICA_BOOTSTRAP_ADMIN_EMAIL:-}
+      MULTICA_BOOTSTRAP_ADMIN_PASSWORD: ${MULTICA_BOOTSTRAP_ADMIN_PASSWORD:-}
       MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH: ${MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       # Managed Cloud stays off for self-hosting. All managed Cloud clients use

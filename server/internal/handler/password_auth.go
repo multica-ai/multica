@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -32,8 +33,9 @@ const (
 
 	passwordLoginInvalidCredentials = "invalid email or password"
 
-	bootstrapAdminEmailEnv = "MULTICA_BOOTSTRAP_ADMIN_EMAIL"
-	bootstrapAdminHashEnv  = "MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH"
+	bootstrapAdminEmailEnv    = "MULTICA_BOOTSTRAP_ADMIN_EMAIL"
+	bootstrapAdminPasswordEnv = "MULTICA_BOOTSTRAP_ADMIN_PASSWORD"
+	bootstrapAdminHashEnv     = "MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH"
 )
 
 type PasswordLoginRequest struct {
@@ -342,36 +344,38 @@ func (h *Handler) SetMyPassword(w http.ResponseWriter, r *http.Request) {
 
 // BootstrapPasswordAdmin creates the operator-configured first account when
 // the instance still has no users. It reads MULTICA_BOOTSTRAP_ADMIN_EMAIL and
-// a pre-generated MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH (bcrypt, cost 12),
-// never a plaintext password, and runs on every boot; the insert itself only
-// happens while the user table is empty.
+// either MULTICA_BOOTSTRAP_ADMIN_PASSWORD (a plaintext password hashed at
+// startup) or the pre-generated MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH. It runs
+// on every boot; the insert itself only happens while the user table is empty.
 func (h *Handler) BootstrapPasswordAdmin(ctx context.Context) {
 	email := strings.ToLower(strings.TrimSpace(os.Getenv(bootstrapAdminEmailEnv)))
+	password := os.Getenv(bootstrapAdminPasswordEnv)
 	hash := strings.TrimSpace(os.Getenv(bootstrapAdminHashEnv))
-	if email == "" && hash == "" {
+	if email == "" && password == "" && hash == "" {
 		return
 	}
 	if !h.passwordAuthEnabled() {
 		slog.Warn("bootstrap admin skipped: password authentication is disabled")
 		return
 	}
-	if email == "" || hash == "" {
-		slog.Error("bootstrap admin skipped: both " + bootstrapAdminEmailEnv + " and " + bootstrapAdminHashEnv + " must be set")
+	if email == "" {
+		slog.Error("bootstrap admin skipped: " + bootstrapAdminEmailEnv + " must be set")
 		return
 	}
 	if !isUsableEmail(email) {
 		slog.Error("bootstrap admin skipped: " + bootstrapAdminEmailEnv + " is not a valid email")
 		return
 	}
-	if err := auth.ValidatePasswordHash(hash); err != nil {
-		slog.Error("bootstrap admin skipped: "+bootstrapAdminHashEnv+" is not a valid bcrypt hash", "error", err)
+	passwordHash, err := resolveBootstrapAdminHash(password, hash)
+	if err != nil {
+		slog.Error("bootstrap admin skipped: " + err.Error())
 		return
 	}
 
 	user, err := h.Queries.BootstrapFirstUser(ctx, db.BootstrapFirstUserParams{
 		Name:         defaultUserName(email),
 		Email:        email,
-		PasswordHash: hash,
+		PasswordHash: passwordHash,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		slog.Info("bootstrap admin skipped: instance already has users", "email", email)
@@ -382,6 +386,31 @@ func (h *Handler) BootstrapPasswordAdmin(ctx context.Context) {
 		return
 	}
 	slog.Info("bootstrap admin account created", "user_id", uuidToString(user.ID), "email", email)
+}
+
+// resolveBootstrapAdminHash turns the configured bootstrap credential into the
+// bcrypt hash stored on the account. The plaintext password is the friendly
+// default; the hash form stays available for deployments that forbid plaintext
+// secrets. Exactly one of the two must be set, and neither value is ever
+// logged.
+func resolveBootstrapAdminHash(password, hash string) (string, error) {
+	if password != "" && hash != "" {
+		return "", fmt.Errorf("set only one of %s or %s", bootstrapAdminPasswordEnv, bootstrapAdminHashEnv)
+	}
+	if hash != "" {
+		if err := auth.ValidatePasswordHash(hash); err != nil {
+			return "", fmt.Errorf("%s is not a valid bcrypt hash: %w", bootstrapAdminHashEnv, err)
+		}
+		return hash, nil
+	}
+	if password == "" {
+		return "", fmt.Errorf("set %s or %s", bootstrapAdminPasswordEnv, bootstrapAdminHashEnv)
+	}
+	passwordHash, err := auth.HashPassword(password)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", bootstrapAdminPasswordEnv, err)
+	}
+	return passwordHash, nil
 }
 
 // isUsableEmail is the lightweight shape check used by local registration and
