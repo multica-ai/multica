@@ -16,6 +16,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/edition"
 )
 
 var runtimeCmd = &cobra.Command{
@@ -85,7 +86,6 @@ func init() {
 	runtimeCmd.AddCommand(runtimeListCmd)
 	runtimeCmd.AddCommand(runtimeUsageCmd)
 	runtimeCmd.AddCommand(runtimeActivityCmd)
-	runtimeCmd.AddCommand(runtimeUpdateCmd)
 	runtimeCmd.AddCommand(runtimeRenameCmd)
 	runtimeCmd.AddCommand(runtimeConcurrencyCmd)
 	runtimeCmd.AddCommand(runtimeDeleteCmd)
@@ -100,10 +100,12 @@ func init() {
 	// runtime activity
 	runtimeActivityCmd.Flags().String("output", "table", "Output format: table or json")
 
-	// runtime update
-	runtimeUpdateCmd.Flags().String("target-version", "", "Target version to update to (required)")
-	runtimeUpdateCmd.Flags().String("output", "json", "Output format: table or json")
-	runtimeUpdateCmd.Flags().Bool("wait", false, "Wait for update to complete (poll until done)")
+	if !edition.Personal {
+		runtimeCmd.AddCommand(runtimeUpdateCmd)
+		runtimeUpdateCmd.Flags().String("target-version", "", "Target version to update to (required)")
+		runtimeUpdateCmd.Flags().String("output", "json", "Output format: table or json")
+		runtimeUpdateCmd.Flags().Bool("wait", false, "Wait for update to complete (poll until done)")
+	}
 
 	// runtime rename
 	runtimeRenameCmd.Flags().Bool("machine", false, "Apply the name to every runtime on the same machine")

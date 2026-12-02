@@ -122,6 +122,15 @@ function recordAiVisit(req: NextRequest, response: NextResponse, event?: NextFet
 // edge.
 export function proxy(req: NextRequest, event?: NextFetchEvent) {
   const { pathname } = req.nextUrl;
+  if (process.env.MULTICA_PERSONAL === "1") {
+    if ((pathname !== "/" && isLandingPath(stripLandingLocale(pathname))) ||
+      /^\/(?:join|invite|invitations|billing|onboarding|lark|dingtalk|slack|wecom|telegram|weixin|workspaces\/new|auth\/callback)(?:\/|$)/.test(pathname)) {
+      return new NextResponse(null, { status: 404 });
+    }
+    if (pathname === "/" && (!req.cookies.has("multica_logged_in") || !req.cookies.has("multica_auth") || !req.cookies.has("last_workspace_slug"))) {
+      return NextResponse.redirect(new URL("/login", req.url));
+    }
+  }
   const runtimeDestination = runtimeRewriteDestination(pathname, process.env);
   if (runtimeDestination) {
     const url = new URL(runtimeDestination);
@@ -130,7 +139,7 @@ export function proxy(req: NextRequest, event?: NextFetchEvent) {
   }
 
   const response = CRAWLER_FILES[pathname] ? NextResponse.next() : routeRequest(req);
-  recordAiVisit(req, response, event);
+  if (process.env.MULTICA_PERSONAL !== "1") recordAiVisit(req, response, event);
   return response;
 }
 

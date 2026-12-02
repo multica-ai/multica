@@ -6,7 +6,7 @@ import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus } 
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
-import { useConfigStore } from "@multica/core/config";
+import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
 import {
   inboxUnreadSummaryEnabled,
   inboxUnreadSummaryOptions,
@@ -278,6 +278,7 @@ function WorkspaceTileMenu({
   const { data: members = [] } = useQuery(memberListOptions(workspace.id));
   const role = members.find((member) => member.user_id === userId)?.role;
   const isAdmin = role === "owner" || role === "admin";
+  const personal = useFeatureEnabled("personal_workspace");
   const setPinned = useSetWorkspacePinned();
   const settings = paths.workspace(workspace.slug).settings();
   const pinned = !!workspace.pinned_at;
@@ -315,7 +316,7 @@ function WorkspaceTileMenu({
           <Settings />
           {t(($) => $.rail.workspace_settings)}
         </DropdownMenuItem>
-        {isAdmin && (
+        {isAdmin && !personal && (
           <DropdownMenuItem onClick={() => push(`${settings}?tab=members&invite=1`)}>
             <UserPlus />
             {t(($) => $.panels.team.invite_member)}

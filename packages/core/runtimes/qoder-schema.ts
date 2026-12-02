@@ -9,8 +9,8 @@ export const MIN_RUN_TIMEOUT = 5;
 export const MAX_RUN_TIMEOUT = 240;
 // A PAT only works against the region that issued it.
 export const QODER_REGIONS = {
-  global: "https://api.qoder.com/api/v1/cloud",
-  cn: "https://api.qoder.com.cn/api/v1/cloud",
+  global: "",
+  cn: "",
 } as const;
 export type QoderRegion = keyof typeof QODER_REGIONS;
 

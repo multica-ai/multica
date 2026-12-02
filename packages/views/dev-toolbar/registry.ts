@@ -1,3 +1,4 @@
+import type {} from "@multica/core/config/edition";
 import { starPromptDevFeature } from "../star-prompt/dev-actions";
 import { whatsNewDevFeature } from "../whats-new/dev-actions";
 import { devCommands, type DevFeature } from "./actions";
@@ -12,7 +13,7 @@ import { sessionPromptDevFeature } from "./session-prompt-dev-actions";
 export const DEV_FEATURES: readonly DevFeature[] = [
   sessionPromptDevFeature,
   whatsNewDevFeature,
-  starPromptDevFeature,
+  ...(globalThis.MULTICA_PERSONAL_BUILD ? [] : [starPromptDevFeature]),
   queryCacheDevFeature,
   errorsDevFeature,
 ];

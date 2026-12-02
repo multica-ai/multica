@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type {} from "@multica/core/config/edition";
 import {
   Check,
   ChevronRight,
@@ -777,7 +778,7 @@ export function SkillBatchToolbar({
           {t(($) => $.actions.add_to_agent)}
         </Button>
 
-        {updatable.length > 0 ? (
+        {!globalThis.MULTICA_PERSONAL_BUILD && (updatable.length > 0 ? (
           updateButton
         ) : (
           <Tooltip>
@@ -788,7 +789,7 @@ export function SkillBatchToolbar({
               {t(($) => $.actions.update_none)}
             </TooltipContent>
           </Tooltip>
-        )}
+        ))}
 
         {allDeletable ? (
           deleteButton
@@ -810,14 +811,14 @@ export function SkillBatchToolbar({
         open={addOpen}
         onOpenChange={setAddOpen}
       />
-      <UpdateSkillsDialog
+      {!globalThis.MULTICA_PERSONAL_BUILD && <UpdateSkillsDialog
         rows={updatable}
         skippedCount={rows.length - updatable.length}
         ctx={ctx}
         open={updateOpen}
         onOpenChange={setUpdateOpen}
         onUpdated={onClear}
-      />
+      />}
       <DeleteSkillsDialog
         rows={rows}
         ctx={ctx}

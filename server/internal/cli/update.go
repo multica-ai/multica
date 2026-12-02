@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/edition"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 )
 
@@ -40,6 +42,8 @@ const releaseAPIBaseURLEnv = "MULTICA_RELEASE_API_BASE_URL"
 const releaseDownloadBaseURLEnv = "MULTICA_RELEASE_DOWNLOAD_BASE_URL"
 
 const DefaultUpdateDownloadTimeout = 120 * time.Second
+
+var errBundledUpdate = errors.New("the native application manages this CLI")
 
 func releaseAPIBaseURL() string {
 	if value := strings.TrimRight(strings.TrimSpace(os.Getenv(releaseAPIBaseURLEnv)), "/"); value != "" {
@@ -279,6 +283,9 @@ func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 
 // FetchLatestRelease fetches the latest release tag from the multica GitHub repo.
 func FetchLatestRelease() (*GitHubRelease, error) {
+	if edition.Personal {
+		return nil, errBundledUpdate
+	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/latest", nil)
 	if err != nil {
@@ -349,6 +356,9 @@ func GetBrewPrefix() string {
 // UpdateViaBrew runs `brew upgrade multica-ai/tap/multica`.
 // Returns the combined output and any error.
 func UpdateViaBrew() (string, error) {
+	if edition.Personal {
+		return "", errBundledUpdate
+	}
 	cmd := exec.Command("brew", "upgrade", "multica-ai/tap/multica")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -389,6 +399,9 @@ func UpdateViaDownload(targetVersion string) (string, error) {
 
 // UpdateViaDownloadWithTimeout downloads the latest release binary with a caller-selected timeout.
 func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Duration) (string, error) {
+	if edition.Personal {
+		return "", errBundledUpdate
+	}
 	// Determine current binary path.
 	exePath, err := selfexec.Resolve()
 	if err != nil {

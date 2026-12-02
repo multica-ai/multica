@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8");
 const webCss = read("./globals.css");
 const desktopCss = read("../../desktop/src/renderer/src/globals.css");
-const layout = read("./layout.tsx");
 
 const GENERIC = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-[a-z-]+)$/;
 
@@ -16,19 +15,11 @@ function rootVariable(css: string, name: string): string {
   return match[1];
 }
 
-/** The families next/font writes into `variable`: the face, its metric fallback and `fallback`. */
-function nextFontFamilies(variable: string): string[] {
-  const call = layout.split(/\n(?=const \w+ = \w+\()/).find((block) => block.includes(`variable: "${variable}"`));
-  if (!call) throw new Error(`no next/font call declares ${variable}`);
-  const fallback = call.match(/fallback:\s*\[([^\]]*)\]/)?.[1] ?? "";
-  return ["<face>", "<face> Fallback", ...[...fallback.matchAll(/"([^"]+)"/g)].map((m) => m[1]!)];
-}
-
 function families(stack: string): string[] {
   return stack.split(",").flatMap((part) => {
     const family = part.trim().replace(/^["']|["']$/g, "");
     const variable = family.match(/^var\((--[\w-]+)\)$/)?.[1];
-    return variable ? nextFontFamilies(variable) : [family];
+    return variable ? families(rootVariable(webCss, variable)) : [family];
   });
 }
 

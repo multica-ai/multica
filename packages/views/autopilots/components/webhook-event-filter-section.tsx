@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import { X, Plus, Filter, ExternalLink } from "@multica/ui/icons";
+import { X, Plus, Filter } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Button } from "@multica/ui/components/ui/button";
@@ -31,7 +31,6 @@ import {
   type ConditionRowDraft,
   type EventFilterDraft,
 } from "./webhook-event-filter-draft";
-import { isTraditionalChinese } from "../../common/docs-locale";
 
 interface WebhookEventFilterSectionProps {
   drafts: EventFilterDraft[];
@@ -54,18 +53,11 @@ export function WebhookEventFilterSection({
   onChange,
   showErrors,
 }: WebhookEventFilterSectionProps) {
-  const { t, i18n } = useT("autopilots");
+  const { t } = useT("autopilots");
   const idPrefix = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const payloadSupported = useConfigStore((state) => state.webhookPayloadConditionsSupported);
   const { errors } = resolveEventFilterDrafts(drafts);
-  const docsHref = isTraditionalChinese(i18n.language)
-    ? `https://multica.ai/docs/zh-Hant/autopilots#${encodeURIComponent("事件過濾")}`
-    : i18n.language?.startsWith("zh")
-      ? `https://multica.ai/docs/zh/autopilots#${encodeURIComponent("事件过滤")}`
-      : i18n.language?.startsWith("fr")
-        ? `https://multica.ai/docs/fr/autopilots#${encodeURIComponent("filtres-dévénements")}`
-        : "https://multica.ai/docs/autopilots#event-filters";
 
   // A blocked save lands the user on the first field that blocked it.
   useEffect(() => {
@@ -119,16 +111,6 @@ export function WebhookEventFilterSection({
       <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.08em] text-muted-foreground uppercase">
         <Filter className="size-3" />
         {t(($) => $.dialog.event_filter_label)}
-        <a
-          href={docsHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={t(($) => $.dialog.event_filter_docs_link_label)}
-          title={t(($) => $.dialog.event_filter_docs_link_label)}
-          className="ml-0.5 inline-flex items-center text-faint-foreground hover:text-foreground transition-colors"
-        >
-          <ExternalLink className="size-3" />
-        </a>
       </div>
 
       {drafts.map((rule) => {

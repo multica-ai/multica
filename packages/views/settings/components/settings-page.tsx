@@ -7,10 +7,8 @@ import {
   CreditCard,
   FolderGit2,
   Keyboard,
-  KeyRound,
   ListPlus,
   Lock,
-  MessagesSquare,
   Mic,
   Palette,
   Search,
@@ -40,11 +38,9 @@ import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
-import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
-import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
 import { WorkflowsTab } from "../../workflows/workflows-tab";
@@ -136,6 +132,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   const paths = useWorkspacePaths();
   const listCollapsed = useListColumnCollapsed();
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
+  const personal = useFeatureEnabled("personal_workspace");
   const billingEnabled = useFeatureEnabled(
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
@@ -185,7 +182,6 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             ...(voiceInputAvailable
               ? [entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />)]
               : []),
-            entry("tokens", t(($) => $.page.tabs.tokens), KeyRound, <TokensTab />),
           ],
         },
       ],
@@ -201,10 +197,10 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("workspace", t(($) => $.page.tabs.general), Settings, <WorkspaceTab />, {
               adminOnly: true,
             }),
-            entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
+            ...(personal ? [] : [entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
               adminOnly: true,
-            }),
-            ...(billingEnabled
+            })]),
+            ...(billingEnabled && !personal
               ? [
                   entry(
                     "billing",
@@ -242,19 +238,13 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             ),
           ],
         },
-        {
+        ...(personal ? [] : [{
           key: "connections",
           label: t(($) => $.page.groups.connections),
           entries: [
             entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
               adminOnly: true,
             }),
-            entry(
-              "channels",
-              t(($) => $.page.tabs.channels),
-              MessagesSquare,
-              <ChannelsTab />,
-            ),
             entry("mcp", t(($) => $.page.tabs.mcp), Server, <McpTab />, {
               adminOnly: true,
             }),
@@ -266,7 +256,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
                 ]
               : []),
           ],
-        },
+        }]),
       ],
     },
     ...(extraDeviceTabs.length

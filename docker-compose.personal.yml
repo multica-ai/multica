@@ -1,0 +1,75 @@
+name: multica-personal
+networks:
+  default:
+    name: multica-personal-offline
+    internal: true
+  ingress: {}
+services:
+  ingress:
+    dns: [127.0.0.1]
+    build:
+      context: .
+      dockerfile: docker/personal-ingress.Dockerfile
+    ports: ["127.0.0.1:38130:3000", "127.0.0.1:38180:8080"]
+    networks: [ingress, default]
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    depends_on: [frontend, backend]
+    restart: unless-stopped
+  postgres:
+    dns: [127.0.0.1]
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: multica_personal
+      POSTGRES_USER: multica
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U multica -d multica_personal"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  backend:
+    dns: [127.0.0.1]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes: ["uploads:/app/data/uploads"]
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://multica:${POSTGRES_PASSWORD:?}@postgres:5432/multica_personal?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?}
+      MULTICA_PERSONAL: "1"
+      MULTICA_PERSONAL_KEY: ${MULTICA_PERSONAL_KEY:?}
+      MULTICA_APP_URL: http://127.0.0.1:38130
+      FRONTEND_ORIGIN: http://127.0.0.1:38130
+      ALLOW_SIGNUP: "false"
+      ALLOWED_EMAILS: owner@personal.invalid
+      ACCESS_ALLOWED_EMAILS: owner@personal.invalid
+      APP_ENV: production
+      DO_NOT_TRACK: "1"
+      ANALYTICS_DISABLED: "true"
+    restart: unless-stopped
+  frontend:
+    dns: [127.0.0.1]
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_MULTICA_PERSONAL: "1"
+    environment:
+      HOSTNAME: 0.0.0.0
+      REMOTE_API_URL: http://backend:8080
+      MULTICA_PERSONAL: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    depends_on: [backend]
+    restart: unless-stopped
+volumes:
+  pgdata:
+  uploads:

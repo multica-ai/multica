@@ -29,23 +29,13 @@ Style both light and dark unless the user asks for a single mode.
 
 ## Get the guide and the checker
 
-The guide and the checker live in the public repository. A sparse clone
-needs only git and Node 22.18 or newer:
-
-```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-themes
-git -C multica-themes sparse-checkout set docs scripts packages/core packages/ui
-```
-
-Read `multica-themes/docs/theming.md` before writing anything: variables,
-selectors, options, backdrop and glass, and the contrast rules all live
-there, and they change between releases. Keep the clone for follow-ups and
-`git -C multica-themes pull` before reusing it.
+Use the user's existing local source checkout. Read `docs/theming.md`
+there before writing anything. Do not clone or update a remote repository.
 
 ## Check before you deliver
 
 ```sh
-node multica-themes/scripts/theme-check.mjs <theme folder or zip>
+node scripts/theme-check.mjs <theme folder or zip>
 ```
 
 Deliver only when it reports **0 errors**. Fix the warnings you can, and tell

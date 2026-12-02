@@ -31,6 +31,8 @@ Multica is a task management platform where people and agents collaborate on iss
 
 ## Development and Verification
 
+- The local-only personal deployment uses `make personal`, `make personal-open`, and `make personal-stop`. Keep machine credentials, CSRF, issue assignment, and agent-to-agent handoffs intact. Do not connect it to an existing shared database.
+
 Use `Makefile`, workspace `package.json` files, and `pnpm-workspace.yaml` for current commands and versions. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and worktree operations.
 
 - Use the checkout's managed environment: `make up`, `make status`, `make down`. `make down` preserves data; `make destroy` removes the environment and its data.

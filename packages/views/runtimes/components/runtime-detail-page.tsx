@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type {} from "@multica/core/config/edition";
 import {
   AlertCircle,
   MoreHorizontal,
@@ -301,9 +302,9 @@ export function RuntimeDetailPage({
   }
 
   const Icon = machineIcon(machine);
-  const updateRuntime = machineUpdateRuntime(machine, currentUserId, isAdmin);
   const daemonActions = machine.isCurrent ? localMachineActions : null;
-  const hasCliInfo = machineHasCliInfo(machine, updateRuntime);
+  const hasCliInfo = !globalThis.MULTICA_PERSONAL_BUILD &&
+    machineHasCliInfo(machine, machineUpdateRuntime(machine, currentUserId, isAdmin));
   const summary = [
     machine.subtitle,
     machine.cliVersion ? `CLI ${machine.cliVersion}` : null,

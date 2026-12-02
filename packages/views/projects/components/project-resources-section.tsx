@@ -78,6 +78,7 @@ import {
   type LocalDaemonStatus,
   type ValidateLocalDirectoryResult,
 } from "../../platform";
+import { macProjectFolderPicker } from "../../platform/mac-project-folder";
 import {
   LocalDirectoryModeOptions,
   type WorktreeUnavailableReason,
@@ -186,17 +187,17 @@ export function ProjectResourcesSection({
   // Picking a folder needs the desktop's daemon_id, so web cannot add one. It
   // still lists existing folders, and changing their mode or removing them
   // only rewrites the resource, which works from anywhere.
-  const desktopMode = isDesktopShell();
+  const desktopMode = Boolean(macProjectFolderPicker()) || isDesktopShell();
   const canAddFolder = desktopMode && !readOnly;
 
-  const daemonStatus = useLocalDaemonStatus();
-  const localDaemonId = daemonStatus.daemonId;
   // Runtimes only name the machines folders live on, so a project without
   // folders (and a guest who cannot add one) never asks for them.
   const { data: runtimes = [] } = useQuery({
     ...runtimeListOptions(wsId),
     enabled: folders.length > 0 || canAddFolder,
   });
+  const daemonStatus = useLocalDaemonStatus(runtimes);
+  const localDaemonId = daemonStatus.daemonId;
   // Whether this server checks execution_mode on save at all. One declared
   // boolean, no inference — servers that predate it drop execution_mode and
   // answer 201.
@@ -378,7 +379,7 @@ function AddResourceMenu({
         return;
       }
       const path = picked.path ?? "";
-      const validation = await validateLocalDirectory(path);
+      const validation = picked.validation ?? await validateLocalDirectory(path);
       if (!validation.ok) {
         toast.error(
           localValidationMessage(validation, {
@@ -416,7 +417,7 @@ function AddResourceMenu({
   };
 
   const addFolder = async () => {
-    if (!pending || !daemonId || saving) return;
+    if (!pending || !daemonId || !daemonReady || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -530,7 +531,7 @@ function AddResourceMenu({
                 )}
               />
             </div>
-            {error && <InlineError message={error} />}
+            {(!daemonReady || error) && <InlineError message={error ?? t(($) => $.resources.local_daemon_offline_hint)} />}
             <DialogFooter>
               <Button
                 variant="outline"
@@ -543,7 +544,7 @@ function AddResourceMenu({
               <Button
                 size="sm"
                 onClick={() => void addFolder()}
-                disabled={saving}
+                disabled={saving || !daemonReady}
                 aria-busy={saving}
               >
                 {t(($) => $.resources.mode_add)}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -604,6 +605,18 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 	req.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
 	req.DaemonID = strings.TrimSpace(req.DaemonID)
 	req.DeviceName = strings.TrimSpace(req.DeviceName)
+	if os.Getenv("MULTICA_NATIVE_LOCAL") == "1" {
+		if req.DaemonID != "mac-native-local" || middleware.DaemonIDFromContext(r.Context()) != req.DaemonID {
+			writeError(w, http.StatusForbidden, "native machine credential required")
+			return
+		}
+		for _, rt := range req.Runtimes {
+			if rt.RuntimeMode == "cloud" || normalizeProvider(rt.Type) == "qoder_cloud" {
+				writeError(w, http.StatusForbidden, "only local runtimes are supported")
+				return
+			}
+		}
+	}
 
 	if req.DaemonID == "" {
 		writeError(w, http.StatusBadRequest, "daemon_id is required")

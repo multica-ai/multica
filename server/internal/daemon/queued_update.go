@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"github.com/multica-ai/multica/server/internal/edition"
 )
 
 // queuedServerUpdate is a deferrable update from the Runtimes page that
@@ -80,7 +82,7 @@ func (d *Daemon) handleQueuedUpdate(ctx context.Context, runtimeID string, updat
 // finishActiveTask ends a task's activeTasks slot and, when the daemon just
 // became idle, starts a held update.
 func (d *Daemon) finishActiveTask() {
-	if d.activeTasks.Add(-1) == 0 {
+	if d.activeTasks.Add(-1) == 0 && !edition.Personal {
 		go func() {
 			d.queuedUpdateMu.Lock()
 			defer d.queuedUpdateMu.Unlock()

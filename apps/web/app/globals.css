@@ -31,6 +31,10 @@
    block, so ko users still get Korean fonts for Hangul). Kept in sync with
    apps/desktop/src/renderer/src/globals.css. */
 :root {
+  --font-inter: "Inter", "Helvetica Neue";
+  --font-geist-mono: "Geist Mono", Menlo;
+  --font-source-serif: "Source Serif 4", Georgia;
+  --font-jetbrains-mono: "JetBrains Mono", Menlo;
   /* --font-ui and --font-cjk are set by the Appearance settings
      (packages/core/appearance); unset, the stack is Inter + the CJK chain. */
   --font-sans: var(--font-ui, var(--font-inter)), var(--font-cjk, var(--font-cjk-sans));

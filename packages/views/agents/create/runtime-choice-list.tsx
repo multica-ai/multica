@@ -499,6 +499,7 @@ function QoderRow({
 }
 
 export interface RuntimeChoiceListProps {
+  localOnly?: boolean;
   local: DeviceOption | null;
   /** False on web, where no harness can run on the device in use. */
   localAvailable: boolean;
@@ -526,6 +527,7 @@ export interface RuntimeChoiceListProps {
  * and cloud services. A machine folds to a single row until opened.
  */
 export function RuntimeChoiceList({
+  localOnly = false,
   local,
   localAvailable,
   localStarting,
@@ -560,14 +562,14 @@ export function RuntimeChoiceList({
         .map((device) => filterDevice(device, query))
         .filter((device): device is DeviceOption => device !== null)
     : devices;
-  const showWebRow = !localAvailable && !searching;
+  const showWebRow = !localOnly && !localAvailable && !searching;
 
   const showQoder = !!qoder && !!qoderState && (!q || QODER_NAME.toLowerCase().includes(q));
   const matchedCloud = cloud.filter((option) => harnessMatches(option, "", query));
   const soon = COMING_SOON.filter((item) => !q || item.name.toLowerCase().includes(q));
 
   const showMachines = matchedDevices.length > 0 || showWebRow || !searching;
-  const showCloud = showQoder || matchedCloud.length > 0 || soon.length > 0;
+  const showCloud = !localOnly && (showQoder || matchedCloud.length > 0 || soon.length > 0);
 
   if (!showMachines && !showCloud) {
     return (
@@ -653,7 +655,7 @@ export function RuntimeChoiceList({
               />
             );
           })}
-          {!searching ? (
+          {!localOnly && !searching ? (
             <div className={cn(ROW, "h-10 text-caption text-muted-foreground")}>
               {hiddenRemoteCount > 0 ? (
                 <span className="flex min-w-0 items-center gap-1.5">

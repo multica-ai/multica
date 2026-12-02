@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -217,56 +216,6 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				ctx = context.WithValue(ctx, ctxKeyDaemonAuthPath, DaemonAuthPathDaemonToken)
 				ctx = context.WithValue(ctx, ctxKeyDaemonTokenHash, hash)
 				ctx = WithDaemonTokenOwnerID(ctx, identity.OwnerID)
-				next.ServeHTTP(w, r.WithContext(ctx))
-				return
-			}
-
-			// Fallback: PAT tokens ("mul_" prefix).
-			if strings.HasPrefix(tokenString, "mul_") {
-				hash := auth.HashToken(tokenString)
-
-				if userID, ok := patCache.Get(r.Context(), hash); ok {
-					if rejectDeniedUser(w, r, userID, "", DaemonAuthPathPAT) {
-						return
-					}
-					r.Header.Set("X-User-ID", userID)
-					ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
-					next.ServeHTTP(w, r.WithContext(ctx))
-					return
-				}
-
-				if queries == nil {
-					writeError(w, http.StatusUnauthorized, "invalid token")
-					return
-				}
-				pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
-				if err != nil {
-					if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
-						w.WriteHeader(StatusClientClosedRequest)
-						return
-					}
-					slog.Warn("daemon_auth: invalid PAT", "path", r.URL.Path, "error", err)
-					writeError(w, http.StatusUnauthorized, "invalid token")
-					return
-				}
-
-				userID := uuidToString(pat.UserID)
-				if rejectDeniedUser(w, r, userID, "", DaemonAuthPathPAT) {
-					return
-				}
-				r.Header.Set("X-User-ID", userID)
-
-				var expiresAt time.Time
-				if pat.ExpiresAt.Valid {
-					expiresAt = pat.ExpiresAt.Time
-				}
-				patCache.Set(r.Context(), hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
-
-				// Cache miss = first request in this TTL window. Refresh
-				// last_used_at; subsequent hits skip the write entirely.
-				go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
-
-				ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
