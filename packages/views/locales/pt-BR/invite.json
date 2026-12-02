@@ -31,7 +31,8 @@
   "errors": {
     "accept_failed": "Falha ao aceitar o convite",
     "decline_failed": "Falha ao recusar o convite",
-    "member_limit_reached": "{{workspace}} está cheio. Fale com quem enviou o convite; você poderá entrar assim que o espaço de trabalho atualizar o plano."
+    "member_limit_reached": "{{workspace}} está cheio. Fale com quem enviou o convite; você poderá entrar assim que o espaço de trabalho atualizar o plano.",
+    "guest_limit_reached": "{{workspace}} atingiu o limite de convidados. Peça a um administrador para adicionar assentos."
   },
   "join": {
     "no_code": "Nenhum código de convite encontrado. Use um link de compartilhamento válido.",
@@ -55,6 +56,7 @@
     "seats_unavailable": "Não foi possível verificar a capacidade de membros. Tente novamente.",
     "full_title": "{{workspace}} está cheio",
     "full_description": "Fale com quem enviou o convite. Este link voltará a funcionar assim que o espaço de trabalho atualizar o plano.",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "guest_limit_reached": "Este espaço de trabalho atingiu o limite de convidados. Peça a um administrador para adicionar assentos."
   }
 }
