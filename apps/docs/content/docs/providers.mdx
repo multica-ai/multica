@@ -136,6 +136,8 @@ Multica stores the session identifier the tool returns. The next time work conti
 
 For the built-in Pi runtime, Multica-managed session files keep their history when a local-directory resource prepares a new worktree: Multica updates the recorded working directory before resuming the same session. Custom commands and sessions outside the managed store are not relocated.
 
+For Claude Code and the built-in Qoder CLI runtime, when a local-directory run continues on the same branch in a new worktree path, Multica copies the prior non-empty session transcript into the new directory's project store before resuming (for Qoder, resolving `QODER_CONFIG_DIR`, `--config-dir`, or `~/.qoder`). Qoder CN CLI, custom Qoder commands, and empty transcripts do not migrate and start a fresh session instead.
+
 Retry and session-resumption rules are in [Runs](/tasks#manual-retry).
 
 ## MCP configuration

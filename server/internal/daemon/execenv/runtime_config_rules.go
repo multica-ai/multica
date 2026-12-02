@@ -38,8 +38,10 @@ const (
 	// daemon writes; cleanup only deletes files that carry it.
 	antigravityRuleFileMarker = "<!-- MULTICA-RUNTIME rule file (auto-managed; do not edit) -->"
 	// antigravityGitExcludePattern matches the rule files at any depth, since a
-	// local directory resource can be a subdirectory of the repository.
-	antigravityGitExcludePattern = "**/.agents/rules/" + antigravityRuleFilePrefix + "*.md"
+	// local directory resource can be a subdirectory of the repository, and
+	// under any directory name, since .agents/rules can be a link to another
+	// directory of the repository that git sees the files in.
+	antigravityGitExcludePattern = "**/" + antigravityRuleFilePrefix + "*.md"
 )
 
 // antigravityRuleDescriptions is what agy shows for each file. It is the only
@@ -175,7 +177,10 @@ func freeAntigravityRuleNames(dir string, n int) ([]string, error) {
 }
 
 // cleanupAntigravityRuleFiles deletes the files the daemon wrote, then the
-// rules dir and its .agents parent if that left them empty.
+// rules dir and its .agents parent if that left them empty. A repository can
+// make either directory a link, to share rules between tools or checkouts;
+// writes follow the link like they do for AGENTS.md and .agents/skills, and
+// cleanup removes only the files behind it, never the link itself.
 func cleanupAntigravityRuleFiles(workDir string) error {
 	dir := antigravityRulesDir(workDir)
 	entries, err := os.ReadDir(dir)
@@ -206,10 +211,21 @@ func cleanupAntigravityRuleFiles(workDir string) error {
 		}
 	}
 	// rmdir fails on a non-empty dir, which keeps anything the user put there.
-	if os.Remove(dir) == nil {
-		_ = os.Remove(filepath.Dir(dir))
+	// os.Remove also unlinks a symlink or junction whatever it points to, so
+	// only plain directories are removed.
+	if isPlainDir(dir) && os.Remove(dir) == nil {
+		if parent := filepath.Dir(dir); isPlainDir(parent) {
+			_ = os.Remove(parent)
+		}
 	}
 	return nil
+}
+
+// isPlainDir reports whether path is a directory itself, not a symlink or a
+// Windows junction (which Lstat reports as an irregular directory).
+func isPlainDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().Type() == fs.ModeDir
 }
 
 // isAntigravityRuleFile reports whether content is a rule file the daemon

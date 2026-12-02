@@ -70,10 +70,6 @@
   "view_history": "Ver histórico",
   "outline": "Sumário",
   "link_copied": "Link copiado",
-  "unavailable": {
-    "title": "Documentos não está ativado neste espaço de trabalho",
-    "description": "Este espaço de trabalho não tem o recurso Documentos ativado."
-  },
   "comments": {
     "title": "Comentários",
     "add": "Comentar",

@@ -265,6 +265,12 @@ collab_port_for_offset() {
   printf '%s' $((14000 + $1))
 }
 
+# Where the api serves the collab service's callbacks (COLLAB_CALLBACK_ADDR):
+# a listener of its own, kept off the public port.
+collab_callback_port() {
+  printf '%s' $((${1:-$COLLAB_PORT} + 1000))
+}
+
 desktop_app_data_root() {
   if [ -n "$DEV_DESKTOP_APP_DATA" ]; then
     printf '%s' "$DEV_DESKTOP_APP_DATA"
@@ -397,6 +403,7 @@ allocate_offset() {
     port_free "$frontend" || continue
     port_free "$renderer" || continue
     port_free "$collab" || continue
+    port_free "$(collab_callback_port "$collab")" || continue
     printf '%s' "$offset"
     return 0
   done
@@ -866,6 +873,7 @@ Run 'make down' here first — a leftover instance answers /health with 200 and 
   fingerprint="$(api_source_fingerprint)"
   if [ -n "$collab_url" ]; then
     launch_detached api env COLLAB_INTERNAL_URL="$collab_url" COLLAB_SECRET="$(collab_secret)" \
+      COLLAB_CALLBACK_ADDR="127.0.0.1:$(collab_callback_port)" \
       make -C "$REPO_ROOT" -s api-dev ENV_FILE="$ENV_FILE"
   else
     launch_detached api env COLLAB_INTERNAL_URL= make -C "$REPO_ROOT" -s api-dev ENV_FILE="$ENV_FILE"
@@ -984,7 +992,7 @@ start_collab() {
   fi
 
   launch_detached collab env COLLAB_PORT="$COLLAB_PORT" COLLAB_SECRET="$(collab_secret)" \
-    MULTICA_API_URL="http://localhost:${BACKEND_PORT}" MULTICA_CDN_DOMAIN="$(collab_cdn_domain)" \
+    MULTICA_API_URL="http://127.0.0.1:$(collab_callback_port)" MULTICA_CDN_DOMAIN="$(collab_cdn_domain)" \
     make -C "$REPO_ROOT" -s collab-dev ENV_FILE="$ENV_FILE"
   info "collab launching (pid $(cat "$(pid_file collab)")), log: $(log_file collab)"
 

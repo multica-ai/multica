@@ -104,6 +104,9 @@
       "unit_price_month": "每個成員席位每月 {{price}}",
       "unit_price_year_monthly": "每個成員席位每月 {{price}}，按年付費",
       "unit_price_year": "每個成員席位每年 {{price}}",
+      "launch_discount_badge": "優惠 {{percent}}%",
+      "launch_discount_first_year": "{{date}}前訂閱年付，首年優惠 {{percent}}%",
+      "launch_discount_yearly": "{{date}}前訂閱年付，優惠 {{percent}}%",
       "price_at_checkout": "結帳時會計算活躍的人類成員數。付款前，Stripe 會顯示最終的單席位價格與總額。",
       "recommended": "推薦",
       "features": {
@@ -345,6 +348,28 @@
         "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Pro 或 Business。"
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "按成員付費，智慧體、執行環境不限數量",
+    "intro": "Multica Cloud 推出 Free、Pro 和 Business 三個方案。智慧體、執行環境和你手動發起的執行，在所有方案都不限量。",
+    "trial_title_other": "{{workspace}} 可以免費試用 {{count}} 天 Business",
+    "trial_title_without_name_other": "這個工作區可以免費試用 {{count}} 天 Business",
+    "trial_body": "不需要綁卡。私有專案、精細權限、團隊應用帳號都可以先用起來。",
+    "unchanged_title": "現在什麼都不會變",
+    "unchanged_body": "上線後的幾週內，所有限制只統計不攔截。如果工作區超出 Free 的限制，會提前通知。",
+    "discount_title_first_year": "發布優惠：首年優惠 {{percent}}%",
+    "discount_title_yearly": "發布優惠：優惠 {{percent}}%",
+    "discount_body": "{{date}}前訂閱 Pro 或 Business 年付。",
+    "view_plans": "查看方案",
+    "later": "以後再說",
+    "start": "開始試用 Business",
+    "started_other": "{{count}} 天 Business 試用已開始",
+    "unavailable_title": "這個工作區不能開始試用",
+    "unavailable_body": "它已經試用過，或者已經是付費方案。",
+    "failed": "試用沒有開始，請重試。",
+    "card_title": "免費試用 Business",
+    "card_description_other": "{{count}} 天 Business，不需要綁卡。試用結束後工作區回到 Free。"
   },
   "storage_limit": {
     "title": "{{filename}} 沒有上傳",

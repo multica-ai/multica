@@ -306,6 +306,7 @@ import type {
   WorkspaceAutopilotAddonCheckout,
   WorkspaceFeatures,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -474,6 +475,7 @@ import {
   WorkspaceAutopilotAddonCheckoutSchema,
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
+  GuestLimitSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -2756,6 +2758,18 @@ export class ApiClient {
     );
   }
 
+  // The plan's guest limit (MUL-10513). A response that cannot be read falls
+  // back to no limit: the server still checks every guest admission.
+  async getGuestLimit(workspaceId: string): Promise<GuestLimit> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/guest-limit`);
+    return parseWithFallback<GuestLimit>(
+      raw,
+      GuestLimitSchema,
+      { action: "off", limit: null, guests: null, pendingInvitations: null },
+      { endpoint: "GET /api/workspaces/:id/guest-limit" },
+    );
+  }
+
   // The plan's attachment storage limit (MUL-9489). A response that cannot
   // be read falls back to no limit: the server still checks every upload.
   async getStorageUsage(workspaceId: string): Promise<StorageUsage> {
@@ -2929,6 +2943,21 @@ export class ApiClient {
       ChangeWorkspacePlanResponseSchema,
       null,
       { endpoint: "POST /api/cloud-subscriptions/plan-changes" },
+    );
+  }
+
+  // Starts the Business trial of a workspace that predates automatic trials.
+  // Cloud answers with the summary, trial included; a workspace that cannot
+  // start one (already had one, has paid) throws ApiError 409
+  // `trial_unavailable`.
+  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
+    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+    const raw = (await res.json()) as unknown;
+    return parseWithFallback<WorkspaceSubscriptionSummary | null>(
+      raw,
+      WorkspaceSubscriptionSummarySchema,
+      null,
+      { endpoint: "POST /api/cloud-subscriptions/trial" },
     );
   }
 

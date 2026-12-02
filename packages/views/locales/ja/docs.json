@@ -70,10 +70,6 @@
   "view_history": "履歴を表示",
   "outline": "目次",
   "link_copied": "リンクをコピーしました",
-  "unavailable": {
-    "title": "このワークスペースではドキュメントが有効になっていません",
-    "description": "このワークスペースではドキュメントが有効になっていません。"
-  },
   "comments": {
     "title": "コメント",
     "add": "コメント",

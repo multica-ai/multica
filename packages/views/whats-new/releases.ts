@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,56 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.0",
+    date: "2026-12-02",
+    highlights: [
+      {
+        id: "workspace-docs",
+        icon: FileText,
+        hero: DOCS_HERO,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Write docs with your team and agents",
+            body: "Click Docs in the app rail to keep notes, decisions, and runbooks. Select text and choose Comment to discuss it, and @-mention an agent there to hand it the edit.",
+          },
+          "zh-Hans": {
+            title: "和团队、智能体一起写文档",
+            body: "点击应用侧栏的「知识库」，记录笔记、决策和操作手册。选中文字后点「评论」即可讨论，在评论里 @ 智能体就能让它来改。",
+          },
+          "zh-Hant": {
+            title: "和團隊、AI 代理一起寫文件",
+            body: "點選應用側欄的「知識庫」，記錄筆記、決策和操作手冊。選取文字後點「評論」即可討論，在評論裡 @ AI 代理就能讓它來改。",
+          },
+          ja: {
+            title: "チームやエージェントとドキュメントを書く",
+            body: "アプリレールの「ドキュメント」から、メモや決定事項、手順書を残せます。テキストを選んで「コメント」を押すと議論でき、そこでエージェントを @メンションすると編集を任せられます。",
+          },
+          ko: {
+            title: "팀, 에이전트와 함께 문서 쓰기",
+            body: "앱 레일의 '문서'에서 메모, 결정 사항, 런북을 남기세요. 텍스트를 선택하고 '댓글'을 누르면 논의할 수 있고, 거기서 에이전트를 @멘션하면 수정을 맡길 수 있습니다.",
+          },
+          fr: {
+            title: "Rédigez des documents avec votre équipe et vos agents",
+            body: "Cliquez sur Documents dans la barre d'applications pour garder notes, décisions et procédures. Sélectionnez du texte puis Commenter pour en discuter, et mentionnez un agent avec @ pour lui confier la modification.",
+          },
+          es: {
+            title: "Escribe documentos con tu equipo y tus agentes",
+            body: "Haz clic en Documentos en la barra de aplicaciones para guardar notas, decisiones y procedimientos. Selecciona texto y elige Comentar para hablarlo, y menciona a un agente con @ para encargarle el cambio.",
+          },
+          ru: {
+            title: "Пишите документы вместе с командой и агентами",
+            body: "Нажмите «Документы» на панели приложения, чтобы вести заметки, решения и инструкции. Выделите текст и выберите «Комментировать», чтобы обсудить его, а упомяните агента через @, чтобы поручить ему правку.",
+          },
+          "pt-BR": {
+            title: "Escreva documentos com sua equipe e seus agentes",
+            body: "Clique em Documentos na barra lateral do app para guardar notas, decisões e procedimentos. Selecione um texto e escolha Comentar para discuti-lo, e mencione um agente com @ para pedir a edição.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.13.0",
     date: "2026-11-25",
