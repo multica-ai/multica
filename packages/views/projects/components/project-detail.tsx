@@ -591,8 +591,73 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <ProjectTabs tab={tab} onTabChange={handleTabChange} issueCount={project.issue_count} />
   );
 
-  return (
-    <>
+  const detailContent = (
+    <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 flex-1 flex-col">
+      {tab !== "issues" ? (
+        <>
+          <ProjectOverviewHeader
+            project={project}
+            tabs={projectTabs}
+            menu={projectMenu}
+            badge={archived ? <ArchivedProjectTag /> : undefined}
+            trailing={sidebarToggle}
+          />
+          {archived && (
+            <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+              <ArchivedProjectNotice project={project} readOnly={guest} />
+            </div>
+          )}
+          {tab === "overview" ? (
+            <ProjectOverviewBody project={project} onUpdate={handleUpdateField} readOnly={guest} />
+          ) : (
+            <ProjectActivityPage projectId={project.id} />
+          )}
+        </>
+      ) : (
+        <IssueSurface
+          scope={issueScope}
+          modes={["board", "list", "table", "swimlane", "gantt"]}
+          allowCreate={!archived}
+          renderHeader={({ controller }) => (
+            <>
+              <IssueViewHeader
+                controller={controller}
+                base={{ kind: "project", project }}
+                baseBadge={archived ? <ArchivedProjectTag /> : undefined}
+                hideCreate={archived}
+                afterTitle={projectTabs}
+                baseMenu={projectMenu}
+                trailing={sidebarToggle}
+              />
+              {archived && (
+                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+                  <ArchivedProjectNotice project={project} readOnly={guest} />
+                </div>
+              )}
+            </>
+          )}
+        />
+      )}
+    </div>
+  );
+
+  const mobileSidebar = (
+    <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+      <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
+        {sidebarContent}
+      </SheetContent>
+    </Sheet>
+  );
+
+  // Match IssueDetail: a narrow viewport gets a plain flex container and a
+  // Sheet sidebar. Keeping ResizablePanelGroup mounted (even with the handle
+  // hidden) still intercepts touch scrolling on mobile.
+  const projectPage = isMobile ? (
+    <div data-mc="object-page" data-type="project" className="flex min-h-0 flex-1">
+      {detailContent}
+      {mobileSidebar}
+    </div>
+  ) : (
     <ResizablePanelGroup
       data-mc="object-page"
       data-type="project"
@@ -602,81 +667,31 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       onLayoutChanged={onLayoutChanged}
     >
       <ResizablePanel id="content" minSize="50%">
-        <div ref={rightSidebarShortcutTargetRef} className="flex h-full flex-col">
-          {tab !== "issues" ? (
-            <>
-              <ProjectOverviewHeader
-                project={project}
-                tabs={projectTabs}
-                menu={projectMenu}
-                badge={archived ? <ArchivedProjectTag /> : undefined}
-                trailing={sidebarToggle}
-              />
-              {archived && (
-                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                  <ArchivedProjectNotice project={project} readOnly={guest} />
-                </div>
-              )}
-              {tab === "overview" ? (
-                <ProjectOverviewBody project={project} onUpdate={handleUpdateField} readOnly={guest} />
-              ) : (
-                <ProjectActivityPage projectId={project.id} />
-              )}
-            </>
-          ) : (
-            <IssueSurface
-              scope={issueScope}
-              modes={["board", "list", "table", "swimlane", "gantt"]}
-              allowCreate={!archived}
-              renderHeader={({ controller }) => (
-                <>
-                  <IssueViewHeader
-                    controller={controller}
-                    base={{ kind: "project", project }}
-                    baseBadge={archived ? <ArchivedProjectTag /> : undefined}
-                    hideCreate={archived}
-                    afterTitle={projectTabs}
-                    baseMenu={projectMenu}
-                    trailing={sidebarToggle}
-                  />
-                  {archived && (
-                    <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                      <ArchivedProjectNotice project={project} readOnly={guest} />
-                    </div>
-                  )}
-                </>
-              )}
-            />
-          )}
-          </div>
-        </ResizablePanel>
-        {!isMobile && <ResizableHandle />}
-        {!isMobile && (
-        <ResizablePanel
-          id="sidebar"
-          {...rightSidebarPanelMotionProps}
-          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-          defaultSize={desktopSidebarOpen ? 320 : 0}
-          minSize={260}
-          maxSize={420}
-          collapsible
-          groupResizeBehavior="preserve-pixel-size"
-          panelRef={sidebarRef}
-          onResize={handleDesktopSidebarResize}
-        >
-          <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
-            {sidebarContent}
-          </AnimatedRightSidebar>
-        </ResizablePanel>
-        )}
-        {isMobile && (
-          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-            <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
-              {sidebarContent}
-            </SheetContent>
-          </Sheet>
-        )}
-      </ResizablePanelGroup>
+        {detailContent}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel
+        id="sidebar"
+        {...rightSidebarPanelMotionProps}
+        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+        defaultSize={desktopSidebarOpen ? 320 : 0}
+        minSize={260}
+        maxSize={420}
+        collapsible
+        groupResizeBehavior="preserve-pixel-size"
+        panelRef={sidebarRef}
+        onResize={handleDesktopSidebarResize}
+      >
+        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+          {sidebarContent}
+        </AnimatedRightSidebar>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+
+  return (
+    <>
+    {projectPage}
 
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}

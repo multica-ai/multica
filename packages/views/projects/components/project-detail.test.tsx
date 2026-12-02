@@ -111,12 +111,12 @@ vi.mock("@multica/ui/components/common/emoji-picker", () => ({
 
 vi.mock("@multica/ui/components/ui/resizable", () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
+    <div data-testid="project-resizable-panel-group">{children}</div>
   ),
   ResizablePanel: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  ResizableHandle: () => null,
+  ResizableHandle: () => <div data-testid="project-resizable-handle" />,
 }));
 
 vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
@@ -150,7 +150,18 @@ vi.mock("@multica/ui/components/ui/tooltip", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/sheet", () => ({
-  Sheet: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  Sheet: ({
+    children,
+    open = false,
+  }: {
+    children: React.ReactNode;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }) => (
+    <div data-testid="project-mobile-sidebar-sheet" data-open={open ? "true" : "false"}>
+      {open ? children : null}
+    </div>
+  ),
   SheetContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
@@ -735,5 +746,40 @@ describe("ProjectDetail loading skeleton", () => {
 
     expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
     expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetail mobile layout", () => {
+  it("renders a plain container instead of ResizablePanelGroup", () => {
+    mocks.isMobile = true;
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-handle")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-sidebar-sheet")).toHaveAttribute("data-open", "false");
+  });
+
+  it("opens the properties sidebar in a sheet", async () => {
+    mocks.isMobile = true;
+    renderProjectDetail();
+
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+
+    const sheet = screen.getByTestId("project-mobile-sidebar-sheet");
+    expect(sheet).toHaveAttribute("data-open", "true");
+    expect(within(sheet).getByTestId("project-properties")).toBeInTheDocument();
+    expect(within(sheet).getByTestId("project-insights")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+  });
+
+  it("keeps the desktop resizable layout above the mobile breakpoint", () => {
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-resizable-panel-group")).toBeInTheDocument();
+    expect(screen.getByTestId("project-resizable-handle")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-sidebar-sheet")).not.toBeInTheDocument();
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
   });
 });
