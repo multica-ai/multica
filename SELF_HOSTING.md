@@ -148,6 +148,11 @@ You also need at least one AI agent CLI installed:
 - [QwenPaw](https://github.com/agentscope-ai/QwenPaw) (`qwenpaw` on PATH; pick its model in QwenPaw's own configuration)
 - [MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) (`mcode` 0.1.2+ on PATH). Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`), run `npm install --global @minimax-ai/code@latest`, then `mcode login`.
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh` on PATH with the Multica runtime profile installed; set `DEEPSEEK_API_KEY`)
+- [Devin CLI](https://docs.devin.ai/cli/quickstart) (`devin` 3000.3.22+ on PATH; run `devin auth login` first)
+- [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)
+- [Oh-My-Pi](https://omp.sh) (`omp` on PATH)
+- [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) (`zeroclaw` 0.8.0+ on PATH)
+- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux)
 
 ### b) One-command setup
 
@@ -178,8 +183,8 @@ multica daemon status
 ### Step 4 — Verify & Start Using
 
 1. Open your workspace in the web app at http://localhost:3000
-2. Navigate to **Settings → Runtimes** — you should see your machine listed
-3. Go to **Settings → Agents** and create a new agent
+2. Navigate to **Team → Runtimes** in the sidebar — you should see your machine listed
+3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
 
 ---
