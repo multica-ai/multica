@@ -7270,7 +7270,11 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 				"failed_task_id", util.UUIDToString(target.failed.ID),
 				"coordinator_task_id", util.UUIDToString(merged.ID),
 			)
-			s.BroadcastTaskCoalesced(ctx, merged)
+			// The write has committed, and merges only target this issue's
+			// tasks. Publish from the loaded issue so an expiring sweep round
+			// cannot drop the event through a workspace re-lookup; the next
+			// round sees the recovery as covered and would never resend it.
+			s.publishTaskEvent(protocol.EventTaskCoalesced, util.UUIDToString(target.issue.WorkspaceID), merged)
 			return delegatedFailureRecoveryReplayed, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return delegatedFailureRecoveryCovered, fmt.Errorf("merge recovery into pending task: %w", err)
@@ -7329,7 +7333,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 				"recovery_task_id", util.UUIDToString(task.ID),
 				"coordinator_agent_id", util.UUIDToString(target.agent.ID),
 			)
-			s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+			s.publishTaskEvent(protocol.EventTaskQueued, util.UUIDToString(target.issue.WorkspaceID), task)
 			s.NotifyTaskEnqueued(ctx, task)
 			return delegatedFailureRecoveryReplayed, nil
 		}
