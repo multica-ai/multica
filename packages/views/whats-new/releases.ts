@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CircleDot, CodeXml, Command, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Keyboard, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, KEYBOARD_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,91 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.0",
+    date: "2026-11-30",
+    highlights: [
+      {
+        id: "keyboard-issues",
+        icon: Keyboard,
+        hero: KEYBOARD_HERO,
+        action: { kind: "route", to: (p) => p.issues() },
+        copy: {
+          en: {
+            title: "Work on issues from the keyboard",
+            body: "On an issue list, table, or board, press J and K to move, X to select, and S, A, or P to change status, assignee, or priority. Press G then I to go to the Inbox, and ? to see every shortcut.",
+          },
+          "zh-Hans": {
+            title: "用键盘处理任务",
+            body: "在任务列表、表格或看板中，按 J、K 移动，按 X 选中，再按 S、A、P 修改状态、负责人或优先级。先按 G 再按 I 前往收件箱，按 ? 查看全部快捷键。",
+          },
+          "zh-Hant": {
+            title: "用鍵盤處理任務",
+            body: "在任務列表、表格或看板中，按 J、K 移動，按 X 選取，再按 S、A、P 變更狀態、負責人或優先級。先按 G 再按 I 前往收件箱，按 ? 查看全部快捷鍵。",
+          },
+          ja: {
+            title: "キーボードでタスクを操作",
+            body: "タスクの一覧、テーブル、ボードでは J と K で移動し、X で選択、S・A・P でステータス、担当者、優先度を変更できます。G に続けて I でインボックスへ移動し、? ですべてのショートカットを確認できます。",
+          },
+          ko: {
+            title: "키보드로 태스크 다루기",
+            body: "태스크 목록, 표, 보드에서 J와 K로 이동하고 X로 선택한 뒤, S·A·P로 상태, 담당자, 우선순위를 바꾸세요. G 다음 I를 누르면 인박스로 이동하고, ?를 누르면 모든 단축키를 볼 수 있습니다.",
+          },
+          fr: {
+            title: "Travaillez sur les tâches au clavier",
+            body: "Dans une liste, une table ou un tableau de tâches, appuyez sur J et K pour vous déplacer, X pour sélectionner, puis S, A ou P pour changer le statut, l'assignation ou la priorité. Appuyez sur G puis I pour aller à la boîte de réception, et sur ? pour voir tous les raccourcis.",
+          },
+          es: {
+            title: "Trabaja con las tareas desde el teclado",
+            body: "En una lista, tabla o tablero de tareas, pulsa J y K para moverte, X para seleccionar y S, A o P para cambiar el estado, la asignación o la prioridad. Pulsa G y luego I para ir a la bandeja de entrada, y ? para ver todos los atajos.",
+          },
+          ru: {
+            title: "Работайте с задачами с клавиатуры",
+            body: "В списке, таблице или на доске задач нажимайте J и K для перемещения, X для выбора, а S, A или P — чтобы изменить статус, исполнителя или приоритет. Нажмите G, затем I, чтобы перейти во «Входящие», и ?, чтобы увидеть все горячие клавиши.",
+          },
+        },
+      },
+      {
+        id: "restrict-tool-details",
+        icon: Lock,
+        action: { kind: "route", to: (p) => p.agents() },
+        copy: {
+          en: {
+            title: "Choose who sees an agent's tool details",
+            body: "In an agent's settings, open Access and turn on Restrict tool details under Run logs. Only the agent's owner and workspace admins then see tool inputs and outputs; everyone else still sees which tools ran.",
+          },
+          "zh-Hans": {
+            title: "控制谁能查看智能体的工具详情",
+            body: "在智能体设置中打开「访问权限」，开启「运行日志」下的「限制查看工具详情」。之后只有智能体的所有者和工作区管理员能看到工具的输入与输出，其他人仍能看到调用了哪些工具。",
+          },
+          "zh-Hant": {
+            title: "控制誰能查看 AI 代理的工具詳情",
+            body: "在 AI 代理設定中打開「訪問權限」，開啟「執行紀錄」下的「限制查看工具詳情」。之後只有 AI 代理的所有者和工作區管理員能看到工具的輸入與輸出，其他人仍能看到呼叫了哪些工具。",
+          },
+          ja: {
+            title: "エージェントのツールの詳細を見られる人を選ぶ",
+            body: "エージェントの設定で「アクセス」を開き、「実行ログ」の「ツールの詳細を制限」をオンにします。ツールの入力と出力はエージェントの所有者とワークスペースの管理者だけに表示され、ほかの人にはどのツールが実行されたかが表示されます。",
+          },
+          ko: {
+            title: "에이전트 도구 세부 정보를 볼 사람 정하기",
+            body: "에이전트 설정에서 '접근 권한'을 열고 '실행 로그'의 '도구 세부 정보 제한'을 켜세요. 도구 입력과 출력은 에이전트 소유자와 워크스페이스 관리자만 보고, 다른 사람은 어떤 도구가 실행됐는지만 봅니다.",
+          },
+          fr: {
+            title: "Choisissez qui voit le détail des outils d'un agent",
+            body: "Dans les paramètres d'un agent, ouvrez Accès et activez Restreindre les détails des outils sous Journaux d'exécution. Seuls le propriétaire de l'agent et les administrateurs de l'espace de travail voient alors les entrées et sorties des outils ; les autres voient toujours quels outils ont été exécutés.",
+          },
+          es: {
+            title: "Elige quién ve los detalles de herramientas de un agente",
+            body: "En los ajustes de un agente, abre Acceso y activa Restringir detalles de herramientas en Registros de ejecución. Así, solo el propietario del agente y los administradores del espacio de trabajo ven las entradas y salidas de las herramientas; los demás siguen viendo qué herramientas se ejecutaron.",
+          },
+          ru: {
+            title: "Кто видит детали инструментов агента",
+            body: "В настройках агента откройте «Доступ» и включите «Ограничить сведения об инструментах» в разделе «Журналы запусков». Тогда входные и выходные данные инструментов видят только владелец агента и администраторы рабочего пространства, а остальные — лишь то, какие инструменты запускались.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.13.0",
     date: "2026-11-25",

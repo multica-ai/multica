@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
 import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
-import { createShortcutChord } from "@multica/core/shortcuts";
+import { createShortcutChord, resolveShortcut, type ShortcutActionId } from "@multica/core/shortcuts";
 import {
   AlarmClock,
   AppWindow,
@@ -848,6 +848,48 @@ function IssueRelationsArt() {
   );
 }
 
+/* ── Keyboard: the ? sheet's Issue group and a G sequence ─────────────── */
+
+const KEYBOARD_ISSUE_VERBS: readonly ShortcutActionId[] = ["setIssueStatus", "assignIssue", "setIssuePriority"];
+
+function KeyboardShortcutsArt() {
+  const { t } = useT("settings");
+  const then = t(($) => $.shortcuts.then);
+  const goInbox = resolveShortcut({}, "goInbox");
+  return (
+    <>
+      <Surface className="top-5 left-5 w-[12rem]">
+        <div className="flex h-8 items-center gap-2 px-3">
+          <span className="truncate text-label font-medium">{t(($) => $.shortcuts.cheatsheet.title)}</span>
+          <Kbd size="sm" compact className="ml-auto">
+            ?
+          </Kbd>
+        </div>
+        <div className="px-3 pb-3">
+          <div className="pb-0.5 text-caption font-medium text-muted-foreground">
+            {t(($) => $.shortcuts.cheatsheet.groups.issue)}
+          </div>
+          {KEYBOARD_ISSUE_VERBS.map((id) => {
+            const shortcut = resolveShortcut({}, id);
+            return (
+              <div key={id} className="flex h-7 items-center justify-between gap-3 text-label">
+                <span className="truncate">{t(($) => $.shortcuts.actions[id].label)}</span>
+                {shortcut ? <ShortcutKeycaps shortcut={shortcut} decorative /> : null}
+              </div>
+            );
+          })}
+        </div>
+      </Surface>
+      {goInbox ? (
+        <div className="dark absolute top-[5.25rem] right-4 z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
+          {t(($) => $.shortcuts.actions.goInbox.label)}
+          <ShortcutKeycaps shortcut={goInbox} thenLabel={then} decorative />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -862,3 +904,4 @@ export const PROJECT_OVERVIEW_HERO: WhatsNewHero = { ground: "ice", Art: Project
 export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTriageArt };
 export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
 export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
+export const KEYBOARD_HERO: WhatsNewHero = { ground: "brand", Art: KeyboardShortcutsArt };
