@@ -118,6 +118,25 @@ func TestParseChatQuickActionsOutputIgnoresJunkAfterTheJSON(t *testing.T) {
 	}
 }
 
+func TestParseChatQuickActionsOutputEmptyPrefixFallsThroughToFence(t *testing.T) {
+	t.Parallel()
+	// An empty leading value followed by more output is not an answer: the
+	// later fenced block still has to be tried, as it was before trailing data
+	// was tolerated.
+	fence := "\n```json\n" + `{"actions":[{"label":"Continue","prompt":"Continue the work"}]}` + "\n```"
+	for name, prefix := range map[string]string{
+		"empty actions": `{"actions":[]}`,
+		"null":          `null`,
+		"empty array":   `[]`,
+		"no valid":      `{"actions":[{"label":"  ","prompt":"blank label"}]}`,
+	} {
+		actions := parseChatQuickActionsOutput(prefix + fence)
+		if len(actions) != 1 || actions[0].Label != "Continue" {
+			t.Fatalf("%s: fenced actions after an empty prefix must be recovered: %+v", name, actions)
+		}
+	}
+}
+
 func TestParseChatQuickActionsOutputDegradesToNone(t *testing.T) {
 	t.Parallel()
 	for name, raw := range map[string]string{
