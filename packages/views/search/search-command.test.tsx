@@ -14,7 +14,6 @@ import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
@@ -33,7 +32,6 @@ import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
-import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
@@ -471,19 +469,14 @@ describe("SearchCommand", () => {
       ]);
     });
 
-    it("does not ask for the autopilot, skill or doc lists the server refuses it (MUL-9883)", async () => {
+    it("does not ask for the autopilot or skill lists the server refuses it (MUL-9883)", async () => {
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), "a");
 
-      // Past the doc search debounce, so a request would have gone out.
-      await act(() => new Promise((resolve) => setTimeout(resolve, DOC_SEARCH_DEBOUNCE_MS + 100)));
-      expect(api("searchDocs")).not.toHaveBeenCalled();
-
       expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
       expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
       expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
     });
 
     it("drops Change status and New issue from a project's context commands", () => {
@@ -509,12 +502,13 @@ describe("SearchCommand", () => {
       expect(screen.queryByText("Inbox")).not.toBeInTheDocument();
     });
 
-    it("offers every workspace nav page, not a hand-maintained subset", async () => {
+    it("offers active workspace nav pages", async () => {
       const user = userEvent.setup();
       renderSearch();
       // The Pages group is generated from WORKSPACE_PAGES — the registry the
       // sidebar and the desktop tab bar read (MUL-6272).
       for (const [key, page] of Object.entries(WORKSPACE_PAGES)) {
+        if (key === "docs") continue;
         await user.clear(input());
         await user.type(input(), enLayout.nav[page.navKey]);
         await waitFor(() => expect(renderedValues()).toContain(`page:${key}`));
@@ -783,56 +777,15 @@ describe("SearchCommand", () => {
       expect(renderedValues()).toContain("best-action:chat");
     });
 
-    it("finds a doc by title, names its folder, and opens it", async () => {
-      seed(docTreeOptions("ws-test"), {
-        folders: [{ id: "folder-eng", title: "Engineering" }],
-        docs: [
-          { id: "doc-runbook", title: "Release runbook", folderId: "folder-eng" },
-          { id: "doc-blank", title: "", folderId: null },
-        ],
-      });
+    it("does not search or navigate to the retired knowledge base", async () => {
       const user = userEvent.setup();
       renderSearch();
-      await user.type(input(), "runbook");
-
-      const docs = await screen.findByRole("group", { name: "Docs" });
-      const rows = within(docs).getAllByRole("option");
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toHaveTextContent("Release runbookEngineering");
-      fireEvent.click(rows[0]!);
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/docs/doc-runbook");
-    });
-
-    it("adds server content hits under Docs with an excerpt, without repeating title hits", async () => {
-      seed(docTreeOptions("ws-test"), {
-        folders: [{ id: "folder-eng", title: "Engineering" }],
-        docs: [{ id: "doc-rotation", title: "Key rotation", folderId: "folder-eng" }],
-      });
-      const summary = (id: string, title: string) => ({
-        id, workspaceId: "ws-test", folderId: "folder-eng", title, revision: 1, versionCount: 1,
-        createdByType: "member", createdById: ME, updatedByType: "member", updatedById: ME,
-        createdAt: "2026-11-19T00:00:00Z", updatedAt: "2026-11-19T00:00:00Z",
-      });
-      api("searchDocs").mockResolvedValue({
-        docs: [
-          { ...summary("doc-rotation", "Key rotation"), matchSource: "title", matchedSnippet: null },
-          {
-            ...summary("doc-runbook", "Release runbook"),
-            matchSource: "content",
-            matchedSnippet: "...before cutover, follow [Key rotation](mention://doc/doc-rotation) steps...",
-          },
-        ],
-      });
-      const user = userEvent.setup();
-      renderSearch();
-      await user.type(input(), "rotation");
-
-      const docs = await screen.findByRole("group", { name: "Docs" });
-      await waitFor(() => expect(within(docs).getAllByRole("option")).toHaveLength(2));
-      const rows = within(docs).getAllByRole("option");
-      expect(rows[0]).toHaveTextContent("Key rotationEngineering");
-      expect(rows[1]).toHaveTextContent("Release runbook...before cutover, follow Key rotation steps...");
-      expect(api("searchDocs")).toHaveBeenCalledWith(expect.objectContaining({ q: "rotation", limit: 10 }));
+      await user.type(input(), "knowledge");
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(api("searchDocs")).not.toHaveBeenCalled();
+      expect(requestedKeys).not.toContain(JSON.stringify(["docs", "ws-test", "tree"]));
+      expect(screen.queryByRole("group", { name: "Docs" })).toBeNull();
+      expect(renderedValues()).not.toContain("page:docs");
     });
 
     it("lists workspace members and navigates to the member page", async () => {
@@ -1754,8 +1707,7 @@ describe("SearchCommand", () => {
     });
   });
 
-  // MUL-10220: cmdk picks the first enabled row when the input changes, which
-  // is often a local doc title hit while issue rows are still loading.
+  // MUL-10220: cmdk picks a local row while issue results are still loading.
   describe("selection while results land", () => {
     const runbookIssue = {
       ...makeIssue({ id: "issue-runbook", identifier: "MUL-300", title: "Runbook checklist" }),
@@ -1764,13 +1716,10 @@ describe("SearchCommand", () => {
     let resolveIssues: (() => void) | null = null;
 
     const typeRunbook = async (user: ReturnType<typeof userEvent.setup>) => {
-      seed(docTreeOptions("ws-test"), {
-        folders: [],
-        docs: [
-          { id: "doc-release", title: "Release runbook", folderId: null },
-          { id: "doc-oncall", title: "Oncall runbook", folderId: null },
-        ],
-      });
+      seed(skillListOptions("ws-test"), [
+        { id: "skill-release", name: "Release runbook", description: "" },
+        { id: "skill-oncall", name: "Oncall runbook", description: "" },
+      ]);
       api("searchIssues").mockImplementation(({ q }: { q: string }) =>
         q === "runbook"
           ? new Promise((resolve) => {
@@ -1780,7 +1729,7 @@ describe("SearchCommand", () => {
       );
       renderSearch();
       await user.type(input(), "runbook");
-      await waitFor(() => expect(selectedValue()).toBe("doc:doc-release"));
+      await waitFor(() => expect(selectedValue()).toBe("skill:skill-release"));
     };
 
     const landIssues = async () => {
@@ -1800,7 +1749,7 @@ describe("SearchCommand", () => {
 
       expect(selectedValue()).toBe("issue-runbook");
       fireEvent.keyDown(input(), { key: "n", ctrlKey: true });
-      expect(selectedValue()).toBe("doc:doc-release");
+      expect(selectedValue()).toBe("skill:skill-release");
       fireEvent.keyDown(input(), { key: "p", ctrlKey: true });
       expect(selectedValue()).toBe("issue-runbook");
     });
@@ -1809,10 +1758,10 @@ describe("SearchCommand", () => {
       const user = userEvent.setup();
       await typeRunbook(user);
       fireEvent.keyDown(input(), { key: "n", ctrlKey: true });
-      expect(selectedValue()).toBe("doc:doc-oncall");
+      expect(selectedValue()).toBe("skill:skill-oncall");
       await landIssues();
 
-      expect(selectedValue()).toBe("doc:doc-oncall");
+      expect(selectedValue()).toBe("skill:skill-oncall");
     });
 
     it("scrolls the list back to the top row it selects", async () => {
@@ -1829,7 +1778,7 @@ describe("SearchCommand", () => {
     it("ignores pointer moves over headings and disabled rows", async () => {
       const user = userEvent.setup();
       await typeRunbook(user);
-      fireEvent.pointerMove(screen.getByText("Docs"));
+      fireEvent.pointerMove(screen.getByText("Skills"));
       const handRow = document.querySelector<HTMLElement>('[cmdk-item=""][data-value="hand-to-agent"]')!;
       expect(handRow).toHaveAttribute("aria-disabled", "true");
       fireEvent.pointerMove(handRow);
@@ -1841,11 +1790,11 @@ describe("SearchCommand", () => {
     it("keeps a row the pointer moved to while results land", async () => {
       const user = userEvent.setup();
       await typeRunbook(user);
-      fireEvent.pointerMove(document.querySelector('[cmdk-item=""][data-value="doc:doc-oncall"]')!);
-      expect(selectedValue()).toBe("doc:doc-oncall");
+      fireEvent.pointerMove(document.querySelector('[cmdk-item=""][data-value="skill:skill-oncall"]')!);
+      expect(selectedValue()).toBe("skill:skill-oncall");
       await landIssues();
 
-      expect(selectedValue()).toBe("doc:doc-oncall");
+      expect(selectedValue()).toBe("skill:skill-oncall");
     });
   });
 });
