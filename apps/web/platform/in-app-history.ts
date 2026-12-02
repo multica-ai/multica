@@ -30,9 +30,19 @@ export function pushWithReturnPath(path: string): void {
   window.history.pushState({ multicaReturnPath: { from, to } }, "", to);
 }
 
+let returnPathBackPending = false;
+
 export function backToReturnPath(path: string): boolean {
   const entry = window.history.state?.multicaReturnPath;
   if (entry?.from !== path || entry.to !== window.location.href) return false;
+  // Consume repeated Back requests until this history traversal commits.
+  if (returnPathBackPending) return true;
+  returnPathBackPending = true;
+  window.addEventListener(
+    "popstate",
+    () => { returnPathBackPending = false; },
+    { once: true },
+  );
   window.history.back();
   return true;
 }
