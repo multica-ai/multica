@@ -68,4 +68,8 @@ export interface NavigationAdapter {
    * it via `forward?.()`.
    */
   forward?: () => void;
+  /** Push a same-page URL with a return path tied to the new history entry. */
+  pushWithReturnPath?: (path: string) => void;
+  /** Consume the previous entry only if the current entry was pushed from this path. */
+  backToReturnPath?: (path: string) => boolean;
 }
