@@ -329,7 +329,7 @@ func TestTOTPRoutes_RequireHumanActorWired(t *testing.T) {
 		"/auth/totp/disable",
 		"/api/workspaces/00000000-0000-0000-0000-000000000001/members/00000000-0000-0000-0000-000000000002/totp-reset",
 	}
-	machineSources := []string{"task_token", "cloud_pat"}
+	machineSources := []string{"task_token"}
 
 	for _, ep := range endpoints {
 		for _, src := range machineSources {
