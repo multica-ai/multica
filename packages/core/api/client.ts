@@ -2936,6 +2936,21 @@ export class ApiClient {
     );
   }
 
+  // Starts the Business trial of a workspace that predates automatic trials.
+  // Cloud answers with the summary, trial included; a workspace that cannot
+  // start one (already had one, has paid) throws ApiError 409
+  // `trial_unavailable`.
+  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
+    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+    const raw = (await res.json()) as unknown;
+    return parseWithFallback<WorkspaceSubscriptionSummary | null>(
+      raw,
+      WorkspaceSubscriptionSummarySchema,
+      null,
+      { endpoint: "POST /api/cloud-subscriptions/trial" },
+    );
+  }
+
   async createWorkspaceSubscriptionPortal(
     idempotencyKey: string,
   ): Promise<CreateWorkspaceSubscriptionPortalResponse | null> {

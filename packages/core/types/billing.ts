@@ -259,6 +259,11 @@ export interface WorkspaceSubscriptionSummary {
      * that predates add-ons.
      */
     purchaseAutopilotRuns: boolean;
+    /**
+     * Start the Business trial of a workspace created before automatic trials
+     * launched: once, never after paying. False on a cloud that predates it.
+     */
+    startTrial: boolean;
   };
   /**
    * This month's autopilot add-ons. Null on Free, without a subscription, and
@@ -347,10 +352,28 @@ export interface WorkspaceSubscriptionPrices {
    */
   autopilotAddon: WorkspaceAutopilotAddonPrice | null;
   /**
+   * The discount a yearly checkout started now gets. Null when there is none,
+   * and on a cloud that predates launch discounts. Checkout applies it exactly
+   * when Cloud sends it here.
+   */
+  launchDiscount?: WorkspaceLaunchDiscount | null;
+  /**
    * Each plan's limits, from the same configuration Cloud enforces. Null when
    * Cloud did not send them (an older Cloud) or they could not be read.
    */
   planLimits?: WorkspacePlanLimits | null;
+}
+
+/** A Stripe Coupon on yearly subscriptions bought before `endsAt`. */
+export interface WorkspaceLaunchDiscount {
+  interval: "year";
+  /** Percent off each discounted invoice, above 0 and below 100. */
+  percentOff: number;
+  /** Stripe's Coupon duration: `repeating` lasts `durationInMonths`. */
+  duration: "once" | "repeating" | "forever";
+  durationInMonths: number | null;
+  /** Checkouts started from this time on are not discounted. */
+  endsAt: string;
 }
 
 export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;

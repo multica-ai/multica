@@ -117,6 +117,7 @@ import { formatStripeMinorAmount } from "./billing-format";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
 import { BillingTrialSection } from "./billing-trial-section";
+import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
 import { settingsHref } from "./settings-navigation";
 
 export { formatStripeMinorAmount } from "./billing-format";
@@ -1389,6 +1390,24 @@ function BillingTabContent() {
     portalMutation.isPending ||
     purchaseSeatsMutation.isPending ||
     changePlanMutation.isPending;
+  // Checkout applies the discount exactly when Cloud sends it; the end check
+  // only hides it once a cached price list outlives the window.
+  const launchDiscount =
+    pricesQuery.data?.launchDiscount &&
+    Date.parse(pricesQuery.data.launchDiscount.endsAt) > Date.now()
+      ? pricesQuery.data.launchDiscount
+      : null;
+  const launchDiscountNote = launchDiscount
+    ? isFirstYearDiscount(launchDiscount)
+      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+    : null;
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = pricesQuery.data?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
@@ -1852,9 +1871,20 @@ function BillingTabContent() {
                       checkoutIntentRef.current = null;
                     }}
                   >
-                    {value === "month"
-                      ? t(($) => $.workspace.upgrade.monthly)
-                      : t(($) => $.workspace.upgrade.yearly)}
+                    {value === "month" ? (
+                      t(($) => $.workspace.upgrade.monthly)
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-2">
+                        {t(($) => $.workspace.upgrade.yearly)}
+                        {launchDiscount ? (
+                          <Badge variant="secondary" className="bg-brand/10 text-brand tabular-nums">
+                            {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                              percent: launchDiscount.percentOff,
+                            })}
+                          </Badge>
+                        ) : null}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1890,6 +1920,11 @@ function BillingTabContent() {
                         ) : unitPrice ? (
                           <p className="text-body font-semibold tabular-nums">
                             {unitPrice}
+                          </p>
+                        ) : null}
+                        {interval === "year" && unitPrice && launchDiscountNote ? (
+                          <p className="text-label text-brand" data-slot="launch-discount">
+                            {launchDiscountNote}
                           </p>
                         ) : null}
                       </div>
