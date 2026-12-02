@@ -70,10 +70,6 @@
   "view_history": "기록 보기",
   "outline": "개요",
   "link_copied": "링크를 복사했습니다",
-  "unavailable": {
-    "title": "이 워크스페이스에서는 문서가 활성화되어 있지 않습니다",
-    "description": "이 워크스페이스에서는 문서가 켜져 있지 않습니다."
-  },
   "comments": {
     "title": "댓글",
     "add": "댓글",

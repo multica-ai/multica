@@ -297,6 +297,19 @@ func (h *Handler) ReconcileCloudWorkspaceSubscriptionSeats(w http.ResponseWriter
 	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", userID, nil, nil)
 }
 
+// StartCloudWorkspaceSubscriptionTrial starts the Business trial of a
+// workspace created before automatic trials launched, from the launch popup or
+// the Billing page. Nothing is sent: Cloud decides whether the workspace may
+// start one (once, never after paying) and answers with the summary, or 409
+// trial_unavailable.
+func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+}
+
 // PreviewCloudWorkspaceSubscriptionSeatPurchase accepts only an additive seat
 // count. Cloud reads the authoritative current quantity and returns Stripe's
 // estimated proration plus the next full recurring invoice.

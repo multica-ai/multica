@@ -278,6 +278,22 @@ func TestCloudWorkspaceSubscriptionsDisabledByDefault(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("/api/cloud-subscriptions/trial", func(t *testing.T) {
+		proxy := &fakeCloudProxy{enabled: true}
+		useCloudProxy(t, proxy)
+
+		req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+		w := httptest.NewRecorder()
+		testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "workspace_subscriptions_disabled") {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if proxy.called {
+			t.Fatal("a trial must not start while the feature flag is off")
+		}
+	})
 }
 
 func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
@@ -318,6 +334,15 @@ func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
 			wantStatus: http.StatusOK,
 			wantPath:   "/api/v1/subscriptions/" + testWorkspaceID + "/seats/reconcile",
 			invoke:     testHandler.ReconcileCloudWorkspaceSubscriptionSeats,
+		},
+		{
+			name:       "admin starts a trial",
+			method:     http.MethodPost,
+			path:       "/api/cloud-subscriptions/trial",
+			role:       "admin",
+			wantStatus: http.StatusOK,
+			wantPath:   "/api/v1/subscriptions/" + testWorkspaceID + "/trial",
+			invoke:     testHandler.StartCloudWorkspaceSubscriptionTrial,
 		},
 		{
 			name:       "owner opens portal",
@@ -780,6 +805,35 @@ func TestCloudWorkspaceSubscriptionWritesRequireManagerRole(t *testing.T) {
 	}
 	if proxy.called {
 		t.Fatal("upstream must not be called for a non-manager member")
+	}
+}
+
+func TestCloudWorkspaceSubscriptionTrialRequiresManagerAndPassesCloudRefusalThrough(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
+
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "member")
+	w := httptest.NewRecorder()
+	testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+	if w.Code != http.StatusForbidden || proxy.called {
+		t.Fatalf("member: status = %d, upstream called = %v", w.Code, proxy.called)
+	}
+
+	refusal := `{"error":"this workspace cannot start a trial","code":"trial_unavailable"}`
+	proxy.resp = &cloudclient.Response{
+		StatusCode: http.StatusConflict,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(refusal),
+	}
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+	w = httptest.NewRecorder()
+	testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"trial_unavailable"`) {
+		t.Fatalf("refusal: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if proxy.req.Method != http.MethodPost || proxy.req.Body != nil || proxy.req.UserID == "" {
+		t.Fatalf("upstream request = %+v", proxy.req)
 	}
 }
 

@@ -2,9 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
 import { DocPage } from "./doc-page";
@@ -85,7 +83,6 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };

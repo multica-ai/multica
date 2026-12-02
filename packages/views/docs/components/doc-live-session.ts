@@ -193,7 +193,8 @@ export function warmSocket(url: string) {
 // ---- Sessions ------------------------------------------------------------------
 
 /** The collaboration server closes a connection with this reason when it did
- *  not show a fresh ticket in time (apps/collab REAUTHENTICATE_REASON). */
+ *  not show a fresh ticket in time, and refuses a join with it when the
+ *  ticket predates an access change (apps/collab REAUTHENTICATE_REASON). */
 const REAUTHENTICATE_REASON = "reauthenticate";
 /** Backoff for joining again after such a close. */
 const REJOIN_BASE_MS = 1_000;
@@ -287,6 +288,13 @@ export class DocSession {
           this.update({ synced: false });
           this.rejoin();
         }
+      },
+      // Other refusals (no access, no room, a doc too large to edit live)
+      // leave the page to save without live editing.
+      onAuthenticationFailed: ({ reason }) => {
+        if (reason !== REAUTHENTICATE_REASON) return;
+        this.update({ synced: false });
+        this.rejoin();
       },
     });
     this.provider.attach();

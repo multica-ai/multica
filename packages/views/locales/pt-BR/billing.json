@@ -105,6 +105,9 @@
       "unit_price_month": "{{price}} por assento humano / mês",
       "unit_price_year_monthly": "{{price}} por assento humano / mês, cobrado anualmente",
       "unit_price_year": "{{price}} por assento humano / ano",
+      "launch_discount_badge": "{{percent}}% de desconto",
+      "launch_discount_first_year": "{{percent}}% de desconto no primeiro ano ao assinar o plano anual antes de {{date}}",
+      "launch_discount_yearly": "{{percent}}% de desconto ao assinar o plano anual antes de {{date}}",
       "price_at_checkout": "Os membros humanos ativos são contabilizados no checkout. O Stripe mostra o valor final por assento e o total antes de você pagar.",
       "recommended": "Recomendado",
       "features": {
@@ -357,6 +360,32 @@
         "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Pro ou Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "Pague por membro. Agentes e runtimes ilimitados.",
+    "intro": "O Multica Cloud agora tem três planos: Free, Pro e Business. Agentes, runtimes e as execuções que você inicia são ilimitados em todos os planos.",
+    "trial_title_one": "{{workspace}} pode testar o Business grátis por {{count}} dia",
+    "trial_title_other": "{{workspace}} pode testar o Business grátis por {{count}} dias",
+    "trial_title_without_name_one": "Este espaço de trabalho pode testar o Business grátis por {{count}} dia",
+    "trial_title_without_name_other": "Este espaço de trabalho pode testar o Business grátis por {{count}} dias",
+    "trial_body": "Sem cartão. Projetos privados, acesso por membro e contas de apps da equipe funcionam desde o primeiro dia.",
+    "unchanged_title": "Nada muda hoje",
+    "unchanged_body": "Nas primeiras semanas, os limites só são contados, nunca aplicados. Se este espaço de trabalho passar de um limite do Free, você será avisado antes de qualquer restrição.",
+    "discount_title_first_year": "Oferta de lançamento: {{percent}}% de desconto no primeiro ano",
+    "discount_title_yearly": "Oferta de lançamento: {{percent}}% de desconto",
+    "discount_body": "Assine o Pro ou o Business no plano anual antes de {{date}}.",
+    "view_plans": "Ver planos",
+    "later": "Mais tarde",
+    "start": "Testar o Business",
+    "started_one": "Seu teste de {{count}} dia do Business começou",
+    "started_other": "Seu teste de {{count}} dias do Business começou",
+    "unavailable_title": "Este espaço de trabalho não pode iniciar um teste",
+    "unavailable_body": "Ele já teve um teste ou tem um plano pago.",
+    "failed": "Não foi possível iniciar o teste. Tente de novo.",
+    "card_title": "Teste o Business grátis",
+    "card_description_one": "{{count}} dia de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina.",
+    "card_description_other": "{{count}} dias de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina."
   },
   "storage_limit": {
     "title": "{{filename}} não foi enviado",
