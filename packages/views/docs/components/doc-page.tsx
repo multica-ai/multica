@@ -69,15 +69,6 @@ import { MoveDialog } from "./move-dialog";
 import { DeleteDocDialog } from "./doc-tree";
 import { useCanDeleteDoc } from "./use-can-delete-doc";
 import { DocNotFound } from "./doc-not-found";
-import { DocsGate } from "./docs-gate";
-
-export function DocPage({ docId }: { docId: string }) {
-  return (
-    <DocsGate>
-      <DocPageContent docId={docId} />
-    </DocsGate>
-  );
-}
 
 /** How long the page waits for the doc's live session info before showing
  *  the doc without it. The two requests leave together, so this is rarely
@@ -117,7 +108,7 @@ function useLiveInfoSettled(docId: string): boolean {
   return settled;
 }
 
-function DocPageContent({ docId }: { docId: string }) {
+export function DocPage({ docId }: { docId: string }) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
