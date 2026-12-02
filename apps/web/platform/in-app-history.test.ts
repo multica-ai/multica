@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { canGoBackInApp } from "./in-app-history";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { backToReturnPath, canGoBackInApp, pushWithReturnPath } from "./in-app-history";
 
 const win = window as unknown as { navigation?: unknown };
 
@@ -43,5 +43,45 @@ describe("canGoBackInApp", () => {
     withNavigationApi({ canGoBack: "yes" });
 
     expect(canGoBackInApp()).toBe(false);
+  });
+});
+
+describe("backToReturnPath", () => {
+  const chatPath = "/acme/chat";
+  const sessionPath = chatPath + "?session=session-9";
+  const initialUrl = window.location.href;
+  const initialState = window.history.state;
+
+  afterEach(() => {
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.history.replaceState(initialState, "", initialUrl);
+    vi.restoreAllMocks();
+  });
+
+  it("handles Back again when a pending traversal leaves a cached document", () => {
+    window.history.replaceState(null, "", chatPath);
+    pushWithReturnPath(sessionPath);
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+
+    expect(backToReturnPath(chatPath)).toBe(true);
+    expect(backToReturnPath(chatPath)).toBe(true);
+    expect(back).toHaveBeenCalledTimes(1);
+
+    // Cross-document traversal may hide this document without a popstate.
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+
+    expect(backToReturnPath(chatPath)).toBe(true);
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a URL with a different hash to the caller even if the marker is retained", () => {
+    window.history.replaceState(null, "", chatPath);
+    pushWithReturnPath(sessionPath);
+    window.history.replaceState(window.history.state, "", sessionPath + "#details");
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+
+    expect(backToReturnPath(chatPath)).toBe(false);
+    expect(back).not.toHaveBeenCalled();
   });
 });
