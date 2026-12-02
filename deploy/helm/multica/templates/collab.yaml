@@ -41,8 +41,16 @@ spec:
           env:
             - name: COLLAB_PORT
               value: "8095"
+            # The backend's callback listener (COLLAB_CALLBACK_ADDR), not
+            # its public port.
             - name: MULTICA_API_URL
-              value: {{ printf "http://%s:8080" (include "multica.backend.fullname" .) | quote }}
+              value: {{ printf "http://%s:8096" (include "multica.backend.fullname" .) | quote }}
+            {{- with dig "config" "heapLimitMb" nil .Values.collab }}
+            # Below the memory limit, so the service turns away new docs
+            # before the container is killed (COLLAB_MAX_HEAP_RATIO).
+            - name: NODE_OPTIONS
+              value: {{ printf "--max-old-space-size=%v" . | quote }}
+            {{- end }}
             - name: MULTICA_CDN_DOMAIN
               value: {{ include "multica.collab.cdnDomain" . | quote }}
             - name: COLLAB_SECRET

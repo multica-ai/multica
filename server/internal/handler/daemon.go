@@ -3116,7 +3116,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// not — because its absence is what tells an upgraded daemon it is talking
 	// to a server too old to have answered the question (MUL-5811).
 	resp.LeaderRoleResolved = true
-	resp.DocsEnabled = h.docsV1Enabled(r.Context())
+	// Docs are always on now; installed daemons still leave the doc lines out
+	// of the brief unless the claim says so.
+	resp.DocsEnabled = true
 	// Agent-trigger plugin hooks, as tools. A failure here degrades to no
 	// tools rather than failing the claim: a plugin that cannot be listed must
 	// not stop an agent from working on the issue.

@@ -606,3 +606,12 @@ export interface MemberLimit {
   members: number | null;
   pendingInvitations: number | null;
 }
+
+/** The plan's guest limit (MUL-10513), which grows with paid seats. */
+export interface GuestLimit {
+  action: "off" | "observe" | "enforce";
+  limit: number | null;
+  guests: number | null;
+  /** Pending guest invitations; each holds a guest slot. */
+  pendingInvitations: number | null;
+}

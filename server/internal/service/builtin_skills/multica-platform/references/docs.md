@@ -4,11 +4,6 @@ Docs are the workspace knowledge base: Markdown documents in a folder tree,
 edited live by people in the app while you work on them. `multica doc` reads
 and writes the same docs the app shows.
 
-Docs can be turned off for a deployment. Then every `multica doc` command,
-`doc list` included, fails with the generic permission error; `--debug` shows
-the server's `docs_disabled` code. Tell the person Docs are not available here
-instead of retrying.
-
 ## Read first
 
 ```bash
