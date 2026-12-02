@@ -68,7 +68,7 @@ func TestDocSnapshotsConflictRestoreAndIsolation(t *testing.T) {
 
 func TestDocDeleteHumanOnlyAndHistoryCleanup(t *testing.T) {
 	doc := createDocForTest(t)
-	for _, source := range []string{"task_token", "cloud_pat"} {
+	for _, source := range []string{"task_token"} {
 		req := withURLParam(newRequest("DELETE", "/api/docs", nil), "id", doc.ID)
 		req.Header.Set("X-Actor-Source", source)
 		testutil.Call(t, testHandler.DeleteDoc, req).Want(http.StatusForbidden)

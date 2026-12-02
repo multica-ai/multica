@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-O código precisa ter 6 dígitos. O código fixo é ignorado quando `APP_ENV=production`.
+O código precisa ter 6 dígitos. O código fixo só tem efeito quando `APP_ENV` está explicitamente definido como `development`, `dev`, `local` ou `test`; ele é ignorado quando `APP_ENV` está vazio ou definido como `production`, `prod`, `staging` ou qualquer outro valor.
 
 <Callout type="warning">
 Não habilite um código fixo em uma instância acessível publicamente. A combinação de produção é `APP_ENV=production` com `MULTICA_DEV_VERIFICATION_CODE` vazio.
@@ -184,7 +184,7 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 
 - **Vazio (padrão):** nenhuma restrição para toda a instância; apenas as regras de cadastro acima se aplicam.
 - **Aplicação no login e na API:** avaliada antes das restrições de cadastro. O login por código de verificação e com Google recusa qualquer e-mail fora da lista, e toda requisição de API autenticada de uma conta fora da lista retorna `403` com `code: "access_not_allowed"`. Isso abrange sessões do navegador, tokens de acesso pessoal, tokens do daemon e tokens de tarefa de agentes. Conexões WebSocket também são recusadas: um handshake autenticado pelo cookie de sessão recebe `403`, e um cliente que se autentica na primeira mensagem recebe o mesmo erro e é desconectado. Sessões web e Desktop já conectadas são encerradas e exibem o aviso de acesso na página de login.
-- **Canais e execuções na fila:** mensagens de canais de mensagens vinculados e comandos slash do Slack vindos de contas excluídas são recusados antes de criar chats, tarefas ou execuções. Execuções na fila originadas por uma conta excluída falham quando um daemon as assume, antes de começarem.
+- **Canais e execuções na fila:** mensagens de canais vinculados e comandos de barra do Slack enviados por contas fora da lista são recusados antes de criar chats, tarefas ou execuções. Execuções na fila originadas por uma conta fora da lista falham quando um daemon as assume, antes de começarem.
 - **Correspondência de domínios e validação:** `*@example.com` corresponde apenas a `example.com`, não a subdomínios como `dev.example.com` (liste-os separadamente). Domínios internacionalizados precisam usar a forma ASCII (`xn--...`). Qualquer entrada malformada (como `example.com` sem `*@`) impede o backend de iniciar.
 - **Aplicando alterações:** reinicie o serviço de API depois de alterar `ACCESS_ALLOWED_EMAILS`.
 

@@ -261,10 +261,9 @@ services:
       MULTICA_TELEGRAM_TOOL_PROGRESS: ${MULTICA_TELEGRAM_TOOL_PROGRESS:-}
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
-      # default. Workspace Docs is off until FF_DOCS_V1=true and live issue
-      # descriptions until FF_ISSUE_DESCRIPTION_LIVE=true; the other two are
-      # kill switches for features that are on by default.
-      FF_DOCS_V1:
+      # default. Live issue descriptions are off until
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the other two are kill switches for
+      # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
@@ -273,6 +272,10 @@ services:
       # that service; enable the service with COMPOSE_PROFILES=collab.
       COLLAB_SECRET: ${COLLAB_SECRET:-}
       COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-${COLLAB_SECRET:+http://collab:8095}}
+      # The collab service loads and stores docs on this listener (default
+      # :8096), not the published port; leave it unpublished.
+      COLLAB_CALLBACK_ADDR: ${COLLAB_CALLBACK_ADDR:-}
+      COLLAB_MAX_SOCKETS_PER_CLIENT: ${COLLAB_MAX_SOCKETS_PER_CLIENT:-}
     restart: unless-stopped
 
   # Optional: started only with COMPOSE_PROFILES=collab (or --profile collab),
@@ -286,7 +289,7 @@ services:
       - backend
     environment:
       COLLAB_SECRET: ${COLLAB_SECRET:-}
-      MULTICA_API_URL: http://backend:8080
+      MULTICA_API_URL: http://backend:8096
       COLLAB_PORT: "8095"
       # Must match the CDN domain the backend reports: CLOUDFRONT_DOMAIN with
       # S3 storage; with local uploads, the host of LOCAL_UPLOAD_BASE_URL, or

@@ -11,6 +11,7 @@ import koAgents from "../../../locales/ko/agents.json";
 import zhHansAgents from "../../../locales/zh-Hans/agents.json";
 import ruAgents from "../../../locales/ru/agents.json";
 import zhHantAgents from "../../../locales/zh-Hant/agents.json";
+import ptBRAgents from "../../../locales/pt-BR/agents.json";
 import idAgents from "../../../locales/id/agents.json";
 // Generated from server/pkg/taskfailure AllReasons; the Go test
 // TestClientFailureReasonFixture keeps it in step with the backend.
@@ -35,6 +36,7 @@ const AGENT_RESOURCES = {
   fr: frAgents,
   es: esAgents,
   ru: ruAgents,
+  "pt-BR": ptBRAgents,
   id: idAgents,
 } as const;
 
@@ -151,6 +153,7 @@ describe("cancelReasonLabel", () => {
       fr: "Annulée par le système",
       es: "Cancelada por el sistema",
       ru: "Отменено системой",
+      "pt-BR": "Cancelada pelo sistema",
       id: "Dibatalkan oleh sistem",
     };
 
