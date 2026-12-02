@@ -176,6 +176,11 @@
       "hint": "缩略图让长讨论更紧凑，点击图片可查看原图。"
     },
     "comments_title": "评论与聊天",
+    "inbox_title": "收件箱",
+    "inbox_bar": {
+      "title": "快捷操作栏",
+      "hint": "在收件箱打开的任务底部显示状态、负责人、延后和归档。关闭后，状态和负责人回到页头，快捷键照常可用。"
+    },
     "region_title": "语言与地区",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {
