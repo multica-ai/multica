@@ -23,7 +23,7 @@ import (
 
 // defaultAPIBase is the production Bot API host. Tests point apiBase at an
 // httptest server.
-const defaultAPIBase = "https://api.telegram.org"
+const defaultAPIBase = ""
 
 // longPollTimeoutSecs is the getUpdates server-side hold. 50s stays under
 // common 60s proxy/LB idle timeouts while keeping the request count low.

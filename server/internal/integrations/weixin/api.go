@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	DefaultBaseURL   = "https://ilinkai.weixin.qq.com"
+	DefaultBaseURL   = ""
 	protocolVersion  = "2.4.10"
 	apiTimeout       = 15 * time.Second
 	pollTimeout      = 40 * time.Second

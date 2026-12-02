@@ -94,7 +94,6 @@ import { AgentAppsSection } from "./agent-apps-section";
 import { AgentInstructionsSection } from "./agent-instructions-section";
 import { AgentPropertiesPanel } from "./agent-properties-panel";
 import { describeCancelImpact } from "./agent-row-actions";
-import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
 import { AgentSkillsSection } from "./agent-skills-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
@@ -694,7 +693,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 ) : null
               }
             />
-            <AgentChannelLinks agent={agent} />
             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
           </div>
 
@@ -705,7 +703,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             onViewAll={() => openWork(true)}
           />
 
-          <AgentChannelsSection agent={agent} />
 
           <AgentInstructionsSection
             agent={agent}

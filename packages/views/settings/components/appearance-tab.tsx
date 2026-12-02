@@ -5,7 +5,6 @@ import { useShallow } from "zustand/react/shallow";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  BookOpen,
   ChevronDown,
   Copy,
   FileArchive,
@@ -89,8 +88,6 @@ import { storeThemeState, storeThemesOptions } from "@multica/core/appearance/th
 import { useConfigStore } from "@multica/core/config";
 import { useLocale, useT } from "../../i18n";
 import { SegmentedToggle } from "../../common/segmented-toggle";
-import { docsLocalePrefix } from "../../common/docs-locale";
-import { openExternal } from "../../platform/open-external";
 import { themeFolderAPI } from "../../platform/theme-folder";
 import { useThemeInstallDialog } from "../../common/theme-install-dialog";
 import { ThemesButton, useStoreThemeInstall } from "./themes-dialog";
@@ -348,10 +345,6 @@ function useThemeImport(): ThemeImport {
   return { chooseZip: () => zipRef.current?.click(), chooseFolder: () => folderRef.current?.click(), element };
 }
 
-function themeGuideUrl(language: string): string {
-  return `https://multica.ai/docs${docsLocalePrefix(language)}/developers/themes`;
-}
-
 function downloadFile(data: Uint8Array<ArrayBuffer>, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const link = document.createElement("a");
@@ -427,7 +420,6 @@ function StoreThemesRow() {
  */
 function OwnThemeRow({ theme }: { theme: Theme }) {
   const { t } = useT("settings");
-  const locale = useLocale();
   const themeLabelFor = useThemeLabel();
   const importer = useThemeImport();
   const install = useInstalledThemesStore((s) => s.install);
@@ -476,16 +468,6 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
       anchor="theme-import"
     >
       <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-foreground"
-          onClick={() => openExternal(themeGuideUrl(locale))}
-          aria-label={t(($) => $.appearance.tools.guide)}
-          title={t(($) => $.appearance.tools.guide)}
-        >
-          <BookOpen />
-        </Button>
         {folder ? (
           <Button
             variant="ghost"

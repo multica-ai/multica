@@ -3,7 +3,7 @@
 // deliberately omits `daemon_app_url` for the managed cloud (and for any
 // self-hosted server that has not set MULTICA_APP_URL / FRONTEND_ORIGIN), so
 // this literal must remain the ultimate fallback.
-const BRAND_WORKSPACE_HOST = "multica.ai";
+const BRAND_WORKSPACE_HOST = "127.0.0.1";
 
 /**
  * Host rendered as the `<host>/<slug>` workspace URL prefix in the

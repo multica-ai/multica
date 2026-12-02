@@ -1260,7 +1260,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         onOpenChange={setShowAddToAgents}
       />
 
-      <RefreshSkillDialog
+      {canRefresh && <RefreshSkillDialog
         skill={skill}
         origin={origin}
         wsId={wsId}
@@ -1275,7 +1275,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
             exact: true,
           });
         }}
-      />
+      />}
     </div>
   );
 }

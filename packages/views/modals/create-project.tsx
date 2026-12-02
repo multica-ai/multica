@@ -76,6 +76,7 @@ import {
   pickDirectory,
   validateLocalDirectory,
 } from "../platform/local-directory";
+import { macProjectFolderPicker } from "../platform/mac-project-folder";
 import { useLocalDaemonStatus } from "../platform/use-local-daemon-status";
 import {
   runtimeAdvertisesLocalWorktree,
@@ -217,9 +218,9 @@ export function CreateProjectModal({
   // side's stash, so toggling back and forth restores the user's prior
   // selection. Only the mode-matching side is sent to the API. Local mode
   // is hidden entirely on web (no daemon to bind the path to).
-  const desktop = isDesktopShell();
-  const daemonStatus = useLocalDaemonStatus();
-  const [sourceMode, setSourceMode] = useState<"repos" | "local">("repos");
+  const nativeFolders = Boolean(macProjectFolderPicker());
+  const desktop = nativeFolders || isDesktopShell();
+  const [sourceMode, setSourceMode] = useState<"repos" | "local">(nativeFolders ? "local" : "repos");
   const [selectedLocalPath, setSelectedLocalPath] = useState<string | null>(null);
   const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(null);
   const [localPickError, setLocalPickError] = useState<string | null>(null);
@@ -242,6 +243,7 @@ export function CreateProjectModal({
   // same call that creates the project, so an un-caught rejection would fail the
   // whole creation — check up front and disable the option instead.
   const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+  const daemonStatus = useLocalDaemonStatus(runtimes);
   // Capability, not version: a dev-built daemon reports a git-describe string
   // that the version floor exempts, so the version check passed for a binary
   // with no worktree implementation (MUL-5707). A backend too old to record the
@@ -305,7 +307,7 @@ export function CreateProjectModal({
         }
         return;
       }
-      const validation = await validateLocalDirectory(picked.path);
+      const validation = picked.validation ?? await validateLocalDirectory(picked.path);
       if (!validation.ok) {
         setLocalPickError(
           validation.error ?? t(($) => $.create_project.local_invalid_dir),
@@ -360,7 +362,9 @@ export function CreateProjectModal({
   const leadLabel =
     leadType && leadId ? getActorName(leadType, leadId) : t(($) => $.create_project.lead);
   const hasLead = !!(leadType && leadId);
-  const hasSource = sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0;
+  const showSourcePill = nativeFolders || (sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0);
+  const localSourceBlocked = sourceMode === "local" &&
+    (localPicking || (!!selectedLocalPath && (!daemonStatus.daemonId || !daemonStatus.running)));
 
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
@@ -376,7 +380,7 @@ export function CreateProjectModal({
   const handleSubmit = async () => {
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
-    if (!title.trim() || submitting) return;
+    if (!title.trim() || submitting || localSourceBlocked) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -789,7 +793,7 @@ export function CreateProjectModal({
               if (!v) setRepoSearch("");
             }}
           >
-            {(hasSource || repoPopoverOpen) && (
+            {(showSourcePill || repoPopoverOpen) && (
               <PopoverTrigger
                 render={
                   <PillButton>
@@ -816,7 +820,7 @@ export function CreateProjectModal({
                 }
               />
             )}
-            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2" finalFocus={hasSource ? undefined : moreOptionsRef}>
+            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2" finalFocus={showSourcePill ? undefined : moreOptionsRef}>
               {/* Source mode is binary — repo OR local directory, never both.
                   Local option is desktop-only because a local_directory
                   resource has to be pinned to a daemon_id, which doesn't
@@ -1133,7 +1137,7 @@ export function CreateProjectModal({
           </Popover>
 
           {/* Keep overflow last in the wrap flow while any property is unset. */}
-          {(!hasLead || !hasSource || !startDate || !dueDate) && (
+          {(!hasLead || !showSourcePill || !startDate || !dueDate) && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -1149,7 +1153,7 @@ export function CreateProjectModal({
                     {t(($) => $.create_project.lead)}
                   </DropdownMenuItem>
                 )}
-                {!hasSource && (
+                {!showSourcePill && (
                   <DropdownMenuItem onClick={() => setRepoPopoverOpen(true)}>
                     {sourceMode === "local" ? <FolderOpen className="size-3.5" /> : <GithubIcon className="size-3.5" />}
                     {sourceMode === "local" ? t(($) => $.create_project.source_pill_local) : t(($) => $.create_project.repos_pill)}
@@ -1181,6 +1185,7 @@ export function CreateProjectModal({
             disabled={
               !title.trim() ||
               submitting ||
+              localSourceBlocked ||
               (sourceMode === "repos" && hasRejectedRepoRef)
             }
             className="shrink-0"

@@ -992,9 +992,6 @@ export function CreateSkillDialog({
             onChooseArchive={openArchivePicker}
           />
         )}
-        {method === "url" && (
-          <UrlForm onCreated={handleCreated} onCancel={onClose} />
-        )}
         {method === "runtime" && (
           <RuntimeLocalSkillImportPanel
             onImported={handleCreated}

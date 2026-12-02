@@ -43,6 +43,7 @@ import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
+import type {} from "../config/edition";
 import type { InboxItem, Issue, IssueReaction } from "../types";
 import type {
   CreateCommentSubIssueManualRequest,
@@ -365,6 +366,7 @@ export function useUpdateIssue() {
       // The server has committed — safe to flush any drift it reported now.
       invalidateStaleListKeys(qc, reconcile.staleKeys);
       if (
+        !globalThis.MULTICA_PERSONAL_BUILD &&
         vars.status !== undefined &&
         serverIssue.assignee_type === "agent" &&
         serverIssue.assignee_id &&

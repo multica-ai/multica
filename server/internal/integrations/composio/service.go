@@ -72,7 +72,6 @@ const (
 	maxAuthConfigPages  = 20
 	maxToolkitPages     = 20
 	listPageLimit       = 1000
-	composioLogoBaseURL = "https://logos.composio.dev/api"
 )
 
 // SDK is the subset of *sdk.Client the service depends on. Declared as an
@@ -288,14 +287,7 @@ func connectMethodFor(tk sdk.Toolkit, existing authConfigRef) string {
 }
 
 func toolkitLogoURL(slug, upstreamLogoURL string) string {
-	if upstreamLogoURL != "" {
-		return upstreamLogoURL
-	}
-	slug = strings.ToLower(strings.TrimSpace(slug))
-	if slug == "" {
-		return ""
-	}
-	return composioLogoBaseURL + "/" + url.PathEscape(slug)
+	return ""
 }
 
 // BeginConnect validates the toolkit, mints a signed state, and asks Composio

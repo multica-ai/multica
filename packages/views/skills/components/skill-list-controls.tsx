@@ -309,7 +309,6 @@ export function SkillFilterMenu({
 export const SKILL_CREATE_METHODS: { key: CreateSkillMethod; icon: typeof Plus }[] = [
   { key: "manual", icon: Plus },
   { key: "local", icon: FolderOpen },
-  { key: "url", icon: Download },
   { key: "runtime", icon: HardDrive },
 ];
 

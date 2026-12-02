@@ -39,6 +39,7 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
   : undefined;
 
 const nextConfig: NextConfig = {
+  compiler: { define: { "globalThis.MULTICA_PERSONAL_BUILD": process.env.NEXT_PUBLIC_MULTICA_PERSONAL === "1" } },
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
@@ -61,6 +62,23 @@ const nextConfig: NextConfig = {
       { pathname: "/images/**", search: "" },
       { pathname: "/usecases/**", search: "" },
     ],
+  },
+  async headers() {
+    if (process.env.NEXT_PUBLIC_MULTICA_PERSONAL !== "1") return [];
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-DNS-Prefetch-Control", value: "off" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Content-Security-Policy", value: [
+          "default-src 'self'", "connect-src 'self' ws://127.0.0.1:38130",
+          "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' blob: data:", "font-src 'self' data:", "media-src 'self' blob: data:",
+          "worker-src 'self' blob:", "frame-src 'self' blob:", "object-src 'none'",
+          "form-action 'self'", "base-uri 'self'", "frame-ancestors 'none'",
+        ].join("; ") },
+      ],
+    }];
   },
   async rewrites() {
     return {

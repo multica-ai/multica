@@ -11,6 +11,7 @@ import { agentTaskSnapshotOptions, type AgentPresenceDetail } from "@multica/cor
 import { useAgentsViewStore } from "@multica/core/agents/stores";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { useFeatureEnabled } from "@multica/core/config";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -419,7 +420,8 @@ export function TeamPanel() {
   const mineCount = userId ? agents.filter((agent) => agent.owner_id === userId).length : 0;
   const myRole = members.find((member) => member.user_id === userId)?.role;
   const isAdmin = myRole === "owner" || myRole === "admin";
-  const canInvite = isAdmin;
+  const personal = useFeatureEnabled("personal_workspace");
+  const canInvite = isAdmin && !personal;
   const canManageAgent = (agent: Agent) => isAdmin || (!!userId && agent.owner_id === userId);
   const canChatWith = (agent: Agent) =>
     !agent.archived_at && canAssignAgentToIssue(agent, { userId: userId ?? null, role: myRole ?? null }).allowed;
@@ -571,7 +573,7 @@ export function TeamPanel() {
               active={isPathWithin(pathname, p.squads())}
               trailing={<PanelCount value={liveSquads.length} />}
             />
-            <PanelLink
+            {!personal && <PanelLink
               href={`${p.settings()}?tab=members`}
               label={t(($) => $.panels.team.members, { count: members.length })}
               active={isPathWithin(pathname, membersRoot)}
@@ -589,7 +591,7 @@ export function TeamPanel() {
                   ))}
                 </span>
               }
-            />
+            />}
           </PanelList>
         </PanelSection>
 
@@ -602,7 +604,7 @@ export function TeamPanel() {
               active={isPathWithin(pathname, p.skills())}
               trailing={<PanelCount value={skills.length} />}
             />
-            {appsAvailable && <AppsPanelLink wsId={wsId} />}
+            {!personal && appsAvailable && <AppsPanelLink wsId={wsId} />}
             <PanelLink
               href={p.runtimes()}
               icon={<Monitor />}

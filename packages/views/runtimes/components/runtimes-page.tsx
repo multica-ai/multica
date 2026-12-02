@@ -85,6 +85,7 @@ import { useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { getMikaOnboarding, pickContentLang } from "../../onboarding/templates";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
+import { useFeatureEnabled } from "@multica/core/config";
 import { QODER_RUNTIME_LOCATOR } from "./qoder-detail-page";
 import { RemoteRuntimeDialog } from "./remote-runtime-dialog";
 import { ConnectRemoteDialog } from "./connect-remote-dialog";
@@ -175,12 +176,14 @@ export function RuntimesPage({
   bootstrapping,
 }: RuntimesPageProps = {}) {
   const { t } = useT("runtimes");
+  const personal = useFeatureEnabled("personal_workspace");
+  if (personal) localDaemonId = "mac-native-local";
   const isAuthLoading = useAuthStore((state) => state.isLoading);
   const currentUserId = useAuthStore((state) => state.user?.id);
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const paths = useWorkspacePaths();
-  const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
+  const { data: qoderConnection, isLoading: qoderLoading } = useQuery({ ...qoderOptions(wsId), enabled: !!wsId && !personal });
   const navigation = useNavigation();
   const [qoderDialogOpen, setQoderDialogOpen] = useState(false);
   const [showConnectDialog, setShowConnectDialog] = useState(false);
@@ -260,7 +263,7 @@ export function RuntimesPage({
   const listLoading = isAuthLoading || runtimesLoading || profilesLoading;
 
   const isDesktop = hasLocalMachine === true;
-  const qoder = qoderConnection ?? null;
+  const qoder = personal ? null : qoderConnection ?? null;
   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
   // Qoder's runtime registers like a machine, but it is listed once, as a
   // cloud service — never as a machine, even when this server cannot run
@@ -292,12 +295,12 @@ export function RuntimesPage({
     qoder !== null &&
     (statusFilter === "all" ||
       (qoderConfigured && matchesStatus(qoderIsOnline(qoder))));
-  const visibleComingSoon = statusFilter === "all" ? COMING_SOON_SERVICES : [];
+  const visibleComingSoon = !personal && statusFilter === "all" ? COMING_SOON_SERVICES : [];
   const showThisComputerRow =
-    !filtering && !isDesktop && machineList.length === 0;
-  const showAddMachineRow = !filtering && machineList.length === 0;
+    !personal && !filtering && !isDesktop && machineList.length === 0;
+  const showAddMachineRow = !personal && !filtering && machineList.length === 0;
   const showIntro =
-    !listLoading &&
+    !personal && !listLoading &&
     !qoderLoading &&
     !filtering &&
     !isDesktop &&
@@ -456,12 +459,12 @@ export function RuntimesPage({
           count: machineList.length,
           rows: machineRows,
         },
-        {
+        ...(!personal ? [{
           key: "cloud",
           label: t(($) => $.page.groups.cloud.title),
           count: configuredCloudCount,
           rows: cloudRows,
-        },
+        }] : []),
       ];
   const rowHref = (row: RuntimeRow) =>
     row.kind === "machine"
@@ -486,7 +489,7 @@ export function RuntimesPage({
             }))}
           />
         }
-        actions={<AddRuntimeMenu {...addMenuProps} />}
+        actions={!personal && <AddRuntimeMenu {...addMenuProps} />}
       />
 
       {showIntro ? (

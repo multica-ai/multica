@@ -87,6 +87,21 @@ makehelp: help ## Alias for `make help`
 # ---------- Self-hosting (Docker Compose) ----------
 ##@ Self-hosting
 
+.PHONY: personal personal-open personal-stop personal-cli
+personal: ## Build the private, loopback-only workspace and open its board
+	@python3 scripts/personal.py start
+
+personal-open: ## Open the personal board without email or a password
+	@python3 scripts/personal.py open
+
+personal-stop: ## Stop the personal deployment without removing its data
+	@python3 scripts/personal.py stop
+
+personal-cli: ## Build a native CLI for the personal profile without installing Go
+	@case "$$(uname -m)" in arm64|aarch64) arch=arm64;; x86_64) arch=amd64;; *) exit 1;; esac; \
+	docker build --target host-cli --build-arg CLI_OS=$$(uname -s | tr A-Z a-z) \
+		--build-arg CLI_ARCH=$$arch --output type=local,dest=.multica/bin .
+
 selfhost: ## Create .env if needed, then pull and start the official self-hosted images
 	$(REQUIRE_COMPOSE)
 	@if [ ! -f .env ]; then \

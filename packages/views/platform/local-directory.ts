@@ -1,8 +1,4 @@
-// Desktop-only helpers for the project_resource local_directory flow.
-//
-// These wrap the preload `desktopAPI` surface so view components can
-// SSR-render on web (where `window.desktopAPI` is undefined) and degrade
-// gracefully to no-op promises instead of crashing.
+import { macProjectFolderPicker } from "./mac-project-folder";
 
 export type PickDirectoryResult = {
   ok: boolean;
@@ -10,6 +6,7 @@ export type PickDirectoryResult = {
   basename?: string;
   reason?: "cancelled" | "no_window" | "error" | "unsupported";
   error?: string;
+  validation?: ValidateLocalDirectoryResult;
 };
 
 export type ValidateLocalDirectoryResult = {
@@ -56,6 +53,14 @@ export function isDesktopShell(): boolean {
 export async function pickDirectory(
   defaultPath?: string,
 ): Promise<PickDirectoryResult> {
+  const picker = macProjectFolderPicker();
+  if (picker) {
+    try {
+      return await picker.postMessage("pick");
+    } catch {
+      return { ok: false, reason: "error" };
+    }
+  }
   const api = readDesktopAPI();
   if (!api?.pickDirectory) return { ok: false, reason: "unsupported" };
   return api.pickDirectory(defaultPath);
