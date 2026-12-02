@@ -285,10 +285,12 @@ const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
 function renderPage(search: string, { strict = false } = {}) {
   const pushWithReturnPath = vi.fn();
+  const backToReturnPath = vi.fn((_path: string) => false);
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
     pushWithReturnPath,
+    backToReturnPath,
     replace,
     back: vi.fn(),
     pathname: "/acme/chat",
@@ -316,6 +318,7 @@ function renderPage(search: string, { strict = false } = {}) {
   const view = render(makeUi());
   return {
     pushWithReturnPath,
+    backToReturnPath,
     replace,
     rerender: (
       { pathname, search }: { pathname?: string; search?: string } = {},
@@ -371,6 +374,53 @@ describe("ChatPage URL synchronization", () => {
     expect(row()).not.toBeInTheDocument();
     expect(pushWithReturnPath).toHaveBeenCalledTimes(1);
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("returns to the list entry when a conversation opened from it is closed", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockSelectSession.mockImplementationOnce(({ id }: { id: string }) => {
+      mockSetActiveSession(id);
+    });
+    const { backToReturnPath, replace, rerender } = renderPage("", { strict: true });
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+    rerender({ search: "session=session-9" });
+    // The conversation entry was pushed from the list, so the adapter can
+    // consume it instead of replacing it with a second list entry.
+    backToReturnPath.mockReturnValue(true);
+
+    // Archive, delete and new chat all leave the conversation by clearing it.
+    act(() => mockSetActiveSession(null));
+
+    expect(backToReturnPath).toHaveBeenCalledWith("/acme/chat");
+    expect(replace).not.toHaveBeenCalled();
+    rerender({ search: "" }); // The traversal commits on the list entry.
+    expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("replaces the URL when the closed conversation was not opened from the list", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { backToReturnPath, replace } = renderPage("session=session-1");
+
+    act(() => mockSetActiveSession(null));
+
+    expect(backToReturnPath).toHaveBeenCalledWith("/acme/chat");
+    expect(replace).toHaveBeenCalledWith("/acme/chat");
+  });
+
+  it("accepts another row after browser Back undoes a pending list selection", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { pushWithReturnPath } = renderPage("", { strict: true });
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+
+    // Back lands on the list before React ever observes `?session=session-9`.
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "select-other-thread" }));
+
+    expect(pushWithReturnPath).toHaveBeenLastCalledWith("/acme/chat?session=session-10");
+    expect(pushWithReturnPath).toHaveBeenCalledTimes(2);
   });
 
   it.each(["/globex/issues", "/acme/issues"])(
