@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, focusManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -11,7 +11,7 @@ import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -711,6 +711,26 @@ describe("useRealtimeSync — live usage", () => {
 
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
   });
+
+  it("leaves working-agent membership and lifecycle aggregates alone", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const keys = [
+      agentTaskSnapshotKeys.list("ws-1"),
+      workspaceWorkingAgentsKeys.list("ws-1", "issue"),
+      agentActivityKeys.last30d("ws-1"),
+      agentRunCountsKeys.last30d("ws-1"),
+    ];
+    for (const key of keys) qc.setQueryData(key, []);
+
+    onAny({ type: "task:usage", payload: { task_id: "task-1" } });
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  });
 });
 
 describe("useRealtimeSync — Table server membership invalidation", () => {
@@ -855,6 +875,77 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
     expect(observer.getCurrentResult().data).toBe(0);
     unsubscribe();
+  });
+
+  describe("while the page is hidden", () => {
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+    });
+
+    async function setPageVisible(visible: boolean) {
+      await act(async () => {
+        focusManager.setFocused(visible);
+      });
+    }
+
+    it.each(["facet", "snapshot"])("defers every event to one %s refresh when the page is shown", async (kind) => {
+      const { emit } = mountRealtime();
+      const queryKey = kind === "facet" ? workingFacet() : agentTaskSnapshotKeys.list("ws-1");
+      let count = 1;
+      const queryFn = vi.fn(async () => count);
+      qc.setQueryData(queryKey, count);
+      const observer = new QueryObserver(qc, { queryKey, queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await setPageVisible(false);
+      for (let i = 0; i < 10; i++) {
+        emit(i % 2 ? "agent:updated" : "task:started");
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      count = 0;
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(queryFn).not.toHaveBeenCalled();
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(observer.getCurrentResult().data).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      unsubscribe();
+    });
+
+    it("holds a batch whose page is hidden before its timer fires", async () => {
+      const { emit } = mountRealtime();
+      const queryFn = vi.fn(async () => 0);
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).not.toHaveBeenCalled();
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
+    it("makes no request on show when no event arrived while hidden", async () => {
+      mountRealtime();
+      const queryFn = vi.fn(async () => 0);
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await setPageVisible(false);
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).not.toHaveBeenCalled();
+      unsubscribe();
+    });
   });
 
   it("ignores progress/messages and discards a queued refresh on unmount", async () => {

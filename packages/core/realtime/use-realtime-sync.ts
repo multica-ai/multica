@@ -7,7 +7,7 @@ import { weixinKeys } from "../weixin/queries";
 
 import { useEffect, useRef } from "react";
 import { forgetLocalSearchIndex } from "../search-index/instance";
-import { useQueryClient, type InfiniteData, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import { focusManager, useQueryClient, type InfiniteData, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
 import {
   holdSyncCauses,
@@ -1156,6 +1156,21 @@ export function useRealtimeSync(
     const workingAgentDirty = new Set<string>();
     const workingAgentCauses = new Map<string, SyncCauses>();
     let disposed = false;
+    const flushWorkingAgentRefresh = async (wsId: string) => {
+      workingAgentDirty.delete(wsId);
+      workingAgentInFlight.add(wsId);
+      const causes = workingAgentCauses.get(wsId) ?? [];
+      workingAgentCauses.delete(wsId);
+      try {
+        await refreshWorkingAgentQueries(qc, wsId, causes);
+      } finally {
+        workingAgentInFlight.delete(wsId);
+        // Serialize slow requests: cancelling our own refresh every second
+        // would starve it under a continuous stream. Events received while
+        // it runs still get one trailing refresh, including the final stop.
+        if (!disposed && workingAgentDirty.has(wsId)) scheduleWorkingAgentRefresh(wsId);
+      }
+    };
     const scheduleWorkingAgentRefresh = (wsId: string) => {
       // Flush one second after the FIRST event in a batch. Later events do
       // not postpone it, so continuous activity cannot starve the projection.
@@ -1164,23 +1179,25 @@ export function useRealtimeSync(
       workingAgentDirty.add(wsId);
       workingAgentCauses.set(wsId, holdSyncCauses(workingAgentCauses.get(wsId)));
       if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) return;
-      workingAgentTimers.set(wsId, setTimeout(async () => {
+      // Every open tab is its own client and receives every task event of its
+      // workspace, and the presence snapshot stays mounted for the whole
+      // workspace session, so each batch cost one round of these requests per
+      // open tab. A hidden page shows none of them: keep the batch dirty and
+      // let the focus listener below flush it once when the page is shown.
+      if (!focusManager.isFocused()) return;
+      workingAgentTimers.set(wsId, setTimeout(() => {
         workingAgentTimers.delete(wsId);
-        workingAgentDirty.delete(wsId);
-        workingAgentInFlight.add(wsId);
-        const causes = workingAgentCauses.get(wsId) ?? [];
-        workingAgentCauses.delete(wsId);
-        try {
-          await refreshWorkingAgentQueries(qc, wsId, causes);
-        } finally {
-          workingAgentInFlight.delete(wsId);
-          // Serialize slow requests: cancelling our own refresh every second
-          // would starve it under a continuous stream. Events received while
-          // it runs still get one trailing refresh, including the final stop.
-          if (!disposed && workingAgentDirty.has(wsId)) scheduleWorkingAgentRefresh(wsId);
-        }
+        if (!focusManager.isFocused()) return;
+        void flushWorkingAgentRefresh(wsId);
       }, 1_000));
     };
+    const unsubWorkingAgentFocus = focusManager.subscribe((focused) => {
+      if (!focused || disposed) return;
+      for (const wsId of [...workingAgentDirty]) {
+        if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) continue;
+        void flushWorkingAgentRefresh(wsId);
+      }
+    });
 
     // A project's last_activity_at is the newest activity among its issues,
     // so every event that advances an issue's activity can move it. Refresh
@@ -1255,6 +1272,18 @@ export function useRealtimeSync(
           if (issueId) qc.invalidateQueries({ queryKey: issueKeys.tasksAll(), predicate: (q) => q.queryKey[3] === "subtree" });
           qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
         });
+      }
+      // task:usage reports a live run's token totals again on a timer for as
+      // long as the run lasts. It changes usage numbers, not which tasks exist
+      // or their state, so it skips working-agent membership and the lifecycle
+      // aggregates and only refreshes per-agent run history beside the issue
+      // runs and usage above.
+      if (msg.type === "task:usage") {
+        const wsId = getCurrentWsId();
+        if (wsId) debouncedRefresh("task-usage", () => {
+          qc.invalidateQueries({ queryKey: agentTasksKeys.all(wsId) });
+        });
+        return;
       }
       if (prefix === "agent" || (prefix === "task" && msg.type !== "task:progress")) {
         const wsId = getCurrentWsId();
@@ -2215,6 +2244,7 @@ export function useRealtimeSync(
       timers.forEach(clearTimeout);
       timers.clear();
       disposed = true;
+      unsubWorkingAgentFocus();
       workingAgentTimers.forEach(clearTimeout);
       workingAgentTimers.clear();
       projectActivityTimers.forEach(clearTimeout);
