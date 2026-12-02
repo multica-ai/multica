@@ -1024,6 +1024,12 @@
       "granted": "Este navegador pode exibir banners de notificação.",
       "denied": "Bloqueado pelo seu navegador. Ative as notificações para este site nas configurações do navegador.",
       "enabled_badge": "Ativado"
+    },
+    "email": {
+      "label": "Notificações por e-mail",
+      "hint_enabled": "Você receberá um e-mail quando houver nova atividade na Caixa de entrada.",
+      "hint_unavailable": "O e-mail não está configurado neste servidor. Defina SMTP_HOST ou RESEND_API_KEY para ativar.",
+      "unavailable_badge": "Indisponível"
     }
   },
   "tokens": {
