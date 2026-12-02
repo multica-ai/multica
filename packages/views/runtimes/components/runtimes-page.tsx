@@ -809,22 +809,24 @@ function RuntimeNameCell({
   }
 }
 
-// In the narrow list only the name and status columns remain, so the entry
-// collapses to its icon there and keeps "Settings" as its accessible name;
-// a full-width label would squeeze the machine name to nothing.
-const SETTINGS_ENTRY_NARROW =
-  "shrink-0 @max-2xl:size-(--button-height-xs) @max-2xl:px-0";
+// The entry is a gear icon until the list is wide enough for the text label
+// next to a machine name, its owner and the "This machine" tag. That is wider
+// than the five-column breakpoint (@2xl): just past it the name column is at
+// its 200px minimum, and a long label such as "Configurações" would squeeze
+// the machine name to nothing. "Settings" stays the accessible name.
+const SETTINGS_ENTRY_COMPACT =
+  "shrink-0 @max-4xl:size-(--button-height-xs) @max-4xl:px-0";
 const SETTINGS_ENTRY_CLASS = cn(
   buttonVariants({ variant: "outline", size: "xs" }),
-  SETTINGS_ENTRY_NARROW,
+  SETTINGS_ENTRY_COMPACT,
 );
 
 function SettingsEntryContent() {
   const { t } = useT("layout");
   return (
     <>
-      <Settings aria-hidden="true" className="size-3.5" />
-      <span className="@max-2xl:sr-only">{t(($) => $.nav.settings)}</span>
+      <Settings aria-hidden="true" className="size-3.5 @4xl:hidden" />
+      <span className="@max-4xl:sr-only">{t(($) => $.nav.settings)}</span>
     </>
   );
 }
@@ -855,7 +857,7 @@ function MachineSettingsLink({ machine }: { machine: RuntimeMachine }) {
           <Button
             variant="outline"
             size="xs"
-            className={SETTINGS_ENTRY_NARROW}
+            className={SETTINGS_ENTRY_COMPACT}
           />
         }
       >
