@@ -11,7 +11,7 @@ import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
-import { useShortcut } from "@multica/core/shortcuts";
+import { createShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import { cn } from "@multica/ui/lib/utils";
@@ -72,6 +72,7 @@ interface ReplyInputProps {
 }
 
 const NEVER_STEER_BY_DEFAULT = () => false;
+const ENTER_SHORTCUT = createShortcutChord("Enter");
 
 // ReplyInput
 
@@ -93,7 +94,6 @@ function ReplyInput({
 }: ReplyInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
-  const sendShortcut = useShortcut("send");
   const placeholderText = placeholder ?? t(($) => $.reply.placeholder);
   const editorRef = useRef<ContentEditorRef>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -336,6 +336,7 @@ function ReplyInput({
               if (draftKey) setDraft(draftKey, md);
             }}
             onSubmit={submit}
+            submitOnEnter
             onUploadFile={handleUpload}
             onUploadingChange={uploadGate.onUploadingChange}
             debounceMs={100}
@@ -411,14 +412,12 @@ function ReplyInput({
               : !canSend && annotations.length > 0 && !targetMissing
                 ? t(($) => $.reply.annotations.intent_hint)
                 : undefined}
-            tooltip={sendShortcut
-              ? (
-                <>
-                  {t(($) => $.comment.send_tooltip)}
-                  <ShortcutKeycaps shortcut={sendShortcut} decorative />
-                </>
-              )
-              : t(($) => $.comment.send_tooltip)}
+            tooltip={
+              <>
+                {t(($) => $.comment.send_tooltip)}
+                <ShortcutKeycaps shortcut={ENTER_SHORTCUT} decorative />
+              </>
+            }
             ariaLabel={gate.uploading
               ? tEditor(($) => $.upload.in_progress)
               : t(($) => $.comment.send_tooltip)}

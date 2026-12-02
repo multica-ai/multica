@@ -10,7 +10,7 @@ import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay,
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
-import { useShortcut } from "@multica/core/shortcuts";
+import { createShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
@@ -57,10 +57,11 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
   return !task.trigger_comment_id;
 }
 
+const ENTER_SHORTCUT = createShortcutChord("Enter");
+
 function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
-  const sendShortcut = useShortcut("send");
   const editorRef = useRef<ContentEditorRef>(null);
   // A guest (MUL-9420) comments and mentions people, nothing that runs agents.
   const guest = useIsGuest(useCurrentWorkspace()?.id);
@@ -313,6 +314,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
             setDraft(draftKey, md);
           }}
           onSubmit={submit}
+          submitOnEnter
           onUploadFile={handleUpload}
           onUploadingChange={uploadGate.onUploadingChange}
           debounceMs={100}
@@ -395,14 +397,12 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
             : !canSend && annotations.length > 0
               ? t(($) => $.reply.annotations.intent_hint)
               : undefined}
-          tooltip={sendShortcut
-            ? (
-              <>
-                {t(($) => $.comment.send_tooltip)}
-                <ShortcutKeycaps shortcut={sendShortcut} decorative />
-              </>
-            )
-            : t(($) => $.comment.send_tooltip)}
+          tooltip={
+            <>
+              {t(($) => $.comment.send_tooltip)}
+              <ShortcutKeycaps shortcut={ENTER_SHORTCUT} decorative />
+            </>
+          }
           ariaLabel={gate.uploading
             ? tEditor(($) => $.upload.in_progress)
             : t(($) => $.comment.send_tooltip)}

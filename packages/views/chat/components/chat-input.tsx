@@ -28,7 +28,7 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
-import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
+import { createShortcutChord, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
@@ -188,6 +188,7 @@ const PAGE_CONTEXT_SHORTCUT = {
   key: "Tab",
   modifiers: { primary: false, control: false, meta: false, alt: false, shift: false },
 } satisfies ShortcutChord;
+const ENTER_SHORTCUT = createShortcutChord("Enter");
 
 export function ChatInput({
   onSend,
@@ -225,7 +226,6 @@ export function ChatInput({
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
   const { t: tIssues } = useT("issues");
-  const sendShortcut = useShortcut("send");
   const editorRef = useRef<ContentEditorRef>(null);
   const editorAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -926,6 +926,7 @@ export function ChatInput({
               commitDraft(editorDraftKeyRef.current, md);
             }}
             onSubmit={submit}
+            submitOnEnter
             onUploadFile={uploadEnabled ? handleUpload : undefined}
             pasteAsFileThreshold={PASTE_AS_FILE_THRESHOLD}
             onUploadingChange={uploadGate.onUploadingChange}
@@ -1022,14 +1023,12 @@ export function ChatInput({
                 : undefined}
             tooltip={isRunning
               ? t(($) => $.input.send_tooltip)
-              : sendShortcut
-                ? (
-                  <>
-                    {t(($) => $.input.send_tooltip)}
-                    <ShortcutKeycaps shortcut={sendShortcut} decorative />
-                  </>
-                )
-                : t(($) => $.input.send_tooltip)}
+              : (
+                <>
+                  {t(($) => $.input.send_tooltip)}
+                  <ShortcutKeycaps shortcut={ENTER_SHORTCUT} decorative />
+                </>
+              )}
             ariaLabel={gate.uploading
               ? tEditor(($) => $.upload.in_progress)
               : t(($) => $.input.send_tooltip)}

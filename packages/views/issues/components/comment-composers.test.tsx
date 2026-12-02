@@ -46,6 +46,9 @@ const editorDefaultValues = vi.hoisted(() => ({
 const editorQuickActionMenu = vi.hoisted(() => ({
   last: undefined as QuickActionMenuProp | undefined,
 }));
+const editorSubmitOnEnter = vi.hoisted(() => ({
+  last: undefined as boolean | undefined,
+}));
 // Observability + failure control for the write-back insert path (MUL-5181):
 // `insertMarkdownAtEnd` returns false while the (simulated) Tiptap instance
 // doesn't exist yet, exactly like the real handle.
@@ -138,6 +141,7 @@ vi.mock("../../editor", async () => ({
       onUploadFile,
       onUploadingChange,
       onSubmit,
+      submitOnEnter,
       onReady,
       quickActionMenu,
     }: {
@@ -148,6 +152,7 @@ vi.mock("../../editor", async () => ({
       onUploadFile?: (file: File, uploadId: string) => Promise<UploadResult | null>;
       onUploadingChange?: (uploading: boolean) => void;
       onSubmit?: () => void;
+      submitOnEnter?: boolean;
       onReady?: () => void;
       quickActionMenu?: QuickActionMenuProp;
     },
@@ -155,6 +160,7 @@ vi.mock("../../editor", async () => ({
   ) {
     editorDefaultValues.values.push(defaultValue);
     editorQuickActionMenu.last = quickActionMenu;
+    editorSubmitOnEnter.last = submitOnEnter;
     editorUploadSignal.notify = onUploadingChange;
     const initialValue = value ?? defaultValue ?? "";
     const valueRef = useRef(initialValue);
@@ -1566,5 +1572,21 @@ describe.each(["reply", "description"])("annotations in %s drafts", (source) => 
     act(() => { useCommentDraftStore.getState().addAnnotation(draftKey, { ...annotation, id: "b", quote: "Another point" }); });
     await act(async () => accept("reply-new"));
     expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(2);
+  });
+});
+
+describe("send-box submitOnEnter wiring", () => {
+  it("enables submitOnEnter on CommentInput", () => {
+    editorSubmitOnEnter.last = undefined;
+    renderCommentInput();
+    activateComposer("comment-composer-shell");
+    expect(editorSubmitOnEnter.last).toBe(true);
+  });
+
+  it("enables submitOnEnter on ReplyInput", () => {
+    editorSubmitOnEnter.last = undefined;
+    renderReplyInput();
+    activateComposer("reply-composer-shell");
+    expect(editorSubmitOnEnter.last).toBe(true);
   });
 });

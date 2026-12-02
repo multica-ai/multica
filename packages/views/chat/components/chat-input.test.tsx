@@ -2022,4 +2022,9 @@ describe("ChatInput draft insert request", () => {
     expect(insertMarkdownSpy).not.toHaveBeenCalled();
     expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
   });
+
+  it("enables submitOnEnter on the chat ContentEditor", () => {
+    renderInput({ agentName: "Multica" });
+    expect(editorProps.last?.submitOnEnter).toBe(true);
+  });
 });

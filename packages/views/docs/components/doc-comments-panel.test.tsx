@@ -30,13 +30,22 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => (id === "me" ? "Jiayuan" : "Lambda") }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
-vi.mock("../../common/shortcut-keycaps", () => ({ ActionShortcutKeycaps: () => null }));
+vi.mock("../../common/shortcut-keycaps", () => ({
+  ActionShortcutKeycaps: () => null,
+  ShortcutKeycaps: () => null,
+}));
 vi.mock("../../issues/components/composer-frame", () => ({ QUIET_SEND_CLASS: "" }));
 vi.mock("./doc-thread-runs", () => ({ docThreadRuns: () => [], DocThreadRun: () => null }));
+const lastEditorProps = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
-  ContentEditor: forwardRef<unknown, { placeholder: string; onUpdate: (md: string) => void }>(
-    function ContentEditor({ placeholder, onUpdate }, ref) {
+  ContentEditor: forwardRef<
+    unknown,
+    { placeholder: string; onUpdate: (md: string) => void; submitOnEnter?: boolean }
+  >(
+    function ContentEditor(props, ref) {
+      lastEditorProps.current = props as unknown as Record<string, unknown>;
+      const { placeholder, onUpdate } = props;
       const [value, setValue] = useState("");
       useImperativeHandle(ref, () => ({
         getMarkdown: () => value,
@@ -126,6 +135,7 @@ it("unfolds the selected discussion with its replies and a reply box that sends 
   expect(screen.getByText("body of c2")).toBeTruthy();
   expect(screen.queryByText("1 reply")).toBeNull();
 
+  expect(lastEditorProps.current?.submitOnEnter).toBe(true);
   const send = screen.getByRole("button", { name: "Reply" });
   expect((send as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByRole("textbox", { name: "Reply, or @ someone..." }), { target: { value: "On it" } });

@@ -159,6 +159,13 @@ interface ContentEditorBaseProps {
   className?: string;
   debounceMs?: number;
   onSubmit?: () => void;
+  /**
+   * When true, plain Enter triggers `onSubmit` and Shift+Enter inserts a
+   * newline (preserving paragraphs, list continuation, and code-block
+   * newlines). Intended for message/comment/reply send boxes, not ordinary
+   * editors.
+   */
+  submitOnEnter?: boolean;
   /** Fixed annotation keys: Enter saves, Shift+Enter breaks, Mod+Enter submits. */
   onEnter?: () => void;
   onBlur?: () => void;
@@ -424,6 +431,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       className,
       debounceMs = 300,
       onSubmit,
+      submitOnEnter = false,
       onEnter,
       onBlur,
       onUploadFile,
@@ -458,6 +466,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
     const onSubmitRef = useRef(onSubmit);
+    const submitOnEnterRef = useRef(submitOnEnter);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
     const onReadyRef = useRef(onReady);
@@ -581,6 +590,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // Keep refs in sync without recreating editor
     onUpdateRef.current = onUpdate;
     onSubmitRef.current = onSubmit;
+    submitOnEnterRef.current = submitOnEnter;
     onEnterRef.current = onEnter;
     onBlurRef.current = onBlur;
     onReadyRef.current = onReady;
@@ -663,6 +673,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
+        submitOnEnterRef,
         onEnterRef,
         onUploadFileRef,
         pasteAsFileThresholdRef,

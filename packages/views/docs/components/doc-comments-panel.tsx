@@ -20,9 +20,10 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { DocComment, DocTaskRun } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { createShortcutChord } from "@multica/core/shortcuts";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { QUIET_SEND_CLASS } from "../../issues/components/composer-frame";
 import { useT, useTimeAgo } from "../../i18n";
 import type { DocAnchor } from "./doc-comment-anchors";
@@ -40,6 +41,8 @@ export function groupDocThreads(comments: readonly DocComment[]): DocThread[] {
   for (const c of comments) if (c.parentId) threads.get(c.parentId)?.replies.push(c);
   return [...threads.values()];
 }
+
+const ENTER_SHORTCUT = createShortcutChord("Enter");
 
 function Composer({
   placeholder,
@@ -87,6 +90,7 @@ function Composer({
         mentionHideSquads
         onUpdate={(md) => setEmpty(!md.trim())}
         onSubmit={submit}
+        submitOnEnter
         debounceMs={0}
         className="max-h-48 min-h-7 min-w-0 flex-1 overflow-y-auto py-1 text-body"
       />
@@ -104,7 +108,7 @@ function Composer({
         tooltip={
           <>
             {submitLabel}
-            <ActionShortcutKeycaps action="send" />
+            <ShortcutKeycaps shortcut={ENTER_SHORTCUT} decorative />
           </>
         }
       />
