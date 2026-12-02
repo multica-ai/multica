@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -23,6 +23,7 @@
 --   754_issue_origin_sharecrm_chat / 755_issue_origin_sharecrm_chat_validate
 --   756_issue_origin_sharecrm_chat / 757_issue_origin_sharecrm_chat_validate
 --   757_issue_origin_sharecrm_chat / 758_issue_origin_sharecrm_chat_validate
+--   762_issue_origin_sharecrm_chat / 763_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -55,7 +56,9 @@
 -- verification-code hashes and lockout rows. 758 builds
 -- uq_verification_code_lockout_email concurrently. 759 adds sealed columns
 -- for agent env, args, and MCP config. 760 creates data_encryption_key.
--- 761 adds agent.tool_details_visibility. Those
+-- 761 adds agent.tool_details_visibility. 762 replaces
+-- effective_issue_blocker so a manual sibling edge already ordered by stage
+-- is the stage relation (762_issue_blocker_stage_covers_manual). Those
 -- filenames are not the previous ShareCRM pairs
 -- 732_issue_origin_sharecrm_chat /
 -- 733_issue_origin_sharecrm_chat_validate,
@@ -66,15 +69,17 @@
 -- 754_issue_origin_sharecrm_chat /
 -- 755_issue_origin_sharecrm_chat_validate,
 -- 756_issue_origin_sharecrm_chat /
--- 757_issue_origin_sharecrm_chat_validate, or
+-- 757_issue_origin_sharecrm_chat_validate,
 -- 757_issue_origin_sharecrm_chat /
--- 758_issue_origin_sharecrm_chat_validate.
+-- 758_issue_origin_sharecrm_chat_validate, or
+-- 762_issue_origin_sharecrm_chat /
+-- 763_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
--- this file, and it still runs 732-761: the ledger key is the whole
+-- this file, and it still runs 732-762: the ledger key is the whole
 -- filename, not the numeric prefix.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 763 validates.
+-- catalog swap. Migration 764 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the

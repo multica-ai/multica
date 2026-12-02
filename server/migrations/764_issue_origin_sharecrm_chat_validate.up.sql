@@ -1,4 +1,4 @@
--- Validate the check migration 762 left behind.
+-- Validate the check migration 763 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -7,20 +7,22 @@
 -- 732_issue_origin_sharecrm_chat, 735_issue_origin_sharecrm_chat,
 -- 743_issue_origin_sharecrm_chat,
 -- 754_issue_origin_sharecrm_chat,
--- 756_issue_origin_sharecrm_chat, or
--- 757_issue_origin_sharecrm_chat)
+-- 756_issue_origin_sharecrm_chat,
+-- 757_issue_origin_sharecrm_chat, or
+-- 762_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
 -- 744_issue_origin_sharecrm_chat_validate,
 -- 755_issue_origin_sharecrm_chat_validate,
--- 757_issue_origin_sharecrm_chat_validate, or
--- 758_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 762 did not invalidate it and this statement
+-- 757_issue_origin_sharecrm_chat_validate,
+-- 758_issue_origin_sharecrm_chat_validate, or
+-- 763_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 763 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 762 still NOT VALID (upstream 667/668 never
+-- A database that reaches 763 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 762's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 763's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -29,7 +31,8 @@
 -- 755_task_usage_hourly_rollup_hour_key, 756_task_transcript_purge,
 -- 757_verification_code_hash_and_lockout,
 -- 758_verification_code_lockout_email_idx, 759_agent_secret_sealed_columns,
--- 760_data_encryption_key, and 761_agent_tool_details_visibility are
+-- 760_data_encryption_key, 761_agent_tool_details_visibility, and
+-- 762_issue_blocker_stage_covers_manual are
 -- unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
