@@ -52,32 +52,9 @@
     "close": "Fechar",
     "log_out": "Sair"
   },
-  "source_backfill": {
-    "eyebrow": "Pergunta rápida",
-    "lede": "Ajude-nos a entender como você encontrou o Multica.",
-    "submit": "Enviar",
-    "save_failed_toast": "Falha ao salvar"
-  },
   "questions": {
     "about_you": {
       "question": "Conte um pouco sobre você."
-    },
-    "source": {
-      "question": "Como você conheceu o Multica?",
-      "friends_colleagues": "Amigos ou colegas",
-      "search": "Google / busca",
-      "social_x": "X / Twitter",
-      "social_linkedin": "LinkedIn",
-      "social_youtube": "YouTube",
-      "social_github": "GitHub",
-      "social_misc": "Outra rede social",
-      "blog_newsletter": "Blog / newsletter",
-      "ai_assistant": "ChatGPT / Claude / Cursor",
-      "from_work": "No trabalho",
-      "event_conference": "Conferência / meetup",
-      "dont_remember": "Não me lembro",
-      "other": "Outro",
-      "other_placeholder": "ex.: um podcast que escuto"
     },
     "role": {
       "question": "Qual opção melhor descreve você?",

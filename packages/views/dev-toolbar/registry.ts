@@ -1,4 +1,3 @@
-import { sourceSurveyDevFeature } from "../onboarding/dev-actions";
 import { starPromptDevFeature } from "../star-prompt/dev-actions";
 import { whatsNewDevFeature } from "../whats-new/dev-actions";
 import { devCommands, type DevFeature } from "./actions";
@@ -14,7 +13,6 @@ export const DEV_FEATURES: readonly DevFeature[] = [
   sessionPromptDevFeature,
   whatsNewDevFeature,
   starPromptDevFeature,
-  sourceSurveyDevFeature,
   queryCacheDevFeature,
   errorsDevFeature,
 ];

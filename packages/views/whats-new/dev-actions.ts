@@ -9,7 +9,6 @@ import { deckBlocker, deckCards, type DeckBlocker } from "./whats-new-deck";
 
 const BLOCKER_LABEL: Record<DeckBlocker, string> = {
   dealt: "already dealt this session",
-  survey: "source survey open or deciding",
   corner: "star card holds the corner",
   chat: "chat window open",
   busy: "an input has focus, a dialog is open, or the tab is hidden",

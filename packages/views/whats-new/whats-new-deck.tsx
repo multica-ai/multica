@@ -26,9 +26,9 @@ import { highlightCopy, WHATS_NEW_RELEASES, type WhatsNewHighlight, type WhatsNe
 import { useWhatsNew } from "./use-whats-new";
 import { formatReleaseDate, versionLabel } from "./whats-new-panel";
 
-/** Long enough for the workspace to render and for the source survey (700ms) to open first. */
+/** Long enough for the workspace to render before a card appears. */
 export const WHATS_NEW_DECK_DELAY_MS = 3000;
-/** How often a busy moment (the survey, another card, typing, the chat window) is checked again. */
+/** How often a busy moment (another card, typing, the chat window) is checked again. */
 export const WHATS_NEW_DECK_RETRY_MS = 5000;
 export const WHATS_NEW_DECK_MAX_CARDS = 5;
 
@@ -51,13 +51,12 @@ export function deckCards(releases: readonly WhatsNewRelease[]): DeckCard[] {
 }
 
 /** What the deck is waiting on. `dealt` is final for the session; the rest pass. */
-export type DeckBlocker = "dealt" | "survey" | "corner" | "chat" | "busy";
+export type DeckBlocker = "dealt" | "corner" | "chat" | "busy";
 
 /** Why the deck would hold its cards back right now, or null when it would deal them. */
 export function deckBlocker(): DeckBlocker | null {
   const session = useSessionPromptStore.getState();
   if (session.deckDealt) return "dealt";
-  if (session.surveyPending) return "survey";
   if (session.corner !== null && session.corner !== "whats-new") return "corner";
   if (useChatStore.getState().isOpen) return "chat";
   if (!isQuietMoment()) return "busy";
@@ -66,9 +65,9 @@ export function deckBlocker(): DeckBlocker | null {
 
 /**
  * Unread release highlights as a deck of cards in the bottom-right corner.
- * Deals once per app session, after the source survey and when nothing else
- * is happening. It only informs, so other prompts having shown does not keep
- * it away. Closing it marks the release seen; the highlights stay in What's
+ * Deals once per app session when nothing else is happening. It only
+ * informs, so other prompts having shown does not keep it away. Closing it
+ * marks the release seen; the highlights stay in What's
  * new in the Help menu.
  */
 export function WhatsNewDeck() {

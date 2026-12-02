@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance, type ApiClient } from "@multica/core/api";
@@ -13,8 +13,6 @@ import {
 import type { User } from "@multica/core/types";
 import enCommon from "../locales/en/common.json";
 import enLayout from "../locales/en/layout.json";
-import enOnboarding from "../locales/en/onboarding.json";
-import { SourceBackfillModal } from "../onboarding/source-backfill-modal";
 import { STAR_PROMPT_DELAY_MS, StarPrompt } from "./star-prompt";
 
 const stores = vi.hoisted(() => {
@@ -37,17 +35,6 @@ vi.mock("@multica/core/paths", async () => {
     ...actual,
     useWorkspacePaths: () => ({ chat: () => "/acme/chat" }),
     useCurrentWorkspace: () => workspace.current,
-  };
-});
-vi.mock("@multica/core/onboarding", async () => {
-  const actual = await vi.importActual<typeof import("@multica/core/onboarding")>("@multica/core/onboarding");
-  return {
-    ...actual,
-    // The real call refreshes /api/me; the answer landing on the user is what matters here.
-    saveQuestionnaire: vi.fn(async (questionnaire: Record<string, unknown>) => {
-      const user = stores.auth.getState().user;
-      stores.auth.setState({ user: { ...user, onboarding_questionnaire: questionnaire } });
-    }),
   };
 });
 vi.mock("../navigation", () => ({ useNavigation: () => ({ pathname: "/acme/issues" }) }));
@@ -73,9 +60,7 @@ function eligibleUser(): Partial<User> {
   return {
     id: "u1",
     created_at: new Date(Date.now() - 10 * DAY_MS).toISOString(),
-    // Already answered the source survey, so it does not claim the session.
     onboarded_at: "2026-01-01T00:00:00Z",
-    onboarding_questionnaire: { source: ["friend"] },
     star_prompt_shown_count: 0,
     star_prompt_last_shown_at: null,
     star_prompt_starred_at: null,
@@ -87,7 +72,7 @@ function renderPrompt(children: ReactNode = <StarPrompt />) {
     <QueryClientProvider client={qc}>
       <I18nProvider
         locale="en"
-        resources={{ en: { common: enCommon, layout: enLayout, onboarding: enOnboarding } }}
+        resources={{ en: { common: enCommon, layout: enLayout } }}
       >
         {children}
       </I18nProvider>
@@ -117,13 +102,12 @@ beforeEach(() => {
   stores.auth.setState({ user: eligibleUser() });
   stores.chat.setState({ isOpen: false });
   useStarPromptStore.setState({ moment: null });
-  useSessionPromptStore.setState({ prompted: false, deckDealt: false, surveyPending: false, corner: null });
+  useSessionPromptStore.setState({ prompted: false, deckDealt: false, corner: null });
   useDevPromptStore.setState({ request: null });
   workspace.current = { id: "ws-1", slug: "acme" };
 });
 
 afterEach(() => {
-  window.localStorage.removeItem("multica.source_backfill.dismiss.u1");
   qc.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -193,14 +177,6 @@ describe("StarPrompt", () => {
     expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
   });
 
-  it("yields to the source survey when it is still owed", async () => {
-    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: {} } });
-    renderPrompt();
-    await agentFinishesIssue();
-
-    expect(listIssues).not.toHaveBeenCalled();
-  });
-
   it("skips the moment while the user is typing", async () => {
     renderPrompt();
     const input = document.createElement("input");
@@ -250,38 +226,6 @@ describe("StarPrompt", () => {
   });
 });
 
-describe("StarPrompt after the source survey", () => {
-  it.each([
-    [
-      "answering",
-      async () => {
-        fireEvent.click(await screen.findByText("Friends or colleagues"));
-        fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-      },
-    ],
-    ["skipping", async () => fireEvent.click(await screen.findByRole("button", { name: "Skip" }))],
-    ["closing", async () => fireEvent.click(await screen.findByRole("button", { name: "Close" }))],
-  ])("does not ask again in the session after %s the survey", async (_name, finishSurvey) => {
-    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: { source: [] } } });
-    renderPrompt(
-      <>
-        <SourceBackfillModal />
-        <StarPrompt />
-      </>,
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(screen.getByText("How did you hear about Multica?")).toBeInTheDocument();
-
-    await finishSurvey();
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await agentFinishesIssue();
-
-    expect(claimStarPromptShowing).not.toHaveBeenCalled();
-  });
-});
-
 describe("StarPrompt for a workspace that finishes work in custom done statuses", () => {
   // Mirrors the server: three issues sit in a custom done-category status, so
   // only a category query finds them and an exact `done` query finds none.
@@ -292,43 +236,14 @@ describe("StarPrompt for a workspace that finishes work in custom done statuses"
     }));
   }
 
-  function renderSession() {
-    return renderPrompt(
-      <>
-        <SourceBackfillModal />
-        <StarPrompt />
-      </>,
-    );
-  }
-
-  it.each([
-    ["answering", async () => {
-      fireEvent.click(await screen.findByText("Friends or colleagues"));
-      fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-    }],
-    ["skipping", async () => fireEvent.click(await screen.findByRole("button", { name: "Skip" }))],
-  ])("asks for the survey first, then for a star only in a later session after %s it", async (_name, finishSurvey) => {
+  it("uses done-category counts when deciding whether the agent earned the prompt", async () => {
     customDoneIssues();
-    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: { source: [] } } });
-
-    const first = renderSession();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(screen.getByText("How did you hear about Multica?")).toBeInTheDocument();
-    await finishSurvey();
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await agentFinishesIssue();
-    expect(claimStarPromptShowing).not.toHaveBeenCalled();
-    first.unmount();
-
-    // A new app session: fresh module state and caches, same signed-in user.
-    useSessionPromptStore.setState({ prompted: false, deckDealt: false, surveyPending: false, corner: null });
-    qc.clear();
-    renderSession();
+    renderPrompt();
     await agentFinishesIssue();
 
     expect(await screen.findByText("Lambda has completed 3 issues")).toBeInTheDocument();
-    expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();
+    expect(listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ status_categories: ["done"] }),
+    );
   });
 });

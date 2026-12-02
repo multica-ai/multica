@@ -10,7 +10,7 @@ export const sessionPromptDevFeature: DevFeature = {
     return {
       status: { text: corner ? `${corner} holds the corner` : "corner empty" },
       rows: [
-        { label: "Prompt budget", value: prompted ? "used by survey or star card" : "free", tone: prompted ? "warn" : "normal" },
+        { label: "Prompt budget", value: prompted ? "used by star card" : "free", tone: prompted ? "warn" : "normal" },
         { label: "Deck dealt", value: deckDealt ? "yes" : "no" },
       ],
     };

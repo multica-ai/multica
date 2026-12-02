@@ -91,9 +91,7 @@ function signIn(user: Partial<User> = {}) {
       id: "u1",
       created_at: "2026-01-15T08:00:00Z",
       whats_new_seen_version: null,
-      // Already answered the source survey, so it does not claim the session.
       onboarded_at: "2026-01-01T00:00:00Z",
-      onboarding_questionnaire: { source: ["friend"] },
       ...user,
     },
   });
@@ -119,13 +117,12 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   mocks.markWhatsNewSeen.mockResolvedValue(undefined);
   stores.chat.setState({ isOpen: false });
-  useSessionPromptStore.setState({ prompted: false, deckDealt: false, surveyPending: false, corner: null });
+  useSessionPromptStore.setState({ prompted: false, deckDealt: false, corner: null });
   useDevPromptStore.setState({ request: null });
   signIn();
 });
 
 afterEach(() => {
-  window.localStorage.removeItem("multica.source_backfill.dismiss.u1");
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -238,29 +235,11 @@ describe("WhatsNewDeck", () => {
     expect(title("Palette title")).toBeInTheDocument();
   });
 
-  it("deals for a user who still owes the source survey", async () => {
-    signIn({ onboarding_questionnaire: undefined });
-    renderDeck();
-    await wait(WHATS_NEW_DECK_DELAY_MS);
-    expect(title("Palette title")).toBeInTheDocument();
-  });
-
   it("deals only once per session", async () => {
     useSessionPromptStore.setState({ deckDealt: true });
     renderDeck();
     await wait(WHATS_NEW_DECK_DELAY_MS + WHATS_NEW_DECK_RETRY_MS);
     expect(title("Palette title")).not.toBeInTheDocument();
-  });
-
-  it("waits for the source survey to open and close first", async () => {
-    useSessionPromptStore.setState({ surveyPending: true });
-    renderDeck();
-    await wait(WHATS_NEW_DECK_DELAY_MS);
-    expect(title("Palette title")).not.toBeInTheDocument();
-
-    act(() => useSessionPromptStore.setState({ surveyPending: false }));
-    await wait(WHATS_NEW_DECK_RETRY_MS);
-    expect(title("Palette title")).toBeInTheDocument();
   });
 
   it("waits for the star card to leave the corner", async () => {

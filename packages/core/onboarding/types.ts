@@ -55,10 +55,11 @@ export type UseCase =
   | "other";
 
 /**
- * Questionnaire persistence shared by onboarding and source backfill.
- * use_case is multi-select; source and role are single-select. Source retains an
- * array shape for stored compatibility and is collected after agent work completes.
- * Explicit *_skipped flags distinguish declines from unanswered fields.
+ * Questionnaire persistence for onboarding. use_case is multi-select;
+ * source and role are single-select. Source is no longer collected; its
+ * fields remain in this shape so re-saving a legacy v2 questionnaire does
+ * not erase existing answers. Explicit *_skipped flags distinguish declines
+ * from unanswered fields.
  *
  * Readers normalize older single-string source/use_case values to arrays.
  * Version 2 remains the shared analytics cohort; the JSONB storage is schema-less.

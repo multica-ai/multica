@@ -8,18 +8,14 @@ export type CornerCard = "whats-new" | "star" | "trial";
 interface SessionPromptStore {
   /**
    * A prompt that asks something of the user has been shown this app session.
-   * Shared by the source survey and the GitHub star prompt; the What's new
-   * deck only informs, so it neither spends nor respects this.
+   * The What's new deck only informs, so it neither spends nor respects this.
    */
   prompted: boolean;
   /** The What's new deck has been dealt this app session. */
   deckDealt: boolean;
-  /** The source survey is open, or has yet to decide whether to open. */
-  surveyPending: boolean;
   corner: CornerCard | null;
   markPrompted: () => void;
   markDeckDealt: () => void;
-  setSurveyPending: (pending: boolean) => void;
   /** True when the corner is now `card`'s, false when another card holds it. */
   claimCorner: (card: CornerCard) => boolean;
   releaseCorner: (card: CornerCard) => void;
@@ -29,17 +25,14 @@ interface SessionPromptStore {
 
 /**
  * Keeps the app's own prompts from piling onto each other within an app
- * session: who has interrupted already, whether the survey is about to, and
- * which card holds the corner.
+ * session: who has interrupted already and which card holds the corner.
  */
 export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
   prompted: false,
   deckDealt: false,
-  surveyPending: false,
   corner: null,
   markPrompted: () => set({ prompted: true }),
   markDeckDealt: () => set({ deckDealt: true }),
-  setSurveyPending: (pending) => set({ surveyPending: pending }),
   claimCorner: (card) => {
     const { corner } = get();
     if (corner !== null && corner !== card) return false;
@@ -53,7 +46,7 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
 }));
 
 /** A prompt the dev toolbar asked to show, bypassing its gates. */
-export type DevPromptKind = "whats-new" | "whats-new-check" | "star" | "survey";
+export type DevPromptKind = "whats-new" | "whats-new-check" | "star";
 
 interface DevPromptRequest {
   kind: DevPromptKind;

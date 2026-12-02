@@ -13,9 +13,7 @@ const OTHER_INPUT_MAX_LENGTH = 80;
  * span); `label` is the localized string already resolved by the
  * caller. `isOther` flips this card into a free-text input row.
  *
- * Shared by the About-you onboarding step and the workspace
- * source-backfill prompt, which both render their options through the
- * cards below.
+ * Shared by the questionnaire groups in the About-you onboarding step.
  */
 export interface QuestionOption {
   slug: string;

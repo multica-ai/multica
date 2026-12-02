@@ -499,8 +499,6 @@ async function seedShared() {
   clearStaleQueuedTasks();
   await ensureDemoRuntime();
   await safeApi("POST", "/api/notification-preferences/auto-archive-prompt", { preferences: {} });
-  // Mark acquisition survey permanently skipped so SourceBackfillModal never interrupts recordings
-  psql(`UPDATE "user" SET onboarding_questionnaire = COALESCE(onboarding_questionnaire, '{}'::jsonb) || '{"source":[],"source_skipped":true}'::jsonb;`);
 
   const me = await api("GET", "/api/me");
 
