@@ -43,6 +43,18 @@
     "steer_step_read": "已讀取",
     "show_earlier_other": "顯示前面的 {{count}} 個步驟"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "任務已完成，無需重試",
+    "takeover_completed": "協調者已接手，無需重試",
+    "takeover_queued": "已通知協調者",
+    "takeover_running": "協調者正在處理",
+    "retry_queued": "已安排重試",
+    "retry_running": "正在重試",
+    "retry_completed": "自動重試已完成",
+    "insufficient_evidence": "本次執行已中斷",
+    "view_takeover": "檢視接手記錄",
+    "view_run_log": "檢視執行記錄"
+  },
   "working_filter_error": {
     "title": "無法載入 AI 代理正在處理的任務"
   },

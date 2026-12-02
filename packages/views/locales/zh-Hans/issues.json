@@ -43,6 +43,18 @@
     "steer_step_read": "已读取",
     "show_earlier_other": "显示前面的 {{count}} 个步骤"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "任务已完成，无需重试",
+    "takeover_completed": "协调者已接手，无需重试",
+    "takeover_queued": "已通知协调者",
+    "takeover_running": "协调者正在处理",
+    "retry_queued": "已安排重试",
+    "retry_running": "正在重试",
+    "retry_completed": "自动重试已完成",
+    "insufficient_evidence": "本次运行已中断",
+    "view_takeover": "查看接手记录",
+    "view_run_log": "查看运行记录"
+  },
   "working_filter_error": {
     "title": "无法加载智能体正在处理的任务"
   },

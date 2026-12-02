@@ -43,6 +43,18 @@
     "steer_step_read": "읽음",
     "show_earlier_other": "이전 {{count}}단계 보기"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "이슈가 완료되어 재시도할 필요가 없습니다",
+    "takeover_completed": "코디네이터가 인계하여 재시도할 필요가 없습니다",
+    "takeover_queued": "코디네이터에게 알림됨",
+    "takeover_running": "코디네이터가 처리 중",
+    "retry_queued": "재시도 예약됨",
+    "retry_running": "재시도 중",
+    "retry_completed": "자동 재시도 완료됨",
+    "insufficient_evidence": "이 실행이 중단되었습니다",
+    "view_takeover": "인계 기록 보기",
+    "view_run_log": "실행 기록 보기"
+  },
   "working_filter_error": {
     "title": "에이전트가 작업 중인 태스크를 불러오지 못했습니다"
   },

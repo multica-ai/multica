@@ -235,7 +235,7 @@ export function useIssueCommandGroup(
                 activeTask.status === "waiting_local_directory",
             }),
         });
-      } else if (lastTask && canRetryRun(lastTask)) {
+      } else if (lastTask && canRetryRun(lastTask, { tasks, issue: single })) {
         commands.push({
           id: "issue-retry-run",
           label: t(($) => $.issue.retry_run),

@@ -45,6 +45,18 @@
     "show_earlier_one": "Mostrar {{count}} etapa anterior",
     "show_earlier_other": "Mostrar {{count}} etapas anteriores"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "Tarefa concluída, não é necessário repetir",
+    "takeover_completed": "O coordenador assumiu, não é necessário repetir",
+    "takeover_queued": "Coordenador notificado",
+    "takeover_running": "Coordenador em andamento",
+    "retry_queued": "Repetição agendada",
+    "retry_running": "Repetindo",
+    "retry_completed": "Repetição automática concluída",
+    "insufficient_evidence": "Esta execução foi interrompida",
+    "view_takeover": "Ver registro de continuidade",
+    "view_run_log": "Ver registro da execução"
+  },
   "working_filter_error": {
     "title": "Não foi possível carregar as tarefas com agentes trabalhando"
   },

@@ -45,6 +45,18 @@
     "show_earlier_one": "Show {{count}} earlier step",
     "show_earlier_other": "Show {{count}} earlier steps"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "Issue completed, no retry needed",
+    "takeover_completed": "Coordinator took over, no retry needed",
+    "takeover_queued": "Coordinator notified",
+    "takeover_running": "Coordinator handling",
+    "retry_queued": "Retry scheduled",
+    "retry_running": "Retrying",
+    "retry_completed": "Automatic retry completed",
+    "insufficient_evidence": "This run was interrupted",
+    "view_takeover": "View handoff",
+    "view_run_log": "View run log"
+  },
   "working_filter_error": {
     "title": "Couldn't load issues with working agents"
   },

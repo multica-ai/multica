@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
-import { CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { ArrowUpRight, CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Plus, RotateCcw, ScrollText, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Card } from "@multica/ui/components/ui/card";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
@@ -47,9 +48,11 @@ import { AppCallChips } from "./app-call-chips";
 import { useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { SteerBadge, SteerReceipts } from "./steer-receipts";
-import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
+import type { AgentTask, IssueStatusCategory, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { issueBehavesAs } from "@multica/core/issues";
+import { issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import { useConfigStore } from "@multica/core/config";
 import {
@@ -62,8 +65,9 @@ import { useT } from "../../i18n";
 import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
-import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
+import { InlineCommentRun, PlacedInlineCommentRun, RelatedRunTranscriptDialog, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
+import { resolveRunRecovery, runRecoveryLabel, runRecoveryViewLabel } from "./run-recovery";
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { useAttachmentVersions } from "./deliverables/attachment-versions";
@@ -168,6 +172,9 @@ interface CommentCardProps {
   onResolvedExpandChange?: (rootId: string, expand: boolean) => void;
   /** ID of the comment to highlight (flash animation). */
   highlightedCommentId?: string | null;
+  /** Owning issue status primitives for memo-safe recovery resolution. */
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
 }
 
 // Shared delete confirmation dialog
@@ -307,6 +314,101 @@ function retryableAgentFailureComment(entry: TimelineEntry): entry is TimelineEn
     entry.comment_type === "system" &&
     typeof entry.source_task_id === "string" &&
     entry.source_task_id.length > 0
+  );
+}
+
+function FailureCommentAction({
+  issueId,
+  taskId,
+  issueStatus,
+  issueStatusCategory,
+  onJumpToComment,
+  className,
+}: {
+  issueId: string;
+  taskId: string;
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
+  onJumpToComment?: (commentId: string) => void;
+  className?: string;
+}) {
+  const { t } = useT("issues");
+  const [viewOpen, setViewOpen] = useState(false);
+  const [viewFromKeyboard, setViewFromKeyboard] = useState(false);
+  const { data: tasks = [] } = useQuery({
+    ...issueTasksOptions(issueId),
+    enabled: false,
+  });
+  const { data: timeline = [] } = useQuery({
+    ...issueTimelineOptions(issueId),
+    enabled: false,
+  });
+  const sourceTask = tasks.find((task) => task.id === taskId);
+  const issueRef = issueStatus
+    ? { id: issueId, status: issueStatus, status_category: issueStatusCategory }
+    : null;
+  const recovery = sourceTask ? resolveRunRecovery(sourceTask, { tasks, issue: issueRef }) : null;
+
+  if (!sourceTask) {
+    if (issueRef && issueBehavesAs(issueRef, "done")) {
+      return (
+        <div className={cn("flex items-center gap-2 text-caption text-muted-foreground", className)}>
+          <span>{t(($) => $.run_recovery.insufficient_evidence)}</span>
+        </div>
+      );
+    }
+    return <TaskCommentRetryButton issueId={issueId} taskId={taskId} className={className} />;
+  }
+
+  if (!recovery || recovery.allowRetry) {
+    return <TaskCommentRetryButton issueId={issueId} taskId={taskId} className={className} />;
+  }
+
+  const label = runRecoveryLabel(recovery, t);
+  const viewLabel = runRecoveryViewLabel(recovery, t);
+  const relatedTask = "relatedTask" in recovery ? recovery.relatedTask : undefined;
+  const viewTask = relatedTask ?? sourceTask;
+  const relatedReplyId = relatedTask
+    ? timeline.findLast(
+        (entry) =>
+          entry.type === "comment" &&
+          entry.actor_type === "agent" &&
+          entry.source_task_id === relatedTask.id,
+      )?.id
+    : undefined;
+
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+      {label && <span className="text-caption text-muted-foreground">{label}</span>}
+      {viewLabel && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-haspopup={relatedTask ? undefined : "dialog"}
+          onClick={(event) => {
+            if (relatedTask) {
+              const targetId = relatedReplyId ?? relatedTask.id;
+              if (onJumpToComment && typeof document !== "undefined" && document.getElementById(`comment-${targetId}`)) {
+                onJumpToComment(targetId);
+                return;
+              }
+            }
+            setViewFromKeyboard(event.detail === 0);
+            setViewOpen(true);
+          }}
+        >
+          {relatedTask ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ScrollText className="h-3.5 w-3.5" />}
+          {viewLabel}
+        </Button>
+      )}
+      <RelatedRunTranscriptDialog
+        task={viewTask}
+        open={viewOpen}
+        onOpenChange={setViewOpen}
+        finalFocus={viewFromKeyboard}
+      />
+    </div>
   );
 }
 
@@ -754,6 +856,8 @@ function CommentRow({
   runMetadata,
   replyTo,
   issueId,
+  issueStatus,
+  issueStatusCategory,
   entry,
   currentUserId,
   canModerate = false,
@@ -766,12 +870,15 @@ function CommentRow({
   onCreateSubIssue,
   onResolveToggle,
   onCopyLink,
+  onJumpToComment,
   onFocusReply,
 }: {
   runHeader?: ReactNode;
   runMetadata?: ReactNode;
   replyTo?: ReactNode;
   issueId: string;
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
   entry: TimelineEntry;
   currentUserId?: string;
   canModerate?: boolean;
@@ -787,6 +894,7 @@ function CommentRow({
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   onResolveToggle?: (commentId: string, resolved: boolean) => void;
   onCopyLink?: (commentId: string) => void;
+  onJumpToComment?: (commentId: string) => void;
   /** Moves the caret into the thread's reply box. */
   onFocusReply?: () => void;
 }) {
@@ -1035,9 +1143,12 @@ function CommentRow({
             )}
           </div>
           {retryableAgentFailureComment(entry) && (
-            <TaskCommentRetryButton
+            <FailureCommentAction
               issueId={issueId}
               taskId={entry.source_task_id}
+              issueStatus={issueStatus}
+              issueStatusCategory={issueStatusCategory}
+              onJumpToComment={onJumpToComment}
               className="mt-2 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
             />
           )}
@@ -1083,6 +1194,9 @@ type AgentRunCommentProps = {
   replyTo?: ReactNode;
   /** The flashed jump target: the slot's comment id, or the run's task id until it has one. */
   highlightedId?: string | null;
+  onJumpToComment?: (commentId: string) => void;
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
 };
 
 function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boolean {
@@ -1109,9 +1223,12 @@ function agentRunCommentPropsEqual(prev: AgentRunCommentProps, next: AgentRunCom
 /** A run without a persisted reply still belongs to the agent, never its trigger author. */
 export const AgentRunComment = memo(AgentRunCommentImpl, agentRunCommentPropsEqual);
 
-function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false }: AgentRunCommentProps) {
+function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, onJumpToComment, issueStatus, issueStatusCategory }: AgentRunCommentProps) {
   const viewState = useInlineCommentRunState();
   const replyEntry = commentProps?.entry;
+  const jumpHandler = onJumpToComment ?? commentProps?.onJumpToComment;
+  const resolvedIssueStatus = issueStatus ?? commentProps?.issueStatus;
+  const resolvedIssueStatusCategory = issueStatusCategory ?? commentProps?.issueStatusCategory;
   // A deleted reply renders nothing in a run slot either (see CommentRow), so
   // the slot falls back to the run's own activity block: the run happened, and
   // it still carries `hasReply`, so it never prints the deleted body as its
@@ -1141,10 +1258,10 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
           isHighlighted={commentProps.highlightedCommentId === reply?.id}
           isResolution={!!reply?.resolved_at}
           replyTo={replyTo}
-          runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" />}
-          runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} />} />
+          runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" onJumpToComment={jumpHandler} issueStatus={resolvedIssueStatus} issueStatusCategory={resolvedIssueStatusCategory} />}
+          runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} onJumpToComment={jumpHandler} issueStatus={resolvedIssueStatus} issueStatusCategory={resolvedIssueStatusCategory} />} />
       ) : <div className="px-4 max-md:px-3">
-        <InlineCommentRun run={run} viewState={viewState} showIdentity replyTo={replyTo} replacesFailureNotice={!!notice} />
+        <InlineCommentRun run={run} viewState={viewState} showIdentity replyTo={replyTo} replacesFailureNotice={!!notice} onJumpToComment={jumpHandler} issueStatus={resolvedIssueStatus} issueStatusCategory={resolvedIssueStatusCategory} />
       </div>}
     </div>
   );
@@ -1182,6 +1299,8 @@ function CommentCardImpl({
   expandedResolvedIds,
   onResolvedExpandChange,
   highlightedCommentId,
+  issueStatus,
+  issueStatusCategory,
 }: CommentCardProps) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -1293,17 +1412,22 @@ function CommentCardImpl({
   const renderRuns = (commentId: string, presentation: "inline" | "header" = "inline") => runs.filter((run) => run.commentId === commentId && run.hasReply
     && (!run.anchorCommentId || run.anchorCommentId === commentId || replyFolded))
     .map((run) => <PlacedInlineCommentRun key={run.task.id} run={run} presentation={presentation}
-      viewState={run.commentId === entry.id ? runViewState : undefined} replacesFailureNotice={run === noticeRun} />);
+      viewState={run.commentId === entry.id ? runViewState : undefined} replacesFailureNotice={run === noticeRun}
+      onJumpToComment={onJumpToComment} issueStatus={issueStatus} issueStatusCategory={issueStatusCategory} />);
 
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
   const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false) => "run" in row ? (
     <AgentRunComment key={row.run.task.id} run={row.run} managedAnchor={managedAnchor} entering={enteringRunIds?.has(row.run.task.id)}
       highlightedId={highlightedCommentId}
+      onJumpToComment={onJumpToComment}
+      issueStatus={issueStatus}
+      issueStatusCategory={issueStatusCategory}
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
-        onToggleReaction, onCreateSubIssue, onResolveToggle, onCopyLink, highlightedCommentId, enteringRunIds,
+        onToggleReaction, onCreateSubIssue, onResolveToggle, onCopyLink, onJumpToComment, highlightedCommentId, enteringRunIds,
+        issueStatus, issueStatusCategory,
       } : undefined} />
   ) : renderReply(row, managedAnchor);
 
@@ -1323,6 +1447,8 @@ function CommentCardImpl({
         >
           <CommentRow
             issueId={issueId}
+            issueStatus={issueStatus}
+            issueStatusCategory={issueStatusCategory}
             entry={reply}
             runHeader={renderRuns(reply.id, "header")}
             runMetadata={renderRuns(reply.id)}
@@ -1337,6 +1463,7 @@ function CommentCardImpl({
             onCreateSubIssue={onCreateSubIssue}
             onResolveToggle={onResolveToggle}
             onCopyLink={onCopyLink}
+            onJumpToComment={onJumpToComment}
             onFocusReply={currentUserId ? focusReply : undefined}
           />
         </div>
@@ -1682,9 +1809,12 @@ function CommentCardImpl({
                   )}
                 </div>
                 {retryableAgentFailureComment(entry) && (
-                  <TaskCommentRetryButton
+                  <FailureCommentAction
                     issueId={issueId}
                     taskId={entry.source_task_id}
+                    issueStatus={issueStatus}
+                    issueStatusCategory={issueStatusCategory}
+                    onJumpToComment={onJumpToComment}
                     className="mt-2 pl-8 max-md:pl-0"
                   />
                 )}

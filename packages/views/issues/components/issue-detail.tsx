@@ -1837,11 +1837,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
+  const currentIssueStatus = issue?.status;
+  const currentIssueStatusCategory = issue?.status_category;
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
-    const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current);
+    const issueRef = currentIssueStatus
+      ? { id, status: currentIssueStatus, status_category: currentIssueStatusCategory }
+      : null;
+    const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current, issueRef);
     previousCommentRuns.current = next.runs;
     return next;
-  }, [commentTasks, timeline]);
+  }, [commentTasks, timeline, id, currentIssueStatus, currentIssueStatusCategory]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -3608,7 +3613,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // Apps the issue's runs used. Hidden until one makes a call.
     apps: <IssueAppsSection issueId={id} />,
     // Execution summary owns its query, realtime updates and disclosure.
-    execution_log: <ExecutionLogSection key={id} issueId={id} identifier={issue.identifier} issueTitle={issue.title} hasChildren={childIssues.length > 0} />,
+    execution_log: <ExecutionLogSection key={id} issueId={id} identifier={issue.identifier} issueTitle={issue.title} issueStatus={issue.status} issueStatusCategory={issue.status_category} hasChildren={childIssues.length > 0} />,
     metadata: <MetadataSection metadata={issue.metadata ?? {}} />,
   };
 
@@ -3640,6 +3645,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           entry={reply} replies={timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES}
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
+          onJumpToComment={jumpToComment}
+          issueStatus={issue.status}
+          issueStatusCategory={issue.status_category}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
@@ -3650,6 +3658,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
             highlightedCommentId: highlightedId,
+            issueStatus: issue.status,
+            issueStatusCategory: issue.status_category,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
@@ -3692,6 +3702,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             expandedResolvedIds={expandedResolved}
             onResolvedExpandChange={toggleResolvedExpand}
             highlightedCommentId={highlightedId}
+            issueStatus={issue.status}
+            issueStatusCategory={issue.status_category}
           />
         </ResolvedToggleReveal>
       );

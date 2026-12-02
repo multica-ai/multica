@@ -45,6 +45,18 @@
     "show_earlier_one": "Afficher {{count}} étape précédente",
     "show_earlier_other": "Afficher {{count}} étapes précédentes"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "Tâche terminée, aucune relance nécessaire",
+    "takeover_completed": "Le coordinateur a pris le relais, aucune relance nécessaire",
+    "takeover_queued": "Coordinateur informé",
+    "takeover_running": "Prise en charge par le coordinateur",
+    "retry_queued": "Relance programmée",
+    "retry_running": "Nouvelle tentative en cours",
+    "retry_completed": "Relance automatique terminée",
+    "insufficient_evidence": "Cette exécution a été interrompue",
+    "view_takeover": "Voir la reprise",
+    "view_run_log": "Voir le journal d'exécution"
+  },
   "working_filter_error": {
     "title": "Impossible de charger les tâches en cours de traitement par les agents"
   },

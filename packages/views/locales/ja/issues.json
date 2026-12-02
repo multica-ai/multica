@@ -43,6 +43,18 @@
     "steer_step_read": "既読",
     "show_earlier_other": "前の {{count}} ステップを表示"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "イシューは完了済みのため再試行不要",
+    "takeover_completed": "コーディネーターが引き継いだため再試行不要",
+    "takeover_queued": "コーディネーターに通知済み",
+    "takeover_running": "コーディネーターが対応中",
+    "retry_queued": "再試行を予約済み",
+    "retry_running": "再試行中",
+    "retry_completed": "自動再試行が完了しました",
+    "insufficient_evidence": "この実行は中断されました",
+    "view_takeover": "引き継ぎ記録を表示",
+    "view_run_log": "実行記録を表示"
+  },
   "working_filter_error": {
     "title": "エージェントが作業中のタスクを読み込めませんでした"
   },

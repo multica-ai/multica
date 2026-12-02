@@ -2,13 +2,13 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
+import { ArrowUpRight, ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentTask, IssueStatusCategory } from "@multica/core/types";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
@@ -38,6 +38,14 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { IssueRunsDialog } from "./issue-runs-dialog";
 import { buildRunTimeline } from "./issue-run-timeline";
 import { canRetryRun, RetryRunButton } from "./retry-run-button";
+import { isActiveCommentRun } from "./comment-runs";
+import {
+  isSettledRecovery,
+  resolveRunRecovery,
+  runRecoveryLabel,
+  runRecoveryViewLabel,
+  type IssueStatusRef,
+} from "./run-recovery";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-labels";
 import { WakeupRunLabel } from "./wakeup-source-chip";
@@ -62,6 +70,8 @@ interface ExecutionLogSectionProps {
   /** Shown in the Runs dialog's subtitle so it names the issue it lays out. */
   identifier?: string;
   issueTitle?: string;
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
   hasChildren?: boolean;
 }
 
@@ -86,6 +96,8 @@ export function ExecutionLogSection({
   issueId,
   identifier,
   issueTitle,
+  issueStatus,
+  issueStatusCategory,
   hasChildren = false,
 }: ExecutionLogSectionProps) {
   const { t } = useT("issues");
@@ -95,6 +107,9 @@ export function ExecutionLogSection({
   const scopeLabelId = useId();
   const includeDescendants = hasChildren && includeChildren;
   const pricings = useCustomPricingStore((s) => s.pricings);
+  const issueRef: IssueStatusRef | null = issueStatus
+    ? { id: issueId, status: issueStatus, status_category: issueStatusCategory }
+    : null;
 
   // Cache key registered in `issueKeys.tasks` (packages/core/issues/queries.ts)
   // so the global useRealtimeSync `task:` prefix path invalidates it via
@@ -219,7 +234,16 @@ export function ExecutionLogSection({
             <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.execution_log.empty)}</p>
           ) : latest.length > 0 && (
             <div className="space-y-0.5">
-              {latest.map((task) => <PastRow key={task.id} task={task} issueId={task.issue_id || issueId} showIssue={includeDescendants} />)}
+              {latest.map((task) => (
+                <PastRow
+                  key={task.id}
+                  task={task}
+                  issueId={task.issue_id || issueId}
+                  tasks={tasks}
+                  issue={issueRef}
+                  showIssue={includeDescendants}
+                />
+              ))}
             </div>
           )}
         </div>
@@ -230,6 +254,8 @@ export function ExecutionLogSection({
         issueId={issueId}
         identifier={identifier ?? ""}
         issueTitle={issueTitle}
+        issueStatus={issueStatus}
+        issueStatusCategory={issueStatusCategory}
         hasChildren={hasChildren}
         includeDescendants={includeDescendants}
       />
@@ -520,7 +546,19 @@ function QueuedTasksGroup({ tasks, issueId, showIssue }: { tasks: AgentTask[]; i
 
 // ─── Past row ──────────────────────────────────────────────────────────────
 
-function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueId: string; showIssue?: boolean }) {
+function PastRow({
+  task,
+  issueId,
+  tasks,
+  issue,
+  showIssue = false,
+}: {
+  task: AgentTask;
+  issueId: string;
+  tasks: readonly AgentTask[];
+  issue?: IssueStatusRef | null;
+  showIssue?: boolean;
+}) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const { t: tAgents } = useT("agents");
@@ -529,6 +567,11 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   const label = useStatusLabel(task.status);
   const trigger = useTriggerText(task);
   const time = task.completed_at ? timeAgo(task.completed_at) : "—";
+  const recoveryContext = { tasks, issue };
+  const recovery = resolveRunRecovery(task, recoveryContext);
+  const recoveryLabel = runRecoveryLabel(recovery, t);
+  const recoveryViewLabel = runRecoveryViewLabel(recovery, t);
+  const relatedTask = "relatedTask" in recovery ? recovery.relatedTask : undefined;
   // A failed run always explains itself. A cancelled one only when the SERVER
   // cancelled it for a persisted reason (worktree claim gate, preserved-work
   // delivery). Actor provenance is rendered independently below.
@@ -544,9 +587,11 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   // something broke, and dragged absolute worktree paths and machine names
   // into hover text and screenshots. The full diagnostic stays one click away
   // in the transcript's Run details.
-  const statusTitle = cancellationLabel
-    ? [cancellationLabel, failureLabel].filter(Boolean).join(" · ")
-    : failureLabel ?? label;
+  const statusTitle = recoveryLabel
+    ? recoveryLabel
+    : cancellationLabel
+      ? [cancellationLabel, failureLabel].filter(Boolean).join(" · ")
+      : failureLabel ?? label;
 
   // A run that ended normally is one line: trigger, status, cost. Agent,
   // duration, usage and model live in the tooltip and the Runs dialog. Only a
@@ -554,9 +599,11 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   // detail that changes what the reader does next.
   const usage = summarizeTaskUsage(task.usage);
   const agentName = task.agent_id ? getActorName("agent", task.agent_id) : null;
-  const reason = cancellationLabel
-    ? [cancellationLabel, failureLabel].filter(Boolean).join(" · ")
-    : failureLabel;
+  const reason = recoveryLabel
+    ? recoveryLabel
+    : cancellationLabel
+      ? [cancellationLabel, failureLabel].filter(Boolean).join(" · ")
+      : failureLabel;
   const duration = task.started_at && task.completed_at
     ? formatAgentTime((new Date(task.completed_at).getTime() - new Date(task.started_at).getTime()) / 1000, "0s")
     : null;
@@ -590,8 +637,25 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
             )}
           </RowStatus>
           <RowActions>
-            <TranscriptButton task={task} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
-            {canRetryRun(task) && <RetryRunButton task={task} issueId={issueId} />}
+            <TranscriptButton
+              task={task}
+              agentName={agentName ?? ""}
+              title={
+                recovery.kind === "insufficient_evidence" && recoveryViewLabel
+                  ? recoveryViewLabel
+                  : t(($) => $.execution_log.transcript_tooltip)
+              }
+            />
+            {relatedTask && recoveryViewLabel && (
+              <TranscriptButton
+                task={relatedTask}
+                agentName={relatedTask.agent_id ? getActorName("agent", relatedTask.agent_id) : ""}
+                isLive={isActiveCommentRun(relatedTask)}
+                title={recoveryViewLabel}
+                icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+              />
+            )}
+            {canRetryRun(task, recoveryContext) && <RetryRunButton task={task} issueId={issueId} />}
           </RowActions>
         </div>
         {reason && (
@@ -602,7 +666,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
                 <span className="text-faint-foreground"> · </span>
               </>
             )}
-            <span className={task.status === "failed" ? "text-destructive" : undefined}>{reason}</span>
+            <span className={task.status === "failed" && !isSettledRecovery(recovery) ? "text-destructive" : undefined}>{reason}</span>
           </p>
         )}
       </div>

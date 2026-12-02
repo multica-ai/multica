@@ -11,10 +11,11 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
+import { resolveRunRecovery, type RunRecoveryContext } from "./run-recovery";
 
-/** Retry only makes sense for terminal-but-not-success runs. */
-export function canRetryRun(task: AgentTask): boolean {
-  return task.status === "failed" || task.status === "cancelled";
+/** Retry only makes sense for terminal-but-not-success runs that are not already recovered or unverified. */
+export function canRetryRun(task: AgentTask, context?: RunRecoveryContext): boolean {
+  return resolveRunRecovery(task, context).allowRetry;
 }
 
 // Re-runs one specific past run. Shared by the execution log's rows and the

@@ -778,6 +778,85 @@ describe("execution log past runs", () => {
     expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument();
   });
 
+  it("shows completed-takeover prompt and read-only view action without retry in zh-Hans", () => {
+    const failed = makeTask({
+      id: "task-failed",
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      is_leader_task: true,
+      completed_at: "2026-06-08T08:05:00Z",
+      created_at: "2026-06-08T08:04:00Z",
+    });
+    const takeover = makeTask({
+      id: "task-takeover",
+      status: "completed",
+      completed_at: "2026-06-08T08:06:00Z",
+      created_at: "2026-06-08T08:05:01Z",
+      attribution: {
+        source: "delegation",
+        precise: true,
+        evidence: { kind: "delegated_failure", ref_id: failed.id },
+      },
+    });
+    const client = new ApiClient("https://api.example.test");
+    setApiInstance(client);
+    const rerunSpy = vi.spyOn(client, "rerunIssue").mockResolvedValue({} as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [failed, takeover]);
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection
+          issueId="issue-1"
+          identifier="PERS-5"
+          issueStatus="done"
+          issueStatusCategory="done"
+        />
+      </QueryClientProvider>,
+      { locale: "zh-Hans" },
+    );
+
+    expect(screen.getByText("任务已完成，无需重试")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看接手记录" }));
+    expect(rerunSpy).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it("shows interrupted prompt and read-only view action when linkage evidence is insufficient", () => {
+    const legacyFailed = makeTask({
+      id: "task-legacy",
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      completed_at: "2026-06-08T08:05:00Z",
+      created_at: "2026-06-08T08:04:00Z",
+    });
+    const client = new ApiClient("https://api.example.test");
+    setApiInstance(client);
+    const rerunSpy = vi.spyOn(client, "rerunIssue").mockResolvedValue({} as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [legacyFailed]);
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection
+          issueId="issue-1"
+          identifier="PERS-5"
+          issueStatus="done"
+          issueStatusCategory="done"
+        />
+      </QueryClientProvider>,
+      { locale: "zh-Hans" },
+    );
+
+    expect(screen.getByText("本次运行已中断")).toBeInTheDocument();
+    expect(screen.queryByText("任务已完成，无需重试")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看运行记录" }));
+    expect(rerunSpy).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
 });
 
 describe("IssueRunsTotal pricing", () => {

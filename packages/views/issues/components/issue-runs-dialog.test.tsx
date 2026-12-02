@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentTask, TaskUsage } from "@multica/core/types";
+import type { AgentTask, IssueStatusCategory, TaskUsage } from "@multica/core/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
@@ -62,7 +62,11 @@ function usage(overrides: Partial<TaskUsage> = {}): TaskUsage {
   };
 }
 
-function open(tasks: AgentTask[], locale?: "zh-Hans") {
+function open(
+  tasks: AgentTask[],
+  locale?: "zh-Hans",
+  issue?: { status?: string; statusCategory?: IssueStatusCategory },
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], tasks);
   return renderWithI18n(
@@ -73,6 +77,8 @@ function open(tasks: AgentTask[], locale?: "zh-Hans") {
         issueId="issue-1"
         identifier="MUL-7680"
         issueTitle="Issue wakeups v2"
+        issueStatus={issue?.status}
+        issueStatusCategory={issue?.statusCategory}
       />
     </QueryClientProvider>,
     { locale },
@@ -439,5 +445,52 @@ describe("IssueRunsDialog", () => {
 
     expect(screen.getByRole("heading", { name: "运行记录" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "今天" })).toBeInTheDocument();
+  });
+
+  it("hides retry and surfaces read-only view entries for taken-over and unlinked failures", () => {
+    const failedTakenOver = makeTask({
+      id: "task-failed",
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      is_leader_task: true,
+      started_at: "2026-09-27T09:00:00",
+      completed_at: "2026-09-27T09:01:00",
+      created_at: "2026-09-27T09:00:00",
+    });
+    const takeover = makeTask({
+      id: "task-takeover",
+      status: "completed",
+      started_at: "2026-09-27T09:02:00",
+      completed_at: "2026-09-27T09:03:00",
+      created_at: "2026-09-27T09:02:00",
+      attribution: {
+        source: "delegation",
+        precise: true,
+        evidence: { kind: "delegated_failure", ref_id: failedTakenOver.id },
+      },
+    });
+    const unlinkedLegacy = makeTask({
+      id: "task-unlinked",
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      started_at: "2026-09-27T09:04:00",
+      completed_at: "2026-09-27T09:05:00",
+      created_at: "2026-09-27T09:04:00",
+    });
+
+    open([failedTakenOver, takeover, unlinkedLegacy], "zh-Hans", {
+      status: "done",
+      statusCategory: "done",
+    });
+
+    expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看接手记录" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看运行记录" })).toBeInTheDocument();
+
+    for (const toggle of screen.getAllByRole("button", { name: "运行详情" })) {
+      fireEvent.click(toggle);
+    }
+    expect(screen.getByText("失败 · 任务已完成，无需重试")).toBeInTheDocument();
+    expect(screen.getByText("失败 · 本次运行已中断")).toBeInTheDocument();
   });
 });

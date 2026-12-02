@@ -49,6 +49,18 @@
     "show_earlier_many": "Показать ещё {{count}} предыдущих шагов",
     "show_earlier_other": "Показать ещё {{count}} предыдущих шагов"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "Задача завершена, повторный запуск не нужен",
+    "takeover_completed": "Координатор принял задачу, повторный запуск не нужен",
+    "takeover_queued": "Координатор уведомлен",
+    "takeover_running": "Координатор обрабатывает",
+    "retry_queued": "Повторный запуск запланирован",
+    "retry_running": "Повторный запуск",
+    "retry_completed": "Автоматический повтор завершен",
+    "insufficient_evidence": "Этот запуск был прерван",
+    "view_takeover": "Посмотреть передачу",
+    "view_run_log": "Посмотреть журнал запуска"
+  },
   "working_filter_error": {
     "title": "Не удалось загрузить задачи с работающими агентами"
   },

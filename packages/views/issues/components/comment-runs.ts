@@ -1,6 +1,12 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
+import {
+  resolveRunRecovery,
+  sameRunRecovery,
+  type IssueStatusRef,
+  type RunRecoveryState,
+} from "./run-recovery";
 
 export interface CommentRun {
   task: AgentTask;
@@ -9,6 +15,10 @@ export interface CommentRun {
   anchorCommentId?: string;
   /** The comment already contains this run's reply; only append its activity. */
   hasReply: boolean;
+  /** Non-default recovery state derived from direct linkage and issue status. */
+  recovery?: RunRecoveryState;
+  /** Published reply comment ID of `recovery.relatedTask`, when present in timeline. */
+  recoveryTargetCommentId?: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -52,6 +62,7 @@ export function buildCommentRunView(
   tasks: readonly AgentTask[],
   timeline: readonly TimelineEntry[],
   previous = new Map<string, CommentRun[]>(),
+  issue?: IssueStatusRef | null,
 ): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[] } {
   // Quick create owns the issue's creation, not a turn inside the issue. The
   // backend links that task to the issue after success so it remains available
@@ -157,8 +168,21 @@ export function buildCommentRunView(
       for (const output of topLevelOutputs.get(task.id) ?? []) parents.set(output.id, anchorId);
       parents.set(reply.id, anchorId);
     }
-    placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply });
+    const recovery = resolveRunRecovery(task, { tasks: inlineTasks, issue });
+    const placement: CommentRun = {
+      task,
+      commentId: reply?.id ?? anchorId,
+      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined,
+      hasReply: !!reply,
+    };
+    if (recovery.kind !== "none") {
+      placement.recovery = recovery;
+      if ("relatedTask" in recovery) {
+        const targetCommentId = replies.get(recovery.relatedTask.id)?.id;
+        if (targetCommentId) placement.recoveryTargetCommentId = targetCommentId;
+      }
+    }
+    placements.push(placement);
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -195,7 +219,12 @@ export function buildCommentRunView(
   for (const [root, rows] of grouped) {
     const prior = previous.get(root);
     if (prior?.length === rows.length && rows.every((row, i) =>
-      row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply)) {
+      row.task === prior[i]!.task
+      && row.commentId === prior[i]!.commentId
+      && row.anchorCommentId === prior[i]!.anchorCommentId
+      && row.hasReply === prior[i]!.hasReply
+      && sameRunRecovery(row.recovery, prior[i]!.recovery)
+      && row.recoveryTargetCommentId === prior[i]!.recoveryTargetCommentId)) {
       grouped.set(root, prior);
     }
   }

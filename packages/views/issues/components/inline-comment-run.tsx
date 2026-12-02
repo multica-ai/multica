@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { AlertCircle, ArrowUpRight, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -9,10 +9,10 @@ import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issu
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useCancelIssueRun, useRetryIssueRun } from "@multica/core/issues/mutations";
-import { issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 import { dispatchReasonCode } from "@multica/core/api";
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentTask, IssueStatusCategory, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -34,6 +34,7 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
 import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun } from "./comment-runs";
+import { resolveRunRecovery, runRecoveryLabel, runRecoveryViewLabel } from "./run-recovery";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
 
@@ -132,7 +133,52 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
-export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false }: {
+export function RelatedRunTranscriptDialog({
+  task,
+  open,
+  onOpenChange,
+  finalFocus,
+}: {
+  task: AgentTask;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  finalFocus: boolean;
+}) {
+  const { t } = useT("issues");
+  const { getActorName } = useActorName();
+  const isLive = isActiveCommentRun(task);
+  const { data, isPending, isError, refetch } = useTaskMessages(task.id, isLive, open);
+  const items = useMemo(() => buildTimeline(data ?? []), [data]);
+  const agentName = getActorName("agent", task.agent_id);
+  if (!open) return null;
+  return (
+    <AgentTranscriptDialog
+      open
+      onOpenChange={onOpenChange}
+      task={task}
+      items={items}
+      agentName={agentName}
+      isLive={isLive}
+      finalFocus={finalFocus}
+      contentState={
+        isPending ? (
+          <p role="status" className="text-body text-muted-foreground">
+            {t(($) => $.inline_run.loading)}
+          </p>
+        ) : isError ? (
+          <div role="alert" className="text-body text-destructive">
+            {t(($) => $.inline_run.load_failed)}
+            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>
+              {t(($) => $.inline_run.try_again)}
+            </button>
+          </div>
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, onJumpToComment, issueStatus, issueStatusCategory }: {
   run: CommentRun;
   className?: string;
   viewState?: InlineCommentRunState;
@@ -142,6 +188,11 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   replyTo?: ReactNode;
   /** The run's reply is only its failure notice, which this block stands in for. */
   replacesFailureNotice?: boolean;
+  /** Scroll to and highlight a related comment or run slot in the timeline. */
+  onJumpToComment?: (commentId: string) => void;
+  /** Optional owning issue status when `run.recovery` is not precomputed. */
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
 }) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
@@ -153,10 +204,36 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
-  // One label says how the run ended (MUL-7692). The raw error stays
-  // reachable: on hover, or in view when someone has to fix a setting.
-  const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
+  const { data: cachedIssueTasks } = useQuery({
+    ...issueTasksOptions(task.issue_id),
+    enabled: false,
+  });
+  const recovery = useMemo(
+    () =>
+      run.recovery ??
+      resolveRunRecovery(task, {
+        tasks: cachedIssueTasks,
+        issue: issueStatus
+          ? { id: task.issue_id, status: issueStatus, status_category: issueStatusCategory }
+          : null,
+      }),
+    [run.recovery, task, cachedIssueTasks, issueStatus, issueStatusCategory],
+  );
+  const recoveryLabel = ended ? runRecoveryLabel(recovery, t) : null;
+  const recoveryViewLabel = ended ? runRecoveryViewLabel(recovery, t) : null;
+  const relatedTask = "relatedTask" in recovery ? recovery.relatedTask : undefined;
+  const [relatedLogOpen, setRelatedLogOpen] = useState(false);
+  const [relatedLogFromKeyboard, setRelatedLogFromKeyboard] = useState(false);
+  // One label says how the run ended (MUL-7692). When recovery evidence or
+  // insufficient linkage governs the prompt, surface that prompt first while
+  // keeping the raw diagnostic reachable on hover and in the full log.
+  const outcomeLabel = ended ? runOutcomeLabel(task, tAgents) : null;
+  const statusText = recoveryLabel ?? outcomeLabel ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
+  const tooltipDetails = [
+    outcomeLabel && outcomeLabel !== statusText ? outcomeLabel : null,
+    rawError && rawError !== statusText ? rawError : null,
+  ].filter((detail): detail is string => Boolean(detail));
   const needsAction = failureNeedsAction(task);
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
@@ -255,11 +332,13 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           showProgress && "sr-only")}
           role="status" data-run-status>
           <TaskStatusIcon status={cancelled ? "cancelled" : task.status} />
-          {rawError && rawError !== statusText && !needsAction ? <Tooltip>
+          {tooltipDetails.length > 0 && !needsAction ? <Tooltip>
             <TooltipTrigger render={<span className="truncate">{statusText}</span>} />
             <TooltipContent side="top" className="flex-col items-start">
               <span>{statusText}</span>
-              <span className="break-all font-mono text-muted-foreground">{rawError}</span>
+              {tooltipDetails.map((detail) => (
+                <span key={detail} className="break-all font-mono text-muted-foreground">{detail}</span>
+              ))}
             </TooltipContent>
           </Tooltip> : <TruncatedTooltip content={statusText} focusable={!showProgress}>
             <span className="truncate">{statusText}</span>
@@ -282,13 +361,38 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
         <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
         {hasTranscript && fullLogButton}
         {stopButton}
-        {(!hasReply || replacesFailureNotice) && ended && <Button
-          size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
-          onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
-            dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
-          ) })}>
-          <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
-        </Button>}
+        {(!hasReply || replacesFailureNotice) && ended && (recovery.allowRetry ? (
+          <Button
+            size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
+            onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
+              dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
+            ) })}>
+            <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
+          </Button>
+        ) : recoveryViewLabel ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")}
+            aria-haspopup={relatedTask ? undefined : "dialog"}
+            onClick={(event) => {
+              if (relatedTask) {
+                const targetId = run.recoveryTargetCommentId ?? relatedTask.id;
+                if (onJumpToComment && typeof document !== "undefined" && document.getElementById(`comment-${targetId}`)) {
+                  onJumpToComment(targetId);
+                  return;
+                }
+                setRelatedLogFromKeyboard(event.detail === 0);
+                setRelatedLogOpen(true);
+                return;
+              }
+              openFullLog(event);
+            }}>
+            {relatedTask ? <ArrowUpRight /> : <ScrollText />}
+            <span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{recoveryViewLabel}</span>
+          </Button>
+        ) : null)}
       </div>
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
@@ -312,6 +416,14 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
         </div>}
       </div>
       {transcript}
+      {relatedTask && (
+        <RelatedRunTranscriptDialog
+          task={relatedTask}
+          open={relatedLogOpen}
+          onOpenChange={setRelatedLogOpen}
+          finalFocus={relatedLogFromKeyboard}
+        />
+      )}
     </section>
   );
 }

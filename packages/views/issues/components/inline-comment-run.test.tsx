@@ -502,6 +502,109 @@ describe("InlineCommentRun", () => {
     expect(screen.getByText("Cancelled")).toBeInTheDocument();
   });
 
+  it("shows Chinese completed-takeover prompt and view action without executing a rerun", async () => {
+    const failedId = "5b3f9e2d-8a1c-4f3b-9d2e-123456789abd";
+    const takeoverId = "6c4a0f3e-9b2d-4a4c-8e3f-123456789abe";
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: takeoverId, issue_id: "issue", seq: 1, type: "text", content: "Handoff complete." },
+    ]);
+    const failed = task({
+      id: failedId,
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      error: "devin session/prompt failed (empty_response)",
+      is_leader_task: true,
+      completed_at: "2026-09-07T00:01:23Z",
+    });
+    const takeover = task({
+      id: takeoverId,
+      status: "completed",
+      completed_at: "2026-09-07T00:02:00Z",
+      attribution: {
+        source: "delegation",
+        precise: true,
+        evidence: { kind: "delegated_failure", ref_id: failed.id },
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const onJumpToComment = vi.fn();
+
+    const view = (showTarget: boolean) => (
+      <TooltipProvider>
+        <QueryClientProvider client={client}>
+          {showTarget && <div id="comment-takeover-reply">Takeover reply</div>}
+          <InlineCommentRun
+            run={{
+              task: failed,
+              commentId: "notice-1",
+              hasReply: true,
+              recovery: {
+                kind: "takeover_completed_issue_done",
+                relatedTask: takeover,
+                allowRetry: false,
+              },
+              recoveryTargetCommentId: "takeover-reply",
+            }}
+            replacesFailureNotice
+            onJumpToComment={onJumpToComment}
+          />
+        </QueryClientProvider>
+      </TooltipProvider>
+    );
+    const rendered = renderWithI18n(view(true), { locale: "zh-Hans" });
+
+    expect(screen.getByText("任务已完成，无需重试")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看接手记录" }));
+    expect(onJumpToComment).toHaveBeenCalledWith("takeover-reply");
+    expect(api.rerunIssue).not.toHaveBeenCalled();
+
+    // When the target comment is not mounted, viewing opens the takeover transcript dialog read-only.
+    rendered.rerender(view(false));
+    fireEvent.click(screen.getByRole("button", { name: "查看接手记录" }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript"));
+    expect(api.listTaskMessages).toHaveBeenCalledWith(takeoverId);
+    expect(api.rerunIssue).not.toHaveBeenCalled();
+  });
+
+  it("shows Chinese interrupted prompt and read-only view action when linkage evidence is insufficient", async () => {
+    const legacyId = "7d5b1a4f-0c3e-4b5d-9f4a-123456789abf";
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    const legacyFailed = task({
+      id: legacyId,
+      status: "failed",
+      failure_reason: "agent_error.unknown",
+      error: "empty_response",
+      completed_at: "2026-09-07T00:01:23Z",
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(issueKeys.tasks("issue"), [legacyFailed]);
+
+    renderWithI18n(
+      <TooltipProvider>
+        <QueryClientProvider client={client}>
+          <InlineCommentRun
+            run={{ task: legacyFailed, commentId: "notice-legacy", hasReply: true }}
+            replacesFailureNotice
+            issueStatus="done"
+            issueStatusCategory="done"
+          />
+        </QueryClientProvider>
+      </TooltipProvider>,
+      { locale: "zh-Hans" },
+    );
+
+    expect(screen.getByText("本次运行已中断")).toBeInTheDocument();
+    expect(screen.queryByText("任务已完成，无需重试")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看运行记录" }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript"));
+    expect(api.listTaskMessages).toHaveBeenCalledWith(legacyId);
+    expect(api.rerunIssue).not.toHaveBeenCalled();
+  });
+
   describe("cut-off status text", () => {
     // jsdom has no layout or Tailwind: make every `truncate` element report
     // clipped overflow, as the sr-only status line does while a run is live.

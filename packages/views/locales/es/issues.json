@@ -45,6 +45,18 @@
     "show_earlier_one": "Mostrar {{count}} paso anterior",
     "show_earlier_other": "Mostrar {{count}} pasos anteriores"
   },
+  "run_recovery": {
+    "takeover_completed_issue_done": "Incidencia completada, no hace falta reintentar",
+    "takeover_completed": "El coordinador asumió el control, no hace falta reintentar",
+    "takeover_queued": "Coordinador notificado",
+    "takeover_running": "El coordinador está procesando",
+    "retry_queued": "Reintento programado",
+    "retry_running": "Reintentando",
+    "retry_completed": "Reintento automático completado",
+    "insufficient_evidence": "Esta ejecución se interrumpió",
+    "view_takeover": "Ver relevo",
+    "view_run_log": "Ver registro de ejecución"
+  },
   "status_catalog_error": {
     "title": "No se ha podido cargar la lista de estados",
     "hint": "Las tareas no se pueden mostrar hasta que carguen los estados.",

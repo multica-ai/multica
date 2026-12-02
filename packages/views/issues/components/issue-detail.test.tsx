@@ -23,6 +23,7 @@ import { useSubIssuesCollapseStore } from "@multica/core/issues/stores/sub-issue
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import { getTestResources } from "../../test/i18n";
 
 const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
@@ -2266,6 +2267,99 @@ describe("IssueDetail (shared)", () => {
       await screen.findByText("Retrying after the deploy");
       await waitFor(() => expect(container.querySelector(`#comment-failure-notice [data-run-id="${task.id}"]`)).not.toBeNull());
       expectStatedOnce(container.querySelector("#comment-failure-notice") as HTMLElement);
+    });
+
+    it("shows completed-takeover prompt and jumps to handoff reply without rerunning", async () => {
+      const root = mockTimeline[0]!;
+      const failed = failedRun({
+        id: "task-failed-takeover",
+        failure_reason: "agent_error.unknown",
+        error: "devin session/prompt failed (empty_response)",
+        is_leader_task: true,
+        squad_id: "squad-1",
+        trigger_comment_id: root.id,
+        delivered_comment_ids: [root.id],
+      });
+      const takeover = failedRun({
+        id: "task-takeover-done",
+        status: "completed",
+        failure_reason: undefined,
+        error: null,
+        created_at: "2026-01-18T00:13:00Z",
+        completed_at: "2026-01-18T00:13:30Z",
+        trigger_comment_id: root.id,
+        delivered_comment_ids: [root.id],
+        attribution: {
+          source: "delegation",
+          precise: true,
+          delegated_from_task_id: failed.id,
+          evidence: { kind: "delegated_failure", ref_id: failed.id },
+        },
+      });
+      const takeoverReply: TimelineEntry = {
+        ...root,
+        id: "comment-takeover-reply",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        parent_id: root.id,
+        content: "协调者已完成接手处理",
+        created_at: "2026-01-18T00:13:25Z",
+        updated_at: "2026-01-18T00:13:25Z",
+        source_task_id: takeover.id,
+      };
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, status: "done", status_category: "done" });
+      mockApiObj.listTimeline.mockResolvedValue([root, notice(failed, root.id), takeoverReply]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([failed, takeover]);
+      const queryClient = createTestQueryClient();
+      const { container } = render(
+        <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(container.querySelector("#comment-failure-notice [data-run-id]")).not.toBeNull());
+      const slot = container.querySelector("#comment-failure-notice") as HTMLElement;
+      expect(within(slot).getByText("任务已完成，无需重试")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+
+      fireEvent.click(within(slot).getByRole("button", { name: "查看接手记录" }));
+      await waitFor(() =>
+        expect(hasHighlightedCommentBackground(container.querySelector("#comment-comment-takeover-reply"))).toBe(true),
+      );
+      expect(mockApiObj.rerunIssue).not.toHaveBeenCalled();
+    });
+
+    it("shows interrupted prompt and read-only view when done issue lacks direct takeover evidence", async () => {
+      const root = mockTimeline[0]!;
+      const failed = failedRun({
+        id: "task-unlinked-failed",
+        failure_reason: "agent_error.unknown",
+        error: "devin session/prompt failed (empty_response)",
+        trigger_comment_id: root.id,
+        delivered_comment_ids: [root.id],
+      });
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, status: "done", status_category: "done" });
+      mockApiObj.listTimeline.mockResolvedValue([root, notice(failed, root.id)]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([failed]);
+      const queryClient = createTestQueryClient();
+      const { container } = render(
+        <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(container.querySelector("#comment-failure-notice [data-run-id]")).not.toBeNull());
+      const slot = container.querySelector("#comment-failure-notice") as HTMLElement;
+      expect(within(slot).getByText("本次运行已中断")).toBeInTheDocument();
+      expect(within(slot).queryByText("任务已完成，无需重试")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "重试运行" })).not.toBeInTheDocument();
+
+      fireEvent.click(within(slot).getByRole("button", { name: "查看运行记录" }));
+      expect(mockApiObj.rerunIssue).not.toHaveBeenCalled();
     });
 
     // A task_failed notification names the task (MUL-9340); the run renders

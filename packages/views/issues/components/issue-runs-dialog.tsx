@@ -5,9 +5,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
-import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
+import { ArrowRight, ArrowUpRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentTask, IssueStatusCategory } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
@@ -47,6 +47,13 @@ import {
 } from "./issue-run-timeline";
 import { RunCumulativeChart } from "./issue-runs-cumulative-chart";
 import { canRetryRun, RetryRunButton } from "./retry-run-button";
+import { isActiveCommentRun } from "./comment-runs";
+import {
+  resolveRunRecovery,
+  runRecoveryLabel,
+  runRecoveryViewLabel,
+  type IssueStatusRef,
+} from "./run-recovery";
 import { RunTriggerLabel } from "./run-trigger-label";
 import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-labels";
 
@@ -120,6 +127,8 @@ type IssueRunsDialogProps = {
   issueId: string;
   identifier: string;
   issueTitle?: string;
+  issueStatus?: string;
+  issueStatusCategory?: IssueStatusCategory;
   hasChildren?: boolean;
   includeDescendants?: boolean;
 };
@@ -137,12 +146,17 @@ function IssueRunsDialogContent({
   issueId,
   identifier,
   issueTitle,
+  issueStatus,
+  issueStatusCategory,
   hasChildren = false,
   includeDescendants = false,
 }: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
   const { t } = useT("issues");
   const [includeChildren, setIncludeChildren] = useState(includeDescendants);
   const scopeLabelId = useId();
+  const issueRef: IssueStatusRef | null = issueStatus
+    ? { id: issueId, status: issueStatus, status_category: issueStatusCategory }
+    : null;
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
   );
@@ -212,7 +226,13 @@ function IssueRunsDialogContent({
             {/* `min-h-0`: the dialog is a flex column; without it this flex
                 item sizes to its content and the list never scrolls. */}
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
-              <RunDayList timeline={timeline} issueId={issueId} showIssue={includeChildren} />
+              <RunDayList
+                timeline={timeline}
+                tasks={tasks}
+                issue={issueRef}
+                issueId={issueId}
+                showIssue={includeChildren}
+              />
               <div className="mt-4 space-y-1 text-micro text-muted-foreground">
                 {unmapped.length > 0 && (
                   <p>{t(($) => $.runs_timeline.note_unmapped, { models: unmapped.join(", ") })}</p>
@@ -793,7 +813,19 @@ const COL = {
   toggle: "w-6 shrink-0",
 } as const;
 
-function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; issueId: string; showIssue: boolean }) {
+function RunDayList({
+  timeline,
+  tasks,
+  issue,
+  issueId,
+  showIssue,
+}: {
+  timeline: RunTimeline;
+  tasks: readonly AgentTask[];
+  issue?: IssueStatusRef | null;
+  issueId: string;
+  showIssue: boolean;
+}) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -853,7 +885,15 @@ function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; i
               </span>
             </div>
             {group.runs.map((run) => (
-              <RunListRow key={run.task.id} run={run} issueId={run.task.issue_id || issueId} showIssue={showIssue} costWidth={costWidth} />
+              <RunListRow
+                key={run.task.id}
+                run={run}
+                tasks={tasks}
+                issue={issue}
+                issueId={run.task.issue_id || issueId}
+                showIssue={showIssue}
+                costWidth={costWidth}
+              />
             ))}
           </section>
         );
@@ -874,7 +914,21 @@ function useStatusReason(task: AgentTask): string | null {
   return [cancelledBy, reason].filter(Boolean).join(" · ") || null;
 }
 
-function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; issueId: string; showIssue: boolean; costWidth: string }) {
+function RunListRow({
+  run,
+  tasks,
+  issue,
+  issueId,
+  showIssue,
+  costWidth,
+}: {
+  run: TimelineRun;
+  tasks: readonly AgentTask[];
+  issue?: IssueStatusRef | null;
+  issueId: string;
+  showIssue: boolean;
+  costWidth: string;
+}) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -882,8 +936,14 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   const [expanded, setExpanded] = useState(false);
   const trigger = useTriggerText(run.task);
   const statusLabel = useStatusLabel(run.task.status);
-  const reason = useStatusReason(run.task);
+  const baseReason = useStatusReason(run.task);
   const task = run.task;
+  const recoveryContext = { tasks, issue };
+  const recovery = resolveRunRecovery(task, recoveryContext);
+  const recoveryLabel = runRecoveryLabel(recovery, t);
+  const recoveryViewLabel = runRecoveryViewLabel(recovery, t);
+  const relatedTask = "relatedTask" in recovery ? recovery.relatedTask : undefined;
+  const reason = recoveryLabel ?? baseReason;
   const time = new Intl.DateTimeFormat(locale, {
     hour: "2-digit",
     minute: "2-digit",
@@ -991,9 +1051,22 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             task={task}
             agentName={agentName}
             isLive={task.status === "running"}
-            title={t(($) => $.execution_log.transcript_tooltip)}
+            title={
+              recovery.kind === "insufficient_evidence" && recoveryViewLabel
+                ? recoveryViewLabel
+                : t(($) => $.execution_log.transcript_tooltip)
+            }
           />
-          {canRetryRun(task) && <RetryRunButton task={task} issueId={issueId} />}
+          {relatedTask && recoveryViewLabel && (
+            <TranscriptButton
+              task={relatedTask}
+              agentName={getActorName("agent", relatedTask.agent_id)}
+              isLive={isActiveCommentRun(relatedTask)}
+              title={recoveryViewLabel}
+              icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+            />
+          )}
+          {canRetryRun(task, recoveryContext) && <RetryRunButton task={task} issueId={issueId} />}
         </span>
         <span className={cn(COL.toggle, "flex justify-end")}>
           <DeferredTooltip

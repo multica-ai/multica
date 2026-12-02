@@ -35,6 +35,8 @@ interface TranscriptButtonProps {
   isLive?: boolean;
   className?: string;
   title?: string;
+  /** Optional glyph override for the trigger icon button (defaults to ScrollText). */
+  icon?: React.ReactNode;
   renderButton?: boolean;
   open?: boolean;
   /**
@@ -78,6 +80,7 @@ export function TranscriptButton({
   isLive = false,
   className,
   title = "View transcript",
+  icon,
   renderButton = true,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
@@ -189,7 +192,7 @@ export function TranscriptButton({
             {loading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <ScrollText className="h-3.5 w-3.5" />
+              icon ?? <ScrollText className="h-3.5 w-3.5" />
             )}
           </TooltipTrigger>
           <TooltipContent>{title}</TooltipContent>
