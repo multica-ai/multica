@@ -104,6 +104,77 @@ func TestStopHermesTaskGatewayRejectsHostState(t *testing.T) {
 	if err := StopHermesTaskGateway(cfg, home); err == nil || !strings.Contains(err.Error(), "non-local") {
 		t.Fatalf("cleanup through host PID link = %v, want refusal", err)
 	}
+	if err := StopHermesTaskGateway(cfg, host); err != nil {
+		t.Fatalf("cleanup for a different home = %v, want no invocation", err)
+	}
+}
+
+func TestStopHermesTaskGatewayHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wantCalls int
+		wantError string
+	}{
+		{name: "handoff", wantCalls: 2},
+		{name: "released", wantCalls: 1},
+		{name: "stuck", wantCalls: 2, wantError: "stop task Hermes gateway: exit status 1"},
+		{name: "foreign", wantCalls: 1, wantError: "non-local gateway.lock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, tools := t.TempDir(), t.TempDir()
+			record := filepath.Join(tools, "invocations")
+			path := filepath.Join(tools, "hermes")
+			lock := filepath.Join(home, "gateway.lock")
+			foreignLock := filepath.Join(tools, "foreign.lock")
+			for _, state := range []string{lock, foreignLock} {
+				if err := os.WriteFile(state, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The first preflight sees the previous run still shutting down.
+			// Drive its release by the stop attempts so test scheduling cannot
+			// turn the regression into a successful first attempt.
+			writeTestExecutable(t, path, []byte(`#!/bin/sh
+set -eu
+test "$*" = "--profile default gateway stop --yes"
+if [ -f "$RECORD" ] && [ "$SCENARIO" = handoff ]; then
+    printf 'stop\n' >> "$RECORD"
+    rm "$HERMES_HOME/gateway.lock"
+    exit 0
+fi
+printf 'stop\n' >> "$RECORD"
+case "$SCENARIO" in
+    released) rm "$HERMES_HOME/gateway.lock";;
+    foreign)
+        rm "$HERMES_HOME/gateway.lock"
+        ln -s "$FOREIGN_LOCK" "$HERMES_HOME/gateway.lock";;
+esac
+printf 'Error: Gateway stop was not confirmed; a gateway may still be running.\n' >&2
+exit 1
+`))
+			cfg := Config{ExecutablePath: path, Logger: slog.Default(), Env: map[string]string{
+				"HERMES_HOME": home, "RECORD": record, "SCENARIO": tc.name, "FOREIGN_LOCK": foreignLock,
+			}}
+			err := StopHermesTaskGateway(cfg, home)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("next run could not pass gateway preflight: %v", err)
+				}
+				if err := StopHermesTaskGateway(cfg, home); err != nil {
+					t.Fatalf("sequential preflight after shutdown: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("stop error = %v, want %q", err, tc.wantError)
+			}
+			got, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := strings.Repeat("stop\n", tc.wantCalls); string(got) != want {
+				t.Fatalf("stop invocations = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestStopHermesTaskGatewayLegacyFlag(t *testing.T) {
