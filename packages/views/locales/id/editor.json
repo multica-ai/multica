@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "Gagal mengambil tautan unduhan. Coba lagi sesaat lagi.",
+    "preparing_download": "Menyiapkan file...",
+    "download_ready": "{{filename}} siap",
+    "save_file": "Simpan",
     "copy_contents": "Salin isi",
     "contents_copied": "Isi disalin",
     "copy_failed": "Tidak dapat menyalin isi",
@@ -64,6 +67,7 @@
     "preview_too_large": "Berkas terlalu besar untuk dipratinjau. Silakan unduh.",
     "preview_unsupported": "Jenis berkas ini tidak dapat dipratinjau.",
     "close": "Tutup",
+    "back": "Kembali",
     "open_in_new_tab": "Buka di tab baru",
     "remove": "Hapus lampiran",
     "previous": "Sebelumnya",
@@ -151,7 +155,6 @@
     "in_progress": "Mengunggah…",
     "interrupted": "Unggahan terputus — berkas tidak tersimpan. Lampirkan lagi.",
     "remove": "Hapus",
-    "uploading_label": "Mengunggah {{filename}}…",
     "failed_label": "Gagal mengunggah {{filename}}"
   },
   "title_editor": {

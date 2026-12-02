@@ -104,7 +104,6 @@
     "members_optional": "(opsional)",
     "members_hint": "Leader dapat mendelegasikan sub-tugas ke anggota ini.",
     "members_placeholder": "Tambahkan agent atau anggota ruang kerja",
-    "members_selected_count_other": "{{count}} dipilih",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Hapus {{name}}",
     "picker_search_placeholder": "Cari agent dan anggota...",
@@ -203,7 +202,6 @@
     "toast_link_subissues_all_failed": "Gagal menautkan sub-tugas",
     "toast_link_subissues_partial": "Gagal menautkan {{failed}} dari {{total}} sub-tugas",
     "toast_link_labels_failed": "Gagal melampirkan label",
-    "toast_set_properties_failed": "Tidak dapat menyetel {{count}} nilai properti khusus",
     "unavailable_property_removed": "Properti khusus yang tidak tersedia telah dihapus dari draf. Tinjau sebelum mengirim ulang.",
     "switch_to_agent": "Beralih ke Agent",
     "switch_to_agent_tooltip": "Beralih ke buat dengan agent — jelaskan dalam satu baris dan biarkan agent mencatatnya",
@@ -237,7 +235,6 @@
     },
     "agent": {
       "created_by": "Dibuat oleh",
-      "select_agent_aria": "Pilih agent",
       "pick_an_agent": "Pilih agent…",
       "all_actors": "Semua agent dan squad",
       "frequent_actors_aria": "Sering digunakan",

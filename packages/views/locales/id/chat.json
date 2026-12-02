@@ -34,7 +34,6 @@
     "placeholder_named": "Kirim pesan ke {{name}}…",
     "placeholder_default": "Mulai pesan…",
     "send_tooltip": "Kirim",
-    "queue_send_tooltip": "Antrekan pesan",
     "stop_tooltip": "Hentikan",
     "send_failed_toast": "Gagal mengirim pesan",
     "send_blocked_toast": "Pesan tidak terkirim — Anda tidak lagi memiliki izin untuk menggunakan agent ini",
@@ -124,16 +123,12 @@
     },
     "stop_dialog": {
       "title": "Hentikan eksekusi ini?",
-      "description_with_title": "Ini akan membatalkan eksekusi agent saat ini di \"{{title}}\". Output sebagian akan tetap ada di obrolan.",
-      "description_default": "Ini akan membatalkan eksekusi agent saat ini. Output sebagian akan tetap ada di obrolan.",
       "cancel": "Tetap jalankan",
       "confirm": "Hentikan eksekusi",
       "confirming": "Menghentikan..."
     },
     "delete_dialog": {
       "title": "Hapus obrolan",
-      "description_with_title": "\"{{title}}\" dan pesan-pesannya akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.",
-      "description_default": "Sesi obrolan ini dan pesan-pesannya akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.",
       "cancel": "Batal",
       "confirm": "Hapus",
       "confirming": "Menghapus..."
@@ -162,13 +157,7 @@
   },
   "empty_state": {
     "first_time_title": "Mengobrol dengan agent Anda",
-    "first_time_intro": "✨ Mereka mengenal ruang kerja Anda —",
-    "first_time_pillars": "tugas, proyek, skill",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Minta ringkasan, rencanakan hari Anda, atau serahkan tugas singkat.",
-    "returning_title_named": "Hai, saya {{name}}",
-    "returning_title_default": "Selamat datang di Multica",
-    "returning_subtitle": "Coba tanyakan",
     "chat_with_named": "Mengobrol dengan {{name}}"
   },
   "conversation_starters": {
@@ -248,7 +237,6 @@
     "you_prefix": "Anda: ",
     "no_messages": "Belum ada pesan",
     "no_response_preview": "Tidak ada balasan teks",
-    "quick_agents": "Agent yang sering digunakan",
     "add": "Tambah",
     "waiting": "Menunggu balasan",
     "pin": "Sematkan",

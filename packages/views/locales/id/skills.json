@@ -44,7 +44,6 @@
     "created": "Dibuat",
     "lock_tooltip": "Hanya-baca — hanya pembuat atau admin yang dapat mengedit",
     "unused": "— tidak digunakan",
-    "by_creator": "oleh {{name}}",
     "source_manual": "Dibuat secara manual",
     "source_runtime_named": "Dari {{name}}",
     "source_runtime_provider": "Dari runtime {{provider}}",
@@ -277,8 +276,6 @@
     "local": {
       "choose_folder": "Pilih folder",
       "choose_archive": "Pilih .skill / .zip",
-      "folder_label": "Folder",
-      "archive_label": "Arsip",
       "files_other": "{{count}} file",
       "missing_skill_md": "Folder ini bukan skill — tidak ada SKILL.md.",
       "too_large": "Skill ini terlalu besar untuk diimpor.",

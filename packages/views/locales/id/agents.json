@@ -4,7 +4,6 @@
     "new_agent": "Agent baru",
     "search": "Cari agent",
     "show_archived": "Tampilkan yang diarsipkan ({{count}}) →",
-    "of_total": "{{visible}} dari {{total}}",
     "list_load_failed": "Gagal memuat agent",
     "list_load_failed_default": "Terjadi kesalahan saat mengambil daftar agent.",
     "try_again": "Coba lagi",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Milik saya",
     "all": "Semua"
-  },
-  "sort": {
-    "label_recent": "Aktivitas terbaru",
-    "label_name": "Nama",
-    "label_runs": "Eksekusi terbanyak",
-    "label_created": "Baru dibuat"
   },
   "availability": {
     "all": "Semua",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "{{count}} agent lainnya"
   },
   "archived": {
-    "active_link": "Agent aktif",
     "title": "Agent yang diarsipkan"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "Tidak ada agent yang cocok dengan \"{{query}}\" pada filter ini.",
     "no_archived": "Belum ada agent yang diarsipkan.",
     "search_archived": "Tidak ada agent yang diarsipkan cocok dengan \"{{query}}\".",
-    "no_filter_match": "Tidak ada agent yang cocok dengan filter ini.",
-    "search_runtime_filtered": "Tidak ada agent di \"{{machine}}\" yang cocok dengan \"{{query}}\".",
-    "runtime_filtered": "Tidak ada agent di \"{{machine}}\"."
+    "no_filter_match": "Tidak ada agent yang cocok dengan filter ini."
   },
   "columns": {
     "agent": "Agent",
     "status": "Status",
     "workload": "Beban kerja",
     "runtime": "Runtime",
-    "activity_7d": "Aktivitas (7h)",
     "runs": "Eksekusi",
     "last_active": "Terakhir aktif",
     "model": "Model",
@@ -83,17 +72,12 @@
     "needs_runtime": "Butuh runtime",
     "no_description": "Tidak ada deskripsi",
     "fallback_runtime_cloud": "Cloud",
-    "fallback_runtime_local": "Lokal",
     "actions_aria": "Aksi baris",
     "task_count_other": "{{count}} eksekusi"
   },
   "activity_tooltip": {
-    "created_today": "Dibuat hari ini",
-    "created_days_ago_other": "Dibuat {{count}} hari yang lalu",
     "last_7_days": "7 hari terakhir",
-    "no_activity": "Tidak ada aktivitas",
-    "runs_other": "{{count}} eksekusi",
-    "failed_suffix": " · {{count}} gagal ({{percent}}%)"
+    "runs_other": "{{count}} eksekusi"
   },
   "row_actions": {
     "cancel_all_tasks": "Batalkan semua eksekusi",
@@ -169,33 +153,22 @@
     "qoder_execution_note": "Model, tool, dan skill diatur pada agent di Qoder Cloud Agents.",
     "section_access": "Akses",
     "section_properties": "Properti",
-    "section_details": "Detail",
-    "section_details_hint": "Informasi kepemilikan dan siklus hidup, hanya-baca.",
-    "section_integrations": "Integrasi",
     "prop_runtime": "Runtime",
     "prop_model": "Model",
     "prop_thinking": "Pemikiran",
     "prop_speed": "Kecepatan",
-    "prop_visibility": "Visibilitas",
     "prop_concurrency": "Konkurensi",
     "prop_owner": "Owner",
     "prop_created": "Dibuat",
-    "prop_updated": "Diperbarui",
     "avatar_label": "Avatar",
     "name_label": "Nama",
     "description_label": "Deskripsi",
-    "change_avatar_aria": "Ubah avatar",
-    "avatar_updated_toast": "Avatar berhasil diperbarui",
-    "avatar_upload_failed_toast": "Gagal mengunggah avatar",
     "rename_title": "Ubah nama agent",
-    "rename_placeholder": "Nama agent",
     "rename_required": "Nama wajib diisi",
-    "edit_description_title": "Edit deskripsi",
     "description_placeholder": "Apa yang dilakukan agent ini?",
     "cancel": "Batal"
   },
   "overview": {
-    "attention_title": "Eksekusi perlu perhatian",
     "attention_queued_other": "{{count}} eksekusi mengantre karena runtime tidak tersedia."
   },
   "sections": {
@@ -437,12 +410,7 @@
     "description_placeholder": "Apa yang dilakukan agent ini?",
     "access": {
       "private_title": "Hanya saya",
-      "private_desc": "Hanya Anda yang dapat menjalankan agent ini",
-      "public_title": "Dibagikan",
-      "public_desc": "Pilih siapa yang dapat menjalankan agent ini",
-      "public_workspace_option": "Semua orang di ruang kerja ini",
-      "public_members_group": "Orang tertentu",
-      "public_targets_empty_hint": "Pilih setidaknya satu opsi di bawah — jika tidak, agent akan tetap privat."
+      "private_desc": "Hanya Anda yang dapat menjalankan agent ini"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Milik saya",
@@ -456,7 +424,6 @@
     "runtime_no_results": "Tidak ada mesin yang cocok",
     "runtime_group_online": "{{online}}/{{total}} online",
     "duplicate_copy_suffix": " (Duplikat)",
-    "skill_attach_failed_toast": "Agent berhasil dibuat, tetapi gagal melampirkan skill: {{error}}",
     "squad_join_failed_toast": "Agent \"{{name}}\" berhasil dibuat tetapi tidak dapat bergabung ke squad: {{error}}. Anda dapat menambahkannya secara manual dari Anggota.",
     "instructions": {
       "label": "Instruksi",
@@ -475,10 +442,7 @@
     },
     "avatar": {
       "change_aria": "Ubah avatar",
-      "upload_aria": "Unggah avatar",
-      "remove_aria": "Hapus avatar",
-      "select_image_toast": "Silakan pilih berkas gambar.",
-      "upload_failed_toast": "Gagal mengunggah avatar"
+      "remove_aria": "Hapus avatar"
     }
   },
   "conversation_starters": {
@@ -526,8 +490,6 @@
       "char_count_other": "{{count}} karakter"
     },
     "env": {
-      "intro_readonly": "Disuntikkan ke proses agent saat dijalankan. Hanya owner dan admin ruang kerja yang dapat membaca atau mengedit nilainya; setiap tindakan menampilkan dan mengedit dicatat dalam log audit ruang kerja.",
-      "empty_readonly": "Belum ada variabel environment yang dikonfigurasi.",
       "intro_prefix": "Disuntikkan ke proses agent saat dijalankan (misalnya ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -728,18 +690,13 @@
       "empty_title": "Belum ada skill yang ditetapkan",
       "remove_failed_toast": "Gagal menghapus skill",
       "add_dialog_title": "Tambah skill",
-      "add_dialog_search_placeholder": "Cari skill",
       "add_dialog_empty": "Semua skill ruang kerja sudah ditetapkan.",
-      "add_dialog_no_match": "Tidak ada skill yang cocok dengan pencarian Anda.",
       "add_dialog_empty_partial": "Tidak ada lagi skill untuk ditambahkan — agent ini sudah memilikinya semua.",
       "add_dialog_saving": "Menambahkan…",
       "add_dialog_confirm_default": "Tambah",
       "add_dialog_confirm_other": "Tambah {{count}} skill",
       "add_dialog_cancel": "Batal",
       "add_failed_toast": "Gagal menambahkan skill"
-    },
-    "integrations": {
-      "members_note": "Lihat dan kelola saluran pesan di halaman agent."
     },
     "activity": {
       "status": {
@@ -826,33 +783,28 @@
   "access": {
     "section_title": "Siapa yang dapat menjalankan agent ini",
     "tooltip": "Akses · siapa yang boleh menjalankan agent ini",
-    "trigger_private": "Hanya saya",
-    "trigger_workspace": "Ruang Kerja",
     "scope_labels": {
       "workspace": "Ruang Kerja",
       "specific_people": "Orang tertentu",
       "owner_only": "Hanya owner"
     },
     "trigger_members_empty": "Orang tertentu",
-    "trigger_team": "Tim",
     "private_title": "Hanya saya",
     "private_desc": "Hanya Anda yang dapat menjalankan agent ini",
-    "shared_title": "Dibagikan",
-    "shared_desc": "Pilih ruang kerja atau orang tertentu yang dapat menjalankan agent ini",
     "shared_target_required": "Pilih setidaknya satu orang sebelum menyimpan.",
     "workspace_title": "Seluruh ruang kerja",
     "workspace_desc": "Semua anggota ruang kerja dapat menjalankan agent ini",
     "members_title": "Orang tertentu",
     "members_desc": "Anda dan orang yang Anda pilih dapat menjalankan agent ini",
     "team_title": "Publik untuk tim",
-    "team_desc": "Berikan akses ke seluruh tim",
-    "team_coming_soon": "Segera hadir",
     "members_group": "Orang",
-    "public_group": "Akses publik",
     "owner_only_readonly": "Hanya owner agent yang dapat mengubah siapa yang dapat menjalankan agent ini.",
     "members_empty": "Tidak ada anggota ruang kerja yang dapat dipilih",
     "composio_switch_hint": "Perhatian — agent ini mengaktifkan aplikasi yang terhubung. Membagikannya memungkinkan semua orang dengan akses menggunakan aplikasi tersebut melalui agent ini.",
-    "trigger_members_count_other": "{{count}} orang"
+    "trigger_members_count_other": "{{count}} orang",
+    "run_logs_title": "Log run",
+    "restrict_tool_details_label": "Batasi detail alat",
+    "restrict_tool_details_desc": "Hanya pemilik agent dan admin workspace yang dapat melihat input dan output alat dalam run-nya. Orang lain hanya melihat alat apa yang berjalan dan berapa lama."
   },
   "profile_card": {
     "unavailable": "Agent tidak tersedia",
@@ -917,7 +869,6 @@
     "copy_workdir": "Salin direktori kerja",
     "copy_project_directory": "Salin direktori proyek",
     "close": "Tutup",
-    "fact_created": "Dibuat {{time}}",
     "fact_took": "Memakan waktu {{duration}}",
     "details_input": "Input",
     "details_output": "Output",
@@ -1003,7 +954,12 @@
     "context_receipt_package": "Paket",
     "context_receipt_instruction_file_bytes": "Berkas instruksi: {{size}}",
     "context_receipt_skill_package_bytes": "Paket skill: {{size}}",
-    "context_receipt_other_file_bytes": "Berkas lainnya: {{size}}"
+    "context_receipt_other_file_bytes": "Berkas lainnya: {{size}}",
+    "tool_details_hidden_value": "Disembunyikan",
+    "tool_details_hidden_title": "Input dan output alat disembunyikan",
+    "tool_details_hidden_body": "Hanya pemilik agent ini dan admin workspace yang dapat melihatnya.",
+    "tool_details_hidden_toolbar": "Detail alat disembunyikan",
+    "tool_details_restricted_toolbar": "Detail alat hanya terlihat oleh pemilik dan admin"
   },
   "task_failure": {
     "cancelled_by_system": "Dibatalkan oleh sistem",

@@ -7,9 +7,6 @@
     "submit": "Buat ruang kerja",
     "submitting": "Membuat...",
     "errors": {
-      "slug_format": "Hanya huruf kecil, angka, dan tanda hubung",
-      "slug_taken": "URL ruang kerja itu sudah digunakan.",
-      "slug_reserved": "URL ruang kerja itu dicadangkan dan tidak dapat digunakan.",
       "slug_conflict_toast": "Pilih URL ruang kerja yang berbeda",
       "create_failed": "Gagal membuat ruang kerja"
     }
@@ -18,8 +15,7 @@
     "back": "Kembali",
     "log_out": "Keluar",
     "title": "Selamat datang di Multica",
-    "description": "Satu ruang kerja tempat Anda dan rekan tim AI Anda bekerja bersisian — mengambil tugas, meninggalkan komentar, berbagi konteks yang sama.",
-    "invite_hint": "Anda dapat mengundang rekan tim setelah ruang kerja Anda siap."
+    "description": "Satu ruang kerja tempat Anda dan rekan tim AI Anda bekerja bersisian — mengambil tugas, meninggalkan komentar, berbagi konteks yang sama."
   },
   "creation_disabled": {
     "title": "Pembuatan ruang kerja dinonaktifkan",

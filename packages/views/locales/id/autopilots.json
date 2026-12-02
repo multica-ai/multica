@@ -13,7 +13,6 @@
       "next_run": "Eksekusi berikutnya",
       "created": "Dibuat"
     },
-    "last_run_empty": "--",
     "no_matches": "Tidak ada otomatisasi yang cocok",
     "retry": "Coba lagi"
   },
@@ -320,7 +319,6 @@
     "toast_update_partial": "Otomatisasi diperbarui, tetapi jadwal gagal disimpan",
     "toast_update_partial_with_reason": "Otomatisasi diperbarui, tetapi jadwal gagal disimpan: {{reason}}",
     "toast_update_failed": "Gagal memperbarui otomatisasi",
-    "section_agent": "Agent",
     "section_assignee": "Penerima tugas",
     "select_agent": "Pilih agent",
     "select_assignee": "Pilih agent atau squad",
@@ -330,10 +328,8 @@
     "section_output_mode": "Mode output",
     "section_subscribers": "Pemantau",
     "subscribers_hint": "Otomatis memantau setiap tugas yang dibuat otomatisasi ini",
-    "subscribers_empty": "Belum ada pemantau — tambahkan rekan tim untuk memberi tahu mereka setiap kali eksekusi",
     "subscribers_add": "Tambah pemantau",
     "subscribers_search_placeholder": "Cari anggota berdasarkan nama…",
-    "subscribers_no_results": "Tidak ada anggota yang cocok",
     "subscribers_remove_tooltip": "Hapus",
     "section_schedule": "Jadwal",
     "section_trigger_kind": "Pemicu",
@@ -542,7 +538,6 @@
     "cancel": "Batal",
     "confirm": "Matikan",
     "disabling": "Mematikan…",
-    "batch_result": "Dimatikan: {{succeeded}}. Gagal: {{failed}}.",
     "scopes": {
       "active": "Menunggu atau sedang dieksekusi",
       "all": "Semua wakeup",

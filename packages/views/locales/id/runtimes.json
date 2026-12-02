@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtimes",
-    "connect_remote": "Tambah mesin",
     "scope_mine": "Milik saya",
     "scope_all": "Semua",
     "live": "Live",
-    "live_tooltip": "Pembaruan real-time · deteksi offline hingga 75 dtk",
     "filter_all": "Semua",
-    "filter_all_description": "Semua runtime dalam tampilan ini",
     "empty": {
       "title": "Belum ada runtime",
       "hint": "Desktop mendeteksi komputer ini secara otomatis. Hubungkan komputer lain di sini."
@@ -85,30 +82,16 @@
       "online": "Online",
       "issues": "Masalah"
     },
-    "section_local": "Lokal",
-    "section_remote": "Jarak Jauh",
-    "section_cloud": "Cloud",
     "this_machine": "Mesin ini",
-    "local_badge": "Lokal · komputer ini",
-    "pending_custom_runtimes": "Runtime kustom tertunda",
     "daemon_title": "Daemon",
-    "busy_count_other": "{{count}} sibuk",
-    "no_matches_title": "Tidak ada komputer",
-    "no_matches_hint": "Tidak ada komputer yang cocok dengan pencarian atau filter saat ini.",
-    "select_machine": "Pilih komputer untuk memeriksa runtime-nya.",
-    "select_runtime": "Runtime bawaan muncul secara otomatis. Pilih salah satu untuk pengaturan, atau tambahkan perintah kustom.",
     "no_runtimes_title": "Belum ada runtime terdaftar",
     "no_runtimes_hint": "Mulai atau sambungkan ulang daemon komputer ini. Runtime CLI yang terpasang akan muncul di sini secara otomatis.",
     "not_found_title": "Komputer tidak ditemukan",
     "not_found_hint": "Komputer ini mungkin offline, telah dihapus, atau tidak lagi tersedia untuk Anda.",
     "metrics": {
       "runtimes": "Runtime",
-      "runtimes_hint_other": "{{count}} online",
       "health": "Kondisi",
-      "health_clear": "Tidak ada masalah",
-      "health_issues_other": "{{count}} masalah",
       "workload": "Beban kerja",
-      "workload_value_idle": "Diam",
       "workload_idle": "Semua diam",
       "workload_hint": "{{running}} berjalan · {{queued}} dalam antrean",
       "cli": "CLI",
@@ -307,15 +290,13 @@
       "disk_size": "Ukuran disk (GiB)",
       "image_id": "ID image (AMI)",
       "subnet_id": "ID Subnet",
-      "key_name": "Pasangan kunci SSH",
-      "bootstrap_pat": "Token bootstrap (PAT)"
+      "key_name": "Pasangan kunci SSH"
     },
     "placeholders": {
       "name": "cloud-dev-01",
       "key_name": "dev-key"
     },
     "validation": {
-      "instance_type_required": "Jenis instans wajib diisi",
       "disk_size_invalid": "Ukuran disk harus berupa bilangan bulat positif"
     }
   },
@@ -370,13 +351,11 @@
     "col_cost": "Biaya · 7h",
     "col_cli": "CLI",
     "cost_delta_flat": "stabil",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Aksi baris",
     "edit_action": "Edit runtime kustom",
     "delete_action": "Hapus",
     "delete_profile_action": "Hapus dari ruang kerja",
     "delete_permission_hint": "Hanya pemilik runtime dan admin ruang kerja yang dapat menghapus runtime ini",
-    "delete_admin_hint": "Hanya pemilik runtime dan admin ruang kerja yang dapat menghapus runtime.",
     "badge_builtin": "Bawaan",
     "badge_custom": "Kustom",
     "badge_registering": "Mendaftar",
