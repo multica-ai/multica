@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
 import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
-import { createShortcutChord } from "@multica/core/shortcuts";
+import { createShortcutChord, createShortcutSequence } from "@multica/core/shortcuts";
 import {
   AlarmClock,
   AppWindow,
@@ -16,11 +16,14 @@ import {
   CircleDot,
   Clock,
   Ellipsis,
+  FileText,
   Flag,
   Folder,
   FolderKanban,
   FolderOpen,
+  Keyboard,
   Laptop,
+  MessageSquare,
   Paperclip,
   Plus,
   Quote,
@@ -848,6 +851,90 @@ function IssueRelationsArt() {
   );
 }
 
+/* ── Workspace docs: the Docs tree and a passage picked for a comment ── */
+
+const DOCS_SAMPLE = { folder: "Runbooks", doc: "Deploy", other: "Onboarding" };
+
+function DocsArt() {
+  const { t } = useT("docs");
+  const { t: tLayout } = useT("layout");
+  return (
+    <>
+      <Surface className="top-4 left-6 flex w-[21.5rem]">
+        <div className="w-[9rem] shrink-0 border-r border-surface-border px-1 pt-1 pb-8">
+          <div className="flex h-7 items-center px-2 text-label font-medium">
+            {tLayout(($) => $.nav.docs)}
+            <Plus className="ml-auto size-3.5 text-muted-foreground" />
+          </div>
+          <FolderTreeRow icon={<FolderOpen />} label={DOCS_SAMPLE.folder} className="px-2" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.doc} className="bg-accent pl-5" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.other} className="px-2" />
+        </div>
+        <div className="min-w-0 flex-1 px-3 pt-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-label font-medium">{DOCS_SAMPLE.doc}</span>
+            <span className="ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-success/10 px-1.5 text-micro font-medium text-success">
+              <span className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.editor.live)}
+            </span>
+          </div>
+          <div className="mt-2.5">
+            <TextLine words={[30, 42, 24]} />
+            <TextLine words={[40, 26, 32]} />
+            <TextLine words={[22, 36, 28, 18]} selected={[1, 2]} />
+            <TextLine words={[34, 44]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[4.05rem] left-[13.5rem] flex items-center py-0.5">
+        <MenuItem icon={<MessageSquare />}>{t(($) => $.comments.add)}</MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Keyboard shortcuts: the ? sheet's Navigation group with G sequences ── */
+
+const SHORTCUT_SHEET_ROWS = [
+  { id: "goInbox", key: "I" },
+  { id: "goIssues", key: "T" },
+  { id: "goProjects", key: "P" },
+] as const;
+
+function ShortcutsArt() {
+  const { t } = useT("settings");
+  return (
+    <>
+      <Surface className="top-5 left-6 w-[19rem]">
+        <div className="flex h-9 items-center gap-2 border-b border-surface-border px-3">
+          <Keyboard className="size-3.5 text-muted-foreground" />
+          <span className="text-label font-medium">{t(($) => $.shortcuts.cheatsheet.title)}</span>
+        </div>
+        <div className="px-1.5 pt-2 pb-10">
+          <div className="px-1.5 pb-1 text-caption font-medium text-muted-foreground">
+            {t(($) => $.shortcuts.cheatsheet.groups.navigation)}
+          </div>
+          {SHORTCUT_SHEET_ROWS.map((row) => (
+            <div key={row.id} className="flex h-7 items-center gap-2 px-1.5 text-label">
+              <span className="min-w-0 flex-1 truncate">{t(($) => $.shortcuts.actions[row.id].label)}</span>
+              <ShortcutKeycaps
+                shortcut={createShortcutSequence("G", createShortcutChord(row.key))}
+                thenLabel={t(($) => $.shortcuts.then)}
+                decorative
+              />
+            </div>
+          ))}
+        </div>
+      </Surface>
+      <div className="absolute top-5 right-5">
+        <Kbd size="md" compact className="text-foreground">
+          ?
+        </Kbd>
+      </div>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -862,3 +949,5 @@ export const PROJECT_OVERVIEW_HERO: WhatsNewHero = { ground: "ice", Art: Project
 export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTriageArt };
 export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
 export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
+export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
+export const SHORTCUTS_HERO: WhatsNewHero = { ground: "orange", Art: ShortcutsArt };

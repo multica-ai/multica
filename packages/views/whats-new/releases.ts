@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Keyboard, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SHORTCUTS_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,143 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.0",
+    date: "2026-12-02",
+    highlights: [
+      {
+        id: "workspace-docs",
+        icon: FileText,
+        hero: DOCS_HERO,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Write docs with your team and agents",
+            body: "Click Docs in the app rail to keep notes, decisions, and runbooks. Select text and choose Comment to discuss it, and @-mention an agent there to hand it the edit.",
+          },
+          "zh-Hans": {
+            title: "和团队、智能体一起写文档",
+            body: "点击应用侧栏的「知识库」，记录笔记、决策和操作手册。选中文字后点「评论」即可讨论，在评论里 @ 智能体就能让它来改。",
+          },
+          "zh-Hant": {
+            title: "和團隊、AI 代理一起寫文件",
+            body: "點選應用側欄的「知識庫」，記錄筆記、決策和操作手冊。選取文字後點「評論」即可討論，在評論裡 @ AI 代理就能讓它來改。",
+          },
+          ja: {
+            title: "チームやエージェントとドキュメントを書く",
+            body: "アプリレールの「ドキュメント」から、メモや決定事項、手順書を残せます。テキストを選んで「コメント」を押すと議論でき、そこでエージェントを @メンションすると編集を任せられます。",
+          },
+          ko: {
+            title: "팀, 에이전트와 함께 문서 쓰기",
+            body: "앱 레일의 '문서'에서 메모, 결정 사항, 런북을 남기세요. 텍스트를 선택하고 '댓글'을 누르면 논의할 수 있고, 거기서 에이전트를 @멘션하면 수정을 맡길 수 있습니다.",
+          },
+          fr: {
+            title: "Rédigez des documents avec votre équipe et vos agents",
+            body: "Cliquez sur Documents dans la barre d'applications pour garder notes, décisions et procédures. Sélectionnez du texte puis Commenter pour en discuter, et mentionnez un agent avec @ pour lui confier la modification.",
+          },
+          es: {
+            title: "Escribe documentos con tu equipo y tus agentes",
+            body: "Haz clic en Documentos en la barra de aplicaciones para guardar notas, decisiones y procedimientos. Selecciona texto y elige Comentar para hablarlo, y menciona a un agente con @ para encargarle el cambio.",
+          },
+          ru: {
+            title: "Пишите документы вместе с командой и агентами",
+            body: "Нажмите «Документы» на панели приложения, чтобы вести заметки, решения и инструкции. Выделите текст и выберите «Комментировать», чтобы обсудить его, а упомяните агента через @, чтобы поручить ему правку.",
+          },
+          "pt-BR": {
+            title: "Escreva documentos com sua equipe e seus agentes",
+            body: "Clique em Documentos na barra lateral do app para guardar notas, decisões e procedimentos. Selecione um texto e escolha Comentar para discuti-lo, e mencione um agente com @ para pedir a edição.",
+          },
+        },
+      },
+      {
+        id: "keyboard-shortcuts",
+        icon: Keyboard,
+        hero: SHORTCUTS_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=shortcuts` },
+        copy: {
+          en: {
+            title: "Jump around with G, look up keys with ?",
+            body: "Press G then a key to go to a page, such as G I for Inbox or G T for Issues. Press ? outside a text field to see every shortcut, with the current page's first.",
+          },
+          "zh-Hans": {
+            title: "按 G 跳转，按 ? 查快捷键",
+            body: "先按 G 再按一个键即可跳转页面，例如 G I 打开收件箱，G T 打开任务列表。在输入框外按 ? 可查看全部快捷键，当前页面的排在最前。",
+          },
+          "zh-Hant": {
+            title: "按 G 跳轉，按 ? 查快捷鍵",
+            body: "先按 G 再按一個鍵即可跳轉頁面，例如 G I 開啟收件箱，G T 開啟任務列表。在輸入框外按 ? 可查看全部快捷鍵，目前頁面的排在最前。",
+          },
+          ja: {
+            title: "G で移動、? でキーを確認",
+            body: "G に続けてキーを押すとページを移動します。G I で受信トレイ、G T でタスク一覧です。入力欄の外で ? を押すと、現在のページのものを先頭にすべてのショートカットを表示します。",
+          },
+          ko: {
+            title: "G로 이동하고 ?로 단축키 확인하기",
+            body: "G 다음에 키를 누르면 페이지로 이동합니다. G I는 받은 편지함, G T는 태스크 목록입니다. 입력란 밖에서 ?를 누르면 현재 페이지 항목부터 모든 단축키가 보입니다.",
+          },
+          fr: {
+            title: "Naviguez avec G, retrouvez les touches avec ?",
+            body: "Appuyez sur G puis une touche pour ouvrir une page, par exemple G I pour la boîte de réception ou G T pour les tâches. Hors d'un champ de texte, ? affiche tous les raccourcis, ceux de la page actuelle en premier.",
+          },
+          es: {
+            title: "Muévete con G y consulta las teclas con ?",
+            body: "Pulsa G y luego una tecla para ir a una página, por ejemplo G I para la bandeja o G T para las tareas. Fuera de un campo de texto, ? muestra todos los atajos, primero los de la página actual.",
+          },
+          ru: {
+            title: "Переходите по G, смотрите клавиши по ?",
+            body: "Нажмите G, а затем клавишу, чтобы открыть страницу: G I — входящие, G T — задачи. Вне поля ввода нажмите ?, чтобы увидеть все горячие клавиши, начиная с текущей страницы.",
+          },
+          "pt-BR": {
+            title: "Navegue com G e consulte as teclas com ?",
+            body: "Pressione G e depois uma tecla para ir a uma página, como G I para a Caixa de entrada ou G T para as tarefas. Fora de um campo de texto, ? mostra todos os atalhos, começando pelos da página atual.",
+          },
+        },
+      },
+      {
+        id: "issue-keyboard",
+        icon: ListChecks,
+        action: { kind: "route", to: (p) => p.issues() },
+        copy: {
+          en: {
+            title: "Work through issues from the keyboard",
+            body: "In an issue list, table, or board, press J and K to move and X to select. Then press S, A, or P to change the status, assignee, or priority.",
+          },
+          "zh-Hans": {
+            title: "用键盘处理任务",
+            body: "在任务列表、表格或看板里按 J、K 移动，按 X 选中，再按 S、A、P 修改状态、负责人或优先级。",
+          },
+          "zh-Hant": {
+            title: "用鍵盤處理任務",
+            body: "在任務列表、表格或看板裡按 J、K 移動，按 X 選取，再按 S、A、P 修改狀態、負責人或優先級。",
+          },
+          ja: {
+            title: "キーボードでタスクを片付ける",
+            body: "タスクのリスト、テーブル、ボードで J と K で移動し、X で選択します。続けて S、A、P でステータス、担当者、優先度を変更できます。",
+          },
+          ko: {
+            title: "키보드로 태스크 처리하기",
+            body: "태스크 목록, 표, 보드에서 J와 K로 이동하고 X로 선택하세요. 이어서 S, A, P로 상태, 담당자, 우선순위를 바꿀 수 있습니다.",
+          },
+          fr: {
+            title: "Traitez vos tâches au clavier",
+            body: "Dans une liste, un tableau ou un tableau Kanban de tâches, utilisez J et K pour vous déplacer et X pour sélectionner. Appuyez ensuite sur S, A ou P pour changer le statut, l'assignation ou la priorité.",
+          },
+          es: {
+            title: "Gestiona tareas desde el teclado",
+            body: "En una lista, tabla o tablero de tareas, pulsa J y K para moverte y X para seleccionar. Después pulsa S, A o P para cambiar el estado, el responsable o la prioridad.",
+          },
+          ru: {
+            title: "Работайте с задачами с клавиатуры",
+            body: "В списке, таблице или на доске задач перемещайтесь клавишами J и K и выделяйте клавишей X. Затем нажмите S, A или P, чтобы изменить статус, исполнителя или приоритет.",
+          },
+          "pt-BR": {
+            title: "Trabalhe nas tarefas pelo teclado",
+            body: "Em uma lista, tabela ou quadro de tarefas, pressione J e K para se mover e X para selecionar. Depois pressione S, A ou P para mudar o status, o responsável ou a prioridade.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.13.0",
     date: "2026-11-25",
