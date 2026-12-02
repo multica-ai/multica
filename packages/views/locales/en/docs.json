@@ -70,10 +70,6 @@
   "view_history": "View history",
   "outline": "Outline",
   "link_copied": "Link copied",
-  "unavailable": {
-    "title": "Docs isn't enabled in this workspace",
-    "description": "This workspace doesn't have Docs turned on."
-  },
   "comments": {
     "title": "Comments",
     "add": "Comment",

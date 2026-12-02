@@ -149,6 +149,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "このデバイスに言語を保存しましたが、アカウントへの同期に失敗しました。他のデバイスでは以前の言語が表示される場合があります。"
     },
     "timezone": {
@@ -1665,6 +1666,11 @@
     "all_label": "すべて",
     "guests_label": "ゲスト",
     "guest_count": "ゲスト {{count}} 人",
+    "guest_limit_usage": "ゲスト {{used}} / {{limit}} 人",
+    "guest_limit_full_title": "ゲストの上限に達しています",
+    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。さらに招待するには席を追加するか、アップグレードしてください。",
+    "guest_limit_full_description_no_billing": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
+    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。さらに追加するには席を追加するか、アップグレードしてください。",
     "list_separator": "、",
     "takes_seat": "1 席を使用",
     "frees_seat": "席が空く",

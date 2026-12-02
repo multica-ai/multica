@@ -149,6 +149,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "语言已在本设备保存，但同步到账号失败。其他设备可能仍显示旧语言。"
     },
     "timezone": {
@@ -1665,6 +1666,11 @@
     "all_label": "全部",
     "guests_label": "访客",
     "guest_count": "{{count}} 位访客",
+    "guest_limit_usage": "{{used}} / {{limit}} 位访客",
+    "guest_limit_full_title": "访客数量已达上限",
+    "guest_limit_full_description": "上限为 {{limit}} 位访客（含待接受的访客邀请）。增加席位或升级后可继续邀请。",
+    "guest_limit_full_description_no_billing": "上限为 {{limit}} 位访客（含待接受的访客邀请）。撤回待接受的访客邀请或移除访客后，才能邀请新访客。",
+    "toast_guest_limit_reached": "访客数量已达上限，增加席位或升级后可继续添加访客。",
     "list_separator": "、",
     "takes_seat": "占 1 个席位",
     "frees_seat": "释放 1 个席位",

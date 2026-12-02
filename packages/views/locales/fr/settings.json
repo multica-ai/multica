@@ -150,6 +150,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "Langue enregistrée sur cet appareil, mais la synchronisation avec votre compte a échoué. Vos autres appareils peuvent afficher la langue précédente."
     },
     "timezone": {
@@ -1681,6 +1682,11 @@
     "all_label": "Tous",
     "guests_label": "Invités",
     "guest_count": "Invités : {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} invités",
+    "guest_limit_full_title": "Limite d'invités atteinte",
+    "guest_limit_full_description": "Cet espace de travail a atteint sa limite de {{limit}} invités, invitations d'invités en attente comprises. Ajoutez des sièges ou passez à un forfait supérieur pour en inviter davantage.",
+    "guest_limit_full_description_no_billing": "Cet espace de travail a atteint sa limite de {{limit}} invités, invitations d'invités en attente comprises. Révoquez une invitation d'invité en attente ou retirez un invité pour libérer une place.",
+    "toast_guest_limit_reached": "Cet espace de travail a atteint sa limite d'invités. Ajoutez des sièges ou passez à un forfait supérieur pour ajouter d'autres invités.",
     "list_separator": ", ",
     "takes_seat": "Occupe 1 siège",
     "frees_seat": "Libère un siège",

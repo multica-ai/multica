@@ -86,6 +86,32 @@ En dessous de la version minimale, le daemon n'enregistre pas le runtime corresp
 Quelques outils demandent une configuration en plus de la connexion :
 
 <Accordions type="multiple">
+<Accordion title="Amp" id="amp">
+
+Installez la dernière version du [CLI Amp](https://ampcode.com/docs/cli) sur la machine du daemon. Amp prend en charge macOS, Linux et Windows via WSL ; sous Windows, exécutez le daemon dans WSL. Définissez un jeton d'accès Amp dans `AMP_API_KEY` dans l'environnement du daemon ou de l'agent, conformément à la configuration non interactive officielle. La connexion interactive et les sessions enregistrées seules ne sont pas prises en charge par cet adaptateur. Ne placez pas d'identifiants dans les prompts ou les arguments personnalisés.
+
+Après la détection, sélectionnez le runtime Amp lors de la création d'un agent et assignez-lui une tâche. `MULTICA_AMP_PATH` remplace le chemin de l'exécutable. Laissez le champ modèle vide pour utiliser la valeur par défaut d'Amp, ou indiquez un **mode** Amp tel que `high` ; `MULTICA_AMP_MODEL` définit la valeur par défaut du daemon. Amp gère les modèles sous-jacents. `MULTICA_AMP_ARGS` et les arguments personnalisés de l'agent acceptent `--settings-file`, `--features`, `--fast`, `--plugin-ready-timeout <secondes>`, `--timings`, `--visibility`, `--label` et `--no-archive-after-execute`.
+
+Multica exécute `amp --execute --stream-json --executor local`, transmet le prompt sur l'entrée standard et ne reprend que l'identifiant de fil enregistré. Amp lit `AGENTS.md` et découvre les compétences de projet dans `.agents/skills/`. Configurez MCP directement dans Amp. Le MCP géré par Multica, les messages ajoutés en cours d'exécution, `max_turns`, les orbs et les exécuteurs distants ne sont pas pris en charge ; utilisez le délai d'expiration de tâche pour borner l'exécution. Les options qui redéfinissent le transport, le mode ou l'exécuteur sont filtrées ; les prompts supplémentaires, sous-commandes et options non vérifiées échouent avant le lancement.
+
+Les installations manquantes et les erreurs de démarrage apparaissent comme des échecs. L'absence de `AMP_API_KEY` échoue avant le démarrage. En cas d'erreur d'authentification, remplacez le jeton d'accès dans l'environnement d'exécution. Seul un événement terminal `result` réussi permet de publier une réponse finale ; une sortie propre ou un `end_turn` de l'assistant ne suffit pas. Après son résultat terminal, Amp dispose de dix secondes maximum pour terminer son nettoyage. Si Multica doit ensuite arrêter le processus, la réponse finale est conservée avec un avertissement ; une sortie native non nulle observée pendant ce délai reste un échec. Les refus d'autorisation signalés par Amp apparaissent comme des avertissements dans la transcription. Vérifiez `amp.permissions` dans la configuration Amp de la machine d'exécution si des commandes approuvées sont refusées lors d'exécutions sans surveillance. L'annulation et l'expiration arrêtent l'arborescence locale de processus et conservent l'identifiant de fil observé. Les [sous-agents en arrière-plan d'Amp](https://ampcode.com/docs/cli/streaming-json) peuvent survivre à la sortie du CLI sur le service d'Amp ; leur annulation à distance n'est pas disponible via cet adaptateur. Évitez les sous-agents asynchrones lorsqu'une annulation stricte est requise, et vérifiez tout travail restant dans le fil Amp enregistré.
+
+</Accordion>
+<Accordion title="Factory Droid" id="droid">
+
+Installez le CLI natif Droid en suivant les [instructions officielles](https://docs.factory.com/droid-exec/overview). Multica prend en charge Droid 1.8.0 ou ultérieur sur macOS, Windows et Linux basé sur glibc ; Alpine n'est pas pris en charge. Connectez-vous avec `droid`, ou définissez `FACTORY_API_KEY` dans l'environnement du daemon ou dans les variables personnalisées de l'agent. Gardez les identifiants hors des prompts et des arguments personnalisés.
+
+Une fois que le daemon détecte `droid`, sélectionnez le runtime Droid lors de la création d'un agent et assignez-lui une tâche. L'exécution diffuse les messages de l'assistant et des outils, puis publie la réponse finale. Le modèle par défaut de Droid est utilisé sauf si vous saisissez un identifiant de modèle dans Multica. Les surcharges facultatives côté daemon sont `MULTICA_DROID_PATH`, `MULTICA_DROID_MODEL` et `MULTICA_DROID_ARGS`. L'effort de raisonnement peut être défini via les arguments personnalisés, par exemple `--reasoning-effort high`.
+
+Les exécutions lancent `droid exec --output-format stream-json --auto high`, lisent `AGENTS.md` et découvrent les compétences dans `.factory/skills/`. Multica transmet l'identifiant de session enregistré pour reprendre dans le même répertoire de travail. Si la reprise échoue avant que Droid ne confirme une session ou n'appelle un outil, Multica peut réessayer une fois avec une nouvelle session ; les erreurs d'authentification et de réseau conservent la session existante sans réessayer.
+
+Les arguments personnalisés acceptent aussi les filtres d'outils de Droid, les réglages de mode spec, `--settings`, les étiquettes de session et `--disable-builtin-skills`. Configurez MCP, les hooks, les plugins, les Droids personnalisés et les modèles BYOK dans Droid lui-même. Multica ne gère pas cette configuration et n'implémente pas l'orchestration Mission, les messages ajoutés en cours d'exécution ni `max_turns` ; utilisez le délai d'expiration de tâche pour borner l'exécution. Les options de transport, de répertoire de travail, de modèle, de session et de Mission sont filtrées des arguments personnalisés. Les options inconnues et les prompts positionnels supplémentaires sont rejetés avant le démarrage. La sortie `stream-json` native est prise en charge ; le mode d'entrée `stream-json` déprécié n'est pas utilisé.
+
+La politique de commandes de Droid peut tout de même refuser une tâche sous `--auto high` ; les modifications déjà terminées restent dans l'arborescence de travail après un échec. Utilisez les [commandes officielles de règles d'autorisation](https://docs.factory.com/autonomy-and-safety/permission-rules) pour vérifier la politique de votre machine d'exécution avant d'assigner des tâches sans surveillance.
+
+Si Droid est absent, installez-le sur la machine du daemon ou faites pointer `MULTICA_DROID_PATH` vers son exécutable natif. Si l'authentification échoue, reconnectez-vous ou remplacez la clé API dans l'environnement d'exécution. Les erreurs d'autorisation, de fournisseur et de protocole apparaissent comme des exécutions en échec ; l'annulation et l'expiration arrêtent l'arborescence de processus et signalent leur état final respectif. Une sortie propre sans événement d'achèvement est un échec, et les commentaires intermédiaires ne sont jamais publiés comme résultat final.
+
+</Accordion>
 <Accordion title="CodeArts" id="codearts">
 
 Vérifiez le chemin non interactif avec `codearts run --model provider/model "Reply OK"`, et pas seulement la TUI. Le CLI CodeArts actuel peut laisser un fournisseur personnalisé fonctionner dans la TUI alors que `run`, `models` et `serve` exigent toujours [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). Multica peut découvrir des modèles personnalisés depuis `~/.codeartsdoer/codearts_cli.json` ou `.jsonc`, mais les exécutions d'agent utilisent `codearts run` et suivent donc ses exigences d'autorisation.
@@ -110,6 +136,11 @@ Privilégiez un bundle que votre propre équipe publie ou compile : cette valeur
 Si la sonde indique que DSH a ignoré `@multica-ai/dsh-runtime` car ses exigences ne correspondent pas à la version installée de DSH, sauvegardez le manifeste et mettez à jour le pont Multica vers une version compatible. Relancez ensuite `dsh --profile multica --probe`.
 
 Le daemon enregistre DeepSeek Harness uniquement après la réussite de `dsh --profile multica --probe`. Le diagnostic de `/health` distingue un profil absent, une réparation manuelle confirmée, une incompatibilité de protocole et une sonde indisponible. En cas d’échec au démarrage, il inclut la version détectée du CLI, l’emplacement du manifeste et les diagnostics expurgés disponibles.
+
+</Accordion>
+<Accordion title="Devin CLI" id="devin-cli">
+
+Devin s'exécute localement via `devin acp`, et non sur des VM cloud Devin. Exécutez d'abord `devin auth login`. Multica vérifie la version du binaire, et non `agentInfo.version` d'ACP (qui peut valoir `0.0.0-dev`).
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

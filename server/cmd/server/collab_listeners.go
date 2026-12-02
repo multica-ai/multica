@@ -29,6 +29,9 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		if req.WorkspaceID == "" {
 			return
 		}
+		// Tickets minted before the change no longer prove access; the
+		// service turns them away even if one arrives after this request.
+		req.NotBefore = time.Now().UnixMilli()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), collabRevalidateTimeout)
 			defer cancel()

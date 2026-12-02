@@ -105,6 +105,9 @@
       "unit_price_month": "{{price}} per human seat / month",
       "unit_price_year_monthly": "{{price}} per human seat / month, billed yearly",
       "unit_price_year": "{{price}} per human seat / year",
+      "launch_discount_badge": "{{percent}}% off",
+      "launch_discount_first_year": "{{percent}}% off the first year when you subscribe before {{date}}",
+      "launch_discount_yearly": "{{percent}}% off when you subscribe before {{date}}",
       "price_at_checkout": "Active human members are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
       "recommended": "Recommended",
       "features": {
@@ -357,6 +360,32 @@
         "after": "Existing guests keep their access after the trial. New guests need Pro or Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "Pay per member. Unlimited agents and runtimes.",
+    "intro": "Multica Cloud now has three plans: Free, Pro, and Business. Agents, runtimes, and the runs you start yourself are unlimited on every plan.",
+    "trial_title_one": "{{workspace}} can try Business free for {{count}} day",
+    "trial_title_other": "{{workspace}} can try Business free for {{count}} days",
+    "trial_title_without_name_one": "This workspace can try Business free for {{count}} day",
+    "trial_title_without_name_other": "This workspace can try Business free for {{count}} days",
+    "trial_body": "No card needed. Private projects, member-level access, and team app accounts work from day one.",
+    "unchanged_title": "Nothing changes today",
+    "unchanged_body": "For the first few weeks, limits are only counted, never enforced. If this workspace goes over a Free limit, you'll hear about it before anything is restricted.",
+    "discount_title_first_year": "Launch offer: {{percent}}% off the first year",
+    "discount_title_yearly": "Launch offer: {{percent}}% off",
+    "discount_body": "Subscribe to Pro or Business yearly before {{date}}.",
+    "view_plans": "View plans",
+    "later": "Later",
+    "start": "Start Business trial",
+    "started_one": "Your {{count}}-day Business trial has started",
+    "started_other": "Your {{count}}-day Business trial has started",
+    "unavailable_title": "This workspace can't start a trial",
+    "unavailable_body": "It has already had one, or it has a paid plan.",
+    "failed": "Couldn't start the trial. Try again.",
+    "card_title": "Try Business free",
+    "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",
+    "card_description_other": "{{count}} days of Business with no card. The workspace moves back to Free when the trial ends."
   },
   "storage_limit": {
     "title": "{{filename}} wasn't uploaded",

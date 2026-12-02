@@ -150,6 +150,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "Language saved on this device, but failed to sync to your account. Other devices may show the previous language."
     },
     "timezone": {
@@ -1681,6 +1682,11 @@
     "all_label": "All",
     "guests_label": "Guests",
     "guest_count": "Guests: {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} guests",
+    "guest_limit_full_title": "Guest limit reached",
+    "guest_limit_full_description": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Add seats or upgrade to invite more.",
+    "guest_limit_full_description_no_billing": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Revoke a pending guest invitation or remove a guest to free a slot.",
+    "toast_guest_limit_reached": "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
     "list_separator": ", ",
     "takes_seat": "Takes 1 seat",
     "frees_seat": "Frees a seat",

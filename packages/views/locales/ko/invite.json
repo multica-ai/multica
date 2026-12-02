@@ -31,7 +31,8 @@
   "errors": {
     "accept_failed": "초대를 수락하지 못했습니다",
     "decline_failed": "초대를 거절하지 못했습니다",
-    "member_limit_reached": "{{workspace}}의 멤버 자리가 모두 찼습니다. 초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 참가할 수 있습니다."
+    "member_limit_reached": "{{workspace}}의 멤버 자리가 모두 찼습니다. 초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 참가할 수 있습니다.",
+    "guest_limit_reached": "{{workspace}}의 게스트 한도에 도달했습니다. 관리자에게 좌석 추가를 요청하세요."
   },
   "join": {
     "no_code": "초대 코드를 찾을 수 없습니다. 유효한 공유 링크를 사용하세요.",
@@ -55,6 +56,7 @@
     "seats_unavailable": "멤버 수용 인원을 확인하지 못했습니다. 다시 시도하세요.",
     "full_title": "{{workspace}}의 멤버 자리가 모두 찼습니다",
     "full_description": "초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 이 링크를 다시 사용할 수 있습니다.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "guest_limit_reached": "이 워크스페이스의 게스트 한도에 도달했습니다. 관리자에게 좌석 추가를 요청하세요."
   }
 }

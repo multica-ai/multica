@@ -120,6 +120,8 @@ QwenPaw、MiniMax Code 和 ZeroClaw 例外：它們不接受在 Multica 側選�
 
 Antigravity 會把 `agy models` 中的推理變體顯示為獨立模型。在模型選擇框中選用完整的變體名稱，包括後綴。Multica 不為 Antigravity 提供單獨的**思考**設定。如果在自定義參數中傳入 `--effort`，Antigravity 會檢查它能否與所選模型同時使用。
 
+智能體的自定義參數也可以透過 `--settings` 為本次執行傳入內聯 JSON 或設定檔路徑。只有所選命令的 `--help` 明確列出 `--settings` 時，Multica 才會轉發該參數；如果探測失敗或沒有此選項，則繼續過濾。daemon 全域附加參數仍不能注入設定，協定關鍵參數仍由 Multica 管理。
+
 DeepSeek Harness 的模型目錄由執行時自身提供（`dsh --profile multica --list-models`）。它的模型 id 採用 `provider/model` 形式（例如 `deepseek-official/deepseek-chat`），請從列表中選擇完整 id。
 
 <Callout type="info">
@@ -131,6 +133,10 @@ DeepSeek Harness 的模型目錄由執行時自身提供（`dsh --profile multic
 表格中標 ✓ 的工具支援在後續執行中繼續已有會話，前提是原會話還在，並且執行由能訪問它的執行時執行。MiniMax Code 0.1.2 尚未透過 ACP 宣告會話載入能力，因此後續執行會新建 MCode 會話。
 
 Multica 儲存工具返回的會話標識。下次在同一任務中繼續工作時，執行時先嚐試恢復這段會話，恢復不了就新建會話接著執行。Pi 儲存的是本地會話檔案路徑，所以更依賴原來的電腦和檔案。
+
+內建 Pi 執行時會在本機目錄資源建立新的工作樹後保留 Multica 管理的會話歷史。恢復同一會話前，Multica 會更新其中記錄的工作目錄。自訂命令和管理目錄之外的會話不會被遷移。
+
+對於 Claude Code 和內建 Qoder CLI 執行時，當本機目錄執行在新的工作樹路徑上繼續同一分支時，Multica 會在恢復會話前將先前的非空會話紀錄複製到新目錄對應的專案儲存位置（Qoder 依 `QODER_CONFIG_DIR`、`--config-dir`、`~/.qoder` 順序定位配置目錄）。Qoder CN CLI、自訂 Qoder 命令以及空會話紀錄不會遷移，而是開啟新會話。
 
 有關重試和會話恢復的規則，見 [執行](/tasks#手動重試)。
 

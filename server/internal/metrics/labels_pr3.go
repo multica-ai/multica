@@ -181,7 +181,7 @@ var (
 		"other":             "other",
 	}
 
-	knownCloudRuntimeOps = map[string]string{
+	knownCloudOps = map[string]string{
 		"provision": "provision",
 		"terminate": "terminate",
 		"status":    "status",
@@ -191,7 +191,7 @@ var (
 		"other":     "other",
 	}
 
-	knownCloudRuntimeStatuses = map[string]string{
+	knownCloudStatuses = map[string]string{
 		"ok":      "ok",
 		"4xx":     "4xx",
 		"5xx":     "5xx",
@@ -382,16 +382,16 @@ func NormalizeGithubPRReviewResult(value string) string {
 	return normalizeFromAllowList(value, knownGithubPRReviewResults, "other")
 }
 
-func NormalizeCloudRuntimeOp(value string) string {
-	return normalizeFromAllowList(value, knownCloudRuntimeOps, "other")
+func NormalizeCloudOp(value string) string {
+	return normalizeFromAllowList(value, knownCloudOps, "other")
 }
 
-// NormalizeCloudRuntimeStatus collapses an HTTP status code or symbolic
+// NormalizeCloudStatus collapses an HTTP status code or symbolic
 // outcome string into the fixed bucket set {ok, 4xx, 5xx, timeout, error}.
 // Empty / unknown collapses to "error".
-func NormalizeCloudRuntimeStatus(value string) string {
+func NormalizeCloudStatus(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if normalized, ok := knownCloudRuntimeStatuses[value]; ok {
+	if normalized, ok := knownCloudStatuses[value]; ok {
 		return normalized
 	}
 	if len(value) == 3 {

@@ -2197,7 +2197,7 @@ func TestGateClaudeResumeAcrossLocalWorktrees(t *testing.T) {
 				work = prior
 			}
 			if tt.transcript {
-				projectDir := filepath.Join(configDir, "projects", encodeClaudeCwd(prior))
+				projectDir := filepath.Join(configDir, "projects", encodeTranscriptCwd(prior))
 				if err := os.MkdirAll(projectDir, 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -2209,7 +2209,7 @@ func TestGateClaudeResumeAcrossLocalWorktrees(t *testing.T) {
 			taskCtx := execenv.TaskContextForEnv{AgentID: "agent-1", PriorSessionResumed: true}
 			env := &execenv.Environment{WorkDir: work, LocalWorktree: &execenv.LocalWorktree{Continued: tt.continued}}
 
-			ready := migrateClaudeWorktreeTranscript(env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, map[string]string{"CLAUDE_CONFIG_DIR": configDir}, slog.Default())
+			ready := migrateWorktreeTranscript(testTranscriptStore("claude", map[string]string{"CLAUDE_CONFIG_DIR": configDir}, nil), env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, slog.Default())
 			reachable := gateResumeToReachableSession(&task, &taskCtx, "claude", env.WorkDir, true, false, false, ready, slog.Default())
 
 			if reachable != tt.wantResume {
@@ -2225,15 +2225,15 @@ func TestGateClaudeResumeAcrossLocalWorktrees(t *testing.T) {
 	}
 }
 
-func TestEncodeClaudeCwd(t *testing.T) {
+func TestEncodeTranscriptCwd(t *testing.T) {
 	for _, tt := range []struct{ in, want string }{
 		{"/home/user/repo", "-home-user-repo"},
 		{"/tmp/dir with space", "-tmp-dir-with-space"},
 		{"/a/b.c/d", "-a-b-c-d"},
 		{`C:\Users\dev`, "C--Users-dev"},
 	} {
-		if got := encodeClaudeCwd(tt.in); got != tt.want {
-			t.Fatalf("encodeClaudeCwd(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := encodeTranscriptCwd(tt.in); got != tt.want {
+			t.Fatalf("encodeTranscriptCwd(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
