@@ -15,6 +15,7 @@ import {
   Loader2,
   Plus,
   Server,
+  Settings,
   SquareTerminal,
 } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -719,8 +720,6 @@ function RuntimeNameCell({
 }) {
   const { t } = useT("runtimes");
   const paths = useWorkspacePaths();
-  const { t: tLayout } = useT("layout");
-  const settingsLabel = tLayout(($) => $.nav.settings);
   switch (row.kind) {
     case "machine": {
       const { machine } = row;
@@ -766,9 +765,9 @@ function RuntimeNameCell({
               <AppLink
                 {...rowLinkInteractiveProps}
                 href={paths.runtimeDetail(QODER_RUNTIME_LOCATOR)}
-                className={buttonVariants({ variant: "outline", size: "xs" })}
+                className={SETTINGS_ENTRY_CLASS}
               >
-                {settingsLabel}
+                <SettingsEntryContent />
               </AppLink>
             ) : (
               <Button variant="outline" size="xs" onClick={onConnectQoder}>
@@ -810,10 +809,28 @@ function RuntimeNameCell({
   }
 }
 
+// In the narrow list only the name and status columns remain, so the entry
+// collapses to its icon there and keeps "Settings" as its accessible name;
+// a full-width label would squeeze the machine name to nothing.
+const SETTINGS_ENTRY_NARROW =
+  "shrink-0 @max-2xl:size-(--button-height-xs) @max-2xl:px-0";
+const SETTINGS_ENTRY_CLASS = cn(
+  buttonVariants({ variant: "outline", size: "xs" }),
+  SETTINGS_ENTRY_NARROW,
+);
+
+function SettingsEntryContent() {
+  const { t } = useT("layout");
+  return (
+    <>
+      <Settings aria-hidden="true" className="size-3.5" />
+      <span className="@max-2xl:sr-only">{t(($) => $.nav.settings)}</span>
+    </>
+  );
+}
+
 function MachineSettingsLink({ machine }: { machine: RuntimeMachine }) {
   const paths = useWorkspacePaths();
-  const { t } = useT("layout");
-  const label = t(($) => $.nav.settings);
   // Pending custom runtimes have no settings page yet.
   const runtimes = machine.runtimes.filter(
     (runtime) => !isPendingCustomRuntime(runtime),
@@ -824,9 +841,9 @@ function MachineSettingsLink({ machine }: { machine: RuntimeMachine }) {
       <AppLink
         {...rowLinkInteractiveProps}
         href={paths.runtimeSettings(machine.id, runtimes[0]!.id)}
-        className={buttonVariants({ variant: "outline", size: "xs" })}
+        className={SETTINGS_ENTRY_CLASS}
       >
-        {label}
+        <SettingsEntryContent />
       </AppLink>
     );
   }
@@ -834,9 +851,15 @@ function MachineSettingsLink({ machine }: { machine: RuntimeMachine }) {
     <DropdownMenu>
       <DropdownMenuTrigger
         {...rowLinkInteractiveProps}
-        render={<Button variant="outline" size="xs" />}
+        render={
+          <Button
+            variant="outline"
+            size="xs"
+            className={SETTINGS_ENTRY_NARROW}
+          />
+        }
       >
-        {label}
+        <SettingsEntryContent />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {runtimes.map((runtime) => (
