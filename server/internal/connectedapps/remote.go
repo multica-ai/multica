@@ -34,9 +34,7 @@ type RemoteApp struct {
 
 // BuiltinRemoteApps are the remote MCP apps every deployment offers when
 // remote apps are configured.
-var BuiltinRemoteApps = []RemoteApp{
-	{Slug: "mobbin", Name: "Mobbin", Endpoint: "https://api.mobbin.com/mcp", Category: "design"},
-}
+var BuiltinRemoteApps []RemoteApp
 
 // RemoteProvider tags a remote MCP app in a run's connected-app metadata. Its
 // tools are served under their own MCP server, not the apps_* meta tools.

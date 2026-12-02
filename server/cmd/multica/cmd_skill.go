@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/edition"
 )
 
 var skillCmd = &cobra.Command{
@@ -116,9 +117,6 @@ func init() {
 	skillCmd.AddCommand(skillCreateCmd)
 	skillCmd.AddCommand(skillUpdateCmd)
 	skillCmd.AddCommand(skillDeleteCmd)
-	skillCmd.AddCommand(skillImportCmd)
-	skillCmd.AddCommand(skillRefreshCmd)
-	skillCmd.AddCommand(skillSearchCmd)
 	skillCmd.AddCommand(skillFilesCmd)
 
 	skillFilesCmd.AddCommand(skillFilesListCmd)
@@ -154,17 +152,17 @@ func init() {
 	// skill delete
 	skillDeleteCmd.Flags().Bool("yes", false, "Skip confirmation prompt")
 
-	// skill import
-	skillImportCmd.Flags().String("url", "", "URL to import from (clawhub.ai, skills.sh, or github.com). Mutually exclusive with --file.")
-	skillImportCmd.Flags().String("file", "", "Path to a local skill archive (.skill or .zip) to import. Mutually exclusive with --url.")
-	skillImportCmd.Flags().String("on-conflict", "fail", "Conflict strategy when a skill with the same name exists: fail, overwrite, rename, or skip")
-	skillImportCmd.Flags().String("output", "json", "Output format: table or json")
-
-	// skill refresh
-	skillRefreshCmd.Flags().String("output", "json", "Output format: table or json")
-
-	// skill search
-	skillSearchCmd.Flags().String("output", "json", "Output format: table or json")
+	if !edition.Personal {
+		skillCmd.AddCommand(skillImportCmd)
+		skillImportCmd.Flags().String("url", "", "URL to import from (clawhub.ai, skills.sh, or github.com). Mutually exclusive with --file.")
+		skillImportCmd.Flags().String("file", "", "Path to a local skill archive (.skill or .zip) to import. Mutually exclusive with --url.")
+		skillImportCmd.Flags().String("on-conflict", "fail", "Conflict strategy when a skill with the same name exists: fail, overwrite, rename, or skip")
+		skillImportCmd.Flags().String("output", "json", "Output format: table or json")
+		skillCmd.AddCommand(skillRefreshCmd)
+		skillRefreshCmd.Flags().String("output", "json", "Output format: table or json")
+		skillCmd.AddCommand(skillSearchCmd)
+		skillSearchCmd.Flags().String("output", "json", "Output format: table or json")
+	}
 
 	// skill files list
 	skillFilesListCmd.Flags().String("output", "table", "Output format: table or json")

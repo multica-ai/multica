@@ -26,7 +26,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <SearchCommand />
             <WebNotificationBridge />
             <FloatingChat />
-            <StarPrompt />
+            {process.env.NEXT_PUBLIC_MULTICA_PERSONAL !== "1" && <StarPrompt />}
             <WhatsNewDeck />
           </>
         }

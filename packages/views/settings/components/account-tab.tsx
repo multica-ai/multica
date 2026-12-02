@@ -88,7 +88,7 @@ export function AccountTab() {
   });
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.profile)} scope="account">
+    <SettingsTab title={t(($) => $.page.tabs.profile)}>
       <SettingsSection
         title={t(($) => $.account.section_profile)}
         action={

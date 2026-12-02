@@ -3,13 +3,8 @@
 import { useEffect, useState } from "react";
 import { cn } from "@multica/ui/lib/utils";
 
-const COMPOSIO_LOGO_BASE_URL = "https://logos.composio.dev/api";
-
-export function composioToolkitLogoUrl(slug: string, theme?: "dark") {
-  const normalized = slug.trim().toLowerCase();
-  if (!normalized) return "";
-  const base = `${COMPOSIO_LOGO_BASE_URL}/${encodeURIComponent(normalized)}`;
-  return theme === "dark" ? `${base}?theme=dark` : base;
+export function composioToolkitLogoUrl(_slug: string, _theme?: "dark"): string {
+  return "";
 }
 
 function uniqueNonEmpty(values: Array<string | null | undefined>) {
@@ -39,8 +34,8 @@ export function ComposioToolkitLogo({
   const initial = label.charAt(0).toUpperCase();
   const dynamicLightLogo = composioToolkitLogoUrl(slug);
   const dynamicDarkLogo = composioToolkitLogoUrl(slug, "dark");
-  const lightSources = uniqueNonEmpty([fallbackLogo, dynamicLightLogo]);
-  const darkSources = uniqueNonEmpty([dynamicDarkLogo, fallbackLogo, dynamicLightLogo]);
+  const lightSources = uniqueNonEmpty([dynamicLightLogo]);
+  const darkSources = uniqueNonEmpty([dynamicDarkLogo]);
   const [failedLightSources, setFailedLightSources] = useState(0);
   const [failedDarkSources, setFailedDarkSources] = useState(0);
 

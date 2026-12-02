@@ -294,8 +294,8 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 }
 
 const (
-	defaultCloudServerURL = "https://api.multica.ai"
-	defaultCloudAppURL    = "https://multica.ai"
+	defaultCloudServerURL = "http://127.0.0.1:39261"
+	defaultCloudAppURL    = "http://127.0.0.1:39260"
 )
 
 func tryResolveServerURL(cmd *cobra.Command) string {
@@ -416,7 +416,7 @@ func replacedTaskTokenHint(token string) string {
 	if !strings.HasPrefix(token, "mul_") || strings.TrimSpace(os.Getenv("MULTICA_TASK_ID")) == "" {
 		return ""
 	}
-	return "; MULTICA_TOKEN holds a personal access token (mul_) although MULTICA_TASK_ID is set, so something between the daemon and this command replaced the task token — usually a secrets manager in the runtime's launch command or a shell profile exporting MULTICA_TOKEN. Let the daemon's MULTICA_* values win (Doppler: doppler run --preserve-env=MULTICA_TOKEN -- <agent command>); see https://multica.ai/docs/daemon-runtimes#secrets-managers"
+	return "; the task token was replaced. Preserve the daemon's MULTICA_TOKEN in the runtime launch environment"
 }
 
 // requireTaskLocalConfigRoot prevents daemon-managed subprocesses that lost

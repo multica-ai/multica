@@ -7,7 +7,6 @@ import { notificationPreferenceOptions } from "@multica/core/notification-prefer
 import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
 import { useT } from "../../i18n";
 import type { SettingsSearchEntry } from "./settings-search";
-import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 const NOTIFICATION_GROUPS = [
@@ -240,11 +239,6 @@ export function useSettingsSearchIndex(
           ]
         : []),
       {
-        tab: "tokens",
-        title: t(($) => $.page.tabs.tokens),
-        description: t(($) => $.tokens.purpose),
-      },
-      {
         tab: "shortcuts",
         title: t(($) => $.page.tabs.shortcuts),
         description: t(($) => $.shortcuts.description),
@@ -384,12 +378,6 @@ export function useSettingsSearchIndex(
         title: t(($) => $.pr_merge_status.label),
         description: t(($) => $.pr_merge_status.description),
       },
-      ...CHANNEL_INTEGRATIONS.map((channel) => ({
-        tab: "channels",
-        integration: channel,
-        title: t(($) => $[channel].section_title),
-        description: t(($) => $[channel].page_description),
-      })),
       {
         tab: "mcp",
         title: t(($) => $.page.tabs.mcp),

@@ -1,4 +1,5 @@
 import type { Skill, SkillSummary } from "@multica/core/types";
+import type {} from "@multica/core/config/edition";
 
 /**
  * Discriminated view over `Skill.config.origin` — the JSONB blob the backend
@@ -38,6 +39,7 @@ export function readOrigin(skill: SkillSummary): OriginInfo {
  * enforces the same rule on `POST /api/skills/:id/refresh`.
  */
 export function isRefreshableOrigin(origin: OriginInfo): boolean {
+  if (globalThis.MULTICA_PERSONAL_BUILD) return false;
   return (
     (origin.type === "github" || origin.type === "skills_sh" || origin.type === "clawhub") &&
     typeof origin.source_url === "string" &&
@@ -71,7 +73,7 @@ const ORIGIN_SOURCE_HOSTS: Partial<Record<OriginInfo["type"], readonly string[]>
  * bare ClawHub slug), which are refreshable but meaningless as an `href`.
  */
 export function originSourceUrl(origin: OriginInfo | null): string | null {
-  if (!origin) return null;
+  if (globalThis.MULTICA_PERSONAL_BUILD || !origin) return null;
   const hosts = ORIGIN_SOURCE_HOSTS[origin.type];
   if (!hosts) return null;
   if (typeof origin.source_url !== "string" || origin.source_url.length === 0) {

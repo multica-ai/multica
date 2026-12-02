@@ -27,6 +27,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Loader2 } from "@multica/ui/icons";
 import { CliCallbackError } from "@/features/auth/cli-callback-error";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
+import { PersonalEntry } from "@/features/auth/personal-entry";
 import Link from "next/link";
 import {
   LoginPage,
@@ -303,6 +304,7 @@ function LoginPageContent() {
 }
 
 export default function Page() {
+  if (process.env.NEXT_PUBLIC_MULTICA_PERSONAL === "1") return <PersonalEntry />;
   return (
     <Suspense fallback={null}>
       <LoginPageContent />

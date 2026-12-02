@@ -10,6 +10,7 @@ import {
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { api, ApiError } from "@multica/core/api";
+import type {} from "@multica/core/config/edition";
 import type { RuntimeUpdate, RuntimeUpdateStatus } from "@multica/core/types";
 import { useT } from "../../i18n";
 
@@ -21,6 +22,7 @@ let cachedLatestVersion: string | null = null;
 let cachedAt = 0;
 
 async function fetchLatestVersion(): Promise<string | null> {
+  if (globalThis.MULTICA_PERSONAL_BUILD) return null;
   if (cachedLatestVersion && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cachedLatestVersion;
   }

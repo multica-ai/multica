@@ -26,7 +26,7 @@ import (
 // Bound memory use independently of provider-declared lengths. This is a
 // Multica transfer limit, not a claim about WeChat's account-specific quota.
 const maxMediaBytes = 20 << 20
-const defaultCDN = "https://novac2c.cdn.weixin.qq.com/c2c"
+const defaultCDN = ""
 
 type objectStore interface {
 	Upload(context.Context, string, []byte, string, string) (string, error)

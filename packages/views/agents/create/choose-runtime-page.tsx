@@ -5,6 +5,7 @@ import { ChevronRight, Search } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentBuilderSessionListOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
+import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
@@ -54,6 +55,8 @@ export function ChooseRuntimePage({
   bootstrapping = false,
 }: ChooseRuntimePageProps = {}) {
   const { t } = useT("agents");
+  const personal = useFeatureEnabled("personal_workspace");
+  if (personal) localDaemonId = "mac-native-local";
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const paths = useWorkspacePaths();
@@ -67,7 +70,7 @@ export function ChooseRuntimePage({
     runtimeListOptions(wsId),
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: qoderConnection } = useQuery(qoderOptions(wsId));
+  const { data: qoderConnection } = useQuery({ ...qoderOptions(wsId), enabled: !!wsId && !personal });
   const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
 
   useWSEvent("daemon:register", () => {
@@ -90,7 +93,7 @@ export function ChooseRuntimePage({
   const ownerName = (ownerId: string | null) =>
     members.find((m) => m.user_id === ownerId)?.name ?? null;
 
-  const qoder = qoderConnection ?? null;
+  const qoder = personal ? null : qoderConnection ?? null;
   const qoderRuntime = groups.qoderRuntime;
   const qoderState = qoder
     ? qoderChoiceState(qoder, qoderRuntime?.status === "online")
@@ -241,6 +244,7 @@ export function ChooseRuntimePage({
 
           <div className="mt-5">
             <RuntimeChoiceList
+              localOnly={personal}
               local={groups.local}
               localAvailable={hasLocalMachine}
               localStarting={bootstrapping}

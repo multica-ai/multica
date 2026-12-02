@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -296,6 +297,10 @@ type CreateWorkspaceRequest struct {
 }
 
 func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
+	if os.Getenv("MULTICA_PERSONAL") == "1" && !personalKeyMatches(os.Getenv("MULTICA_PERSONAL_KEY"), r) {
+		writeError(w, http.StatusForbidden, "workspace creation is managed by the local launcher")
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return

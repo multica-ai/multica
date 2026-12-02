@@ -1,3 +1,5 @@
+//go:build !personal
+
 package service
 
 import (
@@ -130,7 +132,7 @@ func resolveFromEmail(smtpHost string) string {
 		if resendFrom != "" {
 			return resendFrom
 		}
-		return "noreply@multica.ai"
+		return ""
 	}
 	if smtpFrom := strings.TrimSpace(os.Getenv("SMTP_FROM_EMAIL")); smtpFrom != "" {
 		return smtpFrom
@@ -391,7 +393,7 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invitationID string) error {
 	appURL := strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	if appURL == "" {
-		appURL = "https://multica.ai"
+		return fmt.Errorf("invitation delivery requires a configured frontend")
 	}
 	inviteURL := fmt.Sprintf("%s/invite/%s", appURL, invitationID)
 

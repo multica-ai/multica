@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
+import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
@@ -87,6 +88,12 @@ export function isQoderLocator(
  * manages the connection directly instead of listing harnesses on a machine.
  */
 export function QoderDetailPage() {
+  const personal = useFeatureEnabled("personal_workspace");
+  if (personal) return null;
+  return <CloudDetailPage />;
+}
+
+function CloudDetailPage() {
   const { t } = useT("runtimes");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();

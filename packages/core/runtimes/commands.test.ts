@@ -17,15 +17,9 @@ describe("normalizeCommandURL", () => {
 });
 
 describe("daemonCommands", () => {
-  it("only returns Cloud commands for a confirmed Cloud deployment", () => {
+  it("never generates a command targeting the cloud", () => {
     const result = daemonCommands({ status: "ready", target: "cloud" });
-    expect(result.status).toBe("ready");
-    if (result.status !== "ready") {
-      throw new Error("expected confirmed Cloud commands");
-    }
-    expect(result.setupCmd).toBe("multica setup");
-    expect(result.tokenCmd).toContain("server_url https://api.multica.ai");
-    expect(result.tokenCmd).toContain("app_url https://multica.ai");
+    expect(result).toEqual({ status: "unknown" });
   });
 
   it("returns self-host commands with the configured URLs", () => {

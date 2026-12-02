@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { QRCode } from "react-qr-code";
 import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
 import { createShortcutChord } from "@multica/core/shortcuts";
 import {
@@ -564,9 +563,6 @@ function WeixinArt() {
       <Surface className="top-4 left-6 w-[14rem]">
         <div className="flex flex-col items-center px-4 pt-3 pb-6 text-center">
           <span className="text-label font-semibold">{t(($) => $.channels.connect_title)}</span>
-          <div className="mt-2.5 grid size-20 place-items-center rounded-md border bg-white">
-            <QRCode value="https://multica.ai" size={64} />
-          </div>
           <span className="mt-2 text-caption text-muted-foreground">{t(($) => $.weixin.scan_hint)}</span>
         </div>
       </Surface>

@@ -37,6 +37,7 @@ import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters"
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
+import type {} from "../config/edition";
 import type {
   Issue,
   IssuePriority,
@@ -1594,6 +1595,7 @@ export class ApiClient {
 
   /** Rejects with 409 when the server decides the prompt is not due. */
   async claimStarPromptShowing(): Promise<User> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>("/api/me/star-prompt/claim", { method: "POST" });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/star-prompt/claim",
@@ -1601,6 +1603,7 @@ export class ApiClient {
   }
 
   async markStarPromptStarred(): Promise<User> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>("/api/me/star-prompt/starred", { method: "POST" });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/star-prompt/starred",
@@ -3299,6 +3302,7 @@ export class ApiClient {
     runtimeId: string,
     targetVersion: string,
   ): Promise<RuntimeUpdate> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update`, {
       method: "POST",
       body: JSON.stringify({ target_version: targetVersion, queue_when_busy: true }),
@@ -3310,12 +3314,14 @@ export class ApiClient {
     runtimeId: string,
     updateId: string,
   ): Promise<RuntimeUpdate> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update/${updateId}`);
     return parseRuntimeUpdate(raw, "GET /api/runtimes/:id/update/:updateId");
   }
 
   /** The machine's unfinished update, started through any of its runtimes. */
   async getActiveUpdate(runtimeId: string): Promise<RuntimeUpdate | null> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) return null;
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update`);
     return parseWithFallback(raw, ActiveRuntimeUpdateResponseSchema, { update: null }, {
       endpoint: "GET /api/runtimes/:id/update",
@@ -3323,6 +3329,7 @@ export class ApiClient {
   }
 
   async cancelUpdate(runtimeId: string, updateId: string): Promise<RuntimeUpdate> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/update/${updateId}/cancel`, {
       method: "POST",
     });
@@ -4372,6 +4379,7 @@ export class ApiClient {
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
   async refreshSkill(id: string): Promise<Skill> {
+    if (globalThis.MULTICA_PERSONAL_BUILD) throw new Error("Unavailable in the personal edition");
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
     });

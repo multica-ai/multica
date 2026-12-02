@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { AgentRuntime } from "@multica/core/types";
+import { macProjectFolderPicker } from "./mac-project-folder";
 
 /** Subset of the daemonAPI status shape that the local_directory UI consumes.
  *  Redeclared here so this hook doesn't depend on the desktop preload types. */
@@ -53,7 +55,7 @@ function toStatus(s: DaemonStatusLike | undefined): LocalDaemonStatus {
  * The initial paint reads `getStatus()` once so the UI doesn't flash a
  * "no daemon" state while waiting for the first push from `onStatusChange`.
  */
-export function useLocalDaemonStatus(): LocalDaemonStatus {
+export function useLocalDaemonStatus(runtimes: readonly AgentRuntime[] = []): LocalDaemonStatus {
   const [status, setStatus] = useState<LocalDaemonStatus>(() => ({
     daemonId: null,
     deviceName: null,
@@ -80,5 +82,12 @@ export function useLocalDaemonStatus(): LocalDaemonStatus {
     };
   }, []);
 
-  return status;
+  if (!macProjectFolderPicker()) return status;
+  // The native launcher registers this profile. Only an online runtime in the
+  // current workspace can make the folder action available.
+  const daemonId = "mac-native-local";
+  const running = runtimes.some((r) =>
+    r.daemon_id === daemonId && r.runtime_mode === "local" && r.status === "online",
+  );
+  return { daemonId, running, deviceName: null };
 }
