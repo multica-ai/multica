@@ -25,6 +25,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_builder_draft":                workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
+	"data_encryption_key":                   workspaceDeleteKeep, // Global data keys, not workspace-owned.
 	"agent_skill":                        workspaceDelete,
 	"agent_task_queue":                   workspaceDelete,
 	"agent_to_label":                     workspaceDelete,
@@ -169,6 +170,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"vcs_connection":                     workspaceDelete,
 	"vcs_pull_request":                   workspaceDelete,
 	"verification_code":                  workspaceDeleteKeep,
+	"verification_code_lockout":          workspaceDeleteKeep,
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

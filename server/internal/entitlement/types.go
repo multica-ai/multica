@@ -26,6 +26,10 @@ const (
 	// provider in a period. Like autopilot_runs it is a budget with a
 	// Cloud-defined period that resets.
 	GateAppToolCalls GateName = "app_tool_calls"
+	// GateGuestCount caps a workspace's guests (MUL-10513). Like members it
+	// has no period. It is named apart from FeatureGuests, which decides
+	// whether the plan offers guests at all; this gate decides how many.
+	GateGuestCount GateName = "guest_count"
 )
 
 // MaxDashboardHistoryDays is the largest dashboard_history_days limit Cloud
@@ -34,7 +38,7 @@ const MaxDashboardHistoryDays = 365
 
 func (n GateName) valid() bool {
 	switch n {
-	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls:
+	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount:
 		return true
 	default:
 		return false

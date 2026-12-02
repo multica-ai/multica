@@ -36,7 +36,6 @@
     "placeholder_named": "Écrire à {{name}}…",
     "placeholder_default": "Rédiger un message…",
     "send_tooltip": "Envoyer",
-    "queue_send_tooltip": "Mettre le message en file d'attente",
     "stop_tooltip": "Arrêter",
     "send_failed_toast": "Échec de l'envoi du message",
     "send_blocked_toast": "Message non envoyé — vous n'avez plus la permission d'utiliser cet agent",
@@ -108,7 +107,9 @@
     "quick_actions_heading": "Questions de suivi",
     "quick_actions_aria": "Suggestions pour continuer",
     "quick_actions_regenerate": "Régénérer les suggestions",
-    "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer."
+    "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer.",
+    "quick_actions_edit": "Modifier",
+    "quick_actions_send": "Envoyer"
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -129,16 +130,12 @@
     },
     "stop_dialog": {
       "title": "Arrêter cette exécution ?",
-      "description_with_title": "L'exécution en cours de l'agent dans « {{title}} » sera annulée. Les résultats partiels resteront dans la discussion.",
-      "description_default": "L'exécution en cours de l'agent sera annulée. Les résultats partiels resteront dans la discussion.",
       "cancel": "Laisser tourner",
       "confirm": "Arrêter l'exécution",
       "confirming": "Arrêt..."
     },
     "delete_dialog": {
       "title": "Supprimer la discussion",
-      "description_with_title": "« {{title}} » et ses messages seront définitivement supprimés. Cette action est irréversible.",
-      "description_default": "Cette session de discussion et ses messages seront définitivement supprimés. Cette action est irréversible.",
       "cancel": "Annuler",
       "confirm": "Supprimer",
       "confirming": "Suppression..."
@@ -167,13 +164,7 @@
   },
   "empty_state": {
     "first_time_title": "Discutez avec vos agents",
-    "first_time_intro": "✨ Ils connaissent votre espace de travail —",
-    "first_time_pillars": "tâches, projets, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Demandez un résumé, planifiez votre journée, ou confiez une tâche rapide.",
-    "returning_title_named": "Bonjour, je suis {{name}}",
-    "returning_title_default": "Bienvenue sur Multica",
-    "returning_subtitle": "Essayez de demander",
     "chat_with_named": "Discuter avec {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +244,6 @@
     "you_prefix": "Vous : ",
     "no_messages": "Aucun message pour l'instant",
     "no_response_preview": "Aucune réponse textuelle",
-    "quick_agents": "Agents fréquents",
     "add": "Ajouter",
     "waiting": "En attente de réponse",
     "pin": "Épingler",

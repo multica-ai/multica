@@ -76,6 +76,7 @@ import {
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
 import { memberLimitKeys } from "../billing/member-limit";
+import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
 import {
   showSystemNotification,
@@ -1713,8 +1714,9 @@ export function useRealtimeSync(
         const currentWsId = getCurrentWsId();
         if (currentWsId) {
           qc.invalidateQueries({ queryKey: workspaceKeys.invitations(currentWsId) });
-          // A declined invitation frees its member slot.
+          // A declined invitation frees its member or guest slot.
           qc.invalidateQueries({ queryKey: memberLimitKeys.all(currentWsId) });
+          qc.invalidateQueries({ queryKey: guestLimitKeys.all(currentWsId) });
         }
         if (actorId === authStore.getState().user?.id) {
           qc.invalidateQueries({ queryKey: workspaceKeys.myInvitations() });

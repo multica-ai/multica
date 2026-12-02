@@ -1,0 +1,205 @@
+---
+title: Automações
+description: Entregue trabalhos recorrentes automaticamente a agentes, em uma programação ou a partir de um webhook.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { AutopilotDemo } from "@/components/demos/autopilot-demo";
+
+Um resumo diário de progresso, uma verificação periódica de dependências, um agente acionado por um evento de um sistema externo: trabalhos que se repetem vão para uma automação.
+
+Cada automação armazena um Runbook, um responsável e um ou mais gatilhos. Quando acionada, o Multica cria uma tarefa ou executa o agente diretamente, e cada execução deixa um registro.
+
+## Automações e despertar de tarefas [#vs-wakeups]
+
+Uma automação inicia trabalho novo a partir de uma programação ou webhook e pode criar uma nova tarefa a cada vez. Para fazer um agente voltar a uma tarefa existente mais tarde, em um horário definido ou quando algo acontecer nela, adicione um [despertar](/issue-wakeups) àquela tarefa em vez disso. A aba **Despertar de tarefas** na página de Automações lista todos os despertares do espaço de trabalho.
+
+## Criar uma automação
+
+Abra **Auto** na barra lateral, escolha um modelo ou comece do zero e configure:
+
+- **Nome**: pelo que esta automação é responsável;
+- **Runbook**: o objetivo, o contexto, as restrições e as etapas que o agente lê em cada execução;
+- **Responsável**: um agente ou um squad;
+- **Projeto**: opcional; coloca tarefas criadas automaticamente em um projeto específico;
+- **Modo de execução**: criar uma tarefa ou somente executar;
+- **Inscritos**: membros a notificar após a criação automática de uma tarefa;
+- **Gatilhos**: uma programação ou um webhook.
+
+Uma automação fica habilitada por padrão após salvar. **Executar agora** roda o fluxo completo uma vez a qualquer momento, sem esperar pela programação.
+
+O clipe abaixo abre uma automação do modo Criar tarefa (**Weekly dead-code audit**), aciona **Executar agora** e acompanha a execução criada e a tarefa vinculada no Histórico de execuções.
+
+<AutopilotDemo />
+
+## Escolher um modo de execução
+
+| Modo | Comportamento | Ideal para |
+|---|---|---|
+| **Criar tarefa** | Cada gatilho primeiro cria uma tarefa e depois a atribui ao responsável; discussão, status e registros de execução ficam todos na tarefa. | Trabalho que a equipe precisa revisar, confirmar ou acompanhar. |
+| **Somente executar** | Cria uma execução diretamente, sem tarefa; os resultados ficam visíveis apenas no histórico de execuções da automação. | Execuções em segundo plano que não precisam de registro colaborativo. |
+
+O modo **Criar tarefa** usa a mesma fila de execuções das tarefas normais: quando o runtime está offline, a tarefa ainda é criada e a execução começa assim que o runtime volta a ficar online.
+
+O modo **Somente executar** exige que o runtime esteja disponível no momento do disparo; caso contrário, a execução aparece como ignorada e nenhuma tarefa pendente é deixada para trás.
+
+## Executar em uma programação
+
+O editor de programação permite escolher horário de execução, dias de repetição, janela de horário e fuso horário, além de pré-visualizar os próximos horários de execução. Uma automação pode ter várias programações. Para alterar, habilitar ou desabilitar um gatilho, clique no botão de edição na linha dele em **Gatilhos**, ou use `autopilot trigger-update` da CLI — veja [Usando a CLI](/cli) para os parâmetros.
+
+Para regras mais complexas, edite diretamente o cron padrão de 5 campos:
+
+```text
+minute hour day month weekday
+```
+
+Por exemplo:
+
+| Cron | Fuso horário | Significado |
+|---|---|---|
+| `0 9 * * 1-5` | `Asia/Shanghai` | 9h00 em dias úteis |
+| `*/30 * * * *` | `UTC` | A cada 30 minutos |
+| `0 3 * * *` | `UTC` | Todos os dias às 3h00 |
+
+O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
+
+![O editor de automações: Runbook, configurações de programação e uma prévia das próximas execuções](/images/docs/autopilot-schedule.webp)
+
+## Executar a partir de um webhook
+
+Depois de adicionar um gatilho de webhook, o Multica gera uma URL exclusiva. Envie a ela um objeto ou array JSON para disparar a automação:
+
+```bash
+curl -X POST "$MULTICA_WEBHOOK_URL" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-001" \
+  -d '{"event":"build.completed","eventPayload":{"status":"success"}}'
+```
+
+O payload é salvo nos registros de entrega e de execução e repassado ao agente. No modo criar tarefa, ele também é anexado à descrição da tarefa.
+
+Restrições para requisições de webhook:
+
+- o corpo deve ser um objeto ou array JSON válido, com até 256 KiB;
+- `Idempotency-Key` evita execuções duplicadas quando o remetente tenta novamente; entregas do GitHub também são deduplicadas por `X-GitHub-Delivery`;
+- sem uma chave de idempotência estável, o Multica não pode garantir que requisições repetidas rodem apenas uma vez;
+- quando o gatilho está desabilitado ou o evento não corresponde, a entrega é registrada como ignorada e nenhuma execução é criada.
+
+### Filtrar eventos [#event-filters]
+
+Quando uma mesma origem envia vários tipos de eventos, adicione filtros de eventos ao gatilho. Clique em **Adicionar regra** e informe um nome de evento mais uma lista opcional de ações; uma execução é disparada se qualquer regra corresponder, e um gatilho sem regras aceita todos os eventos. Para editar os filtros de um webhook, clique em **Editar webhook** na linha dele em **Gatilhos**.
+
+Por exemplo, com `workflow_run` como nome do evento e `completed, failed` como ações, apenas esses dois tipos de resultado de `workflow_run` são aceitos. O Multica reconhece o evento e a ação a partir de cabeçalhos de requisição e campos de payload comuns, incluindo `X-GitHub-Event` do GitHub e o campo `action` no corpo.
+
+Para o GitLab, o nome do evento é o valor do cabeçalho `X-Gitlab-Event` exatamente como o GitLab o envia, como `Merge Request Hook`, `Issue Hook` ou `Note Hook`, incluindo espaços e maiúsculas; o campo `object_kind` do payload (`merge_request`) não corresponde. Cada ação listada é comparada tanto com `object_attributes.action` quanto com `object_attributes.state`, e a regra corresponde se qualquer um dos valores estiver listado. Esta regra aceita merge requests novos, atualizados e reabertos, e ignora merges e fechamentos:
+
+```json
+{ "event": "Merge Request Hook", "actions": ["open", "update", "reopen"] }
+```
+
+Liste palavras de ação (`open`, `update`, `reopen`, `merge`, `close`) em vez de palavras de estado (`opened`, `merged`, `closed`). Os valores são comparados exatamente e nunca traduzidos de uma forma para outra, e uma palavra de estado casa com todo evento que deixa o objeto naquele estado. Enviar um commit para um merge request aberto manda `"action": "update"` com `"state": "opened"`, e uma aprovação envia `"action": "approval"` com o mesmo estado, portanto `opened` iniciaria uma execução para cada um desses casos além de novos merge requests.
+
+- `Issue Hook` com `close` aceita issues fechadas.
+- `Note Hook` com `create` aceita novos comentários; comentários editados enviam `update`.
+- Uma regra do GitLab sem ações aceita todo evento com aquele nome de evento.
+- Para executar apenas em falhas, defina **Ações** como `failed` com `Pipeline Hook` (`object_kind: "pipeline"`, status vindo de `object_attributes.status`) ou `Job Hook` (`object_kind: "build"`, status vindo de `build_status`). Outros status, como `success` e `running`, são filtrados; deixar Ações vazio aceita todos os status para aquele evento. Esses campos de status de CI se aplicam apenas aos seus respectivos `object_kind`. Veja [os payloads de eventos do GitLab](https://docs.gitlab.com/user/project/integrations/webhook_events/#pipeline-events).
+
+Cada regra também pode carregar `conditions` em campos do payload: clique em **Adicionar condição** na regra ou defina-as pela API. Todas as condições precisam ser verdadeiras para a regra corresponder; um evento filtrado é ignorado antes que qualquer execução comece. `path` percorre o payload com pontos, onde um número indexa um array e `*` significa qualquer elemento (`pull_request.labels.*.name`). `op` é `equals`, `not_equals`, `contains`, `in` ou `exists`, e `ignore_case` se aplica a texto. Com `*`, `equals`, `contains`, `in` e `exists` são verdadeiros se algum elemento corresponder, e `not_equals` é verdadeiro se nenhum corresponder. Um campo ausente nunca corresponde, e `exists` ignora `null`. Por exemplo, esta regra aceita apenas pull requests prontos com a etiqueta `needs-review` direcionados a `main` ou `release` e que não foram abertos por um bot:
+
+```json
+{
+  "event": "pull_request",
+  "actions": ["opened", "synchronize"],
+  "conditions": [
+    { "path": "pull_request.draft", "op": "equals", "value": false },
+    { "path": "pull_request.labels.*.name", "op": "equals", "value": "needs-review" },
+    { "path": "pull_request.base.ref", "op": "in", "values": ["main", "release"] },
+    { "path": "sender.type", "op": "not_equals", "value": "Bot" }
+  ]
+}
+```
+
+Cada regra suporta até 20 condições. Um caminho de campo pode conter no máximo 256 caracteres, e uma lista `in` pode conter no máximo 100 valores. Criar ou atualizar um gatilho com uma condição acima desses limites retorna HTTP 400.
+
+Um array vazio expandido por `*` satisfaz `not_equals`; um caminho ausente continua falhando. Incompatibilidades de evento/ação são registradas como `event_filtered`; eventos correspondentes cujas condições de payload falham são registrados como `payload_filtered`. Ambos retornam HTTP 200 sem criar execução nem tarefa. A lista de entregas mostra o motivo e o primeiro campo que falhou; os detalhes exibem a condição salva e o valor real no momento do recebimento. Alterar o gatilho posteriormente não muda esse snapshot. Prévias são limitadas a 10 valores de 256 caracteres cada; abra o corpo bruto para ver o valor completo.
+
+Você também pode configurar esses filtros inteiramente pela CLI com `--event-filters-file`. Atualizar sem nenhuma opção de filtro preserva os filtros existentes; `--clear-event-filters` os remove explicitamente e aceita todos os eventos. Veja os [exemplos de CLI](/cli#webhook-event-filters) para o formato JSON e os comandos.
+
+### Proteger a URL do webhook
+
+<Callout type="warning">
+O token na URL do webhook é a credencial de chamada. Não coloque a URL completa em repositórios públicos, tarefas ou capturas de tela. Se a URL vazar, clique no botão **Rotacionar URL** ao lado dela e atualize o remetente imediatamente; a URL antiga para de funcionar na hora.
+</Callout>
+
+Apenas o criador da automação, proprietários/administradores do espaço de trabalho e colaboradores com acesso concedido podem ver a URL completa. A interface oculta o token na URL por padrão, e copiar não exige revelá-lo; clique na URL ou no ícone de olho para ver o endereço completo.
+
+### Referência de respostas de webhook
+
+Ao depurar um remetente, confira as respostas do Multica nesta tabela:
+
+| Status HTTP | Status da resposta | Significado |
+|---|---|---|
+| 200 | `accepted` | Aceito e uma execução foi criada; retorna os IDs da entrega e da execução. |
+| 200 | `skipped` | Aceito, mas esta execução foi ignorada (por exemplo, o runtime está offline no modo somente executar); inclui o motivo. |
+| 200 | `ignored` | Nenhuma execução criada: o gatilho está desabilitado, a automação está pausada ou arquivada, ou o evento foi filtrado; o campo `reason` explica o porquê. |
+| 200 | `duplicate` | A chave de idempotência correspondeu a uma entrega existente; retorna o ID da entrega original e não executa novamente. |
+| 400 | Mensagem de erro | O corpo está vazio, não é um JSON válido ou não é um objeto/array JSON. |
+| 401 | `rejected` | O gatilho tem um segredo de assinatura configurado, mas a requisição está sem assinatura ou a assinatura não corresponde. |
+| 404 | Mensagem de erro | O token na URL é inválido ou foi rotacionado. |
+| 413 | Mensagem de erro | O corpo excede 256 KiB. |
+| 429 | Mensagem de erro | Muitas requisições; tente novamente mais tarde conforme o cabeçalho de resposta `Retry-After`. |
+| 500 | Mensagem de erro | Erro interno do Multica; o remetente pode tentar novamente mais tarde. |
+
+Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente.
+
+Ordem de inferência de evento e ação:
+
+1. se o corpo tiver um campo string `event`, ele é usado diretamente;
+2. caso contrário, o cabeçalho de requisição `X-GitHub-Event`, combinado com o campo `action` do corpo em `github.<event>.<action>`;
+3. em seguida, o cabeçalho de requisição `X-Gitlab-Event`;
+4. depois, o cabeçalho de requisição `X-Event-Type`;
+5. depois, os campos `event`, `type` e `action` do corpo;
+6. quando todos estiverem ausentes, o evento é registrado como `webhook.received`.
+
+## Ver execuções e entregas
+
+O histórico de execuções mostra a origem do gatilho, o horário, o status, a tarefa ou execução vinculada e o motivo de uma falha ou execução ignorada. Gatilhos de webhook mantêm ainda registros de entrega separados, incluindo o evento interpretado, a resposta, informações de deduplicação e o motivo da falha.
+
+Uma entrega de webhook totalmente processada pode ser reproduzida (replay) a partir da tela de detalhes dela. Uma reprodução cria uma nova entrega e execução sem reescrever o registro original; entregas que falharam na verificação de assinatura ou que ainda estão na fila não podem ser reproduzidas, e reproduções não participam da deduplicação.
+
+## Falhas, pausa e exclusão
+
+Uma execução com falha no modo somente executar não é tentada novamente de forma automática; a próxima programação ainda dispara normalmente. O modo criar tarefa gera execuções regulares de tarefa, e falhas de infraestrutura seguem as regras em [Execuções](/tasks#failures-and-automatic-retries).
+
+O Multica verifica periodicamente se execuções recentes continuam falhando: quando os últimos 7 dias têm pelo menos 50 execuções concluídas ou com falha e uma taxa de falha de 90%, o sistema pausa a automação e notifica o criador dela; corrija a causa e retome manualmente.
+
+Pausar manualmente interrompe programações, webhooks e **Executar agora**. A exclusão, na prática, arquiva a automação: gatilhos futuros param e o histórico de execuções e entregas é preservado.
+
+## Permissões
+
+- Membros com a função `owner`, `admin` ou `member` podem criar automações.
+- o criador e proprietários/administradores do espaço de trabalho podem editar, executar, excluir e gerenciar gatilhos;
+- o criador e proprietários/administradores podem adicionar colaboradores ao acesso de gerenciamento;
+- colaboradores podem editar, executar e gerenciar gatilhos, mas não podem conceder acesso a outras pessoas;
+- poder gerenciar uma automação não garante poder executar o agente dela — o controle de acesso do agente continua valendo.
+
+## Usar a CLI
+
+```bash
+multica autopilot get <autopilot-id> --output json
+multica autopilot trigger <autopilot-id>
+multica autopilot runs <autopilot-id>
+multica autopilot deliveries <autopilot-id>
+multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
+```
+
+`autopilot get` define `webhook_token`, `webhook_path` e `webhook_url` como `null` por padrão e retorna `has_webhook_token` mais `webhook_token_hint` em vez disso. Adicione `--show-secrets` apenas quando precisar intencionalmente da credencial ativa; a CLI imprime o aviso no stderr, de modo que o JSON redirecionado por pipe não é afetado.
+
+Veja [Usando a CLI](/cli) para os parâmetros completos.
+
+## Próximos passos
+
+- [Atribuir tarefas a agentes](/assigning-issues) — atribuição e janela de confirmação.
+- [Caixa de entrada e inscrições](/inbox) — onde chegam as notificações de execução.
+- [Execuções](/tasks) — estados de execução e tratamento de falhas.
+- [Despertar de tarefas](/issue-wakeups) — faça um agente voltar a uma tarefa existente mais tarde.

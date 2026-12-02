@@ -131,6 +131,7 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
+  TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
@@ -301,6 +302,7 @@ import type {
   WorkspaceAutopilotAddonCheckout,
   WorkspaceFeatures,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -326,11 +328,6 @@ import type {
   FeedbackContext,
   FeedbackKind,
 } from "../feedback/types";
-import type {
-  CloudRuntimeNode,
-  CreateCloudRuntimeNodeRequest,
-  ListCloudRuntimeNodesParams,
-} from "../runtimes/cloud-runtime";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
@@ -361,8 +358,6 @@ import {
   CommentsListSchema,
   CommentTriggerPreviewSchema,
   IssueTriggerPreviewSchema,
-  CloudRuntimeNodeListSchema,
-  CloudRuntimeNodeSchema,
   AgentBuilderRuntimeSwitchSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
@@ -384,8 +379,6 @@ import {
   EMPTY_CHAT_SESSION,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
-  EMPTY_CLOUD_RUNTIME_NODE,
-  EMPTY_CLOUD_RUNTIME_NODE_LIST,
   EMPTY_AGENT_BUILDER_SESSION,
   EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
@@ -457,6 +450,8 @@ import {
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
+  TaskTranscriptPurgeSchema,
+  EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
   UserSchema,
   WebhookDeliveryResponseSchema,
@@ -476,6 +471,7 @@ import {
   WorkspaceAutopilotAddonCheckoutSchema,
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
+  GuestLimitSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -661,9 +657,19 @@ export interface ApiClientIdentity {
   os?: string;
 }
 
+/**
+ * `code` the server sends with a 403 when the instance's access allowlist
+ * excludes the signed-in account. The credential is valid but will be
+ * refused on every request, so the session ends as it does on a 401.
+ */
+export const ACCESS_NOT_ALLOWED_CODE = "access_not_allowed";
+
+/** Why the server ended a session, when it is more than a dead credential. */
+export type SessionEndReason = typeof ACCESS_NOT_ALLOWED_CODE;
+
 export interface ApiClientOptions {
   logger?: Logger;
-  onUnauthorized?: () => void;
+  onUnauthorized?: (reason?: SessionEndReason) => void;
   /** Identifies the client to the server. Sent as X-Client-* headers. */
   identity?: ApiClientIdentity;
   /**
@@ -815,6 +821,15 @@ export class BatchOpsUnsupportedError extends Error {
     super("batch label and property changes are not supported by this server");
     this.name = "BatchOpsUnsupportedError";
   }
+}
+
+function isAccessNotAllowedBody(body: unknown): boolean {
+  return !!body && typeof body === "object" && (body as { code?: unknown }).code === ACCESS_NOT_ALLOWED_CODE;
+}
+
+/** The server refused this account under the instance's access allowlist. */
+export function isAccessNotAllowedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && errorCode(err) === ACCESS_NOT_ALLOWED_CODE;
 }
 
 export function errorCode(err: unknown): string | undefined {
@@ -1282,7 +1297,7 @@ export class ApiClient {
    * 401 may land after the user has signed in again (#10190). Cookie mode is
    * null on both sides, so its expiries still end the session.
    */
-  private handleUnauthorized(credentialUsed: string | null) {
+  private handleUnauthorized(credentialUsed: string | null, reason?: SessionEndReason) {
     if (this.getToken() !== credentialUsed) {
       this.logger.info("ignoring 401 for a credential that has since been replaced");
       return;
@@ -1292,7 +1307,7 @@ export class ApiClient {
     // (set by [workspaceSlug]/layout.tsx). On 401, the auth flow navigates
     // to /login which leaves the workspace route, and the next workspace
     // entry will overwrite the id. No clear needed here.
-    this.options.onUnauthorized?.();
+    this.options.onUnauthorized?.(reason);
   }
 
   private async parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -1400,8 +1415,11 @@ export class ApiClient {
     }
 
     if (!res.ok) {
-      if (res.status === 401) this.handleUnauthorized(credentialUsed);
       const { message, body } = await this.parseErrorBody(res, `API error: ${res.status} ${res.statusText}`);
+      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      else if (res.status === 403 && isAccessNotAllowedBody(body)) {
+        this.handleUnauthorized(credentialUsed, ACCESS_NOT_ALLOWED_CODE);
+      }
       const logLevel = res.status === 404 ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       observer?.onEnd({ requestId: rid, status: res.status, error: message });
@@ -1490,6 +1508,42 @@ export class ApiClient {
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "GET /api/me",
     });
+  }
+
+  /**
+   * Resolve which user a candidate bearer token belongs to without mutating
+   * this client's active token or invoking `onUnauthorized` on 401. Used by
+   * Desktop to inspect a deep-link token before asking the user whether to
+   * switch accounts.
+   */
+  async getMeWithToken(token: string): Promise<User> {
+    const id = this.options.identity;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      "X-Request-ID": createRequestId(),
+    };
+    if (id?.platform) headers["X-Client-Platform"] = id.platform;
+    if (id?.version) headers["X-Client-Version"] = id.version;
+    if (id?.os) headers["X-Client-OS"] = id.os;
+
+    const res = await fetch(`${this.baseUrl}/api/me`, {
+      method: "GET",
+      headers,
+      credentials: "omit",
+    });
+    if (!res.ok) {
+      const { message, body } = await this.parseErrorBody(
+        res,
+        `Request failed: ${res.status}`,
+      );
+      throw new ApiError(message, res.status, res.statusText, body);
+    }
+    const raw: unknown = await res.json();
+    const parsed = UserSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.id || !parsed.data.email) {
+      throw new Error("Invalid user response");
+    }
+    return parsed.data;
   }
 
   async markOnboardingComplete(payload?: {
@@ -2522,49 +2576,6 @@ export class ApiClient {
     return parseWithFallback(raw, AgentRuntimeSchema.array(), [], { endpoint: "listRuntimes" });
   }
 
-  async listCloudRuntimeNodes(
-    params?: ListCloudRuntimeNodesParams,
-  ): Promise<CloudRuntimeNode[]> {
-    const search = new URLSearchParams();
-    if (params?.limit !== undefined) search.set("limit", String(params.limit));
-    if (params?.offset !== undefined) search.set("offset", String(params.offset));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-runtime/nodes${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeListSchema,
-      EMPTY_CLOUD_RUNTIME_NODE_LIST,
-      { endpoint: "GET /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async createCloudRuntimeNode(
-    data: CreateCloudRuntimeNodeRequest,
-  ): Promise<CloudRuntimeNode> {
-    const res = await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "POST",
-      body: JSON.stringify(data),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    const raw = await res.json() as unknown;
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeSchema,
-      EMPTY_CLOUD_RUNTIME_NODE,
-      { endpoint: "POST /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async deleteCloudRuntimeNode(instanceId: string): Promise<void> {
-    await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "DELETE",
-      body: JSON.stringify({ instance_id: instanceId }),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-  }
-
   // Cloud Billing — proxies to multica-cloud /api/v1/billing/*. The
   // multica-api server stamps X-User-ID and forwards bytes; everything
   // here is upstream-shaped. See packages/core/types/billing.ts for the
@@ -2734,6 +2745,18 @@ export class ApiClient {
       MemberLimitSchema,
       { action: "off", limit: null, members: null, pendingInvitations: null },
       { endpoint: "GET /api/workspaces/:id/member-limit" },
+    );
+  }
+
+  // The plan's guest limit (MUL-10513). A response that cannot be read falls
+  // back to no limit: the server still checks every guest admission.
+  async getGuestLimit(workspaceId: string): Promise<GuestLimit> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/guest-limit`);
+    return parseWithFallback<GuestLimit>(
+      raw,
+      GuestLimitSchema,
+      { action: "off", limit: null, guests: null, pendingInvitations: null },
+      { endpoint: "GET /api/workspaces/:id/guest-limit" },
     );
   }
 
@@ -2910,6 +2933,21 @@ export class ApiClient {
       ChangeWorkspacePlanResponseSchema,
       null,
       { endpoint: "POST /api/cloud-subscriptions/plan-changes" },
+    );
+  }
+
+  // Starts the Business trial of a workspace that predates automatic trials.
+  // Cloud answers with the summary, trial included; a workspace that cannot
+  // start one (already had one, has paid) throws ApiError 409
+  // `trial_unavailable`.
+  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
+    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+    const raw = (await res.json()) as unknown;
+    return parseWithFallback<WorkspaceSubscriptionSummary | null>(
+      raw,
+      WorkspaceSubscriptionSummarySchema,
+      null,
+      { endpoint: "POST /api/cloud-subscriptions/trial" },
     );
   }
 
@@ -3471,6 +3509,14 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages`);
     return parseWithFallback<TaskMessagePayload[]>(raw, TaskMessageListSchema, [], {
       endpoint: "GET /api/tasks/:id/messages",
+    });
+  }
+
+  /** Clears a finished run's log. Workspace owners and admins only. */
+  async purgeTaskTranscript(taskId: string): Promise<TaskTranscriptPurge> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages`, { method: "DELETE" });
+    return parseWithFallback<TaskTranscriptPurge>(raw, TaskTranscriptPurgeSchema, EMPTY_TASK_TRANSCRIPT_PURGE, {
+      endpoint: "DELETE /api/tasks/:id/messages",
     });
   }
 

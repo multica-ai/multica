@@ -75,7 +75,10 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	if text := truncateForSummary(comment.Content, triggerSummaryMaxLen); text != "" {
 		summary = pgtype.Text{String: text, Valid: true}
 	}
-	overlay := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	if err != nil {
+		return db.AgentTaskQueue{}, false, err
+	}
 
 	err = s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Agent row first, as on every enqueue path; holding it also

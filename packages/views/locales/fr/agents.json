@@ -4,7 +4,6 @@
     "new_agent": "Nouvel agent",
     "search": "Rechercher des agents",
     "show_archived": "Afficher les archivés ({{count}}) →",
-    "of_total": "{{visible}} sur {{total}}",
     "list_load_failed": "Impossible de charger les agents",
     "list_load_failed_default": "Une erreur est survenue lors de la récupération de la liste des agents.",
     "try_again": "Réessayer",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Les miens",
     "all": "Tous"
-  },
-  "sort": {
-    "label_recent": "Activité récente",
-    "label_name": "Nom",
-    "label_runs": "Plus d'exécutions",
-    "label_created": "Créés récemment"
   },
   "availability": {
     "all": "Tous",
@@ -42,7 +35,6 @@
     "overflow_aria_other": "{{count}} agents supplémentaires"
   },
   "archived": {
-    "active_link": "Agents actifs",
     "title": "Agents archivés"
   },
   "empty": {
@@ -61,16 +53,13 @@
     "search_active_filtered": "Aucun agent ne correspond à « {{query}} » dans ce filtre.",
     "no_archived": "Aucun agent archivé pour l'instant.",
     "search_archived": "Aucun agent archivé ne correspond à « {{query}} ».",
-    "no_filter_match": "Aucun agent ne correspond à ce filtre.",
-    "search_runtime_filtered": "Aucun agent sur « {{machine}} » ne correspond à « {{query}} ».",
-    "runtime_filtered": "Aucun agent sur « {{machine}} »."
+    "no_filter_match": "Aucun agent ne correspond à ce filtre."
   },
   "columns": {
     "agent": "Agent",
     "status": "Statut",
     "workload": "Charge",
     "runtime": "Runtime",
-    "activity_7d": "Activité (7 j)",
     "runs": "Exécutions",
     "last_active": "Dernière activité",
     "model": "Modèle",
@@ -84,20 +73,14 @@
     "needs_runtime": "Runtime requis",
     "no_description": "Aucune description",
     "fallback_runtime_cloud": "Cloud",
-    "fallback_runtime_local": "Local",
     "actions_aria": "Actions de la ligne",
     "task_count_one": "{{count}} exécution",
     "task_count_other": "{{count}} exécutions"
   },
   "activity_tooltip": {
-    "created_today": "Créé aujourd'hui",
-    "created_days_ago_one": "Créé il y a {{count}} jour",
-    "created_days_ago_other": "Créé il y a {{count}} jours",
     "last_7_days": "7 derniers jours",
-    "no_activity": "Aucune activité",
     "runs_one": "{{count}} exécution",
-    "runs_other": "{{count}} exécutions",
-    "failed_suffix": " · {{count}} en échec ({{percent}} %)"
+    "runs_other": "{{count}} exécutions"
   },
   "row_actions": {
     "cancel_all_tasks": "Annuler toutes les exécutions",
@@ -131,6 +114,7 @@
     "cancel_dialog_confirm": "Annuler toutes les exécutions",
     "archive_dialog_title": "Archiver « {{name}} » ?",
     "archive_dialog_description": "L'agent ne pourra plus être assigné ni mentionné, et ses exécutions actives seront annulées. Tout l'historique sera conservé et vous pourrez le restaurer plus tard.",
+    "archive_dialog_mika_note": " L'invite « Commencer avec Mika » ne réapparaîtra pas tant que Mika n'est pas restaurée.",
     "archive_dialog_cancel": "Annuler",
     "archive_dialog_confirm": "Archiver",
     "set_access_applies_to_one": "S'applique à {{count}} agent.",
@@ -177,33 +161,22 @@
     "qoder_execution_note": "Le modèle, les outils et les skills se configurent sur l’agent dans Qoder Cloud Agents.",
     "section_access": "Accès",
     "section_properties": "Propriétés",
-    "section_details": "Détails",
-    "section_details_hint": "Informations de propriété et de cycle de vie, en lecture seule.",
-    "section_integrations": "Intégrations",
     "prop_runtime": "Runtime",
     "prop_model": "Modèle",
     "prop_thinking": "Réflexion",
     "prop_speed": "Vitesse",
-    "prop_visibility": "Visibilité",
     "prop_concurrency": "Parallélisme",
     "prop_owner": "Propriétaire",
     "prop_created": "Création",
-    "prop_updated": "Mise à jour",
     "avatar_label": "Avatar",
     "name_label": "Nom",
     "description_label": "Description",
-    "change_avatar_aria": "Changer d'avatar",
-    "avatar_updated_toast": "Avatar mis à jour",
-    "avatar_upload_failed_toast": "Échec de l'envoi de l'avatar",
     "rename_title": "Renommer l'agent",
-    "rename_placeholder": "Nom de l'agent",
     "rename_required": "Le nom est obligatoire",
-    "edit_description_title": "Modifier la description",
     "description_placeholder": "Que fait cet agent ?",
     "cancel": "Annuler"
   },
   "overview": {
-    "attention_title": "Des exécutions demandent votre attention",
     "attention_queued_one": "{{count}} exécution est en attente car le runtime est indisponible.",
     "attention_queued_other": "{{count}} exécutions sont en attente car le runtime est indisponible."
   },
@@ -454,12 +427,7 @@
     "description_placeholder": "Que fait cet agent ?",
     "access": {
       "private_title": "Moi uniquement",
-      "private_desc": "Vous seul pouvez exécuter cet agent",
-      "public_title": "Partagé",
-      "public_desc": "Choisissez qui peut exécuter cet agent",
-      "public_workspace_option": "Tout le monde dans cet espace de travail",
-      "public_members_group": "Personnes précises",
-      "public_targets_empty_hint": "Choisissez au moins une option ci-dessous — sinon l'agent reste privé."
+      "private_desc": "Vous seul pouvez exécuter cet agent"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Les miens",
@@ -473,7 +441,6 @@
     "runtime_no_results": "Aucune machine correspondante",
     "runtime_group_online": "{{online}}/{{total}} en ligne",
     "duplicate_copy_suffix": " (copie)",
-    "skill_attach_failed_toast": "Agent créé, mais échec du rattachement des skills : {{error}}",
     "squad_join_failed_toast": "L'agent « {{name}} » a été créé mais n'a pas pu rejoindre le squad : {{error}}. Vous pouvez l'ajouter manuellement depuis Membres.",
     "instructions": {
       "label": "Instructions",
@@ -493,10 +460,7 @@
     },
     "avatar": {
       "change_aria": "Changer d'avatar",
-      "upload_aria": "Envoyer un avatar",
-      "remove_aria": "Supprimer l'avatar",
-      "select_image_toast": "Veuillez sélectionner un fichier image.",
-      "upload_failed_toast": "Échec de l'envoi de l'avatar"
+      "remove_aria": "Supprimer l'avatar"
     }
   },
   "conversation_starters": {
@@ -546,8 +510,6 @@
       "char_count_other": "{{count}} caractères"
     },
     "env": {
-      "intro_readonly": "Injectées dans le processus de l'agent au lancement. Seuls les propriétaires et administrateurs de l'espace de travail peuvent lire ou modifier les valeurs ; chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
-      "empty_readonly": "Aucune variable d'environnement configurée.",
       "intro_prefix": "Injectées dans le processus de l'agent au lancement (par exemple ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -749,9 +711,7 @@
       "empty_title": "Aucun skill assigné",
       "remove_failed_toast": "Échec du retrait du skill",
       "add_dialog_title": "Ajouter un skill",
-      "add_dialog_search_placeholder": "Rechercher des skills",
       "add_dialog_empty": "Tous les skills de l'espace de travail sont déjà assignés.",
-      "add_dialog_no_match": "Aucun skill ne correspond à votre recherche.",
       "add_dialog_empty_partial": "Plus aucun skill à ajouter — cet agent les a tous.",
       "add_dialog_saving": "Ajout…",
       "add_dialog_confirm_default": "Ajouter",
@@ -759,9 +719,6 @@
       "add_dialog_confirm_other": "Ajouter {{count}} skills",
       "add_dialog_cancel": "Annuler",
       "add_failed_toast": "Échec de l'ajout du skill"
-    },
-    "integrations": {
-      "members_note": "Consultez et gérez les canaux de messagerie sur la page de l’agent."
     },
     "activity": {
       "status": {
@@ -849,34 +806,29 @@
   "access": {
     "section_title": "Qui peut exécuter cet agent",
     "tooltip": "Accès · qui peut exécuter cet agent",
-    "trigger_private": "Moi uniquement",
-    "trigger_workspace": "Espace de travail",
     "scope_labels": {
       "workspace": "Espace de travail",
       "specific_people": "Personnes précises",
       "owner_only": "Propriétaire uniquement"
     },
     "trigger_members_empty": "Personnes précises",
-    "trigger_team": "Équipe",
     "private_title": "Moi uniquement",
     "private_desc": "Vous seul pouvez exécuter cet agent",
-    "shared_title": "Partagé",
-    "shared_desc": "Choisissez l'espace de travail ou les personnes précises qui peuvent exécuter cet agent",
     "shared_target_required": "Sélectionnez au moins une personne avant d'enregistrer.",
     "workspace_title": "Tout l'espace de travail",
     "workspace_desc": "Tous les membres de l'espace de travail peuvent exécuter cet agent",
     "members_title": "Personnes précises",
     "members_desc": "Vous et les personnes que vous choisissez pouvez exécuter cet agent",
     "team_title": "Public pour l'équipe",
-    "team_desc": "Accorder l'accès à toute une équipe",
-    "team_coming_soon": "Bientôt disponible",
     "members_group": "Personnes",
-    "public_group": "Accès public",
     "owner_only_readonly": "Seul le propriétaire de l'agent peut modifier qui peut l'exécuter.",
     "members_empty": "Aucun membre de l'espace de travail à choisir",
     "composio_switch_hint": "Attention : cet agent dispose d'applications connectées activées. Le partager permet à toute personne y ayant accès d'utiliser ces applications via cet agent.",
     "trigger_members_count_one": "{{count}} personne",
-    "trigger_members_count_other": "{{count}} personnes"
+    "trigger_members_count_other": "{{count}} personnes",
+    "run_logs_title": "Journaux d'exécution",
+    "restrict_tool_details_label": "Restreindre les détails des outils",
+    "restrict_tool_details_desc": "Seuls le propriétaire de l'agent et les administrateurs de l'espace de travail peuvent voir les entrées et sorties des outils dans ses exécutions. Les autres voient quels outils ont été lancés et leur durée."
   },
   "profile_card": {
     "unavailable": "Agent indisponible",
@@ -941,7 +893,6 @@
     "copy_workdir": "Copier le répertoire de travail",
     "copy_project_directory": "Copier le répertoire du projet",
     "close": "Fermer",
-    "fact_created": "Créée {{time}}",
     "fact_took": "A duré {{duration}}",
     "details_input": "Entrée",
     "details_output": "Sortie",
@@ -963,6 +914,14 @@
     "search_placeholder": "Rechercher dans cette exécution…",
     "no_matches": "Aucune étape ne correspond à cette recherche.",
     "more_actions": "Plus",
+    "purge_log": "Effacer le journal de l'exécution",
+    "purge_confirm_title": "Effacer le journal de cette exécution ?",
+    "purge_confirm_body": "Chaque étape, les entrées et sorties des outils et la sortie finale de l'agent sont supprimées pour tout le monde. Le statut, la durée et la consommation de l'exécution sont conservés. Cette action est irréversible.",
+    "purge_confirm_action": "Effacer le journal",
+    "purge_cancel": "Annuler",
+    "purge_done": "Journal de l'exécution effacé",
+    "purge_failed": "Impossible d'effacer le journal de l'exécution",
+    "purged_by": "Journal effacé par {{name}} · {{time}}",
     "kind_text": "Agent",
     "kind_tool": "Outil",
     "kind_thinking": "Réflexion",
@@ -1024,7 +983,12 @@
     "context_receipt_package": "Paquet",
     "context_receipt_instruction_file_bytes": "Fichiers d’instructions : {{size}}",
     "context_receipt_skill_package_bytes": "Paquets de skills : {{size}}",
-    "context_receipt_other_file_bytes": "Autres fichiers : {{size}}"
+    "context_receipt_other_file_bytes": "Autres fichiers : {{size}}",
+    "tool_details_hidden_value": "Masqué",
+    "tool_details_hidden_title": "L'entrée et la sortie de l'outil sont masquées",
+    "tool_details_hidden_body": "Seuls le propriétaire de cet agent et les administrateurs de l'espace de travail peuvent les voir.",
+    "tool_details_hidden_toolbar": "Détails des outils masqués",
+    "tool_details_restricted_toolbar": "Détails des outils visibles par le propriétaire et les administrateurs uniquement"
   },
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",
@@ -1139,5 +1103,9 @@
     "new_app": "Nouvelle app pour cet agent",
     "adds_app_note": "Répondre ajoute {{app}} à {{agent}} pour les prochaines exécutions.",
     "add_to_agent": "Ajouter {{app}} à {{agent}}"
+  },
+  "lifecycle": {
+    "danger_zone": "Zone de danger",
+    "restore_label": "Restaurer l'agent"
   }
 }

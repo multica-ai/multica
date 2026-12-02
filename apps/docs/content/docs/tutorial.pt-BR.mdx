@@ -1,0 +1,429 @@
+---
+title: Tutorial completo
+description: "Comece de um espaço de trabalho vazio e conduza um projeto de site pessoal por todo o fluxo de trabalho do Multica: Espaços, runtimes, agentes, tarefas, Ambientes, revisões de PR, squads, skills e Automações."
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+O Multica é uma plataforma onde pessoas e agentes de IA trabalham juntos. Este tutorial começa em um espaço de trabalho vazio e percorre todo o ciclo de ponta a ponta:
+
+- criar um espaço de trabalho e navegar por **Trabalho**, **Equipe**, **Chat** e **Automação**
+- conectar seu computador e configurar agentes (tanto manualmente quanto pelo chat)
+- entregar código por meio de tarefas, inspecionar execuções e visualizar ao vivo com **Ambientes**
+- ajustar instruções de agentes e combinar um **Engineer** com um **Reviewer** somente leitura
+- delegar a coordenação para um **Squad**, reutilizar métodos como **Skills** e automatizar verificações recorrentes com **Automações**
+
+O projeto de exemplo é um site de portfólio pessoal de fotografia — concreto o suficiente para mostrar cada recurso principal trabalhando em conjunto em um caso real.
+
+**Antes de começar:**
+
+- Uma conta no Multica (cadastre-se em [multica.ai](https://multica.ai))
+- Um computador com pelo menos uma ferramenta de código com IA instalada e conectada, como Claude Code ou Codex. A lista completa de ferramentas suportadas está em [Instalar ferramentas de código com IA](/install-agent-runtime).
+
+## Crie um espaço de trabalho
+
+Um espaço de trabalho é o local onde uma equipe atua: tarefas, projetos, agentes e histórico de execuções ficam todos dentro dele. O onboarding de cadastro orienta você na criação do primeiro espaço de trabalho; se você foi convidado para uma equipe, o login abre diretamente o espaço de trabalho dessa equipe.
+
+Este tutorial parte de um espaço de trabalho novo.
+
+<Steps>
+<Step>
+
+Clique no ícone do espaço de trabalho no topo da barra lateral esquerda e escolha **Criar espaço de trabalho**:
+
+![Abrindo o seletor de espaço de trabalho na barra lateral para criar um espaço de trabalho](/images/docs/tutorial-create-workspace-menu.webp)
+
+</Step>
+<Step>
+
+Preencha três campos:
+
+- **Nome do espaço de trabalho**: exibido para os membros; você pode alterá-lo depois.
+- **URL**: o slug no endereço do espaço de trabalho — o `personal-site` em `multica.ai/personal-site`. Não pode ser alterado após a criação.
+- **Prefixo de tarefas**: preenchido automaticamente a partir da URL e editável antes da criação — com `SITE`, as tarefas são numeradas como `SITE-1`, `SITE-2` e assim por diante (alterável depois nas configurações).
+
+![Formulário de criação de espaço de trabalho com nome, URL e prefixo de tarefas](/images/docs/tutorial-create-workspace-form.webp)
+
+</Step>
+<Step>
+
+Ao criar, o novo espaço de trabalho é aberto. Observe o layout por um instante:
+
+- **Barra lateral principal (extrema esquerda)**: seletor de espaço de trabalho, **Nova tarefa** (`C`), **Busca** (`⌘K`), os quatro espaços principais (**Trabalho**, **Equipe**, **Chat**, **Auto**) e **Configurações** na parte inferior.
+- **Painel Trabalho (ao lado da barra)**: **Caixa de entrada** no topo, seguida por **Visualizações** integradas e salvas e **Projetos**.
+- **Barra de status inferior**: mostra agentes ativos à esquerda e o chat rápido **Perguntar ao Multica** (`⌘J`) à direita.
+
+A lista de tarefas está vazia por enquanto — as próximas etapas trazem agentes para preenchê-la.
+
+![Espaço de trabalho recém-criado e vazio no espaço Trabalho](/images/docs/tutorial-empty-workspace.webp)
+
+</Step>
+</Steps>
+
+## Conecte seu computador
+
+Os agentes executam trabalho nos computadores que você conecta, usando as ferramentas de código com IA instaladas lá.
+
+Este tutorial usa o [Multica Desktop](https://multica.ai/download): após o login, o Desktop inicia o daemon local automaticamente, registra seu computador e detecta as ferramentas de código com IA instaladas. Mude para **Equipe** na barra lateral, abra **Runtimes** em **Recursos** e confirme que seu computador aparece como **Online**:
+
+![Espaço Equipe mostrando Runtimes com este computador online](/images/docs/tutorial-runtimes-list.webp)
+
+Clique no seu computador para ver cada ferramenta de código com IA detectada e o respectivo status:
+
+![Detalhes da máquina mostrando Claude Code e Codex online](/images/docs/tutorial-runtime-detail.webp)
+
+O Desktop é opcional: na página **Runtimes**, clique em **+** no canto superior direito, escolha **Outra máquina ou servidor** e execute os comandos de instalação em um terminal. O daemon roda em segundo plano — consulte [Daemon e runtimes](/daemon-runtimes).
+
+## Crie seu primeiro agente
+
+Agentes são colaboradores completos em um espaço de trabalho: podem receber tarefas atribuídas, responder em tópicos e conversar com você no chat. Comece criando um agente auxiliar que cuida das rotinas do dia a dia do espaço de trabalho — etapas futuras deste tutorial vão delegar configurações a ele.
+
+No espaço **Equipe**, clique em **+** no cabeçalho do painel (ou abra **Todos os agentes** e clique em **Novo agente**).
+
+<Steps>
+<Step>
+
+**Escolha um runtime**: selecione uma ferramenta de código com IA online no computador que você conectou — este tutorial usa **Claude Code**.
+
+</Step>
+<Step>
+
+**Configure o agente**: preencha os campos principais (ou clique em **Deixar a IA escrever** no canto superior direito para o Construtor de Agentes redigi-los em uma conversa):
+
+- **Nome**: `Multica helper`
+- **Descrição**: `Cuida de rotinas do espaço de trabalho, configuração de agentes e atualizações de status.`
+- **Instruções**: enviadas em toda execução; deixe claro o que é responsabilidade do agente e o que ele não deve tocar:
+
+```text
+Você é o assistente deste espaço de trabalho.
+
+Você cuida do que os membros pedirem em tarefas e no chat: criar ou atualizar
+tarefas, ajustar status, configurar agentes, squads, skills e automações,
+e responder perguntas sobre o que está acontecendo no espaço de trabalho.
+
+Mantenha as respostas curtas. Depois de concluir algo, responda com um resumo
+de uma linha sobre o que fez. Não mexa em código nem em repositórios. Se um
+pedido estiver ambíguo, pergunte antes de agir.
+```
+
+Selecione um modelo (este tutorial usa Claude Sonnet) e mantenha **Acesso** no padrão (**Somente eu**).
+
+![Etapa de configuração da criação de agente com Multica helper preenchido](/images/docs/tutorial-create-agent-form.webp)
+
+</Step>
+<Step>
+
+Clique em **Criar agente**. Na página de detalhes do agente, **Multica helper** aparece como **Online · Ocioso** e pronto para assumir trabalho:
+
+![Página de detalhes do agente mostrando Multica helper online](/images/docs/tutorial-agent-detail.webp)
+
+</Step>
+</Steps>
+
+## Um segundo agente, criado pelo chat
+
+Construir o site pede um engenheiro que escreva código. Você não precisa preencher outro formulário: agora que o espaço de trabalho já tem um agente, basta pedir que ele configure o próximo usando a CLI do Multica.
+
+Mude para **Chat** na barra lateral, escolha **Multica helper** e peça para criar um agente chamado **Engineer** no mesmo runtime do Claude Code usando **Claude Opus 5**, responsável por construir e manter seu site de portfólio pessoal de fotografia. O Multica helper executa a criação no seu computador e responde com um resumo:
+
+![Pedindo ao Multica helper no Chat para criar o Engineer](/images/docs/tutorial-chat-create-engineer.webp)
+
+Abra **Equipe → Todos os agentes → Engineer** para conferir o resultado: o modelo é `claude-opus-5`, o Acesso é **Somente proprietário** e o Multica helper escreveu um conjunto completo de instruções de trabalho — que você pode editar quando quiser:
+
+![Página de detalhes do agente Engineer com instruções geradas](/images/docs/tutorial-engineer-instructions.webp)
+
+## Prepare o repositório do site
+
+O código do site fica em um repositório no GitHub. Se o seu computador tiver a [GitHub CLI](https://cli.github.com) (`gh`) instalada e autenticada, um agente pode criar e registrar o repositório para você também.
+
+No **Chat**, inicie uma conversa com **Engineer** e peça que crie um repositório vazio no GitHub chamado `personal-website` na sua conta e, em seguida, registre-o neste espaço de trabalho com `multica repo add`. O Engineer cria o repositório, faz o registro e responde com a URL:
+
+![Engineer confirmando que personal-website foi criado e registrado](/images/docs/tutorial-chat-create-repo.webp)
+
+Clique na engrenagem de **Configurações** na parte inferior da barra lateral e abra **Código** em **Conexões e extensões**. Confirme que `personal-website` aparece em **Repositórios** e clique em **Conectar GitHub** para autorizar o repositório. Depois de conectado:
+
+- pull requests que mencionam o ID de uma tarefa (como `SITE-1`) são vinculados automaticamente à tarefa;
+- estatísticas de diff do PR e status das verificações de CI aparecem diretamente na barra lateral da tarefa;
+- fazer merge de todos os PRs vinculados pode mover automaticamente a tarefa para **Concluído**.
+
+![Configurações -> Código com GitHub conectado, personal-website registrado e vinculação automática de PRs ativada](/images/docs/tutorial-repo-settings.webp)
+
+Sem a GitHub CLI, crie o repositório manualmente no GitHub e adicione-o via **+ Adicionar repositório** na mesma página.
+
+## A primeira tarefa: construir o site
+
+A configuração está pronta. A partir daqui, o trabalho diário acontece por meio de **tarefas**: escreva requisitos claros, entregue a um agente e acompanhe cada execução, comentário e PR em uma única linha do tempo.
+
+O site parte do template Next.js do shadcn para que o Engineer construa o design e o conteúdo sobre uma base limpa.
+
+<Steps>
+<Step>
+
+Clique em **Nova tarefa** no topo da barra lateral (atalho `C`). No modo padrão **Criar com agente**, você não precisa escrever um título: escolha **Engineer** em **Criada por** e escreva seus requisitos diretamente no prompt (você pode clicar em **Alternar para Manual** na parte inferior a qualquer momento):
+
+```text
+Trabalhe no repositório personal-website registrado neste espaço de trabalho.
+
+Comece a partir de um template em vez de criar a estrutura do zero:
+
+pnpm dlx shadcn@latest init --preset b5rR41Mtnc --template next --pointer
+
+Execute o comando, faça commit do template como está e construa em cima dele.
+
+O site é para uma pessoa fotógrafa. Ele precisa de:
+
+- Apresentação — quem eu sou e o que fotografo
+- Meu trabalho — uma seleção de fotos
+- Contato — um link de e-mail fácil de encontrar
+- Preços — decida onde uma tabela de preços se encaixa e como apresentá-la
+- Use imagens placeholder onde houver foto e liste onde devo substituí-las
+  pelas minhas próprias fotos
+
+Design:
+
+- Escolha um estilo adequado para um portfólio de fotografia. Deve transmitir
+  refinamento e sobriedade; expresse isso por meio de layout, tipografia e
+  espaçamento, sem usar palavras como "premium" ou "alto padrão" no texto.
+- Escolha as fontes.
+
+Abra um pull request quando estiver pronto.
+```
+
+Repare nos três ingredientes de um bom prompt: restrições firmes (partir do template), requisitos concretos de conteúdo e espaço deliberado de liberdade (layout e tipografia a critério do Engineer). Declare intenção e limites; deixe as escolhas de implementação com o agente.
+
+![Diálogo de nova tarefa no modo Criar com agente com Engineer selecionado](/images/docs/tutorial-new-issue-agent-mode.webp)
+
+</Step>
+<Step>
+
+Após enviar, o Multica cria `SITE-1` com um título gerado automaticamente, atribui ao **Engineer** e inicia a execução imediatamente. O status muda para **Em andamento**. Tudo o que acontece na tarefa fica reunido na barra lateral direita: **Propriedades**, **Despertar**, **Pull requests**, **Ambientes** e **Log de execução**.
+
+Enquanto o Engineer trabalha, você pode acompanhar o progresso ao vivo pelo selo **Engineer está trabalhando** no cabeçalho ou pelo **Log de execução** à direita. Se você perceber um agente indo na direção errada no meio da execução, não precisa interrompê-lo — envie uma correção na caixa de comentários com **Adicionar à execução atual** para [direcioná-lo](/mentioning-agents#steer-a-running-agent) no próximo passo.
+
+![SITE-1 enquanto o Engineer trabalha, com selo de status ativo e Log de execução](/images/docs/tutorial-issue-engineer-working.webp)
+
+</Step>
+<Step>
+
+Passe o mouse sobre a execução ativa em **Log de execução** e clique em **Ver transcrição** para inspecionar cada passo: narração do agente, comandos **Bash**, chamadas **Read** e **Edit** e tempos. Clique no botão **ⓘ** no canto superior direito para ver a máquina, a ferramenta de código com IA, as skills entregues e o diretório de trabalho dessa execução:
+
+![Transcrição do log de execução mostrando cada comando e edição executados pelo Engineer](/images/docs/tutorial-execution-log.webp)
+
+</Step>
+</Steps>
+
+## Pré-visualização e aprovação: Chat rápido e Ambientes
+
+Quando a execução termina, o Engineer move `SITE-1` para **Em revisão**, publica um comentário estruturado resumindo onde substituir as imagens placeholder e uma notificação chega na sua **Caixa de entrada** no topo do painel **Trabalho**:
+
+![SITE-1 em Em revisão mostrando o comentário de conclusão do Engineer e notificação na Caixa de entrada](/images/docs/tutorial-issue-review-comment.webp)
+
+Antes de aprovar, você quer duas coisas: conferir o site ao vivo no navegador e entender por que **Pull requests** na barra lateral direita ainda está vazio. Em vez de poluir a linha do tempo da tarefa, use o **Chat rápido** na barra de status inferior:
+
+<Steps>
+<Step>
+
+Clique em **Perguntar ao Multica** no canto inferior direito da barra de status (ou pressione `⌘J` / `⇧⌘J`), selecione **Engineer**, digite `@SITE-1` para anexar o contexto desta tarefa e faça as duas perguntas.
+
+O Engineer responde direto dentro da janela flutuante: iniciou o servidor de desenvolvimento com `multica env start web` e explica que o PR #1 não tinha `SITE-1` no nome da branch nem no título, então a vinculação automática não o capturou — e que ele já atualizou o título do PR.
+
+![Chat rápido flutuante aberto pela barra de status inferior em SITE-1](/images/docs/tutorial-chat-ask-in-issue.webp)
+
+</Step>
+<Step>
+
+Feche o Chat rápido e olhe a barra lateral direita de `SITE-1`. Dois novos cartões estão ativos:
+
+- **Pull requests**: `#1 Build photographer portfolio website` com estatísticas de diff `+648 -14` e a nota de conclusão automática (`Move para Concluído quando #1 sofrer merge`).
+- **Ambientes**: `Web app · Em execução · localhost:41000` em `Maya's MacBook Pro`. Clique para abrir o site em um clique, ou gerencie reinicialização, parada e logs ao vivo pelo menu — consulte [Ambientes](/environments).
+
+![Barra lateral direita de SITE-1 mostrando o cartão do PR vinculado e a pré-visualização ativa em Ambientes](/images/docs/tutorial-issue-pr-and-env.webp)
+
+</Step>
+<Step>
+
+Clique em **Web app** em **Ambientes** para abrir `http://localhost:41000` no navegador e inspecionar o site:
+
+![Site de portfólio de fotografia rodando localmente em localhost:41000](/images/docs/tutorial-site-localhost.webp)
+
+</Step>
+</Steps>
+
+## Transforme feedback em instruções
+
+Essa revisão revelou dois hábitos recorrentes: o Engineer abriu um PR sem o ID da tarefa (quebrando a vinculação automática) e gastou tempo extra tirando capturas de tela repetitivas para autoverificação quando você prefere revisar ao vivo no navegador via **Ambientes**.
+
+Como ambos valem para toda tarefa futura, grave-os nas instruções do Engineer em vez de repeti-los em novas tarefas. Um agente pode atualizar a própria configuração por meio de `multica agent update` — basta pedir no mesmo chat:
+
+![Pedindo ao Engineer no Chat para salvar ambas as regras nas próprias instruções](/images/docs/tutorial-chat-update-instructions.webp)
+
+O Engineer atualiza suas instruções e destaca explicitamente a contrapartida: pular as capturas de tela de autoverificação significa que regressões visuais passam a depender da sua verificação no navegador. Abra **Equipe → Todos os agentes → Engineer** para confirmar que a nova seção **Working rules** foi salva:
+
+![Instruções atualizadas do Engineer mostrando a nova seção Working rules](/images/docs/tutorial-engineer-updated-instructions.webp)
+
+Esse é o ciclo central para refinar um agente: sempre que um hábito se repetir entre execuções, registre a correção nas instruções dele uma única vez.
+
+## Um terceiro agente: Reviewer
+
+O Engineer entregou uma ótima primeira versão, mas quem escreve raramente enxerga todos os pontos cegos do próprio trabalho. Traga uma segunda perspectiva: um agente **Reviewer** dedicado, com contexto limpo e usando uma ferramenta e um modelo diferentes.
+
+<Steps>
+<Step>
+
+Peça ao **Multica helper** no Chat para criar o **Reviewer** no **Codex** (`gpt-5.6-sol`) com instruções somente leitura: ler o diff do PR comparando com as convenções de código e com os requisitos da tarefa, publicar achados com arquivo e números de linha, rodar verificações somente leitura e nunca modificar código. Abra **Equipe → Todos os agentes → Reviewer** para confirmar:
+
+![Página de detalhes do agente Reviewer configurado no Codex com regras de revisão somente leitura](/images/docs/tutorial-reviewer-detail.webp)
+
+</Step>
+<Step>
+
+A revisão não precisa de outra tarefa nem de troca de responsável. De volta a `SITE-1`, digite `@Reviewer` na caixa de comentários e peça para revisar o PR #1. Observe a prévia de acionamento logo abaixo do editor (`Reviewer · Iniciará ao enviar`), confirmando quem vai rodar quando você enviar:
+
+![Mencionando @Reviewer na caixa de comentários de SITE-1 com prévia de acionamento ao vivo](/images/docs/tutorial-comment-mention-reviewer.webp)
+
+</Step>
+<Step>
+
+O Reviewer retorna **Alterações solicitadas antes do merge** com cinco apontamentos concretos divididos em dois grupos — incluindo duas lacunas de requisitos que o Engineer deixou passar (preços apresentados como valores finais sem marcação de placeholder e um link do Instagram não verificado), além de três convenções de código, todos com caminhos de arquivo e números de linha.
+
+Responda no mesmo tópico mencionando `@Engineer` para resolver todos os cinco pontos. O Engineer envia as correções para o PR #1 e relata item por item na mesma linha do tempo:
+
+![Apontamentos estruturados do Reviewer seguidos por @Engineer assumindo as correções](/images/docs/tutorial-reviewer-findings.webp)
+
+</Step>
+<Step>
+
+Mencione `@Reviewer` novamente para uma segunda passada. Todos os cinco pontos são confirmados como corrigidos, as verificações passam e o Reviewer responde **Pronto para merge** com duas ideias opcionais não bloqueantes:
+
+![Comentário de aprovação da segunda revisão do Reviewer em SITE-1](/images/docs/tutorial-reviewer-recheck.webp)
+
+</Step>
+</Steps>
+
+Agora uma única tarefa reúne dois agentes especializados — o Engineer constrói e corrige, o Reviewer audita — colaborando de forma limpa no mesmo tópico.
+
+## Merge e encerramento
+
+Peça ao `@Engineer` em um comentário para fazer o merge do PR #1 e encerrar a tarefa. O Engineer faz o merge em `main`, exclui a branch de recurso, verifica o build novamente e reporta de volta. O cartão do PR muda para **Mesclado**, o ambiente de desenvolvimento é encerrado de forma limpa e `SITE-1` vai para **Concluído** (com a automação de merge de PR do GitHub configurada em **Configurações → Código**):
+
+![SITE-1 marcada como Concluído com o PR #1 mesclado e comentário de confirmação do Engineer](/images/docs/tutorial-issue-done.webp)
+
+Cada etapa — requisitos, logs de execução, pré-visualização, achados da revisão, correções, aprovação e merge — fica registrada em uma única linha do tempo.
+
+## Forme um squad
+
+O fluxo de `SITE-1` funcionou muito bem, exceto pelo fato de cada passagem de bastão depender de você: mencionar o Reviewer após a implementação, mencionar o Engineer após a revisão, mencionar o Reviewer de novo após as correções. Você pode delegar a própria coordenação a um **Squad**: uma equipe nomeada de agentes e humanos conduzida por um agente líder.
+
+Quando uma tarefa é atribuída a um squad, o líder assume a condução: lê a tarefa, delega para o membro certo por meio de `@`-menção, desperta automaticamente sempre que um membro responde, direciona o próximo passo e devolve a entrega pronta para você.
+
+Monte o **Website Team** aproveitando a divisão de trabalho que você já tem, somando um líder:
+
+- **Lead** (novo, Claude Sonnet): coordena escopo, aciona Engineer e Reviewer, atualiza status e escreve resumos de aprovação — nunca edita código diretamente.
+- **Engineer** (existente): implementa recursos, resolve apontamentos de revisão e faz merge de PRs aprovados.
+- **Reviewer** (existente): audita todo PR antes da entrega (somente leitura).
+- **Maya Lin (Você)**: aprovação final do produto.
+
+Descreva essa estrutura para o **Multica helper** no Chat — incluindo duas skills reutilizáveis (`tdd` para o Engineer e `delivery-brief` para o Lead, abordadas a seguir) e o fluxo de entrega do squad. O Multica helper configura líder, squad, papéis, instruções e vínculos de skills em uma única passagem:
+
+![Multica helper configurando o squad Website Team, Lead e skills de uma só vez](/images/docs/tutorial-helper-create-squad.webp)
+
+Abra **Equipe → Squads → Website Team** para inspecionar os integrantes, descrições de papéis e instruções de entrega (você também pode criar ou editar squads diretamente nessa página — consulte [Squads](/squads)):
+
+![Detalhes do squad Website Team mostrando líder, membros, papéis e instruções de entrega](/images/docs/tutorial-squad-detail.webp)
+
+## Skills: métodos reutilizáveis
+
+Atualizar as instruções do Engineer antes resolveu regras exclusivas de um único agente. Quando um método de trabalho deve ser compartilhado entre vários agentes — ou reutilizado de um pacote da comunidade — armazene-o como uma **Skill**.
+
+Uma skill segue o padrão aberto Agent Skills: um arquivo `SKILL.md` acompanhado opcionalmente de referências, templates ou scripts de apoio. Anexe uma skill a qualquer agente e o Multica a sincroniza automaticamente com o runtime em toda execução. Abra **Equipe → Skills** em **Recursos** para ver as duas skills configuradas acima e quais agentes as utilizam:
+
+![Lista de Equipe -> Skills mostrando delivery-brief anexada ao Lead e tdd anexada ao Engineer](/images/docs/tutorial-skills-list.webp)
+
+Clique em `tdd` para inspecionar o conteúdo do `SKILL.md`, arquivos de apoio (`examples/test-first.md`, `references/checklist.md`), histórico de versões e agentes vinculados:
+
+![Visualização detalhada da skill tdd mostrando SKILL.md, arquivos de apoio e agente vinculado](/images/docs/tutorial-skill-detail.webp)
+
+As duas skills moldam partes diferentes do fluxo de trabalho:
+
+- **tdd** (anexada ao Engineer): escrever primeiro um teste que falha, fazê-lo passar da forma mínima e depois refatorar com clareza.
+- **delivery-brief** (anexada ao Lead): abrir todo relatório de aprovação com uma decisão em uma linha, resumo do PR e pontos numerados que exigem decisão humana, nunca fazendo merge sem aprovação.
+
+Clique em **+** no canto superior direito de **Skills** para ver as quatro formas de adicionar uma skill — **Criar manualmente**, **Importar do computador**, **Importar de URL** (GitHub, ClawHub, Skills.sh) e **Copiar do runtime** (consulte [Skills](/skills)):
+
+![As quatro formas de criar ou importar uma skill no menu +](/images/docs/tutorial-skill-new-modal.webp)
+
+Revise arquivos de skills de terceiros antes de importá-los: o Multica entrega o conteúdo da skill diretamente para a ferramenta de código com IA sem sandbox.
+
+## A segunda tarefa: entregue ao squad
+
+Agora dê ao **Website Team** um recurso completo: transformar o portfólio em um template reutilizável com identidade placeholder (`Alex Rivera`) e e-mail (`hello@example.com`), mantendo layout e tipografia intactos.
+
+Pressione `C` para abrir **Nova tarefa**, permaneça no modo **Criar com agente**, selecione **Website Team** em **Criada por** e descreva o pedido. Um squad funciona em qualquer lugar onde um responsável individual funciona.
+
+O Multica cria `SITE-2` atribuída a **Website Team**. A partir desse momento, o **Lead** conduz todo o ciclo automaticamente:
+
+1. O **Lead** define restrições adicionais (identidade consistente em `<title>`, tags Open Graph e `README.md`, além de um teste de configuração via TDD) e aciona `@Engineer`.
+2. O **Engineer** escreve o teste primeiro, implementa a mudança, abre o PR #2 (`SITE-2: Convert portfolio into reusable template`) e reporta de volta.
+3. O **Lead** desperta automaticamente e encaminha o PR #2 para `@Reviewer`.
+4. O **Reviewer** verifica o diff e os testes e responde **Pronto para merge** sem nenhum apontamento.
+
+![SITE-2 mostrando o Lead acionando o Engineer, o Engineer reportando o PR #2, o Lead encaminhando ao Reviewer e o Reviewer aprovando](/images/docs/tutorial-squad-dispatch.webp)
+
+Com a revisão aprovada, o **Lead** move `SITE-2` para **Em revisão** e entrega um resumo conciso de aprovação (moldado pela sua skill `delivery-brief`), mencionando você com o resumo do PR, duas decisões de julgamento e o compromisso claro de não fazer merge até sua aprovação:
+
+![Resumo conciso de entrega do Lead em SITE-2 mencionando Maya para aprovação](/images/docs/tutorial-squad-delivery.webp)
+
+Do levantamento de escopo à implementação, testes, revisão e pacote de aprovação, você não precisou conectar manualmente nenhuma passagem de bastão.
+
+## Automação: Automações
+
+Todas as execuções até agora partiram de você: uma atribuição, uma menção ou uma mensagem de chat. **Automação** adiciona automações agendadas e orientadas a webhooks para que manutenções recorrentes aconteçam sem que ninguém precise lembrar de acioná-las.
+
+<Steps>
+<Step>
+
+Peça ao **Multica helper** no Chat para criar uma Automação semanal toda segunda-feira às 9h atribuída ao **Reviewer** no modo **Criar tarefa**: fazer checkout de `personal-website`, procurar código morto, exportações sem uso, dependências desatualizadas e melhorias de tipagem, e publicar os achados sem modificar o código.
+
+Abra **Auto** na barra lateral para inspecionar a regra configurada — Runbook, agendamento (`0 9 * * 1`, fuso horário, próxima execução), modo de execução (**Criar tarefa** vs. **Apenas executar**) e a visualização **Despertar de tarefas** para acompanhamentos pontuais em tarefas existentes.
+
+Em vez de esperar até segunda-feira, clique em **Executar agora** no canto superior direito para acionar uma execução imediatamente:
+
+![Página de detalhes da Automação mostrando o Runbook, agendamento de segunda-feira às 9h e o botão Executar agora](/images/docs/tutorial-autopilot-detail.webp)
+
+</Step>
+<Step>
+
+O Multica cria imediatamente `SITE-3`, atribui ao **Reviewer** e inicia a verificação de saúde somente leitura. A partir de agora, toda segunda-feira às 9h a mesma auditoria roda automaticamente:
+
+![SITE-3 criada automaticamente pela Automação com o Reviewer rodando as verificações](/images/docs/tutorial-autopilot-issue.webp)
+
+</Step>
+</Steps>
+
+As Automações também suportam **webhooks** do GitHub, GitLab ou genéricos e podem definir um **Squad** como responsável — consulte [Automações](/autopilots) e [Despertar de tarefas](/issue-wakeups).
+
+## Trabalhando com outras pessoas
+
+Até aqui, você foi o único humano no espaço de trabalho. Clique no ícone **Convidar membro** no cabeçalho do painel **Equipe** — ou abra **Configurações → Membros** — para convidar colegas por e-mail. Escolha **Membro**, **Administrador** ou um **Convidado** restrito a projetos (gratuito, sem assento, limitado apenas aos projetos compartilhados):
+
+![Configurações -> Membros com o diálogo Convidar membro aberto mostrando as funções Membro, Administrador e Convidado](/images/docs/tutorial-invite-member.webp)
+
+Colegas convidados criam tarefas, mencionam agentes compartilhados com `@`, inspecionam Ambientes e participam de squads ao seu lado.
+
+## Encerramento
+
+À medida que o trabalho cresce além de algumas tarefas, o Multica oferece uma estrutura limpa para escalar exatamente esse mesmo ciclo:
+
+- **Espaços** mantêm o foco do dia a dia organizado: **Trabalho** (Caixa de entrada, Visualizações salvas, Projetos), **Equipe** (Agentes, Squads, Skills, Runtimes, Análises), **Chat** e **Automação**.
+- **Projetos** agrupam tarefas relacionadas sob instruções compartilhadas, repositórios, pastas, previsões de progresso e [Fluxos de trabalho](/workflows) personalizados opcionais que fazem a transição entre etapas automaticamente.
+
+Olhando para toda a jornada: partindo de um espaço de trabalho vazio, você conectou seu computador, criou quatro agentes especializados, entregou e pré-visualizou seu primeiro PR com Ambientes, transformou feedback em instruções e skills reutilizáveis, delegou a coordenação para um squad e automatizou auditorias semanais com Automação. No fim, seu papel se concentra em definir a direção e aprovar os resultados.
+
+## Próximos passos
+
+- [Conceitos principais](/concepts) — como cada objeto do Multica se encaixa em três minutos.
+- [Ambientes](/environments) — declare `.multica/environments.toml` para pré-visualizações em um clique e logs ao vivo.
+- [Projetos](/projects) — organize iniciativas com várias tarefas usando repositórios compartilhados, pastas e acompanhamento de progresso.
+- [Squads](/squads) — regras de roteamento do líder, comportamento de reacionamento e protocolo de operação de squads.
+- [Skills](/skills) — escreva, importe, atualize e compartilhe métodos reutilizáveis de agentes.
+- [Automações](/autopilots) — agendamentos, webhooks, filtragem de payload e histórico de execuções.

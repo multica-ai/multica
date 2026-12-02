@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Étapes du workflow", "Confirmer le relais", "Exécution suivante"],
     caption: "Passer à une étape assignée à un agent confirme le brief de relais et démarre l'étape suivante sur place.",
   },
+  "pt-BR": {
+    title: "Repasse uma tarefa por um fluxo de trabalho do projeto",
+    chapters: ["Status do fluxo", "Confirmar repasse", "Próximo responsável executa"],
+    caption: "Mover uma tarefa para uma etapa com um agente responsável confirma o resumo do repasse e inicia o próximo agente no mesmo lugar.",
+  },
 };
 
 export function WorkflowDemo() {

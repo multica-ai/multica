@@ -115,7 +115,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 openssl rand -base64 32
 ```
 
-重啟 API 服務後，再連線釘釘。該金鑰需要長期儲存：更換或丟失後，已有 token 無法解密，需要重新連線。
+重啟 API 服務後，再連線釘釘。該金鑰需要長期儲存：如果丟失或直接替換，已有 token 無法解密，需要重新連線。如需不停機輪換且不中斷已有連線，可將舊金鑰配置到 `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` 並使用 `server/cmd/rekey_secrets` 重加密已儲存記錄，詳見[環境變數](/environment-variables#external-integrations)。
 
 帳號繫結連結使用 `MULTICA_APP_URL`，未設定時回退到 `FRONTEND_ORIGIN`；它需要指向成員可以訪問的 Multica 地址。
 
