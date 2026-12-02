@@ -28,7 +28,7 @@ Buka **Auto** di app rail, pilih template atau mulai dari kosong, lalu konfigura
 
 Otomatisasi aktif secara default setelah disimpan. **Run now** menjalankan seluruh alur satu kali kapan saja, tanpa menunggu schedule.
 
-Di bawah ini adalah otomatisasi dengan mode eksekusi Create issue. Klik **Run now**, atau lompat ke waktu terjadwal berikutnya, lalu lihat otomatisasi membuat tugas, menyerahkannya ke agent, dan menyelesaikan eksekusi.
+Klip di bawah ini membuka autopilot Create issue (**Weekly dead-code audit**), memicu **Run now**, dan mengikuti eksekusi yang dibuat serta tugas terkait di Run history.
 
 <AutopilotDemo />
 
@@ -189,6 +189,7 @@ Menjeda secara manual akan menghentikan schedule, webhook, dan **Run now**. Peng
 multica autopilot get <autopilot-id> --output json
 multica autopilot trigger <autopilot-id>
 multica autopilot runs <autopilot-id>
+multica autopilot deliveries <autopilot-id>
 multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
 ```
 

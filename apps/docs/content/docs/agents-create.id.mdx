@@ -108,6 +108,8 @@ Akses menentukan anggota mana yang dapat menjalankan agent ini (menugaskan, @-me
 
 Hanya owner agent yang dapat mengubah Akses; admin ruang kerja tidak dapat melakukannya. `owner` dan `admin` ruang kerja dapat mengelola konfigurasi lainnya, tetapi tidak dapat menggunakan peran admin mereka untuk menjalankan agent yang tidak diberikan kepada mereka.
 
+Setelah pembuatan, **Settings → Access → Log run** juga mencakup **Batasi detail alat**, yang dapat diaktifkan owner agent atau `owner` atau `admin` ruang kerja agar hanya mereka yang melihat input dan output alat di log run, sementara orang lain tetap melihat nama alat, durasi, pemikiran, dan balasan. Lihat [Izin dan Akses](/agents#izin-dan-akses).
+
 ## Konfigurasi setelah pembuatan
 
 Pada halaman detail agent, Anda dapat terus menyesuaikan:
@@ -129,7 +131,7 @@ Mengedit konfigurasi tidak mengubah eksekusi yang sudah berjalan. Eksekusi berik
 Variabel environment cocok untuk kredensial berprivilese terbatas yang dibutuhkan agent pada saat eksekusi, seperti API key read-only atau token dengan satu scope saja.
 
 <Callout type="warning">
-**Nilai `custom_env` disimpan dalam bentuk plaintext di basis data server Multica** — nilai tersebut bukan data yang "tetap berada di mesin ini". Endpoint daftar dan detail agent tidak lagi mengembalikan nilai env apa pun, hanya hitungan yang opaque; hanya `owner` dan `admin` ruang kerja yang dapat membuka kunci dan mengubah nilainya, dan setiap pembacaan atau perubahan meninggalkan catatan audit. Agent yang sedang berjalan tidak dapat memanggil endpoint admin untuk membaca variabel milik agent lain.
+**Nilai `custom_env` disimpan di basis data server Multica** (dienkripsi saat disimpan dengan AES-256-GCM jika enkripsi AWS KMS melalui `MULTICA_DATA_KEY_KMS_KEY_ID` dikonfigurasi; plaintext secara default pada instans self-hosted) — nilai tersebut bukan data yang "tetap berada di mesin ini". Endpoint daftar dan detail agent tidak pernah mengembalikan nilai env, hanya hitungan yang opaque; hanya owner agent serta `owner` dan `admin` ruang kerja (hanya anggota manusia) yang dapat membuka kunci dan mengubah nilainya, dan setiap pembacaan atau perubahan meninggalkan catatan audit. Agent yang sedang berjalan dan kredensial mesin tidak dapat memanggil endpoint env.
 </Callout>
 
 Jangan gunakan password admin basis data produksi atau kredensial jangka panjang bernilai tinggi lainnya.
@@ -143,7 +145,7 @@ Argumen khusus diteruskan ke AI coding tool sebagai sebuah array, satu per satu,
 Argumen yang dicadangkan oleh adapter runtime ditolak saat membuat agent, mengedit argumen khususnya, atau mengganti runtime-nya. Error menyebutkan argumen yang bentrok. Misalnya, Multica menjalankan Claude Code dengan `--permission-mode bypassPermissions`; mengatur `--permission-mode dontAsk` di argumen khusus akan ditolak. Mengosongkan argumen khusus dengan `[]` memungkinkan penggantian runtime saat argumen tersimpan bentrok dengan runtime tujuan.
 
 <Callout type="warning">
-Jangan menaruh kredensial atau rahasia lainnya di argumen khusus. Nilai tersebut tetap ada di argv proses anak dan dapat terlihat oleh proses lokal lain melalui `ps` atau `/proc`; gunakan variabel environment (`custom_env`) sebagai gantinya. Log daemon menyamarkan (redact) nilai argumen, tetapi itu tidak melindungi daftar proses sistem operasi.
+Jangan menaruh kredensial atau rahasia lainnya di argumen khusus. Nilai tersebut tetap ada di argv proses anak dan dapat terlihat oleh proses lokal lain melalui `ps` atau `/proc`; gunakan variabel environment (`custom_env`) sebagai gantinya. Log daemon menyamarkan (redact) nilai argumen, dan respons API menyamarkan nilai berbentuk kredensial di `custom_args` sebagai `****` (`custom_args_redacted: true`) bagi pemanggil yang tidak dapat melihat konfigurasi MCP agent, sedangkan `fixed_args` profil runtime kustom langsung menolak nilai berbentuk kredensial — tidak satu pun dari itu melindungi daftar proses sistem operasi.
 </Callout>
 
 Konfigurasi MCP mungkin berisi token; aturan penyimpanan dan tampilannya sama dengan variabel environment. Hanya runtime yang mendukung konfigurasi MCP terkelola yang menampilkan bagian ini; tool tanpa dukungan MCP tidak akan mendapatkannya hanya karena sebuah konfigurasi disimpan. Saat sebuah agent memiliki konfigurasi MCP, daemon juga menggabungkan server MCP yang sudah dikonfigurasi di mesin runtime tersebut; lihat [Konfigurasi MCP lokal](/daemon-runtimes#local-mcp).

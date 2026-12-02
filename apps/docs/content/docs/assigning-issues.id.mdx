@@ -66,6 +66,8 @@ Saat tugas sudah memiliki pemilik agent atau Squad, memindahkannya keluar dari `
 
 Hanya status baku `backlog` yang bekerja seperti ini. [Status kustom](/issues#status-khusus) dalam kategori `unstarted` **tidak** menahan pekerjaan: menugaskan agent ke tugas pada status tersebut langsung memulai eksekusi. Tugas yang sudah berada di `done` atau `cancelled` tetap langsung memulai eksekusi saat ditugaskan atau ditugaskan ulang ke agent.
 
+Tugas dengan [blocker](/issues#relations) yang belum selesai (blocker manual atau tahap sub-tugas sebelumnya) juga menahan eksekusi saat penugasan sampai semua blocker mencapai status `done` atau `closed` (termasuk `cancelled`) atau dihapus, lalu dimulai otomatis kecuali tugas berada di `backlog`.
+
 ## Izin penugasan
 
 Apakah Anda dapat menugaskan sebuah agent ditentukan oleh Access-nya:
@@ -97,7 +99,7 @@ Dalam skrip, gunakan `--to-id <uuid>` untuk menghindari kecocokan dengan objek l
 
 Gunakan `--no-start` saat penugasan hanya perlu mencatat kepemilikan tanpa membuat eksekusi baru — misalnya, saat agent yang sama sudah menangani tugas ini dari eksekusi lain. Flag yang sama tersedia di `issue update` dan `issue status`. Jika sebuah alur kepemilikan-saja mengubah penugasan dan status sekaligus, terapkan flag ini ke kedua perintah; menekan penugasan tidak menekan eksekusi yang dipicu oleh perubahan status setelahnya.
 
-Jika sebuah penugasan atau perubahan status tidak memulai eksekusi apa pun — misalnya karena tugas berada di `backlog` atau agent tidak memiliki runtime — perintah tersebut menjelaskan alasannya di stderr. `issue batch update` menampilkan catatan yang sama di kolom alasannya.
+Jika sebuah penugasan atau perubahan status tidak memulai eksekusi apa pun — misalnya karena tugas berada di `backlog` atau agent tidak memiliki runtime — perintah tersebut menjelaskan alasannya di stderr. Saat Anda memakai `--no-start`, perintah mencetak catatan di stderr hanya jika flag itu benar-benar menekan eksekusi yang seharusnya dimulai oleh perubahan tersebut (misalnya serah terima workflow ke agent), sedangkan hasil lain yang tidak memulai eksekusi dibiarkan diam. `issue batch update` menampilkan catatan yang sama di kolom alasannya.
 
 ## Langkah selanjutnya
 

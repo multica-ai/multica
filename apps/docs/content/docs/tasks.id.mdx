@@ -70,7 +70,7 @@ Di execution log Anda dapat:
 - Menghentikan eksekusi yang berstatus queued, starting, menunggu direktori lokal, atau working.
 - Mencoba ulang eksekusi yang gagal atau dibatalkan.
 
-Demo di bawah ini menunjukkan satu siklus penuh: sebuah eksekusi diantrekan, dimulai, lalu gagal; Anda mencoba ulang dan eksekusi baru selesai. Setelah eksekusi baru dimulai, Anda juga dapat mencoba menghentikannya di tengah jalan.
+Diagram di bawah ini memetakan setiap transisi state dalam siklus hidup sebuah eksekusi, termasuk jalur percobaan ulang setelah gagal dan pembatalan saat dalam antrean atau berjalan. Pilih state mana pun untuk melihat transisinya.
 
 <RunLifecycleDemo />
 
@@ -81,6 +81,8 @@ Mengubah penerima tugas atau status sebuah tugas tidak menghentikan eksekusi yan
 </Callout>
 
 Header execution log menampilkan apa yang sudah dihabiskan tugas sejauh ini. **Open timeline** membuka dialog **Runs**, yang menjumlahkan **Spent**, **Tokens**, dan **Agent time**, menampilkan grafik biaya per eksekusi atau kumulatif, membaginya menurut agent dan model, serta menghitung eksekusi yang gagal dan dibatalkan. Biaya merupakan estimasi; lihat [Analytics](/analytics#biaya-tugas) untuk cara penghitungannya dan untuk penggunaan di seluruh ruang kerja.
+
+Saat sebuah agent mengaktifkan **Restrict tool details** (di **Settings → Access → Run logs** milik agent), hanya pemilik agent serta `owner` dan `admin` workspace yang melihat input dan output tool di transkrip dan aktivitas eksekusi inline pada komentar (**View activity**) (ditandai di toolbar transkrip sebagai **Tool details visible to owner and admins only**). Semua orang lain — termasuk anggota lain dan agent yang memakai task token atau kredensial mesin — tetap melihat pemikiran agent, balasan, tool apa yang dijalankan, dan berapa lama, sementara input dan output tool dihapus oleh server dan ditampilkan sebagai **Hidden** di transkrip maupun aktivitas inline (dan ringkasan **Produced** yang diturunkan dari input tool dihilangkan). Lihat [Izin dan Akses](/agents#izin-dan-akses).
 
 ## Kegagalan dan percobaan ulang otomatis
 
@@ -104,12 +106,12 @@ Alasan kegagalan yang ditampilkan di execution log dan [Analytics](/analytics#ta
 | `queued_expired` | Runtime berhenti mengirim heartbeat lebih lama dari masa tenggang reconnect, dan eksekusi juga sudah diantrekan selama itu | Pastikan runtime online, lalu coba ulang |
 | `runtime_recovery` | Daemon mengklaim kembali eksekusi yang terinterupsi setelah restart | Coba ulang langsung |
 | `environment_prepare_failed` | Daemon tidak dapat menyiapkan lingkungan eksekusi untuk eksekusi ini — direktori kerjanya, atau konfigurasi runtime lokal yang ditulis ke dalamnya | Baca error mentah untuk melihat langkah mana yang gagal, lalu periksa komputer itu: ruang disk, izin, direktori yang masih digunakan, atau konfigurasi lokal alat pengkodean AI |
-| `local_directory_missing` | Folder lokal yang ditautkan ke proyek sudah tidak ada di komputer yang menjalankan agent — folder itu dihapus atau dipindahkan setelah ditautkan | Pulihkan folder di path yang sama, lalu coba ulang. Untuk memakai lokasi baru, hapus folder lama di bawah **Resources → Local folders** dan tautkan yang baru dari Desktop di komputer tersebut — browser tidak dapat memilih folder; lihat [Resource proyek](/project-resources) |
+| `local_directory_missing` | Folder lokal yang ditautkan ke proyek sudah tidak ada di komputer yang menjalankan agent — folder itu dihapus atau dipindahkan setelah ditautkan | Pulihkan folder di path yang sama, lalu coba ulang. Untuk memakai lokasi baru, hapus folder lama dari **Resources** (menu **⋯**-nya → **Remove**) dan tautkan yang baru dari Desktop di komputer tersebut — browser tidak dapat memilih folder; lihat [Resource proyek](/project-resources) |
 | `cancelled` | Dihentikan secara manual, atau dibatalkan bersama pengarsipan atau penghapusan | Tidak ada yang perlu dilakukan |
 | `timeout` | Melebihi batas waktu eksekusi yang dikonfigurasi daemon | Persempit lingkup tugas, atau sesuaikan `agent_timeout` daemon |
 | `iteration_limit` | Mencapai batas iterasi untuk sebuah eksekusi | Persempit lingkup tugas |
 | `agent_blocked` | Agent melaporkan bahwa agent tidak dapat melanjutkan | Berikan apa yang diminta dalam komentarnya |
-| `api_invalid_request` | API platform menolak sebuah permintaan yang tidak valid | Coba ulang; laporkan masalahnya jika terjadi lagi |
+| `api_invalid_request` | API model menolak percakapan ini: permintaan ditolak sebagai tidak valid (misalnya gambar yang tidak terbaca), atau model menolak menjawab | Eksekusi berikutnya memulai session baru secara otomatis. Jika permintaan yang sama terus ditolak, ubah rumusannya atau ganti model |
 | `codex_semantic_inactivity` | Codex tidak menghasilkan output bermakna untuk waktu yang terlalu lama dan dinilai macet | Coba ulang, atau sesuaikan inactivity timeout Codex |
 
 </Tab>
@@ -167,6 +169,8 @@ Angka-angka di bawah ini adalah default server.
 | `dispatched` | Diklaim; tool sedang memulai | Dianggap gagal setelah lebih dari **5 menit** dalam state ini |
 | `waiting_local_directory` | Menunggu direktori lokal dan kapasitas eksekusi | Tidak memiliki timeout sendiri; melanjutkan startup setelah direktori dan slot eksekusi daemon tersedia |
 | `running` | Alat pengkodean AI sedang berjalan | Tidak ada batas durasi tetap; keberlangsungannya mengikuti heartbeat runtime — satu setiap 15 detik; runtime yang kehilangan heartbeat ditandai offline paling lambat sekitar 3 menit. Eksekusinya gagal hanya setelah heartbeat hilang lebih lama dari masa tenggang reconnect (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 jam secara default); restart daemon mengklaim kembali eksekusi tersebut secara langsung |
+
+Untuk disconnect `llm response empty stream` Trae CLI yang terkonfirmasi, percobaan ulang otomatis juga mensyaratkan daemon memverifikasi bahwa tidak ada pemanggilan tool yang dimulai dalam giliran tersebut. Jika sebuah tool sudah dimulai atau riwayat eksekusi tidak tersedia, periksa execution log sebelum mencoba ulang secara manual.
 
 Percobaan ulang otomatis hanya mencakup gangguan sementara di bawah ini, dan hanya berlaku untuk eksekusi yang terikat pada sebuah tugas atau obrolan (tidak termasuk mode **run only** Autopilot):
 

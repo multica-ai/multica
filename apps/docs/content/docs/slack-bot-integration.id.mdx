@@ -204,7 +204,7 @@ Buat kunci seperti ini:
 openssl rand -base64 32
 ```
 
-Restart API server, lalu hubungkan app Slack. Simpan kunci ini untuk jangka panjang: jika dirotasi atau hilang, token yang ada tidak dapat lagi didekripsi dan Bot harus dihubungkan ulang.
+Restart API server, lalu hubungkan app Slack. Simpan kunci ini untuk jangka panjang: jika hilang atau diganti secara langsung, token yang ada tidak dapat lagi didekripsi dan Bot harus dihubungkan ulang. Untuk merotasinya tanpa menghubungkan ulang, terapkan kunci lama di `MULTICA_SLACK_SECRET_KEY_PREVIOUS` dan segel ulang baris yang tersimpan dengan `server/cmd/rekey_secrets`; lihat [Variabel environment](/environment-variables#integrasi-eksternal).
 
 Tautan pengikatan akun menggunakan `MULTICA_APP_URL`, dengan fallback ke `FRONTEND_ORIGIN` jika tidak diset; nilainya harus mengarah ke alamat Multica yang dapat dijangkau anggota.
 

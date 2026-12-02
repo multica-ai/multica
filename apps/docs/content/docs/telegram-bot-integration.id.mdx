@@ -100,7 +100,7 @@ Ketika balasan yang menyapa Bot mengutip pesan yang membawa foto atau file, file
 
 ### Balasan dan konten yang didukung
 
-Bot melakukan streaming teks dengan memposting dan mengedit pesan Telegram, mengutip pesan pemicunya, mempertahankan topik forum, dan memecah balasan panjang sesuai batas pesan Telegram. Selama agent bekerja, pesan yang sama mencantumkan langkah-langkahnya saat ini, seperti menjalankan perintah atau membaca file, beserta waktu yang telah berlalu. Obrolan privat menampilkan apa yang dikerjakan setiap langkah; grup hanya menampilkan jenis pekerjaannya. Atur `MULTICA_TELEGRAM_TOOL_PROGRESS` ke `off`, `summary`, atau `detail` untuk mengubahnya.
+Bot melakukan streaming teks dengan memposting dan mengedit pesan Telegram, mengutip pesan pemicunya, mempertahankan topik forum, dan memecah balasan panjang sesuai batas pesan Telegram. Selama agent bekerja, pesan yang sama mencantumkan langkah-langkahnya saat ini, seperti menjalankan perintah atau membaca file, beserta waktu yang telah berlalu. Obrolan privat menampilkan apa yang dikerjakan setiap langkah; grup hanya menampilkan jenis pekerjaannya. Atur `MULTICA_TELEGRAM_TOOL_PROGRESS` ke `off`, `summary`, atau `detail` untuk mengubahnya. Jika agent mengaktifkan **Batasi detail alat**, Telegram menghapus argumen alat bahkan di obrolan privat atau dengan `detail`, dan hanya menampilkan jenis pekerjaannya.
 
 Pesan foto, file, video, suara, dan audio sampai ke agent sebagai lampiran pada percakapan yang sama, dengan keterangan sebagai teks pesannya, dan file yang dihasilkan agent dikirim kembali ke obrolan setelah balasannya. Kedua arah memerlukan object storage di server (lihat bagian hosting mandiri di bawah).
 
@@ -135,7 +135,7 @@ Atur kunci enkripsi 32-byte yang stabil sebelum menjalankan API server:
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Buat satu dengan `openssl rand -base64 32`. Simpan untuk jangka panjang: kehilangan atau merotasinya membuat token Bot yang ada tidak dapat dibaca dan mengharuskan setiap Bot dihubungkan ulang.
+Buat satu dengan `openssl rand -base64 32`. Simpan untuk jangka panjang: kehilangan atau menggantinya secara langsung membuat token Bot yang ada tidak dapat dibaca dan mengharuskan setiap Bot dihubungkan ulang. Untuk merotasinya tanpa menghubungkan ulang, terapkan kunci lama di `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` dan segel ulang baris yang tersimpan dengan `server/cmd/rekey_secrets`; lihat [Variabel environment](/environment-variables#integrasi-eksternal).
 
 Tautan pengikatan menggunakan `MULTICA_APP_URL`, dengan fallback ke `FRONTEND_ORIGIN`. Alamat yang dihasilkan harus dapat dijangkau oleh anggota. Jaringan atau proxy server harus mengizinkan akses HTTPS ke `api.telegram.org`; Go menghormati variabel lingkungan standar `HTTPS_PROXY` dan `NO_PROXY`.
 

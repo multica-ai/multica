@@ -1,12 +1,12 @@
 ---
-title: Bot Feishu
-description: Hubungkan agent ke Feishu dan serahkan pekerjaan langsung dari DM atau obrolan grup.
+title: "Bot Feishu: @-mention agent untuk mengambil pekerjaan"
+description: Integrasi Feishu bawaan Multica. @-mention agent pengkodean AI di grup Feishu atau kirim DM untuk menyerahkan pekerjaan, dan buat issue dengan /issue.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Hubungkan agent Multica sebagai Bot Feishu, maka anggota tim dapat mengirim DM kepadanya di Feishu, @-mention di grup, atau menggunakan `/issue` untuk membuat tugas. Percakapan dan catatan eksekusi disimpan di ruang kerja Multica.
+Integrasi Feishu sudah bawaan Multica: Anda menghubungkannya dengan memindai kode QR, tanpa perlu menulis kode bot. Hubungkan agent Multica sebagai Bot Feishu, maka anggota tim dapat mengirim DM kepadanya di Feishu, @-mention di grup, atau menggunakan `/issue` untuk membuat tugas. Percakapan dan catatan eksekusi disimpan di ruang kerja Multica.
 
 Setiap Bot dipetakan ke tepat satu agent. Untuk menggunakan beberapa agent di Feishu, hubungkan satu Bot untuk masing-masing.
 
@@ -59,9 +59,9 @@ Pengikatan ini adalah cara Multica mengetahui anggota ruang kerja mana yang meng
 
 Kirim pesan langsung ke Bot. Pesan beruntun tetap berada dalam percakapan Multica yang sama, dan balasan agent dikirim kembali ke percakapan itu.
 
-### Obrolan grup
+### @-mention agent di grup Feishu
 
-Tambahkan Bot ke grup terlebih dahulu, lalu `@Bot` dan jelaskan apa yang Anda perlukan. Bot hanya merespons pesan yang secara eksplisit @-mention dirinya, dan setiap eksekusi menyertakan pesan-pesan terbaru grup sebagai konteks.
+Tambahkan Bot ke grup terlebih dahulu, lalu `@Bot` dan jelaskan apa yang Anda perlukan. Bot hanya merespons pesan yang secara eksplisit @-mention dirinya, dan setiap eksekusi menyertakan pesan-pesan terbaru grup sebagai konteks. Agent berjalan di [runtime](/daemon-runtimes)-nya dan membalas di grup atau topik asal; untuk pekerjaan yang ingin dilacak di board, buat issue dengan `/issue` seperti dijelaskan di bawah.
 
 Baik di pesan langsung maupun obrolan grup, prompt setiap eksekusi juga mencantumkan id Feishu dari pesan yang dijawabnya: `chat_id`, `chat_type`, `message_id`, `thread_id` topik jika pesan berada di sebuah topik, dan `sender_open_id` (`open_id` pengirim). Ini adalah id Feishu, bukan id Multica, sehingga agent dengan akses Feishu sendiri dapat mencari pesan atau percakapan aslinya. `open_id` bersifat spesifik untuk app Bot yang terhubung. Id yang tidak dicatat Multica dihilangkan.
 
@@ -102,7 +102,7 @@ Buat kunci seperti ini:
 openssl rand -base64 32
 ```
 
-Restart API server, lalu hubungkan Bot dari bagian **Messaging** agent tersebut. Simpan kunci ini untuk jangka panjang: jika dirotasi atau hilang, kredensial yang ada tidak dapat lagi didekripsi dan Bot harus dihubungkan ulang.
+Restart API server, lalu hubungkan Bot dari bagian **Messaging** agent tersebut. Simpan kunci ini untuk jangka panjang: jika hilang atau diganti langsung, kredensial yang ada tidak dapat lagi didekripsi dan Bot harus dihubungkan ulang. Untuk merotasinya tanpa menghubungkan ulang, deploy kunci yang dipensiunkan di `MULTICA_LARK_SECRET_KEY_PREVIOUS` dan segel ulang row yang tersimpan dengan `server/cmd/rekey_secrets`; lihat [Variabel lingkungan](/environment-variables#integrasi-eksternal).
 
 `MULTICA_LARK_HTTP_BASE_URL` dan `MULTICA_LARK_CALLBACK_BASE_URL` hanya ada untuk deployment khusus seperti proxy dan pengujian; biarkan tidak diset dalam operasi normal.
 

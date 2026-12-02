@@ -1,16 +1,16 @@
 ---
 title: Masuk dan pendaftaran
-description: Konfigurasikan kode verifikasi email, sign-in Google, dan siapa yang dapat mendaftar.
+description: Konfigurasikan kode verifikasi email, sign-in Google, cakupan pendaftaran, dan pembatasan akses instance.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica membuat pengguna masuk dengan kode verifikasi email secara default; OAuth Google dapat ditambahkan di atasnya. Pengguna yang sudah ada selalu dapat masuk kembali — pembatasan pendaftaran hanya menentukan apakah akun baru dapat dibuat.
+Multica membuat pengguna masuk dengan kode verifikasi email secara default; OAuth Google dapat ditambahkan di atasnya. Pembatasan pendaftaran hanya menentukan apakah akun baru dapat dibuat — pengguna yang sudah ada tetap dapat masuk, kecuali Anda juga mengonfigurasi allowlist akses seluruh instance dengan `ACCESS_ALLOWED_EMAILS`.
 
 ## Kode verifikasi email
 
-Setelah pengguna memasukkan alamat email, Multica mengirimkan kode verifikasi 6 digit. Kode tersebut berlaku selama 10 menit; setelah terverifikasi, browser menerima cookie sign-in.
+Setelah pengguna memasukkan alamat email, Multica mengirimkan kode verifikasi 6 digit (paling banyak satu kode per 60 detik per email; meminta kode baru membatalkan kode sebelumnya yang belum dipakai). Kode tersebut berlaku selama 10 menit dan mengizinkan hingga 5 percobaan verifikasi; 10 kegagalan berturut-turut lintas kode mengunci verifikasi untuk email tersebut selama 15 menit. Kode disimpan sebagai digest HMAC-SHA256 yang terikat ke email (`MULTICA_VERIFICATION_CODE_SECRET`, atau diturunkan dari `JWT_SECRET` jika tidak diatur). Setelah kode terverifikasi, browser menerima cookie sign-in.
 
 Email dapat dikirim melalui Resend atau SMTP. Saat kedua layanan dikonfigurasi, `SMTP_HOST` memiliki prioritas.
 
@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-Kode harus 6 digit. Kode fixed ini diabaikan saat `APP_ENV=production`.
+Kode harus 6 digit. Kode fixed ini hanya berlaku saat `APP_ENV` secara eksplisit diatur ke `development`, `dev`, `local`, atau `test`; kode ini diabaikan untuk `APP_ENV` kosong, `production`, `prod`, `staging`, atau nilai lain apa pun.
 
 <Callout type="warning">
 Jangan mengaktifkan kode fixed pada instance yang dapat diakses publik. Kombinasi untuk produksi adalah `APP_ENV=production` dengan `MULTICA_DEV_VERIFICATION_CODE` yang kosong.
@@ -169,6 +169,24 @@ Pengguna yang sudah ada tetap dapat masuk. Pengguna baru tanpa entri allowlist y
 Anda tidak perlu menambahkan undangan biasa ke `ALLOWED_EMAILS` atau me-restart server. Undangan tersebut tetap harus diterima melalui alur undangan normal untuk bergabung dengan Ruang Kerja.
 
 Mencabut sebuah undangan tidak menghapus akun yang sudah dibuat menggunakan undangan itu, dan tidak mencegah akun yang sudah ada tersebut untuk masuk.
+
+<Callout type="info">
+Undangan hanya melewati pembatasan pendaftaran (`ALLOW_SIGNUP`, `ALLOWED_EMAILS`, dan `ALLOWED_EMAIL_DOMAINS`). Undangan tidak melewati `ACCESS_ALLOWED_EMAILS` saat allowlist akses instance dikonfigurasi.
+</Callout>
+
+## Allowlist akses instance
+
+Untuk membatasi siapa yang dapat masuk dan menggunakan instance sama sekali — termasuk akun yang sudah ada dan pengguna yang diundang — atur `ACCESS_ALLOWED_EMAILS`. Setiap entri yang dipisahkan koma dan tidak peka huruf besar/kecil berupa alamat persis atau `*@domain` untuk setiap alamat di domain tersebut:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **Kosong (default):** tidak ada pembatasan seluruh instance; hanya aturan pendaftaran di atas yang berlaku.
+- **Penegakan sign-in dan API:** diperiksa sebelum pembatasan pendaftaran. Sign-in dengan kode verifikasi dan Google menolak email yang tidak terdaftar, dan setiap request API terautentikasi dari akun yang tidak terdaftar mengembalikan `403` dengan `code: "access_not_allowed"`. Ini mencakup session browser, personal access token, daemon token, dan agent task token. Koneksi WebSocket juga ditolak: handshake yang diautentikasi dengan cookie session mendapat `403`, dan klien yang mengautentikasi di pesan pertamanya menerima error yang sama lalu diputus. Session web dan Desktop yang sudah masuk diakhiri dan diperlihatkan pemberitahuan akses di halaman sign-in.
+- **Channel dan run dalam antrean:** pesan channel IM yang terhubung dan slash command Slack dari akun yang dikecualikan ditolak sebelum membuat chat, issue, atau run. Run dalam antrean yang berasal dari akun yang dikecualikan digagalkan saat daemon mengambilnya, sebelum dimulai.
+- **Pencocokan domain dan validasi:** `*@example.com` hanya cocok dengan `example.com`, bukan subdomain seperti `dev.example.com` (daftarkan secara terpisah). Domain internasional harus menggunakan bentuk ASCII (`xn--...`). Entri yang salah format (seperti `example.com` tanpa `*@`) menghentikan backend untuk start.
+- **Menerapkan perubahan:** restart layanan API setelah mengubah `ACCESS_ALLOWED_EMAILS`.
 
 ## Masa berlaku session
 

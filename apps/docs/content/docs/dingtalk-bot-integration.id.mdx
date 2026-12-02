@@ -114,7 +114,7 @@ Buat kunci dengan:
 openssl rand -base64 32
 ```
 
-Restart layanan API, lalu hubungkan DingTalk. Simpan kunci ini secara permanen: jika diubah atau hilang, token yang ada tidak dapat lagi didekripsi dan koneksi harus diatur ulang.
+Restart layanan API, lalu hubungkan DingTalk. Simpan kunci ini secara permanen: jika hilang atau diganti secara langsung, token yang ada tidak dapat lagi didekripsi dan koneksi harus diatur ulang. Untuk merotasinya tanpa menghubungkan ulang, terapkan kunci lama di `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` dan segel ulang baris yang tersimpan dengan `server/cmd/rekey_secrets`; lihat [Variabel environment](/environment-variables#integrasi-eksternal).
 
 URL penautan akun menggunakan `MULTICA_APP_URL`, dengan fallback ke `FRONTEND_ORIGIN` jika tidak diset. URL tersebut harus mengarah ke alamat Multica yang dapat diakses anggota.
 

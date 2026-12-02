@@ -120,6 +120,8 @@ QwenPaw, MiniMax Code, dan ZeroClaw adalah pengecualian: ketiganya tidak menerim
 
 Untuk Antigravity, gunakan pemilih model untuk memilih varian reasoning persis yang ditampilkan oleh `agy models`, termasuk sufiks apa pun. Multica tidak memiliki pengaturan **Thinking** terpisah untuk Antigravity. Jika Anda meneruskan `--effort` di argumen kustom, Antigravity memeriksa apakah itu dapat dikombinasikan dengan model yang dipilih.
 
+Argumen kustom agent juga dapat menyertakan `--settings` dengan JSON inline atau path file pengaturan untuk eksekusi tersebut. Multica meneruskannya hanya bila perintah yang dipilih mengiklankan `--settings` di `--help`; jika probe gagal atau flag tidak ada, flag tetap disaring. Argumen tambahan tingkat daemon tetap tidak dapat menyuntikkan pengaturan, dan Multica tetap mengendalikan flag yang krusial bagi protokol.
+
 DeepSeek Harness menampilkan katalog modelnya dari runtime itu sendiri (`dsh --profile multica --list-models`). ID model-nya menggunakan bentuk `provider/model` (misalnya `deepseek-official/deepseek-chat`), jadi pilih id lengkapnya dari daftar tersebut.
 
 <Callout type="info">
@@ -131,6 +133,10 @@ Nama model tidak dibagikan antar-tool. Setelah beralih alat pengkodean AI, nilai
 Tool yang ditandai ✓ dapat melanjutkan sesi yang sudah ada pada eksekusi selanjutnya, dengan syarat sesi aslinya masih ada dan eksekusi tersebut dijalankan oleh sebuah runtime yang dapat menjangkaunya. MiniMax Code 0.1.2 tidak mengiklankan kemampuan memuat sesi lewat ACP, sehingga Multica memulai sesi MCode baru untuk eksekusi selanjutnya.
 
 Multica menyimpan identifier sesi yang dikembalikan tool tersebut. Saat pekerjaan berikutnya berlanjut pada issue yang sama, runtime mencoba melanjutkan sesi itu; jika tidak dapat, runtime membuat sesi baru dan melanjutkan. Pi menyimpan path file sesi lokal, sehingga lebih bergantung pada komputer dan file aslinya.
+
+Untuk runtime Pi bawaan, file sesi yang dikelola Multica mempertahankan riwayatnya saat resource direktori lokal menyiapkan worktree baru: Multica memperbarui direktori kerja yang tercatat sebelum melanjutkan sesi yang sama. Perintah kustom dan sesi di luar penyimpanan terkelola tidak dipindahkan.
+
+Untuk Claude Code dan runtime Qoder CLI bawaan, saat eksekusi direktori lokal berlanjut pada branch yang sama di path worktree baru, Multica menyalin transkrip sesi sebelumnya yang tidak kosong ke penyimpanan proyek direktori baru sebelum melanjutkan (untuk Qoder, dengan menyelesaikan `QODER_CONFIG_DIR`, `--config-dir`, atau `~/.qoder`). Qoder CN CLI, perintah Qoder kustom, dan transkrip kosong tidak dimigrasikan dan memulai sesi baru.
 
 Aturan percobaan ulang dan resumpsi sesi ada di [Eksekusi](/tasks#percobaan-ulang-manual).
 

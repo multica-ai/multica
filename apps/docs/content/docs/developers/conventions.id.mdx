@@ -37,7 +37,7 @@ Monorepo ini menegakkan boundary package yang ketat:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | app lain |
 | `apps/mobile/` | types dan pure functions dari `@multica/core`, melalui subpath masing-masing module | Halaman React Web/Desktop, store, dan implementasi platform, termasuk barrel core yang mengekspor ulang semuanya |
 
-`AGENTS.md` root adalah sumber untuk boundary ini beserta pengecualiannya yang sempit; ubah keduanya bersamaan. Lint menegakkan baris `packages/core` (`packages/core/eslint.config.mjs`) dan import core milik mobile (`apps/mobile/eslint.config.js`).
+`AGENTS.md` root adalah sumber untuk boundary ini beserta pengecualiannya yang sempit; ubah keduanya bersamaan. Lint menegakkan baris `packages/core` (`packages/core/eslint.config.mjs`), aturan store `packages/views` (`packages/views/eslint.config.mjs`), dan import core milik mobile (`apps/mobile/eslint.config.js`).
 
 Jika logika muncul di kedua app, logika itu HARUS diekstrak ke package bersama. Tidak ada pengecualian untuk duplikasi yang "kecil". Mobile memiliki UI, data layer, dan proses rilis yang terpisah; Mobile hanya membagikan types dan pure functions.
 
@@ -122,10 +122,10 @@ Halaman bahasa Tionghoa di bawah `apps/docs/content/docs/*.zh.mdx` menjadi stand
 
 `issue` adalah nama produk dalam bahasa Inggris untuk hal yang diajukan pengguna dan dikerjakan oleh agent. Di setiap locale lain, ini adalah **kata sehari-hari untuk "task"**:
 
-| Entitas | en | zh-Hans | ja | ko | fr | es |
-| --- | --- | --- | --- | --- | --- | --- |
-| unit pekerjaan yang dilacak (`issue`) | Issue | **任务** | **タスク** | **태스크** | **Tâche** | **Tarea** |
-| satu record eksekusi agent (`task` di API / DB) | **Run** | **运行** | **実行** | **실행** | **Exécution** | **Ejecución** |
+| Entitas | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| unit pekerjaan yang dilacak (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| satu record eksekusi agent (`task` di API / DB) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 Kedua konsep ini terlihat oleh pengguna dan **bukan** hal yang sama — satu Tugas dapat memiliki banyak Eksekusi. Jangan pernah membiarkan satu locale menuliskan keduanya dengan kata yang sama. `Task` bukan lagi kata benda produk yang user-facing untuk sebuah Eksekusi agent; kata ini hanya tetap digunakan sebagai pengenal internal yang sudah mapan.
 

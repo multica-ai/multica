@@ -3,7 +3,13 @@ title: Bot WeChat
 description: Pindai kode QR untuk menghubungkan akun WeChat Anda ke agent Multica melalui iLink.
 ---
 
+import { Callout } from "fumadocs-ui/components/callout";
+
 Multica terhubung ke layanan iLink Bot milik WeChat menggunakan protokol yang diimplementasikan oleh [plugin OpenClaw Weixin](https://github.com/Tencent/openclaw-weixin) dari Tencent. Ini adalah channel terpisah dari WeCom. Anda tidak perlu memasang OpenClaw atau menjalankan tool otomatisasi WeChat desktop.
+
+<Callout type="info">
+Dukungan WeChat [dipelihara oleh komunitas](/community-maintained): dirilis di setiap versi, tetapi tidak memiliki SLA dukungan resmi. Laporkan masalah di [GitHub issues](https://github.com/multica-ai/multica/issues).
+</Callout>
 
 ## Menghubungkan
 
@@ -47,7 +53,7 @@ Buat kunci enkripsi yang persisten:
 openssl rand -base64 32
 ```
 
-Simpan sebagai `MULTICA_WEIXIN_SECRET_KEY` di API server dan restart server. Gunakan kunci yang sama di setiap replica. Simpan bersama secret deployment dan backup Anda; mengubahnya membuat kredensial yang ada tidak dapat didekripsi dan mengharuskan bot dihubungkan ulang. Tanpa kunci ini, kontrol koneksi dinonaktifkan. Docker Compose meneruskan variabel ini.
+Simpan sebagai `MULTICA_WEIXIN_SECRET_KEY` di API server dan restart server. Tanpa kunci ini, kontrol koneksi dinonaktifkan. Docker Compose meneruskan variabel ini. Gunakan kunci yang sama di setiap replica. Simpan bersama secret deployment dan backup Anda; kehilangan atau menggantinya secara langsung membuat kredensial yang ada tidak dapat didekripsi dan mengharuskan bot dihubungkan ulang. Untuk merotasinya tanpa menghubungkan ulang, deploy kunci yang dipensiunkan di `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` dan segel ulang row yang tersimpan dengan `server/cmd/rekey_secrets`; lihat [Variabel lingkungan](/environment-variables#integrasi-eksternal).
 
 API server memerlukan akses HTTPS keluar ke `ilinkai.weixin.qq.com`, host regional `*.weixin.qq.com` yang dikembalikan WeChat, dan `novac2c.cdn.weixin.qq.com`. Tidak diperlukan webhook publik atau tunnel masuk. Klien browser hanya menerima konten tampilan QR dan status; kredensial bot dan konteks balasan dienkripsi saat disimpan di server.
 

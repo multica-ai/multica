@@ -33,7 +33,7 @@ Jangan menaruh PAT di repository, tugas, komentar, screenshot, atau log, dan jan
 
 ## CLI dan PAT
 
-Saat Anda menjalankan `multica login`, CLI menyelesaikan proses masuk melalui browser, lalu membuat PAT yang berlaku 90 hari dan menyimpannya ke file konfigurasi profil saat ini:
+Saat Anda menjalankan `multica login`, CLI membuka browser ke langkah otorisasi eksplisit, mengarahkan kembali ke callback loopback (`localhost`, `127.0.0.1`, atau `[::1]` secara default; alamat IPv4 LAN RFC 1918 hanya diizinkan saat server hosting mandiri mengatur `ALLOW_PRIVATE_CLI_CALLBACK=true`), lalu membuat PAT yang berlaku 90 hari dan menyimpannya ke file konfigurasi profil saat ini:
 
 ```text
 ~/.multica/config.json
@@ -79,17 +79,16 @@ Jika token diduga bocor, segera cabut di **Pengaturan → API Token**. Setelah d
 
 Saat daemon mengambil sebuah eksekusi, server membuat token sementara untuk eksekusi tersebut, dengan prefix `mat_`. Token ini terikat pada pengguna, ruang kerja, agent, dan eksekusi saat ini, berlaku paling lama 24 jam, dan dibersihkan setelah eksekusi selesai.
 
-Daemon menyuntikkan token sementara ini ke dalam AI coding tool, bukan memberikan PAT milik pengguna kepada agent. Karena itu, request yang dibuat oleh agent tercatat sebagai aksi agent, dan token ini tidak dapat digunakan untuk mengakses operasi sensitif yang dibatasi hanya untuk pengguna atau owner.
+Daemon menyuntikkan token sementara ini ke dalam AI coding tool, bukan memberikan PAT milik pengguna kepada agent. Karena itu, request yang dibuat oleh agent tercatat sebagai aksi agent. Eksekusi `mat_` bertindak dengan peran workspace terendah di antara pemilik runtime, pemilik agent, anggota pemicu, dan anggota penanggung jawab, dan eksekusi tanpa pemicu manusia (seperti eksekusi yang dipicu sistem, atau trigger autopilot tanpa pembuat yang tercatat) dibatasi pada peran `member`. Operasi sensitif — termasuk pengaturan workspace, pustaka MCP server bersama, profil runtime kustom, koneksi VCS, rute akun/keanggotaan/undangan, serta field izin atau secret agent — menolak kredensial mesin (`mat_`, `mdt_`) dan memerlukan kredensial manusia.
 
 Token semacam ini dibuat secara otomatis oleh server; pengguna tidak pernah perlu menyimpan atau mengelolanya.
 
 ## Kredensial mesin lainnya
 
-Server juga mengenali dua kredensial lain yang digunakan dalam skenario internal atau terkelola:
+Server juga mengenali satu kredensial lain yang digunakan dalam skenario internal:
 
 | Prefix | Tujuan | Dikelola oleh |
 | --- | --- | --- |
-| `mcn_` | Koneksi Multica Cloud Node | Multica Cloud Fleet |
 | `mdt_` | Protokol autentikasi daemon yang dibatasi pada satu ruang kerja | Proses internal server |
 
 Instalasi Cloud biasa, self-hosted, dan Desktop tidak pernah perlu membuatnya secara manual. CLI dan daemon di sisi pengguna selalu menggunakan PAT `mul_`; jangan membuat sendiri token dengan prefix lain.

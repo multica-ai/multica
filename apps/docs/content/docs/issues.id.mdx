@@ -105,7 +105,7 @@ Dua perubahan dilakukan oleh sistem:
 
 ### Status khusus
 
-`owner` atau `admin` ruang kerja dapat menambahkan status seperti **Code Review**, **QA**, atau **Rework**. Jika **Settings** memiliki **Workflows**, kelola di pustaka status di bawahnya. Jika tidak, gunakan **Settings → Issue Statuses**.
+`owner` atau `admin` ruang kerja dapat menambahkan status seperti **Code Review**, **QA**, atau **Rework** di pustaka status pada **Settings → Workflows**.
 
 Saat membuatnya, pilih kategorinya — **Unstarted**, **Started**, **Done**, atau **Closed**. Kategori tidak dapat diubah kemudian. Status khusus tidak otomatis memperoleh perilaku khusus status bawaan: misalnya, menamai satu status "Waiting" tidak menjeda agent.
 
@@ -145,7 +145,7 @@ Anak langsung dari sebuah tugas dicantumkan di bawah **Sub-issues** di bawah des
 
 Membuat sub-tugas dari induk mengisi otomatis proyeknya dan, jika ada, penerima tugasnya. Pada pembuatan manual, **Copy parent fields** memungkinkan Anda memilih prioritas, label, tanggal, atau properti khusus tertentu untuk disalin. Hanya nilai yang dipilih yang menggantikan isian formulir Anda, sekali saja; perubahan induk berikutnya tidak disinkronkan. Anak tetap memiliki deskripsi dan statusnya sendiri. Label, tanggal mulai, dan properti khusus tetap berada di draf manual saat beralih ke Create with agent.
 
-Sub-tugas dapat diberi **tahap** untuk berkembang secara bertahap — 1, 2, 3. Saat setiap sub-tugas dalam tahap paling awal yang belum selesai mencapai `done` atau `cancelled`, tugas induk menerima notifikasi "sub-tugas selesai"; saat penerima tugas dari induk adalah seorang agent, agent tersebut akan terbangun dan memutuskan apakah akan memulai tahap berikutnya. Sub-tugas tanpa tahap dihitung sebagai satu batch dan memberi notifikasi sekali ketika semuanya selesai. Sistem yang memicu bangunnya agent ini; lihat [Issue wakeups](/issue-wakeups) untuk aturannya dan jenis wakeup lainnya.
+Sub-tugas dapat diberi **tahap** untuk berkembang secara bertahap — 1, 2, 3. Tahap berikutnya otomatis menunggu hingga setiap sub-tugas di semua tahap sebelumnya mencapai `done` atau `cancelled`: sub-tugas yang dibuat di `todo` mulai otomatis setelah tahap sebelumnya selesai, sedangkan sub-tugas yang diparkir di `backlog` tetap diparkir dan membangunkan penerima tugas induk untuk meninjau dan mempromosikannya. Induk juga dibangunkan saat setiap sub-tugas ditutup (sub-tugas tanpa tahap dihitung sebagai satu batch dan memberi notifikasi sekali ketika semuanya selesai). Lihat [Relations](#relations) dan [Issue wakeups](/issue-wakeups) untuk aturan lengkapnya.
 
 ## Tampilan dan pengaturan tampilan [#switch-views]
 
@@ -155,16 +155,18 @@ Menu **Display** menyesuaikan tata letak saat ini. Board dikelompokkan berdasark
 
 ### Menyimpan tampilan
 
-Simpan kombinasi filter dan pengaturan tampilan yang sering Anda pakai sebagai view: klik tombol **Views** di samping bilah tampilan, pilih **New view**, lalu beri nama dan visibilitas.
+Simpan kombinasi filter dan pengaturan tampilan yang sering Anda pakai dengan **Save as view**, lalu beri nama view. View baru dimulai sebagai privat. Untuk membagikannya, buka menunya di sidebar, di **All views**, atau dari judul halamannya, lalu pilih **Visible to → Workspace members**. Anggota mana pun dapat membagikan view yang ia buat; view proyek tetap terbatas pada anggota yang dapat mengakses proyek tersebut.
+
+Filter **Date** pada waktu dibuat atau diperbarui ikut tersimpan. **Today**, **Last 3 days**, dan **Last 7 days** mengikuti kalender: view yang disimpan dengan **Today** menampilkan tugas yang dibuat atau diperbarui pada hari Anda membukanya, dalam zona waktu Anda sendiri. Tanggal atau rentang khusus mempertahankan tanggalnya.
 
 | Visibilitas | Siapa yang melihat | Siapa yang dapat mengedit dan menghapus |
 |---|---|---|
-| **Only visible to me** | Hanya Anda | Anda |
-| **Visible to workspace members** | Anggota dengan peran `owner`, `admin`, atau `member` | Anda, ditambah `owner` dan `admin` ruang kerja |
+| **Only me** | Hanya Anda | Anda |
+| **Workspace members** | Anggota dengan peran `owner`, `admin`, atau `member` yang juga dapat mengakses proyeknya, jika ada | Anda, ditambah `owner` dan `admin` ruang kerja |
 
 Pengaturan tampilan yang tersimpan dalam sebuah view adalah **Default display**: anggota melihat view dengan cara itu saat pertama membukanya, lalu menyesuaikannya untuk diri sendiri tanpa memengaruhi siapa pun. Sebuah view berada di halaman tempat ia dibuat: view yang dibuat di proyek milik proyek tersebut, dan view yang dibuat di halaman **My Issues** selalu privat.
 
-Seret view di bilah tampilan untuk mengurutkan ulang; urutan dan visibilitas di **Manage views** hanya memengaruhi Anda. Klik kanan sebuah view untuk mengeditnya, menghapusnya, atau **Add to sidebar**, yang mencantumkannya di bagian **Views** pada panel Work.
+Anggota lain dapat menemukan view yang dibagikan di **All views** dan menambahkannya ke sidebar mereka sendiri dengan tombol bintang. Memberi bintang dan mengurutkan view di sidebar hanya memengaruhi Anda; membagikan view tidak menambahkannya ke sidebar anggota lain.
 
 Bagian Views juga menawarkan empat view bawaan: **All issues**; **My work**, tugas yang ditugaskan kepada Anda atau agent Anda; **Working**, tugas yang sedang dijalankan agent; dan **Subscribed**, setiap tugas yang Anda subscribe. Tugas yang telah [Anda tunda di kotak masuk](/inbox#menunda-sebuah-issue) ada di tab **Snoozed**-nya. My work, Working, dan Subscribed adalah All issues dengan kondisi tetap: filter lain dapat mempersempitnya, tetapi kondisi itu tidak dapat dihapus atau diperlebar. Tombol slider di header bagian Views mengaktifkan atau menonaktifkan tiap view bawaan.
 
@@ -186,17 +188,30 @@ Jika sebagian tugas tidak dapat menerima perubahan, tugas lainnya tetap diperbar
 - Perubahan status massal langsung diterapkan. Tugas yang ditugaskan ke agent dan keluar dari `backlog` mulai berjalan seperti biasa.
 - Menugaskan massal ke agent atau squad terlebih dahulu meminta Anda mengonfirmasi eksekusi yang akan dimulai; jika setiap tugas yang dipilih berada di `backlog`, penugasan langsung diterapkan.
 
-## Menandai sebagai duplikat
+## Relations [#relations]
 
-Saat hal yang sama diajukan dua kali, buka tugas yang berlebih dan pilih **Mark as duplicate** dari menu status atau dari **Relations** di menu aksi tugas, lalu pilih yang asli. Pemilih menyarankan tugas dengan judul serupa dan tugas yang baru Anda lihat.
+Bagian **Relations** di sidebar tugas mengelompokkan blocker yang belum selesai (**Blocked by**), tugas belum selesai yang menunggu tugas ini (**Blocking**), dan **Duplicates**. Bagian ini tersembunyi saat kosong; tambahkan relasi dari **+**-nya, dari baris tambah di sidebar, atau dari **Relations** di menu aksi tugas.
+
+### Blocker dan pekerjaan yang menunggu
+
+Pilih **Wait for another task** untuk menambahkan blocker yang harus selesai sebelum tugas ini dimulai, atau **Block another task** agar tugas lain menunggu tugas ini. Sub-tugas di tahap berikutnya juga mencantumkan saudara tahap sebelumnya yang belum selesai. Blocker tahap mengikuti tahap induk, sehingga tidak memiliki tombol hapus: barisnya menawarkan **Change stage**, yang menyebut tahap tugas lain itu dan menetapkannya untuk tugas ini. Di layar sentuh, tombol baris ini selalu ditampilkan. Menambahkan siklus atau memblokir tugas pada dirinya sendiri ditolak.
+
+- Menambahkan blocker tidak mengubah status tugas — gunakan status manual `blocked` saat pekerjaan tertahan karena informasi yang belum ada atau kondisi eksternal.
+- Selama blocker yang belum selesai masih ada, menugaskan agent atau squad (atau memindahkan tugas keluar dari `backlog`) tidak memulai eksekusi. @-mention langsung dan balasan komentar tetap berjalan.
+- Setelah setiap blocker mencapai status `done` atau `closed` (termasuk `cancelled`) atau dihapus, penerima tugas berupa agent atau squad mulai otomatis dan penerima tugas berupa anggota menerima notifikasi kotak masuk **Waiting tasks ended**. Jika tugas berada di `backlog`, tidak ada yang dimulai sampai tugas keluar dari `backlog`.
+- Tugas belum selesai yang memiliki blocker terbuka menampilkan bendera merah dan dihitung di daftar, board, dan tabel; arahkan kursor ke bendera untuk melihat blocker dan apakah penerima tugas akan mulai otomatis atau diberi notifikasi. Gunakan filter **Relationships → Blocked** (atau `multica issue list --blocked`) untuk menemukan tugas yang menunggu; tugas yang sudah selesai tidak disertakan. Blocker di proyek privat atau proyek yang tidak dapat dilihat guest dihitung sebagai prasyarat terbatas tanpa mengungkap judulnya.
+
+### Menandai sebagai duplikat
+
+Saat hal yang sama diajukan dua kali, buka tugas yang berlebih dan pilih **Mark as duplicate** dari menu status, dari **Relations** di menu aksi tugas, atau dari menu **Relations** di sidebar, lalu pilih yang asli. Pemilih menyarankan tugas dengan judul serupa dan tugas yang baru Anda lihat.
 
 Tugas berpindah ke `cancelled` dan mengingat aslinya:
 
 - Banner **Duplicate of** di atas judul menautkan ke yang asli dan menampilkan status terkininya. Di daftar, board, dan tabel, panah dengan nomor tugas asli muncul di samping tugas.
-- Sidebar tugas asli mendapat bagian **Duplicates** yang mencantumkan tugas yang ditandai sebagai duplikatnya dan siapa pembuatnya.
+- Sidebar tugas asli mencantumkan tugas yang ditandai sebagai duplikatnya di bawah **Relations → Duplicates**.
 - Untuk membatalkan kesalahan, klik **Not a duplicate** pada banner; tugas kembali ke `todo`. Mengubah status menjadi selain `cancelled` juga menghapus tandanya.
 
-Relasi ini hanya satu tingkat: tugas yang sudah menjadi duplikat tidak dapat menjadi yang asli, dan tugas yang sudah memiliki duplikat tidak dapat ditandai sebagai duplikat. Jika workflow proyek tidak memiliki `cancelled`, menu aksi tugas tidak menawarkannya.
+Relasi ini hanya satu tingkat: tugas yang sudah menjadi duplikat tidak dapat menjadi yang asli, dan tugas yang sudah memiliki duplikat tidak dapat ditandai sebagai duplikat. Jika workflow proyek tidak memiliki `cancelled`, menu tidak menawarkannya.
 
 ## Menghapus tugas
 

@@ -167,7 +167,7 @@ Jalankan `reasonix setup` dan konfigurasikan provider dan model default sebelum 
 
 Jika aplikasi desktop Qoder berfungsi tetapi eksekusi Multica lokal melaporkan error autentikasi, uji model yang sama dengan Qoder CLI di host daemon, sebagai pengguna OS yang menjalankan daemon. Menemukan executable hanya mengonfirmasi bahwa daemon dapat menemukannya. CLI dimulai dengan environment daemon dan environment variable apa pun yang dikonfigurasi untuk agent. Kredensial yang hanya tersedia bagi aplikasi desktop Qoder mungkin tidak ada. Jika CLI juga gagal, selesaikan proses masuk CLI atau pengaturan provider sebelum mencoba ulang eksekusi Multica.
 
-Pengujian terminal yang berhasil dapat memakai kredensial yang dimuat oleh shell Anda tetapi tidak pernah diterima daemon. Jika provider Anda memerlukan key atau token di sebuah environment variable, setel di environment startup daemon dan restart daemon. Untuk kredensial dengan hak akses terbatas, Anda juga dapat memakai tab **Environment** milik agent. Multica menyimpan nilai yang ditambahkan di sana [dalam plaintext di database servernya](/agents-create#variabel-environment-dan-kredensial).
+Pengujian terminal yang berhasil dapat memakai kredensial yang dimuat oleh shell Anda tetapi tidak pernah diterima daemon. Jika provider Anda memerlukan key atau token di sebuah environment variable, setel di environment startup daemon dan restart daemon. Untuk kredensial dengan hak akses terbatas, Anda juga dapat memakai tab **Environment** milik agent. Multica menyimpan nilai yang ditambahkan di sana [di database servernya](/agents-create#variabel-environment-dan-kredensial) (dienkripsi saat disimpan jika enkripsi KMS dikonfigurasi; plaintext secara default pada instans self-hosted).
 
 </Accordion>
 </Accordions>

@@ -25,7 +25,7 @@ Setelah **Saat**, pilih sebuah kondisi dan isi yang dibutuhkannya, seperti waktu
 </Step>
 <Step>
 
-Setelah **Bangunkan**, pilih agent. Jika penerima tugas adalah agent, agent itu sudah terpilih. Anda hanya dapat memilih agent yang terikat ke sebuah runtime dan yang boleh Anda jalankan; lihat [Izin dan akses](/agents#izin-dan-akses).
+Setelah **Bangunkan**, pilih agent. Jika penerima tugas adalah agent yang dapat Anda jalankan, agent itu sudah terpilih. Anda hanya dapat memilih agent yang terikat ke sebuah runtime dan yang boleh Anda jalankan; lihat [Izin dan akses](/agents#izin-dan-akses).
 
 </Step>
 <Step>
@@ -42,7 +42,7 @@ Klik **Buat**.
 
 Eksekusi yang dimulai oleh wakeup bertindak atas nama orang yang membuatnya, dan Multica memeriksa lagi sebelum eksekusi dimulai bahwa orang tersebut masih boleh menjalankan agent.
 
-Pada tugas di bawah ini, Ops helper telah meminta penawaran dari para pemasok dan sedang menunggu balasan mereka. Tambahkan wakeup, lalu maju ke waktu wakeup. Pilih "Periksa secara berkala" untuk melihat juga bagaimana agent mengakhiri pengecekan tanpa berkomentar ketika belum ada yang masuk.
+Klip di bawah menambahkan wakeup satu jam untuk Engineer dari sidebar tugas, menentukan apa yang diperiksa saat wakeup berjalan dan menyimpan aturan terjadwal itu pada tugas.
 
 <WakeupDemo />
 
@@ -120,13 +120,13 @@ Untuk melihat semua wakeup di ruang kerja, buka **Auto** di app rail dan beralih
 
 Ketika sebuah tugas memiliki sub-tugas, sebuah chip di samping judul **Sub-tugas** menampilkan aturan bertanda **Sistem**, seperti "Membangunkan Lambda saat semuanya selesai". Klik untuk melihat progres aturan, instruksinya, dan sakelar untuk mematikannya pada tugas ini. Tidak ada yang perlu membuatnya:
 
-- Ketika semua sub-tugas dalam satu tahap ditutup dan tahap berikutnya masih menunggu, aturan membangunkan penerima tugas induk, dan membangunkannya sekali lagi ketika semua sub-tugas ditutup. Sub-tugas tanpa tahap membangunkan induk sekali, ketika yang terakhir ditutup.
+- Ketika semua sub-tugas dalam satu tahap ditutup sementara tahap berikutnya memiliki sub-tugas yang diparkir di `backlog` untuk dipromosikan, aturan membangunkan penerima tugas induk, dan membangunkannya sekali lagi ketika semua sub-tugas ditutup. Sub-tugas tahap berikutnya yang sudah berada di `todo` mulai otomatis setelah tahap sebelumnya selesai tanpa membangunkan induk di antaranya. Sub-tugas tanpa tahap membangunkan induk sekali, ketika yang terakhir ditutup.
 - Menambah atau membuka kembali sub-tugas tidak membangunkan siapa pun, termasuk tahap yang ditambahkan setelah semua sub-tugas ditutup: pindahkan keluar dari `backlog` untuk memulainya, atau mention penerima tugas untuk mengaturnya.
 - Penerima tugas berupa agent akan dibangunkan; untuk squad, leader-nya yang dibangunkan; penerima tugas berupa anggota mendapat notifikasi inbox sebagai gantinya. Tanpa penerima tugas, tidak ada yang dibangunkan.
 - Selama induk berada di `backlog`, tidak ada yang dibangunkan; aturan menyusul begitu induk keluar dari `backlog`.
 - Instruksi default memberi tahu agent tahap mana yang selesai dan tahap mana berikutnya: periksa dependensinya, lalu pindahkan sub-tugas tahap berikutnya keluar dari `backlog`. Ketika semua sub-tugas ditutup, agent menggabungkan hasilnya pada induk.
 
-Penerima tugas induk sudah dibangunkan oleh aturan ini, jadi jangan menambahkan wakeup "Sub-tugas selesai" untuk hal yang sama. Untuk mengatur tahap, lihat [Tugas](/issues#proyek-dan-sub-tugas).
+Penerima tugas induk sudah dibangunkan oleh aturan ini, jadi jangan menambahkan wakeup "Sub-tugas selesai" untuk hal yang sama. Untuk mengatur tahap, lihat [Tugas](/issues#proyek-dan-sub-tugas). Tugas yang menunggu [blocker](/issues#relations) manual atau tahap juga memiliki wakeup dependensi sistem yang otomatis memulai penerima tugasnya (atau memberi notifikasi anggota) setelah setiap blocker selesai, kecuali tugas berada di `backlog`.
 
 Pada satu tugas, anggota ruang kerja mana pun dapat mematikan aturan ini atau menulis ulang instruksinya (hingga 4.000 byte); agent tidak dapat mengubahnya. Setelah diubah, tugas tersebut tidak lagi mengikuti default ruang kerja.
 

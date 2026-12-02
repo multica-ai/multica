@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 Anda juga perlu memilih layanan email, jika tidak, kode verifikasi dan undangan hanya akan dituliskan ke log server.
 
 <Callout type="warning">
-`JWT_SECRET` wajib diisi di produksi: dengan `APP_ENV=production`, backend menolak untuk boot jika nilainya kosong atau berupa placeholder yang dikenal (buat satu dengan `openssl rand -hex 32`). Jangan mengatur `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` wajib diisi di luar lingkungan dev/test yang masuk allowlist (`development`, `dev`, `local`, `test`): saat `APP_ENV` kosong, `production`, `prod`, `staging`, atau nilai lain apa pun, backend menolak untuk boot jika `JWT_SECRET` kosong atau berupa placeholder yang dikenal (buat satu dengan `openssl rand -hex 32`). Jangan mengatur `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API dan database
@@ -42,7 +42,7 @@ Anda juga perlu memilih layanan email, jika tidak, kode verifikasi dan undangan 
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout fallback untuk setiap upaya koneksi saat startup; `connect_timeout` native pgx, `PGCONNECT_TIMEOUT`, atau pengaturan service memiliki prioritas lebih tinggi |
 | `PORT` | `8080` | Port tempat API mendengarkan (listen) |
 | `JWT_SECRET` | wajib diisi di produksi | Secret untuk JWT sign-in dan beberapa alur signing; produksi menolak boot jika kosong atau berupa placeholder yang dikenal |
-| `APP_ENV` | kosong | Atur ke `production` di lingkungan produksi |
+| `APP_ENV` | kosong (diperlakukan sebagai produksi) | Hanya `development`, `dev`, `local`, dan `test` yang mengaktifkan fallback dev (default `JWT_SECRET` dan `MULTICA_DEV_VERIFICATION_CODE`); nilai kosong atau lainnya (termasuk `production`, `prod`, `staging`) diperlakukan sebagai produksi |
 | `AUTH_TOKEN_TTL` | `720h` (30 hari) | Masa berlaku JWT dan cookie browser; menerima Go duration atau bilangan bulat positif dalam detik. Session bersifat sliding: session yang terus digunakan akan diterbitkan ulang (re-issued) bukan kedaluwarsa, mulai dari titik tengah masa berlakunya. Nilai di bawah `60s` dibatasi (clamped) menjadi `60s` |
 | `LOG_LEVEL` | default aplikasi | Level log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Berapa lama menunggu setelah sinyal terminasi sebelum graceful shutdown dimulai |
@@ -54,6 +54,18 @@ Saat mengatur shutdown hold di Kubernetes, `terminationGracePeriodSeconds` harus
 
 Batas koneksi primary dan replica bersifat independen. Hitung jumlah totalnya di seluruh proses API terhadap batas atas koneksi cluster PostgreSQL. Koneksi replica di-recycle setelah lima menit secara default untuk menyegarkan validasi read-only setelah promosi. Kegagalan koneksi replica secara transparan fallback ke primary dan membuka circuit pasif singkat; tidak ada probe database tambahan di background. Pembacaan dari replica tidak memiliki batas staleness yang dipaksakan di level aplikasi, jadi pantau lag pada level database dan pertahankan pembacaan yang sensitif terhadap konsistensi tetap di primary.
 
+### Enkripsi secret dan hardening proses [#secret-encryption]
+
+| Variabel | Default | Deskripsi |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | kosong (diturunkan dari `JWT_SECRET`) | Secret khusus opsional untuk digest HMAC-SHA256 kode verifikasi email; jika tidak diatur, key 32-byte dengan pemisahan domain diturunkan dari `JWT_SECRET` melalui HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | kosong (plaintext) | Mengaktifkan enkripsi AES-256-GCM saat disimpan untuk `custom_env`, `custom_args`, `mcp_config` agent, konfigurasi MCP server workspace, dan overlay MCP per run, dengan mengunci ARN AWS KMS key yang dipakai untuk membuka row di `data_encryption_key`. Jika tidak diatur, penyimpanan tetap plaintext dengan peringatan saat startup (menolak start jika key atau nilai tersegel sudah ada) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Durasi Go (minimum `1m`) untuk polling `data_encryption_key` mencari key yang baru ditambahkan |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` atau `plaintext`; `plaintext` tetap membaca nilai tersegel dan berfungsi sebagai mode tulis untuk rollback |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Atur ke `true` untuk menonaktifkan hardening startup Linux (menonaktifkan core dump dan menandai proses sebagai non-dumpable); hanya untuk debugging |
+
+Penambahan data key yang dibungkus KMS, rotasi, rollout, dan rollback (`./agent_secrets encrypt|reencrypt|decrypt|status`) didokumentasikan di `docs/agent-secret-encryption.md` di repository.
+
 ## URL publik dan akses browser
 
 | Variabel | Default | Deskripsi |
@@ -62,9 +74,9 @@ Batas koneksi primary dan replica bersifat independen. Hitung jumlah totalnya di
 | `MULTICA_APP_URL` | fallback ke `FRONTEND_ORIGIN` | URL web yang dapat dijangkau pengguna; digunakan oleh sign-in CLI dan URL penautan akun |
 | `MULTICA_PUBLIC_URL` | kosong | URL API publik; digunakan untuk URL webhook dan instruksi koneksi runtime |
 | `MULTICA_DAEMON_SERVER_URL` | fallback ke `MULTICA_PUBLIC_URL`, lalu `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL server yang disisipkan oleh proses API ke dalam `multica setup self-host`; atur ini saat daemon menjangkau API melalui URL yang berbeda dari URL webhook publik |
-| `CORS_ALLOWED_ORIGINS` | kosong | Origin HTTP tambahan yang diizinkan, dipisahkan koma |
-| `ALLOWED_ORIGINS` | fallback ke origin CORS / frontend | Allowlist origin WebSocket, dipisahkan koma |
+| `CORS_ALLOWED_ORIGINS` | fallback ke `FRONTEND_ORIGIN` | Origin browser yang diizinkan, dipisahkan koma; mengatur CORS HTTP sekaligus pemeriksaan origin WebSocket. Mengaturnya menggantikan `FRONTEND_ORIGIN` di allowlist, jadi sertakan juga origin frontend |
 | `COOKIE_DOMAIN` | kosong | Wajib diisi saat frontend dan API menggunakan host yang berbeda dan browser berbicara langsung ke domain API; biarkan kosong untuk deployment satu domain |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Atur ke `true` pada deployment hosting mandiri di LAN untuk mengizinkan alamat IPv4 RFC 1918 yang diparse secara ketat (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) sebagai host callback login CLI browser, selain loopback (`localhost`, `127.0.0.1`, `[::1]`). Dibaca oleh web app dari `/api/config` saat runtime (perlu restart backend, tanpa rebuild web) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` dikembalikan oleh endpoint `/api/config` yang tidak memerlukan autentikasi dan terlihat oleh client. Perlakukan ini sebagai konfigurasi publik; jangan pernah menaruh kredensial, token, atau secret lain di dalamnya.
@@ -117,7 +129,8 @@ SMTP memiliki prioritas lebih tinggi daripada Resend kapan pun `SMTP_HOST` tidak
 | `ALLOWED_EMAIL_DOMAINS` | kosong | Domain email yang diizinkan untuk mendaftar, dipisahkan koma |
 | `DISABLE_WORKSPACE_CREATION` | `false` | Memblokir semua pengguna dari membuat Ruang Kerja; tidak ada pengecualian untuk owner/admin |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | kosong | Alamat email lengkap yang diizinkan membuat Ruang Kerja, dipisahkan koma. Jika diatur, semua pengguna lain mendapat 403. `DISABLE_WORKSPACE_CREATION=true` diprioritaskan. Tidak memberi akses ke Ruang Kerja lain |
-| `MULTICA_DEV_VERIFICATION_CODE` | kosong | Kode test 6 digit yang fixed untuk lingkungan non-produksi |
+| `ACCESS_ALLOWED_EMAILS` | kosong | Akun yang diizinkan masuk dan memanggil API, dipisahkan koma: alamat persis (`alice@example.com`) atau seluruh domain (`*@example.com`). Jika diatur, semua orang lain mendapat 403, termasuk akun yang sudah ada dan pengguna yang diundang. Entri yang tidak valid menghentikan backend untuk start |
+| `MULTICA_DEV_VERIFICATION_CODE` | kosong | Kode test 6 digit yang fixed; hanya berlaku saat `APP_ENV` adalah `development`, `dev`, `local`, atau `test` |
 
 Untuk urutan evaluasi allowlist yang tepat, lihat [Masuk dan pendaftaran](/auth-setup#pembatasan-pendaftaran).
 
@@ -179,7 +192,7 @@ Gunakan `ATTACHMENT_DOWNLOAD_MODE=proxy` saat endpoint — misalnya MinIO intern
 
 Deployment di belakang reverse proxy harus mencantumkan range proxy yang sebenarnya. Jangan mempercayai semua sumber secara menyeluruh, karena client dapat memalsukan forwarded IP.
 
-Rate limit auth membutuhkan `REDIS_URL`; tanpa itu, log startup mencatat bahwa rate limiting auth dinonaktifkan. Limit undangan tetap berjalan di memori lokal proses tanpa Redis, dan menjadi dibagikan antar-replica saat Redis dikonfigurasi. Jika Redis yang sudah dikonfigurasi menjadi tidak tersedia untuk sementara, rate limiting auth fails open (mengizinkan request lewat), sementara pembuatan undangan mengembalikan `503` yang dapat di-retry, bukan mengirim email tanpa proteksi.
+Tanpa `REDIS_URL`, rate limit auth kembali ke limiter per-IP di memori yang dibatasi (single-node, dengan IPv6 diagregasi per `/64`), dan limit undangan juga berjalan di memori lokal proses. Dengan `REDIS_URL` dikonfigurasi, keduanya dibagikan antar-replica; jika Redis yang sudah dikonfigurasi tidak tersedia, rute auth dan pembuatan undangan sama-sama fail closed dengan `503` yang dapat di-retry, bukan mengizinkan request tanpa pembatasan.
 
 ## Integrasi eksternal
 
@@ -193,12 +206,17 @@ Rate limit auth membutuhkan `REDIS_URL`; tanpa itu, log startup mencatat bahwa r
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Diperlukan pada koneksi baru untuk memverifikasi kendali atas instalasi; juga digunakan oleh kartu PR dan penelusuran repository |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Key enkripsi kredensial 32-byte yang di-encode Base64 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Key enkripsi token 32-byte yang di-encode Base64 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Key enkripsi kredensial 32-byte yang di-encode Base64 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Key enkripsi secret smart-bot 32-byte yang di-encode Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Key enkripsi Bot token 32-byte yang di-encode Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Key enkripsi 32-byte yang di-encode Base64 untuk kredensial bot WeChat dan QR state |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Langkah tool yang ditampilkan di balasan streaming: `auto` (default: detail di chat privat, jenis pekerjaan di grup), `off`, `summary`, atau `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Langkah tool yang ditampilkan di balasan streaming: `auto` (default: detail di chat privat, jenis pekerjaan di grup), `off`, `summary`, atau `detail` (agent dengan **Restrict tool details** aktif tetap menyembunyikan argumen tool) |
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Saklar integrasi Forgejo/Gitea/GitLab; aktif secara default di compose |
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Key enkripsi 32-byte yang di-encode Base64 (`openssl rand -base64 32`); fitur ini sama sekali tidak tersedia tanpanya |
+| Rotasi key | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Key 32-byte sebelumnya yang di-encode Base64 (opsional) untuk rotasi tanpa downtime `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Server menyegel dengan key saat ini dan membuka nilai yang disegel dengan salah satu key |
 | Theme store | `MULTICA_THEME_REGISTRY_URL` | `index.json` milik registry lain, misalnya fork dari registry resmi; lihat [Tema dan tampilan](/themes#self-hosting) |
+
+Untuk merotasi key integrasi tanpa merusak koneksi yang tersimpan, deploy key baru di `MULTICA_<NAME>_SECRET_KEY` dengan key yang dipensiunkan di `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, segel ulang row yang tersimpan dengan `server/cmd/rekey_secrets` (lihat `server/cmd/rekey_secrets/README.md`), lalu hapus `*_PREVIOUS` setelah run verifikasi selesai dengan exit 0.
 
 Tanpa `GITHUB_APP_ID` dan private key, PR tetap akan ditautkan, dicerminkan (mirror), dan memindahkan Tugas saat merge seperti biasa, tetapi kartu tidak menampilkan status CI atau mergeability, dan entri repository "pick from GitHub" dinonaktifkan.
 

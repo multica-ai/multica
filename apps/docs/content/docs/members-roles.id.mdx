@@ -60,7 +60,7 @@ Seorang `admin` dapat memindahkan role antara `admin` dan `member`, serta dapat 
 Anggota yang dihapus langsung kehilangan akses ke ruang kerja. Tugas, komentar, dan record kolaborasi lain yang mereka buat tetap berada di ruang kerja.
 
 <Callout type="warning">
-Menghapus anggota juga menonaktifkan runtime yang mereka miliki, mengarsipkan agent yang terikat padanya, dan membatalkan Eksekusi yang belum selesai. Grant yang diterima anggota tersebut dalam Access scope agent juga akan dihapus, dan tidak akan dipulihkan secara otomatis jika mereka bergabung kembali.
+Menghapus anggota juga menonaktifkan runtime yang mereka miliki, mengarsipkan agent yang terikat padanya, dan membatalkan Eksekusi yang belum selesai. Agent yang mereka miliki di runtime anggota lain juga diarsipkan, eksekusi yang mereka mulai pada agent mana pun dibatalkan, autopilot mereka dijeda, dan wakeup mereka berhenti. Agent bawaan yang mereka miliki, seperti Mika, diserahkan ke admin ruang kerja. Grant yang diterima anggota tersebut dalam Access scope agent juga akan dihapus, dan tidak akan dipulihkan secara otomatis jika mereka bergabung kembali.
 </Callout>
 
 ## Langkah selanjutnya

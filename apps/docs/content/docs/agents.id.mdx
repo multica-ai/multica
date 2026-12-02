@@ -70,6 +70,9 @@ Semua hal selain menjalankannya dibagi seperti ini:
 | Melihatnya di daftar agent dan pemilih | Owner agent, `owner` dan `admin` ruang kerja, dan anggota yang diberi Akses |
 | Mengedit konfigurasinya | Owner agent serta `owner` dan `admin` ruang kerja |
 | Mengubah Akses | Hanya owner agent |
+| Mengubah **Batasi detail alat** | Owner agent serta `owner` dan `admin` ruang kerja (hanya anggota manusia) |
+
+Agar tim dapat menjalankan agent tanpa menampilkan input dan output alat di log run-nya, aktifkan **Batasi detail alat** di **Settings → Access → Log run**. Saat aktif, server menghapus input dan output alat (`details_hidden: true`) untuk semua orang kecuali owner agent serta `owner` dan `admin` ruang kerja — termasuk anggota lain dan agent atau skrip yang memakai kredensial mesin. Semua orang tetap melihat alat apa yang berjalan, berapa lama, serta pemikiran dan balasan agent. Hanya anggota manusia dengan izin mengelola agent yang dapat mengubah pengaturan ini; agent dan kredensial mesin tidak bisa.
 
 Konfigurasi yang mungkin berisi kredensial, seperti variabel environment dan MCP, memiliki aturan baca yang lebih ketat. Lihat [Membuat dan mengonfigurasi agent](/agents-create#variabel-environment-dan-kredensial).
 

@@ -1,6 +1,6 @@
 ---
 title: Pencarian, pintasan, dan preferensi
-description: Cari dan jalankan perintah dengan ⌘K, tinjau dan ubah pintasan keyboard, temukan teks di dalam issue, dan atur preferensi pribadi seperti tema, bahasa, dan zona waktu.
+description: Cari dan jalankan perintah dengan ⌘K, kendalikan issue dan daftar dari keyboard, tinjau dan ubah pintasan keyboard, temukan teks di dalam issue, dan atur preferensi pribadi seperti tema, bahasa, dan zona waktu.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -27,8 +27,11 @@ Memilih sebuah hasil akan membukanya. Tahan `⌘` (`Ctrl` di Windows dan Linux) 
 
 ## Pintasan keyboard
 
+Tekan `?` di mana saja di luar kolom teks untuk melihat semua pintasan. Grup untuk halaman yang sedang Anda buka tampil lebih dulu, ditandai **current page**; ketik di kotak di bagian atas untuk memfilter berdasarkan nama. Tautan di bagian bawah membuka **Settings → Shortcuts**.
+
 | Aksi | macOS | Windows / Linux | Catatan |
 |---|---|---|---|
+| Tampilkan pintasan keyboard | `?` | `?` | |
 | Buka pencarian | `⌘K` | `Ctrl+K` | |
 | Buat issue | `C` | `C` | Membuka alur pembuatan yang Anda pilih. Di halaman proyek, issue baru otomatis terisi dengan proyek tersebut. |
 | Tampilkan/sembunyikan sidebar kiri | `⌘B` | `Ctrl+B` | |
@@ -37,6 +40,7 @@ Memilih sebuah hasil akan membukanya. Tahan `⌘` (`Ctrl` di Windows dan Linux) 
 | Ask Multica | `⇧⌘J` | `Ctrl+Shift+J` | Memulai chat baru di jendela mengambang. |
 | Cari di issue | `⌘F` | `Ctrl+F` | Lihat di bawah. |
 | Arsipkan notifikasi | `E` | `E` | Di halaman Inbox, mengarsipkan notifikasi yang terbuka dan membuka berikutnya. Di tab Archived, mengembalikan notifikasi yang terbuka ke inbox. Lihat [Inbox](/inbox#menangani-notifikasi). |
+| Berhenti berlangganan & arsipkan | `⇧E` | `Shift+E` | Di halaman Inbox, berhenti berlangganan dari issue notifikasi yang terbuka, mengarsipkannya, dan membuka berikutnya (tersedia pada issue yang bukan milik Anda atau agent Anda). Lihat [Inbox](/inbox#menangani-notifikasi). |
 | Snooze notifikasi | `H` | `H` | Di halaman Inbox, men-snooze issue yang terbuka dan membuka berikutnya. Pada issue yang di-snooze, mengembalikannya sekarang juga. Lihat [Inbox](/inbox#menunda-sebuah-issue). |
 | Tandai notifikasi belum dibaca / sudah dibaca | `U` | `U` | Di halaman Inbox, mengalihkan status belum dibaca/sudah dibaca pada notifikasi aktif yang terbuka tanpa meninggalkannya. |
 | Notifikasi berikutnya | `J` | `J` | Di halaman Inbox, pindah ke notifikasi berikutnya di tab saat ini tanpa mengarsipkan. |
@@ -47,9 +51,56 @@ Memilih sebuah hasil akan membukanya. Tahan `⌘` (`Ctrl` di Windows dan Linux) 
 | Kembali | `⌘[` | `Ctrl+[` | |
 | Maju | `⌘]` | `Ctrl+]` | |
 
-Pintasan satu tombol (`C`, `E`, `H`, `U`, `J`, `K`, `Z`) serta Kembali / Maju tidak aktif saat Anda sedang mengetik di sebuah input.
+Pintasan satu tombol serta Kembali / Maju tidak aktif saat Anda sedang mengetik di sebuah input.
 
-Grup **Navigation** juga memiliki Go to Inbox, Chat, My Issues, Issues, Projects, Autopilot, Agents, Squads, Usage, Runtimes, Skills, dan Settings. Secara default tidak ada yang memiliki tombol; tetapkan tombol untuk yang sering Anda gunakan. Go to Inbox membuka halaman Inbox; daftar notifikasinya sendiri adalah bagian dari panel Work, tepat di bawah Pinned. Go to My Issues membuka halaman My Issues, yang tidak sama dengan view **My work** di panel Work.
+### Pergi ke halaman
+
+Tekan `G`, lalu tombol kedua, dalam satu setengah detik:
+
+| Tombol | Menuju |
+|---|---|
+| `G` `I` | Inbox |
+| `G` `M` | My Issues |
+| `G` `T` | Issues |
+| `G` `P` | Projects |
+| `G` `C` | Chat |
+| `G` `A` | Agents |
+
+Grup **Navigation** di Settings juga memiliki Go to Autopilot, Squads, Usage, Runtimes, Skills, dan Settings, tanpa tombol secara default; tetapkan tombol untuk yang sering Anda gunakan. Go to Inbox membuka halaman Inbox; daftar notifikasinya sendiri adalah bagian dari panel Work, tepat di bawah Pinned. Go to My Issues membuka halaman My Issues, yang tidak sama dengan view **My work** di panel Work.
+
+Selama `G` menunggu tombol keduanya, tombol itu menjadi bagian dari urutan: `G` lalu `P` membuka Projects, bukan mengatur prioritas. Tombol lain mengakhiri penantian dan menjalankan fungsi normalnya.
+
+### Bertindak pada sebuah issue
+
+Pintasan ini bekerja pada issue yang ada di depan Anda: halaman issue yang terbuka, issue di pratinjau samping, issue yang Anda pilih di daftar, atau baris tempat kursor daftar berada. Masing-masing membuka picker yang sama dengan perintah yang sesuai di kotak pencarian, langsung pada issue atau pilihan tersebut.
+
+| Aksi | Tombol | Catatan |
+|---|---|---|
+| Ubah status | `S` | |
+| Tugaskan | `A` | |
+| Atur prioritas | `P` | |
+| Edit label | `L` | |
+| Atur tenggat | `⇧D` | `Shift+D` di Windows dan Linux. |
+| Pindahkan ke proyek | `⇧P` | `Shift+P` di Windows dan Linux. |
+| Jalankan quick action | `Q` | Pada satu issue, saat workspace memiliki quick action aktif. |
+| Balas | `R` | Menaruh kursor di kotak komentar issue yang terbuka. |
+
+Guest hanya dapat menggunakan `R`.
+
+### Bergerak di daftar dan board
+
+Di daftar issue, tabel, atau board, tombol di bawah ini menggerakkan kursor di atas issue. Tombol ini tidak dapat diubah. Mengarahkan penunjuk ke sebuah baris memindahkan kursor ke sana dan menyembunyikannya; tombol berikutnya melanjutkan dari baris itu.
+
+| Aksi | macOS | Windows / Linux | Catatan |
+|---|---|---|---|
+| Turun / naik | `J` / `K`, atau `↓` / `↑` | `J` / `K`, atau `↓` / `↑` | Penekanan pertama dimulai dari atas, atau dari bawah saat naik. |
+| Pindah antar kolom board | `←` / `→` | `←` / `→` | Hanya di board. Di pratinjau samping board, `H` / `L` melakukan hal yang sama. |
+| Buka | `↵` | `Enter` | Membuka issue sesuai pengaturan **Opening issues** di Preferences. |
+| Pratinjau | `Space` | `Space` | Membuka atau menutup pratinjau samping. |
+| Pilih | `X` | `X` | Menambahkan issue ke pilihan, atau mengeluarkannya. |
+| Perluas pilihan | `⇧↓` / `⇧↑` | `Shift+↓` / `Shift+↑` | |
+| Pilih semua | `⌘A` | `Ctrl+A` | Setelah kursor tampil atau ada yang dipilih. |
+| Hapus pilihan | `Esc` | `Esc` | `Esc` kedua menyembunyikan kursor. |
 
 ### Pintasan sistem tetap
 
@@ -76,6 +127,8 @@ Buka **Settings → Shortcuts**. Gunakan kotak pencarian di bagian atas untuk me
 
 Klik tombol di sebelah kanan sebuah aksi. Saat tertulis "Press keys", tekan kombinasi baru. `Esc` membatalkan; `Delete` menghapus pintasan aksi tersebut.
 
+Untuk aksi **Navigation**, Anda juga dapat merekam dua tombol berturut-turut, seperti `G` lalu `U`. Setelah satu huruf, baris menunggu tombol kedua: `↵` mempertahankan huruf tunggal, `Backspace` mengulang dari awal.
+
 </Step>
 <Step>
 
@@ -88,7 +141,8 @@ Pintasan hanya disimpan di perangkat saat ini. Di komputer lain, atau saat Anda 
 
 Perekaman menolak beberapa jenis kombinasi dan menjelaskan alasannya di bawah tombol:
 
-- Kombinasi yang sudah ditetapkan ke aksi lain.
+- Kombinasi yang sudah ditetapkan ke aksi lain. Satu tombol juga berbenturan dengan urutan apa pun yang diawali tombol itu: selama Go to Inbox adalah `G` lalu `I`, tidak ada aksi lain yang boleh berupa `G` saja.
+- Urutan pada aksi selain **Navigation**, atau urutan yang tombol pertamanya bukan huruf, angka, atau simbol biasa.
 - Kombinasi yang dimiliki oleh browser, jendela desktop, atau sistem operasi, seperti `⌘W`, `⌘R`, `⌘Q`, `⌘,`, tombol pengeditan seperti salin dan tempel, `⌘0`–`⌘9`, dan tombol zoom. Di browser, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D`, dan `⌘U` juga tidak boleh dipakai; aplikasi desktop mengizinkannya. Di Windows dan Linux, kombinasi apa pun dengan tombol Win / Super ditolak.
 - Aksi yang juga berfungsi di dalam input, seperti Open search, Toggle chat window, dan Find in issue, memerlukan `⌘`, `Ctrl`, atau `Control`, sehingga tidak pernah terpicu saat Anda mengetik. Input suara juga menerima `Option` / `Alt` dengan tombol non-cetak, seperti `Space`, kecuali kombinasinya sudah dicadangkan.
 - **Send** hanya bisa berupa `↵` atau `⌘↵`.
@@ -111,9 +165,9 @@ Preferensi pribadi ada di **Settings → Preferences** dan langsung berlaku. Set
 
 | Grup | Pengaturan | Disimpan di |
 |---|---|---|
-| **Language & region** | Bahasa: English, 中文, 한국어, 日本語, Français. Halaman dimuat ulang setelah perubahan.<br />Zona waktu: mengikuti browser secara default; digunakan untuk tanggal dan grafik di semua workspace Anda. Daftarnya mencakup semua zona waktu dan dapat dicari. | Akun Anda, disinkronkan ke perangkat lain |
+| **Language & region** | Bahasa: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). Halaman dimuat ulang setelah perubahan.<br />Zona waktu: mengikuti browser secara default; digunakan untuk tanggal dan grafik di semua workspace Anda. Daftarnya mencakup semua zona waktu dan dapat dicari. | Akun Anda, disinkronkan ke perangkat lain |
 | **Appearance** | Memiliki halamannya sendiri, **Settings → Appearance**: mode (Light, Dark, atau System), tema, font, dan tata letak. Anda juga bisa mengetik "theme" di kotak pencarian untuk mengganti mode. Lihat [Tema dan tampilan](/themes). | Perangkat ini |
-| **Comments & chat** | **Pin comment bar to bottom**: menjaga kotak komentar tetap terlihat saat Anda membaca timeline yang panjang.<br />**When replying to a running agent**: apakah balasan secara default berupa "Add to current run" atau "Start after this run". Anda tetap dapat mengubahnya per pesan; lihat [Mengarahkan agent yang sedang berjalan](/mentioning-agents#mengarahkan-agent-yang-sedang-berjalan).<br />**Floating chat window**: saat dimatikan, chat cepat meninggalkan status bar (dan tombol chat bulat tidak lagi muncul di jendela yang sempit). | Perangkat ini |
+| **Comments & chat** | **Pin comment bar to bottom**: menjaga kotak komentar tetap terlihat saat Anda membaca timeline yang panjang.<br />**When replying to a running agent**: apakah balasan secara default berupa "Add to current run" atau "Start after this run". da tetap dapat mengubahnya per pesan; lihat [Mengarahkan agent yang sedang berjalan](/mentioning-agents#mengarahkan-agent-yang-sedang-berjalan).<br />**Floating chat window**: saat dimatikan, chat cepat meninggalkan status bar (dan tombol chat bulat tidak lagi muncul di jendela yang sempit). | Perangkat ini ||
 | **Opening issues** | Apakah mengklik kartu atau baris membuka halaman penuh atau pratinjau samping. Shift+Click membuka yang satunya. | Perangkat ini |
 | **Fields shown when creating issues** | Field mana yang tetap ada di toolbar untuk "Create with agent" dan "Manual create". Field yang disembunyikan tetap ada di menu ⋯ dan muncul kembali selama berisi nilai. | Perangkat ini, untuk workspace saat ini |
 

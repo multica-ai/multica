@@ -54,6 +54,7 @@ Beberapa aturan yang penting bagi tim:
 - Squad tidak memperluas akses: untuk menugaskan atau @-mention sebuah squad, seseorang harus diizinkan menjalankan leader-nya.
 - Menghapus anggota akan menghapus grant yang mereka miliki di daftar Access agent lain.
 - Kredensial di variabel environment agent hanya dapat dibuka oleh `owner` dan `admin` workspace, dan setiap pembacaan diaudit. Lihat [Variabel environment dan kredensial](/agents-create#variabel-environment-dan-kredensial).
+- Agar tim dapat menjalankan agent bersama tanpa menampilkan argumen perintah atau isi file di log run-nya, aktifkan **Batasi detail alat** di **Settings → Access → Log run** milik agent sehingga hanya owner agent serta `owner` dan `admin` workspace yang melihat input dan output alat. Lihat [Izin dan Akses](/agents#izin-dan-akses).
 
 Proyek privat menambahkan batas kedua. Proyek privat hanya terlihat oleh orang yang ada di daftar anggotanya, dan eksekusi agent hanya melihatnya jika orang yang memulai eksekusi dan owner agent sama-sama ada di daftar tersebut. Lihat [Proyek privat](/projects#proyek-privat).
 
