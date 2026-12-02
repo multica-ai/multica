@@ -1,0 +1,127 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { useDocDraftStore } from "@multica/core/docs";
+import type { Doc } from "@multica/core/types";
+import { DocPage } from "./doc-page";
+import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
+import enDocs from "../../locales/en/docs.json";
+import enEditor from "../../locales/en/editor.json";
+import enIssues from "../../locales/en/issues.json";
+
+// Desktop remounts the page when its tab is switched away and back. The page
+// must mark its scroller for capture and put the reader back where they were.
+const { apiMock, live } = vi.hoisted(() => ({
+  apiMock: {
+    getDoc: vi.fn(), updateDoc: vi.fn(), listDocTree: vi.fn(),
+    listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
+  },
+  live: { answer: undefined as unknown },
+}));
+vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError: class extends Error {} }));
+vi.mock("@multica/core/hooks", async (original) => ({
+  ...await original<object>(), useWorkspaceId: () => "review-ws",
+}));
+vi.mock("@multica/core/platform", async (original) => ({
+  ...await original<object>(), getCurrentWsId: () => "review-ws",
+}));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(vi.fn(), { getState: () => ({ user: { id: "reviewer" } }) }),
+}));
+vi.mock("@multica/core/paths", async (original) => ({
+  ...await original<object>(), useWorkspacePaths: () => ({
+    docs: () => "/review/docs", docDetail: (id: string) => `/review/docs/${id}`,
+    docFolder: (id: string) => `/review/docs/folders/${id}`,
+    docHistory: (id: string) => `/review/docs/${id}/history`,
+  }),
+}));
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Reviewer" }),
+}));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path, searchParams: new URLSearchParams() }),
+  AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
+    <a href={href} className={className}>{children}</a>
+  ),
+}));
+vi.mock("../../editor", () => ({
+  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (value: string) => void }) => (
+    <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
+  ),
+  ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
+  useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
+}));
+// The editor's session takes the prefetched answer; the page then edits solo
+// (as after a connect timeout), which renders the plain body.
+vi.mock("./use-doc-collab", () => ({
+  useDocCollab: () => {
+    live.answer = undefined;
+    return { mode: "solo" };
+  },
+}));
+vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
+vi.mock("./doc-live-session", () => ({
+  liveEditingOff: new Set(),
+  peekDocLive: () => live.answer,
+  findDocSession: () => undefined,
+  prefetchDocLive: () => new Promise(() => {}),
+}));
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+vi.mock("../../layout/breadcrumb-header", () => ({
+  BreadcrumbHeader: ({ actions }: { actions?: React.ReactNode }) => <header>{actions}</header>,
+}));
+
+const doc: Doc = {
+  id: "runbook",
+  workspaceId: "review-ws",
+  folderId: null,
+  title: "Release runbook",
+  content: "Steps",
+  revision: 1,
+  versionCount: 1,
+  createdByType: "member",
+  createdById: "reviewer",
+  updatedByType: "member",
+  updatedById: "reviewer",
+  createdAt: "2026-11-18T00:00:00Z",
+  updatedAt: "2026-11-18T00:00:00Z",
+};
+let qc: QueryClient;
+beforeEach(() => {
+  vi.clearAllMocks();
+  useDocDraftStore.getState().clearDraft();
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
+  apiMock.getDoc.mockResolvedValue(doc);
+  apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
+  apiMock.listDocComments.mockResolvedValue([]);
+  apiMock.listMembers.mockResolvedValue([]);
+  apiMock.listAgents.mockResolvedValue([]);
+});
+afterEach(() => { cleanup(); qc.clear(); });
+
+function mount(scroll: ScrollRestorationAdapter) {
+  return render(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>
+        <ScrollRestorationProvider adapter={scroll}>
+          <DocPage docId="runbook" />
+        </ScrollRestorationProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+it("marks the doc's scroller for capture and restores its saved offset", async () => {
+  mount({ get: (key) => (key === "doc:runbook" ? { top: 480, height: 1600 } : undefined) });
+  const scroller = (await screen.findByLabelText("Body")).closest<HTMLElement>("[data-tab-scroll-root]")!;
+  expect(scroller.getAttribute("data-tab-scroll-root")).toBe("doc:runbook");
+  expect(scroller.scrollTop).toBe(480);
+});
+
+it("starts at the top when nothing was saved", async () => {
+  mount({ get: () => undefined });
+  const scroller = (await screen.findByLabelText("Body")).closest<HTMLElement>("[data-tab-scroll-root]")!;
+  expect(scroller.scrollTop).toBe(0);
+});

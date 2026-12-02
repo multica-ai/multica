@@ -57,6 +57,7 @@ import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT, useTimeAgo } from "../../i18n";
+import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
 import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./doc-live-session";
@@ -327,6 +328,17 @@ function DocEditor({ doc }: { doc: Doc }) {
   const { uploadWithToast } = useEditorUpload();
   const uploadFile = useCallback((file: File) => uploadWithToast(file), [uploadWithToast]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Desktop remounts the page on a tab switch; this puts the reader back where
+  // they were. The ref is also the outline's scroller, so set both.
+  const scrollKey = `doc:${doc.id}`;
+  const restoreScrollRef = useRestoredScrollRef(scrollKey);
+  const setScrollEl = useCallback(
+    (el: HTMLDivElement | null) => {
+      scrollRef.current = el;
+      restoreScrollRef(el);
+    },
+    [restoreScrollRef],
+  );
   const bodyRef = useRef<HTMLDivElement>(null);
   // Changes when the body switches between the static copy and an editor.
   const bodyKey = solo ? "solo" : showLiveEditor ? live!.generation : "static";
@@ -514,7 +526,11 @@ function DocEditor({ doc }: { doc: Doc }) {
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <div ref={scrollRef} className="@container min-h-0 min-w-0 flex-1 overflow-auto">
+      <div
+        ref={setScrollEl}
+        data-tab-scroll-root={scrollKey}
+        className="@container min-h-0 min-w-0 flex-1 overflow-auto"
+      >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
             <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
