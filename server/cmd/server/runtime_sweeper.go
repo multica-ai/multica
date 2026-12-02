@@ -31,6 +31,9 @@ const (
 	// delegatedFailureRecoverySweepInterval keeps the low-probability durable
 	// recovery scan off the latency-sensitive runtime liveness path.
 	delegatedFailureRecoverySweepInterval = 5 * time.Minute
+	// delegatedFailureRecoveryTickTimeout lets a later tick retry if a scan
+	// or replay cannot finish within the current round's budget.
+	delegatedFailureRecoveryTickTimeout = 30 * time.Second
 	// staleThresholdSeconds marks runtimes offline if no heartbeat for this
 	// long. The heartbeat timing derivation lives with the shared service
 	// constant so every task release path uses the same eligibility window.
@@ -195,7 +198,9 @@ func sweepPendingDelegatedFailureRecoveries(ctx context.Context, taskSvc *servic
 		observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageDelegatedFailureRecovery, startedAt, stats)
 	}()
 
-	result, err := taskSvc.RecoverPendingDelegatedFailures(ctx, delegatedFailureRecoveryBatchSize)
+	sweepCtx, cancel := context.WithTimeout(ctx, delegatedFailureRecoveryTickTimeout)
+	defer cancel()
+	result, err := taskSvc.RecoverPendingDelegatedFailures(sweepCtx, delegatedFailureRecoveryBatchSize)
 	stats.candidates = result.Scanned
 	stats.changed = result.Replayed + result.Exhausted
 	if err != nil {
