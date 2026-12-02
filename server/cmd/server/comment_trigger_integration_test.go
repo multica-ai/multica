@@ -702,7 +702,7 @@ func TestDeleteCommentCancelsTriggeredTasks(t *testing.T) {
 
 // TestCommentThreadsQueueSeparatelyFromAssignment verifies that each root
 // comment queues independently of other threads, except that a comment posted
-// within 60s of the assignment folds into the assignment run (PANT-1442): a
+// within 60s of the assignment folds into the assignment run: a
 // reassign plus its instruction comment is one handoff, not two runs.
 func TestCommentThreadsQueueSeparatelyFromAssignment(t *testing.T) {
 	agentID := getAgentID(t)

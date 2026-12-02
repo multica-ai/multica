@@ -2167,7 +2167,7 @@ type CoalesceAssignmentIntoRecentTaskParams struct {
 	HeadSha    pgtype.Text `json:"head_sha"`
 }
 
-// PANT-1442: an assignment that arrives within @window_secs of a task the same
+// An assignment that arrives within @window_secs of a task the same
 // agent already holds for the issue (queued, claimed, or running, any thread)
 // does not start a second run. The newest such task absorbs the assignment and
 // records it in trigger_summary. Head-scoped like the pending dedup (TEN-356):
@@ -7900,7 +7900,7 @@ WHERE id = (
               $15::int IS NULL
               AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id($1::uuid)
           )
-          -- PANT-1442: with a window, the target is instead a comment-less
+          -- With a window, the target is instead a comment-less
           -- (assignment-level) task created within that many seconds. Setting its
           -- trigger_comment_id moves it into the comment's thread, so a reassign
           -- followed by an instruction comment starts ONE run, not one per slot.

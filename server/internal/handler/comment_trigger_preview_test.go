@@ -1036,7 +1036,7 @@ func TestPreviewCommentTriggers_AllSuppressesAssigneeAndNewThreadQueuesSeparatel
 		t.Fatalf("@all preview agents = %d, want 0: %+v", got, allPreview.Agents)
 	}
 
-	// Older than the PANT-1442 coalescing window: a comment right after the
+	// Older than the assignment coalescing window: a comment right after the
 	// assignment folds into it (run_trigger_coalesce_test.go); a later new
 	// thread still gets its own run.
 	if _, err := testPool.Exec(ctx, `

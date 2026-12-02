@@ -1316,7 +1316,7 @@ func (s *TaskService) EnqueueTaskForIssueByActor(ctx context.Context, issue db.I
 // run's opening prompt. Empty text behaves like EnqueueTaskForIssueByActor.
 //
 // An assignment within RunTriggerCoalesceWindow of a task the agent already
-// holds for the issue starts no second run (PANT-1442); see
+// holds for the issue starts no second run; see
 // coalesceAssignmentIntoRecentTask. A handoff note always gets its own run,
 // since only a fresh task can carry it.
 func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
@@ -1324,7 +1324,7 @@ func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue 
 }
 
 // EnqueueTaskForWorkflowStep enqueues the run for a workflow handoff step
-// (MUL-7420). It never folds into a recent run (PANT-1442): entering the step
+// (MUL-7420). It never folds into a recent run: entering the step
 // is the handler's cue to start fresh on that step's brief, even when the
 // same agent's previous-step run is still live.
 func (s *TaskService) EnqueueTaskForWorkflowStep(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
@@ -1341,14 +1341,14 @@ func (s *TaskService) enqueueAssignment(ctx context.Context, issue db.Issue, han
 }
 
 // ErrAssignmentCoalesced reports that an assignment folded into a run the
-// agent already holds for the issue (PANT-1442) instead of starting one. The
+// agent already holds for the issue instead of starting one. The
 // returned task is the absorbing run. It wraps ErrDuplicatePendingTask so the
 // issue write path reports the run outcome as coalesced, like any other
 // trigger that joins an existing run.
 var ErrAssignmentCoalesced = fmt.Errorf("%w: assignment joined a recent run", ErrDuplicatePendingTask)
 
 // RunTriggerCoalesceWindow is how close together two run triggers for the
-// same (issue, agent) must be to count as one handoff (PANT-1442).
+// same (issue, agent) must be to count as one handoff.
 const RunTriggerCoalesceWindow = 60 * time.Second
 
 // coalescedAssignmentNote is appended to the absorbing task's trigger_summary.

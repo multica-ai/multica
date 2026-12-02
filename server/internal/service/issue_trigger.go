@@ -198,7 +198,7 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			AgentID:      issue.AssigneeID,
 			AssigneeType: "agent",
 			Source:       source,
-			// Fork (PANT-1442): marks a workflow step so its run is never
+			// Marks a workflow step so its run is never
 			// folded into a recent one; see EnqueueTaskForWorkflowStep.
 			WorkflowHandoff: in.EnteredHandoffStep,
 		}, true

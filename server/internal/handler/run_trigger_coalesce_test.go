@@ -11,7 +11,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// PANT-1442: a reassign and the instruction comment that goes with it are one
+// A reassign and the instruction comment that goes with it are one
 // handoff. Within the coalescing window they must start ONE run, in either
 // order, and the surviving run's trigger_summary must say it absorbed the other.
 
@@ -103,8 +103,8 @@ func TestRunTriggerCoalesce_ReassignThenComment(t *testing.T) {
 	if got := result[f.agentID].status; got != DispatchCoalesced {
 		t.Fatalf("reply in the coalesced thread: got %s, want coalesced", got)
 	}
-	// A second ROOT comment opens its own thread and gets its own run, exactly
-	// as before PANT-1442: only the thread-less assignment slot coalesces.
+	// A second ROOT comment opens its own thread and gets its own run, as
+	// without this change: only the thread-less assignment slot coalesces.
 	f.comment(t, "separate topic", commentTriggerSourceIssueAssignee, DispatchQueued)
 	if n := len(f.tasks(t)); n != 2 {
 		t.Fatalf("a second root thread should get its own run, got %d runs", n)

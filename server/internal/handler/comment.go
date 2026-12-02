@@ -2268,7 +2268,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 				// no-blocker case; we simply never PROMISE it.)
 			}
 		}
-		// (e) PANT-1442: an assignment run queued moments ago sits in the
+		// (e) An assignment run queued moments ago sits in the
 		// thread-less slot, so it never collides with this comment's thread.
 		// Fold the comment into it instead of starting a second run.
 		if !lostRace {
@@ -2482,7 +2482,7 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 
 // runTriggerCoalesceWindowSecs is how recent an assignment-level task must be
 // for a comment on the same (issue, agent) to fold into it rather than start
-// its own run (PANT-1442). A reassign followed by an instruction comment, or a
+// its own run. A reassign followed by an instruction comment, or a
 // note sent alongside the reassign, is one handoff and gets one run.
 const runTriggerCoalesceWindowSecs = int32(service.RunTriggerCoalesceWindow / time.Second)
 
@@ -2494,7 +2494,7 @@ const coalescedWithAssignmentNote = "(coalesced: comment arrived within 60s of t
 // mergeCommentIntoTask is mergeCommentIntoPendingTask with an optional
 // assignment window. windowSecs == 0 targets the comment's own thread; a
 // positive window targets a comment-less assignment task created within that
-// many seconds instead (PANT-1442).
+// many seconds instead.
 func (h *Handler) mergeCommentIntoTask(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, newTriggerCommentID pgtype.UUID, headSha pgtype.Text, windowSecs int32) commentMergeResult {
 	// Re-attribute the coalescing run to the new comment's human atomically: the
 	// whole attribution snapshot moves, not just the person columns (MUL-4302). An
