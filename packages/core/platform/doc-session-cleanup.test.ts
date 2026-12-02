@@ -28,26 +28,4 @@ it("clears document drafts on an expired-session cold start before opening Docs"
   expect(localStorage.getItem("doc-drafts:globex")).toBeNull();
   expect(localStorage.getItem("multica_locale")).toBe("zh-Hans");
 
-  // A second account entering the same workspace cannot hydrate A's draft.
-  setCurrentWorkspace("acme", "ws");
-  const { useDocDraftStore } = await import("../docs/draft-store");
-  expect(useDocDraftStore.getState().draft.entries).toEqual({});
-});
-
-it("clears the loaded document store in memory as well as persisted storage", async () => {
-  setCurrentWorkspace("acme", "ws");
-  const { useDocDraftStore, setDocDraft } = await import("../docs/draft-store");
-  setDocDraft("ws:doc", {
-    title: "Private",
-    content: "A's unsaved edit",
-    baseTitle: "Private",
-    baseContent: "Original",
-    baseRevision: 1,
-    backup: { title: "Old title", content: "A's conflict backup" },
-  });
-
-  clearClientSessionData(new QueryClient());
-
-  expect(useDocDraftStore.getState().draft.entries).toEqual({});
-  expect(localStorage.getItem("doc-drafts:acme")).toBeNull();
 });

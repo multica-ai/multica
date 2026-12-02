@@ -1,5 +1,3 @@
-import { DocsHomePage } from "@multica/views/docs";
-import { DocRoute, DocHistoryRoute, DocFolderRoute } from "./pages/doc-pages";
 import { useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
@@ -163,10 +161,6 @@ export const appRoutes: RouteObject[] = [
             path: "runtimes/:id/runtime/:runtimeId",
             element: <RuntimeSettingsPage />,
           },
-          { path: "docs", element: <DocsHomePage /> },
-          { path: "docs/folders/:id", element: <DocFolderRoute /> },
-          { path: "docs/:id", element: <DocRoute /> },
-          { path: "docs/:id/history", element: <DocHistoryRoute /> },
           { path: "skills", element: <SkillsPage /> },
           { path: "skills/:id", element: <SkillDetailPage /> },
           { path: "apps", element: <AppsPage /> },

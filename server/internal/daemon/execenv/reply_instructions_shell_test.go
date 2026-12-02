@@ -119,7 +119,6 @@ func TestCommentReplySnippetPropagatesPostFailure(t *testing.T) {
 		render func() string
 	}{
 		{"issue", func() string { return BuildCommentReplyInstructions("claude", issueID, triggerID, false) }},
-		{"doc", func() string { return BuildDocCommentReplyInstructions(issueID, triggerID) }},
 		{"wakeup", func() string { return BuildWakeupReplyInstructions(issueID, triggerID) }},
 	}
 

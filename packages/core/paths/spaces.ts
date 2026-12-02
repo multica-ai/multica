@@ -14,13 +14,12 @@ export type AppSpaceId =
   | "autopilots"
   | "settings";
 
-/** Settings lives in the rail footer rather than the space list. */
-export type RailSpaceId = Exclude<AppSpaceId, "settings">;
+/** Settings lives in the footer; docs are not exposed in the rail. */
+export type RailSpaceId = Exclude<AppSpaceId, "settings" | "docs">;
 
 /** Spaces in rail order. */
 export const RAIL_SPACES: readonly RailSpaceId[] = [
   "work",
-  "docs",
   "team",
   "chat",
   "autopilots",

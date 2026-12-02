@@ -72,8 +72,6 @@ function payloadFor(path: string, workspace: string): unknown {
   if (path === "/api/workspaces") return workspaces;
   if (path === "/api/issues/search") return { issues: [issue(workspace === "synthetic-b" ? "b" : "a")] };
   if (path === "/api/projects/search" || path === "/api/projects") return { projects: [], total: 0 };
-  if (path === "/api/docs/search") return { docs: [] };
-  if (path === "/api/docs") return { folders: [], docs: [] };
   if (path === "/api/issues") return { issues: [], total: 0 };
   if (path === "/api/issue-statuses") return { statuses: [] };
   if (path === "/api/autopilots") return { autopilots: [], total: 0 };
@@ -103,16 +101,16 @@ const server = createServer((request, response) => {
   response.end(JSON.stringify(payload ?? { message: "Unsupported synthetic endpoint" }));
 });
 
-function ReadyShell() {
+function ReadyShell({ initialPath }: { initialPath: string }) {
   const user = useAuthStore((state) => state.user);
   const { data } = useQuery(workspaceListOptions());
   const [ready, setReady] = useState(false);
   queryClient = useQueryClient();
   useEffect(() => {
     if (!user || !data?.length || ready) return;
-    useTabStore.getState().switchWorkspace("synthetic-a", "/synthetic-a/projects");
+    useTabStore.getState().switchWorkspace("synthetic-a", initialPath);
     setReady(true);
-  }, [user, data, ready]);
+  }, [user, data, ready, initialPath]);
   return ready ? <DesktopShell /> : null;
 }
 
@@ -134,14 +132,18 @@ async function notify(workspace: string) {
   await waitFor(() => expect(getAppRouter().state.location.pathname).toMatch(new RegExp(`^/${workspace}/(inbox|issues/)`)), NETWORK_WAIT);
 }
 
-async function mountShell() {
+function renderShell(initialPath: string) {
   render(
     <CoreProvider apiBaseUrl={baseUrl} wsUrl={baseUrl.replace("http", "ws") + "/ws"}
       locale="en" resources={RESOURCES} identity={{ platform: "desktop", os: "macos" }}
       localeAdapter={createDesktopLocaleAdapter("en")}>
-      <ReadyShell />
+      <ReadyShell initialPath={initialPath} />
     </CoreProvider>,
   );
+}
+
+async function mountShell() {
+  renderShell("/synthetic-a/projects");
   await waitFor(() => expect(document.querySelector('[data-slot="app-rail"]')).toBeInTheDocument(), NETWORK_WAIT);
 }
 
@@ -188,6 +190,15 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+it("uncovers the recovery button when the restored path has no workspace layout", async () => {
+  renderShell("/synthetic-a/docs/old");
+  const recovery = await screen.findByRole("button", { name: /go to issues/i }, NETWORK_WAIT);
+  await waitFor(() => expect(screen.queryByRole("status", { name: /loading workspace/i })).toBeNull());
+  fireEvent.click(recovery);
+  await waitFor(() => expect(getAppRouter().state.location.pathname).toBe("/synthetic-a/issues"), NETWORK_WAIT);
+  await waitFor(() => expect(document.querySelector('[data-slot="app-rail"]')).toBeInTheDocument(), NETWORK_WAIT);
+}, TEST_TIMEOUT);
+
 it("resets completed search rows through a native notification workspace switch", async () => {
   await mountShell();
   await openSearch();
@@ -211,9 +222,8 @@ it("cancels an in-flight search when the production router switches workspace", 
   await openSearch();
   holdA = true;
   fireEvent.change(input(), { target: { value: "alpha" } });
-  // Issues, projects and docs: one held search request each. Docs search runs
-  // on its own debounce, so waiting for only the first two raced its arrival.
-  await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);
+  // Hold both issue and project searches before switching workspaces.
+  await waitFor(() => expect(held.length).toBe(2), NETWORK_WAIT);
   await notify("synthetic-b");
   await act(async () => {
     for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));
@@ -222,6 +232,7 @@ it("cancels an in-flight search when the production router switches workspace", 
   expect(screen.queryByRole("option", { name: /Alpha A result/ })).not.toBeInTheDocument();
   fireEvent.change(input(), { target: { value: "alpha" } });
   await screen.findByRole("option", { name: /Alpha B result/ }, NETWORK_WAIT);
+  expect(requests.some((request) => request.path.startsWith("/api/docs"))).toBe(false);
 }, TEST_TIMEOUT);
 
 it("resets a returning workspace while preserving same-workspace search navigation", async () => {

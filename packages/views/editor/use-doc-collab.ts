@@ -4,8 +4,8 @@ import * as Y from "yjs";
 import { useAuthStore } from "@multica/core/auth";
 import { configStore } from "@multica/core/config";
 import { useWS } from "@multica/core/realtime";
-import type { EditorCollaboration } from "../../editor/extensions";
-import { COLLAB_FIELD, createDocumentCodec } from "../../editor/schema/codec";
+import type { EditorCollaboration } from "./extensions";
+import { COLLAB_FIELD, createDocumentCodec } from "./schema/codec";
 import {
   acquireDocSession,
   colorFor,
@@ -109,14 +109,14 @@ function plainText(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
 }
 
 /**
- * The live session of a doc, or of an issue's description (`kind`). A host
+ * The live session of an issue's description. A host
  * that stays mounted while `docId` changes gets a fresh state for each. With
  * `enabled` false nothing is asked and the host edits solo, as for a guest.
  */
 export function useDocCollab(
   docId: string,
   content: string,
-  kind: LiveKind = "doc",
+  kind: LiveKind = "issue",
   enabled = true,
 ): DocCollabState {
   const { collabUrl } = useWS();

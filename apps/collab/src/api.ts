@@ -1,12 +1,11 @@
 import type { Actor } from "./ticket";
 
-/** What a live document holds: a doc, or an issue's description. */
-export type DocumentType = "doc" | "issue";
+/** What a live document holds: an issue description. */
+export type DocumentType = "issue";
 
-/** A stored document as the Go API holds it. Issues have no title. */
+/** A stored document as the Go API holds it. */
 export interface StoredDocument {
   workspace_id: string;
-  title: string;
   content: string;
   revision: number;
   /** Last persisted Yjs state, base64, and the revision it was saved with. */
@@ -20,10 +19,6 @@ export interface StoreRequest {
   ystate: string;
   /** Everyone whose changes this write carries; the first is the author. */
   contributors: Pick<Actor, "type" | "id">[];
-  title?: string;
-  message?: string;
-  action?: "edit" | "restore";
-  action_ref?: number;
   task_id?: string;
   /** Save only the Yjs state for the current revision; the doc is untouched. */
   state_only?: boolean;
@@ -35,7 +30,7 @@ export interface StoreRequest {
 }
 
 export type StoreResult =
-  | { status: "stored"; revision: number; title: string; mentions: string[] }
+  | { status: "stored"; revision: number; mentions: string[] }
   | { status: "conflict"; revision: number; content: string }
   | { status: "gone" };
 
@@ -49,7 +44,7 @@ export class ApiError extends Error {
 }
 
 /** Client for the Go API's internal collaboration endpoints
- *  (server/internal/handler/doc_collab.go, issue_description_collab.go). */
+ *  (server/internal/handler/issue_description_collab.go). */
 export class CollabApi {
   constructor(
     private readonly baseUrl: string,
@@ -68,19 +63,19 @@ export class CollabApi {
     });
   }
 
-  private path(type: DocumentType, id: string) {
-    return `/internal/collab/${type === "issue" ? "issues" : "docs"}/${encodeURIComponent(id)}`;
+  private path(id: string) {
+    return `/internal/collab/issues/${encodeURIComponent(id)}`;
   }
 
   async load(type: DocumentType, id: string): Promise<StoredDocument | null> {
-    const res = await this.request(this.path(type, id));
+    const res = await this.request(this.path(id));
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiError(`load ${type} ${id}: ${res.status} ${await res.text()}`, res.status);
     return (await res.json()) as StoredDocument;
   }
 
   async store(type: DocumentType, id: string, body: StoreRequest): Promise<StoreResult> {
-    const res = await this.request(`${this.path(type, id)}/store`, {
+    const res = await this.request(`${this.path(id)}/store`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -90,7 +85,7 @@ export class CollabApi {
       return { status: "conflict", revision: data.revision, content: data.content };
     }
     if (!res.ok) throw new ApiError(`store ${type} ${id}: ${res.status} ${await res.text()}`, res.status);
-    const data = (await res.json()) as { revision: number; title?: string; mentions?: string[] };
-    return { status: "stored", revision: data.revision, title: data.title ?? "", mentions: data.mentions ?? [] };
+    const data = (await res.json()) as { revision: number; mentions?: string[] };
+    return { status: "stored", revision: data.revision, mentions: data.mentions ?? [] };
   }
 }

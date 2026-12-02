@@ -111,7 +111,7 @@ Variables come in layers:
 
 - **Foundations** — colors, surfaces, shadows, `--radius`, the text scale, and fonts — are what everything else is built from. Changing `--surface` or `--radius` moves every component that uses it.
 - **Components and product** — menus, buttons, navigation rows, issue rows, the board, status colors — default to a foundation. Set one to change only that component: `--menu-radius: 0` squares menus and nothing else.
-- **Editor content** — headings, lists, tables, quotes, links, code, and syntax colors — styles issue descriptions, comments, chat, and documents.
+- **Editor content** — headings, lists, tables, quotes, links, code, and syntax colors — styles issue descriptions, comments, and chat.
 
 The app never declares a component variable; components read it with their default as a fallback. So it can be set on any ancestor, not only on `.theme-light`:
 

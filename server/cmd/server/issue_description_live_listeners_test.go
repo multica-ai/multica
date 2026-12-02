@@ -52,9 +52,9 @@ func TestActivityLiveDescriptionSessionIsOneEntryPerEditor(t *testing.T) {
 	bob := createNotificationMember(t, bobEmail)
 	t.Cleanup(func() { cleanupTestUser(t, bobEmail) })
 
-	me := []handler.DocContributor{{Type: "member", ID: testUserID}}
-	both := []handler.DocContributor{{Type: "member", ID: testUserID}, {Type: "member", ID: bob}}
-	for i, editors := range [][]handler.DocContributor{me, me, both, me} {
+	me := []handler.CollabContributor{{Type: "member", ID: testUserID}}
+	both := []handler.CollabContributor{{Type: "member", ID: testUserID}, {Type: "member", ID: bob}}
+	for i, editors := range [][]handler.CollabContributor{me, me, both, me} {
 		publishDescriptionChange(bus, issueID, testUserID, "v", "v"+string(rune('a'+i)), map[string]any{
 			"description_live_editors": editors,
 		})
@@ -99,7 +99,7 @@ func TestNotificationLiveDescriptionMentionNotifiesOnce(t *testing.T) {
 
 	key := "member:" + mentioned
 	withMention := "Hi [@M](mention://member/" + mentioned + ")"
-	live := []handler.DocContributor{{Type: "member", ID: testUserID}}
+	live := []handler.CollabContributor{{Type: "member", ID: testUserID}}
 	// Typed: the first save carrying the mention notifies.
 	publishDescriptionChange(bus, issueID, testUserID, "Hi", withMention, map[string]any{
 		"description_live_editors": live, "description_seen_mentions": []string{},

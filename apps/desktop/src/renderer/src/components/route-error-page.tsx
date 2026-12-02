@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { isRouteErrorResponse, useLocation, useRouteError } from "react-router-dom";
 import { AlertTriangle, Compass, RotateCw, Send, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -6,6 +6,7 @@ import { useT } from "@multica/views/i18n";
 import type { DesktopRouteErrorFeedbackContext } from "@multica/core/feedback";
 import { useModalStore } from "@multica/core/modals";
 import { useTabStore } from "@/stores/tab-store";
+import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 
 export function createRouteErrorFeedbackContext({
   error,
@@ -43,6 +44,12 @@ function useRecoveryRoute(): string | null {
 
 export function DesktopRouteErrorPage() {
   const error = useRouteError();
+  // The root error boundary replaces WorkspaceRouteLayout, so there is no
+  // workspace resolution to wait for while its recovery actions are on screen.
+  useLayoutEffect(() => {
+    useRenderedRouteStore.setState({ errorPageMounted: true });
+    return () => useRenderedRouteStore.setState({ errorPageMounted: false });
+  }, []);
 
   // A 404 is not a crash — it is a route that does not exist, which is a normal
   // and fully recoverable product state. It reaches this boundary because React

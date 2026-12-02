@@ -489,6 +489,18 @@ describe("useTabPresentation — restored issue tabs", () => {
     expect(result.current.title).toBe("Saved");
   });
 
+  it.each(["/acme/docs/old-doc", "/acme/docs/folders/old-folder"])(
+    "restores the title of a retired tab without requesting any API: %s",
+    async (url) => {
+      const request = vi.fn();
+      setApiInstance(new Proxy({} as ApiClient, { get: () => request }));
+      const { result } = renderHook(() => useTabPresentation(url, "Saved title", { fetch: true }), { wrapper });
+      await act(async () => {});
+      expect(result.current.title).toBe("Saved title");
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
   it("waits for the workspace before starting requests", async () => {
     ws.current = null;
     const { result, rerender } = renderHook(

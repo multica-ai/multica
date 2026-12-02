@@ -275,6 +275,7 @@ export function DesktopShell() {
       ? currentSlug
       : null;
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
+  const errorPageMounted = useRenderedRouteStore((s) => s.errorPageMounted);
 
   return (
     <DesktopNavigationProvider>
@@ -323,7 +324,7 @@ export function DesktopShell() {
                 {/* Right side: header + content card */}
                 <div className="flex flex-1 min-w-0 flex-col">
                   <MainTopBar railMounted={Boolean(slug)} />
-                  <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
+                  <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug && !errorPageMounted}>
                     {/* Same indicator, same anchor as web: DashboardLayout puts
                         it at the top of the content column, and this is
                         desktop's equivalent relative/overflow-hidden box.

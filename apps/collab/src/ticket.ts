@@ -28,7 +28,7 @@ interface TicketPayload {
   iat?: number;
 }
 
-/** docCollabTicketTTL in server/internal/handler/doc_collab.go. An API from
+/** collabTicketTTL in server/internal/handler/issue_description_collab.go. An API from
  *  before tickets carried `iat` minted them this long before they expire. */
 const TICKET_TTL_MS = 5 * 60_000;
 

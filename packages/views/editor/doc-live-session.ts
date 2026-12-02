@@ -6,10 +6,10 @@ import {
   WebSocketStatus,
 } from "@hocuspocus/provider";
 import { api } from "@multica/core/api";
-import type { DocCollabTicket } from "@multica/core/types";
+import type { IssueCollabTicket } from "@multica/core/api";
 
 /**
- * Live sessions for docs, kept outside React so opening a doc does as little
+ * Live sessions for issue descriptions, kept outside React so opening one does as little
  * as possible in front of the reader:
  *
  * - One WebSocket per collaboration server, shared by every open doc, so a
@@ -21,10 +21,7 @@ import type { DocCollabTicket } from "@multica/core/types";
  *   connected and current.
  */
 
-/** Servers that answered that live editing is off. That is server
- *  configuration, so later docs open for solo editing without asking again.
- *  Docs are keyed by the server's URL, other kinds by `liveOffKey`: each kind
- *  is switched on separately. */
+/** Servers that answered that live issue editing is off. */
 export const liveEditingOff = new Set<string>();
 /** Servers that answered that live editing is on; their socket can open
  *  before the next answer arrives. */
@@ -57,28 +54,26 @@ const LIVE_INFO_MAX_AGE_MS = 30_000;
 /** A ticket this close to expiring is not used for a new connection. */
 const TICKET_MARGIN_MS = 30_000;
 
-type LiveTicket = Extract<DocCollabTicket, { enabled: true }>;
+type LiveTicket = Extract<IssueCollabTicket, { enabled: true }>;
 
 interface LiveInfo {
   at: number;
-  promise: Promise<DocCollabTicket>;
-  value?: DocCollabTicket;
+  promise: Promise<IssueCollabTicket>;
+  value?: IssueCollabTicket;
 }
 
-/** What a session edits: a doc, or the description of an issue. */
-export type LiveKind = "doc" | "issue";
+export type LiveKind = "issue";
 
-export const liveOffKey = (collabUrl: string, kind: LiveKind) =>
-  kind === "doc" ? collabUrl : `${kind}\n${collabUrl}`;
+export const liveOffKey = (collabUrl: string, kind: LiveKind) => `${kind}\n${collabUrl}`;
 
-function requestTicket(kind: LiveKind, id: string, options?: { state?: boolean }): Promise<DocCollabTicket> {
-  return kind === "issue" ? api.createIssueCollabTicket(id, options) : api.createDocCollabTicket(id, options);
+function requestTicket(id: string, options?: { state?: boolean }): Promise<IssueCollabTicket> {
+  return api.createIssueCollabTicket(id, options);
 }
 
 /** Tickets are personal, so answers are kept per user like sessions are. */
 const liveInfos = new Map<string, LiveInfo>();
 const infoKey = (collabUrl: string, docId: string, userId: string, kind: LiveKind) =>
-  `${collabUrl}\n${kind === "doc" ? docId : `${kind}:${docId}`}\n${userId}`;
+  `${collabUrl}\n${kind}:${docId}\n${userId}`;
 
 /**
  * Asks for the doc's ticket and saved state, unless a recent answer is on
@@ -89,13 +84,13 @@ export function prefetchDocLive(
   collabUrl: string,
   docId: string,
   userId: string,
-  kind: LiveKind = "doc",
-): Promise<DocCollabTicket> {
+  kind: LiveKind = "issue",
+): Promise<IssueCollabTicket> {
   const key = infoKey(collabUrl, docId, userId, kind);
   const cached = liveInfos.get(key);
   if (cached && Date.now() - cached.at < LIVE_INFO_MAX_AGE_MS) return cached.promise;
   const info: LiveInfo = { at: Date.now(), promise: Promise.resolve({ enabled: false }) };
-  info.promise = requestTicket(kind, docId, { state: true }).then(
+  info.promise = requestTicket(docId, { state: true }).then(
     (ticket) => {
       info.value = ticket;
       if (ticket.enabled) {
@@ -104,7 +99,6 @@ export function prefetchDocLive(
         liveEditingOn.add(collabUrl);
       } else {
         liveEditingOff.add(liveOffKey(collabUrl, kind));
-        if (kind === "doc") liveEditingOn.delete(collabUrl);
       }
       return ticket;
     },
@@ -127,8 +121,8 @@ export function peekDocLive(
   collabUrl: string,
   docId: string,
   userId: string,
-  kind: LiveKind = "doc",
-): DocCollabTicket | undefined {
+  kind: LiveKind = "issue",
+): IssueCollabTicket | undefined {
   const info = liveInfos.get(infoKey(collabUrl, docId, userId, kind));
   return info && Date.now() - info.at < LIVE_INFO_MAX_AGE_MS ? info.value : undefined;
 }
@@ -241,7 +235,6 @@ export class DocSession {
     private readonly docId: string,
     readonly document: string,
     seed: LiveTicket | undefined,
-    private readonly kind: LiveKind = "doc",
   ) {
     this.ticket = seed ?? null;
     let seeded = false;
@@ -268,7 +261,7 @@ export class DocSession {
       // Asked on every (re)join. The epoch names the copy this tab holds, so
       // the server can tell it to start over if the doc was rebuilt.
       token: async () => {
-        const ticket = ticketUsable(this.ticket) ? this.ticket : await requestTicket(this.kind, this.docId);
+        const ticket = ticketUsable(this.ticket) ? this.ticket : await requestTicket(this.docId);
         this.ticket = null;
         if (!ticket.enabled) throw new Error("live editing is off");
         const epoch = this.ydoc.getMap("meta").get("epoch");
@@ -315,9 +308,9 @@ export class DocSession {
     this.rejoins++;
     this.rejoinTimer = setTimeout(async () => {
       this.rejoinTimer = null;
-      let ticket: DocCollabTicket;
+      let ticket: IssueCollabTicket;
       try {
-        ticket = await requestTicket(this.kind, this.docId);
+        ticket = await requestTicket(this.docId);
       } catch {
         this.rejoin();
         return;
@@ -444,14 +437,14 @@ export function acquireDocSession(
   docId: string,
   userId: string,
   document: string,
-  kind: LiveKind = "doc",
+  kind: LiveKind = "issue",
 ): DocSession {
   const key = sessionKey(collabUrl, docId, userId, kind);
   let session = sessions.get(key);
   if (session) {
     sessions.delete(key);
   } else {
-    session = new DocSession(key, collabUrl, docId, document, takeDocLive(collabUrl, docId, userId, kind), kind);
+    session = new DocSession(key, collabUrl, docId, document, takeDocLive(collabUrl, docId, userId, kind));
   }
   sessions.set(key, session);
   session.retain();
@@ -473,7 +466,7 @@ export function findDocSession(
   collabUrl: string,
   docId: string,
   userId: string,
-  kind: LiveKind = "doc",
+  kind: LiveKind = "issue",
 ): DocSession | undefined {
   return sessions.get(sessionKey(collabUrl, docId, userId, kind));
 }

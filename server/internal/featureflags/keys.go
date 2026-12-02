@@ -36,7 +36,7 @@ const (
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
 	// IssueDescriptionLive lets people and agents edit an issue's description
-	// together in real time (MUL-9778), on the collaboration service Docs use.
+	// together in real time (MUL-9778).
 	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
 	// service is configured. It is a GLOBAL switch. Turning it off sends
 	// editors back to saving through the API; sessions already open still
@@ -68,11 +68,6 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
-	// docsCompat is no longer a release flag: Docs launched for everyone.
-	// Keep publishing the key as enabled so installed desktop clients, which
-	// gate the Docs space on this config decision and default to false, show
-	// it too.
-	docsCompat = "docs_v1"
 )
 
 var frontendPublicFlags = []string{
@@ -110,7 +105,7 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	out := make(map[string]bool, len(frontendPublicFlags)+6)
+	out := make(map[string]bool, len(frontendPublicFlags)+5)
 	for _, key := range frontendPublicFlags {
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
@@ -119,6 +114,5 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
 	out[projectWorkflowsCompat] = true
-	out[docsCompat] = true
 	return out
 }

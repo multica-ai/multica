@@ -261,7 +261,7 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 			}
 		}
 
-		if liveEditors, live := payload["description_live_editors"].([]handler.DocContributor); descriptionChanged && live {
+		if liveEditors, live := payload["description_live_editors"].([]handler.CollabContributor); descriptionChanged && live {
 			recordLiveDescriptionActivities(ctx, bus, queries, e, issue, liveEditors)
 		} else if descriptionChanged {
 			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
@@ -336,7 +336,7 @@ func handleTaskActivity(ctx context.Context, bus *events.Bus, queries *db.Querie
 // recordLiveDescriptionActivities records a live editing session as one
 // description_updated entry per editor rather than one per autosave: an editor
 // who already has a live entry from the last half hour gets no new one.
-func recordLiveDescriptionActivities(ctx context.Context, bus *events.Bus, queries *db.Queries, e events.Event, issue handler.IssueResponse, editors []handler.DocContributor) {
+func recordLiveDescriptionActivities(ctx context.Context, bus *events.Bus, queries *db.Queries, e events.Event, issue handler.IssueResponse, editors []handler.CollabContributor) {
 	for _, editor := range editors {
 		recent, err := queries.HasRecentLiveDescriptionActivity(ctx, db.HasRecentLiveDescriptionActivityParams{
 			IssueID:   parseUUID(issue.ID),

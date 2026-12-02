@@ -111,7 +111,7 @@ As variáveis são organizadas em camadas:
 
 - **Fundações** — cores, superfícies, sombras, `--radius`, escala tipográfica e fontes — formam a base de todo o restante. Alterar `--surface` ou `--radius` afeta todos os componentes que usam essas variáveis.
 - **Componentes e produto** — menus, botões, linhas de navegação, linhas de tarefa, o quadro, cores de status — herdam uma fundação por padrão. Defina uma variável específica para mudar apenas aquele componente: `--menu-radius: 0` deixa apenas os menus com cantos retos.
-- **Conteúdo do editor** — cabeçalhos, listas, tabelas, citações, links, código e cores de sintaxe — estiliza descrições de tarefas, comentários, chat e documentos.
+- **Conteúdo do editor** — cabeçalhos, listas, tabelas, citações, links, código e cores de sintaxe — estiliza descrições de tarefas, comentários e chat.
 
 O aplicativo nunca declara uma variável de componente; os componentes a leem usando o padrão como fallback. Por isso, ela pode ser definida em qualquer ancestral, não apenas em `.theme-light`:
 

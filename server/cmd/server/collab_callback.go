@@ -43,11 +43,6 @@ func collabCallbackRouter(h *handler.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
 	r.Use(chimw.Recoverer)
-	r.Route("/internal/collab/docs/{id}", func(r chi.Router) {
-		r.Use(h.RequireCollabSecret)
-		r.Get("/", h.GetCollabDoc)
-		r.Post("/store", h.StoreCollabDoc)
-	})
 	r.Route("/internal/collab/issues/{id}", func(r chi.Router) {
 		r.Use(h.RequireCollabSecret)
 		r.Get("/", h.GetCollabIssue)
