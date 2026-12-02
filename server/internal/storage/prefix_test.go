@@ -71,16 +71,6 @@ func TestLocalStorageDeletePrefixRemovesOnlyThatWorkspace(t *testing.T) {
 		}
 	}
 
-	children, err := store.ListChildPrefixes(ctx, WorkspaceObjectsRoot)
-	if err != nil {
-		t.Fatalf("ListChildPrefixes: %v", err)
-	}
-	sort.Strings(children)
-	want := []string{WorkspacePrefix(target), WorkspacePrefix(sibling)}
-	if fmt.Sprint(children) != fmt.Sprint(want) {
-		t.Fatalf("children = %v, want %v", children, want)
-	}
-
 	deleted, err := DeletePrefix(ctx, store, WorkspacePrefix(target))
 	if err != nil {
 		t.Fatalf("DeletePrefix: %v", err)
@@ -188,20 +178,12 @@ func (b *fakeS3Bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *fakeS3Bucket) list(w http.ResponseWriter, q url.Values) {
-	prefix, delimiter := q.Get("prefix"), q.Get("delimiter")
+	prefix := q.Get("prefix")
 	var keys []string
-	common := map[string]bool{}
 	for key := range b.objects {
-		if !strings.HasPrefix(key, prefix) {
-			continue
+		if strings.HasPrefix(key, prefix) {
+			keys = append(keys, key)
 		}
-		if delimiter != "" {
-			if i := strings.Index(key[len(prefix):], delimiter); i >= 0 {
-				common[key[:len(prefix)+i+1]] = true
-				continue
-			}
-		}
-		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	start := 0
@@ -214,9 +196,6 @@ func (b *fakeS3Bucket) list(w http.ResponseWriter, q url.Values) {
 	for _, key := range keys[start:end] {
 		fmt.Fprintf(&out, "<Contents><Key>%s</Key><Size>3</Size><LastModified>%s</LastModified></Contents>",
 			key, b.objects[key].UTC().Format(time.RFC3339))
-	}
-	for p := range common {
-		fmt.Fprintf(&out, "<CommonPrefixes><Prefix>%s</Prefix></CommonPrefixes>", p)
 	}
 	if end < len(keys) {
 		fmt.Fprintf(&out, "<IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken>", keys[end])
@@ -262,19 +241,11 @@ func TestS3StorageDeletePrefix(t *testing.T) {
 			store, bucket := newFakeS3(t, tc.endpoint, keys...)
 			ctx := context.Background()
 
-			children, err := store.ListChildPrefixes(ctx, WorkspaceObjectsRoot)
-			if err != nil {
-				t.Fatalf("ListChildPrefixes: %v", err)
-			}
-			if len(children) != 2 {
-				t.Fatalf("children = %v, want 2 workspace prefixes", children)
-			}
-
 			deleted, err := DeletePrefix(ctx, store, WorkspacePrefix(target))
 			if err != nil || deleted != 5 {
 				t.Fatalf("DeletePrefix = %d, %v; want 5", deleted, err)
 			}
-			if got := listAllKeys(t, store, WorkspaceObjectsRoot); len(got) != 1 || !strings.HasPrefix(got[0], "workspaces/4444") {
+			if got := listAllKeys(t, store, "workspaces/"); len(got) != 1 || !strings.HasPrefix(got[0], "workspaces/4444") {
 				t.Errorf("remaining keys = %v, want only the other workspace", got)
 			}
 			if tc.batch && (bucket.batchDels == 0 || bucket.singleDel != 0) {

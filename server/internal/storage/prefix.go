@@ -38,9 +38,6 @@ type PrefixStorage interface {
 	// ListObjects calls fn with each page of objects whose key starts with
 	// prefix. An error from fn stops the listing and is returned.
 	ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error
-	// ListChildPrefixes returns the distinct "<prefix><name>/" groups directly
-	// under prefix.
-	ListChildPrefixes(ctx context.Context, prefix string) ([]string, error)
 	// DeleteObjects deletes keys and reports the first failure. Missing keys
 	// are not an error.
 	DeleteObjects(ctx context.Context, keys []string) error

@@ -414,26 +414,6 @@ func (s *S3Storage) ListObjects(ctx context.Context, prefix string, fn func([]Ob
 	return nil
 }
 
-// ListChildPrefixes lists the "/"-delimited common prefixes under prefix.
-func (s *S3Storage) ListChildPrefixes(ctx context.Context, prefix string) ([]string, error) {
-	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
-		Bucket:    aws.String(s.bucket),
-		Prefix:    aws.String(prefix),
-		Delimiter: aws.String("/"),
-	})
-	var prefixes []string
-	for paginator.HasMorePages() {
-		out, err := paginator.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("s3 ListObjectsV2: %w", err)
-		}
-		for _, p := range out.CommonPrefixes {
-			prefixes = append(prefixes, aws.ToString(p.Prefix))
-		}
-	}
-	return prefixes, nil
-}
-
 // DeleteObjects uses multi-object delete on AWS S3, 1000 keys per request.
 // Other S3-compatible stores get one DeleteObject per key: GCS does not
 // implement multi-object delete, and several others reject the checksum the

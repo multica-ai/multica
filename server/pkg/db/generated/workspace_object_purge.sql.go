@@ -139,33 +139,6 @@ func (q *Queries) DeleteWorkspaceObjectPurge(ctx context.Context, arg DeleteWork
 	return result.RowsAffected(), nil
 }
 
-const listExistingWorkspaceIDs = `-- name: ListExistingWorkspaceIDs :many
-SELECT id FROM workspace
-WHERE id = ANY($1::uuid[])
-`
-
-// Which of ids still name a workspace. The orphaned-object cleanup command
-// uses it to tell a live workspace's prefix from a deleted one's.
-func (q *Queries) ListExistingWorkspaceIDs(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listExistingWorkspaceIDs, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const recordWorkspaceObjectPurge = `-- name: RecordWorkspaceObjectPurge :exec
 
 INSERT INTO workspace_object_purge (workspace_id)
