@@ -89,10 +89,34 @@ func TestUpdateIssueReportsRunOutcome(t *testing.T) {
 		issue := createIssueForTest(t, map[string]any{"title": "outcome suppressed", "status": "todo"})
 		body := map[string]any{"assignee_type": "agent", "assignee_id": agentID, "suppress_run": true}
 		resp := updateIssueForOutcome(t, issue.ID, body)
-		wantRunOutcome(t, resp.RunOutcome, "agent", agentID, DispatchDeferred, ReasonDeferred)
+		wantRunOutcome(t, resp.RunOutcome, "agent", agentID, DispatchDeferred, ReasonRunSuppressed)
 		if got := taskCountFor(t, issue.ID, agentID); got != 0 {
 			t.Fatalf("tasks = %d, want none", got)
 		}
+	})
+
+	// suppress_run only names a run it held back. A write that had no run to
+	// start keeps its own reason, so the CLI does not report a suppressed run.
+	t.Run("backlog assignment with suppress_run", func(t *testing.T) {
+		issue := createIssueForTest(t, map[string]any{"title": "outcome suppressed backlog", "status": "backlog"})
+		body := map[string]any{"assignee_type": "agent", "assignee_id": agentID, "suppress_run": true}
+		resp := updateIssueForOutcome(t, issue.ID, body)
+		wantRunOutcome(t, resp.RunOutcome, "agent", agentID, DispatchDeferred, ReasonDeferred)
+	})
+
+	t.Run("promotion covered by the agent's own run with suppress_run", func(t *testing.T) {
+		var runtimeID string
+		dbfx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, agentID).Scan(&runtimeID)
+		issueID := dbfx.Issue(t, "outcome suppressed self loop", testutil.Cols{
+			"status": "backlog", "assignee_type": "agent", "assignee_id": agentID,
+		})
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		task := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running"})
+		var resp IssueResponse
+		testutil.Call(t, testHandler.UpdateIssue, asRun(withURLParam(
+			newRequest("PUT", "/api/issues/"+issueID, map[string]any{"status": "todo", "suppress_run": true}), "id", issueID), agentID, task)).
+			Want(http.StatusOK).JSON(&resp)
+		wantRunOutcome(t, resp.RunOutcome, "agent", agentID, DispatchDeferred, ReasonAlreadyActive)
 	})
 
 	t.Run("edit that could not start a run", func(t *testing.T) {
@@ -153,6 +177,28 @@ func TestBatchUpdateIssuesReportsRunOutcomePerIssue(t *testing.T) {
 	}
 	wantRunOutcome(t, resultFor(t, resp, ready.ID).RunOutcome, "agent", agentID, DispatchQueued, ReasonQueued)
 	wantRunOutcome(t, resultFor(t, resp, triage.ID).RunOutcome, "agent", agentID, DispatchBlocked, ReasonIssueInTriage)
+}
+
+// suppress_run applies batch-wide, and each row reports whether it held back a
+// run of its own.
+func TestBatchUpdateIssuesReportsSuppressedRunPerIssue(t *testing.T) {
+	agentID := seededReadyAgentID(t)
+	active := createIssueForTest(t, map[string]any{"title": "batch suppressed todo", "status": "todo"})
+	parked := createIssueForTest(t, map[string]any{"title": "batch suppressed backlog", "status": "backlog"})
+	code, resp, raw := batchUpdate(t, map[string]any{
+		"issue_ids": []string{active.ID, parked.ID},
+		"updates":   map[string]any{"assignee_type": "agent", "assignee_id": agentID, "suppress_run": true},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("batch update: %d %s", code, raw)
+	}
+	wantRunOutcome(t, resultFor(t, resp, active.ID).RunOutcome, "agent", agentID, DispatchDeferred, ReasonRunSuppressed)
+	wantRunOutcome(t, resultFor(t, resp, parked.ID).RunOutcome, "agent", agentID, DispatchDeferred, ReasonDeferred)
+	for _, issue := range []IssueResponse{active, parked} {
+		if got := taskCountFor(t, issue.ID, agentID); got != 0 {
+			t.Fatalf("issue %s tasks = %d, want none", issue.ID, got)
+		}
+	}
 }
 
 func TestIssueWritesOmitRunOutcomeForMemberAssignees(t *testing.T) {

@@ -55,8 +55,7 @@ func isTaskTokenRequest(r *http.Request) bool {
 // runtime owner whoever triggered the run, so it qualifies only when the
 // runtime owner, the agent's owner and the triggering human are all userID,
 // or, on a route that records the run for its trigger (RequireTrigger,
-// PreferTrigger), when userID is that trigger. A cloud-node credential never qualifies: no human
-// triggers what a node does, so, like such a run, it acts as nobody.
+// PreferTrigger), when userID is that trigger.
 func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if !userID.Valid {
 		return false
@@ -64,7 +63,7 @@ func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if run, ok := h.taskRun(r); ok {
 		return run.RecordsFor(userID)
 	}
-	if isTaskTokenRequest(r) || r.Header.Get("X-Actor-Source") == "cloud_pat" {
+	if isTaskTokenRequest(r) {
 		return false
 	}
 	return requestUserID(r) == uuidToString(userID)

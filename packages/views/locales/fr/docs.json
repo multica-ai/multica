@@ -70,10 +70,6 @@
   "view_history": "Voir l'historique",
   "outline": "Plan",
   "link_copied": "Lien copié",
-  "unavailable": {
-    "title": "Documents n'est pas activé dans cet espace de travail",
-    "description": "Documents n'est pas activé dans cet espace de travail."
-  },
   "comments": {
     "title": "Commentaires",
     "add": "Commenter",
