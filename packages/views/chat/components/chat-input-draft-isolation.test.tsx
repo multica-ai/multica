@@ -98,6 +98,24 @@ vi.mock("../../editor/use-open-attachment-link", () => ({
   useOpenAttachmentLink: () => ({ resolve: () => undefined, open: () => false, modal: null }),
 }));
 
+const mockDocs = new Map<string, object>();
+function mockDoc(markdown: string) {
+  let doc = mockDocs.get(markdown);
+  if (!doc) {
+    doc = {
+      content: { size: 0 },
+      toJSON: () => ({ markdown }),
+      descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
+        for (const node of editorState.uploadingNodes) {
+          if (cb(node) === false) break;
+        }
+      },
+    };
+    mockDocs.set(markdown, doc);
+  }
+  return doc;
+}
+
 vi.mock("@tiptap/react", () => ({
   useEditor: (options: {
     onCreate?: (args: { editor: unknown }) => void;
@@ -122,6 +140,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: vi.fn(),
         },
         getMarkdown: () => editorState.markdown,
+        markdown: { serialize: (json: { markdown: string }) => json.markdown },
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -134,13 +153,10 @@ vi.mock("@tiptap/react", () => ({
           get tr() {
             return { __emptyTransaction: true };
           },
-          doc: {
-            content: { size: 0 },
-            descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
-              for (const node of editorState.uploadingNodes) {
-                if (cb(node) === false) break;
-              }
-            },
+          // ProseMirror documents are immutable, and the editor caches
+          // serialization per document: hand out a new one per content.
+          get doc() {
+            return mockDoc(editorState.markdown);
           },
           selection: { empty: true, from: 0, to: 0 },
         },

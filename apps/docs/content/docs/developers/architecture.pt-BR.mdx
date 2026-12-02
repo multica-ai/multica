@@ -129,3 +129,20 @@ O responsável de uma tarefa é polimórfico e pode apontar para um membro, um a
 
 - [Contribuindo](/developers/contributing) — Ambientes locais, worktrees e onde ficam os testes.
 - [Convenções de desenvolvimento](/developers/conventions) — Contratos do repositório para nomenclatura, terminologia e textos em chinês.
+
+## Execuções avulsas
+
+Uma credencial de membro pode enviar `POST /api/tasks/oneshot` com `X-Workspace-ID`. Isso inicia uma Execução sem criar uma Tarefa, um Chat, uma Automação ou um Agente reutilizável. Convidados e tokens de execução não podem enviar execuções. O runtime precisa estar online, pertencer ao espaço de trabalho e ser acessível a quem faz a solicitação. As skills selecionadas devem pertencer ao mesmo espaço de trabalho. O modelo e o esforço seguem a validação normal do runtime.
+
+```json
+{
+  "runtime_id": "00000000-0000-4000-8000-000000000001",
+  "model_id": "your-runtime-model",
+  "effort": "high",
+  "skills": [],
+  "system_prompt": ["Review the supplied changes."],
+  "user_prompt": "<request>Review this patch.</request>"
+}
+```
+
+A resposta é HTTP 202 com `task_id`, `status_uri` (`/api/tasks/oneshot/{task_id}`) e `logs_uri` (`/{workspaceSlug}/runs/{task_id}`). Abra `logs_uri` na Web ou no Desktop para ler o registro. Apenas o membro que enviou a solicitação pode ler ou cancelar a execução; o cancelamento usa `POST /api/tasks/{task_id}/cancel`. Cada execução inicia uma sessão nova e tem uma tentativa. É necessário um daemon que anuncie `oneshot-runs-v1`; daemons antigos deixam a execução na fila. Os itens de `system_prompt` são instruções literais, não nomes de templates. Configurações omitidas usam os padrões do runtime.

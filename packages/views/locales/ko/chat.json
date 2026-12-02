@@ -34,7 +34,6 @@
     "placeholder_named": "{{name}}에게 메시지 보내기…",
     "placeholder_default": "메시지 입력…",
     "send_tooltip": "보내기",
-    "queue_send_tooltip": "대기열에 추가",
     "stop_tooltip": "중지",
     "send_failed_toast": "메시지를 보내지 못했습니다",
     "send_blocked_toast": "메시지가 전송되지 않았습니다 — 이 에이전트를 사용할 권한이 없습니다",
@@ -103,7 +102,9 @@
     "quick_actions_heading": "후속 질문",
     "quick_actions_aria": "추천 후속 질문",
     "quick_actions_regenerate": "제안 다시 생성",
-    "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요."
+    "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요.",
+    "quick_actions_edit": "수정",
+    "quick_actions_send": "보내기"
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -124,16 +125,12 @@
     },
     "stop_dialog": {
       "title": "이 실행을 중지할까요?",
-      "description_with_title": "\"{{title}}\"의 현재 에이전트 실행을 취소합니다. 이미 생성된 내용은 채팅에 남습니다.",
-      "description_default": "현재 에이전트 실행을 취소합니다. 이미 생성된 내용은 채팅에 남습니다.",
       "cancel": "계속 실행",
       "confirm": "실행 중지",
       "confirming": "중지하는 중..."
     },
     "delete_dialog": {
       "title": "채팅 삭제",
-      "description_with_title": "\"{{title}}\"과(와) 메시지가 영구 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
-      "description_default": "이 채팅 세션과 메시지가 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
       "cancel": "취소",
       "confirm": "삭제",
       "confirming": "삭제하는 중..."
@@ -162,13 +159,7 @@
   },
   "empty_state": {
     "first_time_title": "에이전트와 채팅하기",
-    "first_time_intro": "✨ 에이전트는 내 워크스페이스를 알고 있습니다 —",
-    "first_time_pillars": "태스크, 프로젝트, 스킬",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "요약을 요청하거나, 오늘 할 일을 계획하거나, 간단한 작업을 맡겨보세요.",
-    "returning_title_named": "안녕하세요, 저는 {{name}}입니다",
-    "returning_title_default": "Multica에 오신 것을 환영합니다",
-    "returning_subtitle": "이렇게 요청해 보세요",
     "chat_with_named": "{{name}}와 채팅"
   },
   "conversation_starters": {
@@ -248,7 +239,6 @@
     "you_prefix": "나: ",
     "no_messages": "아직 메시지가 없습니다",
     "no_response_preview": "텍스트 답변 없음",
-    "quick_agents": "자주 쓰는 Agent",
     "add": "추가",
     "waiting": "답장 대기 중",
     "pin": "고정",

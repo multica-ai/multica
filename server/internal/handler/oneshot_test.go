@@ -199,13 +199,9 @@ func TestOneShotOldDaemonDoesNotExecute(t *testing.T) {
 func TestOneShotCannotBorrowMemberIdentity(t *testing.T) {
 	runtimeID := oneShotRuntime(t)
 	input := service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "review"}
-	for _, source := range []string{"task_token", "cloud_pat"} {
-		t.Run(source, func(t *testing.T) {
-			req := newRequest("POST", "/api/tasks/oneshot", input)
-			req.Header.Set("X-Actor-Source", source)
-			testutil.Call(t, testHandler.CreateOneShotTask, req).Want(403)
-		})
-	}
+	req := newRequest("POST", "/api/tasks/oneshot", input)
+	req.Header.Set("X-Actor-Source", "task_token")
+	testutil.Call(t, testHandler.CreateOneShotTask, req).Want(403)
 	guest := dbfx.User(t, "One-shot guest", "oneshot-guest@example.test")
 	dbfx.Member(t, testWorkspaceID, guest, "guest")
 	testutil.Call(t, testHandler.CreateOneShotTask, newRequestAs(guest, "POST", "/api/tasks/oneshot", input)).Want(403)

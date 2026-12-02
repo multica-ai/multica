@@ -135,7 +135,7 @@ Définissez une clé de chiffrement stable de 32 octets avant de démarrer le se
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Générez-en une avec `openssl rand -base64 32`. Conservez-la durablement : la perdre ou la renouveler rend illisibles les jetons de bot existants et oblige à reconnecter chaque bot.
+Générez-en une avec `openssl rand -base64 32`. Conservez-la durablement : la perdre ou la remplacer directement rend illisibles les jetons de bot existants et oblige à reconnecter chaque bot. Pour la renouveler sans reconnecter chaque bot, déployez l'ancienne clé dans `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 Les liens d'association utilisent `MULTICA_APP_URL`, ou à défaut `FRONTEND_ORIGIN`. L'adresse obtenue doit être accessible aux membres. Le réseau ou le proxy du serveur doit autoriser l'accès HTTPS à `api.telegram.org` ; Go respecte les variables d'environnement standard `HTTPS_PROXY` et `NO_PROXY`.
 

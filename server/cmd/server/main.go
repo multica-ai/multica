@@ -738,6 +738,7 @@ func main() {
 	heartbeatScheduler.RecoveryNotifier = h
 
 	srv := newMainHTTPServer(":"+port, r)
+	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
 	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
 	if maintenanceErr != nil {
@@ -945,6 +946,17 @@ func main() {
 		}
 	}()
 
+	if collabCallbackServer != nil {
+		go func() {
+			slog.Info("collab callback server starting", "addr", collabCallbackServer.Addr)
+			if err := collabCallbackServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				// Live editing cannot load or save without it. The API keeps
+				// serving, and editors fall back to saving through it.
+				slog.Error("collab callback server disabled after startup error", "error", err)
+			}
+		}()
+	}
+
 	go func() {
 		slog.Info("server starting", "port", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -988,6 +1000,13 @@ func main() {
 				os.Exit(1)
 			}
 			apiShutdownCancel()
+			if collabCallbackServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := collabCallbackServer.Shutdown(ctx); err != nil {
+					slog.Error("collab callback server forced to shutdown", "error", err)
+				}
+				cancel()
+			}
 		},
 		StopOutboundRelay: stopRelay,
 		CancelWorkers:     sweepCancel,

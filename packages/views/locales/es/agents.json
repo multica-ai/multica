@@ -3,7 +3,6 @@
     "title": "Agentes",
     "new_agent": "Nuevo agente",
     "show_archived": "Mostrar archivados ({{count}}) →",
-    "of_total": "{{visible}} de {{total}}",
     "list_load_failed": "No se han podido cargar los agentes",
     "list_load_failed_default": "Algo ha ido mal al obtener la lista de agentes.",
     "try_again": "Reintentar",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "Míos",
     "all": "Todos"
-  },
-  "sort": {
-    "label_recent": "Actividad reciente",
-    "label_name": "Nombre",
-    "label_runs": "Más ejecuciones",
-    "label_created": "Creados recientemente"
   },
   "availability": {
     "all": "Todos",
@@ -42,7 +35,6 @@
     "overflow_aria_other": "{{count}} agentes más"
   },
   "archived": {
-    "active_link": "Agentes activos",
     "title": "Agentes archivados"
   },
   "empty": {
@@ -61,16 +53,13 @@
     "no_archived": "Todavía no hay agentes archivados.",
     "search_active": "Ningún agente coincide con \"{{query}}\".",
     "search_active_filtered": "Ningún agente coincide con \"{{query}}\" en este filtro.",
-    "no_filter_match": "Ningún agente coincide con este filtro.",
-    "search_runtime_filtered": "Ningún agente en \"{{machine}}\" coincide con \"{{query}}\".",
-    "runtime_filtered": "No hay agentes en \"{{machine}}\"."
+    "no_filter_match": "Ningún agente coincide con este filtro."
   },
   "columns": {
     "agent": "Agente",
     "status": "Estado",
     "workload": "Carga",
     "runtime": "Runtime",
-    "activity_7d": "Actividad (7d)",
     "runs": "Ejecuciones",
     "last_active": "Última actividad",
     "model": "Modelo",
@@ -84,20 +73,14 @@
     "needs_runtime": "Necesita un runtime",
     "no_description": "Sin descripción",
     "fallback_runtime_cloud": "Nube",
-    "fallback_runtime_local": "Local",
     "actions_aria": "Acciones de fila",
     "task_count_one": "{{count}} ejecución",
     "task_count_other": "{{count}} ejecuciones"
   },
   "activity_tooltip": {
-    "created_today": "Creado hoy",
-    "created_days_ago_one": "Creado hace {{count}} día",
-    "created_days_ago_other": "Creado hace {{count}} días",
     "last_7_days": "Últimos 7 días",
-    "no_activity": "Sin actividad",
     "runs_one": "{{count}} ejecución",
-    "runs_other": "{{count}} ejecuciones",
-    "failed_suffix": " · {{count}} fallidas ({{percent}}%)"
+    "runs_other": "{{count}} ejecuciones"
   },
   "row_actions": {
     "cancel_all_tasks": "Cancelar todas las ejecuciones",
@@ -177,34 +160,23 @@
     "section_execution": "Ejecución",
     "section_access": "Acceso",
     "section_properties": "Propiedades",
-    "section_details": "Detalles",
-    "section_details_hint": "Información de solo lectura sobre propiedad y ciclo de vida.",
-    "section_integrations": "Integraciones",
     "prop_runtime": "Runtime",
     "prop_model": "Modelo",
     "prop_thinking": "Razonamiento",
     "prop_speed": "Velocidad",
-    "prop_visibility": "Visibilidad",
     "prop_concurrency": "Concurrencia",
     "prop_owner": "Propietario",
     "prop_created": "Creado",
-    "prop_updated": "Actualizado",
     "avatar_label": "Avatar",
     "name_label": "Nombre",
     "description_label": "Descripción",
-    "change_avatar_aria": "Cambiar avatar",
-    "avatar_updated_toast": "Avatar actualizado",
-    "avatar_upload_failed_toast": "No se ha podido subir el avatar",
     "rename_title": "Renombrar agente",
-    "rename_placeholder": "Nombre del agente",
     "rename_required": "El nombre es obligatorio",
-    "edit_description_title": "Editar descripción",
     "description_placeholder": "¿Qué hace este agente?",
     "cancel": "Cancelar",
     "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents."
   },
   "overview": {
-    "attention_title": "Ejecuciones que requieren atención",
     "attention_queued_one": "{{count}} ejecución está en cola mientras el runtime no está disponible.",
     "attention_queued_other": "{{count}} ejecuciones están en cola mientras el runtime no está disponible."
   },
@@ -430,12 +402,7 @@
     "description_placeholder": "¿Qué hace este agente?",
     "access": {
       "private_title": "Solo yo",
-      "private_desc": "Solo tú puedes ejecutar este agente",
-      "public_title": "Compartido",
-      "public_desc": "Elige quién puede ejecutar este agente",
-      "public_workspace_option": "Todos en este espacio de trabajo",
-      "public_members_group": "Personas concretas",
-      "public_targets_empty_hint": "Elige al menos una opción abajo; si no, el agente seguirá siendo privado."
+      "private_desc": "Solo tú puedes ejecutar este agente"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Míos",
@@ -449,7 +416,6 @@
     "runtime_no_results": "No hay máquinas coincidentes",
     "runtime_group_online": "{{online}}/{{total}} en línea",
     "duplicate_copy_suffix": " (Copia)",
-    "skill_attach_failed_toast": "Agente creado, pero falló al adjuntar las skills: {{error}}",
     "squad_join_failed_toast": "El agente \"{{name}}\" se creó pero no pudo unirse al squad: {{error}}. Puedes añadirlo manualmente desde Miembros.",
     "instructions": {
       "label": "Instrucciones",
@@ -469,10 +435,7 @@
     },
     "avatar": {
       "change_aria": "Cambiar avatar",
-      "upload_aria": "Subir avatar",
-      "remove_aria": "Quitar avatar",
-      "select_image_toast": "Selecciona un archivo de imagen.",
-      "upload_failed_toast": "Error al subir el avatar"
+      "remove_aria": "Quitar avatar"
     }
   },
   "conversation_starters": {
@@ -522,8 +485,6 @@
       "char_count_other": "{{count}} caracteres"
     },
     "env": {
-      "intro_readonly": "Se inyectan en el proceso del agente al arrancar. Solo los propietarios y administradores del espacio de trabajo pueden leer o editar los valores; cada revelación y edición queda registrada en el registro de auditoría del espacio de trabajo.",
-      "empty_readonly": "No hay variables de entorno configuradas.",
       "intro_prefix": "Se inyectan en el proceso del agente al arrancar (p. ej. ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -725,9 +686,7 @@
       "empty_title": "Sin skills asignadas",
       "remove_failed_toast": "No se ha podido quitar la skill",
       "add_dialog_title": "Añadir skill",
-      "add_dialog_search_placeholder": "Buscar skills",
       "add_dialog_empty": "Todas las skills del espacio de trabajo ya están asignadas.",
-      "add_dialog_no_match": "Ninguna skill coincide con tu búsqueda.",
       "add_dialog_empty_partial": "No hay más skills que añadir: este agente ya las tiene todas.",
       "add_dialog_saving": "Añadiendo…",
       "add_dialog_confirm_default": "Añadir",
@@ -735,9 +694,6 @@
       "add_dialog_confirm_other": "Añadir {{count}} skills",
       "add_dialog_cancel": "Cancelar",
       "add_failed_toast": "No se ha podido añadir la skill"
-    },
-    "integrations": {
-      "members_note": "Consulta y gestiona los canales de mensajería en la página del agente."
     },
     "activity": {
       "status": {
@@ -825,29 +781,21 @@
   "access": {
     "section_title": "Quién puede ejecutar este agente",
     "tooltip": "Acceso: quién puede ejecutar este agente",
-    "trigger_private": "Solo yo",
-    "trigger_workspace": "Espacio de trabajo",
     "scope_labels": {
       "workspace": "Espacio de trabajo",
       "specific_people": "Personas concretas",
       "owner_only": "Solo el propietario"
     },
     "trigger_members_empty": "Personas concretas",
-    "trigger_team": "Equipo",
     "private_title": "Solo yo",
     "private_desc": "Solo tú puedes ejecutar este agente",
-    "shared_title": "Compartido",
-    "shared_desc": "Elige el espacio de trabajo o las personas concretas que pueden ejecutar este agente",
     "shared_target_required": "Selecciona al menos una persona antes de guardar.",
     "workspace_title": "Todo el espacio de trabajo",
     "workspace_desc": "Todos los miembros del espacio de trabajo pueden ejecutar este agente",
     "members_title": "Personas concretas",
     "members_desc": "Tú y las personas que elijas podéis ejecutar este agente",
     "team_title": "Público para el equipo",
-    "team_desc": "Concede acceso a un equipo completo",
-    "team_coming_soon": "Próximamente",
     "members_group": "Personas",
-    "public_group": "Acceso público",
     "owner_only_readonly": "Solo el propietario del agente puede cambiar quién puede ejecutarlo.",
     "members_empty": "No hay miembros del espacio de trabajo para elegir",
     "composio_switch_hint": "Aviso: este agente tiene aplicaciones conectadas activadas. Al compartirlo, cualquiera con acceso podrá usar esas aplicaciones a través de este agente.",
@@ -920,7 +868,6 @@
     "copy_workdir": "Copiar directorio de trabajo",
     "copy_project_directory": "Copiar directorio del proyecto",
     "close": "Cerrar",
-    "fact_created": "Creada {{time}}",
     "fact_took": "Duró {{duration}}",
     "details_input": "Entrada",
     "details_output": "Salida",

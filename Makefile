@@ -210,7 +210,7 @@ api-dev: ## Run only the Go backend for the current env file
 web-dev: ## Run only the Next.js dev server for the current env file
 	pnpm dev:web
 
-collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL)
+collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL = the api's COLLAB_CALLBACK_ADDR)
 	pnpm dev:collab
 
 desktop-dev: ## Run only the Electron desktop app for the current env file

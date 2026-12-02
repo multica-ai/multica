@@ -104,6 +104,9 @@
       "unit_price_month": "ユーザー席 1 席あたり月 {{price}}",
       "unit_price_year_monthly": "ユーザー席 1 席あたり月 {{price}}（年払い）",
       "unit_price_year": "ユーザー席 1 席あたり年 {{price}}",
+      "launch_discount_badge": "{{percent}}% オフ",
+      "launch_discount_first_year": "{{date}}より前に年払いで申し込むと初年度 {{percent}}% オフ",
+      "launch_discount_yearly": "{{date}}より前に年払いで申し込むと {{percent}}% オフ",
       "price_at_checkout": "チェックアウト時にアクティブなメンバー数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
       "recommended": "おすすめ",
       "features": {
@@ -345,6 +348,28 @@
         "after": "終了後も既存のゲストはアクセスを保持します。新しいゲストの招待には Pro または Business が必要です。"
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "メンバー単位の料金で、エージェントとランタイムは無制限",
+    "intro": "Multica Cloud に Free、Pro、Business の 3 つのプランが登場しました。エージェント、ランタイム、手動で開始した実行はどのプランでも無制限です。",
+    "trial_title_other": "{{workspace}} は Business を {{count}} 日間無料でお試しいただけます",
+    "trial_title_without_name_other": "このワークスペースは Business を {{count}} 日間無料でお試しいただけます",
+    "trial_body": "カード登録は不要です。プライベートプロジェクト、メンバー単位のアクセス、チームのアプリアカウントをすぐに使えます。",
+    "unchanged_title": "今は何も変わりません",
+    "unchanged_body": "公開後しばらくは、上限は集計するだけで制限はしません。このワークスペースが Free の上限を超えた場合は、制限が始まる前にお知らせします。",
+    "discount_title_first_year": "公開記念：初年度 {{percent}}% オフ",
+    "discount_title_yearly": "公開記念：{{percent}}% オフ",
+    "discount_body": "{{date}}より前に Pro または Business を年払いでお申し込みください。",
+    "view_plans": "プランを見る",
+    "later": "あとで",
+    "start": "Business を試す",
+    "started_other": "{{count}} 日間の Business トライアルを開始しました",
+    "unavailable_title": "このワークスペースはトライアルを開始できません",
+    "unavailable_body": "すでにトライアルを利用したか、有料プランを利用しています。",
+    "failed": "トライアルを開始できませんでした。もう一度お試しください。",
+    "card_title": "Business を無料で試す",
+    "card_description_other": "カード登録なしで {{count}} 日間 Business を利用できます。トライアル終了後は Free に戻ります。"
   },
   "storage_limit": {
     "title": "{{filename}} はアップロードされませんでした",
