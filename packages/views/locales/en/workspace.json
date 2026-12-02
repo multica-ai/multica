@@ -86,7 +86,6 @@
       "plugins_v1": "Plugins",
       "triage_v1": "Triage",
       "local_search_index": "Local search index",
-      "docs_v1": "Docs",
       "issue_description_live": "Live issue description editing",
       "dashboard_history_365d": "365-day dashboard history"
     }

@@ -65,7 +65,6 @@ var managedPlatformFlags = []platformFlag{
 	{featureflags.PluginsV1, false},
 	{featureflags.TriageV1, false},
 	{featureflags.LocalSearchIndex, true},
-	{featureflags.DocsV1, false},
 	{featureflags.IssueDescriptionLive, false},
 	{featureflags.DashboardHistory365d, true},
 }
