@@ -1,0 +1,120 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// GitLab merge request hooks carry no line counts, so the webhook looks them up
+// through GraphQL. A failed lookup must never block mirroring the merge request.
+func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		respond   func(w http.ResponseWriter, r *http.Request)
+		noToken   bool
+		wantCalls int32
+		want      [3]int32
+	}{
+		{
+			name: "filled",
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"data":{"project":{"mergeRequest":{"diffStatsSummary":{"additions":26,"deletions":2,"fileCount":3}}}}}`))
+			},
+			wantCalls: 1,
+			want:      [3]int32{26, 2, 3},
+		},
+		{
+			name:      "server_error",
+			respond:   func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+			wantCalls: 1,
+		},
+		{
+			name: "graphql_error",
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"data":{"project":null},"errors":[{"message":"forbidden"}]}`))
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "merge_request_not_visible",
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"data":{"project":{"mergeRequest":null}}}`))
+			},
+			wantCalls: 1,
+		},
+		{
+			name:      "timeout",
+			respond:   func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+			wantCalls: 1,
+		},
+		{
+			name:    "no_access_token",
+			respond: func(w http.ResponseWriter, r *http.Request) { t.Error("lookup without a token") },
+			noToken: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			box := withVCSBox(t)
+			var calls atomic.Int32
+			gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var body struct {
+					Variables map[string]string `json:"variables"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if r.Method != http.MethodPost || r.URL.Path != "/api/graphql" ||
+					r.Header.Get("Authorization") != "Bearer tok" ||
+					body.Variables["path"] != "acme/widget" || body.Variables["iid"] != "42" {
+					t.Errorf("unexpected lookup: %s %s auth=%q vars=%v", r.Method, r.URL.Path, r.Header.Get("Authorization"), body.Variables)
+				}
+				tc.respond(w, r)
+			}))
+			defer gitlab.Close()
+			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
+			t.Cleanup(func() { cleanupVCS(ctx, "") })
+			if tc.noToken {
+				dbfx.Exec(t, `UPDATE vcs_connection SET access_token_encrypted = '' WHERE id = $1`, connID)
+			}
+
+			raw, _ := json.Marshal(map[string]any{
+				"object_kind": "merge_request",
+				"user":        map[string]any{"username": "alice"},
+				"project":     map[string]any{"path_with_namespace": "acme/widget"},
+				"object_attributes": map[string]any{
+					"iid": 42, "title": "Add widget", "state": "opened", "action": "open",
+					"source_branch": "feat", "url": gitlab.URL + "/acme/widget/-/merge_requests/42",
+					"last_commit": map[string]any{"id": "deadbeef"},
+				},
+			})
+			started := time.Now()
+			w := httptest.NewRecorder()
+			testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+				"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret,
+			}, raw))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("expected 202, got %d (%s)", w.Code, w.Body.String())
+			}
+			if elapsed := time.Since(started); elapsed > 7*time.Second {
+				t.Fatalf("stats lookup exceeded its five-second budget: %s", elapsed)
+			}
+			if calls.Load() != tc.wantCalls {
+				t.Fatalf("lookups = %d, want %d", calls.Load(), tc.wantCalls)
+			}
+			var got [3]int32
+			if err := testPool.QueryRow(ctx,
+				`SELECT additions, deletions, changed_files FROM vcs_pull_request WHERE connection_id = $1 AND pr_number = 42`,
+				connID).Scan(&got[0], &got[1], &got[2]); err != nil {
+				t.Fatalf("merge request was not mirrored: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("stats = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

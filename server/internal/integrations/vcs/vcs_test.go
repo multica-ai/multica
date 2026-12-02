@@ -397,3 +397,23 @@ func TestValidateTokenUnauthorized(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnauthorized", err)
 	}
 }
+
+func TestGitlabPullRequestStats(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string            `json:"query"`
+			Variables map[string]string `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path != "/api/graphql" || r.Header.Get("Authorization") != "Bearer tok" ||
+			body.Variables["path"] != "group/sub/repo" || body.Variables["iid"] != "7" {
+			t.Errorf("unexpected request: %s auth=%q vars=%v", r.URL.Path, r.Header.Get("Authorization"), body.Variables)
+		}
+		_, _ = w.Write([]byte(`{"data":{"project":{"mergeRequest":{"diffStatsSummary":{"additions":26,"deletions":2,"fileCount":3}}}}}`))
+	}))
+	defer srv.Close()
+	got, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group/sub", "repo", 7, "tok")
+	if err != nil || got != (PullRequestStats{Additions: 26, Deletions: 2, ChangedFiles: 3}) {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}

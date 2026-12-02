@@ -173,6 +173,7 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			pr = h.fillVCSPullRequestStats(r.Context(), conn, provider, pr)
 			h.mirrorVCSPullRequest(r.Context(), conn, pr)
 		}
 	case vcs.EventCIStatus:
@@ -185,6 +186,31 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 		// Acknowledge unmodelled events so the provider doesn't flag the hook.
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// fillVCSPullRequestStats looks up diff stats for providers whose webhook
+// payload omits them (GitLab). The lookup is best effort: any failure keeps the
+// payload's zeros, which the UI already treats as "unknown", and the pull
+// request is still mirrored.
+func (h *Handler) fillVCSPullRequestStats(ctx context.Context, conn db.VcsConnection, provider vcs.Provider, ev vcs.PullRequestEvent) vcs.PullRequestEvent {
+	fetcher, ok := provider.(vcs.PullRequestStatsFetcher)
+	if !ok || ev.Additions != 0 || ev.Deletions != 0 || ev.ChangedFiles != 0 {
+		return ev
+	}
+	if ev.RepoOwner == "" || ev.RepoName == "" || ev.Number == 0 {
+		return ev
+	}
+	token, err := h.openVCSSecret(conn.AccessTokenEncrypted)
+	if err != nil || token == "" {
+		return ev
+	}
+	stats, err := fetcher.PullRequestStats(ctx, conn.InstanceUrl, ev.RepoOwner, ev.RepoName, ev.Number, token)
+	if err != nil {
+		slog.Warn("vcs: pull request stats lookup failed", "provider", conn.Provider, "err", err)
+		return ev
+	}
+	ev.Additions, ev.Deletions, ev.ChangedFiles = stats.Additions, stats.Deletions, stats.ChangedFiles
+	return ev
 }
 
 // A system hook covers the entire GitLab instance. Only repositories explicitly

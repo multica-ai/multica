@@ -138,6 +138,21 @@ type RepositoryAccessChecker interface {
 	RepositoryReadable(ctx context.Context, instanceURL, owner, name, token string) (bool, error)
 }
 
+// PullRequestStatsFetcher looks up a pull request's diff stats when the
+// webhook payload does not carry them. GitLab merge request hooks have no
+// additions/deletions/changed-files fields, so without a lookup every GitLab
+// row stores 0/0/0 and the UI hides the "+x -y" segment.
+type PullRequestStatsFetcher interface {
+	PullRequestStats(ctx context.Context, instanceURL, owner, name string, number int32, token string) (PullRequestStats, error)
+}
+
+// PullRequestStats is the diff summary returned by PullRequestStatsFetcher.
+type PullRequestStats struct {
+	Additions    int32
+	Deletions    int32
+	ChangedFiles int32
+}
+
 // registry maps a Kind to its Provider. Populated by package init in the
 // adapter files (forgejo.go, gitlab.go).
 var registry = map[Kind]Provider{}
