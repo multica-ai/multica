@@ -61,7 +61,7 @@ func TestAuth_PATLookupErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lookup := &patLookupErrorDB{err: tc.err}
 			cache := auth.NewPATCache(&patLookupErrorCache{})
-			handler := Auth(db.New(lookup), cache, nil, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			handler := Auth(db.New(lookup), cache, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				t.Error("next handler called after failed PAT lookup")
 			}))
 			req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
