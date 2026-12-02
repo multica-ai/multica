@@ -219,35 +219,32 @@ Une fois activée :
 - Les utilisateurs connectés définissent ou changent leur mot de passe dans **Paramètres → Compte → Mot de passe**. Le premier mot de passe n'exige pas le mot de passe actuel ; le changer l'exige.
 - Les mots de passe sont stockés sous forme de hachages bcrypt (coût 12) et doivent contenir au moins 8 caractères. Les échecs de connexion sont limités par IP (`RATE_LIMIT_AUTH`, 5 par minute par défaut ; l'inscription par lien utilise `RATE_LIMIT_AUTH_REGISTER`, 20 par minute par défaut) et par e-mail : 10 échecs consécutifs verrouillent l'e-mail pendant 15 minutes.
 
-### Premier administrateur sans e-mail
+### Administrateur de première installation
 
-Tant que l'instance n'a aucun utilisateur, l'API crée un compte à partir de variables d'environnement au démarrage :
+Une instance vide n'a encore aucun compte : la page de connexion affiche donc un formulaire de configuration unique au lieu des méthodes habituelles. Le compte créé devient administrateur de la plateforme et est connecté automatiquement.
 
 <Steps>
 <Step>
 
-Définissez l'e-mail et le mot de passe :
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+Définissez `MULTICA_PASSWORD_AUTH_ENABLED=true` et démarrez le service API.
 
 </Step>
 <Step>
 
-Démarrez le service API et connectez-vous avec cet e-mail et ce mot de passe. Retirez ensuite `MULTICA_BOOTSTRAP_ADMIN_EMAIL` et `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` ; le compte n'est créé que tant qu'aucun utilisateur n'existe, donc les laisser définies n'a plus d'effet.
+Ouvrez la page de connexion, saisissez l'e-mail et le mot de passe de l'administrateur, puis validez. Le mot de passe est stocké sous forme de hachage bcrypt ; aucun identifiant administrateur n'est écrit dans des variables d'environnement ou des journaux.
+
+</Step>
+<Step>
+
+Terminez l'intégration et créez le premier espace de travail. Le formulaire de configuration disparaît dès qu'un compte existe.
 
 </Step>
 </Steps>
 
-Le mot de passe est lu une fois au démarrage, haché avec bcrypt et jamais journalisé. Les déploiements qui interdisent les secrets en clair peuvent définir `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` à la place, avec un hachage bcrypt (coût 12) généré par `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`. Définissez le mot de passe ou le hachage, jamais les deux.
-
-Le compte créé est un utilisateur ordinaire, sans espace de travail. Connectez-vous, terminez l'intégration et créez le premier espace de travail ; laissez `DISABLE_WORKSPACE_CREATION` non défini pour cette étape.
+Le point de terminaison de configuration ne fonctionne que tant que la table `user` est vide. Terminez-le avant d'exposer l'instance à un réseau non fiable ; toute personne pouvant atteindre la page pendant cette fenêtre pourrait revendiquer le premier compte. Si `ALLOWED_EMAILS` ou `ALLOWED_EMAIL_DOMAINS` est défini, l'e-mail de l'administrateur doit passer la même liste d'autorisation que la connexion.
 
 <Callout type="warning">
-Retirez les variables d'amorçage après la première connexion. Dans les fichiers `docker compose`, mettez un hachage entre guillemets pour que `$` ne soit pas interprété comme une variable.
+Une instance qui possède déjà des comptes créés par code e-mail ou Google avant l'activation de l'authentification locale les conserve ; le formulaire n'apparaît pas et aucun administrateur de plateforme n'est accordé rétroactivement.
 </Callout>
 
 ### Comptes créés avec un code par e-mail

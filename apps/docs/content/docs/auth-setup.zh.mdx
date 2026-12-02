@@ -219,35 +219,32 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 - 已登录用户可在**设置 → 账户 → 密码**中设置或修改密码。首次设置无需当前密码，修改已有密码需要提供当前密码。
 - 密码以 bcrypt 哈希（cost 12）存储，至少 8 个字符。登录失败同时按 IP 限制（`RATE_LIMIT_AUTH`，默认每分钟 5 次；邀请链接注册使用 `RATE_LIMIT_AUTH_REGISTER`，默认每分钟 20 次）并按邮箱限制：连续失败 10 次后锁定该邮箱 15 分钟。
 
-### 无邮箱时的首个管理员
+### 首次初始化管理员
 
-当实例中还没有任何用户时，API 会在启动时根据环境变量创建一个账号：
+全新实例还没有任何账号，因此登录页会显示一次性的初始化表单，而不是常规登录方式。这里创建的账号将成为平台超级管理员，并自动登录。
 
 <Steps>
 <Step>
 
-设置邮箱和密码：
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+设置 `MULTICA_PASSWORD_AUTH_ENABLED=true` 并启动 API 服务。
 
 </Step>
 <Step>
 
-启动 API 服务并用该邮箱和密码登录。之后移除 `MULTICA_BOOTSTRAP_ADMIN_EMAIL` 和 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`；账号只会在没有任何用户时创建，保留它们不会产生额外影响。
+打开登录页，填写管理员邮箱和密码并提交。密码以 bcrypt 哈希保存，管理员凭据不会写入环境变量或日志。
+
+</Step>
+<Step>
+
+完成引导并创建第一个工作区。只要实例中出现任意账号，初始化表单就会消失。
 
 </Step>
 </Steps>
 
-密码只在启动时读取一次，经 bcrypt 哈希后保存，永远不会写入日志。禁止明文密钥的部署可以改用 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`，值为用 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2` 生成的 bcrypt 哈希（cost 12）。密码和哈希只能设置一个。
-
-创建的账号是普通用户，没有工作区。登录、完成引导并创建第一个工作区；此步骤中不要设置 `DISABLE_WORKSPACE_CREATION`。
+初始化接口只在 `user` 表为空时可用。请在把实例暴露到不可信网络之前完成初始化；在这个时间窗口内能访问页面的人可能抢注第一个账号。如果设置了 `ALLOWED_EMAILS` 或 `ALLOWED_EMAIL_DOMAINS`，管理员邮箱也必须通过登录时的同一套允许列表。
 
 <Callout type="warning">
-首次登录后请移除 bootstrap 变量。在 `docker compose` 文件中使用哈希时请加引号，避免 `$` 被当作变量展开。
+如果实例在启用本地密码前已经通过邮箱验证码或 Google 创建了账号，这些账号保持不变，不会自动获得平台管理员权限。
 </Callout>
 
 ### 使用邮箱验证码创建的账号

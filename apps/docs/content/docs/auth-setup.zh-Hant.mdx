@@ -219,35 +219,32 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 - 已登入使用者可在**設定 → 帳戶 → 密碼**中設定或修改密碼。首次設定無需目前密碼，修改既有密碼需要提供目前密碼。
 - 密碼以 bcrypt 雜湊（cost 12）儲存，至少 8 個字元。登入失敗同時依 IP 限制（`RATE_LIMIT_AUTH`，預設每分鐘 5 次；邀請連結註冊使用 `RATE_LIMIT_AUTH_REGISTER`，預設每分鐘 20 次）並依電子郵件限制：連續失敗 10 次後鎖定該電子郵件 15 分鐘。
 
-### 無電子郵件時的首位管理員
+### 首次初始化管理員
 
-當執行個體中還沒有任何使用者時，API 會在啟動時依照環境變數建立一個帳號：
+全新執行個體還沒有任何帳號，因此登入頁會顯示一次性的初始化表單，而不是一般登入方式。這裡建立的帳號將成為平台超級管理員，並自動登入。
 
 <Steps>
 <Step>
 
-設定電子郵件和密碼：
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+設定 `MULTICA_PASSWORD_AUTH_ENABLED=true` 並啟動 API 服務。
 
 </Step>
 <Step>
 
-啟動 API 服務並用該電子郵件和密碼登入。之後移除 `MULTICA_BOOTSTRAP_ADMIN_EMAIL` 和 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`；帳號只會在沒有任何使用者時建立，保留它們不會產生額外影響。
+開啟登入頁，填寫管理員電子郵件和密碼並提交。密碼以 bcrypt 雜湊儲存，管理員憑據不會寫入環境變數或日誌。
+
+</Step>
+<Step>
+
+完成引導並建立第一個工作區。只要執行個體中出現任何帳號，初始化表單就會消失。
 
 </Step>
 </Steps>
 
-密碼只在啟動時讀取一次，經 bcrypt 雜湊後儲存，永遠不會寫入日誌。禁止明文密鑰的部署可以改用 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`，值為用 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2` 產生的 bcrypt 雜湊（cost 12）。密碼和雜湊只能設定一個。
-
-建立的帳號是普通使用者，沒有工作區。登入、完成引導並建立第一個工作區；此步驟中不要設定 `DISABLE_WORKSPACE_CREATION`。
+初始化介面只在 `user` 表為空時可用。請在把執行個體暴露到不受信任的網路之前完成初始化；在這個時間窗口內能存取頁面的人可能搶先註冊第一個帳號。如果設定了 `ALLOWED_EMAILS` 或 `ALLOWED_EMAIL_DOMAINS`，管理員電子郵件也必須通過登入時使用的同一套允許清單。
 
 <Callout type="warning">
-首次登入後請移除 bootstrap 變數。在 `docker compose` 檔案中使用雜湊時請加引號，避免 `$` 被當作變數展開。
+如果執行個體在啟用本機密碼前已經透過電子郵件驗證碼或 Google 建立了帳號，這些帳號保持不變，不會自動取得平台管理員權限。
 </Callout>
 
 ### 使用電子郵件驗證碼建立的帳號

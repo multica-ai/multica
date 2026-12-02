@@ -140,9 +140,6 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | 変数 | 既定値 | 説明 |
 |---|---|---|
 | `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | ローカルのメールアドレス / パスワードログイン、招待リンク登録、パスワード設定を有効にします。オフの場合はメールコードと Google ログインのみ利用できます |
-| `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | 空 | 最初のアカウントのメールアドレス。インスタンスにユーザーがいない間だけ起動時に作成されます |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` | 空 | bootstrap アカウントのパスワード。起動時にハッシュ化して保存します。ハッシュ変数とはどちらか一方のみ設定します |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 空 | `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` の代替: 事前生成した bcrypt ハッシュ（cost 12） |
 | `RATE_LIMIT_AUTH_REGISTER` | `20` | IP ごとの 1 分あたりの招待リンク登録リクエスト数 |
 
 ## 添付ファイルストレージ

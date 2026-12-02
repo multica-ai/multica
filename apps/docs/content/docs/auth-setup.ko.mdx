@@ -219,35 +219,32 @@ MULTICA_PASSWORD_AUTH_ENABLED=true
 - 로그인한 사용자는 **설정 → 계정 → 비밀번호**에서 비밀번호를 설정하거나 변경합니다. 첫 설정에는 현재 비밀번호가 필요 없고, 변경에는 필요합니다.
 - 비밀번호는 bcrypt 해시(cost 12)로 저장되며 8자 이상이어야 합니다. 로그인 실패는 IP별(`RATE_LIMIT_AUTH`, 기본 분당 5회. 초대 링크 가입은 `RATE_LIMIT_AUTH_REGISTER`, 기본 분당 20회) 및 이메일별로 제한됩니다. 연속 10회 실패하면 해당 이메일이 15분 동안 잠깁니다.
 
-### 이메일 없이 첫 관리자 만들기
+### 첫 실행 관리자
 
-인스턴스에 사용자가 한 명도 없을 때 API는 시작할 때 환경 변수로 계정 하나를 만듭니다:
+빈 인스턴스에는 아직 계정이 없으므로 로그인 페이지에 일반 로그인 방법 대신 일회성 설정 양식이 표시됩니다. 여기서 만든 계정은 플랫폼 관리자가 되며 자동으로 로그인됩니다.
 
 <Steps>
 <Step>
 
-이메일과 비밀번호를 설정합니다:
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+`MULTICA_PASSWORD_AUTH_ENABLED=true`를 설정하고 API 서비스를 시작합니다.
 
 </Step>
 <Step>
 
-API 서비스를 시작하고 해당 이메일과 비밀번호로 로그인합니다. 그런 다음 `MULTICA_BOOTSTRAP_ADMIN_EMAIL`과 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`를 제거하세요. 계정은 사용자가 없을 때만 생성되므로 남겨 두어도 추가 효과는 없습니다.
+로그인 페이지를 열고 관리자 이메일과 비밀번호를 입력해 제출합니다. 비밀번호는 bcrypt 해시로 저장되며 관리자 자격 증명은 환경 변수나 로그에 기록되지 않습니다.
+
+</Step>
+<Step>
+
+온보딩을 마치고 첫 워크스페이스를 만듭니다. 계정이 하나라도 존재하면 설정 양식은 사라집니다.
 
 </Step>
 </Steps>
 
-비밀번호는 시작할 때 한 번만 읽고 bcrypt로 해시해 저장되며 로그에 남지 않습니다. 평문 시크릿을 허용하지 않는 환경에서는 `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`로 생성한 bcrypt 해시(cost 12)를 `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH`에 설정할 수 있습니다. 비밀번호와 해시 중 하나만 설정하세요.
-
-생성된 계정은 워크스페이스가 없는 일반 사용자입니다. 로그인하고 온보딩을 마친 뒤 첫 워크스페이스를 만드세요. 이 단계에서는 `DISABLE_WORKSPACE_CREATION`을 설정하지 마세요.
+설정 엔드포인트는 `user` 테이블이 비어 있는 동안에만 동작합니다. 신뢰할 수 없는 네트워크에 인스턴스를 노출하기 전에 완료하세요. 그 시간에 페이지에 접근할 수 있는 사람이 첫 계정을 차지할 수 있습니다. `ALLOWED_EMAILS` 또는 `ALLOWED_EMAIL_DOMAINS`를 설정했다면 관리자 이메일도 로그인과 동일한 허용 목록을 통과해야 합니다.
 
 <Callout type="warning">
-첫 로그인 후 bootstrap 변수를 제거하세요. `docker compose` 파일에서 해시를 사용할 때는 `$`가 변수로 확장되지 않도록 따옴표로 감싸세요.
+로컬 인증을 켜기 전에 이메일 코드나 Google로 계정이 만들어진 인스턴스는 그대로 유지되며 설정 양식이 표시되지 않습니다. 플랫폼 관리자 권한이 소급 부여되지도 않습니다.
 </Callout>
 
 ### 이메일 코드로 만든 계정

@@ -140,9 +140,6 @@ For the exact allowlist evaluation order, see [Sign-in and signup](/auth-setup#s
 | Variable | Default | Description |
 |---|---|---|
 | `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | Enables local email/password sign-in, invite-link registration, and password setup. Off keeps email-code and Google sign-in only |
-| `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | empty | Email of the first account, created at startup only while the instance has no users |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` | empty | Password for the bootstrap account, hashed at startup. Set this or the hash, not both |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | empty | Alternative to `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`: a pre-generated bcrypt hash (cost 12) |
 | `RATE_LIMIT_AUTH_REGISTER` | `20` | Per-IP invite-link registration requests per minute |
 
 ## Attachment storage

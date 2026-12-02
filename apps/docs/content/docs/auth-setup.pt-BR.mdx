@@ -219,35 +219,32 @@ Quando ativado:
 - Usuários autenticados definem ou alteram a senha em **Configurações → Conta → Senha**. A primeira senha não exige a senha atual; alterar uma senha existente exige.
 - As senhas são armazenadas como hashes bcrypt (custo 12) e precisam ter pelo menos 8 caracteres. Falhas de login são limitadas por IP (`RATE_LIMIT_AUTH`, padrão de 5 por minuto; o cadastro por link usa `RATE_LIMIT_AUTH_REGISTER`, padrão de 20 por minuto) e por e-mail: 10 falhas consecutivas bloqueiam o e-mail por 15 minutos.
 
-### Primeiro administrador sem e-mail
+### Administrador da primeira inicialização
 
-Enquanto a instância não tem usuários, a API cria uma conta a partir de variáveis de ambiente na inicialização:
+Uma instância vazia ainda não tem contas, então a página de login mostra um formulário de configuração única em vez dos métodos normais. A conta criada ali se torna administradora da plataforma e entra automaticamente.
 
 <Steps>
 <Step>
 
-Defina o e-mail e a senha:
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+Defina `MULTICA_PASSWORD_AUTH_ENABLED=true` e inicie o serviço de API.
 
 </Step>
 <Step>
 
-Inicie o serviço de API e entre com esse e-mail e senha. Remova `MULTICA_BOOTSTRAP_ADMIN_EMAIL` e `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` depois; a conta só é criada enquanto não houver usuários, então mantê-las não tem efeito adicional.
+Abra a página de login, informe o e-mail e a senha do administrador e envie. A senha é armazenada como hash bcrypt; nenhuma credencial de administrador é gravada em variáveis de ambiente ou logs.
+
+</Step>
+<Step>
+
+Conclua o onboarding e crie o primeiro workspace. O formulário de configuração desaparece assim que existir qualquer conta.
 
 </Step>
 </Steps>
 
-A senha é lida uma vez na inicialização, transformada em hash bcrypt e nunca registrada em log. Implantações que proíbem segredos em texto claro podem definir `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` em vez disso, com um hash bcrypt (custo 12) gerado por `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`. Defina a senha ou o hash, nunca os dois.
-
-A conta criada é um usuário comum, sem workspace. Entre, conclua o onboarding e crie o primeiro workspace; deixe `DISABLE_WORKSPACE_CREATION` sem definir nessa etapa.
+O endpoint de configuração só funciona enquanto a tabela `user` estiver vazia. Conclua antes de expor a instância a uma rede não confiável; qualquer pessoa que alcance a página nessa janela pode reivindicar a primeira conta. Se `ALLOWED_EMAILS` ou `ALLOWED_EMAIL_DOMAINS` estiver definido, o e-mail do administrador precisa passar pela mesma lista de permissões usada no login.
 
 <Callout type="warning">
-Remova as variáveis de bootstrap após o primeiro login. Em arquivos `docker compose`, coloque um hash entre aspas para que `$` não seja expandido como variável.
+Uma instância que já tem contas criadas por código de e-mail ou Google antes da autenticação local ser ativada mantém essas contas; o formulário não aparece e nenhum administrador de plataforma é concedido retroativamente.
 </Callout>
 
 ### Contas criadas com código por e-mail

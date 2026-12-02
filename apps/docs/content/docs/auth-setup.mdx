@@ -219,35 +219,32 @@ When enabled:
 - Signed-in users set or change their password under **Settings → Account → Password**. Setting a first password needs no current password; changing one requires it.
 - Passwords are stored as bcrypt hashes (cost 12) and must be at least 8 characters. Failed sign-ins are limited per IP (`RATE_LIMIT_AUTH`, default 5 per minute; invite registration uses `RATE_LIMIT_AUTH_REGISTER`, default 20 per minute) and per email: 10 consecutive failures lock the email for 15 minutes.
 
-### First admin without email
+### First-run administrator
 
-While the instance has no users, the API creates one account from environment variables at startup:
+An empty instance has no accounts, so the sign-in page shows a one-time setup form instead of the login methods. The account created there becomes the platform administrator and is signed in automatically.
 
 <Steps>
 <Step>
 
-Set the email and password:
-
-```dotenv
-MULTICA_PASSWORD_AUTH_ENABLED=true
-MULTICA_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-MULTICA_BOOTSTRAP_ADMIN_PASSWORD=choose-a-strong-password
-```
+Set `MULTICA_PASSWORD_AUTH_ENABLED=true` and start the API service.
 
 </Step>
 <Step>
 
-Start the API service and sign in with that email and password. Remove `MULTICA_BOOTSTRAP_ADMIN_EMAIL` and `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` afterwards; the account is only created while no users exist, so leaving them set has no further effect.
+Open the sign-in page, enter the administrator email and password, and submit. The password is stored as a bcrypt hash; no administrator credential is written to environment variables or logs.
+
+</Step>
+<Step>
+
+Finish onboarding and create the first workspace. The setup form disappears as soon as any account exists.
 
 </Step>
 </Steps>
 
-The password is read once at startup, hashed with bcrypt, and never logged. Deployments that forbid plaintext secrets can set `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` instead, using a bcrypt hash (cost 12) generated with `htpasswd -bnBC 12 "" 'your-password' | cut -d: -f2`. Set either the password or the hash, never both.
-
-The created account is a normal user without a workspace. Sign in, finish onboarding, and create the first workspace; leave `DISABLE_WORKSPACE_CREATION` unset for that step.
+The setup endpoint only works while the `user` table is empty. Complete it before exposing the instance to an untrusted network; anyone who can reach the page during that window could claim the first account. When `ALLOWED_EMAILS` or `ALLOWED_EMAIL_DOMAINS` is set, the administrator email must pass the same allowlist used by sign-in.
 
 <Callout type="warning">
-Remove the bootstrap variables after the first sign-in. In `docker compose` files, quote a hash value so `$` is not expanded as a variable.
+An instance that already has accounts from an email code or Google before local auth was enabled keeps them unchanged; setup does not appear and no platform administrator is granted retroactively.
 </Callout>
 
 ### Accounts created with an email code

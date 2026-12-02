@@ -140,9 +140,6 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `MULTICA_PASSWORD_AUTH_ENABLED` | `false` | 로컬 이메일/비밀번호 로그인, 초대 링크 가입, 비밀번호 설정을 사용합니다. 끄면 이메일 코드와 Google 로그인만 사용할 수 있습니다 |
-| `MULTICA_BOOTSTRAP_ADMIN_EMAIL` | 비어 있음 | 첫 계정의 이메일. 인스턴스에 사용자가 없는 동안에만 시작 시 생성됩니다 |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD` | 비어 있음 | bootstrap 계정의 비밀번호. 시작 시 해시하여 저장합니다. 해시 변수와 둘 중 하나만 설정하세요 |
-| `MULTICA_BOOTSTRAP_ADMIN_PASSWORD_HASH` | 비어 있음 | `MULTICA_BOOTSTRAP_ADMIN_PASSWORD`의 대안: 미리 생성한 bcrypt 해시(cost 12) |
 | `RATE_LIMIT_AUTH_REGISTER` | `20` | IP당 분당 초대 링크 가입 요청 수 |
 
 ## 첨부 파일 저장소
