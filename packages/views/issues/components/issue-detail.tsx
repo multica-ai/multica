@@ -633,9 +633,9 @@ function ActivityBlock({
   entries: TimelineEntry[];
   expanded: boolean;
   onToggle: () => void;
-  // Trailing block only: when true, the body shows only the most recent
-  // LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT entries with the older ones folded
-  // behind a "Show N more activities" inline toggle.
+  // Blocks that open by default (trailing / squad handoff): when true, the
+  // body shows only the most recent LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT entries
+  // with the older ones folded behind a "Show N more activities" toggle.
   truncateOlder: boolean;
   showOlder: boolean;
   onToggleShowOlder: () => void;
@@ -2050,7 +2050,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return null;
   }, [timelineView.groups]);
   // Squad handoffs say who holds the issue between comments, so their blocks
-  // open by default like the trailing one.
+  // open by default like the trailing one — and, like it, show only their
+  // latest entries until the reader asks for older ones.
   const handoffActivityGroupIds = useMemo(() => {
     const ids = new Set<string>();
     for (const g of timelineView.groups) {
@@ -2165,13 +2166,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       { expandedResolved, collapsed: new Set(collapsedThreadIds) },
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
-        // Mirrors renderItem: only the trailing block opens by default, and it
-        // shows its latest entries until the reader asks for older ones.
+        // Mirrors renderItem: the trailing block and squad handoff blocks open
+        // by default, and show their latest entries until the reader asks for
+        // older ones.
         activityLines: (itemId) => {
-          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && (itemId === lastActivityGroupId || handoffActivityGroupIds.has(itemId)));
+          const openByDefault = itemId === lastActivityGroupId || handoffActivityGroupIds.has(itemId);
+          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && openByDefault);
           if (!expanded) return 0;
           const count = activityCounts.get(itemId) ?? 0;
-          return itemId === lastActivityGroupId && !showOlderActivityIds.has(itemId)
+          return openByDefault && !showOlderActivityIds.has(itemId)
             ? Math.min(count, LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT) : count;
         },
       },
@@ -3697,12 +3700,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       );
     }
     // activity-group
+    const openByDefault = item.id === lastActivityGroupId || handoffActivityGroupIds.has(item.id);
     const expanded = expandedActivityIds.has(item.id)
       ? true
       : collapsedActivityIds.has(item.id)
         ? false
-        : item.id === lastActivityGroupId || handoffActivityGroupIds.has(item.id);
-    const truncateOlder = item.id === lastActivityGroupId;
+        : openByDefault;
+    // Every block that opens by default shows only its latest entries, so a
+    // long squad handoff block doesn't fill the timeline on every visit.
+    const truncateOlder = openByDefault;
     const showOlder = showOlderActivityIds.has(item.id);
     return (
       <ActivityBlock
