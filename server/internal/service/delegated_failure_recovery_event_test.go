@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -53,16 +54,17 @@ func TestDelegatedFailureRecoveryPublishesAfterRoundDeadline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, seedSvc := seedDelegatedFailureFixture(t)
 			if tc.pendingCoordinator {
-				if _, err := f.pool.Exec(context.Background(), `
-					INSERT INTO agent_task_queue (
-						agent_id, runtime_id, issue_id, status, priority,
-						originator_user_id, accountable_user_id, originator_source,
-						trigger_evidence_kind, trigger_evidence_ref_id, trigger_comment_id
-					)
-					VALUES ($1, $2, $3, 'queued', 0, $4, $4, 'direct_human', 'issue_assignment', $3, $5)`,
-					f.coordinator, f.runtimeID, f.issueID, f.userID, f.sourceTrigger); err != nil {
-					t.Fatalf("seed pending coordinator task: %v", err)
-				}
+				fx := dbfx.New(f.pool, f.workspaceID, f.userID)
+				fx.Task(t, f.coordinator, dbfx.Cols{
+					"runtime_id":              f.runtimeID,
+					"issue_id":                f.issueID,
+					"originator_user_id":      f.userID,
+					"accountable_user_id":     f.userID,
+					"originator_source":       "direct_human",
+					"trigger_evidence_kind":   "issue_assignment",
+					"trigger_evidence_ref_id": f.issueID,
+					"trigger_comment_id":      f.sourceTrigger,
+				})
 			}
 			failedID := f.insertWorkerTask(t, "failed", "comment", 1, 2)
 			target, created, err := seedSvc.ensureDelegatedFailureRecoveryComment(context.Background(), failedID)
