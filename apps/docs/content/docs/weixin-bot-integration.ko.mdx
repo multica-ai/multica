@@ -53,7 +53,7 @@ WeChat 연동은 [커뮤니티가 유지관리](/community-maintained)합니다.
 openssl rand -base64 32
 ```
 
-API 서버의 `MULTICA_WEIXIN_SECRET_KEY` 로 설정하고 서버를 재시작합니다. 모든 레플리카에서 같은 키를 사용하고, 배포 시크릿 및 백업과 함께 보관하세요. 키를 바꾸면 기존 인증 정보를 복호화할 수 없어 Bot을 다시 연결해야 합니다. 키가 없으면 연결 기능이 비활성화됩니다. Docker Compose는 이 변수를 전달합니다.
+API 서버의 `MULTICA_WEIXIN_SECRET_KEY` 로 설정하고 서버를 재시작합니다. 키가 없으면 연결 기능이 비활성화됩니다. Docker Compose는 이 변수를 전달합니다. 모든 레플리카에서 같은 키를 사용하고, 배포 시크릿 및 백업과 함께 보관하세요. 키를 잃어버리거나 바로 교체하면 기존 인증 정보를 복호화할 수 없어 Bot을 다시 연결해야 합니다. 기존 연결을 끊지 않고 키를 순환하려면 이전 키를 `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS`에 설정한 뒤 `server/cmd/rekey_secrets`로 저장된 레코드를 다시 암호화하세요([환경 변수](/environment-variables#external-integrations) 참고).
 
 API 서버는 `ilinkai.weixin.qq.com`, WeChat이 반환하는 `*.weixin.qq.com` 지역 호스트, `novac2c.cdn.weixin.qq.com` 에 HTTPS로 접근할 수 있어야 합니다. 공개 webhook이나 인바운드 터널은 필요 없습니다. 브라우저에는 QR 표시 내용과 상태만 전달하며, Bot 인증 정보와 답변 컨텍스트는 서버에 암호화하여 저장합니다.
 

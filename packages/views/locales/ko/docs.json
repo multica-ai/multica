@@ -70,10 +70,6 @@
   "view_history": "기록 보기",
   "outline": "개요",
   "link_copied": "링크를 복사했습니다",
-  "unavailable": {
-    "title": "이 워크스페이스에서는 문서가 활성화되어 있지 않습니다",
-    "description": "이 워크스페이스에서는 문서가 켜져 있지 않습니다."
-  },
   "comments": {
     "title": "댓글",
     "add": "댓글",
@@ -81,6 +77,7 @@
     "resolved": "해결됨 {{count}}",
     "close": "댓글 닫기",
     "quote_missing": "댓글을 단 텍스트가 변경되었습니다",
+    "quote_changed": "원문 변경됨",
     "reply_placeholder": "답글 또는 @ 멘션…",
     "new_placeholder": "댓글을 추가하거나 @로 멘션하세요...",
     "submit": "댓글",

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
-import type { Attachment, TaskMessagePayload } from "@multica/core/types";
+import type { Attachment, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
@@ -687,6 +688,98 @@ describe("ChatMessageList quick actions", () => {
     );
 
     expect(await screen.findByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+});
+
+describe("ChatMessageList quick action card (#11756)", () => {
+  const action = {
+    label: "Implement it",
+    prompt: "Help me implement this approach",
+    primary: true,
+  };
+
+  function renderWithAction(props: {
+    onQuickAction?: (quickAction: ChatQuickAction) => void;
+    onEditQuickAction?: (quickAction: ChatQuickAction) => void;
+  }) {
+    return render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[{
+              id: "assistant-1",
+              chat_session_id: "session-1",
+              role: "assistant",
+              content: "The plan is ready.",
+              task_id: null,
+              created_at: "2026-07-22T00:00:00Z",
+              quick_actions: [action],
+            }]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={props.onQuickAction ?? vi.fn()}
+            onEditQuickAction={props.onEditQuickAction}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+  }
+
+  async function openCard() {
+    const user = userEvent.setup();
+    await user.hover(await screen.findByRole("button", { name: "Implement it" }));
+    await screen.findByText(action.prompt, {}, { timeout: 2000 });
+    return user;
+  }
+
+  it("shows the full prompt and edits it without sending", async () => {
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    renderWithAction({ onQuickAction, onEditQuickAction });
+
+    const user = await openCard();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(onEditQuickAction).toHaveBeenCalledWith(action);
+    expect(onQuickAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText(action.prompt)).not.toBeInTheDocument());
+  });
+
+  it("sends the full prompt from the card", async () => {
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    renderWithAction({ onQuickAction, onEditQuickAction });
+
+    const user = await openCard();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onQuickAction).toHaveBeenCalledWith(action);
+    expect(onEditQuickAction).not.toHaveBeenCalled();
+  });
+
+  it("still sends on a plain click and edits on shift-click", async () => {
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    renderWithAction({ onQuickAction, onEditQuickAction });
+
+    const pill = await screen.findByRole("button", { name: "Implement it" });
+    fireEvent.click(pill, { shiftKey: true });
+    expect(onEditQuickAction).toHaveBeenCalledWith(action);
+    expect(onQuickAction).not.toHaveBeenCalled();
+
+    fireEvent.click(pill);
+    expect(onQuickAction).toHaveBeenCalledWith(action);
+    expect(onEditQuickAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers only Send where the surface has no composer to edit in", async () => {
+    const onQuickAction = vi.fn();
+    renderWithAction({ onQuickAction });
+
+    await openCard();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Implement it" }), { shiftKey: true });
+    expect(onQuickAction).toHaveBeenCalledWith(action);
   });
 });
 

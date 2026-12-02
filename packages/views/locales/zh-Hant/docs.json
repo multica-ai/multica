@@ -70,10 +70,6 @@
   "view_history": "查看歷史",
   "outline": "大綱",
   "link_copied": "連結已複製",
-  "unavailable": {
-    "title": "此工作區尚未啟用知識庫",
-    "description": "目前工作區尚未開啟知識庫。"
-  },
   "comments": {
     "title": "評論",
     "add": "評論",
@@ -81,6 +77,7 @@
     "resolved": "已解決 {{count}}",
     "close": "關閉評論",
     "quote_missing": "原文已修改，找不到劃線位置",
+    "quote_changed": "原文已修改",
     "reply_placeholder": "回覆，或 @ 某人…",
     "new_placeholder": "新增評論，或 @ 提及某人...",
     "submit": "評論",

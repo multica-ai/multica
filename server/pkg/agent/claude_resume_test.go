@@ -29,10 +29,11 @@ func TestClaudeResumeIgnoresResultOfReRunInterruptedTurn(t *testing.T) {
 	}
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	runVariant := func(variant string, pool *WarmSessionPool, prompt, resumeID string) Result {
+	runVersion := func(variant, cliVersion string, pool *WarmSessionPool, prompt, resumeID string) Result {
 		t.Helper()
 		cfg := Config{
 			ExecutablePath: self,
+			CLIVersion:     cliVersion,
 			Logger:         discard,
 			Env: map[string]string{
 				"CLAUDE_FAKE_MODE":           "resume_interrupted_turn",
@@ -61,6 +62,10 @@ func TestClaudeResumeIgnoresResultOfReRunInterruptedTurn(t *testing.T) {
 		for range sess.Messages {
 		}
 		return <-sess.Result
+	}
+	runVariant := func(variant string, pool *WarmSessionPool, prompt, resumeID string) Result {
+		t.Helper()
+		return runVersion(variant, "", pool, prompt, resumeID)
 	}
 	run := func(pool *WarmSessionPool, prompt, resumeID string) Result {
 		t.Helper()
@@ -113,6 +118,65 @@ func TestClaudeResumeIgnoresResultOfReRunInterruptedTurn(t *testing.T) {
 			t.Fatalf("turn took %s; the error result was ignored until timeout", elapsed)
 		}
 	})
+
+	// Resuming a session whose previous process left a background task
+	// behind makes Claude Code finish the task's notification first. Its
+	// result reports no command, and it can arrive before the prompt is even
+	// queued (GH #11810).
+	t.Run("background task notification before the prompt", func(t *testing.T) {
+		pool := NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: 30 * time.Second, MaxIdle: 4, Logger: discard})
+		defer pool.Close()
+
+		r1 := runVersion("orphan_notification", "2.1.332 (Claude Code)", pool, "first message", "claude-resumed")
+		if r1.Status != "completed" || r1.Output != "reply to first message" {
+			t.Fatalf("resumed turn result = %+v, want the reply to its own prompt", r1)
+		}
+		r2 := runVersion("orphan_notification", "2.1.332 (Claude Code)", pool, "second message", r1.SessionID)
+		if r2.Status != "completed" || r2.Output != "reply to second message" {
+			t.Fatalf("warm turn result = %+v, want the reply to its own prompt", r2)
+		}
+
+		r := runVersion("orphan_notification", "2.1.332 (Claude Code)", nil, "first message", "claude-resumed")
+		if r.Status != "completed" || r.Output != "reply to first message" {
+			t.Fatalf("one-shot turn result = %+v, want the reply to its own prompt", r)
+		}
+	})
+
+	// Without a known version, the prompt's own queued event is what shows
+	// the CLI will report the prompt starting.
+	t.Run("notification after the prompt is queued, unknown version", func(t *testing.T) {
+		r := runVariant("orphan_after_queued", nil, "first message", "claude-resumed")
+		if r.Status != "completed" || r.Output != "reply to first message" {
+			t.Fatalf("resumed turn result = %+v, want the reply to its own prompt", r)
+		}
+	})
+
+	// An empty result is a valid answer once the turn's own command started.
+	t.Run("empty reply to the own command", func(t *testing.T) {
+		start := time.Now()
+		r := runVersion("empty_reply", "2.1.332 (Claude Code)", nil, "/compact", "claude-resumed")
+		if r.Status != "completed" || r.Output != "" {
+			t.Fatalf("turn result = %+v, want a completed empty reply", r)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("turn took %s; the empty result was ignored until timeout", elapsed)
+		}
+	})
+}
+
+func TestClaudeReportsCommandLifecycle(t *testing.T) {
+	for version, want := range map[string]bool{
+		"2.1.206 (Claude Code)": true,
+		"2.1.332 (Claude Code)": true,
+		"2.2.0":                 true,
+		"2.1.205 (Claude Code)": false,
+		"":                      false,
+		"dev":                   false,
+	} {
+		if got := claudeReportsCommandLifecycle(version); got != want {
+			t.Errorf("claudeReportsCommandLifecycle(%q) = %v, want %v", version, got, want)
+		}
+	}
 }
 
 // runFakeClaudeResumeInterruptedTurn mirrors the frames Claude Code 2.1.325
@@ -179,6 +243,15 @@ func runFakeClaudeResumeInterruptedTurn() {
 		return id, text
 	}
 	command := func(id, prompt string, n int) {
+		if variant == "empty_reply" {
+			lifecycle(id, "started")
+			if !hook(fmt.Sprintf("ups-%d", n), "UserPromptSubmit") {
+				os.Exit(33)
+			}
+			emit(map[string]any{"type": "result", "subtype": "success", "result": "", "is_error": false})
+			lifecycle(id, "completed")
+			return
+		}
 		if variant == "cancelled_fold" {
 			lifecycle(id, "started")
 			if !hook(fmt.Sprintf("ups-%d", n), "UserPromptSubmit") {
@@ -218,7 +291,16 @@ func runFakeClaudeResumeInterruptedTurn() {
 	} else {
 		queued = append(queued, first)
 	}
-	if slices.Contains(os.Args, "--resume") && variant == "folded" {
+	// Claude Code 2.1.332 resuming a session whose background shell was cut
+	// off: the notification's result follows the initialize reply, with no
+	// command_lifecycle event.
+	orphanNotification := func() {
+		emit(map[string]any{"type": "system", "subtype": "task_notification", "status": "stopped"})
+		emit(map[string]any{"type": "result", "subtype": "success", "result": "", "is_error": false})
+	}
+	if slices.Contains(os.Args, "--resume") && variant == "orphan_notification" {
+		orphanNotification()
+	} else if slices.Contains(os.Args, "--resume") && variant == "folded" {
 		lifecycle("re-run-of-cut-off-turn", "started")
 		if !hook("ups-0", "UserPromptSubmit") {
 			os.Exit(32)
@@ -235,7 +317,7 @@ func runFakeClaudeResumeInterruptedTurn() {
 		lifecycle(id, "completed")
 		emit(map[string]any{"type": "result", "subtype": "success", "result": "reply to " + text, "is_error": false})
 		lifecycle("re-run-of-cut-off-turn", "completed")
-	} else if slices.Contains(os.Args, "--resume") {
+	} else if slices.Contains(os.Args, "--resume") && variant == "" {
 		command("re-run-of-cut-off-turn", "Continue from where you left off.", 0)
 	}
 	for n := 1; ; n++ {
@@ -248,6 +330,10 @@ func runFakeClaudeResumeInterruptedTurn() {
 		id, text := promptOf(prompt)
 		if id != "" {
 			lifecycle(id, "queued")
+		}
+		// Without an initialize handshake 2.1.332 reads the prompt first.
+		if variant == "orphan_after_queued" && n == 1 {
+			orphanNotification()
 		}
 		command(id, text, n)
 	}

@@ -39,8 +39,8 @@ SELECT * FROM workspace_mcp_server
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: CreateWorkspaceMcpServer :one
-INSERT INTO workspace_mcp_server (workspace_id, name, config, created_by)
-VALUES ($1, $2, $3, $4)
+INSERT INTO workspace_mcp_server (workspace_id, name, config, created_by, config_sealed)
+VALUES ($1, $2, $3, $4, sqlc.narg('config_sealed')::bytea)
 RETURNING *;
 
 -- name: UpdateWorkspaceMcpServer :one
@@ -49,7 +49,10 @@ RETURNING *;
 -- the agents that use it.
 UPDATE workspace_mcp_server SET
     name = COALESCE(sqlc.narg('name'), name),
-    config = COALESCE(sqlc.narg('config'), config),
+    -- config is written as a pair when set_config is true; a sealed write
+    -- stores NULL plaintext, which COALESCE could not express.
+    config = CASE WHEN sqlc.narg('set_config')::bool THEN sqlc.narg('config')::jsonb ELSE config END,
+    config_sealed = CASE WHEN sqlc.narg('set_config')::bool THEN sqlc.narg('config_sealed')::bytea ELSE config_sealed END,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
@@ -66,7 +69,7 @@ DELETE FROM agent_mcp_server WHERE server_id = $1;
 -- name: ListAgentMcpServers :many
 -- Every workspace server bound to this agent, enabled or not, for the agent
 -- settings list. `enabled` comes from the binding.
-SELECT s.id, s.workspace_id, s.name, s.config, s.created_at, s.updated_at, ams.enabled
+SELECT s.id, s.workspace_id, s.name, s.config, s.config_sealed, s.created_at, s.updated_at, ams.enabled
 FROM workspace_mcp_server s
 JOIN agent_mcp_server ams ON ams.server_id = s.id
 WHERE ams.agent_id = $1
@@ -76,7 +79,7 @@ ORDER BY s.name ASC;
 -- Claim path: only bound AND enabled servers reach the runtime. An unbound
 -- workspace server is invisible to this agent — creating one gives it to
 -- nobody until someone adds it here.
-SELECT s.name, s.config
+SELECT s.name, s.workspace_id, s.config, s.config_sealed
 FROM workspace_mcp_server s
 JOIN agent_mcp_server ams ON ams.server_id = s.id
 WHERE ams.agent_id = $1 AND ams.enabled = TRUE

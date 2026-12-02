@@ -4,11 +4,6 @@ Docs are the workspace knowledge base: Markdown documents in a folder tree,
 edited live by people in the app while you work on them. `multica doc` reads
 and writes the same docs the app shows.
 
-Docs can be turned off for a deployment. Then every `multica doc` command,
-`doc list` included, fails with the generic permission error; `--debug` shows
-the server's `docs_disabled` code. Tell the person Docs are not available here
-instead of retrying.
-
 ## Read first
 
 ```bash
@@ -57,9 +52,9 @@ with it. Moves and folder commands do not take it.
 
 Reviewers leave feedback as comment threads anchored to doc text. Before
 revising a doc someone reviewed, run `multica doc comment list <doc-id>`.
-Resolved threads are hidden unless you pass `--include-resolved`; each root
-comment's `anchor_quote` is the text it was left on, and `--output json` has
-the full comment text.
+Resolved threads are hidden unless you pass `--include-resolved` or
+`--thread`; each root comment's `anchor_quote` is the text it was left on,
+and `--output json` has the full comment text.
 
 You can reply in an existing thread:
 
