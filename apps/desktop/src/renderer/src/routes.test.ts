@@ -1,4 +1,4 @@
-import type { RouteObject } from "react-router-dom";
+import { matchRoutes, type RouteObject } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { parseTabSubject } from "@multica/core/paths";
 import { appRoutes } from "./routes";
@@ -29,4 +29,11 @@ describe("appRoutes titles", () => {
   it("finds the workspace routes", () => {
     expect(workspacePaths.length).toBeGreaterThan(20);
   });
+
+  it.each(["/acme/docs", "/acme/docs/folders/f1", "/acme/docs/d1", "/acme/docs/d1/history"])(
+    "does not match the retired knowledge base route %s",
+    (url) => {
+      expect(matchRoutes(appRoutes, url)).toBeNull();
+    },
+  );
 });
