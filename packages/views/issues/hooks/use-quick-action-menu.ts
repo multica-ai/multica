@@ -151,7 +151,8 @@ export function resolveIssueSlashSkills(
       !canAssignAgentToIssue(agent, { userId, role: memberRole }).allowed
     ) continue;
     for (const skill of agent.skills) {
-      if (skill.enabled === false || seenSkillIds.has(skill.id)) continue;
+      // A restricted skill can't be picked by someone who can't open it.
+      if (skill.enabled === false || skill.restricted || seenSkillIds.has(skill.id)) continue;
       seenSkillIds.add(skill.id);
       skills.push(skill);
     }

@@ -719,11 +719,6 @@ export interface Agent {
   service_tier?: string;
   owner_id: string | null;
   skills: AgentSkillSummary[];
-  /**
-   * Bound skills the viewer cannot see, left out of `skills`. Older servers
-   * omit it; read it through `restrictedSkillCount`.
-   */
-  restricted_skill_count?: number;
   /** Runtime-local skills this agent must not inherit. Older servers omit it. */
   disabled_runtime_skills?: DisabledRuntimeSkill[];
   created_at: string;
@@ -770,6 +765,11 @@ export interface AgentSkillSummary {
   description: string;
 	/** Older servers omit this field; consumers must treat that as enabled. */
 	enabled?: boolean;
+	/**
+	 * The viewer can't open this skill: only its id and name are sent. The
+	 * agent still uses it; whoever manages the agent can toggle or remove it.
+	 */
+	restricted?: boolean;
 }
 
 export interface CreateAgentRequest {

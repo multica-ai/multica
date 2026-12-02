@@ -89,6 +89,9 @@ type SkillSummaryResponse struct {
 	UpdatedAt   string   `json:"updated_at"`
 	Visibility  string   `json:"visibility"`
 	VisibleTo   []string `json:"visible_to"`
+	// Restricted is set on agent-scoped responses for a skill the viewer may
+	// not open; such a summary carries only its id, name and enabled flag.
+	Restricted bool `json:"restricted,omitempty"`
 	// Enabled is only populated for agent-scoped skill responses. Workspace
 	// skill lists describe the skill itself, so they omit assignment state.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -109,9 +112,12 @@ type AgentSkillSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
-	// restricted marks a skill only specific members may view, which a
-	// workspace-wide broadcast drops (broadcastAgentResponse).
-	restricted bool
+	// Restricted marks a skill the viewer may not open: only its name is
+	// shown, so whoever manages the agent can still see and remove it.
+	Restricted bool `json:"restricted,omitempty"`
+	// membersOnly marks a skill only specific members may view; a
+	// workspace-wide broadcast shows it as restricted to everyone.
+	membersOnly bool
 }
 
 type SkillFileResponse struct {
@@ -3046,19 +3052,29 @@ func (h *Handler) publishSkillFilesChanged(r *http.Request, resp SkillWithFilesR
 
 // --- Agent-Skill junction ---
 
-// agentSkillSummaries lists an agent's skills (enabled or not) that viewer
-// can see.
+// agentSkillSummaries lists an agent's skills (enabled or not) as viewer
+// sees them: a skill viewer may not open keeps only its id, name and enabled
+// flag, marked restricted.
 func agentSkillSummaries(rows []db.ListAgentSkillSummariesRow, viewer skillViewer) []SkillSummaryResponse {
 	resp := make([]SkillSummaryResponse, 0, len(rows))
 	for _, s := range rows {
+		enabled := s.Enabled
 		if !viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+			resp = append(resp, SkillSummaryResponse{
+				ID:          uuidToString(s.ID),
+				WorkspaceID: uuidToString(s.WorkspaceID),
+				Name:        s.Name,
+				Visibility:  s.Visibility,
+				VisibleTo:   []string{},
+				Restricted:  true,
+				Enabled:     &enabled,
+			})
 			continue
 		}
 		summary := skillSummaryToResponse(
 			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
 			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo,
 		)
-		enabled := s.Enabled
 		summary.Enabled = &enabled
 		resp = append(resp, summary)
 	}
@@ -3085,9 +3101,8 @@ func (h *Handler) ListAgentSkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agentSkillSummaries(skills, viewer))
 }
 
-// SetAgentSkills replaces the agent's skills with the requested set. Bindings
-// to skills the caller cannot see are kept, with their enabled flag: the
-// caller could not have chosen to remove them.
+// SetAgentSkills replaces the agent's skills with the requested set. A skill
+// the caller cannot see may stay only if it is already bound.
 func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -3128,21 +3143,7 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
-	current, err := qtx.ListAgentSkillSummaries(r.Context(), agent.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
-		return
-	}
-	hidden := []pgtype.UUID{}
-	for _, s := range current {
-		if !viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
-			hidden = append(hidden, s.ID)
-		}
-	}
-	if err := qtx.RemoveAgentSkillsExcept(r.Context(), db.RemoveAgentSkillsExceptParams{
-		AgentID: agent.ID,
-		KeepIds: hidden,
-	}); err != nil {
+	if err := qtx.RemoveAllAgentSkills(r.Context(), agent.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear agent skills")
 		return
 	}
@@ -3250,22 +3251,8 @@ func (h *Handler) SetAgentSkillEnabled(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
 		return
 	}
-	skill, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
-		ID:          skillID,
-		WorkspaceID: agent.WorkspaceID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "agent skill not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update agent skill")
-		return
-	}
-	if !viewer.canViewSkill(skillAccessOf(skill)) {
-		writeSkillAccessDenied(w)
-		return
-	}
+	// Toggling an existing binding is allowed whether or not the caller can
+	// see the skill: it changes only what their agent loads.
 	rows, err := h.Queries.SetAgentSkillEnabled(r.Context(), db.SetAgentSkillEnabledParams{
 		AgentID: agent.ID,
 		SkillID: skillID,
@@ -3314,9 +3301,14 @@ func (h *Handler) RemoveAgentSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 // validateAgentSkillIDsInWorkspace answers 404 for a requested skill outside
-// the agent's workspace or one the caller cannot see, so binding cannot be
-// used to learn about a skill.
+// the agent's workspace, or one the caller cannot see that is not already
+// bound to the agent: a caller can keep such a binding but not create one.
 func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *http.Request, agent db.Agent, skillUUIDs []pgtype.UUID, viewer skillViewer) bool {
+	boundIDs, err := h.Queries.ListAgentSkillIDs(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
+		return false
+	}
 	seen := map[string]struct{}{}
 	for _, skillID := range skillUUIDs {
 		key := uuidToString(skillID)
@@ -3328,7 +3320,7 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 			ID:          skillID,
 			WorkspaceID: agent.WorkspaceID,
 		})
-		if err != nil || !viewer.canViewSkill(skillAccessOf(skill)) {
+		if err != nil || !(viewer.canViewSkill(skillAccessOf(skill)) || slices.Contains(boundIDs, skillID)) {
 			writeError(w, http.StatusNotFound, "skill not found")
 			return false
 		}
@@ -3337,8 +3329,8 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 }
 
 // writeUpdatedAgentSkills answers with the agent's skills as viewer sees them
-// and tells the workspace the agent changed. The broadcast carries only the
-// skills every member may view.
+// and tells the workspace the agent changed. The broadcast shows every
+// members-only skill as restricted.
 func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request, agent db.Agent, viewer skillViewer) {
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agent.ID)
 	if err != nil {

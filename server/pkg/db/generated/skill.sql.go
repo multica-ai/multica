@@ -972,20 +972,12 @@ func (q *Queries) RemoveAgentSkill(ctx context.Context, arg RemoveAgentSkillPara
 	return err
 }
 
-const removeAgentSkillsExcept = `-- name: RemoveAgentSkillsExcept :exec
-DELETE FROM agent_skill
-WHERE agent_id = $1 AND NOT (skill_id = ANY($2::uuid[]))
+const removeAllAgentSkills = `-- name: RemoveAllAgentSkills :exec
+DELETE FROM agent_skill WHERE agent_id = $1
 `
 
-type RemoveAgentSkillsExceptParams struct {
-	AgentID pgtype.UUID   `json:"agent_id"`
-	KeepIds []pgtype.UUID `json:"keep_ids"`
-}
-
-// Replaces an agent's skill set while keeping the bindings in keep_ids, which
-// the caller could not see and so could not have meant to remove.
-func (q *Queries) RemoveAgentSkillsExcept(ctx context.Context, arg RemoveAgentSkillsExceptParams) error {
-	_, err := q.db.Exec(ctx, removeAgentSkillsExcept, arg.AgentID, arg.KeepIds)
+func (q *Queries) RemoveAllAgentSkills(ctx context.Context, agentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, removeAllAgentSkills, agentID)
 	return err
 }
 

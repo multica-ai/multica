@@ -308,6 +308,8 @@
     "live_draft": "Configuración del agente",
     "live_draft_hint": "Puedes editar el borrador directamente.",
     "duplicate_env_notice": "Se copian las instrucciones, las skills y los argumentos de comando. Las variables de entorno, los servidores MCP y la config de runtime local de la máquina no.",
+    "duplicate_restricted_skills_notice_one": "No se copia {{count}} skill restringida porque no tienes acceso a ella.",
+    "duplicate_restricted_skills_notice_other": "No se copian {{count}} skills restringidas porque no tienes acceso a ellas.",
     "duplicate_runtime_reset_notice": "El runtime original no está disponible, así que esta copia se ejecuta en otro. El modelo, el nivel de razonamiento y la velocidad se limpiaron porque solo se aplican al runtime en el que se eligieron.",
     "create_and_add": "Crear y añadir al squad",
     "creating": "Creando agente…",
@@ -694,9 +696,7 @@
       "add_dialog_confirm_other": "Añadir {{count}} skills",
       "add_dialog_cancel": "Cancelar",
       "add_failed_toast": "No se ha podido añadir la skill",
-      "restricted_count_one": "{{count}} skill restringida",
-      "restricted_count_other": "{{count}} skills restringidas",
-      "restricted_hint": "Este agente las sigue usando, pero no tienes acceso."
+      "restricted_hint": "Este agente la sigue usando, pero no tienes acceso."
     },
     "activity": {
       "status": {

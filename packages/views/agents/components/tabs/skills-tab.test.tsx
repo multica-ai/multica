@@ -170,29 +170,21 @@ describe("SkillsTab", () => {
     expect(screen.getByText(/Assign a local runtime/i)).toBeInTheDocument();
   });
 
-  it("counts bound skills the viewer can't see in one row instead of listing them", async () => {
+  it("lists a restricted skill by name without opening it, and keeps it toggleable and removable", async () => {
     renderSkillsTab({
-      skills: [{ id: "skill-1", name: "Review changes", description: "", enabled: true }],
-      restricted_skill_count: 2,
+      skills: [
+        { id: "skill-1", name: "Review changes", description: "", enabled: true },
+        { id: "skill-2", name: "Pricing playbook", description: "", enabled: true, restricted: true },
+      ],
     });
 
-    const row = await screen.findByTestId("restricted-skills-row");
-    expect(row).toHaveTextContent("2 restricted skills");
-    expect(row).toHaveTextContent("This agent still uses them, but you don't have access.");
+    const row = await screen.findByTestId("restricted-skill-row");
+    expect(row).toHaveTextContent("Pricing playbook");
+    expect(row).toHaveTextContent("This agent still uses it, but you don't have access.");
+    expect(row.closest("button")).toBeNull();
+    expect(screen.getByRole("switch", { name: /Pricing playbook/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pricing playbook/ })).toBeInTheDocument();
     expect(screen.getByText("Review changes")).toBeInTheDocument();
-  });
-
-  it("shows the restricted row instead of the empty state when every bound skill is hidden", async () => {
-    renderSkillsTab({ skills: [], restricted_skill_count: 1 });
-
-    expect(await screen.findByTestId("restricted-skills-row")).toHaveTextContent("1 restricted skill");
-    expect(screen.queryByText(enAgents.tab_body.skills.empty_title)).toBeNull();
-  });
-
-  it("shows no restricted row when an older server omits the count", async () => {
-    renderSkillsTab();
-    await screen.findByText("Assigned to agent");
-    expect(screen.queryByTestId("restricted-skills-row")).toBeNull();
   });
 
   it("disables an assigned skill without removing it", async () => {

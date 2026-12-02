@@ -117,7 +117,7 @@ multica skill update <skill-id> --visibility members --visible-to <user-id>
 ```
 
 - O criador da skill e os `owner` e `admin` do espaço de trabalho sempre a veem. Os outros membros só veem uma skill limitada a membros específicos se estiverem na lista dela; para os demais, ela não aparece na lista de skills nem nos seletores de skills, e um link para ela informa que eles não têm acesso.
-- Os agentes continuam usando todas as skills adicionadas a eles. Na página de um agente, membros que não veem uma das skills dele veem, no lugar, a quantidade de skills restritas. Eles não podem adicionar essa skill a um agente, mas podem removê-la de um agente que gerenciam.
+- Os agentes continuam usando todas as skills adicionadas a eles. Na página de um agente, membros que não veem uma das skills dele veem apenas o nome dela, marcado com um cadeado. Eles não podem abrir essa skill nem adicioná-la a um agente, mas podem desativá-la ou removê-la de um agente que gerenciam. Ao duplicar um agente, as skills que você não vê não são copiadas.
 - Uma execução de agente pode ler uma skill restrita pela CLI quando a skill foi adicionada a esse agente, ou quando a pessoa que iniciou a execução e o proprietário do agente podem vê-la.
 - Um membro que sai do espaço de trabalho é removido da lista de todas as skills.
 

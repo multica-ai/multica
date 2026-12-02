@@ -142,12 +142,9 @@ type AgentResponse struct {
 	// ToolDetailsVisibility is who can read the inputs and outputs of the
 	// agent's tool calls in its run logs: "everyone" who can see the run, or
 	// "restricted" to the agent's owner and workspace owners/admins.
-	ToolDetailsVisibility string              `json:"tool_details_visibility"`
-	OwnerID               *string             `json:"owner_id"`
-	Skills                []AgentSkillSummary `json:"skills"`
-	// RestrictedSkillCount is how many of the agent's skills (enabled or
-	// not) are left out of Skills because the viewer may not see them.
-	RestrictedSkillCount  int                    `json:"restricted_skill_count"`
+	ToolDetailsVisibility string                 `json:"tool_details_visibility"`
+	OwnerID               *string                `json:"owner_id"`
+	Skills                []AgentSkillSummary    `json:"skills"`
 	DisabledRuntimeSkills []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
 	CreatedAt             string                 `json:"created_at"`
 	UpdatedAt             string                 `json:"updated_at"`
@@ -1286,21 +1283,10 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	skillMap := map[string][]AgentSkillSummary{}
-	restrictedSkills := map[string]int{}
 	for _, row := range skillRows {
 		agentID := uuidToString(row.AgentID)
 		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		if !skillViewer.canViewSkill(access) {
-			restrictedSkills[agentID]++
-			continue
-		}
-		skillMap[agentID] = append(skillMap[agentID], AgentSkillSummary{
-			ID:          uuidToString(row.ID),
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     row.Enabled,
-			restricted:  access.restricted(),
-		})
+		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -1346,7 +1332,6 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		if skills, ok := skillMap[resp.ID]; ok {
 			resp.Skills = skills
 		}
-		resp.RestrictedSkillCount = restrictedSkills[resp.ID]
 		// Agent actors NEVER see mcp_config secrets, even when their host's
 		// PAT would normally satisfy the owner/admin role gate. Otherwise an
 		// agent running under an owner's daemon could read other agents'
@@ -2023,11 +2008,9 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 // broadcast copy.
 func broadcastAgentResponse(resp AgentResponse) AgentResponse {
 	out := resp
-	// Every member receives the broadcast, so it carries only the skills
-	// every member may view.
-	var hidden int
-	out.Skills, hidden = publicAgentSkills(resp.Skills)
-	out.RestrictedSkillCount += hidden
+	// Every member receives the broadcast, so members-only skills show only
+	// their names.
+	out.Skills = publicAgentSkills(resp.Skills)
 	redactMcpConfig(&out)
 	redactComposioToolkitAllowlist(&out)
 	// Belt-and-suspenders: agentToResponse already masks gateway.token on
@@ -2861,8 +2844,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // attachAgentSkills populates resp.Skills from the agent_skill junction
-// table for the given agent, as the request may see them, and counts the
-// rest in resp.RestrictedSkillCount. agentToResponse zeros the field;
+// table for the given agent, as the request may see them (see
+// agentSkillSummaryFor). agentToResponse zeros the field;
 // mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
 func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
@@ -2877,24 +2860,12 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 	if err != nil {
 		return err
 	}
-	out := make([]AgentSkillSummary, 0, len(skills))
-	restricted := 0
-	for _, s := range skills {
+	out := make([]AgentSkillSummary, len(skills))
+	for i, s := range skills {
 		access := skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)
-		if !viewer.canViewSkill(access) {
-			restricted++
-			continue
-		}
-		out = append(out, AgentSkillSummary{
-			ID:          uuidToString(s.ID),
-			Name:        s.Name,
-			Description: s.Description,
-			Enabled:     s.Enabled,
-			restricted:  access.restricted(),
-		})
+		out[i] = agentSkillSummaryFor(viewer, access, s.Name, s.Description, s.Enabled)
 	}
 	resp.Skills = out
-	resp.RestrictedSkillCount = restricted
 	return nil
 }
 

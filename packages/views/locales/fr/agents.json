@@ -333,6 +333,8 @@
     "live_draft": "Configuration de l'agent",
     "live_draft_hint": "Vous pouvez modifier le brouillon directement.",
     "duplicate_env_notice": "Les instructions, les skills et les arguments de commande sont copiés. Les variables d'environnement, les serveurs MCP et la configuration de runtime locale à la machine ne le sont pas.",
+    "duplicate_restricted_skills_notice_one": "{{count}} skill restreint n'est pas copié, car vous n'y avez pas accès.",
+    "duplicate_restricted_skills_notice_other": "{{count}} skills restreints ne sont pas copiés, car vous n'y avez pas accès.",
     "duplicate_runtime_reset_notice": "Le runtime d'origine est indisponible : cette copie s'exécute donc sur un autre. Le modèle, le niveau de réflexion et la vitesse ont été effacés car ils ne valent que pour le runtime sur lequel ils ont été choisis.",
     "create_agent": "Créer l'agent",
     "create_and_add": "Créer et ajouter au squad",
@@ -719,9 +721,7 @@
       "add_dialog_confirm_other": "Ajouter {{count}} skills",
       "add_dialog_cancel": "Annuler",
       "add_failed_toast": "Échec de l'ajout du skill",
-      "restricted_count_one": "{{count}} skill restreint",
-      "restricted_count_other": "{{count}} skills restreints",
-      "restricted_hint": "Cet agent les utilise toujours, mais vous n'y avez pas accès."
+      "restricted_hint": "Cet agent l'utilise toujours, mais vous n'y avez pas accès."
     },
     "activity": {
       "status": {

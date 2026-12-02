@@ -200,11 +200,8 @@ WHERE agent_id = $1 AND skill_id = $2;
 DELETE FROM agent_skill
 WHERE agent_id = $1 AND skill_id = $2;
 
--- name: RemoveAgentSkillsExcept :exec
--- Replaces an agent's skill set while keeping the bindings in keep_ids, which
--- the caller could not see and so could not have meant to remove.
-DELETE FROM agent_skill
-WHERE agent_id = @agent_id AND NOT (skill_id = ANY(@keep_ids::uuid[]));
+-- name: RemoveAllAgentSkills :exec
+DELETE FROM agent_skill WHERE agent_id = $1;
 
 -- name: ListAgentSkillIDs :many
 -- Every skill bound to the agent, enabled or not.

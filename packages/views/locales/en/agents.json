@@ -333,6 +333,8 @@
     "live_draft": "Agent configuration",
     "live_draft_hint": "You can edit the draft directly.",
     "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not.",
+    "duplicate_restricted_skills_notice_one": "{{count}} restricted skill isn't copied because you don't have access to it.",
+    "duplicate_restricted_skills_notice_other": "{{count}} restricted skills aren't copied because you don't have access to them.",
     "duplicate_runtime_reset_notice": "The original runtime is unavailable, so this copy runs on another one. Model, thinking level and speed were cleared because they only apply to the runtime they were chosen on.",
     "create_agent": "Create agent",
     "create_and_add": "Create & add to squad",
@@ -719,9 +721,7 @@
       "add_dialog_confirm_other": "Add {{count}} skills",
       "add_dialog_cancel": "Cancel",
       "add_failed_toast": "Failed to add skill",
-      "restricted_count_one": "{{count}} restricted skill",
-      "restricted_count_other": "{{count}} restricted skills",
-      "restricted_hint": "This agent still uses them, but you don't have access."
+      "restricted_hint": "This agent still uses it, but you don't have access."
     },
     "activity": {
       "status": {

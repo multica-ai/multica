@@ -401,18 +401,34 @@ func skillAccessOfSummary(id, createdBy pgtype.UUID, visibility string, visibleT
 	return skillAccess{ID: id, CreatedBy: createdBy, Visibility: visibility, VisibleTo: visibleTo}
 }
 
-// publicAgentSkills is an agent's skill list as a workspace-wide broadcast
-// may carry it: without the skills only specific members may view, counted
-// in the returned number instead.
-func publicAgentSkills(skills []AgentSkillSummary) ([]AgentSkillSummary, int) {
-	out := make([]AgentSkillSummary, 0, len(skills))
-	hidden := 0
-	for _, s := range skills {
-		if s.restricted {
-			hidden++
-			continue
-		}
-		out = append(out, s)
+// agentSkillSummaryFor is one of an agent's skills as viewer sees it. A
+// skill viewer may not open keeps its name, so whoever manages the agent can
+// still see and remove it, but not its description.
+func agentSkillSummaryFor(viewer skillViewer, access skillAccess, name, description string, enabled bool) AgentSkillSummary {
+	summary := AgentSkillSummary{
+		ID:          uuidToString(access.ID),
+		Name:        name,
+		Description: description,
+		Enabled:     enabled,
+		membersOnly: access.restricted(),
 	}
-	return out, hidden
+	if !viewer.canViewSkill(access) {
+		summary.Description = ""
+		summary.Restricted = true
+	}
+	return summary
+}
+
+// publicAgentSkills is an agent's skill list as a workspace-wide broadcast
+// may carry it: every members-only skill shown as restricted.
+func publicAgentSkills(skills []AgentSkillSummary) []AgentSkillSummary {
+	out := make([]AgentSkillSummary, len(skills))
+	for i, s := range skills {
+		if s.membersOnly {
+			s.Description = ""
+			s.Restricted = true
+		}
+		out[i] = s
+	}
+	return out
 }

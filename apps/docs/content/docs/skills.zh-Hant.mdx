@@ -117,7 +117,7 @@ multica skill update <skill-id> --visibility members --visible-to <user-id>
 ```
 
 - skill 的建立者和工作區 `owner`、`admin` 始終可以檢視。僅限指定成員的 skill，其他成員只有在名單上才能看到；不在名單上的成員在 skill 列表和 skill 選擇器中看不到它，開啟它的連結會提示沒有存取權限。
-- AI 代理會繼續使用加入給它的所有 skill。在 AI 代理頁面上，看不到其中某個 skill 的成員只會看到受限 skill 的數量。他們不能把這樣的 skill 加入給 AI 代理，但可以把它從自己管理的 AI 代理上移除。
+- AI 代理會繼續使用加入給它的所有 skill。在 AI 代理頁面上，看不到其中某個 skill 的成員只會看到它的名稱，並帶有鎖形標記。他們不能開啟這樣的 skill，也不能把它加入給 AI 代理，但可以在自己管理的 AI 代理上停用或移除它。複製 AI 代理時，你看不到的 skill 不會被複製。
 - AI 代理執行時，如果該 skill 已加入給這個 AI 代理，或者觸發執行的人和 AI 代理的擁有者都能檢視它，就可以透過 CLI 讀取這個受限 skill。
 - 成員離開工作區時，會從所有 skill 的名單中移除。
 

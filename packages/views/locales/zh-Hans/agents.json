@@ -320,6 +320,7 @@
     "live_draft": "智能体配置",
     "live_draft_hint": "可直接修改草稿。",
     "duplicate_env_notice": "指令、skill 和命令行参数会被复制。环境变量、MCP 服务器和本机运行时配置不会复制。",
+    "duplicate_restricted_skills_notice_other": "有 {{count}} 个受限 skill 你没有访问权限，不会被复制。",
     "duplicate_runtime_reset_notice": "原运行时当前不可用，副本已改用其他运行时。模型、思考等级和速度只在所选运行时上有效，因此已被清空。",
     "create_agent": "创建智能体",
     "create_and_add": "创建并加入小队",
@@ -697,8 +698,7 @@
       "add_dialog_confirm_other": "添加 {{count}} 个 skill",
       "add_dialog_cancel": "取消",
       "add_failed_toast": "添加 skill 失败",
-      "restricted_count_other": "{{count}} 个受限 skill",
-      "restricted_hint": "该智能体仍在使用它们，但你没有访问权限。"
+      "restricted_hint": "智能体仍会使用它，但你没有访问权限。"
     },
     "activity": {
       "status": {

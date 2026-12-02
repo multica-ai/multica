@@ -15,7 +15,7 @@ export interface SkillAccessChange {
  * the skill's content on the same page is never saved with it.
  *
  * Patches the detail and list caches from the response, then refetches the
- * list and agents: an agent's `skills` and `restricted_skill_count` are
+ * list and agents: an agent's `skills` (and which of them are restricted) are
  * computed per viewer and move with the list.
  */
 export function useUpdateSkillAccess(wsId: string) {

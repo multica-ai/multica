@@ -556,8 +556,7 @@
       "add_dialog_confirm_other": "스킬 {{count}}개 추가",
       "add_dialog_cancel": "취소",
       "add_failed_toast": "스킬을 추가하지 못했습니다",
-      "restricted_count_other": "제한된 스킬 {{count}}개",
-      "restricted_hint": "이 에이전트는 계속 사용하지만 회원님은 접근 권한이 없습니다."
+      "restricted_hint": "이 에이전트는 계속 사용하지만 회원님에게는 접근 권한이 없습니다."
     },
     "activity": {
       "status": {
@@ -938,6 +937,7 @@
     "live_draft": "에이전트 설정",
     "live_draft_hint": "초안을 직접 수정할 수 있습니다.",
     "duplicate_env_notice": "지침, 스킬, 명령 인수는 복사됩니다. 환경 변수, MCP 서버, 머신 로컬 런타임 설정은 복사되지 않습니다.",
+    "duplicate_restricted_skills_notice_other": "접근 권한이 없는 제한된 스킬 {{count}}개는 복사되지 않습니다.",
     "duplicate_runtime_reset_notice": "원래 런타임을 사용할 수 없어 이 복사본은 다른 런타임에서 실행됩니다. 모델, 추론 수준, 속도는 선택한 런타임에서만 유효하므로 초기화되었습니다.",
     "create_agent": "에이전트 만들기",
     "create_and_add": "만들고 스쿼드에 추가",

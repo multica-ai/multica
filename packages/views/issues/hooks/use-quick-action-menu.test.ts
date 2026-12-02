@@ -162,6 +162,7 @@ describe("resolveIssueSlashSkills", () => {
     const allowed = agent("allowed", [
       skill("enabled"),
       skill("disabled", { enabled: false }),
+      skill("restricted", { restricted: true }),
     ]);
     const archivedSquadLeader = agent("squad-leader", [skill("archived-squad-skill")]);
     const assignee = agent("assignee", [skill("assignee-skill")]);

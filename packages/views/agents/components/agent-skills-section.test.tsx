@@ -28,21 +28,22 @@ function renderSection(agent: Partial<Agent>) {
 afterEach(cleanup);
 
 describe("AgentSkillsSection restricted skills", () => {
-  it("counts skills the viewer can't see next to the visible ones", () => {
+  it("shows a restricted skill by name with a lock and keeps it removable", () => {
     renderSection({
-      skills: [{ id: "skill-1", name: "review", description: "" }],
-      restricted_skill_count: 2,
+      skills: [
+        { id: "skill-1", name: "review", description: "" },
+        { id: "skill-2", name: "pricing-playbook", description: "", restricted: true },
+      ],
     });
     expect(screen.getByText("review")).toBeInTheDocument();
-    expect(screen.getByText("2 restricted skills")).toBeInTheDocument();
     expect(
-      screen.getByLabelText("2 restricted skills. This agent still uses them, but you don't have access."),
+      screen.getByLabelText("pricing-playbook. This agent still uses it, but you don't have access."),
     ).toBeInTheDocument();
-    expect(screen.queryByText("No skills assigned")).toBeNull();
+    expect(screen.getByRole("button", { name: /pricing-playbook/ })).toBeInTheDocument();
   });
 
-  it("shows only visible skills when nothing is hidden", () => {
+  it("marks nothing restricted for skills the viewer can open", () => {
     renderSection({ skills: [{ id: "skill-1", name: "review", description: "" }] });
-    expect(screen.queryByText(/restricted skill/)).toBeNull();
+    expect(screen.queryByLabelText(/don't have access/)).toBeNull();
   });
 });

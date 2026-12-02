@@ -352,10 +352,10 @@ func TestSkillAccessReleaseSwitch(t *testing.T) {
 	updateSkillAs(t, testUserID, skill.ID, map[string]any{"visibility": "members"}).Want(http.StatusOK)
 }
 
-// An agent's skills are shown as the viewer may see them, with the rest
-// counted; a manager who cannot see a binding cannot add it and does not
-// lose it by replacing the set.
-func TestAgentSkillsHideRestrictedSkills(t *testing.T) {
+// An agent's skills are shown as the viewer may see them: a skill the
+// viewer cannot open keeps only its name, marked restricted. A manager who
+// cannot see a binding cannot create it, but can keep, toggle and remove it.
+func TestAgentSkillsShowRestrictedSkillsByName(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -364,6 +364,8 @@ func TestAgentSkillsHideRestrictedSkills(t *testing.T) {
 	hidden := createRestrictedSkillAs(t, creator)
 	var open SkillWithFilesResponse
 	createSkillAs(t, creator, map[string]any{"content": "open"}).Want(http.StatusCreated).JSON(&open)
+	var unbound SkillWithFilesResponse
+	createSkillAs(t, creator, map[string]any{"content": "unbound", "visibility": "members"}).Want(http.StatusCreated).JSON(&unbound)
 
 	agentID := dbfx.Agent(t, "skill-access-agent-"+uuid.NewString()[:8], handlerTestRuntimeID(t), testutil.Cols{"owner_id": manager})
 	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, false), ($1, $3, true)`, agentID, hidden.ID, open.ID)
@@ -375,54 +377,56 @@ func TestAgentSkillsHideRestrictedSkills(t *testing.T) {
 		testutil.Call(t, testHandler.GetAgent, withURLParam(newRequestAs(userID, http.MethodGet, "/api/agents/"+agentID, nil), "id", agentID)).Want(http.StatusOK).JSON(&resp)
 		return resp
 	}
-	skillIDs := func(skills []AgentSkillSummary) []string {
-		ids := []string{}
-		for _, s := range skills {
-			ids = append(ids, s.ID)
+	wantSkills := func(where string, skills []AgentSkillSummary, restrictedID string) {
+		t.Helper()
+		if len(skills) != 2 {
+			t.Fatalf("%s: skills = %+v, want both bindings", where, skills)
 		}
-		return ids
+		for _, s := range skills {
+			restricted := s.ID == restrictedID
+			if s.Restricted != restricted || s.Name == "" || (restricted && s.Description != "") {
+				t.Fatalf("%s: skill %+v, want restricted=%v with a name and no description when restricted", where, s, restricted)
+			}
+		}
 	}
-	if got := getAgent(manager); !slices.Equal(skillIDs(got.Skills), []string{open.ID}) || got.RestrictedSkillCount != 1 {
-		t.Fatalf("manager sees skills %v restricted %d, want [%s] and 1", skillIDs(got.Skills), got.RestrictedSkillCount, open.ID)
-	}
-	if got := getAgent(testUserID); len(got.Skills) != 2 || got.RestrictedSkillCount != 0 {
-		t.Fatalf("owner sees skills %v restricted %d, want both and 0", skillIDs(got.Skills), got.RestrictedSkillCount)
-	}
+	wantSkills("manager get", getAgent(manager).Skills, hidden.ID)
+	wantSkills("owner get", getAgent(testUserID).Skills, "")
 	var listed []AgentResponse
 	testutil.Call(t, testHandler.ListAgents, newRequestAs(manager, http.MethodGet, "/api/agents", nil)).Want(http.StatusOK).JSON(&listed)
 	for _, a := range listed {
-		if a.ID == agentID && (!slices.Equal(skillIDs(a.Skills), []string{open.ID}) || a.RestrictedSkillCount != 1) {
-			t.Fatalf("list: manager sees skills %v restricted %d", skillIDs(a.Skills), a.RestrictedSkillCount)
+		if a.ID == agentID {
+			wantSkills("manager list", a.Skills, hidden.ID)
 		}
 	}
 	var agentSkills []SkillSummaryResponse
 	testutil.Call(t, testHandler.ListAgentSkills, withURLParam(newRequestAs(manager, http.MethodGet, "/api/agents/"+agentID+"/skills", nil), "id", agentID)).Want(http.StatusOK).JSON(&agentSkills)
-	if len(agentSkills) != 1 || agentSkills[0].ID != open.ID {
-		t.Fatalf("agent skills for manager = %+v, want only the workspace skill", agentSkills)
+	for _, s := range agentSkills {
+		if s.ID == hidden.ID && (!s.Restricted || s.Name == "" || s.Description != "" || s.CreatedBy != nil || s.Enabled == nil || *s.Enabled) {
+			t.Fatalf("restricted agent skill for manager = %+v, want name and enabled flag only", s)
+		}
+	}
+	if len(agentSkills) != 2 {
+		t.Fatalf("agent skills for manager = %+v, want both bindings", agentSkills)
 	}
 
 	agentReq := func(method, path string, body any, params ...string) *http.Request {
 		return withURLParams(newRequestAs(manager, method, path, body), params...)
 	}
 	// Binding a skill the caller cannot see answers like a missing skill.
-	testutil.Call(t, testHandler.AddAgentSkills, agentReq(http.MethodPost, "/api/agents/"+agentID+"/skills/add", map[string]any{"skill_ids": []string{hidden.ID}}, "id", agentID)).Want(http.StatusNotFound)
-	testutil.Call(t, testHandler.SetAgentSkills, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills", map[string]any{"skill_ids": []string{hidden.ID}}, "id", agentID)).Want(http.StatusNotFound)
-	wantSkillAccessDenied(t, testutil.Call(t, testHandler.SetAgentSkillEnabled, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills/"+hidden.ID+"/enabled", map[string]any{"enabled": true}, "id", agentID, "skillId", hidden.ID)))
+	testutil.Call(t, testHandler.AddAgentSkills, agentReq(http.MethodPost, "/api/agents/"+agentID+"/skills/add", map[string]any{"skill_ids": []string{unbound.ID}}, "id", agentID)).Want(http.StatusNotFound)
+	testutil.Call(t, testHandler.SetAgentSkills, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills", map[string]any{"skill_ids": []string{hidden.ID, unbound.ID}}, "id", agentID)).Want(http.StatusNotFound)
 
-	// Replacing the set keeps the hidden binding and its enabled flag.
-	var after []SkillSummaryResponse
-	testutil.Call(t, testHandler.SetAgentSkills, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills", map[string]any{"skill_ids": []string{}}, "id", agentID)).Want(http.StatusOK).JSON(&after)
-	if len(after) != 0 {
-		t.Fatalf("set response = %+v, want no visible skills", after)
-	}
-	var enabled bool
-	if err := testPool.QueryRow(context.Background(), `SELECT enabled FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, agentID, hidden.ID).Scan(&enabled); err != nil || enabled {
-		t.Fatalf("hidden binding after set: enabled=%v err=%v, want kept and disabled", enabled, err)
+	// An existing hidden binding can be toggled and kept when replacing the set.
+	testutil.Call(t, testHandler.SetAgentSkillEnabled, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills/"+hidden.ID+"/enabled", map[string]any{"enabled": true}, "id", agentID, "skillId", hidden.ID)).Want(http.StatusOK)
+	testutil.Call(t, testHandler.SetAgentSkills, agentReq(http.MethodPut, "/api/agents/"+agentID+"/skills", map[string]any{"skill_ids": []string{hidden.ID}}, "id", agentID)).Want(http.StatusOK)
+	var n int
+	testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, agentID, hidden.ID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("hidden binding after keeping it in the set: %d rows, want 1", n)
 	}
 
 	// Removing works on a binding the caller cannot see.
 	testutil.Call(t, testHandler.RemoveAgentSkill, agentReq(http.MethodDelete, "/api/agents/"+agentID+"/skills/"+hidden.ID, nil, "id", agentID, "skillId", hidden.ID)).Want(http.StatusOK)
-	var n int
 	testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_skill WHERE agent_id = $1`, agentID).Scan(&n)
 	if n != 0 {
 		t.Fatalf("bindings after remove = %d, want 0", n)
@@ -497,8 +501,8 @@ func TestRemovingMemberPrunesSkillVisibleTo(t *testing.T) {
 	}
 }
 
-// Workspace-wide realtime never carries a restricted skill: its events name
-// it by id only, and agent payloads leave it out.
+// Workspace-wide realtime never carries a restricted skill's content: its
+// events name it by id only, and agent payloads show only its name.
 func TestRestrictedSkillRealtimePayloads(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -554,8 +558,8 @@ func TestRestrictedSkillRealtimePayloads(t *testing.T) {
 	}
 	for _, skills := range agentSkills {
 		for _, s := range skills {
-			if s.ID == skill.ID {
-				t.Fatal("agent:status carried the restricted skill")
+			if s.ID == skill.ID && (!s.Restricted || s.Description != "") {
+				t.Fatalf("agent:status carried the restricted skill unmasked: %+v", s)
 			}
 		}
 	}

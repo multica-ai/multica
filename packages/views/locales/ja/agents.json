@@ -556,8 +556,7 @@
       "add_dialog_confirm_other": "スキル {{count}} 件を追加",
       "add_dialog_cancel": "キャンセル",
       "add_failed_toast": "スキルを追加できませんでした",
-      "restricted_count_other": "制限付きスキル {{count}} 件",
-      "restricted_hint": "このエージェントは引き続き使用しますが、あなたにはアクセス権がありません。"
+      "restricted_hint": "このエージェントは引き続き使いますが、あなたにはアクセス権がありません。"
     },
     "activity": {
       "status": {
@@ -938,6 +937,7 @@
     "live_draft": "エージェント設定",
     "live_draft_hint": "下書きは直接編集できます。",
     "duplicate_env_notice": "指示、スキル、コマンド引数がコピーされます。環境変数、MCP サーバー、マシンローカルのランタイム設定はコピーされません。",
+    "duplicate_restricted_skills_notice_other": "アクセス権のない制限付きスキル {{count}} 件はコピーされません。",
     "duplicate_runtime_reset_notice": "元のランタイムが利用できないため、このコピーは別のランタイムで実行されます。モデル・思考レベル・速度は選択したランタイムでのみ有効なため、クリアされました。",
     "create_agent": "エージェントを作成",
     "create_and_add": "作成してスクワッドに追加",
