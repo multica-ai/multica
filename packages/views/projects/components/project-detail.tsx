@@ -592,7 +592,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
 
   const detailContent = (
-    <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 flex-1 flex-col">
+    <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {tab !== "issues" ? (
         <>
           <ProjectOverviewHeader
@@ -653,7 +653,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Sheet sidebar. Keeping ResizablePanelGroup mounted (even with the handle
   // hidden) still intercepts touch scrolling on mobile.
   const projectPage = isMobile ? (
-    <div data-mc="object-page" data-type="project" className="flex min-h-0 flex-1">
+    <div data-mc="object-page" data-type="project" data-testid="project-mobile-page" className="flex min-h-0 min-w-0 flex-1">
       {detailContent}
       {mobileSidebar}
     </div>

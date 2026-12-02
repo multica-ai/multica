@@ -756,6 +756,7 @@ describe("ProjectDetail mobile layout", () => {
 
     expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
     expect(screen.queryByTestId("project-resizable-handle")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-page").className).toContain("min-w-0");
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-mobile-sidebar-sheet")).toHaveAttribute("data-open", "false");
