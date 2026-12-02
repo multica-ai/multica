@@ -439,6 +439,37 @@ foreach ($case in $composeCases) {
     }
 }
 
+# ---------------------------------------------------------------------------
+# 6. A pinned CLI version is resolved locally and never calls GitHub
+# ---------------------------------------------------------------------------
+$pinCases = @(
+    @{ Label = "bare version"; Pin = "0.3.2"; Expected = "v0.3.2" }
+    @{ Label = "v-prefixed version"; Pin = "v0.3.2"; Expected = "v0.3.2" }
+)
+foreach ($case in $pinCases) {
+    $result = & {
+        Invoke-Expression $definitions
+        function Invoke-RestMethod { throw "GitHub release lookup must not run for a pinned install" }
+        $env:MULTICA_CLI_VERSION = $case.Pin
+        Get-LatestVersion
+    }
+    if ($result -ne $case.Expected) {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: expected '$($case.Expected)' got '$result'"
+    }
+}
+Remove-Item Env:MULTICA_CLI_VERSION -ErrorAction SilentlyContinue
+
+$unpinnedResult = & {
+    Invoke-Expression $definitions
+    function Invoke-RestMethod { return [pscustomobject]@{ tag_name = "v0.4.0" } }
+    Remove-Item Env:MULTICA_CLI_VERSION -ErrorAction SilentlyContinue
+    Remove-Item Env:MULTICA_RELEASE_DOWNLOAD_BASE_URL -ErrorAction SilentlyContinue
+    Get-LatestVersion
+}
+if ($unpinnedResult -ne "v0.4.0") {
+    Fail-Test "Get-LatestVersion without a pin: expected the public release tag, got '$unpinnedResult'"
+}
+
 Remove-Item $runnerScript -Force -ErrorAction SilentlyContinue
 Write-Host "install.ps1 tests passed" -ForegroundColor Green
 # The expected-failure cases leave the last child's exit code in $LASTEXITCODE,

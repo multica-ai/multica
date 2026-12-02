@@ -841,8 +841,139 @@ test_with_server_uses_compose_published_ports
 test_with_server_fails_when_compose_port_is_unavailable
 test_with_server_refuses_ports_already_in_use
 test_with_server_port_preflight_allows_free_and_own_ports
+# A static mirror serves the archive and checksums.txt. The installer must
+# download both from MULTICA_RELEASE_DOWNLOAD_BASE_URL, verify the SHA-256,
+# skip Homebrew, and never contact GitHub.
+test_mirror_install_verifies_checksums_without_github() {
+  local tmp os arch sha
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  mkdir -p "$tmp/stub-bin" "$tmp/install-bin" "$tmp/payload"
+  cat >"$tmp/payload/multica" <<'STUB'
+#!/usr/bin/env bash
+echo "multica v0.3.2 (commit: test)"
+STUB
+  chmod +x "$tmp/payload/multica"
+  tar -czf "$tmp/multica.tar.gz" -C "$tmp/payload" multica
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha=$(sha256sum "$tmp/multica.tar.gz" | awk '{print $1}')
+  else
+    sha=$(shasum -a 256 "$tmp/multica.tar.gz" | awk '{print $1}')
+  fi
+
+  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  arch=$(uname -m)
+  case "$arch" in
+    x86_64) arch="amd64" ;;
+    aarch64|arm64) arch="arm64" ;;
+  esac
+
+  cat >"$tmp/stub-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+out="" url=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o)
+      out="$2"
+      shift 2
+      ;;
+    -*)
+      shift
+      ;;
+    *)
+      url="$1"
+      shift
+      ;;
+  esac
+done
+printf '%s\n' "$url" >>"$MULTICA_TEST_CURL_LOG"
+case "$url" in
+  *checksums.txt)
+    printf '%s  multica-cli-0.3.2-%s-%s.tar.gz\n' "$MULTICA_TEST_SHA" "$MULTICA_TEST_OS" "$MULTICA_TEST_ARCH" >"$out"
+    ;;
+  *.tar.gz)
+    cp "$MULTICA_TEST_ARCHIVE" "$out"
+    ;;
+  *)
+    echo "unexpected mirror URL: $url" >&2
+    exit 22
+    ;;
+esac
+STUB
+  chmod +x "$tmp/stub-bin/curl"
+
+  if ! PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
+    MULTICA_BIN_DIR="$tmp/install-bin" \
+    MULTICA_TEST_ARCHIVE="$tmp/multica.tar.gz" \
+    MULTICA_TEST_SHA="$sha" \
+    MULTICA_TEST_OS="$os" \
+    MULTICA_TEST_ARCH="$arch" \
+    MULTICA_TEST_CURL_LOG="$tmp/curl.log" \
+    MULTICA_RELEASE_DOWNLOAD_BASE_URL="https://mirror.example/releases" \
+    MULTICA_CLI_VERSION="v0.3.2" \
+    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"; then
+    echo "mirror install.sh exited non-zero" >&2
+    cat "$tmp/install.out" >&2 || true
+    cat "$tmp/install.err" >&2 || true
+    return 1
+  fi
+
+  if [[ ! -x "$tmp/install-bin/multica" ]]; then
+    echo "expected mirrored binary at $tmp/install-bin/multica" >&2
+    cat "$tmp/install.out" >&2 || true
+    return 1
+  fi
+  if ! grep -q "configured release source" "$tmp/install.out"; then
+    echo "expected the installer to report the configured release source" >&2
+    cat "$tmp/install.out" >&2 || true
+    return 1
+  fi
+  if ! grep -q "https://mirror.example/releases/v0.3.2/checksums.txt" "$tmp/curl.log"; then
+    echo "expected checksums.txt to come from the mirror" >&2
+    cat "$tmp/curl.log" >&2 || true
+    return 1
+  fi
+  if grep -q "github.com" "$tmp/curl.log"; then
+    echo "mirror install must not contact GitHub" >&2
+    cat "$tmp/curl.log" >&2 || true
+    return 1
+  fi
+}
+
+test_mirror_install_requires_version_pin() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  mkdir -p "$tmp/stub-bin" "$tmp/install-bin"
+  cat >"$tmp/stub-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "unexpected curl call" >&2
+exit 22
+STUB
+  chmod +x "$tmp/stub-bin/curl"
+
+  if PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
+    MULTICA_BIN_DIR="$tmp/install-bin" \
+    MULTICA_RELEASE_DOWNLOAD_BASE_URL="https://mirror.example/releases" \
+    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"; then
+    echo "mirror install without a pin must fail" >&2
+    cat "$tmp/install.out" >&2 || true
+    return 1
+  fi
+  if ! grep -q "MULTICA_CLI_VERSION is required" "$tmp/install.err"; then
+    echo "expected the missing-pin error" >&2
+    cat "$tmp/install.err" >&2 || true
+    return 1
+  fi
+}
+
 test_with_server_stops_on_compose_too_old_for_name
 test_with_server_stops_without_compose_v2
 test_with_server_fails_when_checkout_does_not_land
 test_cli_lookup_failure_does_not_claim_up_to_date
+test_mirror_install_verifies_checksums_without_github
+test_mirror_install_requires_version_pin
 echo "install.sh tests passed"
