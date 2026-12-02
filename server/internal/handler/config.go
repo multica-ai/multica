@@ -162,10 +162,12 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	if h.Storage != nil {
 		config.CdnDomain = h.Storage.CdnDomain()
 	}
-	if hasUser, err := h.Queries.HasAnyUser(r.Context()); err != nil {
-		slog.Warn("failed to read instance setup state", "error", err)
-	} else {
-		config.NeedsSetup = !hasUser
+	if h.Queries != nil {
+		if hasUser, err := h.Queries.HasAnyUser(r.Context()); err != nil {
+			slog.Warn("failed to read instance setup state", "error", err)
+		} else {
+			config.NeedsSetup = !hasUser
+		}
 	}
 	config.AttachmentPublicURL = h.cfg.PublicURL
 	config.CdnSigned = h.CFSigner != nil
