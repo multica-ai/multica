@@ -935,7 +935,14 @@ WHERE id = (
               )
             )
       )
-    ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+    -- Queue aging: every hour a row waits adds priority_aging_per_hour to
+    -- its priority, so a steady stream of newer, higher-priority rows delays
+    -- an older lower-priority row but cannot starve it (#8551, #11621).
+    -- 0 restores strict priority-then-age order. Keep this expression in sync
+    -- with ListQueuedClaimCandidatesByRuntime(s).
+    ORDER BY (atq.priority + sqlc.arg(priority_aging_per_hour)::float8
+                 * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+             atq.created_at ASC, atq.id ASC
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
@@ -2348,7 +2355,7 @@ ORDER BY priority DESC, created_at ASC;
 -- runtime is busy on a long-running task. Backed by the partial index
 -- idx_agent_task_queue_claim_candidates so the warm path is cheap.
 SELECT atq.* FROM agent_task_queue atq
-WHERE atq.runtime_id = $1
+WHERE atq.runtime_id = @runtime_id
   AND atq.status = 'queued'
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
   AND EXISTS (
@@ -2363,7 +2370,12 @@ WHERE atq.runtime_id = $1
             OR r.visibility = 'private'
         )
   )
-ORDER BY atq.priority DESC, atq.created_at ASC;
+-- Same aged ordering as ClaimAgentTask, so the agent whose oldest work has
+-- waited longest is tried first when the daemon has fewer free slots than
+-- agents with queued work.
+ORDER BY (atq.priority + sqlc.arg(priority_aging_per_hour)::float8
+             * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+         atq.created_at ASC;
 
 -- name: CancelSupersededDeferredRetriesForRuntimes :many
 -- Cancels deferred auto-retry rows that a newer active task has already
@@ -2462,7 +2474,7 @@ RETURNING *;
 -- queued claim candidates across every runtime_id in the input set in ONE round
 -- trip, so a daemon can list candidates for all of its runtimes with a single
 -- query instead of one per runtime. Ordering matches the singular query
--- (priority, then FIFO) so the batch claim loop keeps the same fairness. The
+-- (aged priority, then FIFO) so the batch claim loop keeps the same fairness. The
 -- runtime_id filter is served by the partial index
 -- idx_agent_task_queue_claim_candidates; the cross-runtime ORDER BY still needs
 -- a sort step (each runtime's slice is index-ordered, but merging several
@@ -2484,7 +2496,12 @@ WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
             OR r.visibility = 'private'
         )
   )
-ORDER BY atq.priority DESC, atq.created_at ASC;
+-- Same aged ordering as ClaimAgentTask, so the agent whose oldest work has
+-- waited longest is tried first when the daemon has fewer free slots than
+-- agents with queued work.
+ORDER BY (atq.priority + sqlc.arg(priority_aging_per_hour)::float8
+             * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+         atq.created_at ASC;
 
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,

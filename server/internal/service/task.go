@@ -61,6 +61,12 @@ type TaskService struct {
 	// AgentSecrets seals the per-task MCP overlay before it is stored. Nil
 	// keeps it plaintext (no agent secret key configured).
 	AgentSecrets *agentsecret.Codec
+	// PriorityAgingPerHour is added to a queued task's priority for every
+	// hour it has waited when claims pick the next task, so newer
+	// higher-priority work cannot starve older lower-priority work. 0 keeps
+	// strict priority-then-age order. NewTaskService reads it from
+	// MULTICA_TASK_PRIORITY_AGING_PER_HOUR.
+	PriorityAgingPerHour float64
 	// EmptyClaim caches "this runtime has no queued task" so the daemon
 	// poll path can skip a Postgres scan on the steady-state empty case.
 	// Optional — a nil cache disables the fast path and every claim
@@ -338,7 +344,10 @@ func NewTaskService(q *db.Queries, tx TxStarter, hub *realtime.Hub, bus *events.
 	if len(wakeups) > 0 {
 		wakeup = wakeups[0]
 	}
-	return &TaskService{Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup}
+	return &TaskService{
+		Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup,
+		PriorityAgingPerHour: PriorityAgingPerHourFromEnv(),
+	}
 }
 
 var trivialDoneMarkers = []string{
@@ -3947,10 +3956,11 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		t0 = time.Now()
 		reclaimCheckAfter = t0.Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		task, err := qtx.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
-			AgentID:          agentID,
-			RuntimeID:        claimRuntimeID,
-			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
+			AgentID:              agentID,
+			RuntimeID:            claimRuntimeID,
+			PrepareLeaseSecs:     prepareLeaseDuration.Seconds(),
+			RuntimeStaleSecs:     RuntimeClaimFreshnessSeconds,
+			PriorityAgingPerHour: s.PriorityAgingPerHour,
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4116,7 +4126,10 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	preSelectVersion := s.EmptyClaim.CurrentVersion(ctx, runtimeKey)
 
 	t0 := time.Now()
-	tasks, err := s.Queries.ListQueuedClaimCandidatesByRuntime(ctx, runtimeID)
+	tasks, err := s.Queries.ListQueuedClaimCandidatesByRuntime(ctx, db.ListQueuedClaimCandidatesByRuntimeParams{
+		RuntimeID:            runtimeID,
+		PriorityAgingPerHour: s.PriorityAgingPerHour,
+	})
 	listMs = time.Since(t0).Milliseconds()
 	listCount = len(tasks)
 	if err != nil {
@@ -4525,7 +4538,10 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 	}
 
 	// 4. One candidate SELECT across the non-empty set.
-	candidates, err := s.Queries.ListQueuedClaimCandidatesByRuntimes(ctx, nonEmpty)
+	candidates, err := s.Queries.ListQueuedClaimCandidatesByRuntimes(ctx, db.ListQueuedClaimCandidatesByRuntimesParams{
+		RuntimeIds:           nonEmpty,
+		PriorityAgingPerHour: s.PriorityAgingPerHour,
+	})
 	if err != nil {
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_list", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		// Steps 2/6 commit reclaimed/claimed tasks in their own transactions,

@@ -1754,7 +1754,14 @@ WHERE id = (
               )
             )
       )
-    ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+    -- Queue aging: every hour a row waits adds priority_aging_per_hour to
+    -- its priority, so a steady stream of newer, higher-priority rows delays
+    -- an older lower-priority row but cannot starve it (#8551, #11621).
+    -- 0 restores strict priority-then-age order. Keep this expression in sync
+    -- with ListQueuedClaimCandidatesByRuntime(s).
+    ORDER BY (atq.priority + $5::float8
+                 * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+             atq.created_at ASC, atq.id ASC
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
@@ -1762,10 +1769,11 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 `
 
 type ClaimAgentTaskParams struct {
-	PrepareLeaseSecs float64     `json:"prepare_lease_secs"`
-	AgentID          pgtype.UUID `json:"agent_id"`
-	RuntimeID        pgtype.UUID `json:"runtime_id"`
-	RuntimeStaleSecs float64     `json:"runtime_stale_secs"`
+	PrepareLeaseSecs     float64     `json:"prepare_lease_secs"`
+	AgentID              pgtype.UUID `json:"agent_id"`
+	RuntimeID            pgtype.UUID `json:"runtime_id"`
+	RuntimeStaleSecs     float64     `json:"runtime_stale_secs"`
+	PriorityAgingPerHour float64     `json:"priority_aging_per_hour"`
 }
 
 // Claims the next queued task for an agent on one healthy runtime, enforcing
@@ -1785,6 +1793,7 @@ func (q *Queries) ClaimAgentTask(ctx context.Context, arg ClaimAgentTaskParams) 
 		arg.AgentID,
 		arg.RuntimeID,
 		arg.RuntimeStaleSecs,
+		arg.PriorityAgingPerHour,
 	)
 	var i AgentTaskQueue
 	err := row.Scan(
@@ -6563,8 +6572,15 @@ WHERE atq.runtime_id = $1
             OR r.visibility = 'private'
         )
   )
-ORDER BY atq.priority DESC, atq.created_at ASC
+ORDER BY (atq.priority + $2::float8
+             * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+         atq.created_at ASC
 `
+
+type ListQueuedClaimCandidatesByRuntimeParams struct {
+	RuntimeID            pgtype.UUID `json:"runtime_id"`
+	PriorityAgingPerHour float64     `json:"priority_aging_per_hour"`
+}
 
 // Returns rows the runtime is authorized to attempt to claim. Status is restricted to
 // 'queued' (in contrast to ListPendingTasksByRuntime which also includes
@@ -6574,8 +6590,11 @@ ORDER BY atq.priority DESC, atq.created_at ASC
 // ClaimAgentTask, wasting CPU and a SELECT every poll cycle when the
 // runtime is busy on a long-running task. Backed by the partial index
 // idx_agent_task_queue_claim_candidates so the warm path is cheap.
-func (q *Queries) ListQueuedClaimCandidatesByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntime, runtimeID)
+// Same aged ordering as ClaimAgentTask, so the agent whose oldest work has
+// waited longest is tried first when the daemon has fewer free slots than
+// agents with queued work.
+func (q *Queries) ListQueuedClaimCandidatesByRuntime(ctx context.Context, arg ListQueuedClaimCandidatesByRuntimeParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntime, arg.RuntimeID, arg.PriorityAgingPerHour)
 	if err != nil {
 		return nil, err
 	}
@@ -6678,21 +6697,31 @@ WHERE atq.runtime_id = ANY($1::uuid[])
             OR r.visibility = 'private'
         )
   )
-ORDER BY atq.priority DESC, atq.created_at ASC
+ORDER BY (atq.priority + $2::float8
+             * (EXTRACT(EPOCH FROM now() - atq.created_at)::float8 / 3600.0)) DESC,
+         atq.created_at ASC
 `
+
+type ListQueuedClaimCandidatesByRuntimesParams struct {
+	RuntimeIds           []pgtype.UUID `json:"runtime_ids"`
+	PriorityAgingPerHour float64       `json:"priority_aging_per_hour"`
+}
 
 // Batch variant of ListQueuedClaimCandidatesByRuntime (MUL-4257): returns
 // queued claim candidates across every runtime_id in the input set in ONE round
 // trip, so a daemon can list candidates for all of its runtimes with a single
 // query instead of one per runtime. Ordering matches the singular query
-// (priority, then FIFO) so the batch claim loop keeps the same fairness. The
+// (aged priority, then FIFO) so the batch claim loop keeps the same fairness. The
 // runtime_id filter is served by the partial index
 // idx_agent_task_queue_claim_candidates; the cross-runtime ORDER BY still needs
 // a sort step (each runtime's slice is index-ordered, but merging several
 // runtimes' rows into one priority/FIFO order is not). The per-machine
 // candidate set is small, so this is cheap in practice.
-func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, runtimeIds []pgtype.UUID) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntimes, runtimeIds)
+// Same aged ordering as ClaimAgentTask, so the agent whose oldest work has
+// waited longest is tried first when the daemon has fewer free slots than
+// agents with queued work.
+func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, arg ListQueuedClaimCandidatesByRuntimesParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntimes, arg.RuntimeIds, arg.PriorityAgingPerHour)
 	if err != nil {
 		return nil, err
 	}
