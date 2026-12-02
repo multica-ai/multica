@@ -104,6 +104,9 @@
       "unit_price_month": "{{price}} per seat manusia / bulan",
       "unit_price_year_monthly": "{{price}} per seat manusia / bulan, ditagih tahunan",
       "unit_price_year": "{{price}} per seat manusia / tahun",
+      "launch_discount_badge": "Diskon {{percent}}%",
+      "launch_discount_first_year": "Diskon {{percent}}% untuk tahun pertama jika berlangganan sebelum {{date}}",
+      "launch_discount_yearly": "Diskon {{percent}}% jika berlangganan sebelum {{date}}",
       "price_at_checkout": "Anggota manusia aktif dihitung saat checkout. Stripe menampilkan harga per seat dan total akhir sebelum Anda membayar.",
       "recommended": "Direkomendasikan",
       "features": {
@@ -345,6 +348,28 @@
         "after": "Tamu yang sudah ada tetap memiliki aksesnya setelah uji coba. Tamu baru memerlukan Pro atau Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "Bayar per anggota. Agent dan runtime tanpa batas.",
+    "intro": "Multica Cloud kini punya tiga paket: Free, Pro, dan Business. Agent, runtime, dan run yang Anda mulai sendiri tanpa batas di setiap paket.",
+    "trial_title_other": "{{workspace}} dapat mencoba Business gratis selama {{count}} hari",
+    "trial_title_without_name_other": "Workspace ini dapat mencoba Business gratis selama {{count}} hari",
+    "trial_body": "Tanpa kartu. Proyek privat, akses tingkat anggota, dan akun aplikasi tim langsung berfungsi sejak hari pertama.",
+    "unchanged_title": "Tidak ada yang berubah hari ini",
+    "unchanged_body": "Selama beberapa minggu pertama, batas hanya dihitung, tidak diberlakukan. Jika workspace ini melewati batas Free, Anda akan diberi tahu sebelum ada yang dibatasi.",
+    "discount_title_first_year": "Penawaran peluncuran: diskon {{percent}}% untuk tahun pertama",
+    "discount_title_yearly": "Penawaran peluncuran: diskon {{percent}}%",
+    "discount_body": "Berlangganan Pro atau Business tahunan sebelum {{date}}.",
+    "view_plans": "Lihat paket",
+    "later": "Nanti",
+    "start": "Mulai uji coba Business",
+    "started_other": "Uji coba Business {{count}} hari Anda telah dimulai",
+    "unavailable_title": "Workspace ini tidak dapat memulai uji coba",
+    "unavailable_body": "Workspace ini sudah pernah mencoba, atau sudah memiliki paket berbayar.",
+    "failed": "Tidak dapat memulai uji coba. Coba lagi.",
+    "card_title": "Coba Business gratis",
+    "card_description_other": "Business selama {{count}} hari tanpa kartu. Workspace kembali ke Free saat uji coba berakhir."
   },
   "storage_limit": {
     "title": "{{filename}} tidak diunggah",

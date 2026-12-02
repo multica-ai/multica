@@ -102,7 +102,9 @@
     "quick_actions_heading": "Pertanyaan lanjutan",
     "quick_actions_aria": "Lanjutan yang disarankan",
     "quick_actions_regenerate": "Buat ulang saran",
-    "quick_actions_regenerate_failed": "Tidak dapat memuat ulang saran. Silakan coba lagi."
+    "quick_actions_regenerate_failed": "Tidak dapat memuat ulang saran. Silakan coba lagi.",
+    "quick_actions_edit": "Edit",
+    "quick_actions_send": "Kirim"
   },
   "session_history": {
     "untitled": "Tanpa judul",

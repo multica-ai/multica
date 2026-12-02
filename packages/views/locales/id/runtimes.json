@@ -29,8 +29,7 @@
       "other_machine": "Mesin atau server lain",
       "other_machine_hint": "Jalankan dua command di mesin tersebut",
       "cloud_services": "Layanan cloud",
-      "qoder_manage_hint": "Terhubung · kelola koneksi",
-      "cloud_runtime_hint": "Sediakan node cloud yang di-host Multica"
+      "qoder_manage_hint": "Terhubung · kelola koneksi"
     },
     "columns": {
       "name": "Nama",
@@ -262,43 +261,6 @@
     "success_description": "Mesin terhubung. Anda sekarang dapat membuat agent.",
     "view_runtime": "Lihat runtime",
     "create_agent": "Buat agent"
-  },
-  "cloud_runtime": {
-    "action": "Cloud Runtime",
-    "title": "Cloud Runtime",
-    "description": "Buat cloud runtime.",
-    "create_title": "Node baru",
-    "nodes_title": "Node cloud",
-    "refresh": "Segarkan",
-    "nodes_empty": "Tidak ada node cloud",
-    "nodes_failed": "Cloud Runtime tidak tersedia",
-    "nodes_failed_hint": "Tidak dapat memuat node cloud. Coba lagi.",
-    "node_fallback_name": "Node cloud",
-    "create": "Buat node",
-    "creating": "Membuat...",
-    "cancel": "Batal",
-    "toast_created": "Node Cloud Runtime dibuat",
-    "toast_create_failed": "Gagal membuat node Cloud Runtime",
-    "delete": "Hapus node",
-    "delete_confirm": "Apakah Anda yakin ingin menghapus node cloud ini? Tindakan ini tidak dapat dibatalkan.",
-    "toast_deleted": "Node cloud dihapus",
-    "toast_delete_failed": "Gagal menghapus node cloud",
-    "fields": {
-      "name": "Nama",
-      "instance_type": "Jenis instans",
-      "region": "Wilayah",
-      "disk_size": "Ukuran disk (GiB)",
-      "image_id": "ID image (AMI)",
-      "subnet_id": "ID Subnet",
-      "key_name": "Pasangan kunci SSH"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "disk_size_invalid": "Ukuran disk harus berupa bilangan bulat positif"
-    }
   },
   "update": {
     "cli_version_label": "Versi CLI:",
@@ -654,10 +616,6 @@
       "remote": {
         "title": "Mesin lain, dua command",
         "description": "Pasang CLI di server atau komputer lain, lalu jalankan multica setup untuk menghubungkannya."
-      },
-      "cloud": {
-        "title": "Atau gunakan node cloud",
-        "description": "Tidak ingin mengelola mesin? Buat node cloud yang di-host oleh Multica."
       }
     },
     "art": {

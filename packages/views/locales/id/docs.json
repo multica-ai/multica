@@ -70,10 +70,6 @@
   "view_history": "Lihat riwayat",
   "outline": "Kerangka",
   "link_copied": "Tautan disalin",
-  "unavailable": {
-    "title": "Dokumen belum diaktifkan di workspace ini",
-    "description": "Workspace ini belum mengaktifkan Dokumen."
-  },
   "comments": {
     "title": "Komentar",
     "add": "Komentar",

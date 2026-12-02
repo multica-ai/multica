@@ -31,7 +31,8 @@
   "errors": {
     "accept_failed": "Gagal menerima undangan",
     "decline_failed": "Gagal menolak undangan",
-    "member_limit_reached": "{{workspace}} sudah penuh. Tanyakan kepada orang yang mengundang Anda; Anda dapat bergabung setelah ruang kerja di-upgrade."
+    "member_limit_reached": "{{workspace}} sudah penuh. Tanyakan kepada orang yang mengundang Anda; Anda dapat bergabung setelah ruang kerja di-upgrade.",
+    "guest_limit_reached": "{{workspace}} telah mencapai batas tamu. Minta admin menambah seat."
   },
   "join": {
     "no_code": "Kode undangan tidak ditemukan. Gunakan tautan bagikan yang valid.",
@@ -55,6 +56,7 @@
     "seats_unavailable": "Kapasitas anggota tidak dapat diverifikasi. Silakan coba lagi.",
     "full_title": "{{workspace}} sudah penuh",
     "full_description": "Hubungi orang yang mengundang Anda. Tautan ini berfungsi lagi setelah ruang kerja di-upgrade.",
-    "retry": "Coba lagi"
+    "retry": "Coba lagi",
+    "guest_limit_reached": "Workspace ini telah mencapai batas tamu. Minta admin menambah seat."
   }
 }

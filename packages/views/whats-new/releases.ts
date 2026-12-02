@@ -97,6 +97,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escreva documentos com sua equipe e seus agentes",
             body: "Clique em Documentos na barra lateral do app para guardar notas, decisões e procedimentos. Selecione um texto e escolha Comentar para discuti-lo, e mencione um agente com @ para pedir a edição.",
           },
+          id: {
+            title: "Tulis dokumen bersama tim dan agent",
+            body: "Klik Dok di app rail untuk menyimpan catatan, keputusan, dan runbook. Pilih teks lalu pilih Komentar untuk mendiskusikannya, dan @-mention agent di sana untuk menyerahkan penyuntingan kepadanya.",
+          },
         },
       },
     ],
