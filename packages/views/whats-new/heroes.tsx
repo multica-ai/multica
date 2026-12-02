@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
 import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
-import { createShortcutChord, createShortcutSequence } from "@multica/core/shortcuts";
+import { createShortcutChord } from "@multica/core/shortcuts";
 import {
   AlarmClock,
   AppWindow,
@@ -21,7 +21,6 @@ import {
   Folder,
   FolderKanban,
   FolderOpen,
-  Keyboard,
   Laptop,
   MessageSquare,
   Paperclip,
@@ -893,48 +892,6 @@ function DocsArt() {
   );
 }
 
-/* ── Keyboard shortcuts: the ? sheet's Navigation group with G sequences ── */
-
-const SHORTCUT_SHEET_ROWS = [
-  { id: "goInbox", key: "I" },
-  { id: "goIssues", key: "T" },
-  { id: "goProjects", key: "P" },
-] as const;
-
-function ShortcutsArt() {
-  const { t } = useT("settings");
-  return (
-    <>
-      <Surface className="top-5 left-6 w-[19rem]">
-        <div className="flex h-9 items-center gap-2 border-b border-surface-border px-3">
-          <Keyboard className="size-3.5 text-muted-foreground" />
-          <span className="text-label font-medium">{t(($) => $.shortcuts.cheatsheet.title)}</span>
-        </div>
-        <div className="px-1.5 pt-2 pb-10">
-          <div className="px-1.5 pb-1 text-caption font-medium text-muted-foreground">
-            {t(($) => $.shortcuts.cheatsheet.groups.navigation)}
-          </div>
-          {SHORTCUT_SHEET_ROWS.map((row) => (
-            <div key={row.id} className="flex h-7 items-center gap-2 px-1.5 text-label">
-              <span className="min-w-0 flex-1 truncate">{t(($) => $.shortcuts.actions[row.id].label)}</span>
-              <ShortcutKeycaps
-                shortcut={createShortcutSequence("G", createShortcutChord(row.key))}
-                thenLabel={t(($) => $.shortcuts.then)}
-                decorative
-              />
-            </div>
-          ))}
-        </div>
-      </Surface>
-      <div className="absolute top-5 right-5">
-        <Kbd size="md" compact className="text-foreground">
-          ?
-        </Kbd>
-      </div>
-    </>
-  );
-}
-
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -950,4 +907,3 @@ export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTri
 export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
 export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
 export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
-export const SHORTCUTS_HERO: WhatsNewHero = { ground: "orange", Art: ShortcutsArt };
