@@ -204,32 +204,6 @@ func (s *LocalStorage) ListObjects(ctx context.Context, prefix string, fn func([
 	return nil
 }
 
-// ListChildPrefixes lists the directories directly under prefix, which must
-// name a directory ("" or ending in "/").
-func (s *LocalStorage) ListChildPrefixes(_ context.Context, prefix string) ([]string, error) {
-	if prefix != "" && !strings.HasSuffix(prefix, "/") {
-		return nil, fmt.Errorf("local ListChildPrefixes: prefix must end in /: %q", prefix)
-	}
-	dir := filepath.Join(s.uploadDir, filepath.FromSlash(prefix))
-	if !isUnder(s.uploadDir, dir) {
-		return nil, fmt.Errorf("local ListChildPrefixes: prefix escapes upload dir: %q", prefix)
-	}
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var prefixes []string
-	for _, e := range entries {
-		if e.IsDir() {
-			prefixes = append(prefixes, prefix+e.Name()+"/")
-		}
-	}
-	return prefixes, nil
-}
-
 // DeleteObjects deletes each key, then removes any directory the deletes left
 // empty so a purged prefix does not linger as an empty directory.
 func (s *LocalStorage) DeleteObjects(ctx context.Context, keys []string) error {

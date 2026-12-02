@@ -72,9 +72,3 @@ WHERE workspace_id = @workspace_id
 DELETE FROM workspace_object_purge
 WHERE workspace_id = @workspace_id
   AND lease_token = @lease_token;
-
--- name: ListExistingWorkspaceIDs :many
--- Which of ids still name a workspace. The orphaned-object cleanup command
--- uses it to tell a live workspace's prefix from a deleted one's.
-SELECT id FROM workspace
-WHERE id = ANY(@ids::uuid[]);
