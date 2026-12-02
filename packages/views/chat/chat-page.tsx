@@ -159,10 +159,25 @@ export function ChatPage() {
     const current = searchParams.get("session") || null;
     if (live !== current) {
       const base = wsPaths.chat();
+      // Leaving a conversation opened from the compact list (archive, delete,
+      // new chat) returns to the list's own entry instead of overwriting the
+      // conversation entry with a second copy of the list.
+      if (!live && current && backToReturnPath?.(base)) return;
       replace(live ? `${base}?session=${live}` : base);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+
+  // Browser Back can undo the list push before React observes its URL, so
+  // urlSession never changes and the effect above never consumes the pending
+  // selection. Drop it on any traversal so later rows stay selectable.
+  useEffect(() => {
+    const dropPendingSelection = () => {
+      pendingListSelection.current = null;
+    };
+    window.addEventListener("popstate", dropPendingSelection);
+    return () => window.removeEventListener("popstate", dropPendingSelection);
+  }, []);
 
   const listCollapsed = useListColumnCollapsed();
 
