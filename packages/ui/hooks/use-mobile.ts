@@ -7,7 +7,7 @@ const MOBILE_BREAKPOINT = 768
 // screen or a tablet enough reading width for both panes.
 const COMPACT_BREAKPOINT = 768
 
-function useIsBelow(breakpoint: number) {
+function useIsBelowUnresolved(breakpoint: number) {
   const [isBelow, setIsBelow] = React.useState<boolean | undefined>(undefined)
 
   React.useEffect(() => {
@@ -20,7 +20,18 @@ function useIsBelow(breakpoint: number) {
     return () => mql.removeEventListener("change", onChange)
   }, [breakpoint])
 
-  return !!isBelow
+  return isBelow
+}
+
+function useIsBelow(breakpoint: number) {
+  return !!useIsBelowUnresolved(breakpoint)
+}
+
+/** `undefined` until the first layout effect, so SSR and the first client
+ *  render stay aligned. Do not mount a desktop-only layout while this is
+ *  unresolved — `useIsMobile()` is `false` in that window. */
+export function useMobileBreakpoint() {
+  return useIsBelowUnresolved(MOBILE_BREAKPOINT)
 }
 
 export function useIsMobile() {

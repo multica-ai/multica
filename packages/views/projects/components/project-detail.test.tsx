@@ -16,7 +16,7 @@ import { ProjectDetail } from "./project-detail";
 
 const mocks = vi.hoisted(() => ({
   role: "admin",
-  isMobile: false,
+  isMobile: false as boolean | undefined,
   defaultLayout: undefined as Record<string, number> | undefined,
   copyText: vi.fn(),
   copyTextAndHtml: vi.fn(),
@@ -102,7 +102,8 @@ vi.mock("react-resizable-panels", () => ({
 }));
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
-  useIsMobile: () => mocks.isMobile,
+  useIsMobile: () => mocks.isMobile === true,
+  useMobileBreakpoint: () => mocks.isMobile,
 }));
 
 vi.mock("@multica/ui/components/common/emoji-picker", () => ({
@@ -168,9 +169,28 @@ vi.mock("@multica/ui/components/ui/sheet", () => ({
 }));
 
 vi.mock("../../editor", () => ({
-  TitleEditor: ({ defaultValue }: { defaultValue: string }) => (
-    <div>{defaultValue}</div>
-  ),
+  TitleEditor: ({
+    defaultValue,
+    onChange,
+    onBlur,
+  }: {
+    defaultValue: string;
+    onChange?: (value: string) => void;
+    onBlur?: (value: string) => void;
+  }) => {
+    const [value, setValue] = React.useState(defaultValue);
+    return (
+      <input
+        aria-label="Project title"
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          onChange?.(event.target.value);
+        }}
+        onBlur={() => onBlur?.(value)}
+      />
+    );
+  },
   ContentEditor: ({ flushPendingOnUnmount }: { flushPendingOnUnmount?: boolean }) => (
     <div
       data-testid="project-description"
@@ -293,7 +313,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function renderProjectDetail(search = "") {
+function projectDetailTree(search = "") {
   qc.setQueryData(["members"], [{ user_id: "user-1", name: "User One", role: mocks.role }]);
   const adapter: NavigationAdapter = {
     push: mocks.push,
@@ -305,13 +325,17 @@ function renderProjectDetail(search = "") {
     getShareableUrl: mocks.getShareableUrl,
   };
 
-  return renderWithI18n(
+  return (
     <QueryClientProvider client={qc}>
       <NavigationProvider value={adapter}>
         <ProjectDetail projectId={PROJECT.id} />
       </NavigationProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderProjectDetail(search = "") {
+  return renderWithI18n(projectDetailTree(search));
 }
 
 beforeEach(() => {
@@ -747,6 +771,14 @@ describe("ProjectDetail loading skeleton", () => {
     expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
     expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
   });
+
+  it("hides the desktop sidebar placeholder until the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
+  });
 });
 
 describe("ProjectDetail mobile layout", () => {
@@ -782,5 +814,41 @@ describe("ProjectDetail mobile layout", () => {
     expect(screen.getByTestId("project-resizable-handle")).toBeInTheDocument();
     expect(screen.queryByTestId("project-mobile-sidebar-sheet")).not.toBeInTheDocument();
     expect(screen.getByRole("complementary")).toBeInTheDocument();
+  });
+
+  it("does not mount the desktop resizable group until the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-layout-pending")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-handle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-sidebar-sheet")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+  });
+
+  it("keeps an unsaved overview title when crossing the mobile breakpoint", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    expect(input).toHaveValue("Launch Plan");
+    await user.clear(input);
+    await user.type(input, "Draft title");
+    expect(input).toHaveValue("Draft title");
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+
+    expect(screen.getByTestId("project-mobile-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Draft title");
+
+    mocks.isMobile = false;
+    view.rerender(projectDetailTree());
+
+    expect(screen.getByTestId("project-resizable-panel-group")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Draft title");
   });
 });

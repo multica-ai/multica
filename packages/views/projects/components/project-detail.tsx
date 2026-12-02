@@ -44,7 +44,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -102,10 +102,10 @@ export function ProjectDetailSkeleton({
   sidebar?: boolean;
   layoutId?: string;
 } = {}) {
-  const isMobile = useIsMobile();
+  const isMobileViewport = useMobileBreakpoint();
   const { defaultLayout } = useDefaultLayout({ id: layoutId });
   const sidebarOpen =
-    sidebar && !isMobile && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+    sidebar && isMobileViewport === false && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
   const restoredSidebarPercent =
     typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
       ? defaultLayout.sidebar
@@ -296,8 +296,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       },
     );
   };
-  const isMobile = useIsMobile();
+  const isMobileViewport = useMobileBreakpoint();
+  const breakpointReady = isMobileViewport !== undefined;
+  const isMobile = isMobileViewport === true;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setTitleDraft(undefined);
+  }, [projectId]);
 
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
@@ -357,6 +363,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [isMobile]);
 
   const handleToggleSidebar = useCallback(() => {
+    if (!breakpointReady) return;
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -370,7 +377,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -608,7 +615,13 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             </div>
           )}
           {tab === "overview" ? (
-            <ProjectOverviewBody project={project} onUpdate={handleUpdateField} readOnly={guest} />
+            <ProjectOverviewBody
+              project={project}
+              onUpdate={handleUpdateField}
+              titleDraft={titleDraft}
+              onTitleDraftChange={setTitleDraft}
+              readOnly={guest}
+            />
           ) : (
             <ProjectActivityPage projectId={project.id} />
           )}
@@ -652,7 +665,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Match IssueDetail: a narrow viewport gets a plain flex container and a
   // Sheet sidebar. Keeping ResizablePanelGroup mounted (even with the handle
   // hidden) still intercepts touch scrolling on mobile.
-  const projectPage = isMobile ? (
+  // Until the breakpoint is known, skip the desktop group so it cannot flash
+  // or rewrite the saved split at a narrow width. The first render must also
+  // match SSR, so we do not read window here.
+  const projectPage = !breakpointReady ? (
+    <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
+      {detailContent}
+    </div>
+  ) : isMobile ? (
     <div data-mc="object-page" data-type="project" data-testid="project-mobile-page" className="flex min-h-0 min-w-0 flex-1">
       {detailContent}
       {mobileSidebar}
