@@ -719,6 +719,11 @@ export interface Agent {
   service_tier?: string;
   owner_id: string | null;
   skills: AgentSkillSummary[];
+  /**
+   * Bound skills the viewer cannot see, left out of `skills`. Older servers
+   * omit it; read it through `restrictedSkillCount`.
+   */
+  restricted_skill_count?: number;
   /** Runtime-local skills this agent must not inherit. Older servers omit it. */
   disabled_runtime_skills?: DisabledRuntimeSkill[];
   created_at: string;
@@ -983,7 +988,19 @@ export interface SkillSummary {
   enabled?: boolean;
   /** Present on workspace skill lists after a backend that bulk-attaches labels. */
   labels?: Label[];
+  /**
+   * Who can view the skill. The API schema defaults it to "workspace", and
+   * maps unknown values there too; optional only for hand-built values.
+   */
+  visibility?: SkillVisibility;
+  /**
+   * Members picked when `visibility` is "members". Never includes the
+   * creator; workspace owners and admins can view it regardless.
+   */
+  visible_to?: string[];
 }
+
+export type SkillVisibility = "workspace" | "members";
 
 export interface Skill extends SkillSummary {
   content: string;
@@ -1031,6 +1048,8 @@ export interface CreateSkillRequest {
   content?: string;
   config?: Record<string, unknown>;
   files?: { path: string; content: string }[];
+  visibility?: SkillVisibility;
+  visible_to?: string[];
 }
 
 /** Structured body of POST /api/skills/import when uploading an archive. */
@@ -1052,6 +1071,9 @@ export interface UpdateSkillRequest {
   content?: string;
   config?: Record<string, unknown>;
   files?: { path: string; content: string }[];
+  /** "workspace" clears `visible_to`. */
+  visibility?: SkillVisibility;
+  visible_to?: string[];
 }
 
 export interface SetAgentSkillsRequest {

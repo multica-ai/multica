@@ -696,7 +696,9 @@
       "add_dialog_confirm_default": "新增",
       "add_dialog_confirm_other": "新增 {{count}} 個 skill",
       "add_dialog_cancel": "取消",
-      "add_failed_toast": "新增 skill 失敗"
+      "add_failed_toast": "新增 skill 失敗",
+      "restricted_count_other": "{{count}} 個受限技能",
+      "restricted_hint": "該 AI 代理仍在使用它們，但你沒有存取權限。"
     },
     "activity": {
       "status": {

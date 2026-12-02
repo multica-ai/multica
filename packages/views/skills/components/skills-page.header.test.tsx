@@ -250,3 +250,16 @@ describe("SkillsPage header", () => {
     expect(screen.getByTestId("create-dialog")).toHaveTextContent("manual");
   });
 });
+
+describe("SkillsPage restricted skills", () => {
+  it("marks skills only specific members can view, and only those", () => {
+    mocks.skills = [
+      { ...skill("skill-1", "mine-skill", "user-1"), visibility: "members", visible_to: [] },
+      skill("skill-2", "team-skill", "user-2"),
+    ];
+    renderPage();
+    const markers = screen.getAllByRole("img", { name: "Only specific members can view" });
+    expect(markers).toHaveLength(1);
+    expect(markers[0]!.closest("[role='row']")).toHaveTextContent("mine-skill");
+  });
+});

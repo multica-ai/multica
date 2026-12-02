@@ -274,12 +274,21 @@ export function MemberPicker({
   saving,
   onCancel,
   onSave,
+  title,
+  allowEmpty = false,
+  scopeChange = false,
 }: {
   members: Array<{ user_id: string; name: string }>;
   initial: string[];
   saving: boolean;
   onCancel: () => void;
   onSave: (ids: string[]) => void;
+  /** Defaults to the runtime's "Share with members". */
+  title?: string;
+  /** Whether saving nobody is a valid list. */
+  allowEmpty?: boolean;
+  /** Saving also switches the access scope, so an unchanged list still saves. */
+  scopeChange?: boolean;
 }) {
   const { t } = useT("runtimes");
   const { t: tc } = useT("common");
@@ -295,7 +304,7 @@ export function MemberPicker({
   return (
     <div className="flex flex-col">
       <div className="space-y-2 border-b px-3 py-2.5">
-        <p className="text-caption font-medium">{t(($) => $.detail.visibility_members_title)}</p>
+        <p className="text-caption font-medium">{title ?? t(($) => $.detail.visibility_members_title)}</p>
         {members.length >= MEMBER_SEARCH_THRESHOLD ? (
           <Input
             value={query}
@@ -342,7 +351,7 @@ export function MemberPicker({
           type="button"
           size="sm"
           onClick={() => onSave(selected)}
-          disabled={saving || !dirty || selected.length === 0}
+          disabled={saving || (!dirty && !scopeChange) || (!allowEmpty && selected.length === 0)}
           aria-busy={saving}
         >
           {tc(($) => $.save)}

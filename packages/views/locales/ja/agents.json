@@ -555,7 +555,9 @@
       "add_dialog_confirm_default": "追加",
       "add_dialog_confirm_other": "スキル {{count}} 件を追加",
       "add_dialog_cancel": "キャンセル",
-      "add_failed_toast": "スキルを追加できませんでした"
+      "add_failed_toast": "スキルを追加できませんでした",
+      "restricted_count_other": "制限付きスキル {{count}} 件",
+      "restricted_hint": "このエージェントは引き続き使用しますが、あなたにはアクセス権がありません。"
     },
     "activity": {
       "status": {

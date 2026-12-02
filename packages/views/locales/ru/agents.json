@@ -762,7 +762,12 @@
       "add_dialog_cancel": "Отмена",
       "add_failed_toast": "Не удалось добавить навык",
       "add_dialog_confirm_few": "Добавить навыков: {{count}}",
-      "add_dialog_confirm_many": "Добавить навыков: {{count}}"
+      "add_dialog_confirm_many": "Добавить навыков: {{count}}",
+      "restricted_count_one": "{{count}} навык с ограниченным доступом",
+      "restricted_count_few": "{{count}} навыка с ограниченным доступом",
+      "restricted_count_many": "{{count}} навыков с ограниченным доступом",
+      "restricted_count_other": "{{count}} навыка с ограниченным доступом",
+      "restricted_hint": "Агент продолжает их использовать, но у вас нет к ним доступа."
     },
     "activity": {
       "status": {

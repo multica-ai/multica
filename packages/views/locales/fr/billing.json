@@ -289,6 +289,10 @@
       "runtime_member_sharing": {
         "title": "Partager un environnement avec des membres précis est une fonctionnalité Business",
         "description": "\"Privé\" et \"Public\" restent disponibles dans tous les forfaits."
+      },
+      "skill_access_members": {
+        "title": "Limiter qui peut voir un skill est une fonctionnalité Business",
+        "description": "\"Tout le monde\" reste disponible dans tous les forfaits."
       }
     }
   },

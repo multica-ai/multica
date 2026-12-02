@@ -555,7 +555,9 @@
       "add_dialog_confirm_default": "추가",
       "add_dialog_confirm_other": "스킬 {{count}}개 추가",
       "add_dialog_cancel": "취소",
-      "add_failed_toast": "스킬을 추가하지 못했습니다"
+      "add_failed_toast": "스킬을 추가하지 못했습니다",
+      "restricted_count_other": "제한된 스킬 {{count}}개",
+      "restricted_hint": "이 에이전트는 계속 사용하지만 회원님은 접근 권한이 없습니다."
     },
     "activity": {
       "status": {

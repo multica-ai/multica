@@ -283,6 +283,10 @@
       "runtime_member_sharing": {
         "title": "與指定成員共用執行時是 Business 功能",
         "description": "\"私有\"和\"公開\"在所有套餐中都可以使用。"
+      },
+      "skill_access_members": {
+        "title": "限制技能的檢視範圍是 Business 功能",
+        "description": "\"所有人\"在所有套餐中都可以使用。"
       }
     }
   },

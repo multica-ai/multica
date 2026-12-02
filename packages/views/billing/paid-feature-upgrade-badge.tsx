@@ -19,7 +19,7 @@ import { useT } from "../i18n";
 /** Business features whose locked option sits in a picker next to free ones. */
 export type UpgradeBadgeFeature = Extract<
   PaidFeature,
-  "agent_invocation_members" | "runtime_member_sharing"
+  "agent_invocation_members" | "runtime_member_sharing" | "skill_access_members"
 >;
 
 /**

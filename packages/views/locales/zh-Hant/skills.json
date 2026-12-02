@@ -50,7 +50,8 @@
     "source_runtime_unknown": "來自某個執行時",
     "source_clawhub": "來自 ClawHub",
     "source_skills_sh": "來自 Skills.sh",
-    "source_github": "來自 GitHub"
+    "source_github": "來自 GitHub",
+    "restricted_tooltip": "僅指定成員可以檢視"
   },
   "actions": {
     "row_menu": "操作",
@@ -121,6 +122,10 @@
       "title": "未找到該 skill",
       "fallback": "這個 skill 可能已被刪除，或你沒有訪問權限。",
       "back": "返回 Skills"
+    },
+    "no_access": {
+      "title": "你沒有存取該技能的權限",
+      "hint": "請聯絡它的建立者或工作區管理員新增你。"
     },
     "toast_saved": "已儲存 skill",
     "toast_save_failed": "儲存 skill 失敗",
@@ -237,6 +242,26 @@
       "add_description": "新增描述",
       "version": "版本",
       "no_versions": "暫無版本"
+    },
+    "access": {
+      "title": "存取權限",
+      "group_label": "誰可以檢視該技能",
+      "choice": {
+        "workspace": "所有人",
+        "members": "指定成員"
+      },
+      "label": {
+        "workspace": "工作區所有成員",
+        "members": "指定成員"
+      },
+      "picker_title": "誰可以檢視",
+      "members_empty": "僅建立者和管理員",
+      "members_count_other": "{{count}} 位成員",
+      "edit": "編輯",
+      "members_note": "建立者和工作區管理員始終可以檢視。AI 代理會繼續使用它。",
+      "toast_updated": "存取權限已設為{{access}}",
+      "toast_failed": "更新存取權限失敗",
+      "toast_disabled": "目前伺服器不支援限制技能的檢視範圍。"
     }
   },
   "create": {

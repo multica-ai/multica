@@ -289,6 +289,10 @@
       "runtime_member_sharing": {
         "title": "Compartilhar um runtime com membros específicos é um recurso do Business",
         "description": "\"Privado\" e \"Público\" continuam disponíveis em todos os planos."
+      },
+      "skill_access_members": {
+        "title": "Limitar quem pode ver uma skill é um recurso do Business",
+        "description": "\"Todos\" continua disponível em todos os planos."
       }
     }
   },

@@ -50,7 +50,8 @@
     "source_runtime_unknown": "De um runtime",
     "source_clawhub": "Do ClawHub",
     "source_skills_sh": "Do Skills.sh",
-    "source_github": "Do GitHub"
+    "source_github": "Do GitHub",
+    "restricted_tooltip": "Somente membros específicos podem ver"
   },
   "actions": {
     "row_menu": "Ações",
@@ -129,6 +130,10 @@
       "title": "Skill não encontrada",
       "fallback": "Esta skill pode ter sido excluída ou você perdeu o acesso.",
       "back": "Voltar para Skills"
+    },
+    "no_access": {
+      "title": "Você não tem acesso a esta skill",
+      "hint": "Peça ao criador ou a um administrador do espaço de trabalho para adicionar você."
     },
     "toast_saved": "Skill salva",
     "toast_save_failed": "Falha ao salvar skill",
@@ -249,6 +254,27 @@
       "add_description": "Adicionar descrição",
       "version": "Versão",
       "no_versions": "Nenhuma versão ainda"
+    },
+    "access": {
+      "title": "Acesso",
+      "group_label": "Quem pode ver esta skill",
+      "choice": {
+        "workspace": "Todos",
+        "members": "Membros específicos"
+      },
+      "label": {
+        "workspace": "Todo o espaço de trabalho",
+        "members": "Membros específicos"
+      },
+      "picker_title": "Quem pode ver",
+      "members_empty": "Somente o criador e os administradores",
+      "members_count_one": "{{count}} membro",
+      "members_count_other": "{{count}} membros",
+      "edit": "Editar",
+      "members_note": "O criador e os administradores do espaço de trabalho sempre podem vê-la. Os agentes continuam usando-a.",
+      "toast_updated": "Acesso definido como {{access}}",
+      "toast_failed": "Falha ao atualizar o acesso",
+      "toast_disabled": "Este servidor não permite limitar quem pode ver uma skill."
     }
   },
   "create": {

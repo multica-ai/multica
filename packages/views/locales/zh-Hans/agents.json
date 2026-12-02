@@ -696,7 +696,9 @@
       "add_dialog_confirm_default": "添加",
       "add_dialog_confirm_other": "添加 {{count}} 个 skill",
       "add_dialog_cancel": "取消",
-      "add_failed_toast": "添加 skill 失败"
+      "add_failed_toast": "添加 skill 失败",
+      "restricted_count_other": "{{count}} 个受限 skill",
+      "restricted_hint": "该智能体仍在使用它们，但你没有访问权限。"
     },
     "activity": {
       "status": {

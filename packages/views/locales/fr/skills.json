@@ -50,7 +50,8 @@
     "source_runtime_unknown": "Depuis un runtime",
     "source_clawhub": "Depuis ClawHub",
     "source_skills_sh": "Depuis Skills.sh",
-    "source_github": "Depuis GitHub"
+    "source_github": "Depuis GitHub",
+    "restricted_tooltip": "Seuls des membres précis peuvent le voir"
   },
   "actions": {
     "row_menu": "Actions",
@@ -129,6 +130,10 @@
       "title": "Skill introuvable",
       "fallback": "Ce skill a peut-être été supprimé, ou vous avez perdu l'accès.",
       "back": "Retour aux skills"
+    },
+    "no_access": {
+      "title": "Vous n'avez pas accès à ce skill",
+      "hint": "Demandez à son créateur ou à un administrateur de l'espace de travail de vous ajouter."
     },
     "toast_saved": "Skill enregistré",
     "toast_save_failed": "Échec de l'enregistrement du skill",
@@ -249,6 +254,27 @@
       "add_description": "Ajouter une description",
       "version": "Version",
       "no_versions": "Aucune version"
+    },
+    "access": {
+      "title": "Accès",
+      "group_label": "Qui peut voir ce skill",
+      "choice": {
+        "workspace": "Tout le monde",
+        "members": "Membres précis"
+      },
+      "label": {
+        "workspace": "Tout l'espace de travail",
+        "members": "Membres précis"
+      },
+      "picker_title": "Qui peut le voir",
+      "members_empty": "Seuls le créateur et les administrateurs",
+      "members_count_one": "{{count}} membre",
+      "members_count_other": "{{count}} membres",
+      "edit": "Modifier",
+      "members_note": "Le créateur et les administrateurs de l'espace de travail peuvent toujours le voir. Les agents continuent de l'utiliser.",
+      "toast_updated": "Accès défini sur {{access}}",
+      "toast_failed": "Échec de la mise à jour de l'accès",
+      "toast_disabled": "Ce serveur ne permet pas de limiter qui peut voir un skill."
     }
   },
   "create": {

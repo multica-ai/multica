@@ -289,6 +289,10 @@
       "runtime_member_sharing": {
         "title": "Compartir un runtime con miembros concretos es una función de Business",
         "description": "\"Privado\" y \"Público\" siguen disponibles en todos los planes."
+      },
+      "skill_access_members": {
+        "title": "Limitar quién puede ver una skill es una función de Business",
+        "description": "\"Todos\" sigue disponible en todos los planes."
       }
     }
   },

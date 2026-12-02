@@ -283,6 +283,10 @@
       "runtime_member_sharing": {
         "title": "ランタイムを特定のメンバーと共有するのは Business の機能です",
         "description": "\"非公開\" と \"公開\" は、どのプランでも使えます。"
+      },
+      "skill_access_members": {
+        "title": "スキルを閲覧できるユーザーを限定するのは Business の機能です",
+        "description": "\"全員\" は、どのプランでも使えます。"
       }
     }
   },

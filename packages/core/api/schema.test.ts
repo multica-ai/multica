@@ -244,6 +244,26 @@ describe("ApiClient schema fallback", () => {
       expect(res[0]?.labels?.[0]?.resource_type).toBe("skill");
     });
 
+    it("defaults visibility to the whole workspace when an older server omits it", async () => {
+      stubFetchJson([baseSkill]);
+      const [skill] = await new ApiClient("https://api.example.test").listSkills();
+      expect(skill).toMatchObject({ visibility: "workspace", visible_to: [] });
+    });
+
+    it("keeps a member list and reads malformed visibility fields as the defaults", async () => {
+      stubFetchJson([
+        { ...baseSkill, visibility: "members", visible_to: ["user-2"] },
+        { ...baseSkill, id: "skill-2", visibility: "team-only", visible_to: "user-2" },
+        { ...baseSkill, id: "skill-3", visibility: null, visible_to: null },
+      ]);
+      const skills = await new ApiClient("https://api.example.test").listSkills();
+      expect(skills.map((s) => [s.id, s.visibility, s.visible_to])).toEqual([
+        ["skill-1", "members", ["user-2"]],
+        ["skill-2", "workspace", []],
+        ["skill-3", "workspace", []],
+      ]);
+    });
+
     it("catches malformed labels to [] without dropping the skill", async () => {
       stubFetchJson([{ ...baseSkill, labels: [{ nope: true }] }]);
       const client = new ApiClient("https://api.example.test");
@@ -251,6 +271,46 @@ describe("ApiClient schema fallback", () => {
       expect(res).toHaveLength(1);
       expect(res[0]?.id).toBe("skill-1");
       expect(res[0]?.labels).toEqual([]);
+    });
+  });
+
+  describe("getSkill / updateSkill", () => {
+    const skill = {
+      id: "skill-1",
+      workspace_id: "ws-1",
+      name: "review-helper",
+      content: "# Review",
+      files: [],
+    };
+
+    it("defaults the fields older servers omit", async () => {
+      stubFetchJson(skill);
+      await expect(new ApiClient("https://api.example.test").getSkill("skill-1")).resolves.toMatchObject({
+        id: "skill-1",
+        visibility: "workspace",
+        visible_to: [],
+      });
+    });
+
+    it("sends the access change and reads the saved member list back", async () => {
+      stubFetchJson({ ...skill, visibility: "members", visible_to: ["user-2"] });
+      const saved = await new ApiClient("https://api.example.test").updateSkill("skill-1", {
+        visibility: "members",
+        visible_to: ["user-2"],
+      });
+      expect(saved).toMatchObject({ visibility: "members", visible_to: ["user-2"] });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+        method: "PUT",
+        body: JSON.stringify({ visibility: "members", visible_to: ["user-2"] }),
+      });
+    });
+
+    it("fails instead of inventing an id-less skill from a malformed response", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.getSkill("skill-1")).rejects.toThrow("malformed skill");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.updateSkill("skill-1", { name: "x" })).rejects.toThrow("malformed skill");
     });
   });
 

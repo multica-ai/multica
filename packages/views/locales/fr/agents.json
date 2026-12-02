@@ -718,7 +718,10 @@
       "add_dialog_confirm_one": "Ajouter {{count}} skill",
       "add_dialog_confirm_other": "Ajouter {{count}} skills",
       "add_dialog_cancel": "Annuler",
-      "add_failed_toast": "Échec de l'ajout du skill"
+      "add_failed_toast": "Échec de l'ajout du skill",
+      "restricted_count_one": "{{count}} skill restreint",
+      "restricted_count_other": "{{count}} skills restreints",
+      "restricted_hint": "Cet agent les utilise toujours, mais vous n'y avez pas accès."
     },
     "activity": {
       "status": {

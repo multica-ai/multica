@@ -183,7 +183,7 @@ describe("WorkspaceFeaturesSchema", () => {
 });
 
 describe("usePaidFeatureAccess for the Business access and app features", () => {
-  it.each(["agent_invocation_members", "runtime_member_sharing", "team_app_accounts"] as const)(
+  it.each(["agent_invocation_members", "runtime_member_sharing", "team_app_accounts", "skill_access_members"] as const)(
     "resolves %s independently of the other features",
     async (feature) => {
       const { wrapper } = setup(async () => ({ features: { [feature]: "locked", private_projects: "available" }, limits: NO_LIMITS }));

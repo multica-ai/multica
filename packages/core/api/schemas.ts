@@ -4745,6 +4745,10 @@ export const SkillSummarySchema = z.object({
   // whole skill (or the list it lives in). Older backends omit it; the
   // filter treats an empty array as "no labels".
   labels: z.array(LabelSchema).catch([]),
+  // Older backends omit both; an unknown visibility reads as the default so
+  // a newer server cannot hide a skill behind a value this client can't show.
+  visibility: z.enum(["workspace", "members"]).catch("workspace"),
+  visible_to: z.array(z.string()).catch([]),
 }).loose();
 
 export const EMPTY_SKILL_SUMMARY: SkillSummary = {
@@ -4757,6 +4761,8 @@ export const EMPTY_SKILL_SUMMARY: SkillSummary = {
   created_at: "",
   updated_at: "",
   labels: [],
+  visibility: "workspace",
+  visible_to: [],
 };
 
 export const SkillSchema = SkillSummarySchema.extend({

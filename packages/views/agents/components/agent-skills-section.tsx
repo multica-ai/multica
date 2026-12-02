@@ -1,17 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus, Settings2, X } from "@multica/ui/icons";
+import { Loader2, Lock, Plus, Settings2, X } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
 import { api } from "@multica/core/api";
+import { restrictedSkillCount } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   skillListOptions,
   workspaceKeys,
 } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import {
   ObjectSection,
@@ -40,6 +46,7 @@ export function AgentSkillsSection({
   const { data: workspaceSkills = [] } = useQuery(skillListOptions(wsId));
   const [showAdd, setShowAdd] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const restricted = restrictedSkillCount(agent);
 
   const handleRemove = async (skillId: string) => {
     setRemovingId(skillId);
@@ -60,7 +67,7 @@ export function AgentSkillsSection({
   return (
     <ObjectSection
       title={t(($) => $.tabs.skills)}
-      count={agent.skills.length}
+      count={agent.skills.length + restricted}
       action={
         <>
           <ObjectSectionAction icon={Settings2} onClick={onManage}>
@@ -78,7 +85,7 @@ export function AgentSkillsSection({
         </>
       }
     >
-      {agent.skills.length === 0 ? (
+      {agent.skills.length === 0 && restricted === 0 ? (
         <p className="text-body text-muted-foreground">
           {t(($) => $.tab_body.skills.empty_title)}
         </p>
@@ -117,9 +124,41 @@ export function AgentSkillsSection({
               </li>
             );
           })}
+          {restricted > 0 ? (
+            <li>
+              <RestrictedSkillsChip count={restricted} />
+            </li>
+          ) : null}
         </ul>
       )}
       <SkillAddDialog agent={agent} open={showAdd} onOpenChange={setShowAdd} />
     </ObjectSection>
+  );
+}
+
+/**
+ * Skills on the agent that this viewer can't see. The agent still uses them,
+ * so they are counted, never listed.
+ */
+function RestrictedSkillsChip({ count }: { count: number }) {
+  const { t } = useT("agents");
+  const label = t(($) => $.tab_body.skills.restricted_count, { count });
+  const hint = t(($) => $.tab_body.skills.restricted_hint);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            aria-label={`${label}. ${hint}`}
+            className="flex h-7 items-center gap-1.5 rounded-md border border-dashed px-2 text-caption text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+            {label}
+          </span>
+        }
+      />
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
   );
 }

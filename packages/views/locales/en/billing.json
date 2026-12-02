@@ -289,6 +289,10 @@
       "runtime_member_sharing": {
         "title": "Sharing a runtime with specific members is a Business feature",
         "description": "\"Private\" and \"Public\" stay available on every plan."
+      },
+      "skill_access_members": {
+        "title": "Limiting who can view a skill is a Business feature",
+        "description": "\"Everyone\" stays available on every plan."
       }
     }
   },

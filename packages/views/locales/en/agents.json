@@ -718,7 +718,10 @@
       "add_dialog_confirm_one": "Add {{count}} skill",
       "add_dialog_confirm_other": "Add {{count}} skills",
       "add_dialog_cancel": "Cancel",
-      "add_failed_toast": "Failed to add skill"
+      "add_failed_toast": "Failed to add skill",
+      "restricted_count_one": "{{count}} restricted skill",
+      "restricted_count_other": "{{count}} restricted skills",
+      "restricted_hint": "This agent still uses them, but you don't have access."
     },
     "activity": {
       "status": {

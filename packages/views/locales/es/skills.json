@@ -50,7 +50,8 @@
     "source_runtime_unknown": "De un runtime",
     "source_clawhub": "De ClawHub",
     "source_skills_sh": "De Skills.sh",
-    "source_github": "De GitHub"
+    "source_github": "De GitHub",
+    "restricted_tooltip": "Solo pueden verla miembros concretos"
   },
   "actions": {
     "row_menu": "Acciones",
@@ -129,6 +130,10 @@
       "title": "Skill no encontrada",
       "fallback": "Es posible que esta skill se haya eliminado o que hayas perdido acceso.",
       "back": "Volver a Skills"
+    },
+    "no_access": {
+      "title": "No tienes acceso a esta skill",
+      "hint": "Pide a su creador o a un administrador del espacio de trabajo que te añada."
     },
     "toast_saved": "Skill guardada",
     "toast_save_failed": "No se ha podido guardar la skill",
@@ -249,6 +254,27 @@
       "add_description": "Añadir descripción",
       "version": "Versión",
       "no_versions": "Aún no hay versiones"
+    },
+    "access": {
+      "title": "Acceso",
+      "group_label": "Quién puede ver esta skill",
+      "choice": {
+        "workspace": "Todos",
+        "members": "Miembros concretos"
+      },
+      "label": {
+        "workspace": "Todo el espacio de trabajo",
+        "members": "Miembros concretos"
+      },
+      "picker_title": "Quién puede verla",
+      "members_empty": "Solo el creador y los administradores",
+      "members_count_one": "{{count}} miembro",
+      "members_count_other": "{{count}} miembros",
+      "edit": "Editar",
+      "members_note": "El creador y los administradores del espacio de trabajo siempre pueden verla. Los agentes la siguen usando.",
+      "toast_updated": "Acceso cambiado a {{access}}",
+      "toast_failed": "No se ha podido actualizar el acceso",
+      "toast_disabled": "Este servidor no permite limitar quién puede ver una skill."
     }
   },
   "create": {

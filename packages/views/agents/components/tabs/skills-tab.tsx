@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Server,
@@ -19,6 +20,7 @@ import type {
 } from "@multica/core/types";
 import { api, ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { restrictedSkillCount } from "@multica/core/agents";
 import {
   isRuntimeUsableForUser,
   runtimeCapabilitiesOptions,
@@ -145,6 +147,7 @@ export function SkillsTab({
   };
 
   const runtimeSkills = runtimeQuery.data?.skills ?? [];
+  const restricted = restrictedSkillCount(agent);
 
   return (
     <div className="space-y-8">
@@ -166,7 +169,7 @@ export function SkillsTab({
           ) : null
         }
       >
-        {agent.skills.length === 0 ? (
+        {agent.skills.length === 0 && restricted === 0 ? (
           <ObjectSectionEmpty
             icon={SkillIcon}
             description={t(($) => $.tab_body.skills.empty_title)}
@@ -230,6 +233,21 @@ export function SkillsTab({
                 </li>
               );
             })}
+            {restricted > 0 ? (
+              <li className="flex items-center gap-3 p-3" data-testid="restricted-skills-row">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-body font-medium text-muted-foreground">
+                    {t(($) => $.tab_body.skills.restricted_count, { count: restricted })}
+                  </span>
+                  <span className="block text-caption text-muted-foreground">
+                    {t(($) => $.tab_body.skills.restricted_hint)}
+                  </span>
+                </span>
+              </li>
+            ) : null}
           </ul>
         )}
       </CapabilitySection>

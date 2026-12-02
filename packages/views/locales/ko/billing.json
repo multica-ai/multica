@@ -283,6 +283,10 @@
       "runtime_member_sharing": {
         "title": "런타임을 특정 멤버와 공유하는 것은 Business 기능입니다",
         "description": "\"비공개\"와 \"공개\"는 모든 요금제에서 사용할 수 있습니다."
+      },
+      "skill_access_members": {
+        "title": "스킬을 볼 수 있는 사용자를 제한하는 것은 Business 기능입니다",
+        "description": "\"모두\"는 모든 요금제에서 사용할 수 있습니다."
       }
     }
   },
