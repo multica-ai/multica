@@ -302,6 +302,7 @@ import type {
   WorkspaceAutopilotAddonCheckout,
   WorkspaceFeatures,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -470,6 +471,7 @@ import {
   WorkspaceAutopilotAddonCheckoutSchema,
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
+  GuestLimitSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -2743,6 +2745,18 @@ export class ApiClient {
       MemberLimitSchema,
       { action: "off", limit: null, members: null, pendingInvitations: null },
       { endpoint: "GET /api/workspaces/:id/member-limit" },
+    );
+  }
+
+  // The plan's guest limit (MUL-10513). A response that cannot be read falls
+  // back to no limit: the server still checks every guest admission.
+  async getGuestLimit(workspaceId: string): Promise<GuestLimit> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/guest-limit`);
+    return parseWithFallback<GuestLimit>(
+      raw,
+      GuestLimitSchema,
+      { action: "off", limit: null, guests: null, pendingInvitations: null },
+      { endpoint: "GET /api/workspaces/:id/guest-limit" },
     );
   }
 
