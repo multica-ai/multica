@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/collab"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -112,5 +116,54 @@ func TestEditAndStoreIssueDescriptionLimit(t *testing.T) {
 	}), descMax+1)
 	if got := getIssueForTest(t, id); *got.Description != "Status: draft" {
 		t.Fatalf("a refused store must change nothing: %q", *got.Description)
+	}
+}
+
+// With live editing on, the session decides: the text it merges or edits can
+// fit even when the request's own text, or the stored text, does not (someone
+// cut the description in the session meanwhile). Its refusal comes back as the
+// same 413.
+func TestLiveDescriptionWritesLeaveTheLimitToTheSession(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	id := dbfx.Issue(t, "live limit", testutil.Cols{"description": "Status: draft"})
+
+	var mu sync.Mutex
+	var calls []string
+	tooLarge := false
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.URL.Path)
+		if tooLarge {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_, _ = w.Write([]byte(`{"error":"content_too_large","status":"too_large","revision":1}`))
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&map[string]any{})
+		_, _ = w.Write([]byte(`{"status":"ok","revision":1,"content":"","title":"","merged":true}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+
+	over := strings.Repeat("x", descMax+1)
+	putIssueForTest(t, id, map[string]any{"description": over, "description_base": "Status: draft"}).Want(http.StatusOK)
+	edit := withURLParam(newRequest("POST", "/api/issues/"+id+"/description/edits", map[string]any{
+		"edits": []collab.TextEdit{{OldText: "draft", NewText: over}},
+	}), "id", id)
+	testutil.Call(t, testHandler.EditIssueDescription, edit).Want(http.StatusOK)
+
+	mu.Lock()
+	tooLarge = true
+	mu.Unlock()
+	wantDescriptionTooLong(t, putIssueForTest(t, id, map[string]any{"description": over, "description_base": "Status: draft"}), 0)
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"/internal/documents/issue:" + id + "/write", "/internal/documents/issue:" + id + "/edit", "/internal/documents/issue:" + id + "/write"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("session calls = %v, want %v", calls, want)
 	}
 }

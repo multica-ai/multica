@@ -436,12 +436,6 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 	sourceTask := h.wakeupSourceTaskID(r)
 
 	if client := h.issueCollab(ctx); client != nil {
-		// The live session applies the edits to what people typed, which this
-		// cannot see. When they apply to the stored text, a result over the
-		// limit is refused here, before the session takes it.
-		if _, failure, err := applyIssueDescriptionEdits(issue.Description.String, req.Edits); failure == nil && writeIfFieldTooLong(w, err) {
-			return
-		}
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)

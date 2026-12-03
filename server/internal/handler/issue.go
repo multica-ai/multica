@@ -4116,12 +4116,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	// Checked before the write is routed anywhere: a live session would take
-	// the text first and only fail to store it later. The locked write below
-	// checks again against the row it replaces.
-	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(*req.Description, prevIssue.Description.String)) {
-		return
-	}
 
 	// Track which fields were explicitly present in JSON (even if null)
 	var rawFields map[string]json.RawMessage
