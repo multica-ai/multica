@@ -244,16 +244,23 @@ func (q *Queries) GetReviewWatchRule(ctx context.Context, arg GetReviewWatchRule
 }
 
 const listIssuesWithoutReviewWatch = `-- name: ListIssuesWithoutReviewWatch :many
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id FROM issue i
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i
+JOIN workspace ws ON ws.id = i.workspace_id
 WHERE i.assignee_type = 'agent' AND i.assignee_id IS NOT NULL
+ AND ws.settings->>'continuation_review_reviewer_agent_id' IS NOT NULL
+ AND COALESCE(ws.settings->>'continuation_review', 'true') <> 'false'
  AND i.status NOT IN ('done','cancelled')
  AND NOT EXISTS (SELECT 1 FROM issue_status s WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done','closed'))
- AND NOT EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id = i.id AND w.review_watch = 'forward')
+ AND NOT EXISTS (SELECT 1 FROM issue_wakeup watch WHERE watch.issue_id = i.id AND watch.review_watch = 'forward')
 ORDER BY i.id
 LIMIT $1
 `
 
-// Open agent-assigned issues that predate the pair, for the one-time backfill.
+// Open agent-assigned issues in a workspace that actually wants the pair, for
+// the one-time backfill. A workspace with no reviewer named is excluded here
+// rather than armed and skipped, so a pass that creates nothing really means
+// every candidate has its pair — otherwise those issues stay candidates forever
+// and the pass never retires.
 func (q *Queries) ListIssuesWithoutReviewWatch(ctx context.Context, pageLimit int32) ([]Issue, error) {
 	rows, err := q.db.Query(ctx, listIssuesWithoutReviewWatch, pageLimit)
 	if err != nil {
@@ -295,6 +302,7 @@ func (q *Queries) ListIssuesWithoutReviewWatch(ctx context.Context, pageLimit in
 			&i.TriageState,
 			&i.DuplicateOfIssueID,
 			&i.RequesterUserID,
+			&i.DescriptionRevision,
 		); err != nil {
 			return nil, err
 		}
