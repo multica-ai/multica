@@ -214,10 +214,15 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       },
       onUpdate: ({ editor: ed }) => {
         const pending = pendingValueRef.current;
-        if (pending !== null && ed.getText() === syncedValueRef.current) {
-          applyExternalValue(ed, pending);
-          syncedValueRef.current = pending;
-          pendingValueRef.current = null;
+        if (pending !== null) {
+          const text = ed.getText();
+          // Draft gone: show the held-back value. Draft equal to it: already in
+          // sync, so a later external value must not be treated as an edit.
+          if (text === syncedValueRef.current) applyExternalValue(ed, pending);
+          if (text === syncedValueRef.current || text === pending) {
+            syncedValueRef.current = pending;
+            pendingValueRef.current = null;
+          }
         }
         onChangeRef.current?.(ed.getText());
       },

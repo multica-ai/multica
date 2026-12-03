@@ -180,4 +180,27 @@ describe("TitleEditor undo / redo (real editor)", () => {
     editor.view.dom.dispatchEvent(new FocusEvent("blur"));
     expect(onBlur).toHaveBeenLastCalledWith("Title from server");
   });
+  it("counts a draft that matches the held-back remote title as synced", async () => {
+    const onBlur = vi.fn();
+    const { rerender } = render(<TitleEditor defaultValue="A" onBlur={onBlur} />);
+    await screen.findByText("A");
+    const editor = getEditor();
+
+    editor.view.dom.dispatchEvent(new FocusEvent("focus"));
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, "B");
+    rerender(<TitleEditor defaultValue="C" onBlur={onBlur} />);
+    expect(editor.getText()).toBe("AB");
+
+    // The user's draft happens to land on the remote title...
+    editor.commands.setContent("C");
+    expect(editor.getText()).toBe("C");
+
+    // ...so a second remote rename is not an edit to protect: show it, and
+    // blur hands the host D instead of writing C back over it.
+    rerender(<TitleEditor defaultValue="D" onBlur={onBlur} />);
+    expect(editor.getText()).toBe("D");
+
+    editor.view.dom.dispatchEvent(new FocusEvent("blur"));
+    expect(onBlur).toHaveBeenLastCalledWith("D");
+  });
 });
