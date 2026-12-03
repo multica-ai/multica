@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy } from "@multica/ui/icons";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Label } from "@multica/ui/components/ui/label";
@@ -255,6 +256,30 @@ export function WorkspaceTab() {
     }
   };
 
+  const [savingIssueTopics, setSavingIssueTopics] = useState(false);
+  const issueTopicSetting = workspace?.settings?.feishu_issue_thread;
+  const issueTopicsEnabled =
+    typeof issueTopicSetting === "object" &&
+    issueTopicSetting !== null &&
+    "enabled" in issueTopicSetting &&
+    issueTopicSetting.enabled === true;
+  const setIssueTopicsEnabled = async (enabled: boolean) => {
+    if (!workspace || !canManageWorkspace || savingIssueTopics) return;
+    setSavingIssueTopics(true);
+    try {
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: { ...workspace.settings, feishu_issue_thread: { enabled } },
+      });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+    } catch {
+      toast.error(t(($) => $.workspace.toast_save_failed));
+    } finally {
+      setSavingIssueTopics(false);
+    }
+  };
+
   const handleLeaveWorkspace = () => {
     if (!workspace) return;
     setConfirmAction({
@@ -484,6 +509,24 @@ export function WorkspaceTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      {canManageWorkspace && (
+        <SettingsSection title={t(($) => $.workspace.feishu_issue_topic_section)}>
+          <SettingsCard>
+            <SettingsRow
+              label={t(($) => $.workspace.feishu_issue_topic_label)}
+              description={t(($) => $.workspace.feishu_issue_topic_description)}
+            >
+              <Switch
+                checked={issueTopicsEnabled}
+                disabled={savingIssueTopics}
+                onCheckedChange={(enabled) => void setIssueTopicsEnabled(enabled)}
+                aria-label={t(($) => $.workspace.feishu_issue_topic_label)}
+              />
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}
 

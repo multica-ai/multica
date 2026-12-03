@@ -1067,6 +1067,9 @@
     "usage_help": "使い方"
   },
   "workspace": {
+    "feishu_issue_topic_section": "Feishu",
+    "feishu_issue_topic_label": "課題ごとに返信をトピックにまとめる",
+    "feishu_issue_topic_description": "Feishu の個人チャットまたはグループで作成した課題ごとにトピックを作り、エージェントの返信をまとめます。",
     "section_general": "ワークスペース情報",
     "logo_label": "ワークスペースのアイコン",
     "name_label": "名前",

@@ -92,6 +92,7 @@ type LarkOutcomeReplier struct {
 	bindingSvc   BindingTokenMinter
 	credentials  CredentialsResolver
 	queries      OutcomeReplierQueries
+	issueTopics  IssueTopicQueries
 	appURL       string // e.g. https://multica.example, trailing slash trimmed
 	bindingPath  string // path component of the binding URL, default "/lark/bind"
 	noticeHeader string // header text used by the offline/archived cards
@@ -110,6 +111,7 @@ type OutcomeReplierConfig struct {
 	BindingSvc  BindingTokenMinter
 	Credentials CredentialsResolver
 	Queries     OutcomeReplierQueries
+	IssueTopics IssueTopicQueries
 	AppURL      string
 	BindingPath string
 	Logger      *slog.Logger
@@ -145,6 +147,7 @@ func NewLarkOutcomeReplier(cfg OutcomeReplierConfig) OutcomeReplier {
 		bindingSvc:   cfg.BindingSvc,
 		credentials:  cfg.Credentials,
 		queries:      cfg.Queries,
+		issueTopics:  cfg.IssueTopics,
 		appURL:       strings.TrimRight(cfg.AppURL, "/"),
 		bindingPath:  bindingPath,
 		noticeHeader: "Multica",
@@ -282,6 +285,9 @@ func (r *LarkOutcomeReplier) sendIssueOutcome(ctx context.Context, inst Installa
 	text := issueCreatedText(res, r.appURL)
 	if res.IssueDuplicate {
 		text = issueDuplicateText(res, r.appURL)
+	}
+	if handled, err := r.replyInIssueTopic(ctx, inst, creds, msg, res, text); handled || err != nil {
+		return err
 	}
 	// Share the Patcher's classified fallback: a thread reply that
 	// fails because the topic cannot receive it (recalled trigger,

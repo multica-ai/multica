@@ -1067,6 +1067,9 @@
     "usage_help": "사용 방법"
   },
   "workspace": {
+    "feishu_issue_topic_section": "Feishu",
+    "feishu_issue_topic_label": "이슈별 토픽으로 답변 묶기",
+    "feishu_issue_topic_description": "Feishu의 개인 및 그룹 채팅에서 생성한 이슈마다 토픽을 만들고 에이전트 답변을 그 토픽에 보냅니다.",
     "section_general": "워크스페이스 정보",
     "logo_label": "워크스페이스 아이콘",
     "change_logo_aria": "워크스페이스 로고 변경",

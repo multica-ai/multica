@@ -1035,6 +1035,15 @@ type Feedback struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type FeishuIssueTopic struct {
+	IssueID           pgtype.UUID `json:"issue_id"`
+	InstallationID    pgtype.UUID `json:"installation_id"`
+	BindingGeneration string      `json:"binding_generation"`
+	ChatID            string      `json:"chat_id"`
+	RootMessageID     pgtype.Text `json:"root_message_id"`
+	RootConfirmed     bool        `json:"root_confirmed"`
+}
+
 type GithubInstallation struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

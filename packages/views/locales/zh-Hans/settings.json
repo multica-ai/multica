@@ -1067,6 +1067,9 @@
     "usage_help": "使用方法"
   },
   "workspace": {
+    "feishu_issue_topic_section": "飞书",
+    "feishu_issue_topic_label": "按 Issue 归组到话题",
+    "feishu_issue_topic_description": "在飞书私聊或群聊里创建的任务各有一个话题，已连接的智能体会把任务回复发到该话题。",
     "section_general": "工作区信息",
     "logo_label": "工作区图标",
     "change_logo_aria": "更换工作区图标",

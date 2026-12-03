@@ -78,6 +78,10 @@ Safari stays on the login page after a successful sign-in.
 
 A primeira linha vira o título e o restante vira a descrição. Enviar `/issue` sozinho não cria nada; em vez disso, o bot responde com o formato obrigatório.
 
+### Agrupar respostas por tópico
+
+Proprietários e administradores podem ativar o agrupamento em **Configurações → Espaço de trabalho → Feishu**. Cada tarefa criada com `/issue` recebe um tópico na conversa direta ou de grupo de origem. O agente conectado responde nesse tópico.
+
 ## Imagens e arquivos enviados pelo agente
 
 Quando a entrega de arquivos está ativada, texto e imagens suportadas anexadas à resposta de um agente aparecem juntos em uma única mensagem do Feishu. As imagens atualizam essa mensagem conforme terminam de ser enviadas; arquivos chegam separadamente na mesma conversa. Uma resposta somente com imagem pode usar uma mensagem de imagem. Imagens suportadas são limitadas a 10 MB; imagens não suportadas, maiores ou rejeitadas explicitamente são enviadas como arquivos, até 30 MB. Isso exige armazenamento de objetos e a permissão de upload de recursos do aplicativo. Se a entrega falhar ou não puder ser confirmada, os anexos continuam disponíveis na resposta no Multica. Verifique a conversa antes de solicitar o reenvio.
