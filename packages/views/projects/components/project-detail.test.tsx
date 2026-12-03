@@ -212,8 +212,8 @@ vi.mock("../../issues/surface/issue-surface", () => ({
   IssueSurface: ({
     renderHeader,
   }: {
-    renderHeader?: (ctx: { controller: unknown }) => React.ReactNode;
-  }) => <>{renderHeader?.({ controller: {} })}</>,
+    renderHeader?: (ctx: { controller: unknown; renderedViewId: string | null }) => React.ReactNode;
+  }) => <>{renderHeader?.({ controller: {}, renderedViewId: null })}</>,
 }));
 
 vi.mock("../../issue-views/view-header", () => ({

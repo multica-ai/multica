@@ -628,10 +628,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               scope={issueScope}
               modes={["board", "list", "table", "swimlane", "gantt"]}
               allowCreate={!archived}
-              renderHeader={({ controller }) => (
+              renderHeader={({ controller, renderedViewId }) => (
                 <>
                   <IssueViewHeader
                     controller={controller}
+                    renderedViewId={renderedViewId}
                     base={{ kind: "project", project }}
                     baseBadge={archived ? <ArchivedProjectTag /> : undefined}
                     hideCreate={archived}
