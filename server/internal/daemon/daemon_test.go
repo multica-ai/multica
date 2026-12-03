@@ -2111,6 +2111,7 @@ func TestGateResumeToReachableSession(t *testing.T) {
 
 func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 	priorDir, workDir, codexHome := t.TempDir(), t.TempDir(), t.TempDir()
+	sourceDir := t.TempDir()
 	rollout := filepath.Join(codexHome, "sessions", "2026", "10", "13", "rollout-2026-10-13T00-00-00-session-1.jsonl")
 	if err := os.MkdirAll(filepath.Dir(rollout), 0o755); err != nil {
 		t.Fatal(err)
@@ -2119,16 +2120,20 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name           string
-		provider       string
-		localWorktree  *execenv.LocalWorktree
-		localDirectory bool
-		stableStore    bool
-		codexHome      bool
-		sameWorkdir    bool
-		rolloutPresent bool
-		wantResume     bool
+		name             string
+		provider         string
+		localWorktree    *execenv.LocalWorktree
+		localDirectory   bool
+		stableStore      bool
+		codexHome        bool
+		sameWorkdir      bool
+		rolloutPresent   bool
+		priorReadOnlyDir string
+		wantResume       bool
 	}{
+		{name: "fresh worktree after read-only analysis", provider: "codex", localWorktree: &execenv.LocalWorktree{}, stableStore: true, codexHome: true, rolloutPresent: true, priorReadOnlyDir: sourceDir, wantResume: true},
+		{name: "read-only turn on different directory", provider: "codex", localWorktree: &execenv.LocalWorktree{}, stableStore: true, codexHome: true, rolloutPresent: true, priorReadOnlyDir: t.TempDir()},
+		{name: "read-only turn without rollout", provider: "codex", localWorktree: &execenv.LocalWorktree{}, stableStore: true, codexHome: true, priorReadOnlyDir: sourceDir},
 		{name: "continued branch and rollout", provider: "codex", localWorktree: &execenv.LocalWorktree{Continued: true}, stableStore: true, codexHome: true, rolloutPresent: true, wantResume: true},
 		{name: "new branch", provider: "codex", localWorktree: &execenv.LocalWorktree{}, stableStore: true, codexHome: true, rolloutPresent: true},
 		{name: "missing conversation key", provider: "codex", localWorktree: &execenv.LocalWorktree{Continued: true}, codexHome: true, rolloutPresent: true},
@@ -2141,6 +2146,9 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			task := Task{PriorSessionID: "session-1", PriorWorkDir: priorDir}
+			if tt.priorReadOnlyDir != "" {
+				task.PriorWorkDir = filepath.Join(priorDir, "removed-worktree")
+			}
 			taskCtx := execenv.TaskContextForEnv{AgentID: "agent-1", PriorSessionResumed: true}
 			if tt.stableStore {
 				taskCtx.IssueID = "issue-1"
@@ -2153,7 +2161,8 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 				env.WorkDir = priorDir
 			}
 			store := execenv.CodexSessionStorePath("test", taskCtx)
-			eligible := codexWorktreeResumeEligible(env, store)
+			assignment := &localDirectoryAssignment{AbsPath: sourceDir, Ref: localDirectoryRef{ExecutionMode: localDirectoryModeWorktree}}
+			eligible := codexWorktreeResumeEligible(env, store, assignment, tt.priorReadOnlyDir)
 			if got := gateResumeToReachableSession(&task, &taskCtx, tt.provider, env.WorkDir, true, false, eligible, false, slog.Default()); got {
 				if tt.provider == "codex" && !tt.rolloutPresent {
 					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, t.TempDir(), slog.Default())

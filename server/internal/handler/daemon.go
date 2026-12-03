@@ -3820,6 +3820,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}); err == nil && prior.SessionID.Valid {
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
+					if prior.Status == "completed" && prior.BranchName.String == "" {
+						// Only successful worktree finalization supplies the durable source directory.
+						resp.PriorReadOnlyWorktreeDir = prior.DurableWorkDir.String
+					}
 					resumedRunStartedAt = prior.StartedAt
 					// Same rule as the rerun path: date the deltas from the run
 					// this session belongs to. GetLastTaskSession skips poisoned

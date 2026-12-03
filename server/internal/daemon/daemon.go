@@ -7094,11 +7094,13 @@ func sameExistingDir(a, b string) bool {
 }
 
 // codexWorktreeResumeEligible permits a changed cwd only when the prepared
-// local_directory worktree continues this conversation's branch and Codex has
-// a stable conversation-scoped session store. In-place and managed tasks keep
-// the existing same-directory rule.
-func codexWorktreeResumeEligible(env *execenv.Environment, store string) bool {
-	return env != nil && env.LocalWorktree != nil && env.LocalWorktree.Continued && env.CodexHome != "" && store != ""
+// worktree continues the branch, or follows a finalized read-only turn on
+// the same local directory. Both paths still require the exact prior rollout.
+func codexWorktreeResumeEligible(env *execenv.Environment, store string, assignment *localDirectoryAssignment, priorReadOnlyDir string) bool {
+	if env == nil || env.LocalWorktree == nil || env.CodexHome == "" || store == "" {
+		return false
+	}
+	return env.LocalWorktree.Continued || (assignment.UsesWorktree() && sameExistingDir(assignment.AbsPath, priorReadOnlyDir))
 }
 
 // piWorktreeResumeEligible permits the backend to move a native Pi session's
@@ -9240,7 +9242,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
 		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
-		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
+		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx), localAssignment, task.PriorReadOnlyWorktreeDir),
 		transcriptMigrated,
 		taskLog,
 	)

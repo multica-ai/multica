@@ -2797,6 +2797,7 @@ func TestClaimResponseAgentIdentityMatches(t *testing.T) {
 type claimRuntimeGuardTask struct {
 	PriorSessionID                string          `json:"prior_session_id"`
 	PriorWorkDir                  string          `json:"prior_work_dir"`
+	PriorReadOnlyWorktreeDir      string          `json:"prior_read_only_worktree_dir"`
 	PriorSessionResumeUnavailable bool            `json:"prior_session_resume_unavailable"`
 	ChatMessage                   string          `json:"chat_message"`
 	ThreadName                    string          `json:"thread_name"`
@@ -3021,9 +3022,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 		INSERT INTO agent_task_queue (
 			agent_id, runtime_id, issue_id,
 			status, priority, started_at, completed_at,
-			session_id, work_dir
+			session_id, work_dir, durable_work_dir
 		)
-		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'old-runtime-session', '/tmp/old-runtime-workdir')
+		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'old-runtime-session', '/tmp/old-runtime-workdir', '/tmp/project')
 	`, agentID, oldRuntimeID, skipIssueID)
 	dbfx.Exec(t, `
 		INSERT INTO agent_task_queue (
@@ -3036,6 +3037,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 	task := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
 	if task.PriorSessionID != "" {
 		t.Fatalf("runtime mismatch: expected empty PriorSessionID, got %q", task.PriorSessionID)
+	}
+	if task.PriorReadOnlyWorktreeDir != "" {
+		t.Fatalf("old-runtime read-only source = %q, want %q", task.PriorReadOnlyWorktreeDir, "")
 	}
 	if task.PriorWorkDir != "/tmp/old-runtime-workdir" {
 		t.Fatalf("runtime mismatch: expected PriorWorkDir='/tmp/old-runtime-workdir', got %q", task.PriorWorkDir)
@@ -3058,9 +3062,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 		INSERT INTO agent_task_queue (
 			agent_id, runtime_id, issue_id,
 			status, priority, started_at, completed_at,
-			session_id, work_dir
+			session_id, work_dir, durable_work_dir, branch_name
 		)
-		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'same-runtime-session', '/tmp/same-runtime-workdir')
+		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'same-runtime-session', '/tmp/same-runtime-workdir', '/tmp/project', 'agent/work')
 	`, agentID, runtimeID, resumeIssueID)
 	dbfx.Exec(t, `
 		INSERT INTO agent_task_queue (
@@ -3073,6 +3077,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 	task = claimTaskForRuntimeGuard(t, runtimeID, daemonID)
 	if task.PriorSessionID != "same-runtime-session" {
 		t.Fatalf("runtime match: expected PriorSessionID='same-runtime-session', got %q", task.PriorSessionID)
+	}
+	if task.PriorReadOnlyWorktreeDir != "" {
+		t.Fatalf("same-runtime read-only source = %q, want %q", task.PriorReadOnlyWorktreeDir, "")
 	}
 	if task.PriorWorkDir != "/tmp/same-runtime-workdir" {
 		t.Fatalf("runtime match: expected PriorWorkDir='/tmp/same-runtime-workdir', got %q", task.PriorWorkDir)
@@ -3088,9 +3095,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 		INSERT INTO agent_task_queue (
 			agent_id, runtime_id, issue_id,
 			status, priority, started_at, completed_at,
-			session_id, work_dir
+			session_id, work_dir, durable_work_dir
 		)
-		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'comment-prior-session', '/tmp/comment-prior-workdir')
+		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'comment-prior-session', '/tmp/comment-prior-workdir', '/tmp/project')
 	`, agentID, runtimeID, commentIssueID)
 	dbfx.Exec(t, `
 		INSERT INTO agent_task_queue (
@@ -3105,6 +3112,9 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 	// runtime), so the agent keeps the issue's conversation context across turns.
 	if task.PriorSessionID != "comment-prior-session" {
 		t.Fatalf("comment trigger: expected PriorSessionID='comment-prior-session' (resume default-on), got %q", task.PriorSessionID)
+	}
+	if task.PriorReadOnlyWorktreeDir != "/tmp/project" {
+		t.Fatalf("comment-prior read-only source = %q, want %q", task.PriorReadOnlyWorktreeDir, "/tmp/project")
 	}
 	if task.PriorWorkDir != "/tmp/comment-prior-workdir" {
 		t.Fatalf("comment trigger: expected PriorWorkDir='/tmp/comment-prior-workdir', got %q", task.PriorWorkDir)

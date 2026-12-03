@@ -138,6 +138,8 @@ git으로 관리되지 않는 일반 디렉터리는 이 모드만 사용할 수
 
 한 태스크에서 두 실행이 겹치면 나중 실행이 앞선 실행의 작업에서 `agent/<agent>/<issue>-<task>`로 갈라져 나갑니다. git은 브랜치 하나당 worktree 하나만 허용하기 때문입니다.
 
+Codex가 읽기 전용 실행을 마친 뒤에도 같은 작업에서 에이전트가 같은 런타임과 로컬 디렉터리를 사용하고 이전 세션 기록이 남아 있으면 새 워크트리에서 대화를 이어갈 수 있습니다.
+
 </Accordion>
 <Accordion title="로컬 HEAD에 커밋한 변경은 커밋하지 않은 변경과 따로 다룹니다" id="committed-head-changes-stay-separate">
 

@@ -138,6 +138,8 @@ O próximo comentário na mesma tarefa faz checkout dessa mesma branch novamente
 
 Se duas execuções na mesma tarefa se sobrepuserem, a segunda bifurca a partir do trabalho da primeira em `agent/<agent>/<issue>-<task>`, pois o git permite apenas um worktree por branch.
 
+Após uma execução somente leitura do Codex, o agente pode retomar a conversa em uma nova worktree na mesma tarefa se usar o mesmo runtime e diretório local e a sessão anterior ainda estiver disponível.
+
 </Accordion>
 <Accordion title="Commits no seu HEAD local ficam separados de edições não commitadas" id="committed-head-changes-stay-separate">
 

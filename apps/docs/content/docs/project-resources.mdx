@@ -138,6 +138,8 @@ The next comment on the same issue checks that branch out again, so the agent is
 
 If two runs on one issue overlap, the second one forks from the first's work onto `agent/<agent>/<issue>-<task>`, because git allows one worktree per branch.
 
+After a read-only Codex run, the agent can resume the conversation in a new worktree on the same issue if the runtime and local directory match and the previous session history is still available.
+
 </Accordion>
 <Accordion title="Commits to your local HEAD stay separate from uncommitted edits" id="committed-head-changes-stay-separate">
 

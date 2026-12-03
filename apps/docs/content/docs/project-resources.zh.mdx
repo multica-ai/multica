@@ -139,6 +139,8 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 同一个任务上有两次执行重叠时，后一个会从前一个的成果分叉到 `agent/<agent>/<issue>-<task>`，因为 git 规定一个分支只能有一棵 worktree。
 
+Codex 完成只读运行后，在同一任务下追问时，只要智能体仍使用同一运行时和本地目录，且上次的会话记录仍在，就可以在新的工作树中继续对话。
+
 </Accordion>
 <Accordion title="提交到本地 HEAD 的改动和未提交的改动分开处理" id="committed-head-changes-stay-separate">
 

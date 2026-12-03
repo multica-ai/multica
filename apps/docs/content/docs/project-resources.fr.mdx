@@ -138,6 +138,8 @@ Le commentaire suivant sur la même tâche récupère de nouveau cette branche :
 
 Si deux exécutions d'une même tâche se chevauchent, la seconde bifurque à partir du travail de la première vers `agent/<agent>/<issue>-<task>`, car git n'autorise qu'un seul worktree par branche.
 
+Après une exécution en lecture seule de Codex, l’agent peut reprendre la conversation dans un nouvel arbre de travail pour la même tâche si le runtime et le répertoire local sont les mêmes et que la session précédente est toujours disponible.
+
 </Accordion>
 <Accordion title="Les commits sur votre HEAD local restent séparés des modifications non commitées" id="committed-head-changes-stay-separate">
 
