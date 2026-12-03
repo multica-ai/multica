@@ -177,6 +177,11 @@
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
     "comments_title": "Comments & chat",
+    "inbox_title": "Inbox",
+    "inbox_bar": {
+      "title": "Action bar",
+      "hint": "Show status, assignee, snooze and archive under an issue opened in the Inbox. When off, status and assignee move to the header, and shortcuts still work."
+    },
     "region_title": "Language & region",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {

@@ -635,6 +635,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			Logger:  slog.Default(),
 		}
 	}
+	// Both bundled backends delete by prefix; started from main.go.
+	if prefixStore, ok := store.(storage.PrefixStorage); ok {
+		h.WorkspaceObjectPurger = &service.WorkspaceObjectPurger{
+			Queries: queries,
+			Storage: prefixStore,
+			Logger:  slog.Default(),
+		}
+	}
 	installationStore := lark.NewChannelInstallationStore(queries)
 	h.ChannelSupervisor = buildChannelSupervisor(
 		installationStore,

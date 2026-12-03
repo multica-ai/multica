@@ -176,6 +176,11 @@
       "hint": "縮圖讓長討論更精簡，點擊圖片可查看原圖。"
     },
     "comments_title": "評論與聊天",
+    "inbox_title": "收件箱",
+    "inbox_bar": {
+      "title": "快捷操作欄",
+      "hint": "在收件箱打開的任務底部顯示狀態、負責人、延後和歸檔。關閉後，狀態和負責人回到頁頭，快捷鍵照常可用。"
+    },
     "region_title": "語言與地區",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {

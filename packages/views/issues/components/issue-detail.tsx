@@ -1104,6 +1104,11 @@ export interface IssueDetailInboxHost {
    * the issue's own actions to keep in it.
    */
   bar: (issueActions: ReactNode) => ReactNode;
+  /**
+   * Turned off in Settings: `bar` still mounts, unseen, for its shortcuts, so
+   * the header carries the issue's actions instead.
+   */
+  barHidden?: boolean;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
 }
@@ -3756,7 +3761,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       isDuplicate={isDuplicateIssue(issue)}
     />
   );
-  const inboxBar = inbox?.bar(inboxIssueActions);
+  const inboxBar = inbox?.bar(inbox.barHidden ? undefined : inboxIssueActions);
+  const inboxBarShown = !!inboxBar && !inbox?.barHidden;
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -3766,7 +3772,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && !inbox && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !guest && (!inbox || inbox.barHidden) && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3836,8 +3842,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already
-                carries them, and the peek shows them as pills under the
-                title. */}
+                carries them unless Settings hides it, and the peek shows
+                them as pills under the title. */}
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
@@ -4587,7 +4593,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (
-            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBar && "mt-14")}>
+            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
               <ComposerDock className="bottom-0" inboxBar={inboxBar} jump={jumpToLatestButton} />
             </div>
           )}
@@ -4595,7 +4601,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             ref={composerRef}
             data-comment-images={commentImageLayout}
             className={cn(
-              !inboxBar ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
+              !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Mirrors the column's bottom padding; the composer is never sticky below `md`.
