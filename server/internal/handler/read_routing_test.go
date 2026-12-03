@@ -133,10 +133,10 @@ func (p stubProgress) CaughtUpTo() (time.Time, bool) { return p.caughtUpTo, true
 
 // useWatermarkGate routes testHandler's write-triggered reads through a gate
 // whose replica has caught up to caughtUpTo.
-func useWatermarkGate(t *testing.T, mode dbreader.WatermarkMode, caughtUpTo time.Time) {
+func useWatermarkGate(t *testing.T, caughtUpTo time.Time) {
 	t.Helper()
 	previous := testHandler.ReadWatermark
-	testHandler.ReadWatermark = dbreader.NewWatermarkGate(stubProgress{caughtUpTo: caughtUpTo}, mode, nil)
+	testHandler.ReadWatermark = dbreader.NewWatermarkGate(stubProgress{caughtUpTo: caughtUpTo}, nil)
 	t.Cleanup(func() { testHandler.ReadWatermark = previous })
 }
 
@@ -197,18 +197,16 @@ func TestWriteTriggeredReadsFollowWatermark(t *testing.T) {
 	now := time.Now()
 	for _, tc := range []struct {
 		name       string
-		mode       dbreader.WatermarkMode
 		caughtUpTo time.Time
 		watermark  *time.Time
 		onReplica  bool
 	}{
-		{"no watermark stays on primary", dbreader.WatermarkEnforce, now.Add(time.Hour), nil, false},
-		{"replica holding the watermark serves it", dbreader.WatermarkEnforce, now.Add(time.Hour), &now, true},
-		{"replica behind the watermark stays on primary", dbreader.WatermarkEnforce, now.Add(-time.Second), &now, false},
-		{"shadow mode stays on primary", dbreader.WatermarkShadow, now.Add(time.Hour), &now, false},
+		{"no watermark stays on primary", now.Add(time.Hour), nil, false},
+		{"replica holding the watermark serves it", now.Add(time.Hour), &now, true},
+		{"replica behind the watermark stays on primary", now.Add(-time.Second), &now, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			useWatermarkGate(t, tc.mode, tc.caughtUpTo)
+			useWatermarkGate(t, tc.caughtUpTo)
 			for _, e := range endpoints {
 				t.Run(e.name, func(t *testing.T) {
 					replica.reset()
@@ -232,7 +230,7 @@ func TestWriteTriggeredReadsFollowWatermark(t *testing.T) {
 // generation, whatever their watermarks, so it never uses the replica.
 func TestUnreadInboxSummaryStaysOnPrimary(t *testing.T) {
 	replica := useCountingReplica(t)
-	useWatermarkGate(t, dbreader.WatermarkEnforce, time.Now().Add(time.Hour))
+	useWatermarkGate(t, time.Now().Add(time.Hour))
 
 	req := withReadAfter(inboxRequest(http.MethodGet, "/api/inbox/unread-summary", testWorkspaceID), time.Now())
 	testutil.Call(t, ReadWatermarkHeaders(inboxWorkspaceHandler(testHandler.UnreadInboxSummary)).ServeHTTP, req).Want(http.StatusOK)

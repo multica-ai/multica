@@ -20,7 +20,7 @@ func NewDBRoutingMetrics() *DBRoutingMetrics {
 		}, []string{"business", "role", "reason"}),
 		watermarkDecisions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "multica_db_read_watermark_total",
-			Help: "Whether the replica held every write the client had seen, by business and decision; recorded in shadow and enforce mode.",
+			Help: "Whether the replica held every write the client had seen, by business and decision; replica_fresh reads use the replica.",
 		}, []string{"business", "decision"}),
 		replicaLagMillisecs: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "multica_db_replica_lag_milliseconds",

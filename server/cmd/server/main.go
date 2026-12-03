@@ -734,14 +734,9 @@ func main() {
 	h.ReadSelector = dbreader.NewWithReplicaPool(h.Queries, replica, readRecorder)
 	h.PRRefresh.SetReadSelector(h.ReadSelector)
 	// Lists the client refetches after a write may use the replica only once it
-	// holds every write that client has seen (dbreader.WatermarkGate). Shadow
-	// mode measures that without moving any read.
+	// holds every write that client has seen (dbreader.WatermarkGate).
 	var replicaProgress *dbreader.ReplicaProgress
 	if replicaPool != nil {
-		watermarkMode, ok := dbreader.ParseWatermarkMode(os.Getenv("DATABASE_REPLICA_WATERMARK_MODE"))
-		if !ok {
-			slog.Warn("invalid DATABASE_REPLICA_WATERMARK_MODE; using shadow", "value", os.Getenv("DATABASE_REPLICA_WATERMARK_MODE"))
-		}
 		var progressRecorder dbreader.ProgressRecorder
 		var watermarkRecorder dbreader.WatermarkRecorder
 		if dbRoutingMetrics != nil {
@@ -749,8 +744,7 @@ func main() {
 			watermarkRecorder = dbRoutingMetrics
 		}
 		replicaProgress = dbreader.NewReplicaProgress(replicaPool, progressRecorder)
-		h.ReadWatermark = dbreader.NewWatermarkGate(replicaProgress, watermarkMode, watermarkRecorder)
-		slog.Info("database replica watermark routing", "mode", string(watermarkMode))
+		h.ReadWatermark = dbreader.NewWatermarkGate(replicaProgress, watermarkRecorder)
 	}
 
 	// Reconciled race recoveries in the batched scheduler reuse the same

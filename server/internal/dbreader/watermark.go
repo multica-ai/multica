@@ -18,29 +18,6 @@ import (
 // so a replica that lags less than that round trip qualifies however many
 // writes happen meanwhile; writes the client has not seen do not matter to it.
 
-// WatermarkMode decides what a qualifying read does.
-type WatermarkMode string
-
-const (
-	// WatermarkShadow records each decision but keeps every read on primary,
-	// to measure how much traffic would move before enabling it.
-	WatermarkShadow WatermarkMode = "shadow"
-	// WatermarkEnforce routes qualifying reads to the replica.
-	WatermarkEnforce WatermarkMode = "enforce"
-)
-
-// ParseWatermarkMode accepts "shadow" and "enforce"; anything else is shadow.
-func ParseWatermarkMode(raw string) (WatermarkMode, bool) {
-	switch mode := WatermarkMode(strings.ToLower(strings.TrimSpace(raw))); mode {
-	case "", WatermarkShadow:
-		return WatermarkShadow, true
-	case WatermarkEnforce:
-		return WatermarkEnforce, true
-	default:
-		return WatermarkShadow, false
-	}
-}
-
 // WatermarkDecision explains why a read did or did not qualify.
 type WatermarkDecision string
 
@@ -65,18 +42,17 @@ type WatermarkRecorder interface {
 // WatermarkGate turns a request's watermark into a read consistency.
 type WatermarkGate struct {
 	progress ProgressSource
-	mode     WatermarkMode
 	recorder WatermarkRecorder
 }
 
-func NewWatermarkGate(progress ProgressSource, mode WatermarkMode, recorder WatermarkRecorder) *WatermarkGate {
-	return &WatermarkGate{progress: progress, mode: mode, recorder: recorder}
+func NewWatermarkGate(progress ProgressSource, recorder WatermarkRecorder) *WatermarkGate {
+	return &WatermarkGate{progress: progress, recorder: recorder}
 }
 
-// Consistency returns EventualConsistency only in enforce mode, and only when
-// the replica holds every commit up to readAfter (Unix milliseconds). A missing
-// or malformed watermark, such as from a client that does not send one, keeps
-// the read on primary. A nil gate means no replica is configured.
+// Consistency returns EventualConsistency only when the replica holds every
+// commit up to readAfter (Unix milliseconds). A missing or malformed
+// watermark, such as from a client that does not send one, keeps the read on
+// primary. A nil gate means no replica is configured.
 func (g *WatermarkGate) Consistency(business Business, readAfter string) Consistency {
 	if g == nil {
 		return StrongConsistency
@@ -85,7 +61,7 @@ func (g *WatermarkGate) Consistency(business Business, readAfter string) Consist
 	if g.recorder != nil {
 		g.recorder.RecordWatermarkDecision(business.metricLabel(), string(decision))
 	}
-	if decision == DecisionReplicaFresh && g.mode == WatermarkEnforce {
+	if decision == DecisionReplicaFresh {
 		return EventualConsistency
 	}
 	return StrongConsistency

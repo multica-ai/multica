@@ -164,22 +164,20 @@ func TestWatermarkGate(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		progress  ProgressSource
-		mode      WatermarkMode
 		readAfter string
 		want      Consistency
 		decision  WatermarkDecision
 	}{
-		{"replica holds the watermark", fixedProgress{caughtUp, true}, WatermarkEnforce, before, EventualConsistency, DecisionReplicaFresh},
-		{"a fresh client has seen nothing", fixedProgress{caughtUp, true}, WatermarkEnforce, "0", EventualConsistency, DecisionReplicaFresh},
-		{"shadow keeps a fresh read on primary", fixedProgress{caughtUp, true}, WatermarkShadow, before, StrongConsistency, DecisionReplicaFresh},
-		{"replica behind the watermark", fixedProgress{caughtUp, true}, WatermarkEnforce, after, StrongConsistency, DecisionReplicaBehind},
-		{"replica progress unknown", fixedProgress{}, WatermarkEnforce, before, StrongConsistency, DecisionProgressUnknown},
-		{"client sent no watermark", fixedProgress{caughtUp, true}, WatermarkEnforce, "", StrongConsistency, DecisionNoWatermark},
-		{"malformed watermark", fixedProgress{caughtUp, true}, WatermarkEnforce, "soon", StrongConsistency, DecisionNoWatermark},
+		{"replica holds the watermark", fixedProgress{caughtUp, true}, before, EventualConsistency, DecisionReplicaFresh},
+		{"a fresh client has seen nothing", fixedProgress{caughtUp, true}, "0", EventualConsistency, DecisionReplicaFresh},
+		{"replica behind the watermark", fixedProgress{caughtUp, true}, after, StrongConsistency, DecisionReplicaBehind},
+		{"replica progress unknown", fixedProgress{}, before, StrongConsistency, DecisionProgressUnknown},
+		{"client sent no watermark", fixedProgress{caughtUp, true}, "", StrongConsistency, DecisionNoWatermark},
+		{"malformed watermark", fixedProgress{caughtUp, true}, "soon", StrongConsistency, DecisionNoWatermark},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &decisionRecorder{}
-			gate := NewWatermarkGate(tc.progress, tc.mode, recorder)
+			gate := NewWatermarkGate(tc.progress, recorder)
 			if got := gate.Consistency(BusinessInbox, tc.readAfter); got != tc.want {
 				t.Fatalf("Consistency = %q, want %q", got, tc.want)
 			}
@@ -194,17 +192,6 @@ func TestNilWatermarkGateKeepsReadsOnPrimary(t *testing.T) {
 	var gate *WatermarkGate
 	if got := gate.Consistency(BusinessInbox, "0"); got != StrongConsistency {
 		t.Fatalf("nil gate Consistency = %q, want strong", got)
-	}
-}
-
-func TestParseWatermarkMode(t *testing.T) {
-	for raw, want := range map[string]WatermarkMode{"": WatermarkShadow, "shadow": WatermarkShadow, " Enforce ": WatermarkEnforce} {
-		if got, ok := ParseWatermarkMode(raw); !ok || got != want {
-			t.Fatalf("ParseWatermarkMode(%q) = %q, %v; want %q", raw, got, ok, want)
-		}
-	}
-	if got, ok := ParseWatermarkMode("on"); ok || got != WatermarkShadow {
-		t.Fatalf("ParseWatermarkMode(on) = %q, %v; want shadow, false", got, ok)
 	}
 }
 
