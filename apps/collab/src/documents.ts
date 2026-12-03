@@ -337,6 +337,9 @@ export class DocumentStore {
   ): Promise<WriteResult> {
     this.showAgentPresence(name, document, req.actor);
     const stored = await this.persist(name, document, req);
+    // The API refused to store it, e.g. over a limit only the API can measure
+    // (it puts back markers the editor drops): nothing was saved.
+    if (state.oversized) return { status: "too_large", revision: stored };
     return {
       status: "ok",
       revision: stored,

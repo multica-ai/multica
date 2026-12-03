@@ -1,13 +1,17 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -166,4 +170,65 @@ func TestLiveDescriptionWritesLeaveTheLimitToTheSession(t *testing.T) {
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("session calls = %v, want %v", calls, want)
 	}
+}
+
+// A live session saves Markdown without the channel media markers the editor
+// drops; the store puts them back, which can take a description past the
+// limit that the session's own check let through. The store refuses it, and
+// the session reports the write as too large.
+func TestStoreCollabIssueCountsRestoredChannelMediaMarkers(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	id := dbfx.Issue(t, "marker limit", testutil.Cols{"description": "Original"})
+	attachmentID := uuid.New().String()
+	dbfx.Exec(t, `
+		INSERT INTO attachment (id, workspace_id, issue_id, uploader_type, uploader_id, filename, url, content_type, size_bytes)
+		VALUES ($1, $2, $3, 'member', $4, 'diagram.png', $5, 'image/png', 3)
+	`, attachmentID, testWorkspaceID, id, testUserID, "https://cdn.example.test/"+attachmentID)
+	dbfx.Exec(t, `UPDATE issue SET description = $1 WHERE id = $2`, channelmedia.Append("Original", channelmedia.Block(attachmentID, "diagram.png", true)), id)
+
+	link := "![](" + channelmedia.DownloadPath(attachmentID) + ")"
+	frame := utf8.RuneCountInString(channelmedia.Append("x", link)) - 1
+	content := channelmedia.Append(strings.Repeat("x", descMax-frame), link)
+	if err := fieldlimit.CheckIssueDescription(content, ""); err != nil {
+		t.Fatalf("what the session sends must fit on its own: %v", err)
+	}
+	wantDescriptionTooLong(t, storeIssueDescription(t, id, map[string]any{
+		"base_revision": *getIssueForTest(t, id).DescriptionRevision, "content": content,
+		"contributors": []DocContributor{{Type: "member", ID: testUserID}},
+	}), 0)
+}
+
+func TestAutopilotPromptLimit(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	over := strings.Repeat("p", fieldlimit.AutopilotPromptMaxChars+1)
+	create := newRequest("POST", "/api/autopilots?workspace_id="+testWorkspaceID, map[string]any{
+		"title": "long prompt", "assignee_id": uuid.New().String(), "execution_mode": "create_issue", "description": over,
+	})
+	wantDescriptionTooLong(t, testutil.Call(t, testHandler.CreateAutopilot, create), fieldlimit.AutopilotPromptMaxChars+1)
+
+	// A prompt saved before the limit stays editable: other fields change
+	// freely, and the prompt can be cut down but not grown.
+	runtimeID := createCascadeFixtureRuntime(t, ctx, "Autopilot Prompt Limit Runtime")
+	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "Autopilot Prompt Limit Agent")
+	var autopilotID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO autopilot (workspace_id, title, description, assignee_type, assignee_id, status, execution_mode, created_by_type, created_by_id)
+		VALUES ($1, 'stored long prompt', $2, 'agent', $3, 'paused', 'create_issue', 'member', $4)
+		RETURNING id
+	`, testWorkspaceID, strings.Repeat("p", fieldlimit.AutopilotPromptMaxChars+10), agentID, testUserID).Scan(&autopilotID); err != nil {
+		t.Fatalf("insert autopilot: %v", err)
+	}
+	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	update := func(body map[string]any) *testutil.Response {
+		req := withURLParam(newRequest("PATCH", "/api/autopilots/"+autopilotID+"?workspace_id="+testWorkspaceID, body), "id", autopilotID)
+		return testutil.Call(t, testHandler.UpdateAutopilot, req)
+	}
+	update(map[string]any{"title": "renamed"}).Want(http.StatusOK)
+	wantDescriptionTooLong(t, update(map[string]any{"description": strings.Repeat("p", fieldlimit.AutopilotPromptMaxChars+11)}), fieldlimit.AutopilotPromptMaxChars+11)
+	update(map[string]any{"description": strings.Repeat("p", fieldlimit.AutopilotPromptMaxChars+5)}).Want(http.StatusOK)
 }

@@ -27,6 +27,8 @@ interface FakeDoc {
   ystate: string | null;
   ystateRevision: number | null;
   stores: { contributors: string[]; content: string; message?: string; live?: boolean; seen?: string[] }[];
+  /** Answer content stores with 413, as the API does for content over its limit. */
+  refuseStores?: boolean;
 }
 let fake: FakeDoc;
 const ISSUE_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
@@ -94,6 +96,7 @@ beforeAll(async () => {
         target.ystateRevision = target.revision;
         return send(200, stored());
       }
+      if (target.refuseStores) return send(413, { error: "description is too long", code: "field_too_long" });
       target.revision += 1;
       target.content = body.content;
       target.ystate = body.ystate;
@@ -765,6 +768,23 @@ describe("issue descriptions", () => {
 
     const fits = await internal("write", { actor: agent, content: "界".repeat(MAX_ISSUE_DESCRIPTION_CHARS) }, ISSUE_NAME);
     expect(fits.status).toBe(200);
+  });
+
+  // The API can refuse what passed the service's own check: it puts back
+  // channel media markers the editor drops, which can take the description
+  // past its limit. The writer must hear that nothing was saved.
+  it("reports a write the API refused to store as too large", async () => {
+    resetIssue("Status: draft");
+    fakeIssue.refuseStores = true;
+    await connect(ada, { name: ISSUE_NAME });
+    const write = await internal("write", { actor: agent, content: "Status: ready" }, ISSUE_NAME);
+    expect(write.status).toBe(413);
+    expect(write.body).toMatchObject({ status: "too_large", revision: 7 });
+    expect(fakeIssue.content).toBe("Status: draft");
+
+    // Refused for a while after, like a live session typed past the limit.
+    const edit = await internal("edit", { actor: agent, edits: [{ old_text: "draft", new_text: "ready" }] }, ISSUE_NAME);
+    expect(edit.status).toBe(413);
   });
 
   it("reports an issue that no longer exists as gone", async () => {
