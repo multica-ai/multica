@@ -2126,29 +2126,28 @@ func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.Autopil
 				payloadJSON = run.TriggerPayload
 			}
 		}
-		b.WriteString("\n\nWebhook event: ")
-		b.WriteString(event)
-		b.WriteString("\n\nWebhook payload:\n```json\n")
-		const fence = "\n```"
-		b.WriteString(fitWebhookPayload(payloadJSON, fieldlimit.IssueDescriptionMaxChars-utf8.RuneCountInString(b.String())-len(fence)))
-		b.WriteString(fence)
+		b.WriteString(webhookDescriptionBlock(event, payloadJSON, fieldlimit.IssueDescriptionMaxChars-utf8.RuneCountInString(b.String())))
 	}
 
 	return pgtype.Text{String: b.String(), Valid: true}
 }
 
-// fitWebhookPayload fits a webhook payload into the characters an issue
-// description has left: as given when it fits, compacted when only that fits,
-// otherwise cut with a note saying how much is shown. The whole payload stays
-// on the autopilot run.
-func fitWebhookPayload(payload []byte, budget int) string {
-	if utf8.RuneCount(payload) <= budget {
-		return string(payload)
+// webhookDescriptionBlock renders the webhook section of an issue description
+// within budget characters. The payload is shown as given when it fits,
+// compacted when only that fits, otherwise cut with a note saying how much is
+// shown. Without room for any of the payload and its note, the section is left
+// out. The whole payload stays on the autopilot run either way.
+func webhookDescriptionBlock(event string, payload []byte, budget int) string {
+	head := "\n\nWebhook event: " + event + "\n\nWebhook payload:\n```json\n"
+	const fence = "\n```"
+	room := budget - utf8.RuneCountInString(head) - len(fence)
+	if utf8.RuneCount(payload) <= room {
+		return head + string(payload) + fence
 	}
 	var compact bytes.Buffer
 	if json.Compact(&compact, payload) == nil {
-		if utf8.RuneCount(compact.Bytes()) <= budget {
-			return compact.String()
+		if utf8.RuneCount(compact.Bytes()) <= room {
+			return head + compact.String() + fence
 		}
 		payload = compact.Bytes()
 	}
@@ -2156,13 +2155,17 @@ func fitWebhookPayload(payload []byte, budget int) string {
 	note := func(shown int) string {
 		return fmt.Sprintf("\n… (payload truncated: first %d of %d characters shown)", shown, total)
 	}
-	keep := max(budget-utf8.RuneCountInString(note(total)), 0)
+	// note(total) is the longest the note can be.
+	keep := room - utf8.RuneCountInString(note(total))
+	if keep <= 0 {
+		return ""
+	}
 	cut := 0
-	for i := 0; i < keep && cut < len(payload); i++ {
+	for i := 0; i < keep; i++ {
 		_, size := utf8.DecodeRune(payload[cut:])
 		cut += size
 	}
-	return string(payload[:cut]) + note(keep)
+	return head + string(payload[:cut]) + note(keep) + fence
 }
 
 func prettifyJSON(raw []byte) ([]byte, error) {

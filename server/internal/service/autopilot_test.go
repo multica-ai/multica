@@ -181,23 +181,49 @@ func TestBuildIssueDescription_LargeWebhookPayloadFitsTheLimit(t *testing.T) {
 	}
 }
 
-func TestFitWebhookPayload(t *testing.T) {
+func TestWebhookDescriptionBlock(t *testing.T) {
+	const head = "\n\nWebhook event: x\n\nWebhook payload:\n```json\n"
+	const fence = "\n```"
+	frame := utf8.RuneCountInString(head) + len(fence)
 	pretty := []byte("{\n  \"a\": 1,\n  \"b\": \"界界\"\n}")
-	if got := fitWebhookPayload(pretty, 100); got != string(pretty) {
+	if got := webhookDescriptionBlock("x", pretty, frame+100); got != head+string(pretty)+fence {
 		t.Fatalf("a payload that fits is kept as is: %q", got)
 	}
 	// Compacted when only that fits.
-	if got := fitWebhookPayload(pretty, 20); got != `{"a":1,"b":"界界"}` {
+	if got := webhookDescriptionBlock("x", pretty, frame+20); got != head+`{"a":1,"b":"界界"}`+fence {
 		t.Fatalf("compact = %q", got)
 	}
-	// Cut on a character boundary, the note included in the budget.
+	// Cut on a character boundary, the note and the frame inside the budget.
 	long := []byte(`"` + strings.Repeat("界", 500) + `"`)
-	got := fitWebhookPayload(long, 200)
-	if n := utf8.RuneCountInString(got); n > 200 || !utf8.ValidString(got) {
-		t.Fatalf("cut payload is %d characters, valid=%v", n, utf8.ValidString(got))
+	got := webhookDescriptionBlock("x", long, frame+200)
+	if n := utf8.RuneCountInString(got); n > frame+200 || !utf8.ValidString(got) {
+		t.Fatalf("cut block is %d characters, valid=%v", n, utf8.ValidString(got))
 	}
-	if !strings.HasSuffix(got, "of 502 characters shown)") {
+	if !strings.HasSuffix(got, "of 502 characters shown)"+fence) {
 		t.Fatalf("note = %q", got)
+	}
+	// No room for any payload with its note: the section is left out.
+	for _, budget := range []int{-5, 0, 10, frame + 10} {
+		if got := webhookDescriptionBlock("x", long, budget); got != "" {
+			t.Fatalf("budget %d: block = %q, want none", budget, got)
+		}
+	}
+}
+
+// A prompt that leaves almost no room still creates its issue, without the
+// webhook section.
+func TestBuildIssueDescription_NoRoomForTheWebhookSection(t *testing.T) {
+	s := &AutopilotService{}
+	run := db.AutopilotRun{Source: "webhook", TriggerPayload: []byte(`{"event":"github.push","eventPayload":{"ref":"main"}}`), TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+	frame := utf8.RuneCountInString(s.buildIssueDescription(db.Autopilot{}, db.AutopilotRun{TriggeredAt: run.TriggeredAt}, "UTC").String)
+	ap := db.Autopilot{Description: pgtype.Text{String: strings.Repeat("p", fieldlimit.IssueDescriptionMaxChars-frame-10), Valid: true}}
+
+	got := s.buildIssueDescription(ap, run, "UTC").String
+	if err := fieldlimit.CheckIssueDescription(got, ""); err != nil {
+		t.Fatalf("description over the limit: %v", err)
+	}
+	if strings.Contains(got, "Webhook") {
+		t.Fatalf("a section with no room must be left out: %q", got[len(got)-200:])
 	}
 }
 
