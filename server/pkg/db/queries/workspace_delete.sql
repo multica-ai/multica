@@ -252,6 +252,21 @@ deleted_task_context_receipts AS (
 )
 DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch);
 
+-- name: DeleteWorkspaceIssueFeedBatch :exec
+-- One page of the workspace's issue activity and inbox rows, deleted before the
+-- teardown transaction (see purgeWorkspaceBulkData). Both tables are leaves —
+-- nothing references their rows — so a page can go on its own, and each uses its
+-- issue_id index; neither has one on workspace_id. Rows without an issue are
+-- left to DeleteWorkspaceLeafData.
+WITH deleted_activity AS (
+    DELETE FROM activity_log
+    WHERE activity_log.issue_id = ANY(@issue_ids::uuid[])
+      AND activity_log.workspace_id = @workspace_id
+)
+DELETE FROM inbox_item
+WHERE inbox_item.issue_id = ANY(@issue_ids::uuid[])
+  AND inbox_item.workspace_id = @workspace_id;
+
 -- name: DeleteTaskTokensByAgent :exec
 -- The third explicit task_token path. workspace_id (in DeleteWorkspaceLeafData)
 -- and task_id (in DeleteTaskBatch) do not cover a token whose own workspace_id

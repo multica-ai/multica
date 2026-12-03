@@ -307,6 +307,32 @@ func (q *Queries) DeleteWorkspaceEntitlementLimitOverages(ctx context.Context, w
 	return err
 }
 
+const deleteWorkspaceIssueFeedBatch = `-- name: DeleteWorkspaceIssueFeedBatch :exec
+WITH deleted_activity AS (
+    DELETE FROM activity_log
+    WHERE activity_log.issue_id = ANY($1::uuid[])
+      AND activity_log.workspace_id = $2
+)
+DELETE FROM inbox_item
+WHERE inbox_item.issue_id = ANY($1::uuid[])
+  AND inbox_item.workspace_id = $2
+`
+
+type DeleteWorkspaceIssueFeedBatchParams struct {
+	IssueIds    []pgtype.UUID `json:"issue_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+}
+
+// One page of the workspace's issue activity and inbox rows, deleted before the
+// teardown transaction (see purgeWorkspaceBulkData). Both tables are leaves —
+// nothing references their rows — so a page can go on its own, and each uses its
+// issue_id index; neither has one on workspace_id. Rows without an issue are
+// left to DeleteWorkspaceLeafData.
+func (q *Queries) DeleteWorkspaceIssueFeedBatch(ctx context.Context, arg DeleteWorkspaceIssueFeedBatchParams) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceIssueFeedBatch, arg.IssueIds, arg.WorkspaceID)
+	return err
+}
+
 const deleteWorkspaceIssueRoots = `-- name: DeleteWorkspaceIssueRoots :exec
 WITH deleted_wakeup_receipts AS (
  DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE workspace_id=$1)
