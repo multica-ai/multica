@@ -275,6 +275,9 @@ type Handler struct {
 	Storage            storage.Storage
 	CFSigner           *auth.CloudFrontSigner
 	Analytics          analytics.Client
+	// AnalyticsPersonDeleter removes a deleted account from the analytics
+	// backend. Nil skips that step.
+	AnalyticsPersonDeleter analytics.PersonDeleter
 	// DaemonPendingWork pushes "heartbeat now" hints for queued
 	// heartbeat-carried requests (MUL-5444). Optional: when nil,
 	// requestDaemonPendingWork falls back to the local DaemonHub, which is the

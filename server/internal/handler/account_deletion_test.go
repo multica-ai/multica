@@ -1,0 +1,407 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// accountEmailOutbox captures the account deletion emails a test triggers.
+type accountEmailOutbox struct {
+	mu   sync.Mutex
+	sent []service.OutboundEmail
+}
+
+func captureAccountEmails(t *testing.T) *accountEmailOutbox {
+	t.Helper()
+	box := &accountEmailOutbox{}
+	testHandler.EmailService.SetAccountEmailSender(func(msg service.OutboundEmail) error {
+		box.mu.Lock()
+		box.sent = append(box.sent, msg)
+		box.mu.Unlock()
+		return nil
+	})
+	t.Cleanup(func() { testHandler.EmailService.SetAccountEmailSender(nil) })
+	return box
+}
+
+func (b *accountEmailOutbox) last(t *testing.T) service.OutboundEmail {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.sent) == 0 {
+		t.Fatal("no account email was sent")
+	}
+	return b.sent[len(b.sent)-1]
+}
+
+// installAccountStates turns on the deleted-account check for the duration
+// of a test, backed by the test database.
+func installAccountStates(t *testing.T) {
+	t.Helper()
+	prev := auth.ActiveAccountStates()
+	auth.SetAccountStates(auth.NewAccountStates(nil, func(ctx context.Context, userID string) (bool, error) {
+		id, err := uuid.Parse(userID)
+		if err != nil {
+			return false, nil
+		}
+		deletedAt, err := testHandler.Queries.GetUserDeletedAt(ctx, pgtype.UUID{Bytes: id, Valid: true})
+		if isNotFound(err) {
+			return false, nil
+		}
+		return deletedAt.Valid, err
+	}))
+	t.Cleanup(func() { auth.SetAccountStates(prev) })
+}
+
+// newDeletionTestUser creates an account and arranges for every row the
+// deletion leaves behind to be removed after the test.
+func newDeletionTestUser(t *testing.T, language string) (userID, email string) {
+	t.Helper()
+	email = "account-deletion-" + uuid.NewString()[:8] + "@example.test"
+	userID = dbfx.User(t, "Deletion Test", email, testutil.Cols{"language": language})
+	dbfx.Cleanup(t, `DELETE FROM account_deletion WHERE user_id = $1`, userID)
+	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
+	return userID, email
+}
+
+func deletionRequest(userID, method, path string, body any) *http.Request {
+	return testutil.WithHeaders(testutil.JSONRequest(method, path, body), "X-User-ID", userID, "X-Client-Platform", "web")
+}
+
+func waitAccountDeletionCompleted(t *testing.T, userID string) db.AccountDeletion {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		row, err := testHandler.Queries.GetAccountDeletionByUser(context.Background(), parseUUID(userID))
+		if err != nil {
+			t.Fatalf("load account deletion: %v", err)
+		}
+		if row.Status == "completed" {
+			return row
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("account deletion did not complete: step=%s last_error=%q", row.Step, row.LastError.String)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestAccountDeletionEndToEnd(t *testing.T) {
+	installAccountStates(t)
+	outbox := captureAccountEmails(t)
+	ctx := context.Background()
+
+	userID, email := newDeletionTestUser(t, "zh-Hans")
+
+	// A workspace only this account belongs to: deleted with it.
+	solo := dbfx.Workspace(t, "Solo <b>space</b>", "account-deletion-solo-"+uuid.NewString()[:8])
+	dbfx.Member(t, solo, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, solo)
+
+	// A shared workspace another owner runs: the account leaves it and what
+	// it wrote there stays.
+	shared := dbfx.Workspace(t, "Shared", "account-deletion-shared-"+uuid.NewString()[:8])
+	otherOwner := dbfx.User(t, "Other Owner", "account-deletion-owner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, shared, otherOwner, "owner")
+	dbfx.Member(t, shared, userID, "member")
+	sharedIssue := dbfx.Issue(t, "written by the deleted account", testutil.Cols{
+		"workspace_id": shared, "creator_type": "member", "creator_id": userID,
+	})
+	dbfx.Insert(t, "pinned_item", testutil.Cols{
+		"workspace_id": shared, "user_id": userID, "item_type": "issue", "item_id": sharedIssue, "position": 1,
+	})
+	pat := "mul_" + uuid.NewString()
+	dbfx.Insert(t, "personal_access_token", testutil.Cols{
+		"user_id": userID, "name": "deletion test", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
+	})
+	session, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": userID, "email": email, "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Preflight: nothing blocks, the solo workspace goes, the shared one stays.
+	var preflight AccountDeletionPreflightResponse
+	testutil.Call(t, testHandler.GetAccountDeletionPreflight, deletionRequest(userID, http.MethodGet, "/api/me/deletion/preflight", nil)).
+		Want(http.StatusOK).JSON(&preflight)
+	if !preflight.CanDelete || len(preflight.Blockers) != 0 {
+		t.Fatalf("preflight = %+v, want deletable", preflight)
+	}
+	if len(preflight.WorkspacesToDelete) != 1 || preflight.WorkspacesToDelete[0].ID != solo {
+		t.Fatalf("workspaces_to_delete = %+v, want [%s]", preflight.WorkspacesToDelete, solo)
+	}
+	if len(preflight.WorkspacesToLeave) != 1 || preflight.WorkspacesToLeave[0].ID != shared {
+		t.Fatalf("workspaces_to_leave = %+v, want [%s]", preflight.WorkspacesToLeave, shared)
+	}
+
+	// The email has to be typed back in.
+	resp := testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": "someone-else@example.test"})).
+		Want(http.StatusBadRequest).Map()
+	if resp["code"] != "email_mismatch" {
+		t.Fatalf("mismatched email response = %v", resp)
+	}
+
+	testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": strings.ToUpper(email)})).
+		Want(http.StatusOK)
+	codeEmail := outbox.last(t)
+	code := codeEmail.Code
+	if codeEmail.To != email || len(code) != 6 {
+		t.Fatalf("deletion code email = to %q code %q", codeEmail.To, code)
+	}
+	if codeEmail.Subject != "确认永久删除你的 Multica 账号" {
+		t.Fatalf("subject = %q, want the zh-Hans subject", codeEmail.Subject)
+	}
+	if !strings.Contains(codeEmail.HTML, "Solo &lt;b&gt;space&lt;/b&gt;") {
+		t.Fatal("deletion code email should list the solo workspace, escaped")
+	}
+
+	// The code is stored as a digest under its own purpose.
+	stored, err := testHandler.Queries.GetLatestVerificationCode(ctx, db.GetLatestVerificationCodeParams{
+		Email: email, Purpose: auth.VerificationPurposeAccountDeletion,
+	})
+	if err != nil {
+		t.Fatalf("load stored deletion code: %v", err)
+	}
+	if stored.Code != "" || stored.CodeHash == "" || stored.CodeHash == code || stored.CodeHash == auth.HashVerificationCode(email, code) {
+		t.Fatalf("stored deletion code is not a purpose-keyed digest: code=%q hash=%q", stored.Code, stored.CodeHash)
+	}
+
+	// A second code inside the interval is refused.
+	testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusTooManyRequests)
+
+	// A sign-in code never confirms a deletion.
+	testutil.Call(t, testHandler.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})).
+		Want(http.StatusOK)
+	loginCode := lastSentVerificationCode(t, email)
+	if loginCode != code {
+		resp = testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": loginCode})).
+			Want(http.StatusBadRequest).Map()
+		if resp["code"] != "invalid_code" {
+			t.Fatalf("login code response = %v", resp)
+		}
+	}
+	// Nor does a deletion code sign in. (The deletion below then shows that
+	// sending the sign-in code left the deletion code redeemable.)
+	if loginCode != code {
+		testutil.Call(t, testHandler.VerifyCode, testutil.JSONRequest(http.MethodPost, "/auth/verify-code", map[string]string{"email": email, "code": code})).
+			Want(http.StatusBadRequest)
+	}
+
+	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": code})).
+		Want(http.StatusOK)
+
+	// The commit: tombstone, credentials gone, audit row.
+	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !user.DeletedAt.Valid || user.Name != "" || user.Email != "deleted-"+userID+"@deleted.invalid" || user.Language.Valid {
+		t.Fatalf("tombstone = %+v", user)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM personal_access_token WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("personal access tokens left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code WHERE email = $1`, email); n != 0 {
+		t.Fatalf("verification codes left = %d", n)
+	}
+	deletedEmail := outbox.last(t)
+	if deletedEmail.To != email || deletedEmail.Subject != "你的 Multica 账号已删除" {
+		t.Fatalf("account deleted email = to %q subject %q", deletedEmail.To, deletedEmail.Subject)
+	}
+
+	// Every credential minted before the deletion is refused.
+	protected := middleware.Auth(testHandler.Queries, nil, nil)(http.HandlerFunc(testHandler.GetMe))
+	for _, token := range []string{session, pat} {
+		req := testutil.JSONRequest(http.MethodGet, "/api/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		testutil.Call(t, protected.ServeHTTP, req).Want(http.StatusUnauthorized)
+	}
+
+	// The cleanup the request started finishes the rest.
+	row := waitAccountDeletionCompleted(t, userID)
+	if row.RequestedVia != "web" || row.Step != accountDeletionStepDone {
+		t.Fatalf("deletion row = %+v", row)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, solo); n != 0 {
+		t.Fatal("solo workspace should be deleted with the account")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("memberships left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id = $1 AND creator_id = $2`, sharedIssue, userID); n != 1 {
+		t.Fatal("content in a shared workspace should stay with the tombstone as author")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("pinned items left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, shared, otherOwner); n != 1 {
+		t.Fatal("the shared workspace keeps its other owner")
+	}
+
+	// Rerunning finds nothing to do.
+	if claimed := testHandler.RunAccountDeletionCleanup(ctx, pgtype.UUID{}); claimed != 0 {
+		// Other tests may have running deletions of their own; only this
+		// account's row matters.
+		if again, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID)); again.Status != "completed" {
+			t.Fatalf("deletion row changed on rerun: %+v", again)
+		}
+	}
+
+	// The address signs up again as a new, empty account.
+	fresh, isNew, err := testHandler.findOrCreateUser(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE id = $1`, uuidToString(fresh.ID))
+	if !isNew || uuidToString(fresh.ID) == userID {
+		t.Fatalf("re-signup returned isNew=%v id=%s, want a new account", isNew, uuidToString(fresh.ID))
+	}
+}
+
+func TestAccountDeletionBlockedWhileSoleOwnerOfSharedWorkspace(t *testing.T) {
+	captureAccountEmails(t)
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Team", "account-deletion-team-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	teammate := dbfx.User(t, "Teammate", "account-deletion-teammate-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, teammate, "member")
+
+	var preflight AccountDeletionPreflightResponse
+	testutil.Call(t, testHandler.GetAccountDeletionPreflight, deletionRequest(userID, http.MethodGet, "/api/me/deletion/preflight", nil)).
+		Want(http.StatusOK).JSON(&preflight)
+	if preflight.CanDelete || len(preflight.Blockers) != 1 || preflight.Blockers[0].Kind != accountDeletionBlockerSoleOwner || preflight.Blockers[0].Workspace.ID != ws {
+		t.Fatalf("preflight = %+v, want one sole_owner blocker", preflight)
+	}
+
+	resp := testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusConflict).Map()
+	if resp["code"] != "account_deletion_blocked" {
+		t.Fatalf("blocked code request = %v", resp)
+	}
+}
+
+// The checks run again when the deletion commits: a co-owner who leaves
+// after the code was sent blocks the deletion instead of leaving the
+// workspace without an owner.
+func TestAccountDeletionRechecksBlockersAtCommit(t *testing.T) {
+	outbox := captureAccountEmails(t)
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Co-owned", "account-deletion-coowned-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	coOwner := dbfx.User(t, "Co-owner", "account-deletion-coowner-"+uuid.NewString()[:8]+"@example.test")
+	coOwnerMember := dbfx.Member(t, ws, coOwner, "owner")
+
+	testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusOK)
+	code := outbox.last(t).Code
+
+	dbfx.Exec(t, `UPDATE member SET role = 'member' WHERE id = $1`, coOwnerMember)
+
+	resp := testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": code})).
+		Want(http.StatusConflict).Map()
+	if resp["code"] != "account_deletion_blocked" {
+		t.Fatalf("delete response = %v", resp)
+	}
+	user, err := testHandler.Queries.GetUser(context.Background(), parseUUID(userID))
+	if err != nil || user.DeletedAt.Valid {
+		t.Fatalf("account should still be live: %+v, %v", user, err)
+	}
+}
+
+func TestAccountDeletionWrongCodeCountsTowardLockout(t *testing.T) {
+	captureAccountEmails(t)
+	prevThreshold := testHandler.VerificationLockoutThreshold
+	testHandler.VerificationLockoutThreshold = 2
+	t.Cleanup(func() { testHandler.VerificationLockoutThreshold = prevThreshold })
+
+	userID, email := newDeletionTestUser(t, "")
+	testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusOK)
+
+	for i := 0; i < 2; i++ {
+		testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": "000000"})).
+			Want(http.StatusBadRequest)
+	}
+	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": "000000"})).
+		Want(http.StatusTooManyRequests)
+}
+
+func TestAccountDeletionRequiresASession(t *testing.T) {
+	userID, email := newDeletionTestUser(t, "")
+	pat := "mul_" + uuid.NewString()
+	dbfx.Insert(t, "personal_access_token", testutil.Cols{
+		"user_id": userID, "name": "deletion pat", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
+	})
+	serve := middleware.Auth(testHandler.Queries, nil, nil)(http.HandlerFunc(testHandler.SendAccountDeletionCode))
+	req := testutil.JSONRequest(http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})
+	req.Header.Set("Authorization", "Bearer "+pat)
+	testutil.Call(t, serve.ServeHTTP, req).Want(http.StatusForbidden)
+
+	taskReq := deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": "123456"})
+	taskReq.Header.Set("X-Actor-Source", "task_token")
+	testutil.Call(t, testHandler.DeleteAccount, taskReq).Want(http.StatusForbidden)
+}
+
+// If the account is the only owner by the time the cleanup reaches a shared
+// workspace (a co-owner left after the deletion committed), the earliest
+// admin, otherwise the earliest member, takes over before the account leaves.
+// The account's own chats in that workspace are deleted.
+func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Handed on", "account-deletion-handover-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	member := dbfx.User(t, "Member", "account-deletion-member-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, member, "member")
+	admin := dbfx.User(t, "Admin", "account-deletion-admin-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, admin, "admin")
+
+	otherOwner := dbfx.User(t, "Other", "account-deletion-other-"+uuid.NewString()[:8]+"@example.test")
+	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": otherOwner})
+	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
+	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "private"})
+
+	dbfx.Exec(t, `UPDATE "user" SET deleted_at = now() WHERE id = $1`, userID)
+	deletion, err := testHandler.Queries.CreateAccountDeletion(ctx, db.CreateAccountDeletionParams{UserID: parseUUID(userID), RequestedVia: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed := testHandler.RunAccountDeletionCleanup(ctx, deletion.ID); claimed != 1 {
+		t.Fatalf("claimed = %d, want 1", claimed)
+	}
+	row, err := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, ws, admin); n != 1 {
+		t.Fatal("the earliest admin should become owner")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, userID); n != 0 {
+		t.Fatal("the deleted account should have left the workspace")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE id = $1`, chat); n != 0 {
+		t.Fatal("the deleted account's chat should be deleted")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1`, chat); n != 0 {
+		t.Fatal("the deleted account's chat messages should be deleted")
+	}
+}

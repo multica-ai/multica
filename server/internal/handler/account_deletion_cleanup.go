@@ -1,0 +1,401 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/storage"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+// The cleanup that follows a committed account deletion (MUL-10578). Each
+// account_deletion row moves through these steps in order; a step that fails
+// is retried from the start of that step, so every step is safe to repeat.
+const (
+	accountDeletionStepWorkspaces   = "workspaces"
+	accountDeletionStepPersonalData = "personal_data"
+	accountDeletionStepObjects      = "objects"
+	accountDeletionStepExternal     = "external"
+	accountDeletionStepDone         = "done"
+)
+
+const (
+	// accountDeletionLease is how long a claimed deletion stays out of other
+	// runners' reach, and the deadline of the pass started by the request.
+	accountDeletionLease = 15 * time.Minute
+	// accountDeletionMaxPerRun bounds one scheduler tick.
+	accountDeletionMaxPerRun = 20
+	// accountDeletionAlertAttempts is when a failing deletion starts logging
+	// at error level, which is what pages.
+	accountDeletionAlertAttempts = 5
+	accountDeletionMaxBackoff    = time.Hour
+)
+
+// accountDeletionReport is the account_deletion.report JSON: what each step
+// did, kept so an operator can see where a deletion stands.
+type accountDeletionReport struct {
+	WorkspacesDeleted   []string `json:"workspaces_deleted,omitempty"`
+	WorkspacesLeft      []string `json:"workspaces_left,omitempty"`
+	OwnersPromoted      []string `json:"owners_promoted,omitempty"`
+	ChatSessionsDeleted int      `json:"chat_sessions_deleted,omitempty"`
+	ObjectsDeleted      int      `json:"objects_deleted,omitempty"`
+	PostHog             string   `json:"posthog,omitempty"`
+	Cloud               string   `json:"cloud,omitempty"`
+}
+
+// RunAccountDeletionCleanup claims due deletions and works through them. When
+// only is valid it claims just that deletion (the pass the request starts);
+// otherwise it handles up to accountDeletionMaxPerRun of them (the scheduler
+// tick). It returns how many it claimed.
+func (h *Handler) RunAccountDeletionCleanup(ctx context.Context, only pgtype.UUID) int {
+	claimed := 0
+	for claimed < accountDeletionMaxPerRun {
+		row, err := h.Queries.ClaimAccountDeletion(ctx, db.ClaimAccountDeletionParams{
+			LeaseSeconds: accountDeletionLease.Seconds(),
+			OnlyID:       only,
+		})
+		if isNotFound(err) {
+			return claimed
+		}
+		if err != nil {
+			slog.Warn("account deletion: claim failed", "error", err)
+			return claimed
+		}
+		claimed++
+		h.processAccountDeletion(ctx, row)
+		if only.Valid {
+			return claimed
+		}
+	}
+	return claimed
+}
+
+func (h *Handler) processAccountDeletion(ctx context.Context, row db.AccountDeletion) {
+	var report accountDeletionReport
+	if len(row.Report) > 0 {
+		_ = json.Unmarshal(row.Report, &report)
+	}
+	// Bookkeeping must land even when the pass ran out of time.
+	bookkeeping := context.WithoutCancel(ctx)
+	userID := uuidToString(row.UserID)
+	step := row.Step
+	for step != accountDeletionStepDone {
+		next, err := h.runAccountDeletionStep(ctx, row.UserID, step, &report)
+		if err != nil {
+			h.retryAccountDeletion(bookkeeping, row, step, report, err)
+			return
+		}
+		step = next
+		raw, _ := json.Marshal(report)
+		if step == accountDeletionStepDone {
+			if err := h.Queries.CompleteAccountDeletion(bookkeeping, db.CompleteAccountDeletionParams{ID: row.ID, Report: raw}); err != nil {
+				slog.Warn("account deletion: complete failed", "deletion_id", uuidToString(row.ID), "error", err)
+				return
+			}
+			slog.Info("account deletion completed", "deletion_id", uuidToString(row.ID), "user_id", userID, "attempts", row.Attempts)
+			return
+		}
+		if err := h.Queries.AdvanceAccountDeletion(bookkeeping, db.AdvanceAccountDeletionParams{ID: row.ID, Step: step, Report: raw}); err != nil {
+			slog.Warn("account deletion: advance failed", "deletion_id", uuidToString(row.ID), "step", step, "error", err)
+			return
+		}
+	}
+}
+
+func (h *Handler) retryAccountDeletion(ctx context.Context, row db.AccountDeletion, step string, report accountDeletionReport, cause error) {
+	backoff := time.Duration(math.Pow(2, float64(min(row.Attempts, 10)))) * time.Minute
+	if backoff > accountDeletionMaxBackoff {
+		backoff = accountDeletionMaxBackoff
+	}
+	attrs := []any{
+		"deletion_id", uuidToString(row.ID),
+		"user_id", uuidToString(row.UserID),
+		"step", step,
+		"attempts", row.Attempts,
+		"retry_in", backoff.String(),
+		"error", cause,
+	}
+	if row.Attempts >= accountDeletionAlertAttempts {
+		slog.Error("account deletion cleanup keeps failing", attrs...)
+	} else {
+		slog.Warn("account deletion cleanup step failed", attrs...)
+	}
+	msg := cause.Error()
+	if len(msg) > 2000 {
+		msg = msg[:2000]
+	}
+	raw, _ := json.Marshal(report)
+	if err := h.Queries.RetryAccountDeletion(ctx, db.RetryAccountDeletionParams{
+		ID:           row.ID,
+		LastError:    pgtype.Text{String: step + ": " + msg, Valid: true},
+		Report:       raw,
+		RetrySeconds: backoff.Seconds(),
+	}); err != nil {
+		slog.Warn("account deletion: release failed; the lease will expire", "deletion_id", uuidToString(row.ID), "error", err)
+	}
+}
+
+// runAccountDeletionStep runs one step and returns the next one.
+func (h *Handler) runAccountDeletionStep(ctx context.Context, userID pgtype.UUID, step string, report *accountDeletionReport) (string, error) {
+	switch step {
+	case accountDeletionStepWorkspaces:
+		return accountDeletionStepPersonalData, h.accountDeletionWorkspaces(ctx, userID, report)
+	case accountDeletionStepPersonalData:
+		return accountDeletionStepObjects, h.accountDeletionPersonalData(ctx, userID, report)
+	case accountDeletionStepObjects:
+		return accountDeletionStepExternal, h.accountDeletionObjects(ctx, userID, report)
+	case accountDeletionStepExternal:
+		return accountDeletionStepDone, h.accountDeletionExternal(ctx, userID, report)
+	default:
+		return "", fmt.Errorf("unknown account deletion step %q", step)
+	}
+}
+
+// accountDeletionWorkspaces deletes the workspaces nobody else belongs to and
+// leaves the rest the way LeaveWorkspace does. It reads the memberships that
+// remain on every run, so a rerun picks up where the last one stopped.
+func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+	workspaces, err := h.Queries.ListAccountDeletionWorkspaces(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, ws := range workspaces {
+		wsID := uuidToString(ws.WorkspaceID)
+		if ws.MemberCount <= 1 {
+			if err := h.deleteWorkspaceData(ctx, ws.WorkspaceID, uuidToString(userID)); err != nil {
+				return fmt.Errorf("delete workspace %s: %w", wsID, err)
+			}
+			report.WorkspacesDeleted = append(report.WorkspacesDeleted, wsID)
+			continue
+		}
+		if err := h.accountDeletionLeaveWorkspace(ctx, userID, ws, report); err != nil {
+			return fmt.Errorf("leave workspace %s: %w", wsID, err)
+		}
+		report.WorkspacesLeft = append(report.WorkspacesLeft, wsID)
+	}
+	return nil
+}
+
+func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgtype.UUID, ws db.ListAccountDeletionWorkspacesRow, report *accountDeletionReport) error {
+	if err := h.Queries.DeleteMemberPersonalData(ctx, db.DeleteMemberPersonalDataParams{
+		WorkspaceID: ws.WorkspaceID, UserID: userID,
+	}); err != nil {
+		return err
+	}
+	result, err := h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID)
+	if errors.Is(err, errLastOwner) {
+		// The deletion checked under lock that another owner existed, but
+		// that owner may have left since, or a member may have joined a
+		// workspace that had nobody else. Hand the workspace on instead of
+		// leaving it without an owner.
+		if err := h.promoteAccountDeletionSuccessor(ctx, ws.WorkspaceID, userID, report); err != nil {
+			return err
+		}
+		result, err = h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID)
+	}
+	if err != nil {
+		return err
+	}
+
+	wsID := uuidToString(ws.WorkspaceID)
+	uid := uuidToString(userID)
+	h.settleMemberCapacityRelease(ctx, uuid.UUID(ws.WorkspaceID.Bytes), uuid.UUID(ws.MemberID.Bytes))
+	h.MembershipCache.Invalidate(ctx, uid, wsID)
+	logRevocation(result, wsID, uid, "reason", "account_deleted")
+	h.publishRevocation(ctx, result, wsID, "member", uid)
+	h.publish(protocol.EventMemberRemoved, wsID, "member", uid, map[string]any{
+		"member_id":    uuidToString(ws.MemberID),
+		"workspace_id": wsID,
+		"user_id":      uid,
+	})
+	h.notifyDaemonWorkspacesChanged(uid)
+	return nil
+}
+
+// promoteAccountDeletionSuccessor makes the earliest admin, otherwise the
+// earliest member, an owner of a workspace whose only owner is the deleted
+// account. Guests are never promoted; a workspace with only guests left is
+// reported and retried until someone resolves it.
+func (h *Handler) promoteAccountDeletionSuccessor(ctx context.Context, workspaceID, userID pgtype.UUID, report *accountDeletionReport) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	owners, err := qtx.LockWorkspaceOwners(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if len(owners) > 1 {
+		// Another owner appeared meanwhile; the removal can go ahead.
+		return nil
+	}
+	candidates, err := qtx.ListOwnerSuccessorCandidates(ctx, db.ListOwnerSuccessorCandidatesParams{
+		WorkspaceID: workspaceID, UserID: userID,
+	})
+	if err != nil {
+		return err
+	}
+	if len(candidates) == 0 {
+		return errors.New("no admin or member can take over the workspace")
+	}
+	promoted, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: candidates[0].ID, Role: "owner"})
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	wsID := uuidToString(workspaceID)
+	h.MembershipCache.Invalidate(ctx, uuidToString(promoted.UserID), wsID)
+	report.OwnersPromoted = append(report.OwnersPromoted, uuidToString(promoted.ID))
+	slog.Info("account deletion: workspace owner promoted", "workspace_id", wsID, "member_id", uuidToString(promoted.ID))
+	if user, err := h.Queries.GetUser(ctx, promoted.UserID); err == nil {
+		h.publish(protocol.EventMemberUpdated, wsID, "member", uuidToString(userID), map[string]any{
+			"member": h.memberWithUserResponse(promoted, user),
+		})
+	}
+	return nil
+}
+
+// accountDeletionPersonalData removes what only ever belonged to the account:
+// its chats (with their files) and the per-user rows listed in
+// DeletePersonalDataByUser, plus any Qoder connection it made.
+func (h *Handler) accountDeletionPersonalData(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+	sessions, err := h.Queries.ListAccountDeletionChatSessions(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, session := range sessions {
+		if err := h.deleteAccountChatSession(ctx, session); err != nil {
+			return fmt.Errorf("delete chat session %s: %w", uuidToString(session.ID), err)
+		}
+		report.ChatSessionsDeleted++
+	}
+
+	if err := h.Queries.DeletePersonalDataByUser(ctx, userID); err != nil {
+		return err
+	}
+
+	// A Qoder connection's journal holds remote sessions that must be
+	// cancelled before the row goes; the connection was stopped when the
+	// deletion committed.
+	connWorkspaces, err := h.Queries.ListCloudAgentConnectionWorkspacesByOwner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, ws := range connWorkspaces {
+		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = h.cleanupQoderJournal(cleanupCtx, uuidToString(ws))
+		cancel()
+	}
+	if _, err := h.Queries.DeleteDrainedCloudAgentConnectionsByOwner(ctx, userID); err != nil {
+		return err
+	}
+	remaining, err := h.Queries.ListCloudAgentConnectionWorkspacesByOwner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		return fmt.Errorf("remote cleanup pending for %d Qoder connection(s)", len(remaining))
+	}
+	return nil
+}
+
+func (h *Handler) deleteAccountChatSession(ctx context.Context, session db.ChatSession) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	attachmentURLs, err := qtx.DeleteChatAttachmentsBySession(ctx, pgtype.UUID{Bytes: session.ID.Bytes, Valid: true})
+	if err != nil {
+		return err
+	}
+	deleted, err := deleteChatSessionRows(ctx, qtx, session)
+	if errors.Is(err, errChatSessionGone) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	workspaceID := uuidToString(session.WorkspaceID)
+	if h.TaskService != nil {
+		h.TaskService.BroadcastCancelledTasks(ctx, workspaceID, deleted.Cancelled, deleted.ReactionTargets)
+	}
+	h.deleteS3Objects(ctx, attachmentURLs)
+	return nil
+}
+
+// accountDeletionObjects deletes the files stored under the account's own
+// prefix (uploads made outside any workspace, including avatars). Workspace
+// files stay with their workspace or went with it.
+func (h *Handler) accountDeletionObjects(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+	store, ok := h.Storage.(storage.PrefixStorage)
+	if !ok || h.Storage == nil {
+		return nil
+	}
+	deleted, err := storage.DeletePrefix(ctx, store, "users/"+uuidToString(userID)+"/")
+	report.ObjectsDeleted += deleted
+	return err
+}
+
+// accountDeletionExternal tells the systems outside this database. Both are
+// skipped when not configured, which the report records.
+func (h *Handler) accountDeletionExternal(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+	id := uuidToString(userID)
+	if report.PostHog == "" || report.PostHog == "failed" {
+		deleted, err := false, error(nil)
+		if h.AnalyticsPersonDeleter != nil {
+			deleted, err = h.AnalyticsPersonDeleter.DeletePerson(ctx, id)
+		}
+		switch {
+		case err != nil:
+			report.PostHog = "failed"
+			return fmt.Errorf("posthog: %w", err)
+		case deleted:
+			report.PostHog = "deleted"
+		default:
+			report.PostHog = "skipped"
+		}
+	}
+	if report.Cloud == "" || report.Cloud == "failed" {
+		if h.CloudClient == nil || !h.CloudClient.Enabled() {
+			report.Cloud = "skipped"
+			return nil
+		}
+		resp, err := h.CloudClient.Do(ctx, cloudclient.Request{
+			Method: http.MethodPost,
+			Path:   "/api/v1/users/" + id + "/deleted",
+			Body:   []byte(`{}`),
+			UserID: id,
+			Op:     "account_deletion",
+		})
+		if err == nil && resp.StatusCode/100 != 2 {
+			err = fmt.Errorf("status %d", resp.StatusCode)
+		}
+		if err != nil {
+			report.Cloud = "failed"
+			return fmt.Errorf("multica-cloud: %w", err)
+		}
+		report.Cloud = "notified"
+	}
+	return nil
+}

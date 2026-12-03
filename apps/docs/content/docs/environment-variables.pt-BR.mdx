@@ -466,6 +466,8 @@ Algumas regras de valores:
 | `ANALYTICS_DISABLED` | `false` | Defina `true` para desligar o envio ao PostHog |
 | `POSTHOG_API_KEY` | vazio | O envio fica desligado quando vazia; defina para usar seu próprio projeto PostHog |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | Host do PostHog |
+| `POSTHOG_PERSONAL_API_KEY` | vazio | Chave de API pessoal do PostHog com o escopo `person:write`. Definida junto com `POSTHOG_PROJECT_ID`, a exclusão de uma conta também apaga a pessoa e os eventos dela no PostHog |
+| `POSTHOG_PROJECT_ID` | vazio | ID do projeto PostHog a que essas exclusões se aplicam |
 | `METRICS_ADDR` | vazio | Endereço de escuta das métricas Prometheus; vazio significa não iniciado |
 | `REALTIME_METRICS_TOKEN` | vazio | Token Bearer que protege `/health/realtime` |
 
