@@ -2481,9 +2481,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     : -1;
   useEffect(() => {
     const container = scrollContainerEl;
-    if (!pendingTimelineJump || pendingTimelineJump.issueId !== id || !container || pendingJumpIndex < 0) return;
-    const { taskId, flashId } = pendingTimelineJump;
+    if (!pendingTimelineJump || pendingTimelineJump.issueId !== id || !container) return;
     const clearJump = () => setPendingTimelineJump(null);
+    // The row left the list before the jump landed: a run that finished
+    // quietly folded away. End the jump here, or it would fire whenever that
+    // row comes back, such as when the reader opens the fold later.
+    if (pendingJumpIndex < 0) {
+      clearJump();
+      return;
+    }
+    const { taskId, flashId } = pendingTimelineJump;
     if (!timelineSized) {
       const list = virtualTimelineRef.current;
       return list ? revealTimelineList(container, list, clearJump) : undefined;

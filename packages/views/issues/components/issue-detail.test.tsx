@@ -4998,6 +4998,53 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
   });
 
+  // #12017 review: a run that finishes quietly while a header-chip jump is
+  // still landing moves into a closed fold. The jump must end there, not
+  // fire when the reader opens that fold later.
+  it("drops a run jump whose run folds away before it lands", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number): AgentTask => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    const live: AgentTask = { ...quiet("live", 50), status: "running", completed_at: null };
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), live]);
+    const client = createTestQueryClient();
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+    // The run completes without a comment before the landing's first frame.
+    const done = quiet("live", 50);
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), done]);
+    act(() => client.setQueryData(issueKeys.tasks("issue-1"), [quiet("check-1", 10), quiet("check-2", 40), done]));
+    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+    expect(container.querySelector('[data-run-slot-id="live"]')).toBeNull();
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 50)); });
+
+    const landings = scrollIntoViewIndexSpy.mock.calls.length;
+    fireEvent.click(fold);
+    await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 100)); });
+    expect(scrollIntoViewIndexSpy.mock.calls.length).toBe(landings);
+    expect(hasHighlightedCommentBackground(container.querySelector('[data-run-slot-id="live"]'))).toBe(false);
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {
