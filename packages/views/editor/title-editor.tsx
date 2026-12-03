@@ -2,7 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import { Document } from "@tiptap/extension-document";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { Text } from "@tiptap/extension-text";
@@ -107,6 +107,27 @@ function createTitleKeymap(opts: {
   });
 }
 
+/**
+ * Replace the editor's text with an external value (a realtime rename, say).
+ * Kept out of undo history: undoing it would put the stale title back, and the
+ * next blur would save that over the remote change.
+ */
+function applyExternalValue(editor: Editor, value: string) {
+  editor
+    .chain()
+    .setMeta("addToHistory", false)
+    .setContent(
+      value
+        ? {
+            type: "doc",
+            content: [{ type: "paragraph", content: [{ type: "text", text: value }] }],
+          }
+        : "",
+      { emitUpdate: false },
+    )
+    .run();
+}
+
 // Component
 
 const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
@@ -141,6 +162,14 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
     // prop over its lifetime, so pin the mount-time answer rather than let the
     // extension list depend on whichever render happened to create the editor.
     const shortcutSubmitEnabled = useRef(onSubmitShortcut !== undefined).current;
+
+    // The external value the editor text last matched. Text that differs from
+    // it is the user's own draft.
+    const syncedValueRef = useRef(defaultValue);
+    // An external value that arrived mid-draft and was held back so the draft
+    // survives. Adopted once the draft is gone (undone or deleted back to
+    // `syncedValueRef`), so blur never hands the host the stale title.
+    const pendingValueRef = useRef<string | null>(null);
 
     const editor = useEditor({
       immediatelyRender: false,
@@ -184,6 +213,12 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
         },
       },
       onUpdate: ({ editor: ed }) => {
+        const pending = pendingValueRef.current;
+        if (pending !== null && ed.getText() === syncedValueRef.current) {
+          applyExternalValue(ed, pending);
+          syncedValueRef.current = pending;
+          pendingValueRef.current = null;
+        }
         onChangeRef.current?.(ed.getText());
       },
       onBlur: ({ editor: ed }) => {
@@ -212,11 +247,6 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       return undefined;
     }, [autoFocus, editor]);
 
-    // Track the last `defaultValue` we've reconciled against, so we can tell
-    // "focused + dirty" (user typed something that diverges from external)
-    // apart from "focused + clean" (user just clicked in without typing).
-    const lastDefaultValueRef = useRef(defaultValue);
-
     // Sync external `defaultValue` changes into the editor.
     // Tiptap `useEditor` consumes `content` only at mount, so a WS-driven
     // title update would otherwise leave the editor showing stale text — and
@@ -224,36 +254,27 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
     // value-vs-issue.title compare.
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
-      const prevDefaultValue = lastDefaultValueRef.current;
-      lastDefaultValueRef.current = defaultValue;
+      const text = editor.getText();
 
       // Already in sync — nothing to do.
-      if (editor.getText() === defaultValue) return;
+      if (text === defaultValue) {
+        syncedValueRef.current = defaultValue;
+        pendingValueRef.current = null;
+        return;
+      }
 
-      // Focused + dirty: editor text diverges from the previous external
-      // value, meaning the user has typed in this session. Preserve input.
-      // Focused + clean (text still equals prev defaultValue) falls through
-      // so we accept the new external value instead of letting the next blur
-      // roll it back.
-      if (editor.isFocused && editor.getText() !== prevDefaultValue) return;
+      // Focused + dirty: the user has typed in this session. Preserve input
+      // and hold the new value until the draft is gone (see onUpdate).
+      // Focused + clean falls through so we accept the new external value
+      // instead of letting the next blur roll it back.
+      if (editor.isFocused && text !== syncedValueRef.current) {
+        pendingValueRef.current = defaultValue;
+        return;
+      }
 
-      // Kept out of undo history: undoing a synced value would put the stale
-      // title back, and the next blur would save it over the remote change.
-      editor
-        .chain()
-        .setMeta("addToHistory", false)
-        .setContent(
-          defaultValue
-            ? {
-                type: "doc",
-                content: [
-                  { type: "paragraph", content: [{ type: "text", text: defaultValue }] },
-                ],
-              }
-            : "",
-          { emitUpdate: false },
-        )
-        .run();
+      applyExternalValue(editor, defaultValue);
+      syncedValueRef.current = defaultValue;
+      pendingValueRef.current = null;
     }, [defaultValue, editor]);
 
     useImperativeHandle(ref, () => ({

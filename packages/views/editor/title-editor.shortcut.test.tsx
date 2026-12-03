@@ -153,4 +153,31 @@ describe("TitleEditor undo / redo (real editor)", () => {
 
     expect(getEditor().getText()).toBe("Title from server");
   });
+  it("adopts a remote title held back during an edit once the edit is undone", async () => {
+    const onBlur = vi.fn();
+    const { rerender } = render(<TitleEditor defaultValue="Old title" onBlur={onBlur} />);
+    await screen.findByText("Old title");
+    const editor = getEditor();
+
+    editor.view.dom.dispatchEvent(new FocusEvent("focus"));
+    expect(editor.isFocused).toBe(true);
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " draft");
+    expect(editor.getText()).toBe("Old title draft");
+
+    // A teammate renames it meanwhile; the editor keeps the user's draft.
+    rerender(<TitleEditor defaultValue="Title from server" onBlur={onBlur} />);
+    expect(editor.getText()).toBe("Old title draft");
+
+    // Undoing the draft leaves nothing of the user's own — show the remote
+    // title, so blur hands the host the current value and nothing is saved.
+    pressKey("z", MOD);
+    expect(editor.getText()).toBe("Title from server");
+
+    // The draft cannot be redone on top of the adopted title either.
+    pressKey("z", { ...MOD, shiftKey: true });
+    expect(editor.getText()).toBe("Title from server");
+
+    editor.view.dom.dispatchEvent(new FocusEvent("blur"));
+    expect(onBlur).toHaveBeenLastCalledWith("Title from server");
+  });
 });
