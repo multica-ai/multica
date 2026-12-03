@@ -194,6 +194,30 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
+## Live doc co-editing [#live-doc-co-editing]
+
+[Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.
+
+| Variable | Service | Default | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | empty | Shared secret that signs editor tickets and authenticates the backend and collab to each other (`openssl rand -hex 32`). In `docker-compose.selfhost.yml`, setting it also points the backend at `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
+| `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
+| `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
+| `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Live connections one person or agent may hold across all docs; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Open docs one workspace may hold in memory at once; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Share of the Node heap limit past which collab loads no further docs; set the heap limit below the container memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Largest WebSocket message accepted, before authentication too |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Quiet period in milliseconds before a changed doc is written back |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Longest a continuously edited doc goes unsaved, in milliseconds |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Collab image repository; tag follows `MULTICA_IMAGE_TAG` |
+
+Run exactly one collab instance: each open doc lives in that process's memory. Keep both the collab service and `COLLAB_CALLBACK_ADDR` off public networks, and route `/collab` alongside `/ws` on your reverse proxy. For Compose and Helm setup details, see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## External integrations [#external-integrations]
 
 | Integration | Variable | Description |
