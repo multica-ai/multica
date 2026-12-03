@@ -1,11 +1,14 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -151,6 +154,50 @@ func TestBuildIssueDescription_WithWebhookPayload(t *testing.T) {
 	idxWebhook := strings.Index(got.String, "Webhook event")
 	if idxItalic < 0 || idxWebhook < 0 || idxItalic > idxWebhook {
 		t.Fatalf("italic line should appear before webhook block: %q", got.String)
+	}
+}
+
+// A webhook body can be far larger than an issue description may be; the
+// issue is still created, with as much of the payload as fits.
+func TestBuildIssueDescription_LargeWebhookPayloadFitsTheLimit(t *testing.T) {
+	s := &AutopilotService{}
+	ap := db.Autopilot{Description: pgtype.Text{String: "watch PRs", Valid: true}}
+	items := make([]string, 0, 4000)
+	for i := 0; i < 4000; i++ {
+		items = append(items, fmt.Sprintf(`{"id":%d,"body":"%s"}`, i, strings.Repeat("界", 20)))
+	}
+	payload := []byte(`{"event":"github.push","eventPayload":{"commits":[` + strings.Join(items, ",") + `]}}`)
+	run := db.AutopilotRun{Source: "webhook", TriggerPayload: payload, TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+
+	got := s.buildIssueDescription(ap, run, "UTC").String
+	if err := fieldlimit.CheckIssueDescription(got, ""); err != nil {
+		t.Fatalf("description over the limit: %v", err)
+	}
+	if !strings.HasPrefix(got, "watch PRs") || !strings.Contains(got, "Webhook event: github.push") || !strings.HasSuffix(got, "\n```") {
+		t.Fatalf("description lost its frame: %q ... %q", got[:200], got[len(got)-200:])
+	}
+	if !strings.Contains(got, "(payload truncated: first ") {
+		t.Fatalf("a cut payload must say so: %q", got[len(got)-200:])
+	}
+}
+
+func TestFitWebhookPayload(t *testing.T) {
+	pretty := []byte("{\n  \"a\": 1,\n  \"b\": \"界界\"\n}")
+	if got := fitWebhookPayload(pretty, 100); got != string(pretty) {
+		t.Fatalf("a payload that fits is kept as is: %q", got)
+	}
+	// Compacted when only that fits.
+	if got := fitWebhookPayload(pretty, 20); got != `{"a":1,"b":"界界"}` {
+		t.Fatalf("compact = %q", got)
+	}
+	// Cut on a character boundary, the note included in the budget.
+	long := []byte(`"` + strings.Repeat("界", 500) + `"`)
+	got := fitWebhookPayload(long, 200)
+	if n := utf8.RuneCountInString(got); n > 200 || !utf8.ValidString(got) {
+		t.Fatalf("cut payload is %d characters, valid=%v", n, utf8.ValidString(got))
+	}
+	if !strings.HasSuffix(got, "of 502 characters shown)") {
+		t.Fatalf("note = %q", got)
 	}
 }
 

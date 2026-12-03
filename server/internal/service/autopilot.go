@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issueposition"
@@ -804,6 +807,9 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 
 	title := s.interpolateTemplate(ap, *run, triggerTimezone)
 	description := s.buildIssueDescription(ap, *run, triggerTimezone)
+	if err := fieldlimit.CheckIssueDescription(description.String, ""); err != nil {
+		return fmt.Errorf("autopilot issue description: %w", err)
+	}
 
 	// Refresh the autopilot row at dispatch time so we use the current project
 	// binding instead of any stale snapshot the caller may have cached.
@@ -2123,11 +2129,40 @@ func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.Autopil
 		b.WriteString("\n\nWebhook event: ")
 		b.WriteString(event)
 		b.WriteString("\n\nWebhook payload:\n```json\n")
-		b.Write(payloadJSON)
-		b.WriteString("\n```")
+		const fence = "\n```"
+		b.WriteString(fitWebhookPayload(payloadJSON, fieldlimit.IssueDescriptionMaxChars-utf8.RuneCountInString(b.String())-len(fence)))
+		b.WriteString(fence)
 	}
 
 	return pgtype.Text{String: b.String(), Valid: true}
+}
+
+// fitWebhookPayload fits a webhook payload into the characters an issue
+// description has left: as given when it fits, compacted when only that fits,
+// otherwise cut with a note saying how much is shown. The whole payload stays
+// on the autopilot run.
+func fitWebhookPayload(payload []byte, budget int) string {
+	if utf8.RuneCount(payload) <= budget {
+		return string(payload)
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, payload) == nil {
+		if utf8.RuneCount(compact.Bytes()) <= budget {
+			return compact.String()
+		}
+		payload = compact.Bytes()
+	}
+	total := utf8.RuneCount(payload)
+	note := func(shown int) string {
+		return fmt.Sprintf("\n… (payload truncated: first %d of %d characters shown)", shown, total)
+	}
+	keep := max(budget-utf8.RuneCountInString(note(total)), 0)
+	cut := 0
+	for i := 0; i < keep && cut < len(payload); i++ {
+		_, size := utf8.DecodeRune(payload[cut:])
+		cut += size
+	}
+	return string(payload[:cut]) + note(keep)
 }
 
 func prettifyJSON(raw []byte) ([]byte, error) {
