@@ -98,7 +98,7 @@ func anyRefReader(refReaders map[string]map[string]bool) bool {
 func strippedFrame(e events.Event, omitOriginal bool, strip func(id string) bool) ([]byte, error) {
 	payload := jsonObject(projectOutbound(e.Type, e.Payload))
 	visitIssueRefs(e.Type, payload, omitOriginal, strip)
-	return json.Marshal(map[string]any{"type": e.Type, "payload": payload, "actor_id": e.ActorID, "actor_type": e.ActorType})
+	return browserEventFrame(e.Type, payload, e.ActorID, e.ActorType)
 }
 
 // jsonObject reads v, a payload value or its raw JSON, as a JSON object; nil

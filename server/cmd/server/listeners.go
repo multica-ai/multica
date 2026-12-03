@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -136,7 +135,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		if recipientID == "" {
 			return
 		}
-		data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+		data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 		if err != nil {
 			return
 		}
@@ -204,7 +203,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			// Fallback for map encoding.
 			if invMap, ok := payload["invitation"].(map[string]any); ok {
 				if uid, _ := invMap["invitee_user_id"].(*string); uid != nil && *uid != "" {
-					data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+					data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 					if err != nil {
 						return
 					}
@@ -215,7 +214,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 		if inv.InviteeUserID != nil && *inv.InviteeUserID != "" {
-			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+			data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 			if err != nil {
 				return
 			}
@@ -251,7 +250,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			if e.ActorID == "" {
 				return
 			}
-			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+			data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 			if err != nil {
 				return
 			}
@@ -280,7 +279,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		if userID == "" {
 			return
 		}
-		data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+		data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 		if err != nil {
 			return
 		}
@@ -314,7 +313,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 					"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
 				return
 			}
-			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
+			data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 			if err != nil {
 				slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
 				return
@@ -324,13 +323,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 
-		msg := map[string]any{
-			"type":       e.Type,
-			"payload":    projectOutbound(e.Type, e.Payload),
-			"actor_id":   e.ActorID,
-			"actor_type": e.ActorType,
-		}
-		data, err := json.Marshal(msg)
+		data, err := browserEventFrame(e.Type, projectOutbound(e.Type, e.Payload), e.ActorID, e.ActorType)
 		if err != nil {
 			slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
 			return

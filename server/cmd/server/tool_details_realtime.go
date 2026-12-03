@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"sort"
 
@@ -99,5 +98,5 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 }
 
 func taskMessageFrame(e events.Event, payload protocol.TaskMessagePayload) ([]byte, error) {
-	return json.Marshal(map[string]any{"type": e.Type, "payload": payload, "actor_id": e.ActorID, "actor_type": e.ActorType})
+	return browserEventFrame(e.Type, payload, e.ActorID, e.ActorType)
 }

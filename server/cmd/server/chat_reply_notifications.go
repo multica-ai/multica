@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"strings"
 	"time"
@@ -44,10 +43,7 @@ func registerChatReplyNotifications(bus *events.Bus, b realtime.Broadcaster, mem
 			WorkspaceID: e.WorkspaceID, ChatSessionID: p.ChatSessionID, MessageID: p.MessageID,
 			Title: p.Notification.Title, Body: string(preview),
 		}
-		data, err := json.Marshal(map[string]any{
-			"type": protocol.EventChatReplyNotification, "payload": payload,
-			"actor_id": e.ActorID, "actor_type": e.ActorType,
-		})
+		data, err := browserEventFrame(protocol.EventChatReplyNotification, payload, e.ActorID, e.ActorType)
 		if err != nil {
 			return
 		}

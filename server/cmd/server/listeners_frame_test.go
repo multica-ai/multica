@@ -96,6 +96,11 @@ func TestRegisterListeners_FrameContainsActorType(t *testing.T) {
 			if actorType != tc.event.ActorType {
 				t.Fatalf("actor_type = %q, want %q", actorType, tc.event.ActorType)
 			}
+			// Clients raise their read watermark from ts; without it a refetch
+			// triggered by this event could read a replica that lacks the write.
+			if ts, ok := frame["ts"].(float64); !ok || ts <= 0 {
+				t.Fatalf("ts = %#v, want a positive Unix millisecond time", frame["ts"])
+			}
 		})
 	}
 }

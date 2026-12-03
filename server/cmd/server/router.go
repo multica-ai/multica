@@ -92,6 +92,7 @@ var corsAllowedHeaders = []string{
 	"X-Client-Capabilities",
 	// Sent by the host page when it relays a plugin surface's Action API call.
 	"X-Multica-Plugin-Installation",
+	handler.HeaderReadAfter,
 }
 
 // corsExposedHeaders lists response headers browser clients are allowed to read.
@@ -110,6 +111,7 @@ var corsExposedHeaders = []string{
 	handler.HeaderActiveRunsTruncated,
 	handler.HeaderAgentTasksNextCursor,
 	handler.HeaderDashboardHistoryLimit,
+	handler.HeaderWriteAt,
 }
 
 // logSecretboxGateDisabled explains why a secretbox-gated integration stayed
@@ -1646,6 +1648,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
+	r.Use(handler.ReadWatermarkHeaders)
 
 	// Health / readiness checks
 	r.Get("/health", health.liveHandler)

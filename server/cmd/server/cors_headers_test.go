@@ -23,7 +23,7 @@ func TestRouterCORSContract(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api/config", nil)
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-		req.Header.Set("Access-Control-Request-Headers", "X-Client-Capabilities, Idempotency-Key")
+		req.Header.Set("Access-Control-Request-Headers", "X-Client-Capabilities, Idempotency-Key, "+handler.HeaderReadAfter)
 		rec := httptest.NewRecorder()
 
 		router.ServeHTTP(rec, req)
@@ -31,7 +31,7 @@ func TestRouterCORSContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preflight status = %d, want %d", rec.Code, http.StatusOK)
 		}
-		for _, want := range []string{"X-Client-Capabilities", "Idempotency-Key"} {
+		for _, want := range []string{"X-Client-Capabilities", "Idempotency-Key", handler.HeaderReadAfter} {
 			if !headerListContains(rec.Header().Get("Access-Control-Allow-Headers"), want) {
 				t.Errorf("Access-Control-Allow-Headers = %q, missing %q", rec.Header().Get("Access-Control-Allow-Headers"), want)
 			}
@@ -51,6 +51,7 @@ func TestRouterCORSContract(t *testing.T) {
 			handler.HeaderActiveRunsTruncated,
 			handler.HeaderAgentTasksNextCursor,
 			handler.HeaderDashboardHistoryLimit,
+			handler.HeaderWriteAt,
 		} {
 			if !headerListContains(rec.Header().Get("Access-Control-Expose-Headers"), want) {
 				t.Errorf("Access-Control-Expose-Headers = %q, missing %q", rec.Header().Get("Access-Control-Expose-Headers"), want)
