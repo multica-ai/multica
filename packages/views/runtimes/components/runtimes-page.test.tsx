@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -159,6 +159,16 @@ describe("RuntimesPage", () => {
       ["Claude", "/runtimes/local:daemon-1/runtime/rt-claude"],
       ["Codex", "/runtimes/local:daemon-1/runtime/rt-codex"],
     ]);
+  });
+
+  it("leaves right-click alone on rows without a menu", () => {
+    renderPage();
+    const qoderRow = screen
+      .getByRole("button", { name: "Connect" })
+      .closest<HTMLElement>('[role="row"]')!;
+    // fireEvent returns false when a handler called preventDefault().
+    expect(fireEvent.contextMenu(within(qoderRow).getByText("Qoder Cloud Agents"))).toBe(true);
+    expect(qoderRow).not.toHaveAttribute("data-menu-open");
   });
 
   it("lists machines and cloud services in one table", () => {

@@ -532,7 +532,12 @@ export function RuntimesPage({
             loading={listLoading}
             getRowId={(row) => row.id}
             getRowHref={rowHref}
-            rowMenu={(row) => <RuntimeRowMenu row={row} />}
+            rowMenu={(row) =>
+              row.kind === "machine" ||
+              (row.kind === "qoder" && row.connection.configured) ? (
+                <RuntimeRowMenu row={row} />
+              ) : null
+            }
             getRowTitle={(row) =>
               row.kind === "machine"
                 ? row.machine.title
@@ -801,18 +806,28 @@ function RuntimeNameCell({
   }
 }
 
-function RuntimeRowMenu({ row }: { row: RuntimeRow }) {
+// Only rows that get a menu may render this: CollectionList treats any
+// element passed as `rowMenu` as a menu, so a row that should have none must
+// get `null` from the `rowMenu` callback instead.
+function RuntimeRowMenu({
+  row,
+}: {
+  row: Extract<RuntimeRow, { kind: "machine" | "qoder" }>;
+}) {
   const { t } = useT("runtimes");
   const { t: tCommon } = useT("common");
   const paths = useWorkspacePaths();
   const intentNavigate = useIntentNavigate();
   if (row.kind === "qoder") {
-    if (!row.connection.configured) return null;
     return (
       <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
         <DropdownMenuItem
           onClick={() =>
-            intentNavigate(paths.runtimeDetail(QODER_RUNTIME_LOCATOR), "foreground-tab")
+            intentNavigate(
+              paths.runtimeDetail(QODER_RUNTIME_LOCATOR),
+              "foreground-tab",
+              t(($) => $.qoder.cloud_title),
+            )
           }
         >
           <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
@@ -821,7 +836,6 @@ function RuntimeRowMenu({ row }: { row: RuntimeRow }) {
       </CollectionRowMenu>
     );
   }
-  if (row.kind !== "machine") return null;
   const { machine } = row;
   // Pending custom runtimes have no settings page yet.
   const runtimes = machine.runtimes.filter(
