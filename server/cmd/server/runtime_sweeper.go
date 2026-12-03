@@ -177,8 +177,9 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 }
 
 func runDelegatedFailureRecoverySweeper(ctx context.Context, taskSvc *service.TaskService) {
+	worker := service.DelegatedFailureRecoverySweeper{Tasks: taskSvc}
 	runPeriodicSweep(ctx, delegatedFailureRecoverySweepInterval, func() {
-		sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
+		sweepPendingDelegatedFailureRecoveries(ctx, &worker)
 	})
 }
 
@@ -192,15 +193,15 @@ func runRuntimeGCSweeper(ctx context.Context, txStarter runtimeGCTxStarter, quer
 // that were not acquired by an executable task. It runs independently of
 // stale-task discovery, which is what repairs a recovery dispatch lost before
 // a server restart.
-func sweepPendingDelegatedFailureRecoveries(ctx context.Context, taskSvc *service.TaskService) (stats runtimeSweepStageStats) {
+func sweepPendingDelegatedFailureRecoveries(ctx context.Context, worker *service.DelegatedFailureRecoverySweeper) (stats runtimeSweepStageStats) {
 	startedAt := time.Now()
 	defer func() {
-		observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageDelegatedFailureRecovery, startedAt, stats)
+		observeRuntimeSweepStage(taskServiceMetrics(worker.Tasks), obsmetrics.RuntimeSweepStageDelegatedFailureRecovery, startedAt, stats)
 	}()
 
 	sweepCtx, cancel := context.WithTimeout(ctx, delegatedFailureRecoveryTickTimeout)
 	defer cancel()
-	result, err := taskSvc.RecoverPendingDelegatedFailures(sweepCtx, delegatedFailureRecoveryBatchSize)
+	result, err := worker.Run(sweepCtx, delegatedFailureRecoveryBatchSize)
 	stats.candidates = result.Scanned
 	stats.changed = result.Replayed + result.Exhausted
 	if err != nil {

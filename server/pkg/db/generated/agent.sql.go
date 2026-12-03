@@ -4625,6 +4625,31 @@ func (q *Queries) GetCommentThreadRootID(ctx context.Context, commentID pgtype.U
 	return id, err
 }
 
+const getDelegatedFailureRecoveryScanEnd = `-- name: GetDelegatedFailureRecoveryScanEnd :one
+SELECT created_at, id
+FROM comment
+WHERE author_type = 'system'
+  AND type = 'progress_update'
+  AND source_task_id IS NOT NULL
+  AND recovery_settled_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetDelegatedFailureRecoveryScanEndRow struct {
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	ID        pgtype.UUID        `json:"id"`
+}
+
+// A reverse scan of idx_comment_delegated_failure_unsettled bounds a traversal,
+// so a steady stream of newer signals cannot indefinitely postpone its wrap.
+func (q *Queries) GetDelegatedFailureRecoveryScanEnd(ctx context.Context) (GetDelegatedFailureRecoveryScanEndRow, error) {
+	row := q.db.QueryRow(ctx, getDelegatedFailureRecoveryScanEnd)
+	var i GetDelegatedFailureRecoveryScanEndRow
+	err := row.Scan(&i.CreatedAt, &i.ID)
+	return i, err
+}
+
 const getLastTaskSession = `-- name: GetLastTaskSession :one
 WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
@@ -6170,7 +6195,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 	return items, nil
 }
 
-const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
+const listPendingDelegatedFailureRecoveriesInRange = `-- name: ListPendingDelegatedFailureRecoveriesInRange :many
 SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
@@ -6201,6 +6226,15 @@ WHERE recovery.author_type = 'system'
   AND recovery.type = 'progress_update'
   AND recovery.source_task_id IS NOT NULL
   AND recovery.recovery_settled_at IS NULL
+  -- Both ranges follow the partial index, even if the cursor row disappears.
+  AND (recovery.created_at, recovery.id) > (
+      COALESCE($1::timestamptz, '-infinity'::timestamptz),
+      COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  )
+  AND (recovery.created_at, recovery.id) <= (
+      COALESCE($3::timestamptz, 'infinity'::timestamptz),
+      COALESCE($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+  )
   -- A deleted recovery signal is withdrawn, even when replies keep its row.
   AND recovery.deleted_at IS NULL
   AND recovery.issue_id = source_issue.id
@@ -6260,8 +6294,16 @@ WHERE recovery.author_type = 'system'
         )
   )
 ORDER BY recovery.created_at ASC, recovery.id ASC
-LIMIT $1
+LIMIT $5
 `
+
+type ListPendingDelegatedFailureRecoveriesInRangeParams struct {
+	AfterCreatedAt   pgtype.Timestamptz `json:"after_created_at"`
+	AfterID          pgtype.UUID        `json:"after_id"`
+	ThroughCreatedAt pgtype.Timestamptz `json:"through_created_at"`
+	ThroughID        pgtype.UUID        `json:"through_id"`
+	MaxPerTick       int32              `json:"max_per_tick"`
+}
 
 // Durable outbox scan for platform recovery comments that are not yet owned by
 // an executable task and have no terminal delivery receipt. Starting from the
@@ -6281,8 +6323,14 @@ LIMIT $1
 // A member turn on a direct-handoff squad's own issue recovers to the squad
 // leader, not to the member that handed the work over. Must match
 // squadDirectHandoffLeader, which picks the same target at dispatch.
-func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, maxPerTick int32) ([]Comment, error) {
-	rows, err := q.db.Query(ctx, listPendingDelegatedFailureRecoveries, maxPerTick)
+func (q *Queries) ListPendingDelegatedFailureRecoveriesInRange(ctx context.Context, arg ListPendingDelegatedFailureRecoveriesInRangeParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listPendingDelegatedFailureRecoveriesInRange,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.ThroughCreatedAt,
+		arg.ThroughID,
+		arg.MaxPerTick,
+	)
 	if err != nil {
 		return nil, err
 	}

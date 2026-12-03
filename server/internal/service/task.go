@@ -7382,28 +7382,82 @@ func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db
 // transient database error between comment creation and coordinator dispatch
 // without producing duplicate runnable tasks.
 func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPerTick int32) (DelegatedFailureRecoverySweepResult, error) {
+	worker := DelegatedFailureRecoverySweeper{Tasks: s}
+	return worker.Run(ctx, maxPerTick)
+}
+
+// DelegatedFailureRecoverySweeper keeps one serial worker's position across
+// recovery rounds. PostgreSQL remains the authority on pending recoveries.
+type DelegatedFailureRecoverySweeper struct {
+	Tasks *TaskService
+	after db.GetDelegatedFailureRecoveryScanEndRow
+	end   db.GetDelegatedFailureRecoveryScanEndRow
+}
+
+func (w *DelegatedFailureRecoverySweeper) Run(ctx context.Context, maxPerTick int32) (DelegatedFailureRecoverySweepResult, error) {
 	result := DelegatedFailureRecoverySweepResult{}
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
-	if err != nil {
-		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
-	}
-	result.Scanned = len(pending)
-
-	errs := make([]error, 0)
-	for _, comment := range pending {
-		outcome, recoveryErr := s.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{})
-		if recoveryErr != nil {
-			errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
-			continue
+	// A fresh or idle scan needs only the first page. Once it must span ticks,
+	// freeze the upper bound so continuous arrivals cannot postpone the wrap.
+	if w.after.ID.Valid && !w.end.ID.Valid {
+		end, err := w.Tasks.Queries.GetDelegatedFailureRecoveryScanEnd(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			w.after = db.GetDelegatedFailureRecoveryScanEndRow{}
+			return result, nil
 		}
-		switch outcome {
-		case delegatedFailureRecoveryReplayed:
-			result.Replayed++
-		case delegatedFailureRecoveryExhausted:
-			result.Exhausted++
+		if err != nil {
+			return result, fmt.Errorf("find delegated failure recovery scan end: %w", err)
+		}
+		w.end = end
+	}
+	// The tail and head ranges are disjoint for this tick, even if a cursor
+	// row has disappeared. Use any remaining capacity on the head.
+	ranges := []db.ListPendingDelegatedFailureRecoveriesInRangeParams{
+		{AfterCreatedAt: w.after.CreatedAt, AfterID: w.after.ID, ThroughCreatedAt: w.end.CreatedAt, ThroughID: w.end.ID},
+	}
+	if w.after.ID.Valid {
+		ranges = append(ranges, db.ListPendingDelegatedFailureRecoveriesInRangeParams{
+			ThroughCreatedAt: w.after.CreatedAt, ThroughID: w.after.ID,
+		})
+	}
+	errs := make([]error, 0)
+	for i, page := range ranges {
+		page.MaxPerTick = maxPerTick - int32(result.Scanned)
+		if page.MaxPerTick == 0 {
+			break
+		}
+		pending, err := w.Tasks.Queries.ListPendingDelegatedFailureRecoveriesInRange(ctx, page)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list pending delegated failure recoveries: %w", err))
+			return result, errors.Join(errs...)
+		}
+		result.Scanned += len(pending)
+		for offset, comment := range pending {
+			outcome, recoveryErr := w.Tasks.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{})
+			w.after = db.GetDelegatedFailureRecoveryScanEndRow{CreatedAt: comment.CreatedAt, ID: comment.ID}
+			switch {
+			case recoveryErr != nil:
+				errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
+			case outcome == delegatedFailureRecoveryReplayed:
+				result.Replayed++
+			case outcome == delegatedFailureRecoveryExhausted:
+				result.Exhausted++
+			}
+			if err := ctx.Err(); err != nil {
+				wrapPending := i+1 < len(ranges) && int32(result.Scanned) < maxPerTick
+				if recoveryErr == nil && (offset+1 < len(pending) || wrapPending) {
+					errs = append(errs, err)
+				}
+				return result, errors.Join(errs...)
+			}
+		}
+		// Nothing else is eligible in the tail. Begin a new traversal at the
+		// head, this tick if capacity permits, otherwise on the next one.
+		if i == 0 && (int32(len(pending)) < page.MaxPerTick || w.end.ID.Valid && w.after.ID == w.end.ID) {
+			w.after = db.GetDelegatedFailureRecoveryScanEndRow{}
+			w.end = db.GetDelegatedFailureRecoveryScanEndRow{}
 		}
 	}
 	return result, errors.Join(errs...)
