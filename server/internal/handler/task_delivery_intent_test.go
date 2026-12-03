@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -22,6 +24,70 @@ func (s deliveryTimeoutStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 		return nil, err
 	}
 	return tx, nil
+}
+
+func TestTaskCommentDeliveryOverlapsCompletionAndDeletion(t *testing.T) {
+	for attempt := range 3 {
+		issueID := dbfx.Issue(t, "task delivery overlap")
+		runtimeID := handlerTestRuntimeID(t)
+		agentID := dbfx.Agent(t, fmt.Sprintf("overlapping task %d", attempt), runtimeID)
+		taskID := dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id": issueID, "runtime_id": runtimeID, "status": "running", "started_at": testutil.Raw("now()"),
+		})
+		key := newCommentIdempotencyKey(t)
+		request := func() *http.Request {
+			req := idempotentCommentRequest(issueID, key, map[string]any{"content": "explicit delivery"})
+			req.Header.Set("X-Actor-Source", "task_token")
+			req.Header.Set("X-Agent-ID", agentID)
+			req.Header.Set("X-Task-ID", taskID)
+			return req
+		}
+		arrived := make(chan struct{})
+		resume := make(chan struct{})
+		h := *testHandler
+		h.TxStarter = hookedTxStarter{base: deliveryTimeoutStarter{h.TxStarter}, hook: func() error {
+			close(arrived)
+			select {
+			case <-resume:
+				return nil
+			case <-time.After(5 * time.Second):
+				return context.DeadlineExceeded
+			}
+		}}
+		finished := make(chan *httptest.ResponseRecorder, 1)
+		go func(r *http.Request) {
+			w := httptest.NewRecorder()
+			h.CreateComment(w, r)
+			finished <- w
+		}(request())
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("comment did not reach its delivery transaction")
+		}
+		otherComment := dbfx.Comment(t, issueID, "member comment")
+		updateCommentForTriggerPreviewTest(t, otherComment, map[string]any{"content": "edited member comment"})
+		newCommentEventRecorder().delete(t, otherComment).Want(http.StatusNoContent)
+		completed := completeTaskViaHandler(t, taskID, "implicit terminal output")
+		close(resume)
+		var created *httptest.ResponseRecorder
+		select {
+		case created = <-finished:
+		case <-time.After(5 * time.Second):
+			t.Fatal("comment delivery did not finish after task completion")
+		}
+		if completed.Code != http.StatusOK || created.Code != http.StatusCreated {
+			t.Fatalf("completion=%d %s, creation=%d %s", completed.Code, completed.Body, created.Code, created.Body)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1`, issueID); n != 1 {
+			t.Fatalf("completion and delivery produced %d comments, want one", n)
+		}
+		dbfx.Exec(t, `DELETE FROM comment WHERE issue_id=$1`, issueID)
+		testutil.Call(t, testHandler.CreateComment, request()).Want(http.StatusConflict)
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1`, issueID); n != 0 {
+			t.Fatal("replay resurrected a deleted result")
+		}
+	}
 }
 
 func TestTaskCommentDeliveryRecoversFromPostgresLockTimeout(t *testing.T) {

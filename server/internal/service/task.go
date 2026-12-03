@@ -5103,9 +5103,17 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			AuthorID: task.AgentID,
 			Since:    task.StartedAt,
 		})
+		// An explicit submission owns its own receipt, even when pending or
+		// subsequently deleted. Plain terminal output cannot replace it.
+		explicitDelivery, deliveryErr := s.Queries.HasTaskCommentDelivery(ctx, db.HasTaskCommentDeliveryParams{
+			TaskID: task.ID, IssueID: task.IssueID,
+		})
+		if deliveryErr != nil {
+			slog.Warn("could not verify task comment delivery", "task_id", util.UUIDToString(task.ID), "error", deliveryErr)
+		}
 		// A scheduled wakeup check that found nothing new ends with a check-in
 		// instead of a comment (see IssueWakeupService.CheckIn).
-		if !suppressNoActionComment && !agentCommented && !HasWakeupCheckin(task) {
+		if !suppressNoActionComment && !agentCommented && !explicitDelivery && deliveryErr == nil && !HasWakeupCheckin(task) {
 			var payload protocol.TaskCompletedPayload
 			if err := json.Unmarshal(result, &payload); err == nil {
 				if payload.Output != "" {

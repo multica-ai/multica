@@ -18,6 +18,9 @@ FOR UPDATE;
 SELECT * FROM task_delivery_intent
 WHERE workspace_id = $1 AND idempotency_key = $2;
 
+-- name: HasTaskCommentDelivery :one
+SELECT EXISTS (SELECT 1 FROM task_delivery_intent WHERE task_id = $1 AND issue_id = $2 AND kind = 'comment');
+
 -- name: DeliverTaskDeliveryIntent :exec
 UPDATE task_delivery_intent SET state = 'delivered', result_id = $3, last_error = NULL
 WHERE workspace_id = $1 AND idempotency_key = $2;

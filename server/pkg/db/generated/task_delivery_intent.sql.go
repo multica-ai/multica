@@ -56,6 +56,22 @@ func (q *Queries) GetTaskDeliveryIntent(ctx context.Context, arg GetTaskDelivery
 	return i, err
 }
 
+const hasTaskCommentDelivery = `-- name: HasTaskCommentDelivery :one
+SELECT EXISTS (SELECT 1 FROM task_delivery_intent WHERE task_id = $1 AND issue_id = $2 AND kind = 'comment')
+`
+
+type HasTaskCommentDeliveryParams struct {
+	TaskID  pgtype.UUID `json:"task_id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) HasTaskCommentDelivery(ctx context.Context, arg HasTaskCommentDeliveryParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasTaskCommentDelivery, arg.TaskID, arg.IssueID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const lockTaskDeliveryIntent = `-- name: LockTaskDeliveryIntent :one
 SELECT state, result_id FROM task_delivery_intent
 WHERE workspace_id = $1 AND idempotency_key = $2

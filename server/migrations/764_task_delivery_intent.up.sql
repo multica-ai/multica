@@ -15,3 +15,5 @@ CREATE TABLE task_delivery_intent (
     last_error TEXT,
     PRIMARY KEY (workspace_id, idempotency_key)
 );
+
+CREATE INDEX task_delivery_comment_by_run ON task_delivery_intent (task_id, issue_id) WHERE kind = 'comment';
