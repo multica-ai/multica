@@ -1663,6 +1663,7 @@
     "member_limit_full_description_billing": "工作區的訂閱需要處理。到「帳單與套餐」恢復訂閱後才能加人，也可以先移除一位成員。",
     "open_billing": "開啟帳單與套餐",
     "guest_free_tag": "免費 · 不佔席位",
+    "guest_paid_tag": "Pro 和 Business",
     "guest_projects_label": "可以存取的專案",
     "guest_projects_add": "新增專案…",
     "guest_projects_remove": "移除 {{project}}",

@@ -1478,7 +1478,11 @@ export function MembersTab() {
                     <span className="min-w-0">
                       <span className="flex items-center gap-2 text-body font-medium">
                         {roleConfig[role].label}
-                        {role === "guest" ? (
+                        {role === "guest" && guestAccess.state === "unavailable" ? (
+                          <Badge variant="secondary">
+                            {t(($) => $.members.guest_paid_tag)}
+                          </Badge>
+                        ) : role === "guest" ? (
                           <Badge variant="secondary" className="bg-success/10 text-success">
                             {t(($) => $.members.guest_free_tag)}
                           </Badge>

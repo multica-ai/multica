@@ -1663,6 +1663,7 @@
     "member_limit_full_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。先にメンバーを削除することもできます。",
     "open_billing": "請求とプランを開く",
     "guest_free_tag": "無料・席を使わない",
+    "guest_paid_tag": "Pro と Business",
     "guest_projects_label": "アクセスできるプロジェクト",
     "guest_projects_add": "プロジェクトを追加…",
     "guest_projects_remove": "{{project}} を外す",

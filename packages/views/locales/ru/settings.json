@@ -1711,6 +1711,7 @@
     "member_limit_full_description_billing": "Подписке рабочего пространства нужно внимание. Восстановите её в разделе «Биллинг», чтобы добавлять участников, или сначала удалите участника.",
     "open_billing": "Открыть «Биллинг»",
     "guest_free_tag": "Бесплатно · без места",
+    "guest_paid_tag": "Pro и Business",
     "guest_projects_label": "Доступные проекты",
     "guest_projects_add": "Добавить проект…",
     "guest_projects_remove": "Убрать {{project}}",
