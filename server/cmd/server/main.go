@@ -840,6 +840,12 @@ func main() {
 		go h.LarkTyping.Run(sweepCtx)
 	}
 
+	// Deleted workspaces' stored objects; retries what DeleteWorkspace's own
+	// pass could not finish.
+	if h.WorkspaceObjectPurger != nil {
+		go h.WorkspaceObjectPurger.Run(sweepCtx)
+	}
+
 	// Media intent-ledger reconciler (PR #5580): settles uploaded-but-unbound
 	// channel media objects. An independent worker so object-storage latency
 	// spikes cannot starve any other sweeper's cadence.

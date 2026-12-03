@@ -362,6 +362,11 @@ type Handler struct {
 	// where the storage backend exists; main.go starts it as an independent
 	// worker goroutine. Nil when no storage backend is configured.
 	ChannelMediaReconciler *service.ChannelMediaReconciler
+	// WorkspaceObjectPurger deletes a deleted workspace's stored objects.
+	// DeleteWorkspace runs its first pass right after the delete commits;
+	// main.go starts it as a worker that retries the rest. Nil when the
+	// storage backend cannot delete by prefix.
+	WorkspaceObjectPurger *service.WorkspaceObjectPurger
 	// LarkTyping owns the durable reaction cleanup worker, started under sweepCtx.
 	LarkTyping *lark.TypingIndicatorManager
 	// SlackInstall owns the bring-your-own-app Slack install lifecycle (register

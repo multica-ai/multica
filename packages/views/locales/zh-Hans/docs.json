@@ -36,7 +36,8 @@
   "tree": {
     "more": "{{title}} 的更多操作",
     "empty": "还没有文档",
-    "new_doc_in": "在\"{{title}}\"中新建文档"
+    "new_doc_in": "在\"{{title}}\"中新建文档",
+    "empty_folder": "空文件夹"
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",
@@ -96,5 +97,51 @@
       "resolve": "无法更新评论状态"
     },
     "run_waiting_retry": "等待重试"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "这个文件夹是空的",
+      "description": "在\"{{title}}\"里新建文档，或从侧栏把文档拖进来。"
+    },
+    "folder_not_found": {
+      "title": "未找到该文件夹",
+      "description": "它可能已被删除。"
+    },
+    "load_error": {
+      "title": "无法加载知识库",
+      "fallback": "出了点问题，请重试。"
+    }
+  },
+  "intro": {
+    "title": "和智能体一起维护团队知识",
+    "description": "把上手清单、项目决策和运维手册放在工作区里。成员和智能体都能读写，每次修改都能找回。",
+    "slides": {
+      "library": {
+        "title": "团队知识放在一处",
+        "description": "文档和文件夹属于整个工作区，每个成员都能打开和编辑。"
+      },
+      "agents": {
+        "title": "@智能体，让它接着写",
+        "description": "选中一段文字发起评论并 @智能体，它会在讨论里回复，也能直接修改文档。"
+      },
+      "history": {
+        "title": "每次修改都能找回",
+        "description": "历史里保留每个版本，看得到谁改了什么，随时恢复。"
+      }
+    },
+    "art": {
+      "folder": "团队",
+      "doc_title": "新人上手清单",
+      "doc_meta": "Mia · 编辑于 2 小时前",
+      "heading": "第一周",
+      "task_accounts": "开通 GitHub 和 Multica 账号",
+      "task_guide": "读完工程规范",
+      "task_issue": "领取第一个任务",
+      "quote": "回滚时先停掉 worker，再执行 migrate down。",
+      "comment": "把回滚步骤补完整，加上验证命令",
+      "edited_doc": "修改了文档",
+      "change": "运维手册 · 新增 4 个步骤",
+      "from_comment": "来自评论"
+    }
   }
 }

@@ -1024,6 +1024,11 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 // and short enough to fail while the user is still watching the dialog.
 const workspaceDeleteLockTimeout = 10 * time.Second
 
+// workspaceDeletePurgeBudget bounds the object purge DeleteWorkspace runs
+// after its commit, so a large workspace or a slow object store does not hold
+// the response. Whatever is left is purged by the WorkspaceObjectPurger worker.
+const workspaceDeletePurgeBudget = 20 * time.Second
+
 // workspaceDeleteLockTimeoutOverride, when non-zero, replaces
 // workspaceDeleteLockTimeout for the duration of a test. Never read outside
 // effectiveWorkspaceDeleteLockTimeout — see workspace_delete_lock_test.go.
@@ -1633,6 +1638,13 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteWorkspaceAdministration(ctx, requester.WorkspaceID) },
 		},
 		{
+			// The durable intent to delete everything under the workspace's
+			// storage prefix. It commits with the rows above, so the objects
+			// are purged even if this process dies before the pass below.
+			name: "record object purge",
+			run:  func() error { return qtx.RecordWorkspaceObjectPurge(ctx, requester.WorkspaceID) },
+		},
+		{
 			// At this point workspaceMember has resolved → workspaceID is a
 			// valid UUID, so reuse the resolved value. The existing final
 			// statement also sweeps any expand-phase compatibility leftovers.
@@ -1656,6 +1668,11 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		h.NotifyRuntimeGone(uuidToString(runtimeID))
 	}
 	h.deleteS3Objects(r.Context(), append(sourceContextAttachmentURLs, sourceContextIntentURLs...))
+	if h.WorkspaceObjectPurger != nil {
+		purgeCtx, cancel := context.WithTimeout(r.Context(), workspaceDeletePurgeBudget)
+		h.WorkspaceObjectPurger.PurgeNow(purgeCtx, requester.WorkspaceID)
+		cancel()
+	}
 
 	slog.Info("workspace deleted", append(logger.RequestAttrs(r), "workspace_id", workspaceID)...)
 	h.publish(protocol.EventWorkspaceDeleted, workspaceID, "member", requestUserID(r), map[string]any{
