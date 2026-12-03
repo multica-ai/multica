@@ -122,3 +122,48 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 		}
 	}
 }
+
+// A replica that has not replayed an issue's deletion still lists the issue's
+// runs, while the primary can no longer say which project the issue was in. A
+// viewer who cannot see some project gets such a run redacted.
+func TestAgentHistoryRedactsReplicaRunWhoseIssueIsGone(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	f := newPrivateProjectFixture(t)
+	agentID := createHandlerTestAgent(t, "ReplicaDeletedIssueAgent", []byte("[]"))
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": handlerTestRuntimeID(t),
+		"issue_id":   f.secretIssue,
+		"status":     "completed",
+		"result":     testutil.Raw(`'{"output":"secret result"}'::jsonb`),
+	})
+
+	// A snapshot taken before the deletion stands in for the lagging replica.
+	// Its first statement fixes the snapshot.
+	replica, err := testPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatalf("begin replica snapshot: %v", err)
+	}
+	t.Cleanup(func() { _ = replica.Rollback(context.Background()) })
+	if _, err := replica.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("fix replica snapshot: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, f.secretIssue); err != nil {
+		t.Fatalf("delete issue on primary: %v", err)
+	}
+
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	req := withURLParam(asUser(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks", nil), f.outsider), "id", agentID)
+	var runs []AgentTaskResponse
+	testutil.Call(t, h.ListAgentTasks, req).Want(http.StatusOK).JSON(&runs)
+	i := slices.IndexFunc(runs, func(run AgentTaskResponse) bool { return run.ID == taskID })
+	if i < 0 {
+		t.Fatalf("run %s missing from the replica's history of %d runs", taskID, len(runs))
+	}
+	if !runs[i].Restricted || runs[i].Result != nil || runs[i].IssueID != "" {
+		t.Fatalf("run = restricted %v result %v issue %q; want a redacted run", runs[i].Restricted, runs[i].Result, runs[i].IssueID)
+	}
+}
