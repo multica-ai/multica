@@ -123,20 +123,37 @@ FOR UPDATE;
 -- preserving user-authored bytes takes precedence over layout fidelity.
 -- This is asynchronous system materialization, not a new user action, so it
 -- intentionally preserves last_activity_at while still advancing revision.
-UPDATE issue
-SET description = CASE
-        WHEN sqlc.narg('base_description')::text IS NOT NULL
-             AND COALESCE(description, '') = sqlc.narg('base_description')::text
-            THEN sqlc.arg('description')::text
-        WHEN description IS NULL OR description = '' THEN sqlc.arg(markdown)
-        ELSE description || E'\n\n' || sqlc.arg(markdown)
-    END,
-    revision = revision + 1,
-    description_revision = description_revision + 1,
+-- The result is held to the description limit (max_chars, from
+-- fieldlimit.IssueDescriptionMaxChars), allowing one that does not grow a
+-- description already over it. When it does not fit, no row is returned: the
+-- attachments stay linked to the issue, only their Markdown is left out.
+WITH candidate AS MATERIALIZED (
+    -- Locked as the UPDATE below would lock it, so the result is computed
+    -- from the row being written rather than the statement's snapshot.
+    SELECT
+        src.id,
+        COALESCE(src.description, '') AS current_description,
+        CASE
+            WHEN sqlc.narg('base_description')::text IS NOT NULL
+                 AND COALESCE(src.description, '') = sqlc.narg('base_description')::text
+                THEN sqlc.arg('description')::text
+            WHEN src.description IS NULL OR src.description = '' THEN sqlc.arg(markdown)::text
+            ELSE src.description || E'\n\n' || sqlc.arg(markdown)::text
+        END AS next_description
+    FROM issue AS src
+    WHERE src.id = sqlc.arg(id)
+      AND src.workspace_id = sqlc.arg(workspace_id)
+    FOR NO KEY UPDATE
+)
+UPDATE issue AS i
+SET description = c.next_description,
+    revision = i.revision + 1,
+    description_revision = i.description_revision + 1,
     updated_at = now()
-WHERE id = sqlc.arg(id)
-  AND workspace_id = sqlc.arg(workspace_id)
-RETURNING *;
+FROM candidate c
+WHERE i.id = c.id
+  AND char_length(c.next_description) <= GREATEST(sqlc.arg(max_chars)::int, char_length(c.current_description))
+RETURNING i.*;
 
 -- name: LockIssueForDelete :one
 -- Issue deletion must collect every attachment URL after it has won the same
