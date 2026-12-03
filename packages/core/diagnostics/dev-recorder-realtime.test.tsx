@@ -221,7 +221,7 @@ describe("dev recorder: realtime events", () => {
     unsubscribe();
     expect(state).toMatchObject({ status: "success", error: null });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
-      Array(3).fill("http://localhost:18080/api/issues/table/rows"),
+      Array(3).fill("http://localhost:18080/api/issues/table/rows?read_after=0"),
     );
   });
 

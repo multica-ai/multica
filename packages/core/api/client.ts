@@ -333,7 +333,7 @@ import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
-import { READ_AFTER_HEADER, WRITE_AT_HEADER, observeWriteTime, readWatermark } from "./read-watermark";
+import { WRITE_AT_HEADER, observeWriteTime, withReadAfter } from "./read-watermark";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
@@ -964,7 +964,14 @@ function subscriberTarget(
 type WorkspaceScope = string | { workspaceId: string };
 
 /** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+type ApiRequestInit = RequestInit & {
+  readOnly?: boolean;
+  /**
+   * The response is a list the client refetches after writes: send the read
+   * watermark so the server may serve it from a replica that holds them.
+   */
+  readAfter?: boolean;
+};
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1355,7 +1362,6 @@ export class ApiClient {
     // that cookie may have just been replaced.
     const buildHeaders = (): Record<string, string> => ({
       "X-Request-ID": rid,
-      [READ_AFTER_HEADER]: String(readWatermark()),
       ...this.authHeaders(),
       ...(init?.extraHeaders ?? {}),
       ...((init?.headers as Record<string, string>) ?? {}),
@@ -1374,17 +1380,18 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { readOnly: _readOnly, readAfter, ...requestInit } = init ?? {};
     const send = async () => {
       try {
-        const response = await fetch(`${this.baseUrl}${path}`, {
+        const response = await fetch(`${this.baseUrl}${readAfter ? withReadAfter(path) : path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
         });
         // Before any caller sees the response: a mutation's onSettled refetch
-        // must already carry this write in its watermark.
-        observeWriteTime(response.headers?.get?.(WRITE_AT_HEADER));
+        // must already carry this write in its watermark. A read-only request
+        // wrote nothing, so its stamp would only hold later reads on primary.
+        if (!init?.readOnly) observeWriteTime(response.headers?.get?.(WRITE_AT_HEADER));
         return response;
       } catch (err) {
         observer?.onEnd({
@@ -1709,6 +1716,7 @@ export class ApiClient {
     const raw = await this.fetch<unknown>("/api/issues/table/groups", {
       method: "POST",
       readOnly: true,
+      readAfter: true,
       body: JSON.stringify(params),
     });
     return parseWithFallback(
@@ -1723,6 +1731,7 @@ export class ApiClient {
     const raw = await this.fetch<unknown>("/api/issues/table/rows", {
       method: "POST",
       readOnly: true,
+      readAfter: true,
       body: JSON.stringify(params),
     });
     return parseWithFallback(
@@ -1737,6 +1746,7 @@ export class ApiClient {
     const raw = await this.fetch<unknown>("/api/issues/table/facets", {
       method: "POST",
       readOnly: true,
+      readAfter: true,
       body: JSON.stringify(params),
     });
     return parseWithFallback(
@@ -3451,6 +3461,7 @@ export class ApiClient {
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,
+      readAfter: true,
     });
     const tasks: unknown = await response.json();
     return parseWithFallback(
@@ -3467,7 +3478,7 @@ export class ApiClient {
   // derivation; one fetch backs every per-agent presence read in the app.
   // Workspace is resolved server-side from the X-Workspace-Slug header.
   async getAgentTaskSnapshot(): Promise<AgentTask[]> {
-    return this.fetch(`/api/agent-task-snapshot`);
+    return this.fetch(`/api/agent-task-snapshot`, { readAfter: true });
   }
 
   // Independent workspace-level projection. Unlike the task snapshot, this
@@ -3541,7 +3552,7 @@ export class ApiClient {
     if (includeDescendants) search.set("scope", "subtree");
     if (options?.view) search.set("view", options.view);
     const query = search.size ? `?${search}` : "";
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/task-runs${query}`);
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/task-runs${query}`, { readAfter: true });
     return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
       endpoint: "GET /api/issues/:id/task-runs",
     });
@@ -3621,7 +3632,7 @@ export class ApiClient {
 
   // Inbox
   async listInbox(signal?: AbortSignal): Promise<InboxItem[]> {
-    const raw = await this.fetch<unknown>("/api/inbox", { signal });
+    const raw = await this.fetch<unknown>("/api/inbox", { signal, readAfter: true });
     return parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
       endpoint: "GET /api/inbox",
     });
@@ -3657,7 +3668,7 @@ export class ApiClient {
     params.set("limit", "50");
     if (options.cursor) params.set("cursor", options.cursor);
     if (options.groupId) params.set("group_id", options.groupId);
-    const raw = await this.fetch<unknown>(`/api/inbox/archived/page?${params}`, { signal: options.signal });
+    const raw = await this.fetch<unknown>(`/api/inbox/archived/page?${params}`, { signal: options.signal, readAfter: true });
     const page = parseWithFallback<ArchivedInboxPage | null>(raw, ArchivedInboxPageSchema, null, {
       endpoint: "GET /api/inbox/archived/page",
     });
@@ -3666,7 +3677,7 @@ export class ApiClient {
   }
 
   async getArchivedInboxFacets(filters: ArchivedInboxFilters, signal?: AbortSignal): Promise<ArchivedInboxFacets> {
-    const raw = await this.fetch<unknown>(`/api/inbox/archived/facets?${this.archivedInboxParams(filters)}`, { signal });
+    const raw = await this.fetch<unknown>(`/api/inbox/archived/facets?${this.archivedInboxParams(filters)}`, { signal, readAfter: true });
     const facets = parseWithFallback<ArchivedInboxFacets | null>(raw, ArchivedInboxFacetsSchema, null, {
       endpoint: "GET /api/inbox/archived/facets",
     });
@@ -3680,7 +3691,7 @@ export class ApiClient {
 
   // The viewer's snoozed issues, soonest back first (MUL-9333).
   async listSnoozedInbox(signal?: AbortSignal): Promise<SnoozedInboxIssue[]> {
-    const raw = await this.fetch<unknown>("/api/inbox/snoozed", { signal });
+    const raw = await this.fetch<unknown>("/api/inbox/snoozed", { signal, readAfter: true });
     return parseWithFallback(raw, SnoozedInboxListSchema, EMPTY_SNOOZED_INBOX, {
       endpoint: "GET /api/inbox/snoozed",
     });
@@ -4557,6 +4568,7 @@ export class ApiClient {
     const query = params?.status ? `?status=${params.status}` : "";
     const raw: unknown = await this.fetch(`/api/chat/sessions${query}`, {
       headers: workspaceHeader(workspace),
+      readAfter: true,
     });
     return parseWithFallback(raw, ChatSessionListSchema, EMPTY_CHAT_SESSION_LIST, {
       endpoint: "GET /api/chat/sessions",

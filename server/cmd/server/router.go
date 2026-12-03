@@ -92,7 +92,6 @@ var corsAllowedHeaders = []string{
 	"X-Client-Capabilities",
 	// Sent by the host page when it relays a plugin surface's Action API call.
 	"X-Multica-Plugin-Installation",
-	handler.HeaderReadAfter,
 }
 
 // corsExposedHeaders lists response headers browser clients are allowed to read.

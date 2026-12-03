@@ -5,7 +5,7 @@ import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
-import { READ_AFTER_HEADER, WRITE_AT_HEADER, readWatermark, resetReadWatermarkForTests } from "./read-watermark";
+import { WRITE_AT_HEADER, readWatermark, resetReadWatermarkForTests } from "./read-watermark";
 import { EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
 afterEach(() => {
@@ -31,26 +31,53 @@ describe("ApiClient status reorder", () => {
 describe("ApiClient read watermark", () => {
   afterEach(() => resetReadWatermarkForTests());
 
-  it("sends the watermark and raises it from a write response before resolving", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ statuses: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json", [WRITE_AT_HEADER]: "1733200000123" },
-      }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ statuses: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }));
+  const json = (body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  it("raises the watermark from a write response before it resolves", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json({ statuses: [] }, { [WRITE_AT_HEADER]: "1733200000123" }));
     vi.stubGlobal("fetch", fetchMock);
     const client = new ApiClient("https://api.example.test");
 
     await client.reorderIssueStatuses("started", ["a"], true);
-    expect(fetchMock.mock.calls[0]?.[1]?.headers?.[READ_AFTER_HEADER]).toBe("0");
+
     expect(readWatermark()).toBe(1733200000123);
+  });
+
+  it("ignores the stamp on a read-only request", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json({}, { [WRITE_AT_HEADER]: "1733200000123" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    await client.listIssueTableRows({} as Parameters<ApiClient["listIssueTableRows"]>[0]);
+
+    expect(readWatermark()).toBe(0);
+  });
+
+  it("sends the watermark as a query parameter, never as a header", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ statuses: [] }, { [WRITE_AT_HEADER]: "1733200000123" }))
+      .mockResolvedValueOnce(json([]))
+      .mockResolvedValueOnce(json([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
 
     await client.reorderIssueStatuses("started", ["a"], true);
-    expect(fetchMock.mock.calls[1]?.[1]?.headers?.[READ_AFTER_HEADER]).toBe("1733200000123");
+    await client.listInbox();
+    await client.listTasksByIssue("issue-1", false, { view: "timeline" });
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://api.example.test/api/inbox?read_after=1733200000123");
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      "https://api.example.test/api/issues/issue-1/task-runs?view=timeline&read_after=1733200000123",
+    );
+    for (const [, init] of fetchMock.mock.calls) {
+      const names = Object.keys((init as RequestInit).headers ?? {}).map((name) => name.toLowerCase());
+      expect(names.some((name) => name.includes("read-after"))).toBe(false);
+    }
   });
 });
 
@@ -604,9 +631,9 @@ describe("ApiClient server Table query", () => {
     });
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "https://api.example.test/api/issues/table/groups",
-      "https://api.example.test/api/issues/table/rows",
-      "https://api.example.test/api/issues/table/facets",
+      "https://api.example.test/api/issues/table/groups?read_after=0",
+      "https://api.example.test/api/issues/table/rows?read_after=0",
+      "https://api.example.test/api/issues/table/facets?read_after=0",
     ]);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
       method: "POST",
@@ -1111,7 +1138,7 @@ describe("ApiClient", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new ApiClient("https://api.example.test");
     const tasks = await client.listTasksByIssue("parent", true);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/issues/parent/task-runs?scope=subtree");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/issues/parent/task-runs?scope=subtree&read_after=0");
     expect(tasks).toHaveLength(2);
     expect(tasks[0]).toMatchObject({ issue_id: "child", issue_identifier: "MUL-2", issue_title: "Child" });
     expect(tasks[0]?.usage?.[0]?.input_tokens).toBe(10);
@@ -1156,7 +1183,7 @@ describe("ApiClient", () => {
     expect(tasks[0]?.result).toEqual({ comment: "Inline reply" });
     expect(tasks[0]?.coalesced_comment_ids).toBeUndefined();
     await client.listTasksByIssue("issue-1");
-    expect(String(fetch.mock.calls[1]?.[0])).toBe("https://api.example.test/api/issues/issue-1/task-runs");
+    expect(String(fetch.mock.calls[1]?.[0])).toBe("https://api.example.test/api/issues/issue-1/task-runs?read_after=0");
   });
 
   it("preserves planned and delivered comment coverage from issue task runs", async () => {
@@ -1328,7 +1355,7 @@ describe("ApiClient", () => {
     expect(nextCursor).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "https://api.example.test/api/agents/agent-1/tasks?limit=200",
+      "https://api.example.test/api/agents/agent-1/tasks?limit=200&read_after=0",
     );
   });
 

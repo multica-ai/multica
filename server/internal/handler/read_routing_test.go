@@ -141,7 +141,9 @@ func useWatermarkGate(t *testing.T, caughtUpTo time.Time) {
 }
 
 func withReadAfter(req *http.Request, watermark time.Time) *http.Request {
-	req.Header.Set(HeaderReadAfter, strconv.FormatInt(watermark.UnixMilli(), 10))
+	q := req.URL.Query()
+	q.Set(QueryReadAfter, strconv.FormatInt(watermark.UnixMilli(), 10))
+	req.URL.RawQuery = q.Encode()
 	return req
 }
 
@@ -246,8 +248,7 @@ func TestReadWatermarkHeaders(t *testing.T) {
 
 	t.Run("a write response is stamped after the handler runs", func(t *testing.T) {
 		before := time.Now().UnixMilli()
-		req := httptest.NewRequest(http.MethodPost, "/api/issues", nil)
-		req.Header.Set(HeaderReadAfter, "123")
+		req := httptest.NewRequest(http.MethodPost, "/api/issues?read_after=123", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
@@ -285,9 +286,31 @@ func TestReadWatermarkHeaders(t *testing.T) {
 	})
 }
 
-// A replica that refuses connections must not fail issue search: the search
-// transaction's begin falls back to primary.
-func TestIssueSearchFallsBackWhenReplicaIsDown(t *testing.T) {
+// busyReplicaPool hands out no connection: every begin waits for its deadline,
+// as a pool with all connections checked out does.
+type busyReplicaPool struct{ begins atomic.Int64 }
+
+func (*busyReplicaPool) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, context.DeadlineExceeded
+}
+
+func (*busyReplicaPool) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func (*busyReplicaPool) QueryRow(context.Context, string, ...any) pgx.Row {
+	return nil
+}
+
+func (p *busyReplicaPool) Begin(ctx context.Context) (pgx.Tx, error) {
+	p.begins.Add(1)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Reads that begin their own transaction must not fail because the replica
+// refuses connections: the begin falls back to primary.
+func TestReplicaTransactionReadsFallBackWhenReplicaIsDown(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -296,7 +319,46 @@ func TestIssueSearchFallsBackWhenReplicaIsDown(t *testing.T) {
 		t.Fatalf("create unreachable pool: %v", err)
 	}
 	t.Cleanup(down.Close)
-	useReplica(t, down)
 
-	testutil.Call(t, testHandler.SearchIssues, newRequest(http.MethodGet, "/api/issues/search?q=replica-down-needle", nil)).Want(http.StatusOK)
+	for _, read := range []struct {
+		name    string
+		handler http.HandlerFunc
+		request func() *http.Request
+	}{
+		{"issue search", testHandler.SearchIssues, func() *http.Request {
+			return newRequest(http.MethodGet, "/api/issues/search?q=replica-down-needle", nil)
+		}},
+		{"inbox", inboxWorkspaceHandler(testHandler.ListInbox), func() *http.Request {
+			return withReadAfter(inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID), time.Now())
+		}},
+		{"issue table rows", testHandler.ListIssueTableRows, func() *http.Request {
+			return withReadAfter(issueTableRowsTestRequest(), time.Now())
+		}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			// A fresh selector per read, so each one meets the down replica
+			// instead of a circuit an earlier read opened.
+			useReplica(t, down)
+			useWatermarkGate(t, time.Now().Add(time.Hour))
+			testutil.Call(t, ReadWatermarkHeaders(read.handler).ServeHTTP, read.request()).Want(http.StatusOK)
+		})
+	}
+}
+
+// The inbox read guard gives a begin only a short budget. A replica pool with
+// no connection to spare within it must send the read to primary, as a busy
+// primary pool would have queued it, instead of answering 503.
+func TestInboxFallsBackWhenReplicaPoolIsBusy(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	busy := &busyReplicaPool{}
+	useReplica(t, busy)
+	useWatermarkGate(t, time.Now().Add(time.Hour))
+
+	req := withReadAfter(inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID), time.Now())
+	testutil.Call(t, ReadWatermarkHeaders(inboxWorkspaceHandler(testHandler.ListInbox)).ServeHTTP, req).Want(http.StatusOK)
+	if busy.begins.Load() != 1 {
+		t.Fatalf("replica begins = %d, want 1 before falling back", busy.begins.Load())
+	}
 }

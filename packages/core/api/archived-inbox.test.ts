@@ -28,6 +28,7 @@ describe("archived inbox API", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       statuses: "in_review", priorities: "high", actors: "system", unread_only: "true",
       labels: "label-1", negated: "label", limit: "50", cursor: "cursor-value", group_id: "group",
+      read_after: "0",
     });
   });
 
