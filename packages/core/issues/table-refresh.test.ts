@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
-import { issueKeys } from "./queries";
+import { setApiInstance } from "../api";
+import { issueKeys, issueTableRowPageOptions } from "./queries";
 import {
   onIssueCreated,
   onIssueMetadataChanged,
@@ -19,6 +20,7 @@ import type {
   IssueTableFacetsRequest,
   IssueTableGroupSpec,
   IssueTableQuerySpec,
+  IssueTableRowsRequest,
   IssueTableRowsResponse,
 } from "../types";
 
@@ -171,47 +173,113 @@ describe("issue table refresh coalescing", () => {
   });
 
   it("keeps a write's patch when an older response lands inside the window", async () => {
-    const rows = observeManually<IssueTableRowsResponse>(qc, ROWS_KEY);
-    rows.responses[0]!(rowsPage(issue(ISSUE_ID, 1, "v1")));
+    const responses: Array<(page: IssueTableRowsResponse) => void> = [];
+    const listIssueTableRows = vi.fn(
+      () => new Promise<IssueTableRowsResponse>((resolve) => responses.push(resolve)),
+    );
+    setApiInstance({ listIssueTableRows } as unknown as Parameters<typeof setApiInstance>[0]);
+    const request = {
+      query: QUERY,
+      group: { kind: "none" },
+      group_key: null,
+      hierarchy: { enabled: false },
+      parent_id: null,
+    } as unknown as IssueTableRowsRequest;
+    const options = issueTableRowPageOptions(WS_ID, request);
+    const unsubscribe = new QueryObserver(qc, { ...options, staleTime: Infinity }).subscribe(() => {});
+    const title = () => qc.getQueryData<IssueTableRowsResponse>(options.queryKey)?.rows[0]?.issue.title;
+    responses[0]!(rowsPage(issue(ISSUE_ID, 1, "v1")));
     await flushTicks();
-    const title = () => qc.getQueryData<IssueTableRowsResponse>(ROWS_KEY)?.rows[0]?.issue.title;
 
     remote(() => onIssueUpdated(qc, WS_ID, issue(ISSUE_ID, 2, "v2")));
     await flushTicks();
-    expect(rows.queryFn).toHaveBeenCalledTimes(2); // leading refresh, in flight
+    expect(listIssueTableRows).toHaveBeenCalledTimes(2); // leading refresh, in flight
 
     await vi.advanceTimersByTimeAsync(200);
     remote(() => onIssueUpdated(qc, WS_ID, issue(ISSUE_ID, 3, "v3")));
+    remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { step: "4" }, 4));
     expect(title()).toBe("v3");
 
-    // The leading response was read before the second write.
-    rows.responses[1]!(rowsPage(issue(ISSUE_ID, 2, "v2")));
+    // The leading response was read before the later writes.
+    responses[1]!(rowsPage(issue(ISSUE_ID, 2, "v2")));
     await flushTicks();
     expect(title()).toBe("v3");
 
     await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
-    expect(rows.queryFn).toHaveBeenCalledTimes(3);
-    rows.responses[2]!(rowsPage(issue(ISSUE_ID, 3, "v3")));
+    expect(listIssueTableRows).toHaveBeenCalledTimes(3);
+    // Read after the title write but before the metadata write.
+    responses[2]!(rowsPage({ ...issue(ISSUE_ID, 3, "v3"), metadata: {} } as Issue));
     await flushTicks();
-    expect(qc.getQueryState(ROWS_KEY)).toMatchObject({ fetchStatus: "idle", status: "success" });
-    expect(title()).toBe("v3");
-    rows.unsubscribe();
+    const row = qc.getQueryData<IssueTableRowsResponse>(options.queryKey)?.rows[0]?.issue;
+    expect(row).toMatchObject({ title: "v3", metadata: { step: "4" } });
+    unsubscribe();
   });
 
-  it("sends a new request when a write arrives during a view's first load", async () => {
+  it("lets a first load finish during a sustained burst, then refreshes it", async () => {
+    // Slow responses (400 ms) and a write every 110 ms.
+    const facets = observeManually<object>(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
+    const respondAfter = (index: number, value: object) =>
+      setTimeout(() => facets.responses[index]!(value), 400);
+    respondAfter(0, { load: 0 });
+    let answered = 1;
+    for (let revision = 2; revision <= 40; revision++) {
+      remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { r: String(revision) }, revision));
+      await vi.advanceTimersByTimeAsync(110);
+      while (answered < facets.responses.length) respondAfter(answered, { load: answered++ });
+    }
+    expect(qc.getQueryData(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS * 2);
+    while (answered < facets.responses.length) respondAfter(answered, { load: answered++ });
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS * 2);
+
+    // Every request answered and none replaced; the last one was sent after
+    // the last write.
+    expect(facets.queryFn.mock.calls.length).toBeLessThanOrEqual(8);
+    expect(qc.getQueryState(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toMatchObject({
+      status: "success",
+      fetchStatus: "idle",
+      data: { load: facets.responses.length - 1 },
+    });
+    facets.unsubscribe();
+  });
+
+  it("refetches a first load that was in flight during a write once it lands", async () => {
     const facets = observeManually<object>(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
     await flushTicks();
-    expect(facets.queryFn).toHaveBeenCalledTimes(1);
 
     remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { a: "1" }, 2));
     await flushTicks();
+    expect(facets.queryFn).toHaveBeenCalledTimes(1);
 
-    expect(facets.queryFn).toHaveBeenCalledTimes(2);
-    facets.responses[0]!({ stale: true });
-    facets.responses[1]!({ stale: false });
+    facets.responses[0]!({ fresh: false });
     await flushTicks();
-    expect(qc.getQueryData(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toEqual({ stale: false });
+    expect(qc.getQueryData(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toEqual({ fresh: false });
+
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
+    expect(facets.queryFn).toHaveBeenCalledTimes(2);
+    facets.responses[1]!({ fresh: true });
+    await flushTicks();
+    expect(qc.getQueryData(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toEqual({ fresh: true });
     facets.unsubscribe();
+  });
+
+  it("leaves a query without observers idle and stale after its request lands", async () => {
+    let release = (_value: object) => {};
+    const key = issueKeys.tableFacets(WS_ID, FACETS_REQUEST);
+    // A sidebar hover prefetch: no observer.
+    void qc.prefetchQuery({
+      queryKey: key,
+      queryFn: () => new Promise<object>((resolve) => { release = resolve; }),
+    });
+    remote(() => refreshIssueTableQueries(qc, WS_ID));
+    await flushTicks();
+    remote(() => refreshIssueTableQueries(qc, WS_ID));
+
+    release({ prefetched: true });
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS * 3);
+
+    expect(qc.getQueryState(key)).toMatchObject({ fetchStatus: "idle", isInvalidated: true });
   });
 
   it("refreshes this client's own write at once while a realtime window is open", async () => {
@@ -248,33 +316,29 @@ describe("issue table refresh coalescing", () => {
     facets.unsubscribe();
   });
 
-  it("replaces a fetch that started before the write when the same task widens the refresh", async () => {
+  it("refetches a query that was mid-request when a refresh was due once that request lands", async () => {
     const sorted = { ...FACETS_REQUEST, facets: [{ kind: "status" }] } as IssueTableFacetsRequest;
     const sortedFacets = observe(qc, issueKeys.tableFacets(WS_ID, sorted));
-    let release = () => {};
-    const queryFn = vi.fn(() => new Promise<object>((resolve) => { release = () => resolve({}); }));
-    const observer = new QueryObserver(qc, {
-      queryKey: issueKeys.tableFacets(WS_ID, FACETS_REQUEST),
-      queryFn,
-      staleTime: Infinity,
-    });
-    const unsubscribe = observer.subscribe(() => {});
-    release();
+    const facets = observeManually<object>(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
+    facets.responses[0]!({ n: 0 });
     await flushTicks();
-    void observer.refetch(); // started before the write, still in flight
+    void qc.refetchQueries({ queryKey: issueKeys.tableFacets(WS_ID, FACETS_REQUEST) });
     await flushTicks();
-    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(facets.queryFn).toHaveBeenCalledTimes(2); // started before the write
 
     remote(() => {
       refreshIssueTableQueries(qc, WS_ID, (query) => query.queryKey[4] === sorted);
       refreshIssueTableQueries(qc, WS_ID);
     });
     await flushTicks();
-
     expect(sortedFacets.queryFn).toHaveBeenCalledTimes(2);
-    expect(queryFn).toHaveBeenCalledTimes(3);
-    release();
-    unsubscribe();
+    expect(facets.queryFn).toHaveBeenCalledTimes(2); // not replaced
+
+    facets.responses[1]!({ n: 1 });
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
+    expect(facets.queryFn).toHaveBeenCalledTimes(3);
+    expect(sortedFacets.queryFn).toHaveBeenCalledTimes(2);
+    facets.unsubscribe();
     sortedFacets.unsubscribe();
   });
 

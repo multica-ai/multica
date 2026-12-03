@@ -14,6 +14,7 @@ import type {
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
+  IssueTableRowsResponse,
   ListIssuesParams,
   ListIssuesCache,
   ListIssuesResponse,
@@ -21,6 +22,7 @@ import type {
 import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
+import { newerIssueSnapshot } from "./snapshot-revisions";
 
 export function issueTasksOptions(issueId: string, includeDescendants = false, view: "timeline" | "history" = "timeline") {
   const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
@@ -329,7 +331,21 @@ export function issueTableRowPageOptions(
       "page",
       cursor,
     ] as const,
-    queryFn: () => api.listIssueTableRows(request),
+    // A row read before a realtime write this cache already applied keeps
+    // the cached snapshot; the window refetch brings the newer one.
+    queryFn: async ({ client, queryKey }) => {
+      const page = await api.listIssueTableRows(request);
+      const cached = client.getQueryData<IssueTableRowsResponse>(queryKey)?.rows;
+      if (!cached?.length) return page;
+      const byId = new Map(cached.map((row) => [row.issue.id, row.issue]));
+      return {
+        ...page,
+        rows: page.rows.map((row) => {
+          const issue = newerIssueSnapshot(client, wsId, byId.get(row.issue.id), row.issue);
+          return issue === row.issue ? row : { ...row, issue };
+        }),
+      };
+    },
     placeholderData: keepPreviousData,
     retry: false,
     // Dynamic useQueries observers detach/reinstall as sibling branches enter
@@ -480,7 +496,16 @@ export function sidebarIssuesOptions(
 ) {
   return queryOptions({
     queryKey: issueKeys.sidebar(wsId, source, request, limit),
-    queryFn: () => listSidebarTableIssues(request.table, limit),
+    queryFn: async ({ client, queryKey }) => {
+      const list = await listSidebarTableIssues(request.table, limit);
+      const cached = client.getQueryData<ListIssuesResponse>(queryKey)?.issues;
+      if (!cached?.length) return list;
+      const byId = new Map(cached.map((issue) => [issue.id, issue]));
+      return {
+        ...list,
+        issues: list.issues.map((issue) => newerIssueSnapshot(client, wsId, byId.get(issue.id), issue)),
+      };
+    },
   });
 }
 

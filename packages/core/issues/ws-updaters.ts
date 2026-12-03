@@ -23,6 +23,13 @@ import {
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
 import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./table-refresh";
+import {
+  auxiliaryIssueRevisionPrefix,
+  auxiliaryIssueRevisions,
+  isOlderThanRecordedAuxiliaryProjection,
+  recordAuxiliaryIssueRevision,
+  type AuxiliaryIssueProjection,
+} from "./snapshot-revisions";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
   Issue,
@@ -34,57 +41,6 @@ import type {
   Label,
 } from "../types";
 import type { ListIssuesCache } from "../types";
-
-const auxiliaryIssueRevisions = new WeakMap<QueryClient, Map<string, number>>();
-
-type AuxiliaryIssueProjection =
-  | "generic"
-  | "labels"
-  | "metadata"
-  | "properties"
-  | "reactions";
-
-function auxiliaryIssueRevisionPrefix(wsId: string, issueId: string) {
-  return `${wsId}:${issueId}:`;
-}
-
-function auxiliaryIssueRevisionKey(
-  wsId: string,
-  issueId: string,
-  projection: AuxiliaryIssueProjection,
-) {
-  return `${auxiliaryIssueRevisionPrefix(wsId, issueId)}${projection}`;
-}
-
-function recordAuxiliaryIssueRevision(
-  qc: QueryClient,
-  wsId: string,
-  issueId: string,
-  revision: number,
-  projection: AuxiliaryIssueProjection,
-) {
-  let revisions = auxiliaryIssueRevisions.get(qc);
-  if (!revisions) {
-    revisions = new Map();
-    auxiliaryIssueRevisions.set(qc, revisions);
-  }
-  const key = auxiliaryIssueRevisionKey(wsId, issueId, projection);
-  if ((revisions.get(key) ?? 0) < revision) revisions.set(key, revision);
-}
-
-function isOlderThanRecordedAuxiliaryProjection(
-  qc: QueryClient,
-  wsId: string,
-  issueId: string,
-  revision: number | undefined,
-  projection: AuxiliaryIssueProjection,
-) {
-  if (revision === undefined) return false;
-  const recorded = auxiliaryIssueRevisions
-    .get(qc)
-    ?.get(auxiliaryIssueRevisionKey(wsId, issueId, projection));
-  return recorded !== undefined && revision < recorded;
-}
 
 export function reconcileIssueFullSnapshotRevision(
   qc: QueryClient,

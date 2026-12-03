@@ -16,10 +16,23 @@ import { issueKeys } from "./queries";
  * with nothing pending closes. Each prefix therefore refetches at most once
  * per window however many writes arrive. Everywhere else (this client's own
  * committed writes) a refresh runs at once.
+ *
+ * A query whose request is still in flight is never cancelled or reused: it
+ * lands (a first load or next page completes), and the query is refetched at
+ * the end of the next window instead. Row snapshots that a realtime write
+ * already patched survive that older response (`newerIssueSnapshot`).
  */
 export const ISSUE_TABLE_REFRESH_WINDOW_MS = 1_000;
 
 type QueryPredicate = (query: Query) => boolean;
+
+interface PendingRefresh {
+  all: boolean;
+  predicates: QueryPredicate[];
+  /** Queries that were fetching when their refresh was due. */
+  carried: Set<string>;
+  causes: SyncCauses;
+}
 
 interface RefreshWindow {
   /** Queries refreshed in the task that opened the window, which ends at the
@@ -27,13 +40,7 @@ interface RefreshWindow {
    *  everything, and both belong to the immediate refresh. null afterwards. */
   leading: Set<string> | null;
   /** null: nothing requested since the window opened. */
-  pending: {
-    all: boolean;
-    predicates: QueryPredicate[];
-    /** Fetches dropped because they started before a deferred write. */
-    cancelled: Set<string>;
-    causes: SyncCauses;
-  } | null;
+  pending: PendingRefresh | null;
 }
 
 const windows = new WeakMap<QueryClient, Map<string, RefreshWindow>>();
@@ -51,41 +58,48 @@ export function withCoalescedIssueRefresh<T>(fn: () => T): T {
   }
 }
 
-function findTargets(qc: QueryClient, queryKey: QueryKey, predicates: QueryPredicate[] | null) {
-  return qc
-    .getQueryCache()
-    .findAll({ queryKey })
-    .filter((query) => !predicates || predicates.some((predicate) => predicate(query)));
+function newPending(): PendingRefresh {
+  return { all: false, predicates: [], carried: new Set(), causes: [] };
 }
 
-function invalidate(
+/**
+ * Refetch the matching queries that are idle now. Queries already refreshed
+ * in this window's leading task are skipped; queries with a request in flight
+ * are returned so the window refetches them once that request has landed.
+ */
+function refreshIdle(
   qc: QueryClient,
   queryKey: QueryKey,
   predicates: QueryPredicate[] | null,
-  options: { leading?: Set<string>; include?: ReadonlySet<string> } = {},
-) {
-  const { leading, include } = options;
-  const targets = new Set<string>(include);
-  for (const query of findTargets(qc, queryKey, predicates)) {
-    // Already refetched after this write; a second request would be a copy.
-    if (leading?.has(query.queryHash)) continue;
-    targets.add(query.queryHash);
-    // A first load still in flight may predate this write, and TanStack
-    // reuses an in-flight fetch for a query that has no data yet. Drop it so
-    // the refetch below sends a new request.
-    if (query.state.fetchStatus === "fetching" && query.state.data === undefined) {
-      void query.cancel({ silent: true });
-    }
+  options: { leading?: Set<string>; carried?: ReadonlySet<string> } = {},
+): Set<string> {
+  const { leading, carried } = options;
+  const cache = qc.getQueryCache();
+  const queries = cache
+    .findAll({ queryKey })
+    .filter((query) => !predicates || predicates.some((predicate) => predicate(query)));
+  for (const hash of carried ?? []) {
+    const query = cache.get(hash);
+    if (query) queries.push(query);
   }
-  if (targets.size === 0) return;
-  for (const hash of targets) leading?.add(hash);
-  void qc.invalidateQueries({ queryKey, predicate: (query) => targets.has(query.queryHash) });
+  const idle = new Set<string>();
+  const fetching = new Set<string>();
+  for (const query of queries) {
+    if (leading?.has(query.queryHash)) continue;
+    if (query.state.fetchStatus === "idle") idle.add(query.queryHash);
+    else fetching.add(query.queryHash);
+  }
+  for (const hash of idle) leading?.add(hash);
+  if (idle.size > 0) {
+    void qc.invalidateQueries({ queryKey, predicate: (query) => idle.has(query.queryHash) });
+  }
+  return fetching;
 }
 
 function coalescedInvalidate(qc: QueryClient, queryKey: QueryKey, predicate?: QueryPredicate) {
   const predicates = predicate ? [predicate] : null;
   if (!coalescing) {
-    invalidate(qc, queryKey, predicates);
+    void qc.invalidateQueries(predicate ? { queryKey, predicate } : { queryKey });
     return;
   }
   let byKey = windows.get(qc);
@@ -94,30 +108,28 @@ function coalescedInvalidate(qc: QueryClient, queryKey: QueryKey, predicate?: Qu
     windows.set(qc, byKey);
   }
   const id = hashKey(queryKey);
+  const carry = (entry: RefreshWindow, fetching: Set<string>) => {
+    if (fetching.size === 0) return;
+    const pending = (entry.pending ??= newPending());
+    for (const hash of fetching) pending.carried.add(hash);
+    pending.causes = holdSyncCauses(pending.causes);
+  };
   const open = byKey.get(id);
   if (open?.leading) {
-    invalidate(qc, queryKey, predicates, { leading: open.leading });
+    carry(open, refreshIdle(qc, queryKey, predicates, { leading: open.leading }));
     return;
   }
   if (open) {
-    const pending = (open.pending ??= { all: false, predicates: [], cancelled: new Set(), causes: [] });
+    const pending = (open.pending ??= newPending());
     if (predicate) pending.predicates.push(predicate);
     else pending.all = true;
-    // A fetch in flight started before this write. Letting it land would
-    // overwrite the patches this write already applied with older rows, so
-    // drop it; the window's refetch replaces it.
-    for (const query of findTargets(qc, queryKey, predicates)) {
-      if (query.state.fetchStatus !== "fetching") continue;
-      void query.cancel({ silent: true });
-      pending.cancelled.add(query.queryHash);
-    }
     // The deferred refetch is still credited to the events that asked for it.
     pending.causes = holdSyncCauses(pending.causes);
     return;
   }
   const entry: RefreshWindow = { leading: new Set(), pending: null };
   byKey.set(id, entry);
-  invalidate(qc, queryKey, predicates, { leading: entry.leading! });
+  carry(entry, refreshIdle(qc, queryKey, predicates, { leading: entry.leading! }));
   const scheduleWindowEnd = () => {
     setTimeout(() => {
       const { pending } = entry;
@@ -126,8 +138,12 @@ function coalescedInvalidate(qc: QueryClient, queryKey: QueryKey, predicate?: Qu
         return;
       }
       entry.pending = null;
-      runWithSyncCauses(pending.causes, () =>
-        invalidate(qc, queryKey, pending.all ? null : pending.predicates, { include: pending.cancelled }));
+      runWithSyncCauses(pending.causes, () => {
+        const fetching = refreshIdle(qc, queryKey, pending.all ? null : pending.predicates, {
+          carried: pending.carried,
+        });
+        carry(entry, fetching);
+      });
       scheduleWindowEnd();
     }, ISSUE_TABLE_REFRESH_WINDOW_MS);
   };
