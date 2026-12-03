@@ -33,6 +33,30 @@ func (q *Queries) AdvanceAccountDeletion(ctx context.Context, arg AdvanceAccount
 	return err
 }
 
+const appendAccountDeletionPendingObjects = `-- name: AppendAccountDeletionPendingObjects :exec
+UPDATE account_deletion SET
+    report = jsonb_set(
+        report,
+        '{pending_object_keys}',
+        COALESCE(report->'pending_object_keys', '[]'::jsonb) || to_jsonb($1::text[])
+    ),
+    updated_at = now()
+WHERE id = $2
+`
+
+type AppendAccountDeletionPendingObjectsParams struct {
+	Keys []string    `json:"keys"`
+	ID   pgtype.UUID `json:"id"`
+}
+
+// Records stored objects whose rows the cleanup is about to delete, in the
+// same transaction, so a failed or interrupted object delete is retried from
+// here rather than lost with the rows.
+func (q *Queries) AppendAccountDeletionPendingObjects(ctx context.Context, arg AppendAccountDeletionPendingObjectsParams) error {
+	_, err := q.db.Exec(ctx, appendAccountDeletionPendingObjects, arg.Keys, arg.ID)
+	return err
+}
+
 const claimAccountDeletion = `-- name: ClaimAccountDeletion :one
 UPDATE account_deletion SET
     attempts = attempts + 1,
@@ -259,38 +283,6 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
-const deleteMemberPersonalData = `-- name: DeleteMemberPersonalData :exec
-WITH pins AS (
-    DELETE FROM pinned_item AS p WHERE p.workspace_id = $1::uuid AND p.user_id = $2::uuid
-),
-unread AS (
-    DELETE FROM issue_unread AS u WHERE u.workspace_id = $1::uuid AND u.user_id = $2::uuid
-),
-notification_prefs AS (
-    DELETE FROM notification_preference AS n WHERE n.workspace_id = $1::uuid AND n.user_id = $2::uuid
-),
-plugin_storage_rows AS (
-    DELETE FROM plugin_storage AS ps
-    WHERE ps.scope_type = 'user'
-      AND ps.scope_id = $2::uuid
-      AND ps.installation_id IN (SELECT pi.id FROM plugin_installation AS pi WHERE pi.workspace_id = $1::uuid)
-)
-DELETE FROM member_search_access AS msa WHERE msa.workspace_id = $1::uuid AND msa.user_id = $2::uuid
-`
-
-type DeleteMemberPersonalDataParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	UserID      pgtype.UUID `json:"user_id"`
-}
-
-// A departing account's own rows in one workspace, each matched through an
-// index that leads with workspace_id. Runs before the membership is removed,
-// so a retry still finds the workspace.
-func (q *Queries) DeleteMemberPersonalData(ctx context.Context, arg DeleteMemberPersonalDataParams) error {
-	_, err := q.db.Exec(ctx, deleteMemberPersonalData, arg.WorkspaceID, arg.UserID)
-	return err
-}
-
 const deletePersonalAccessTokensByUser = `-- name: DeletePersonalAccessTokensByUser :many
 DELETE FROM personal_access_token
 WHERE user_id = $1
@@ -318,7 +310,22 @@ func (q *Queries) DeletePersonalAccessTokensByUser(ctx context.Context, userID p
 }
 
 const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :exec
-WITH inbox AS (
+WITH pins AS (
+    DELETE FROM pinned_item AS p WHERE p.user_id = $1
+),
+unread AS (
+    DELETE FROM issue_unread AS u WHERE u.user_id = $1
+),
+notification_prefs AS (
+    DELETE FROM notification_preference AS n WHERE n.user_id = $1
+),
+search_access AS (
+    DELETE FROM member_search_access AS msa WHERE msa.user_id = $1
+),
+plugin_storage_rows AS (
+    DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
+),
+inbox AS (
     DELETE FROM inbox_item WHERE recipient_type = 'member' AND recipient_id = $1
 ),
 pinned_agents AS (
@@ -338,10 +345,13 @@ WHERE cancelled_by_id = $1
   AND cancelled_by_name IS NOT NULL
 `
 
-// Rows that only ever belonged to the account and are indexed by it. The
-// per-workspace ones go in DeleteMemberPersonalData while the account leaves
-// each workspace; its memberships are gone by the time this runs.
-// cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
+// Rows that only ever belonged to the account, in every workspace it ever
+// joined: leaving a workspace keeps pins, unread markers and preferences, so
+// the current memberships do not find them all. Pins, unread markers,
+// notification preferences, search markers and plugin storage are matched by
+// user alone (their indexes lead with the workspace); this runs once per
+// deleted account, in the background. cancelled_by_name is matched through
+// idx_agent_task_queue_cancelled_by.
 func (q *Queries) DeletePersonalDataByUser(ctx context.Context, cancelledByID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deletePersonalDataByUser, cancelledByID)
 	return err

@@ -151,13 +151,11 @@ func (h *Handler) planAccountDeletion(ctx context.Context, q *db.Queries, userID
 		plan.Blockers = append(plan.Blockers, AccountDeletionBlockerResponse{Kind: accountDeletionBlockerBillingCheckFailed})
 		return plan, nil
 	}
-	for _, wsID := range payerWorkspaces {
+	for _, rawID := range payerWorkspaces {
+		id := uuid.MustParse(rawID) // validated by accountDeletionPayerWorkspaces
+		wsID := id.String()
 		ws, ok := byID[wsID]
 		if !ok {
-			id, err := uuid.Parse(wsID)
-			if err != nil {
-				continue
-			}
 			workspace, err := q.GetWorkspace(ctx, pgtype.UUID{Bytes: id, Valid: true})
 			if err != nil {
 				// A subscription of a workspace that no longer exists
@@ -192,13 +190,24 @@ func (h *Handler) accountDeletionPayerWorkspaces(ctx context.Context, userID str
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("multica-cloud deletion blockers: status %d", resp.StatusCode)
 	}
+	// Only an explicit list proves the answer: a missing or null field, or an
+	// id that is not a UUID, fails the check rather than reading as "pays for
+	// nothing".
 	var body struct {
-		PayerWorkspaceIDs []string `json:"payer_workspace_ids"`
+		PayerWorkspaceIDs *[]string `json:"payer_workspace_ids"`
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
 		return nil, fmt.Errorf("multica-cloud deletion blockers: %w", err)
 	}
-	return body.PayerWorkspaceIDs, nil
+	if body.PayerWorkspaceIDs == nil {
+		return nil, errors.New("multica-cloud deletion blockers: payer_workspace_ids missing")
+	}
+	for _, id := range *body.PayerWorkspaceIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return nil, fmt.Errorf("multica-cloud deletion blockers: invalid workspace id %q", id)
+		}
+	}
+	return *body.PayerWorkspaceIDs, nil
 }
 
 // requireAccountDeletionSession admits only a person signed in through a
@@ -359,6 +368,8 @@ type accountDeletionCommit struct {
 	daemonTokenHashes     []string
 	revokedInvitations    []db.ListPendingInvitationsForInviteeRow
 	deletedWorkspaceNames []string
+	// Every workspace the account belonged to when the deletion committed.
+	workspaceIDs []string
 }
 
 var (
@@ -556,6 +567,7 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	var blocked accountDeletionPlan
 	var report accountDeletionReport
 	for _, ws := range workspaces {
+		out.workspaceIDs = append(out.workspaceIDs, uuidToString(ws.WorkspaceID))
 		members := ws.MemberCount
 		if ws.Role == "owner" {
 			owners, err := qtx.LockWorkspaceOwners(ctx, ws.WorkspaceID)
@@ -649,7 +661,13 @@ func (h *Handler) afterAccountDeletionCommit(ctx context.Context, userID string,
 	for _, hash := range commit.daemonTokenHashes {
 		h.DaemonTokenCache.Invalidate(ctx, hash)
 	}
-	h.publish(protocol.EventAccountDeleted, "", "member", userID, map[string]any{"user_id": userID})
+	// workspace_ids lets the live-editing service drop the account's editors
+	// in each workspace now rather than when the cleanup removes the
+	// memberships (cmd/server/collab_listeners.go).
+	h.publish(protocol.EventAccountDeleted, "", "member", userID, map[string]any{
+		"user_id":       userID,
+		"workspace_ids": commit.workspaceIDs,
+	})
 	for _, inv := range commit.revokedInvitations {
 		if h.seatCapacityEnabled() {
 			h.compensateCapacityIntent(ctx, uuid.UUID(inv.ID.Bytes))

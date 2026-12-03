@@ -856,6 +856,16 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 		return out, chatDeleteStepError{"failed to capture channel reaction targets", err}
 	}
 
+	// The session's runs outlive it with chat_session_id cleared, and that
+	// column is what keeps a private chat's reply and error out of everyone
+	// else's task lists. Clear their content and logs while it still links.
+	if err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: session.ID,
+		PurgedBy:      session.CreatorID,
+	}); err != nil {
+		return out, chatDeleteStepError{"failed to clear chat run content", err}
+	}
+
 	// channel_chat_session_binding used to carry a chat_session FK with
 	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
 	// prune the binding here in the same tx that deletes its chat_session.
@@ -896,7 +906,9 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	}); err != nil {
 		return out, chatDeleteStepError{"failed to delete chat session", err}
 	}
-	if err := qtx.DeleteAgentLabelAssignmentsByAgent(ctx, session.AgentID); err != nil {
+	// Only a builder session's own carrier agent goes with the session; a
+	// shared agent keeps its labels.
+	if err := qtx.DeleteBuilderAgentLabelAssignments(ctx, session.AgentID); err != nil {
 		return out, chatDeleteStepError{"failed to remove chat session agent label assignments", err}
 	}
 	if err := qtx.DeleteSystemAgentByID(ctx, session.AgentID); err != nil {

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,8 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -375,8 +378,17 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 
 	otherOwner := dbfx.User(t, "Other", "account-deletion-other-"+uuid.NewString()[:8]+"@example.test")
 	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": otherOwner})
+	label := uuid.NewString()
+	dbfx.InsertNoID(t, "agent_to_label", testutil.Cols{"agent_id": agent, "label_id": label}, "agent_id = $1 AND label_id = $2", agent, label)
 	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "private"})
+	run := dbfx.Task(t, agent, testutil.Cols{
+		"chat_session_id": chat, "status": "completed", "completed_at": testutil.Raw("now()"),
+		"result": testutil.Raw(`'{"output":"private reply","comment_id":"c-1"}'::jsonb`),
+		"error":  "private failure",
+	})
+	dbfx.Insert(t, "task_message", testutil.Cols{"task_id": run, "seq": 1, "type": "text", "content": "private transcript"})
+	dbfx.Cleanup(t, `DELETE FROM task_message WHERE task_id = $1`, run)
 
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 	if claimed := testHandler.RunAccountDeletionCleanup(ctx, deletion.ID); claimed != 1 {
@@ -400,6 +412,21 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1`, chat); n != 0 {
 		t.Fatal("the deleted account's chat messages should be deleted")
+	}
+
+	// The chat's run stays for workload and usage, without its content: once
+	// chat_session_id is cleared nothing else would keep it private.
+	var output, errText, purged bool
+	dbfx.QueryRow(t, `SELECT result ? 'output', error IS NOT NULL, transcript_purged_at IS NOT NULL FROM agent_task_queue WHERE id = $1`, run).
+		Scan(&output, &errText, &purged)
+	if output || errText || !purged {
+		t.Fatalf("chat run kept content: output=%v error=%v purged=%v", output, errText, purged)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_message WHERE task_id = $1`, run); n != 0 {
+		t.Fatal("the chat run's log should be deleted")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_to_label WHERE agent_id = $1`, agent); n != 1 {
+		t.Fatal("a shared agent keeps its labels when a chat with it is deleted")
 	}
 }
 
@@ -549,4 +576,128 @@ func TestAccountDeletionRemovesUploadedAvatar(t *testing.T) {
 	if len(store.deleted) != 0 {
 		t.Fatalf("deleted %v for an external avatar", store.deleted)
 	}
+}
+
+// Personal rows in a workspace the account left before deleting itself are
+// found too: leaving keeps pins, unread markers and preferences.
+func TestAccountDeletionRemovesPersonalDataFromWorkspacesLeftEarlier(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Left earlier", "account-deletion-left-"+uuid.NewString()[:8])
+	issue := dbfx.Issue(t, "pinned", testutil.Cols{"workspace_id": ws})
+	dbfx.Insert(t, "pinned_item", testutil.Cols{
+		"workspace_id": ws, "user_id": userID, "item_type": "issue", "item_id": issue, "position": 1,
+	})
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
+	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("pins left = %d", n)
+	}
+}
+
+// flakyObjectStorage fails the first object deletes it is asked for.
+type flakyObjectStorage struct {
+	mockStorage
+	mu       sync.Mutex
+	failures int
+	deleted  []string
+}
+
+func (s *flakyObjectStorage) ListObjects(context.Context, string, func([]storage.ObjectInfo) error) error {
+	return nil
+}
+
+func (s *flakyObjectStorage) DeleteObjects(_ context.Context, keys []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failures > 0 {
+		s.failures--
+		return errors.New("storage unavailable")
+	}
+	s.deleted = append(s.deleted, keys...)
+	return nil
+}
+
+// The files of a deleted chat are recorded with the rows' deletion, so a
+// storage failure leaves the deletion unfinished and retried instead of
+// losing track of the objects.
+func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
+	ctx := context.Background()
+	store := &flakyObjectStorage{failures: 1}
+	h := *testHandler
+	h.Storage = store
+
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Chat files", "account-deletion-files-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "member")
+	owner := dbfx.User(t, "Owner", "account-deletion-files-owner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, owner, "owner")
+	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": owner})
+	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
+	attID := uuid.Must(uuid.NewV7()).String()
+	fileKey := "workspaces/" + ws + "/" + attID + ".pdf"
+	dbfx.Insert(t, "attachment", testutil.Cols{
+		"id": attID, "workspace_id": ws, "uploader_type": "member", "uploader_id": userID, "chat_session_id": chat,
+		"filename": "notes.pdf", "url": "https://cdn.example.com/" + fileKey, "content_type": "application/pdf", "size_bytes": 10,
+	})
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+	h.RunAccountDeletionCleanup(ctx, deletion.ID)
+	row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status == "completed" || row.Step != accountDeletionStepObjects {
+		t.Fatalf("deletion = status %s step %s, want running at the objects step", row.Status, row.Step)
+	}
+	var report accountDeletionReport
+	if err := json.Unmarshal(row.Report, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PendingObjectKeys) != 1 || report.PendingObjectKeys[0] != fileKey {
+		t.Fatalf("pending objects = %v, want the chat file", report.PendingObjectKeys)
+	}
+
+	dbfx.Exec(t, `UPDATE account_deletion SET next_attempt_at = now() WHERE id = $1`, uuidToString(deletion.ID))
+	h.RunAccountDeletionCleanup(ctx, deletion.ID)
+	row, _ = h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if strings.Join(store.deleted, ",") != fileKey {
+		t.Fatalf("deleted objects = %v, want the chat file", store.deleted)
+	}
+}
+
+func TestAccountDeletionPayerCheckNeedsAnExplicitList(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"empty list", `{"payer_workspace_ids":[]}`, true},
+		{"one workspace", `{"payer_workspace_ids":["` + uuid.NewString() + `"]}`, true},
+		{"missing field", `{}`, false},
+		{"null field", `{"payer_workspace_ids":null}`, false},
+		{"invalid id", `{"payer_workspace_ids":["not-a-uuid"]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := *testHandler
+			h.CloudClient = staticCloudProxy{status: http.StatusOK, body: tc.body}
+			_, err := h.accountDeletionPayerWorkspaces(context.Background(), uuid.NewString())
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+type staticCloudProxy struct {
+	status int
+	body   string
+}
+
+func (staticCloudProxy) Enabled() bool { return true }
+
+func (p staticCloudProxy) Do(context.Context, cloudclient.Request) (*cloudclient.Response, error) {
+	return &cloudclient.Response{StatusCode: p.status, Body: []byte(p.body)}, nil
 }

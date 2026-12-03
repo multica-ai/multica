@@ -86,6 +86,17 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.IssueDocumentName(issue.ID)})
 	})
 
+	// A deleted account is refused by the API at once, but its editors keep
+	// their tickets until asked for fresh ones. Ask in every workspace it
+	// belonged to, without waiting for the cleanup to remove the memberships.
+	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		workspaceIDs, _ := payload["workspace_ids"].([]string)
+		for _, workspaceID := range workspaceIDs {
+			member(workspaceID, e.ActorID)
+		}
+	})
+
 	bus.Subscribe(protocol.EventWorkspaceDeleted, func(e events.Event) {
 		revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID})
 	})

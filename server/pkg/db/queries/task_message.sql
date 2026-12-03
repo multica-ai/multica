@@ -151,6 +151,24 @@ SET transcript_purged_at = COALESCE(transcript_purged_at, now()),
 WHERE id = @id AND status IN ('completed', 'failed', 'cancelled')
 RETURNING *;
 
+-- name: PurgeChatSessionTaskContent :exec
+-- A deleted chat's runs outlive it with chat_session_id cleared, which is what
+-- task lists use to hide a private chat's reply and error from everyone but
+-- its creator. Clear that content, and the run logs, before the session goes;
+-- status, usage and attribution stay. Recorded like an admin clearing a log.
+WITH tasks AS (
+    SELECT t.id FROM agent_task_queue AS t WHERE t.chat_session_id = sqlc.arg(chat_session_id)::uuid
+),
+messages AS (
+    DELETE FROM task_message AS m WHERE m.task_id IN (SELECT id FROM tasks)
+)
+UPDATE agent_task_queue AS q
+SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(q.transcript_purged_by, sqlc.arg(purged_by)::uuid),
+    result = CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result - 'output' END,
+    error = NULL
+WHERE q.id IN (SELECT id FROM tasks);
+
 -- name: DropAutopilotRunOutput :exec
 UPDATE autopilot_run
 SET result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END

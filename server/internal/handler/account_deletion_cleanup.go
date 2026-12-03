@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/storage"
+	"github.com/multica-ai/multica/server/internal/thumbnail"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -49,6 +50,10 @@ type accountDeletionReport struct {
 	// then, which the account agreed to delete, and the avatar to remove.
 	PlannedWorkspaceDeletes []string `json:"planned_workspace_deletes,omitempty"`
 	PendingAvatarURL        string   `json:"pending_avatar_url,omitempty"`
+	// Stored objects whose rows are already deleted, recorded in the same
+	// transaction (AppendAccountDeletionPendingObjects) and cleared only
+	// once storage confirms the delete.
+	PendingObjectKeys []string `json:"pending_object_keys,omitempty"`
 
 	WorkspacesDeleted []string `json:"workspaces_deleted,omitempty"`
 	WorkspacesLeft    []string `json:"workspaces_left,omitempty"`
@@ -99,7 +104,7 @@ func (h *Handler) processAccountDeletion(ctx context.Context, row db.AccountDele
 	userID := uuidToString(row.UserID)
 	step := row.Step
 	for step != accountDeletionStepDone {
-		next, err := h.runAccountDeletionStep(ctx, row.UserID, step, &report)
+		next, err := h.runAccountDeletionStep(ctx, row.ID, row.UserID, step, &report)
 		if err != nil {
 			h.retryAccountDeletion(bookkeeping, row, step, report, err)
 			return
@@ -155,12 +160,12 @@ func (h *Handler) retryAccountDeletion(ctx context.Context, row db.AccountDeleti
 }
 
 // runAccountDeletionStep runs one step and returns the next one.
-func (h *Handler) runAccountDeletionStep(ctx context.Context, userID pgtype.UUID, step string, report *accountDeletionReport) (string, error) {
+func (h *Handler) runAccountDeletionStep(ctx context.Context, deletionID, userID pgtype.UUID, step string, report *accountDeletionReport) (string, error) {
 	switch step {
 	case accountDeletionStepWorkspaces:
 		return accountDeletionStepPersonalData, h.accountDeletionWorkspaces(ctx, userID, report)
 	case accountDeletionStepPersonalData:
-		return accountDeletionStepObjects, h.accountDeletionPersonalData(ctx, userID, report)
+		return accountDeletionStepObjects, h.accountDeletionPersonalData(ctx, deletionID, userID, report)
 	case accountDeletionStepObjects:
 		return accountDeletionStepExternal, h.accountDeletionObjects(ctx, userID, report)
 	case accountDeletionStepExternal:
@@ -221,11 +226,6 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 var errNoOwnerSuccessor = errors.New("no admin or member can take over the workspace")
 
 func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgtype.UUID, ws db.ListAccountDeletionWorkspacesRow, report *accountDeletionReport) error {
-	if err := h.Queries.DeleteMemberPersonalData(ctx, db.DeleteMemberPersonalDataParams{
-		WorkspaceID: ws.WorkspaceID, UserID: userID,
-	}); err != nil {
-		return err
-	}
 	result, err := h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID)
 	if errors.Is(err, errLastOwner) {
 		// The deletion checked under lock that another owner existed, but
@@ -308,13 +308,13 @@ func (h *Handler) promoteAccountDeletionSuccessor(ctx context.Context, workspace
 // accountDeletionPersonalData removes what only ever belonged to the account:
 // its chats (with their files) and the per-user rows listed in
 // DeletePersonalDataByUser, plus any Qoder connection it made.
-func (h *Handler) accountDeletionPersonalData(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+func (h *Handler) accountDeletionPersonalData(ctx context.Context, deletionID, userID pgtype.UUID, report *accountDeletionReport) error {
 	sessions, err := h.Queries.ListAccountDeletionChatSessions(ctx, userID)
 	if err != nil {
 		return err
 	}
 	for _, session := range sessions {
-		if err := h.deleteAccountChatSession(ctx, session); err != nil {
+		if err := h.deleteAccountChatSession(ctx, deletionID, session, report); err != nil {
 			return fmt.Errorf("delete chat session %s: %w", uuidToString(session.ID), err)
 		}
 		report.ChatSessionsDeleted++
@@ -349,7 +349,10 @@ func (h *Handler) accountDeletionPersonalData(ctx context.Context, userID pgtype
 	return nil
 }
 
-func (h *Handler) deleteAccountChatSession(ctx context.Context, session db.ChatSession) error {
+// deleteAccountChatSession deletes one of the account's chats with the rows
+// of its files, and records the files' stored objects as pending in the same
+// transaction. The objects step deletes them.
+func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtype.UUID, session db.ChatSession, report *accountDeletionReport) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -359,6 +362,12 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, session db.ChatS
 	attachmentURLs, err := qtx.DeleteChatAttachmentsBySession(ctx, pgtype.UUID{Bytes: session.ID.Bytes, Valid: true})
 	if err != nil {
 		return err
+	}
+	keys := h.storedObjectKeys(attachmentURLs)
+	if len(keys) > 0 {
+		if err := qtx.AppendAccountDeletionPendingObjects(ctx, db.AppendAccountDeletionPendingObjectsParams{ID: deletionID, Keys: keys}); err != nil {
+			return err
+		}
 	}
 	deleted, err := deleteChatSessionRows(ctx, qtx, session)
 	if errors.Is(err, errChatSessionGone) {
@@ -370,21 +379,65 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, session db.ChatS
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	report.PendingObjectKeys = append(report.PendingObjectKeys, keys...)
 	workspaceID := uuidToString(session.WorkspaceID)
 	if h.TaskService != nil {
 		h.TaskService.BroadcastCancelledTasks(ctx, workspaceID, deleted.Cancelled, deleted.ReactionTargets)
 	}
-	h.deleteS3Objects(ctx, attachmentURLs)
 	return nil
 }
 
-// accountDeletionObjects deletes the account's avatar and the files stored
-// under its own prefix (uploads made outside any workspace). Other workspace
-// files are content: they stay with their workspace or went with it.
+// storedObjectKeys maps attachment URLs to the storage keys behind them,
+// thumbnails included, the way deleteS3Objects does.
+func (h *Handler) storedObjectKeys(urls []string) []string {
+	if h.Storage == nil {
+		return nil
+	}
+	keys := make([]string, 0, len(urls))
+	for _, u := range urls {
+		key := h.Storage.KeyFromURL(u)
+		if key == "" {
+			continue
+		}
+		keys = append(keys, key)
+		if thumbKey, ok := thumbnail.StorageKey(key); ok {
+			keys = append(keys, thumbKey)
+		}
+	}
+	return keys
+}
+
+// deleteStoredObjects deletes keys and, unlike deleteS3Objects, reports a
+// failure, so the cleanup keeps them pending and retries. Both bundled
+// backends report one; a storage without DeleteObjects is best-effort.
+func (h *Handler) deleteStoredObjects(ctx context.Context, keys []string) error {
+	if h.Storage == nil || len(keys) == 0 {
+		return nil
+	}
+	if store, ok := h.Storage.(storage.PrefixStorage); ok {
+		return store.DeleteObjects(ctx, keys)
+	}
+	h.Storage.DeleteKeys(ctx, keys)
+	return nil
+}
+
+// accountDeletionObjects deletes the objects of the account's deleted chat
+// files, its avatar and the files stored under its own prefix (uploads made
+// outside any workspace). Other workspace files are content: they stay with
+// their workspace or went with it. Nothing is dropped from the report until
+// storage has confirmed the delete.
 func (h *Handler) accountDeletionObjects(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
 	if h.Storage == nil {
 		report.PendingAvatarURL = ""
+		report.PendingObjectKeys = nil
 		return nil
+	}
+	if len(report.PendingObjectKeys) > 0 {
+		if err := h.deleteStoredObjects(ctx, report.PendingObjectKeys); err != nil {
+			return fmt.Errorf("chat files: %w", err)
+		}
+		report.ObjectsDeleted += len(report.PendingObjectKeys)
+		report.PendingObjectKeys = nil
 	}
 	if report.PendingAvatarURL != "" {
 		if err := h.deleteAccountAvatar(ctx, userID, report.PendingAvatarURL); err != nil {
@@ -425,9 +478,11 @@ func (h *Handler) deleteAccountAvatar(ctx context.Context, userID pgtype.UUID, a
 	if att.UploaderType != "member" || att.UploaderID != userID || attachmentIsBound(att) || att.SourceContextID.Valid {
 		return nil
 	}
-	// Object first: if this run dies in between, the row is still there and
-	// the next run deletes both.
-	h.deleteS3Objects(ctx, []string{avatarURL})
+	// Object first, and only on a confirmed delete is the row removed: a
+	// failure leaves both for the next run.
+	if err := h.deleteStoredObjects(ctx, h.storedObjectKeys([]string{avatarURL})); err != nil {
+		return err
+	}
 	_, err = h.Queries.DeleteAccountAvatarAttachment(ctx, db.DeleteAccountAvatarAttachmentParams{ID: attID, UserID: userID})
 	return err
 }

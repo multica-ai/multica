@@ -140,11 +140,29 @@ WHERE chat_session_id = $1
 RETURNING url;
 
 -- name: DeletePersonalDataByUser :exec
--- Rows that only ever belonged to the account and are indexed by it. The
--- per-workspace ones go in DeleteMemberPersonalData while the account leaves
--- each workspace; its memberships are gone by the time this runs.
--- cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
-WITH inbox AS (
+-- Rows that only ever belonged to the account, in every workspace it ever
+-- joined: leaving a workspace keeps pins, unread markers and preferences, so
+-- the current memberships do not find them all. Pins, unread markers,
+-- notification preferences, search markers and plugin storage are matched by
+-- user alone (their indexes lead with the workspace); this runs once per
+-- deleted account, in the background. cancelled_by_name is matched through
+-- idx_agent_task_queue_cancelled_by.
+WITH pins AS (
+    DELETE FROM pinned_item AS p WHERE p.user_id = $1
+),
+unread AS (
+    DELETE FROM issue_unread AS u WHERE u.user_id = $1
+),
+notification_prefs AS (
+    DELETE FROM notification_preference AS n WHERE n.user_id = $1
+),
+search_access AS (
+    DELETE FROM member_search_access AS msa WHERE msa.user_id = $1
+),
+plugin_storage_rows AS (
+    DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
+),
+inbox AS (
     DELETE FROM inbox_item WHERE recipient_type = 'member' AND recipient_id = $1
 ),
 pinned_agents AS (
@@ -171,27 +189,6 @@ WHERE status = 'pending'
   AND (invitee_user_id = sqlc.arg(user_id) OR invitee_email = sqlc.arg(email)::text)
 ORDER BY created_at ASC;
 
--- name: DeleteMemberPersonalData :exec
--- A departing account's own rows in one workspace, each matched through an
--- index that leads with workspace_id. Runs before the membership is removed,
--- so a retry still finds the workspace.
-WITH pins AS (
-    DELETE FROM pinned_item AS p WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid AND p.user_id = sqlc.arg(user_id)::uuid
-),
-unread AS (
-    DELETE FROM issue_unread AS u WHERE u.workspace_id = sqlc.arg(workspace_id)::uuid AND u.user_id = sqlc.arg(user_id)::uuid
-),
-notification_prefs AS (
-    DELETE FROM notification_preference AS n WHERE n.workspace_id = sqlc.arg(workspace_id)::uuid AND n.user_id = sqlc.arg(user_id)::uuid
-),
-plugin_storage_rows AS (
-    DELETE FROM plugin_storage AS ps
-    WHERE ps.scope_type = 'user'
-      AND ps.scope_id = sqlc.arg(user_id)::uuid
-      AND ps.installation_id IN (SELECT pi.id FROM plugin_installation AS pi WHERE pi.workspace_id = sqlc.arg(workspace_id)::uuid)
-)
-DELETE FROM member_search_access AS msa WHERE msa.workspace_id = sqlc.arg(workspace_id)::uuid AND msa.user_id = sqlc.arg(user_id)::uuid;
-
 -- name: DeleteChatAppBindingsByUser :exec
 -- Chat app identities linked to the account, in every workspace. Removed in
 -- the deletion request itself so a linked chat identity cannot keep acting
@@ -214,3 +211,16 @@ WHERE id = sqlc.arg(id)
   AND chat_message_id IS NULL
   AND task_id IS NULL
   AND source_context_id IS NULL;
+
+-- name: AppendAccountDeletionPendingObjects :exec
+-- Records stored objects whose rows the cleanup is about to delete, in the
+-- same transaction, so a failed or interrupted object delete is retried from
+-- here rather than lost with the rows.
+UPDATE account_deletion SET
+    report = jsonb_set(
+        report,
+        '{pending_object_keys}',
+        COALESCE(report->'pending_object_keys', '[]'::jsonb) || to_jsonb(sqlc.arg(keys)::text[])
+    ),
+    updated_at = now()
+WHERE id = sqlc.arg(id);

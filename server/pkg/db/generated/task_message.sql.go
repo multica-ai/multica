@@ -526,3 +526,32 @@ func (q *Queries) MarkTaskTranscriptPurged(ctx context.Context, arg MarkTaskTran
 	)
 	return i, err
 }
+
+const purgeChatSessionTaskContent = `-- name: PurgeChatSessionTaskContent :exec
+WITH tasks AS (
+    SELECT t.id FROM agent_task_queue AS t WHERE t.chat_session_id = $2::uuid
+),
+messages AS (
+    DELETE FROM task_message AS m WHERE m.task_id IN (SELECT id FROM tasks)
+)
+UPDATE agent_task_queue AS q
+SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(q.transcript_purged_by, $1::uuid),
+    result = CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result - 'output' END,
+    error = NULL
+WHERE q.id IN (SELECT id FROM tasks)
+`
+
+type PurgeChatSessionTaskContentParams struct {
+	PurgedBy      pgtype.UUID `json:"purged_by"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+// A deleted chat's runs outlive it with chat_session_id cleared, which is what
+// task lists use to hide a private chat's reply and error from everyone but
+// its creator. Clear that content, and the run logs, before the session goes;
+// status, usage and attribution stay. Recorded like an admin clearing a log.
+func (q *Queries) PurgeChatSessionTaskContent(ctx context.Context, arg PurgeChatSessionTaskContentParams) error {
+	_, err := q.db.Exec(ctx, purgeChatSessionTaskContent, arg.PurgedBy, arg.ChatSessionID)
+	return err
+}
