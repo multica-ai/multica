@@ -533,6 +533,25 @@ func TestNoOpIssueUpdateDoesNotAdvanceRevisionOrUpdatedAt(t *testing.T) {
 	}
 }
 
+func TestStatusDeliveryPreservesNewerIssueRevision(t *testing.T) {
+	for _, intervening := range []map[string]any{{"status": "in_review"}, {"title": "Human correction"}} {
+		issueID := dbfx.Issue(t, "Status delivery", testutil.Cols{"status": "in_progress"})
+		var before int64
+		dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id=$1`, issueID).Scan(&before)
+		putIssueForTest(t, issueID, intervening).Want(http.StatusOK)
+		putIssueForTest(t, issueID, map[string]any{"status": "done", "expected_revision": before}).Want(http.StatusConflict)
+		var status string
+		dbfx.QueryRow(t, `SELECT status FROM issue WHERE id=$1`, issueID).Scan(&status)
+		want := "in_progress"
+		if next, ok := intervening["status"].(string); ok {
+			want = next
+		}
+		if status != want {
+			t.Fatalf("status after stale delivery = %s, want %s", status, want)
+		}
+	}
+}
+
 func TestNoOpIssueWithAttachmentPublishesFreshOwnerBeforeAttachmentEvent(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

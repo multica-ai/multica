@@ -1859,6 +1859,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if h.replayIdempotentComment(w, r, idem) {
 		return
 	}
+	var intent *db.TaskDeliveryIntent
+	if idem != nil && sourceTaskID.Valid && r.Header.Get("X-Actor-Source") == "task_token" {
+		registered, ok := h.registerTaskDelivery(w, r, issue, sourceTaskID, idem.key.IdempotencyKey, "comment", req)
+		if !ok {
+			return
+		}
+		if registered.State == "delivered" {
+			h.writeReplayedComment(w, r, idem, registered.ResultID)
+			return
+		}
+		intent = &registered
+	}
 
 	createParams := db.CreateCommentParams{
 		ID:           dbid.NewV7(),
@@ -1901,7 +1913,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		qtx := h.Queries.WithTx(tx)
 		// The receipt is claimed before anything else is locked, so a
 		// same-key retry waits here holding nothing.
-		err = idem.claim(r.Context(), qtx, createParams.ID)
+		err = lockTaskDelivery(r.Context(), qtx, intent)
+		if err == nil {
+			err = idem.claim(r.Context(), qtx, createParams.ID)
+		}
 		var unboundIDs []pgtype.UUID
 		if err == nil {
 			unboundIDs, err = qtx.LockUnboundAttachmentsForCommentLink(r.Context(), db.LockUnboundAttachmentsForCommentLinkParams{
@@ -1916,7 +1931,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			var missing pgtype.UUID
-			missing, err = lockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
+			missing, err = service.LockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
 			if err == nil && missing.Valid {
 				writeError(w, http.StatusConflict, "attachment "+uuidToString(missing)+" is no longer available")
 				return
@@ -1933,15 +1948,30 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if err == nil {
+			err = deliverTaskIntent(r.Context(), qtx, intent, created.ID)
+		}
+		if err == nil {
 			err = tx.Commit(r.Context())
 		}
+		_ = tx.Rollback(r.Context())
 	} else {
 		created, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateCommentRow, error) {
+			if err := lockTaskDelivery(r.Context(), q, intent); err != nil {
+				return db.CreateCommentRow{}, err
+			}
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			comment, err := q.CreateComment(r.Context(), createParams)
+			if err != nil {
+				return db.CreateCommentRow{}, err
+			}
+			return comment, deliverTaskIntent(r.Context(), q, intent, comment.ID)
 		})
+	}
+	if errors.Is(err, errTaskDeliveryAlreadyDelivered) {
+		h.writeReplayedComment(w, r, idem, intent.ResultID)
+		return
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
 		// A concurrent request with the same key committed first. Its
@@ -1958,6 +1988,14 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("create comment failed", append(logger.RequestAttrs(r), "error", err, "issue_id", issueID)...)
+		if intent != nil {
+			_ = h.Queries.NoteTaskDeliveryFailure(r.Context(), db.NoteTaskDeliveryFailureParams{
+				WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey,
+				LastError: pgtype.Text{String: "comment transaction failed", Valid: true},
+			})
+			writeError(w, http.StatusServiceUnavailable, "task comment delivery failed; check its receipt before retrying")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
@@ -3976,30 +4014,6 @@ func firstMissingID(want, have []pgtype.UUID) pgtype.UUID {
 		}
 	}
 	return pgtype.UUID{}
-}
-
-func lockCommentAttachments(ctx context.Context, qtx *db.Queries, workspaceID, issueID pgtype.UUID, ids, unboundIDs []pgtype.UUID) (missing pgtype.UUID, err error) {
-	locked, err := qtx.LockAttachmentsForCommentLink(ctx, db.LockAttachmentsForCommentLinkParams{
-		WorkspaceID:   workspaceID,
-		IssueID:       issueID,
-		AttachmentIds: ids,
-	})
-	if err != nil {
-		return pgtype.UUID{}, err
-	}
-	have := make(map[pgtype.UUID]struct{}, len(locked)+len(unboundIDs))
-	for _, id := range unboundIDs {
-		have[id] = struct{}{}
-	}
-	for _, id := range locked {
-		have[id] = struct{}{}
-	}
-	for _, id := range ids {
-		if _, ok := have[id]; !ok {
-			return id, nil
-		}
-	}
-	return pgtype.UUID{}, nil
 }
 
 // withLiveCommentLock runs write in a transaction that first locks the

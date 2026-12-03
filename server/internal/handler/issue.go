@@ -287,9 +287,17 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
 func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
+	return h.updateIssueWithStatusDelivery(ctx, workspaceID, statusKey, params, rawFields, workflowAssignee, nil, "")
+}
+
+func (h *Handler) updateIssueWithStatusDelivery(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, intent *db.TaskDeliveryIntent, expectedStatus string) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
+	var needsReview bool
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
+		if err := lockTaskDelivery(ctx, q, intent); err != nil {
+			return err
+		}
 		if params.DuplicateOfIssueID.Valid {
 			if err := lockAndCheckDuplicateMark(ctx, q, workspaceID, params.ID, params.DuplicateOfIssueID); err != nil {
 				return err
@@ -300,11 +308,23 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
+		if intent != nil && (current.Status != expectedStatus || current.Revision != params.ExpectedRevision.Int64) {
+			needsReview = true
+			return q.ReviewTaskDeliveryIntent(ctx, db.ReviewTaskDeliveryIntentParams{
+				WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey,
+			})
+		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
-		return innerErr
+		if innerErr != nil {
+			return innerErr
+		}
+		return deliverTaskIntent(ctx, q, intent, issue.ID)
 	})
 	if err != nil {
 		return issue, current, err
+	}
+	if needsReview {
+		return issue, current, errTaskDeliveryNeedsReview
 	}
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
 	return issue, current, nil
@@ -3786,6 +3806,8 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 // read only through parseIssueBlockerEdit.
 type UpdateIssueRequest struct {
 	ExpectedRevision *int64  `json:"expected_revision,omitempty"`
+	ExpectedStatus   string  `json:"expected_status,omitempty"`
+	DeliveryKey      string  `json:"delivery_key,omitempty"`
 	Title            *string `json:"title"`
 	// TitleBase is the title adopted by the editor before producing Title. It
 	// protects title edits without coupling them to unrelated issue mutations.
@@ -4154,7 +4176,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "expected_revision must be a positive integer")
 			return
 		}
-		if prevIssue.Revision != *req.ExpectedRevision {
+		if req.DeliveryKey == "" && prevIssue.Revision != *req.ExpectedRevision {
 			writeRevisionConflict(w, "issue", prevIssue.ID, *req.ExpectedRevision, prevIssue.Revision)
 			return
 		}
@@ -4179,6 +4201,25 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		statusKeyForGuard = statusKey
 		params.Status = pgtype.Text{String: statusKey, Valid: true}
+	}
+	var statusIntent *db.TaskDeliveryIntent
+	if req.DeliveryKey != "" {
+		for field := range rawFields {
+			switch field {
+			case "status", "expected_status", "expected_revision", "delivery_key", "suppress_run":
+			default:
+				writeError(w, http.StatusBadRequest, "a status delivery can only change status")
+				return
+			}
+		}
+		if req.Status == nil || req.ExpectedRevision == nil || req.ExpectedStatus == "" || len(req.DeliveryKey) > commentIdempotencyMaxKeyLength {
+			writeError(w, http.StatusBadRequest, "status delivery requires status, expected_status, expected_revision and a valid delivery_key")
+			return
+		}
+		if r.Header.Get("X-Actor-Source") != "task_token" || !params.SourceTaskID.Valid {
+			writeError(w, http.StatusForbidden, "status delivery requires a task token")
+			return
+		}
 	}
 	if req.Priority != nil {
 		if !validateIssueEnum(w, "priority", *req.Priority, validIssuePriorities) {
@@ -4397,6 +4438,16 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		liveClient = nil
 	}
 
+	if req.DeliveryKey != "" {
+		registered, ok := h.registerTaskDelivery(w, r, prevIssue, params.SourceTaskID, req.DeliveryKey, "status", rawFields)
+		if !ok {
+			return
+		}
+		if h.writeTerminalStatusDelivery(w, r, registered.State, prevIssue) {
+			return
+		}
+		statusIntent = &registered
+	}
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
 	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
@@ -4412,12 +4463,20 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var lockedPrev db.Issue
-		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil)
+		issue, lockedPrev, err = h.updateIssueWithStatusDelivery(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil, statusIntent, req.ExpectedStatus)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	}
 	if err != nil {
+		if errors.Is(err, errTaskDeliveryNeedsReview) {
+			h.writeTerminalStatusDelivery(w, r, "needs_review", prevIssue)
+			return
+		}
+		if errors.Is(err, errTaskDeliveryAlreadyDelivered) {
+			h.writeTerminalStatusDelivery(w, r, "delivered", prevIssue)
+			return
+		}
 		if writeIssueBlockerError(w, err) {
 			return
 		}
@@ -4445,6 +4504,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("update issue failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to update issue")
 		return
+	}
+	if statusIntent != nil {
+		w.Header().Set("Task-Delivery-State", "delivered")
 	}
 
 	// Determine actor identity: agent (via X-Agent-ID header) or member.

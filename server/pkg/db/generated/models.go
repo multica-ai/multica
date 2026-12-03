@@ -2059,6 +2059,20 @@ type TaskContextReceipt struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TaskDeliveryIntent struct {
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	IdempotencyKey string      `json:"idempotency_key"`
+	TaskID         pgtype.UUID `json:"task_id"`
+	IssueID        pgtype.UUID `json:"issue_id"`
+	Kind           string      `json:"kind"`
+	Fingerprint    []byte      `json:"fingerprint"`
+	Payload        []byte      `json:"payload"`
+	State          string      `json:"state"`
+	ResultID       pgtype.UUID `json:"result_id"`
+	Attempts       int32       `json:"attempts"`
+	LastError      pgtype.Text `json:"last_error"`
+}
+
 type TaskMessage struct {
 	ID              pgtype.UUID        `json:"id"`
 	TaskID          pgtype.UUID        `json:"task_id"`

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -460,6 +463,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	uploadKey := strings.TrimSpace(r.Header.Get(commentIdempotencyKeyHeader))
+	if uploadKey != "" && (workspaceID == "" || len(uploadKey) > commentIdempotencyMaxKeyLength ||
+		r.FormValue("issue_id") != "" || r.FormValue("comment_id") != "" ||
+		r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key is only supported for unbound workspace uploads")
+		return
+	}
 	filename := id.String() + path.Ext(header.Filename)
 	var key string
 	if workspaceID != "" {
@@ -486,6 +496,39 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			Filename:     header.Filename,
 			ContentType:  contentType,
 			SizeBytes:    int64(len(data)),
+		}
+		var intent *db.TaskDeliveryIntent
+		if uploadKey != "" {
+			// Equal retries address the same row and object. Include the bytes
+			// and filename so concurrently written objects cannot differ.
+			identity, _ := json.Marshal([]string{workspaceID, uploaderType, uploaderID, uploadKey, header.Filename})
+			digest := sha256.Sum256(data)
+			id = uuid.NewSHA1(uuid.NameSpaceOID, append(identity, digest[:]...))
+			params.ID = pgtype.UUID{Bytes: id, Valid: true}
+			key = "workspaces/" + workspaceID + "/" + id.String() + path.Ext(header.Filename)
+			if target := r.Header.Get("Task-Delivery-Issue"); target != "" && r.Header.Get("X-Actor-Source") == "task_token" {
+				issue, ok := h.loadIssueForUser(w, r, target)
+				if !ok {
+					return
+				}
+				if issue.WorkspaceID != params.WorkspaceID {
+					writeError(w, http.StatusNotFound, "issue not found in upload workspace")
+					return
+				}
+				registered, ok := h.registerTaskDelivery(w, r, issue, parseUUID(r.Header.Get("X-Task-ID")), uploadKey, "attachment", struct {
+					ID pgtype.UUID `json:"attachment_id"`
+				}{params.ID})
+				if !ok {
+					return
+				}
+				if registered.State == "delivered" {
+					h.replayStagedAttachment(w, r, params, true)
+					return
+				}
+				intent = &registered
+			} else if h.replayStagedAttachment(w, r, params, false) {
+				return
+			}
 		}
 
 		if issueID := r.FormValue("issue_id"); issueID != "" {
@@ -645,13 +688,34 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			att, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateAttachmentRow, error) {
-				return q.CreateAttachment(r.Context(), params)
+				if err := lockTaskDelivery(r.Context(), q, intent); err != nil {
+					return db.CreateAttachmentRow{}, err
+				}
+				attachment, err := q.CreateAttachment(r.Context(), params)
+				if err != nil {
+					return db.CreateAttachmentRow{}, err
+				}
+				return attachment, deliverTaskIntent(r.Context(), q, intent, attachment.ID)
 			})
 		}
 		if err != nil {
 			if writeRequestCancellation(w, r, err) {
 				// The record write may have committed. Deleting uploaded bytes
 				// could leave a committed attachment pointing at a missing object.
+				return
+			}
+			if uploadKey != "" {
+				if errors.Is(err, errTaskDeliveryAlreadyDelivered) {
+					h.replayStagedAttachment(w, r, params, true)
+					return
+				}
+				var pgErr *pgconn.PgError
+				// A concurrent request can win the insert after our lookup.
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" && h.replayStagedAttachment(w, r, params, true) {
+					return
+				}
+				slog.Error("failed to stage keyed attachment", "error", err)
+				writeError(w, http.StatusServiceUnavailable, "attachment could not be recorded; retry with the same key and file")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)
@@ -705,6 +769,32 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		"url":      link,
 		"filename": header.Filename,
 	})
+}
+
+func (h *Handler) replayStagedAttachment(w http.ResponseWriter, r *http.Request, params db.CreateAttachmentParams, requireReceipt bool) bool {
+	att, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{ID: params.ID, WorkspaceID: params.WorkspaceID})
+	if !requireReceipt && errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		slog.Warn("read keyed attachment failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "attachment receipt could not be read")
+		return true
+	}
+	if att.UploaderID != params.UploaderID || att.UploaderType != params.UploaderType {
+		writeError(w, http.StatusConflict, "attachment key already in use")
+		return true
+	}
+	if att.IssueID.Valid && !h.requireIssueIDVisible(w, r, uuidToString(att.WorkspaceID), att.IssueID, http.StatusForbidden, "attachment not found") {
+		return true
+	}
+	if att.ChatSessionID.Valid {
+		writeError(w, http.StatusConflict, "attachment already belongs to a chat")
+		return true
+	}
+	w.Header().Set(commentIdempotencyReplayedHeader, "true")
+	writeJSON(w, http.StatusOK, h.attachmentToResponse(att, attachmentURLModeFromRequest(r)))
+	return true
 }
 
 // ListAttachments — GET /api/issues/{id}/attachments

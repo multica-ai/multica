@@ -5089,6 +5089,12 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// for assignment-triggered tasks it is NULL and the fallback is top-level.
 	// Chat tasks have no IssueID and are handled separately below.
 	if task.IssueID.Valid {
+		// An explicit delivery intent can be committed before the comment
+		// transaction (for example when the request timed out on the issue lock).
+		// Finish the run first, then replay that exact intent in its own short
+		// transaction. This keeps completion from holding a task row while it
+		// waits for the issue/comment lock and avoids the old lock inversion.
+		s.retryPendingTaskCommentDeliveries(ctx, task)
 		suppressNoActionComment, err := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
 		if err != nil {
 			slog.Warn("checking squad leader no_action evaluation failed",
@@ -5103,9 +5109,17 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			AuthorID: task.AgentID,
 			Since:    task.StartedAt,
 		})
+		// An explicit submission owns its own receipt, even when pending or
+		// subsequently deleted. Plain terminal output cannot replace it.
+		explicitDelivery, deliveryErr := s.Queries.HasTaskCommentDelivery(ctx, db.HasTaskCommentDeliveryParams{
+			TaskID: task.ID, IssueID: task.IssueID,
+		})
+		if deliveryErr != nil {
+			slog.Warn("could not verify task comment delivery", "task_id", util.UUIDToString(task.ID), "error", deliveryErr)
+		}
 		// A scheduled wakeup check that found nothing new ends with a check-in
 		// instead of a comment (see IssueWakeupService.CheckIn).
-		if !suppressNoActionComment && !agentCommented && !HasWakeupCheckin(task) {
+		if !suppressNoActionComment && !agentCommented && !explicitDelivery && deliveryErr == nil && !HasWakeupCheckin(task) {
 			var payload protocol.TaskCompletedPayload
 			if err := json.Unmarshal(result, &payload); err == nil {
 				if payload.Output != "" {
@@ -8287,6 +8301,10 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 	if err != nil {
 		return
 	}
+	s.publishAgentComment(ctx, issue, created, rootComment)
+}
+
+func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, created db.CreateCommentRow, rootComment *db.Comment) {
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
@@ -8294,7 +8312,7 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
-		ActorID:     util.UUIDToString(agentID),
+		ActorID:     util.UUIDToString(comment.AuthorID),
 		Payload: map[string]any{
 			"comment":        commentFields,
 			"issue_title":    issue.Title,
@@ -8302,7 +8320,7 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 			"issue_revision": created.IssueRevision,
 		},
 	})
-	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(comment.AuthorID), comment.SourceTaskID)
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a

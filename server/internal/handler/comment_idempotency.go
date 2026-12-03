@@ -3,8 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -66,12 +65,6 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return nil, false
 	}
-	payload, _ := json.Marshal(struct {
-		IssueID  string `json:"issue_id"`
-		ParentID string `json:"parent_id"`
-		Type     string `json:"type"`
-	}{uuidToString(issue.ID), uuidToString(parentID), commentType})
-	sum := sha256.Sum256(payload)
 	return &commentIdempotency{
 		key: db.GetCommentIdempotencyReceiptParams{
 			WorkspaceID:    issue.WorkspaceID,
@@ -80,7 +73,7 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 			IdempotencyKey: key,
 		},
 		issueID:       issue.ID,
-		fingerprint:   sum[:],
+		fingerprint:   service.CommentReceiptFingerprint(issue.ID, parentID, commentType),
 		issueRevision: issue.Revision,
 	}, true
 }
@@ -130,17 +123,22 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used for a comment on a different issue, thread or type")
 		return true
 	}
-	comment, err := h.Queries.GetComment(r.Context(), receipt.CommentID)
+	h.writeReplayedComment(w, r, c, receipt.CommentID)
+	return true
+}
+
+func (h *Handler) writeReplayedComment(w http.ResponseWriter, r *http.Request, c *commentIdempotency, commentID pgtype.UUID) {
+	comment, err := h.Queries.GetComment(r.Context(), commentID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		slog.Warn("load idempotent comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(receipt.CommentID))...)
+		slog.Warn("load idempotent comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(commentID))...)
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
-		return true
+		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) || comment.DeletedAt.Valid || uuidToString(comment.WorkspaceID) != uuidToString(c.key.WorkspaceID) {
 		// The original request succeeded and the comment was deleted since.
 		// Posting it again would undo that deletion.
 		writeError(w, http.StatusConflict, "the comment created with this Idempotency-Key has been deleted")
-		return true
+		return
 	}
 	grouped := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, grouped[uuidToString(comment.ID)])
@@ -148,7 +146,6 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 	slog.Info("comment create replayed", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", uuidToString(comment.IssueID))...)
 	w.Header().Set(commentIdempotencyReplayedHeader, "true")
 	writeJSON(w, http.StatusOK, resp)
-	return true
 }
 
 // LookupIdempotentComment answers GET /api/issues/{id}/comments/idempotent:
@@ -188,6 +185,22 @@ func (h *Handler) LookupIdempotentComment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !h.replayIdempotentComment(w, r, idem) {
+		if authorType == "agent" && r.Header.Get("X-Actor-Source") == "task_token" {
+			intent, err := h.Queries.GetTaskDeliveryIntent(r.Context(), db.GetTaskDeliveryIntentParams{
+				WorkspaceID: issue.WorkspaceID, IdempotencyKey: idem.key.IdempotencyKey,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusServiceUnavailable, "could not read task delivery receipt")
+				return
+			}
+			if err == nil && intent.Kind == "comment" && intent.IssueID == issue.ID && intent.TaskID == parseUUID(r.Header.Get("X-Task-ID")) {
+				w.Header().Set("Task-Delivery-State", intent.State)
+				if intent.State == "delivered" {
+					h.writeReplayedComment(w, r, idem, intent.ResultID)
+					return
+				}
+			}
+		}
 		writeError(w, http.StatusNotFound, "no comment has been posted with this Idempotency-Key")
 	}
 }

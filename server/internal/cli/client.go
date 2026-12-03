@@ -458,14 +458,19 @@ func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body a
 
 // PutJSON performs a PUT request with a JSON body.
 func (c *APIClient) PutJSON(ctx context.Context, path string, body any, out any) error {
+	_, err := c.PutJSONWithResponseHeaders(ctx, path, body, out)
+	return err
+}
+
+func (c *APIClient) PutJSONWithResponseHeaders(ctx context.Context, path string, body any, out any) (http.Header, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
@@ -473,17 +478,17 @@ func (c *APIClient) PutJSON(ctx context.Context, path string, body any, out any)
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return newHTTPError(http.MethodPut, path, resp)
+		return resp.Header, newHTTPError(http.MethodPut, path, resp)
 	}
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
-	return wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
 }
 
 // PatchJSON performs a PATCH request with a JSON body.
@@ -546,6 +551,16 @@ func (c *APIClient) UploadFile(ctx context.Context, fileData []byte, filename st
 // issue exists, its `markdown_url` goes into the description, and the create
 // call binds it via `attachment_ids`.
 func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, filename string, issueID string) (AttachmentResponse, error) {
+	return c.uploadIssueAttachment(ctx, fileData, filename, issueID, "", "")
+}
+
+// UploadCommentAttachment stages a file for a keyed comment. On retry the
+// server can return the same attachment before the comment itself is posted.
+func (c *APIClient) UploadCommentAttachment(ctx context.Context, fileData []byte, filename, uploadKey, deliveryIssue string) (AttachmentResponse, error) {
+	return c.uploadIssueAttachment(ctx, fileData, filename, "", uploadKey, deliveryIssue)
+}
+
+func (c *APIClient) uploadIssueAttachment(ctx context.Context, fileData []byte, filename, issueID, uploadKey, deliveryIssue string) (AttachmentResponse, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -572,6 +587,10 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 		return AttachmentResponse{}, err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if uploadKey != "" {
+		req.Header.Set("Idempotency-Key", uploadKey)
+		req.Header.Set("Task-Delivery-Issue", deliveryIssue)
+	}
 	c.setHeaders(req)
 
 	// Honor a longer context deadline for large files: callers widen the
