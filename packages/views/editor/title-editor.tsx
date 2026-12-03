@@ -7,6 +7,7 @@ import { Document } from "@tiptap/extension-document";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { Text } from "@tiptap/extension-text";
 import Placeholder from "@tiptap/extension-placeholder";
+import { UndoRedo } from "@tiptap/extensions";
 import {
   getShortcut,
   isPlainShortcut,
@@ -150,6 +151,9 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
         SingleLineDocument,
         Paragraph,
         Text,
+        // Without history ProseMirror still swallows Mod-z, so the title had
+        // no undo at all — neither the editor's nor the browser's (#12001).
+        UndoRedo,
         Placeholder.configure({
           placeholder: placeholderText,
           showOnlyCurrent: false,
@@ -233,17 +237,23 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       // roll it back.
       if (editor.isFocused && editor.getText() !== prevDefaultValue) return;
 
-      editor.commands.setContent(
-        defaultValue
-          ? {
-              type: "doc",
-              content: [
-                { type: "paragraph", content: [{ type: "text", text: defaultValue }] },
-              ],
-            }
-          : "",
-        { emitUpdate: false },
-      );
+      // Kept out of undo history: undoing a synced value would put the stale
+      // title back, and the next blur would save it over the remote change.
+      editor
+        .chain()
+        .setMeta("addToHistory", false)
+        .setContent(
+          defaultValue
+            ? {
+                type: "doc",
+                content: [
+                  { type: "paragraph", content: [{ type: "text", text: defaultValue }] },
+                ],
+              }
+            : "",
+          { emitUpdate: false },
+        )
+        .run();
     }, [defaultValue, editor]);
 
     useImperativeHandle(ref, () => ({

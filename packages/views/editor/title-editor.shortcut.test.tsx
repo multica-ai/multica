@@ -5,6 +5,7 @@ import {
   createShortcutChord,
   useShortcutStore,
 } from "@multica/core/shortcuts";
+import type { Editor } from "@tiptap/core";
 import { TitleEditor } from "./title-editor";
 
 // Every other editor test mocks `@tiptap/react`, which means nothing verifies
@@ -83,5 +84,73 @@ describe("TitleEditor send chord (real editor)", () => {
 
     pressEnter();
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #12001: the title editor registered no history, so Mod-z was swallowed by
+// ProseMirror with nothing to undo. These run the real editor so the keymap,
+// the history plugin, and the external-sync path are all exercised together.
+describe("TitleEditor undo / redo (real editor)", () => {
+  type DomWithEditor = HTMLElement & { editor: Editor };
+
+  function getEditor(): Editor {
+    return (document.querySelector(".title-editor") as DomWithEditor).editor;
+  }
+
+  // ProseMirror resolves `Mod` from navigator.platform — Meta on macOS, Ctrl
+  // elsewhere (including jsdom) — so press whichever one it is listening for.
+  const MOD: KeyboardEventInit = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
+    ? { metaKey: true }
+    : { ctrlKey: true };
+
+  function pressKey(key: string, options: KeyboardEventInit = {}) {
+    const target = document.querySelector(".title-editor") as HTMLElement;
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }),
+    );
+  }
+
+  it("undoes a title edit on Mod-z and redoes it on Shift-Mod-z and Mod-y", async () => {
+    render(<TitleEditor defaultValue="A title" />);
+    await screen.findByText("A title");
+    const editor = getEditor();
+
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " typo");
+    expect(editor.getText()).toBe("A title typo");
+
+    pressKey("z", MOD);
+    expect(editor.getText()).toBe("A title");
+
+    pressKey("z", { ...MOD, shiftKey: true });
+    expect(editor.getText()).toBe("A title typo");
+
+    pressKey("z", MOD);
+    expect(editor.getText()).toBe("A title");
+
+    pressKey("y", MOD);
+    expect(editor.getText()).toBe("A title typo");
+  });
+
+  it("does not undo past the initial title", async () => {
+    render(<TitleEditor defaultValue="A title" />);
+    await screen.findByText("A title");
+
+    pressKey("z", MOD);
+
+    expect(getEditor().getText()).toBe("A title");
+  });
+
+  it("keeps an external title update out of the undo history", async () => {
+    const { rerender } = render(<TitleEditor defaultValue="Old title" />);
+    await screen.findByText("Old title");
+
+    rerender(<TitleEditor defaultValue="Title from server" />);
+    await screen.findByText("Title from server");
+
+    // Undo must not roll the synced value back — the next blur would save the
+    // stale title over the remote change.
+    pressKey("z", MOD);
+
+    expect(getEditor().getText()).toBe("Title from server");
   });
 });
