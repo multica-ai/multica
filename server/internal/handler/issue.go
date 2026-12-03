@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -3718,6 +3719,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	if writeIfFieldTooLong(w, err) {
+		return
+	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
 		dup := *res.DuplicateIssue
 		existing := issueToResponse(dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))
@@ -4010,6 +4014,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			Valid:  true,
 		}
 	}
+	if params.Description.Valid {
+		if err := fieldlimit.CheckIssueDescription(params.Description.String, current.Description.String); err != nil {
+			return db.Issue{}, current, false, err
+		}
+	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
 	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
@@ -4105,6 +4114,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	req.DescriptionBase = sanitizeNullBytesPtr(req.DescriptionBase)
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	// Checked before the write is routed anywhere: a live session would take
+	// the text first and only fail to store it later. The locked write below
+	// checks again against the row it replaces.
+	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(*req.Description, prevIssue.Description.String)) {
 		return
 	}
 
@@ -4429,6 +4444,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errIssueFieldConflict) {
 			writeEditConflict(w, "issue", prevIssue.ID)
+			return
+		}
+		if writeIfFieldTooLong(w, err) {
 			return
 		}
 		if errors.Is(err, errIssueDescriptionRevisionConflict) {
@@ -5023,6 +5041,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	hasPropertyOps := req.Properties != nil && (len(req.Properties.Set) > 0 || len(req.Properties.Unset) > 0)
 	if !hasFieldUpdate && !hasLabelOps && !hasPropertyOps {
 		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "results": []batchIssueResult{}})
+		return
+	}
+	// The same text goes to every issue, so it is held to the limit itself
+	// rather than to each issue's stored description.
+	if req.Updates.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(*req.Updates.Description, "")) {
 		return
 	}
 	if req.Updates.Description != nil && (hasLabelOps || hasPropertyOps) {
