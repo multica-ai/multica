@@ -97,10 +97,10 @@ function listContractFromKey(key: QueryKey): {
 /**
  * SHAPE-FILTERED CACHE SCANS.
  *
- * `getQueriesData` matches a key PREFIX, and every issue-surface prefix also
- * covers sibling queries that hold a different shape: `myAll` covers the
- * assignee-grouped caches, `tableAll` covers the grouped (infinite) and facet
- * caches next to the row pages, `flatAll` covers the export window. Reading
+ * `getQueriesData` matches a key PREFIX, and issue-surface prefixes also
+ * cover sibling queries that hold a different shape: `tableAll` covers the
+ * grouped (infinite) and facet caches next to the row pages, `flatAll` covers
+ * the export window. Reading
  * `data.rows` / `data.pages` / `data.byStatus` off those siblings throws
  * ("Cannot read properties of undefined"), and inside a mutation's onSuccess
  * that throw surfaces as a failed write the server already accepted
@@ -619,9 +619,8 @@ export function rollbackIssueChange(
 
 /**
  * Refresh the aggregate projections a single-entity patch cannot recompute:
- * assignee-grouped boards (regrouping is server logic), every Project Gantt
- * (schedule membership + row mirrors), and project metrics plus sidebar
- * lists when the change could shift per-project counts.
+ * every Project Gantt (schedule membership + row mirrors), and project
+ * metrics plus sidebar lists when the change could shift per-project counts.
  */
 export function invalidateIssueDerivatives(
   qc: QueryClient,
@@ -632,8 +631,6 @@ export function invalidateIssueDerivatives(
     refreshSidebar?: boolean;
   },
 ) {
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
   if (opts.statusOrProjectChanged) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
@@ -699,8 +696,7 @@ function queryKeyHasSort(key: QueryKey, field: string): boolean {
  * `comment:created` (MUL-5009) and the property/metadata WS events, all of
  * which advance the issue's `updated_at` server-side but bypass the
  * coordinator's field-diff path. Covers status boards, flat tables, AND
- * assignee-grouped boards (workspace + My Issues); only `updated_at`-sorted
- * keys are touched. The refetch is authoritative (server order + tie-breaks),
+ * server Table queries; only `updated_at`-sorted keys are touched. The refetch is authoritative (server order + tie-breaks),
  * which also surfaces a touched card sitting beyond the loaded window.
  */
 export function invalidateUpdatedAtSortedIssueLists(
