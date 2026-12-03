@@ -11,7 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { setApiInstance } from "@multica/core/api";
+import { getApi, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import {
   getIssueSurfaceViewStore,
@@ -20,6 +20,7 @@ import {
 import type {
   AgentTask,
   Issue,
+  IssueStatusEntry,
   IssueTableRowsRequest,
   ListIssuesParams,
   ListIssuesResponse,
@@ -857,6 +858,89 @@ describe("IssueSurface — filtered empty state", () => {
       </QueryClientProvider>
     );
   }
+
+  it.each(["board", "list"] as const)(
+    "requests the default and custom finished branches in the No project %s",
+    async (mode) => {
+      const statuses = [
+        ["done", "done"], ["released", "done"],
+        ["cancelled", "closed"], ["retired", "closed"],
+      ] as const;
+      const catalog: IssueStatusEntry[] = statuses.map(([key, category], position) => ({
+        id: key, workspace_id: "ws-1", key, name: key, category,
+        is_system: key === "done" || key === "cancelled", position,
+        description: "", color: "#888888", archived_at: null, created_at: "", updated_at: "",
+      }));
+      vi.spyOn(getApi(), "listIssueStatuses").mockResolvedValue({
+        statuses: catalog, categories: [], total: catalog.length,
+      });
+      const rows = vi.spyOn(getApi(), "listIssueTableRows");
+      useActiveIssueViewStore.getState().setActive("ws-1:workspace", "no_project");
+      render(
+        <QueryClientProvider client={qc}>
+          <IssueSurface
+            scope={{ type: "workspace", actorKind: "agents" }}
+            modes={[mode]}
+            renderHeader={() => null}
+            batchToolbar="never"
+          />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        const branches = rows.mock.calls.map(([request]) => request.group_key);
+        expect(branches).toEqual(expect.arrayContaining(statuses.map(([key]) => `status:${key}`)));
+      });
+      for (const [{ query }] of rows.mock.calls) {
+        expect(query.scope).toEqual({ kind: "workspace" });
+        expect(query.filters.include_no_project).toBe(true);
+        expect(query.filters.project_ids).toBeUndefined();
+      }
+    },
+  );
+
+  it("keeps No project outside editable filters and restores the original issues window", async () => {
+    const active = useActiveIssueViewStore.getState();
+    const ordinary = getIssueSurfaceViewStore("workspace:agents");
+    ordinary.setState({ projectFilters: ["original"] });
+    const query = () => JSON.parse(screen.getByTestId("query").textContent!);
+    render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "workspace", actorKind: "agents" }}
+          modes={["list"]}
+          renderHeader={({ controller }) => (
+            <output data-testid="query">{JSON.stringify(controller.tableQuerySpec)}</output>
+          )}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+    const previous = query();
+    expect(previous.filters.project_ids).toEqual(["original"]);
+    act(() => active.setActive("ws-1:workspace", "no_project"));
+    const store = getIssueSurfaceViewStore("view:no_project");
+    act(() => store.setState({
+      projectFilters: ["other"],
+      includeNoProject: false,
+      negatedFilters: ["project"],
+      priorityFilters: ["high"],
+    }));
+    expect(query().filters).toMatchObject({ include_no_project: true, priorities: ["high"] });
+    expect(query().filters.project_ids).toBeUndefined();
+    expect(query().filters.negate).toBeUndefined();
+
+    act(() => store.getState().enterAdvancedFilter());
+    expect(query().filters.include_no_project).toBe(true);
+    expect(query().filters.advanced.children).toEqual([
+      expect.objectContaining({ field: "priorities", values: ["high"] }),
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "filtered_empty.clear_button" }));
+    expect(query().filters.include_no_project).toBe(true);
+    expect(query().filters.advanced).toBeUndefined();
+    act(() => active.setActive("ws-1:workspace", null));
+    expect(query()).toEqual(previous);
+  });
 
   it("keeps a built-in view's condition when its filters are cleared", async () => {
     const store = getIssueSurfaceViewStore("view:subscribed");

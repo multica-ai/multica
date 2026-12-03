@@ -130,7 +130,7 @@ import {
   simpleFieldValues,
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
-import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
+import { actorFilterKey, fixesNoProject, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
 import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
@@ -1120,8 +1120,12 @@ export function IssueFilterMenu({
   const query = search.trim().toLowerCase();
   const fieldLabels = useFilterFieldLabels();
   const valueCatalog = useFilterValueCatalog(query.length > 0);
+  const projectFixed = fixesNoProject(viewBaseline);
   const searchFields = NEGATABLE_FILTER_DIMENSIONS.filter(
-    (field) => (showRelation || field !== "relation") && !hiddenFields?.includes(field),
+    (field) =>
+      (showRelation || field !== "relation") &&
+      (!projectFixed || field !== "project") &&
+      !hiddenFields?.includes(field),
   );
   const wsId = useWorkspaceId();
   const statusOptions = useStatusOptions(wsId);
@@ -1484,7 +1488,7 @@ export function IssueFilterMenu({
             )}
 
             {/* Project */}
-            {show("project") && (
+            {!projectFixed && show("project") && (
             <DropdownMenuSub
               onOpenChange={(open) =>
                 onTableFacetChange?.(open ? { kind: "project" } : null)

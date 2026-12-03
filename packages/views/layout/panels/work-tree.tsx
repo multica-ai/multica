@@ -25,6 +25,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import { FILTERED_BUILTIN_VIEWS } from "@multica/core/issue-views/builtin-issue-views";
+import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueKeys, issueTableFacetsOptions, sidebarIssuesOptions } from "@multica/core/issues/queries";
 import { filterDependencyState, statusCatalogSource } from "@multica/core/issues/surface/filter-dependency";
@@ -358,6 +361,7 @@ export function ProjectsSection({
                   issueSettings={issueSettings}
                   activeIssueId={litSource === NO_PROJECT_SIDEBAR_SOURCE ? activeIssueId : null}
                   openIssueId={activeIssueId}
+                  issuesPageActive={plainRowsLit && pathname === p.issues()}
                   located={locatedSource === NO_PROJECT_SIDEBAR_SOURCE}
                 />
               ) : row.kind === "folder" ? (
@@ -570,10 +574,6 @@ function ProjectFolderTreeItem({
 const SORTABLE_ROW_DRAGGING_CLASS =
   "relative z-20 rounded-lg bg-surface-raised shadow-[var(--menu-shadow)] ring-1 ring-surface-border";
 
-/**
- * Issues outside every project, listed like a project's. No page shows them,
- * so the row only expands.
- */
 function NoProjectTreeItem({
   wsId,
   userId,
@@ -582,6 +582,7 @@ function NoProjectTreeItem({
   activeIssueId,
   openIssueId,
   located,
+  issuesPageActive,
 }: {
   wsId: string;
   userId: string | undefined;
@@ -590,8 +591,13 @@ function NoProjectTreeItem({
   activeIssueId: string | null;
   openIssueId: string | null;
   located: boolean;
+  issuesPageActive: boolean;
 }) {
   const { t } = useT("layout");
+  const paths = useWorkspacePaths();
+  const view = FILTERED_BUILTIN_VIEWS.no_project;
+  const target = issueViewTarget(wsId, view, paths);
+  const active = useActiveIssueViewStore((s) => s.active[target.containerKey] === view.id);
   const listId = useId();
   const rowRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useExpanded(NO_PROJECT_SIDEBAR_SOURCE);
@@ -660,6 +666,12 @@ function NoProjectTreeItem({
           onRetry={catalogDependency.retry}
           activeIssueId={activeIssueId}
           openIssueId={openIssueId}
+          viewAll={{
+            href: target.href,
+            title: label,
+            active: issuesPageActive && active,
+            onNavigateInPlace: () => useActiveIssueViewStore.getState().setActive(target.containerKey, view.id),
+          }}
           ownsOpen={(issue) => !issue.project_id}
           onCollapse={() => {
             setExpanded(false);

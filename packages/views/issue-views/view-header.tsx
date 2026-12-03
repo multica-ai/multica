@@ -221,13 +221,13 @@ export function IssueViewHeader({
   }, [activeView, editViewId, needsSetup, stopEdit]);
   const activeBuiltin = isFilteredBuiltinViewKey(activeView?.id) ? activeView.id : null;
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
-  const starId = activeBuiltin
-    ? builtinViewItemId(activeBuiltin)
-    : activeView
-      ? savedViewItemId(activeView.id)
-      : builtinKey
-        ? builtinViewItemId(builtinKey)
-        : null;
+  const starId = activeBuiltin === "no_project"
+    ? null
+    : activeBuiltin
+      ? builtinViewItemId(activeBuiltin)
+      : activeView
+        ? savedViewItemId(activeView.id)
+        : builtinKey && builtinViewItemId(builtinKey);
   const starred = starId ? actions.sidebar.isStarred(starId) : false;
   const renaming =
     !!activeView && renameTarget?.surface === "header" && renameTarget.viewId === activeView.id;
