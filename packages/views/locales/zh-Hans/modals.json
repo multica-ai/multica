@@ -3,6 +3,8 @@
     "back": "返回",
     "close": "关闭",
     "cancel": "取消",
+    "resize": "调整任务弹窗大小",
+    "issue_detail_title": "任务详情",
     "expand_tooltip": "展开",
     "collapse_tooltip": "收起"
   },

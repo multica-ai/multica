@@ -19,6 +19,7 @@ import { DeleteIssueConfirmModal } from "./delete-issue-confirm";
 import { RunConfirmModal } from "./run-confirm";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
+import { IssueDetailModal } from "./issue-detail-modal";
 
 type ActiveModalName = NonNullable<ReturnType<typeof useModalStore.getState>["modal"]>;
 
@@ -256,6 +257,17 @@ export function ModalRegistry() {
       case "issue-workflow-handoff":
         activeModal = (
           <WorkflowHandoffModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
+          />
+        );
+        break;
+      case "issue-detail":
+        activeModal = (
+          <IssueDetailModal
             key={sessionKey}
             open={isOpen}
             onClose={close}

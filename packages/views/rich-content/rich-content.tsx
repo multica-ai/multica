@@ -57,6 +57,7 @@ import {
   useOptionalNavigation,
 } from "../navigation";
 import { IssueMentionCard } from "../issues/components/issue-mention-card";
+import { useIssueLinkContext } from "../issues/issue-link-context";
 import { useResolveIssueIdentifier } from "../issues/hooks";
 import { ProjectMentionCard } from "../projects/components/project-mention-card";
 import { DocMentionCard } from "../docs/components/doc-mention-card";
@@ -225,6 +226,7 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const slug = useWorkspaceSlug();
   const appOrigin = useAppOrigin();
   const attachmentLink = useOpenAttachmentLink();
+  const issueLink = useIssueLinkContext();
   // Platform probe only: `openInNewTab` present means desktop, where native
   // anchor behavior is a dead end and every click must be intercepted. Absent
   // (web), modified clicks are left to the browser — the only way to get a
@@ -270,6 +272,16 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
     return <span className="mention">{children}</span>;
   }
 
+  const entity = href
+    ? unfurlableEntityLink(href, children, slug, appOrigin)
+    : null;
+  const linkedEntity = href ? parseWorkspaceEntityLink(href, appOrigin) : null;
+  const linkedIssue =
+    linkedEntity?.kind === "issue" &&
+    (linkedEntity.slug === null || linkedEntity.slug === slug)
+      ? linkedEntity
+      : null;
+
   // Regular link — open directly on click. A URL pointing back at this
   // deployment routes in-app rather than out to the browser. Built first
   // because it is also what an unfurl falls back to when the entity behind the
@@ -282,10 +294,21 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
           e.preventDefault();
           return;
         }
+        const modified = e.metaKey || e.ctrlKey || e.shiftKey;
+        const issueLinkModified = modified || e.altKey;
+        if (
+          issueLink &&
+          linkedIssue &&
+          e.button === 0 &&
+          !issueLinkModified
+        ) {
+          e.preventDefault();
+          issueLink.onOpenIssue(linkedIssue.id);
+          return;
+        }
         // Modified clicks on web stay native — the browser owns "open in
         // background tab" and the raw URL remains the durable reference.
         // Desktop has no such tab to give, so every click opens in the app.
-        const modified = e.metaKey || e.ctrlKey || e.shiftKey;
         if (isAttachmentLink && (desktopTabs || !modified)) {
           e.preventDefault();
           attachmentLink.open(href);
@@ -322,9 +345,6 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   }
 
   // A bare in-app entity URL renders as the chip its mention form would.
-  const entity = href
-    ? unfurlableEntityLink(href, children, slug, appOrigin)
-    : null;
   if (entity?.kind === "issue") {
     // `MUL-123` is the shape "Copy link" produces, so it is the shape most
     // pasted issue URLs carry; it needs a lookup, and keeps the link on a miss.

@@ -3,6 +3,8 @@
     "back": "戻る",
     "close": "閉じる",
     "cancel": "キャンセル",
+    "resize": "タスクダイアログのサイズを変更",
+    "issue_detail_title": "タスクの詳細",
     "expand_tooltip": "展開",
     "collapse_tooltip": "折りたたむ"
   },

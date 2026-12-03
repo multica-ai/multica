@@ -1167,9 +1167,11 @@ interface IssueDetailProps {
    * `"peek"` renders the detail inside the board's side peek (`IssuePeekHost`):
    * a single column with the core properties as pills under the title, no
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
+   * `"modal"` keeps the full page layout, including the resizable properties
+   * sidebar, inside an issue detail modal.
    */
-  variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  variant?: "page" | "peek" | "modal";
+  /** Host controls at the end of the header (open full page, close). */
   trailingActions?: ReactNode;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
@@ -1418,6 +1420,7 @@ export function IssueDetailSkeleton({
 
 export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
+  const isModal = variant === "modal";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
   const locale = useLocale();
@@ -3828,7 +3831,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       data-mc="issue-detail"
       data-status={issue.status}
       data-priority={issue.priority}
-      data-view={isPeek ? "peek" : "page"}
+      data-view={isPeek ? "peek" : isModal ? "modal" : "page"}
       className="relative flex h-full min-w-0 flex-1 flex-col"
     >
         {/* In-page find bar — floats over the top-right of the content column
@@ -3938,7 +3941,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 </IconButton>
               }
             />}
-            {isPeek ? (
+            {isPeek || isModal ? (
               trailingActions
             ) : (
               <IconButton

@@ -3,6 +3,8 @@
     "back": "Retour",
     "close": "Fermer",
     "cancel": "Annuler",
+    "resize": "Redimensionner la boîte de dialogue de la tâche",
+    "issue_detail_title": "Détails de la tâche",
     "expand_tooltip": "Développer",
     "collapse_tooltip": "Replier"
   },

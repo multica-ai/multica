@@ -3,6 +3,8 @@
     "back": "뒤로",
     "close": "닫기",
     "cancel": "취소",
+    "resize": "태스크 대화 상자 크기 조정",
+    "issue_detail_title": "태스크 세부 정보",
     "expand_tooltip": "펼치기",
     "collapse_tooltip": "접기"
   },

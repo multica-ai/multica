@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
@@ -11,6 +11,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
+import { useModalStore } from "@multica/core/modals";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
@@ -47,6 +48,7 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssueLinkProvider } from "../issues/issue-link-context";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -83,6 +85,11 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isSurfaceActive,
   });
+  const openModal = useModalStore((state) => state.open);
+  const openIssue = useCallback(
+    (issueId: string) => openModal("issue-detail", { issueId }),
+    [openModal],
+  );
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -385,7 +392,8 @@ export function ChatPage() {
           : "animate-chat-enter-fade"
       : undefined;
   const conversation = (
-    <div className="flex flex-1 flex-col min-h-0 @container">
+    <IssueLinkProvider value={{ onOpenIssue: openIssue }}>
+      <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
         <ChatSessionHeader
           leading={
@@ -519,7 +527,8 @@ export function ChatPage() {
         focusRequest={c.focusInputRequest}
         annotations={annotations}
       />
-    </div>
+      </div>
+    </IssueLinkProvider>
   );
 
   // -- Compact: list / conversation toggle -----------------------------------

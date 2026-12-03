@@ -3,6 +3,8 @@
     "back": "Atrás",
     "close": "Cerrar",
     "cancel": "Cancelar",
+    "resize": "Cambiar el tamaño del diálogo de la tarea",
+    "issue_detail_title": "Detalles de la tarea",
     "expand_tooltip": "Expandir",
     "collapse_tooltip": "Contraer"
   },

@@ -3,6 +3,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueMentionCard } from "./issue-mention-card";
+import { IssueLinkProvider } from "../issue-link-context";
 import { NavigationProvider } from "../../navigation";
 import type { NavigationAdapter } from "../../navigation";
 import {
@@ -100,6 +101,23 @@ describe("IssueMentionCard", () => {
     fireEvent.click(screen.getByTestId("issue-chip"));
     expect(push).toHaveBeenCalledWith("/acme/issues/issue-1");
     expect(openInNewTab).not.toHaveBeenCalled();
+  });
+
+  it("opens the issue modal for a plain click inside the chat link context", () => {
+    const push = vi.fn();
+    const onOpenIssue = vi.fn();
+    renderWithI18n(
+      <NavigationProvider value={makeAdapter({ push })}>
+        <IssueLinkProvider value={{ onOpenIssue }}>
+          <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" />
+        </IssueLinkProvider>
+      </NavigationProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("issue-chip"));
+
+    expect(onOpenIssue).toHaveBeenCalledWith("issue-1");
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("cmd-click opens a background tab labeled with the issue identifier (desktop)", () => {
