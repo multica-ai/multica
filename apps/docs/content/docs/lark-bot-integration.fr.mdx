@@ -114,6 +114,22 @@ Redémarrez le serveur API, puis connectez le bot depuis la page **Messagerie** 
 - **Le bot ne s'exécute pas** : vérifiez si l'agent est archivé et si le [runtime](/daemon-runtimes) qu'il utilise est en ligne.
 - **Le bot ne répond jamais** : l'application doit transmettre les événements via une connexion longue ; Multica n'a pas de point de terminaison webhook. Dans la console développeur Feishu/Lark, ouvrez **Events & Callbacks → Event Configuration** et vérifiez que la méthode d'abonnement est la connexion longue et non une URL de requête, que `im.message.receive_v1` est bien souscrit, et que la version de l'application qui porte cette configuration est publiée (et approuvée, si le tenant fait valider les publications). Une application configurée avec une URL de requête s'associe quand même, affiche **En attente du premier message**, mais ne reçoit silencieusement rien.
 
+### Un bot auto-hébergé qui répondait auparavant ne répond plus
+
+Utilisez le projet Compose et la configuration du [guide d’auto-hébergement](/self-host-quickstart). Si le moteur Docker est arrêté, démarrez-le puis relancez les services avec `docker compose -f docker-compose.selfhost.yml up -d`. Conservez l’association du bot et la clé de chiffrement. Remplacez `8080` par le port de votre API si nécessaire.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz
+docker compose -f docker-compose.selfhost.yml logs --since 10m backend
+```
+
+Si Feishu ou Lark ferme la connexion avec `close 3003: ping timeout`, le message `lark ws connector: remote ping timeout` indique l’intervalle négocié et, si ces informations sont disponibles, le temps écoulé depuis le dernier ping envoyé avec succès et le dernier pong reçu. Comparez ces horaires avec les interruptions du réseau ou de l’hôte.
+
+Si `channel engine: lease renewal error` est suivi de `channel engine: lease lost` avec le motif `last confirmed lease expired`, le backend a fermé la connexion faute d’avoir pu renouveler le bail en base de données à temps. Vérifiez la disponibilité du backend et de PostgreSQL à cet instant.
+
+Le statut du bot conserve la trace d’un message reçu précédemment. Recherchez une nouvelle entrée `lark ws connector: connected`, puis envoyez un message direct au bot et vérifiez sa réponse. Retirez les identifiants, les secrets et les URL de connexion avant de partager les journaux.
+
 ## Étapes suivantes
 
 - [Intégrations de messagerie](/channels) — comparaison des plateformes, isolation des sessions et fonctionnement de l'association de compte.

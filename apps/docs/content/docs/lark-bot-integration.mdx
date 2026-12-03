@@ -128,6 +128,8 @@ Use the configured API port if it differs from `8080`. Readiness confirms that t
 
 If the backend logs `close 3003: ping timeout`, Feishu or Lark closed the WebSocket after a heartbeat timeout. The `lark ws connector: remote ping timeout` entry includes the negotiated ping interval and the time since the last successful ping write and received pong, when available. Compare the timestamps with host or network interruptions and check for a subsequent `connected` entry. Remove credentials, connection URLs, and identifiers from log excerpts before sharing them.
 
+If `channel engine: lease renewal error` is followed by `channel engine: lease lost` with the reason `last confirmed lease expired`, the backend could not renew its database lease in time and closed the connection. Check backend readiness and PostgreSQL availability at that time, then look for a new `lark ws connector: connected` entry.
+
 ## Next steps
 
 - [Chat integrations](/channels) — platform comparison, session isolation, and account binding mechanics.

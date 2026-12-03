@@ -128,6 +128,8 @@ API 使用自定义端口时，将 `8080` 替换成实际端口。就绪检查�
 
 如果后端记录 `close 3003: ping timeout`，说明飞书或 Lark 因心跳超时关闭了 WebSocket。`lark ws connector: remote ping timeout` 日志会记录协商的 ping 间隔，以及距上次成功发送 ping 和收到 pong 的时间（如有记录）。对照该时间段的主机或网络中断，并检查之后是否出现 `connected`。分享日志前，删去凭据、连接 URL 和标识符。
 
+如果 `channel engine: lease renewal error` 之后出现 `channel engine: lease lost`，且原因是 `last confirmed lease expired`，说明后端未能及时续订数据库租约，因而关闭了连接。检查当时的后端就绪状态和 PostgreSQL 可用性，再查看是否有新的 `lark ws connector: connected` 记录。
+
 ## 接下来
 
 - [聊天集成](/channels) — 平台对比、会话隔离和账号绑定机制。
