@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -1259,43 +1260,49 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	args[len(args)-2] = limit
 	args[len(args)-1] = offset
 
-	var results []searchResult
-	err := runSearchQuery(ctx, h.TxStarter, sqlQuery, args, func(rows pgx.Rows) error {
-		for rows.Next() {
-			var sr searchResult
-			if err := rows.Scan(
-				&sr.issue.ID,
-				&sr.issue.WorkspaceID,
-				&sr.issue.Title,
-				&sr.issue.Description,
-				&sr.issue.Status,
-				&sr.issue.Priority,
-				&sr.issue.AssigneeType,
-				&sr.issue.AssigneeID,
-				&sr.issue.CreatorType,
-				&sr.issue.CreatorID,
-				&sr.issue.RequesterUserID,
-				&sr.issue.ParentIssueID,
-				&sr.issue.AcceptanceCriteria,
-				&sr.issue.ContextRefs,
-				&sr.issue.Position,
-				&sr.issue.StartDate,
-				&sr.issue.DueDate,
-				&sr.issue.CreatedAt,
-				&sr.issue.UpdatedAt,
-				&sr.issue.LastActivityAt,
-				&sr.issue.Number,
-				&sr.issue.ProjectID,
-				&sr.issue.Revision,
-				&sr.issue.DuplicateOfIssueID,
-				&sr.matchSource,
-				&sr.matchedCommentContent,
-			); err != nil {
-				return fmt.Errorf("scan: %w", err)
+	// Search results are display data, so a lagging replica may serve them.
+	// Each attempt collects its own rows: a fallback to primary must not
+	// append to rows a failed replica attempt already scanned.
+	results, err := replicaReadTx(ctx, h, dbreader.BusinessIssueSearch, func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
+		var results []searchResult
+		err := runSearchQuery(ctx, starter, sqlQuery, args, func(rows pgx.Rows) error {
+			for rows.Next() {
+				var sr searchResult
+				if err := rows.Scan(
+					&sr.issue.ID,
+					&sr.issue.WorkspaceID,
+					&sr.issue.Title,
+					&sr.issue.Description,
+					&sr.issue.Status,
+					&sr.issue.Priority,
+					&sr.issue.AssigneeType,
+					&sr.issue.AssigneeID,
+					&sr.issue.CreatorType,
+					&sr.issue.CreatorID,
+					&sr.issue.RequesterUserID,
+					&sr.issue.ParentIssueID,
+					&sr.issue.AcceptanceCriteria,
+					&sr.issue.ContextRefs,
+					&sr.issue.Position,
+					&sr.issue.StartDate,
+					&sr.issue.DueDate,
+					&sr.issue.CreatedAt,
+					&sr.issue.UpdatedAt,
+					&sr.issue.LastActivityAt,
+					&sr.issue.Number,
+					&sr.issue.ProjectID,
+					&sr.issue.Revision,
+					&sr.issue.DuplicateOfIssueID,
+					&sr.matchSource,
+					&sr.matchedCommentContent,
+				); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				results = append(results, sr)
 			}
-			results = append(results, sr)
-		}
-		return rows.Err()
+			return rows.Err()
+		})
+		return results, err
 	})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {

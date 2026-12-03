@@ -38,10 +38,10 @@ const (
 	defaultMaxConns int32 = 25
 	defaultMinConns int32 = 5
 
-	// The optional replica has its own connection budget. Ten connections allow
-	// a small burst of the first Dashboard aggregation workload without cloning
-	// the primary's 25-connection ceiling. MinConns=0 avoids idle connections
-	// before any business opts into replica reads.
+	// The optional replica has its own connection budget. Ten connections is a
+	// conservative default that does not clone the primary's 25-connection
+	// ceiling; size DATABASE_REPLICA_MAX_CONNS to the read traffic routed to the
+	// replica. MinConns=0 keeps an unused replica from holding idle connections.
 	defaultReplicaMaxConns int32 = 10
 	defaultReplicaMinConns int32 = 0
 

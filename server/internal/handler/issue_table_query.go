@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -33,16 +34,28 @@ func withIssueTableQueryTimeout(r *http.Request) (*http.Request, context.CancelF
 	return r.WithContext(ctx), cancel
 }
 
+// beginIssueTableSnapshot opens the read-only snapshot a table request runs
+// every query in, its access checks included, on the read replica when one is
+// configured. The snapshot keeps rows and access checks consistent with each
+// other at the replica's point in time; the outer workspace membership gate
+// stays on primary. Only the begin falls back to primary: a replica failure
+// later in the request fails that request like any other database error.
 func (h *Handler) beginIssueTableSnapshot(ctx context.Context) (*Handler, pgx.Tx, error) {
 	if h.TxStarter == nil {
 		return nil, nil, errors.New("transaction starter is unavailable")
 	}
-	tx, err := h.TxStarter.Begin(ctx)
+	tx, err := replicaReadTx(ctx, h, dbreader.BusinessIssueTable, func(ctx context.Context, starter dbreader.TxStarter) (pgx.Tx, error) {
+		tx, err := starter.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
+			_ = tx.Rollback(context.Background())
+			return nil, err
+		}
+		return tx, nil
+	})
 	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
-		_ = tx.Rollback(context.Background())
 		return nil, nil, err
 	}
 	snapshot := *h

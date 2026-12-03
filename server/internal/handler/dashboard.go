@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -46,6 +47,26 @@ import (
 // see foldRestrictedAgents. Runs in private projects (MUL-8472) stay in all six
 // workspace totals, which never shrink for a viewer; only the project_id filter
 // refuses a project the viewer cannot see (dashboardProjectVisible).
+//
+// Read routing: the rollup queries go through dashboardRead and may be served
+// by the read replica; every access check above stays on primary.
+
+// dashboardRead runs one rollup query on the read replica when one is
+// configured (replicaRead). Replica lag only delays when the newest terminal
+// tasks appear; the usage series read task_usage_hourly, whose 5-minute rollup
+// is already coarser than that lag. Membership, private-project and
+// restricted-agent checks must not use this: a revoked permission has to take
+// effect on the next request.
+func dashboardRead[P, T any](
+	ctx context.Context,
+	h *Handler,
+	query func(*db.Queries, context.Context, P) (T, error),
+	params P,
+) (T, error) {
+	return replicaRead(ctx, h, dbreader.BusinessDashboard, func(ctx context.Context, q *db.Queries) (T, error) {
+		return query(q, ctx, params)
+	})
+}
 
 // restrictedAgentsRowID is the synthetic agent_id that every row this response
 // refuses to name is folded onto. Deliberately not a UUID, so it can never
@@ -252,7 +273,7 @@ func (h *Handler) listDashboardUsageDaily(
 	squadScope string,
 	squadID pgtype.UUID,
 ) ([]DashboardUsageDailyResponse, error) {
-	rows, err := h.Queries.ListDashboardUsageDaily(ctx, db.ListDashboardUsageDailyParams{
+	rows, err := dashboardRead(ctx, h, (*db.Queries).ListDashboardUsageDaily, db.ListDashboardUsageDailyParams{
 		WorkspaceID: workspaceID,
 		Tz:          tz,
 		Since:       since,
@@ -399,7 +420,7 @@ func (h *Handler) listDashboardUsageByAgent(
 	squadScope string,
 	squadID pgtype.UUID,
 ) ([]DashboardUsageByAgentResponse, error) {
-	rows, err := h.Queries.ListDashboardUsageByAgent(ctx, db.ListDashboardUsageByAgentParams{
+	rows, err := dashboardRead(ctx, h, (*db.Queries).ListDashboardUsageByAgent, db.ListDashboardUsageByAgentParams{
 		WorkspaceID: workspaceID,
 		Since:       since,
 		ProjectID:   projectID,
@@ -478,7 +499,7 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardUsageBySquad(r.Context(), db.ListDashboardUsageBySquadParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardUsageBySquad, db.ListDashboardUsageBySquadParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Since:       since,
 		ProjectID:   projectID,
@@ -593,7 +614,7 @@ func (h *Handler) GetDashboardAgentRunTime(w http.ResponseWriter, r *http.Reques
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardAgentRunTime(r.Context(), db.ListDashboardAgentRunTimeParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardAgentRunTime, db.ListDashboardAgentRunTimeParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Since:       since,
 		ProjectID:   projectID,
@@ -683,7 +704,7 @@ func (h *Handler) GetDashboardSquadRunTime(w http.ResponseWriter, r *http.Reques
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardSquadRunTime(r.Context(), db.ListDashboardSquadRunTimeParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardSquadRunTime, db.ListDashboardSquadRunTimeParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Since:       since,
 		ProjectID:   projectID,
@@ -772,7 +793,7 @@ func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Reques
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 0)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardRunTimeDaily(r.Context(), db.ListDashboardRunTimeDailyParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardRunTimeDaily, db.ListDashboardRunTimeDailyParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Tz:          tz,
 		Since:       since,
@@ -847,7 +868,7 @@ func (h *Handler) GetDashboardFailuresDaily(w http.ResponseWriter, r *http.Reque
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 0)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardFailuresDaily(r.Context(), db.ListDashboardFailuresDailyParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardFailuresDaily, db.ListDashboardFailuresDailyParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Tz:          tz,
 		Since:       since,
@@ -913,7 +934,7 @@ func (h *Handler) GetDashboardFailuresByAgent(w http.ResponseWriter, r *http.Req
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardFailuresByAgent(r.Context(), db.ListDashboardFailuresByAgentParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardFailuresByAgent, db.ListDashboardFailuresByAgentParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Since:       since,
 		ProjectID:   projectID,
@@ -972,7 +993,7 @@ func (h *Handler) GetDashboardFailuresBySquad(w http.ResponseWriter, r *http.Req
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	rows, err := h.Queries.ListDashboardFailuresBySquad(r.Context(), db.ListDashboardFailuresBySquadParams{
+	rows, err := dashboardRead(r.Context(), h, (*db.Queries).ListDashboardFailuresBySquad, db.ListDashboardFailuresBySquadParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Since:       since,
 		ProjectID:   projectID,
