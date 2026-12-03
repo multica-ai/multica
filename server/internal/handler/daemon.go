@@ -1882,6 +1882,8 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1},
 	}
 
+	h.recordRuntimeDiskStatus(ctx, runtimeID, req.Disk)
+
 	probeUpdateCtx, cancelProbeUpdate := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
 	hasUpdate, probeUpdateErr := h.UpdateStore.HasPending(probeUpdateCtx, runtimeID)
 	cancelProbeUpdate()

@@ -1,4 +1,9 @@
-import { deriveRuntimeHealth, type RuntimeHealth } from "@multica/core/runtimes";
+import {
+  deriveRuntimeHealth,
+  readRuntimeDiskPressure,
+  type RuntimeDiskPressure,
+  type RuntimeHealth,
+} from "@multica/core/runtimes";
 import type { AgentRuntime } from "@multica/core/types";
 import { formatDeviceInfo } from "../utils";
 
@@ -20,6 +25,8 @@ export interface RuntimeMachine {
   deviceInfo: string | null;
   cliVersion: string | null;
   launchedBy: string | null;
+  /** Worst disk pressure any online runtime on this machine reports. */
+  diskPressure: RuntimeDiskPressure | null;
   mode: AgentRuntime["runtime_mode"];
   section: RuntimeMachineSection;
   isCurrent: boolean;
@@ -138,6 +145,7 @@ function placeholderLocalMachine(
     deviceInfo: null,
     cliVersion: null,
     launchedBy: null,
+    diskPressure: null,
     mode: "local",
     section: "local",
     isCurrent: true,
@@ -265,6 +273,7 @@ function finalizeRuntimeMachine(
     deviceInfo,
     cliVersion: currentMachineMetadata(runtimes, "cli_version"),
     launchedBy: currentMachineMetadata(runtimes, "launched_by"),
+    diskPressure: worstDiskPressure(runtimes),
     mode: draft.mode,
     section: isCurrent ? "local" : draft.mode === "cloud" ? "cloud" : "remote",
     isCurrent,
@@ -407,6 +416,20 @@ function currentMachineMetadata(
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return null;
+}
+
+// Runtimes on one machine share the daemon's disk, so their reports differ only
+// by the heartbeat each was last written on; the worst one is the current one.
+function worstDiskPressure(runtimes: AgentRuntime[]): RuntimeDiskPressure | null {
+  let worst: RuntimeDiskPressure | null = null;
+  for (const runtime of runtimes) {
+    const pressure = readRuntimeDiskPressure(runtime);
+    if (!pressure) continue;
+    if (!worst || (pressure.level === "critical" && worst.level !== "critical")) {
+      worst = pressure;
+    }
+  }
+  return worst;
 }
 
 function compareRuntimeReports(a: AgentRuntime, b: AgentRuntime): number {

@@ -235,6 +235,24 @@ describe("RuntimeDetailPage", () => {
     expect(screen.getByText("Daemon ID")).toBeInTheDocument();
   });
 
+  it("warns when the machine's daemon is short on disk", () => {
+    const GiB = 1024 ** 3;
+    renderPage({
+      runtimes: [
+        makeRuntime({
+          metadata: {
+            cli_version: "0.3.17",
+            disk: { level: "low", free_bytes: 3.2 * GiB, low_threshold_bytes: 5 * GiB, critical_threshold_bytes: GiB },
+          },
+        }),
+      ],
+    });
+
+    const badge = screen.getByText("Low disk space");
+    expect(badge).toHaveAttribute("title", expect.stringContaining("3.2 GB free"));
+    expect(badge).toHaveAttribute("title", expect.stringContaining("Not taking new runs"));
+  });
+
   it("moves Rename machine into the ⋯ menu", async () => {
     renderPage();
 

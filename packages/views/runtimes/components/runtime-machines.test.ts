@@ -81,6 +81,28 @@ describe("runtime machine grouping", () => {
     expect(machines[0]?.launchedBy).toBe("desktop");
   });
 
+  it("reports the worst disk pressure among the machine's online runtimes", () => {
+    const GiB = 1024 ** 3;
+    const disk = (level: string, free: number) => ({
+      level,
+      free_bytes: free,
+      low_threshold_bytes: 5 * GiB,
+      critical_threshold_bytes: GiB,
+    });
+    const machines = buildRuntimeMachines(
+      [
+        makeRuntime({ id: "rt-low", provider: "claude", metadata: { disk: disk("low", 2 * GiB) } }),
+        makeRuntime({ id: "rt-critical", provider: "codex", metadata: { disk: disk("critical", GiB / 2) } }),
+        makeRuntime({ id: "rt-ok", provider: "copilot", metadata: { disk: { level: "ok" } } }),
+      ],
+      { now: NOW },
+    );
+    expect(machines[0]?.diskPressure).toMatchObject({ level: "critical", freeBytes: GiB / 2 });
+
+    const healthy = buildRuntimeMachines([makeRuntime({ metadata: { disk: { level: "ok" } } })], { now: NOW });
+    expect(healthy[0]?.diskPressure).toBeNull();
+  });
+
   it("uses a machine-wide custom name as the machine title, over the local name", () => {
     const machines = buildRuntimeMachines(
       [

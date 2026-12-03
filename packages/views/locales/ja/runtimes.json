@@ -658,5 +658,12 @@
     "duration_minutes": "{{minutes}} 分",
     "duration_hours": "{{hours}} 時間 {{minutes}} 分",
     "duration_days": "{{days}} 日 {{hours}} 時間"
+  },
+  "disk": {
+    "low": "ディスク容量不足",
+    "critical": "ディスクがほぼいっぱい",
+    "free": "空き {{size}}",
+    "low_hint": "空きができるまで新しい実行を取得しません。キュー中の実行は待機します。",
+    "critical_hint": "新しい実行を取得せず、最も容量を使っている実行を停止します。"
   }
 }

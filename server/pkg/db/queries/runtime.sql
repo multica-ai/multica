@@ -281,6 +281,19 @@ SET status = 'offline',
     updated_at = now()
 WHERE id = $1;
 
+-- name: SetAgentRuntimeDiskStatus :one
+-- Records the daemon's disk pressure report under metadata.disk, like
+-- offline_reason: registration overwrites metadata wholesale and the daemon's
+-- next heartbeat writes it again. Writes only when the report changed, and
+-- returns the level it replaced so the caller can announce level changes.
+UPDATE agent_runtime AS r
+SET metadata = r.metadata || jsonb_build_object('disk', @disk::jsonb)
+FROM (
+    SELECT p.metadata->'disk'->>'level' AS level FROM agent_runtime AS p WHERE p.id = @id
+) AS previous
+WHERE r.id = @id AND r.metadata->'disk' IS DISTINCT FROM @disk::jsonb
+RETURNING r.workspace_id, COALESCE(previous.level, '')::text AS previous_level;
+
 -- name: SelectStaleOnlineRuntimes :many
 -- Lists online runtimes whose last_seen_at exceeds the stale window. The
 -- sweeper uses this as a candidate set, then optionally filters via the

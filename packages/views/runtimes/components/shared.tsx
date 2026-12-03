@@ -8,7 +8,7 @@ import {
   type IconComponent,
 } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
-import type { RuntimeHealth } from "@multica/core/runtimes";
+import type { RuntimeDiskPressure, RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
 import type { RuntimeMachine } from "./runtime-machines";
 import { useT } from "../../i18n";
@@ -177,6 +177,35 @@ export function HealthBadge({
     <Badge variant="secondary" className={v.tone}>
       <span className={`h-1.5 w-1.5 rounded-full ${v.dot}`} />
       {labelOf(health)}
+    </Badge>
+  );
+}
+
+function formatDiskSize(bytes: number): string {
+  const gib = bytes / 1024 ** 3;
+  return gib >= 10 ? `${Math.round(gib)} GB` : `${gib.toFixed(1)} GB`;
+}
+
+/**
+ * Warns that the runtime's daemon is short on disk and has stopped taking new
+ * runs. The title carries what that means for queued and running work.
+ */
+export function DiskPressureBadge({ pressure }: { pressure: RuntimeDiskPressure }) {
+  const { t } = useT("runtimes");
+  const critical = pressure.level === "critical";
+  const label = critical ? t(($) => $.disk.critical) : t(($) => $.disk.low);
+  const hint = critical ? t(($) => $.disk.critical_hint) : t(($) => $.disk.low_hint);
+  const free =
+    pressure.freeBytes !== null
+      ? t(($) => $.disk.free, { size: formatDiskSize(pressure.freeBytes) })
+      : null;
+  return (
+    <Badge
+      variant="secondary"
+      className={critical ? "bg-destructive/10 text-destructive" : "bg-warning/10 text-warning"}
+      title={[free, hint].filter(Boolean).join(" · ")}
+    >
+      {label}
     </Badge>
   );
 }
