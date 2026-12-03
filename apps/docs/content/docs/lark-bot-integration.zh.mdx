@@ -114,6 +114,20 @@ openssl rand -base64 32
 - **Bot 不执行**：检查智能体是否已归档，以及它使用的[运行时](/daemon-runtimes)是否在线。
 - **Bot 完全不回复**：应用必须通过长连接推送事件，Multica 没有 webhook 接收地址。打开飞书开发者后台的 **事件与回调 → 事件配置**，确认订阅方式是使用长连接接收事件而不是请求地址，`im.message.receive_v1` 已订阅，并且包含该配置的版本已发布（企业需要审核时还要通过审核）。配成请求地址的应用照样能绑定、显示 **等待第一条消息**，但一条消息都收不到。
 
+### 自托管 Bot 原本可用，后来停止回复
+
+使用[自托管快速上手](/self-host-quickstart)中部署时所用的 Compose 项目和配置。如果 Docker 引擎已停止，先启动 Docker，再运行 `docker compose -f docker-compose.selfhost.yml up -d` 恢复现有部署。保留已有的 Bot 绑定和加密密钥。
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz
+docker compose -f docker-compose.selfhost.yml logs --since 10m backend
+```
+
+API 使用自定义端口时，将 `8080` 替换成实际端口。就绪检查确认 API 可以处理请求。Bot 的连接设置状态记录的是此前收到过消息。要确认当前 WebSocket 已连接，在后端日志中查找 `lark ws connector: connected`。给 Bot 发一条新的私聊消息，确认它能回复。
+
+如果后端记录 `close 3003: ping timeout`，说明飞书或 Lark 因心跳超时关闭了 WebSocket。`lark ws connector: remote ping timeout` 日志会记录协商的 ping 间隔，以及距上次成功发送 ping 和收到 pong 的时间（如有记录）。对照该时间段的主机或网络中断，并检查之后是否出现 `connected`。分享日志前，删去凭据、连接 URL 和标识符。
+
 ## 接下来
 
 - [聊天集成](/channels) — 平台对比、会话隔离和账号绑定机制。

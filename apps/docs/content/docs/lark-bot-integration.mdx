@@ -114,6 +114,20 @@ Restart the API server, then connect the Bot from the agent's **Messaging** sect
 - **The Bot doesn't run**: check whether the agent is archived and whether the [runtime](/daemon-runtimes) it uses is online.
 - **The Bot never replies at all**: the app must push events over a long connection; Multica has no webhook endpoint. In the Feishu/Lark developer console, open **Events & Callbacks → Event Configuration** and confirm that the subscription method is the long connection rather than a request URL, that `im.message.receive_v1` is subscribed, and that the app version carrying that configuration is published (and approved, where the tenant reviews releases). An app set to a request URL still binds, shows **Waiting for first message**, and silently receives nothing.
 
+### A self-hosted Bot that previously worked stops replying
+
+Use the same Compose project and configuration from [Self-host quickstart](/self-host-quickstart). If the Docker engine is stopped, start it, then bring the existing deployment back up with `docker compose -f docker-compose.selfhost.yml up -d`. Keep the existing Bot binding and encryption key.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz
+docker compose -f docker-compose.selfhost.yml logs --since 10m backend
+```
+
+Use the configured API port if it differs from `8080`. Readiness confirms that the API can serve requests. The Bot's connection setup status records a prior inbound message. For the current WebSocket session, look for `lark ws connector: connected` in the backend logs. Send a new direct message to the Bot and check that it replies.
+
+If the backend logs `close 3003: ping timeout`, Feishu or Lark closed the WebSocket after a heartbeat timeout. The `lark ws connector: remote ping timeout` entry includes the negotiated ping interval and the time since the last successful ping write and received pong, when available. Compare the timestamps with host or network interruptions and check for a subsequent `connected` entry. Remove credentials, connection URLs, and identifiers from log excerpts before sharing them.
+
 ## Next steps
 
 - [Chat integrations](/channels) — platform comparison, session isolation, and account binding mechanics.
