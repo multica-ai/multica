@@ -103,9 +103,6 @@ const flatLastActivityKey = issueKeys.flat(
   {},
   lastActivitySort,
 );
-const assigneeGroupsLastActivityKey = issueKeys.assigneeGroups(WS_ID, {
-  ...lastActivitySort,
-});
 const tableLastActivityKey = issueKeys.tableRows(
   WS_ID,
   {
@@ -118,17 +115,6 @@ const tableLastActivityKey = issueKeys.tableRows(
   false,
   null,
 );
-// Assignee-grouped boards fold the sort into their filter bag
-// (issueAssigneeGroupsOptions does `{ ...filter, ...sort }`).
-const assigneeGroupsUpdatedKey = issueKeys.assigneeGroups(WS_ID, {
-  ...updatedSort,
-});
-const assigneeGroupsPositionKey = issueKeys.assigneeGroups(WS_ID, {
-  sort_by: "position",
-});
-const myAssigneeGroupsUpdatedKey = issueKeys.myAssigneeGroups(WS_ID, "all", {
-  ...updatedSort,
-});
 
 function makeIssue(idx: number, overrides: Partial<Issue> = {}): Issue {
   return {
@@ -696,21 +682,6 @@ describe("applyIssueChange", () => {
     expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, "issue-1"))).toEqual(issue());
     expect(qc.getQueryData<InboxItem[]>(inboxKey)).toEqual([]);
   });
-
-  it("skips grouped caches living under the same key prefixes", () => {
-    // myAssigneeGroups lives under the myAll prefix but has no byStatus shape.
-    const groupedKey = issueKeys.myAssigneeGroups(WS_ID, "assigned", {});
-    const grouped = { groups: [] };
-    qc.setQueryData(groupedKey, grouped);
-
-    const patch = { status: "in_progress" as const };
-    const result = applyIssueChange(qc, WS_ID, "issue-1", patch, {
-      changed: issueChangedDims(patch),
-    });
-
-    expect(qc.getQueryData(groupedKey)).toBe(grouped);
-    expect(result.staleKeys.map(hashKey)).not.toContain(hashKey(groupedKey));
-  });
 });
 
 describe("invalidateUpdatedAtSortedIssueLists", () => {
@@ -748,24 +719,6 @@ describe("invalidateUpdatedAtSortedIssueLists", () => {
     expect(qc.getQueryState(flatKey)?.isInvalidated).toBe(false);
   });
 
-  it("invalidates updated_at-sorted assignee-grouped boards (workspace + My Issues)", () => {
-    // Grouped boards carry the sort inside their filter bag, not a standalone
-    // sort key — they must still re-sort under "Updated date".
-    qc.setQueryData(assigneeGroupsUpdatedKey, { groups: [] });
-    qc.setQueryData(myAssigneeGroupsUpdatedKey, { groups: [] });
-    qc.setQueryData(assigneeGroupsPositionKey, { groups: [] });
-
-    invalidateUpdatedAtSortedIssueLists(qc, WS_ID);
-
-    expect(qc.getQueryState(assigneeGroupsUpdatedKey)?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(myAssigneeGroupsUpdatedKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(qc.getQueryState(assigneeGroupsPositionKey)?.isInvalidated).toBe(
-      false,
-    );
-  });
-
   it("is a no-op when no updated_at-sorted list is loaded", () => {
     qc.setQueryData<ListIssuesCache>(wsKey, bucketed([makeIssue(1)]));
 
@@ -776,14 +729,13 @@ describe("invalidateUpdatedAtSortedIssueLists", () => {
 });
 
 describe("invalidateLastActivitySortedIssueLists", () => {
-  it("invalidates bucketed, flat, grouped, and server Table activity sorts only", () => {
+  it("invalidates bucketed, flat, and server Table activity sorts only", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData<ListIssuesCache>(wsLastActivityKey, bucketed([makeIssue(1)]));
     qc.setQueryData<IssueFlatCache>(flatLastActivityKey, {
       pages: [{ issues: [makeIssue(1)], total: 1 }],
       pageParams: [0],
     });
-    qc.setQueryData(assigneeGroupsLastActivityKey, { groups: [] });
     qc.setQueryData(tableLastActivityKey, { rows: [] });
     qc.setQueryData<ListIssuesCache>(wsUpdatedKey, bucketed([makeIssue(1)]));
     qc.setQueryData<ListIssuesCache>(wsKey, bucketed([makeIssue(1)]));
@@ -793,7 +745,6 @@ describe("invalidateLastActivitySortedIssueLists", () => {
     for (const key of [
       wsLastActivityKey,
       flatLastActivityKey,
-      assigneeGroupsLastActivityKey,
       tableLastActivityKey,
     ]) {
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
