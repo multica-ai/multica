@@ -3,8 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -66,12 +65,6 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return nil, false
 	}
-	payload, _ := json.Marshal(struct {
-		IssueID  string `json:"issue_id"`
-		ParentID string `json:"parent_id"`
-		Type     string `json:"type"`
-	}{uuidToString(issue.ID), uuidToString(parentID), commentType})
-	sum := sha256.Sum256(payload)
 	return &commentIdempotency{
 		key: db.GetCommentIdempotencyReceiptParams{
 			WorkspaceID:    issue.WorkspaceID,
@@ -80,7 +73,7 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 			IdempotencyKey: key,
 		},
 		issueID:       issue.ID,
-		fingerprint:   sum[:],
+		fingerprint:   service.CommentReceiptFingerprint(issue.ID, parentID, commentType),
 		issueRevision: issue.Revision,
 	}, true
 }

@@ -1931,7 +1931,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			var missing pgtype.UUID
-			missing, err = lockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
+			missing, err = service.LockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
 			if err == nil && missing.Valid {
 				writeError(w, http.StatusConflict, "attachment "+uuidToString(missing)+" is no longer available")
 				return
@@ -4014,30 +4014,6 @@ func firstMissingID(want, have []pgtype.UUID) pgtype.UUID {
 		}
 	}
 	return pgtype.UUID{}
-}
-
-func lockCommentAttachments(ctx context.Context, qtx *db.Queries, workspaceID, issueID pgtype.UUID, ids, unboundIDs []pgtype.UUID) (missing pgtype.UUID, err error) {
-	locked, err := qtx.LockAttachmentsForCommentLink(ctx, db.LockAttachmentsForCommentLinkParams{
-		WorkspaceID:   workspaceID,
-		IssueID:       issueID,
-		AttachmentIds: ids,
-	})
-	if err != nil {
-		return pgtype.UUID{}, err
-	}
-	have := make(map[pgtype.UUID]struct{}, len(locked)+len(unboundIDs))
-	for _, id := range unboundIDs {
-		have[id] = struct{}{}
-	}
-	for _, id := range locked {
-		have[id] = struct{}{}
-	}
-	for _, id := range ids {
-		if _, ok := have[id]; !ok {
-			return id, nil
-		}
-	}
-	return pgtype.UUID{}, nil
 }
 
 // withLiveCommentLock runs write in a transaction that first locks the
