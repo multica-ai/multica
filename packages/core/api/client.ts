@@ -333,6 +333,7 @@ import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
+import { READ_AFTER_HEADER, WRITE_AT_HEADER, observeWriteTime, readWatermark } from "./read-watermark";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
@@ -1354,6 +1355,7 @@ export class ApiClient {
     // that cookie may have just been replaced.
     const buildHeaders = (): Record<string, string> => ({
       "X-Request-ID": rid,
+      [READ_AFTER_HEADER]: String(readWatermark()),
       ...this.authHeaders(),
       ...(init?.extraHeaders ?? {}),
       ...((init?.headers as Record<string, string>) ?? {}),
@@ -1375,11 +1377,15 @@ export class ApiClient {
     const { readOnly: _readOnly, ...requestInit } = init ?? {};
     const send = async () => {
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        const response = await fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
         });
+        // Before any caller sees the response: a mutation's onSettled refetch
+        // must already carry this write in its watermark.
+        observeWriteTime(response.headers?.get?.(WRITE_AT_HEADER));
+        return response;
       } catch (err) {
         observer?.onEnd({
           requestId: rid,

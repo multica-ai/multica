@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WSClient } from "./ws-client";
+import { readWatermark, resetReadWatermarkForTests } from "./read-watermark";
 import type { WSMessage } from "../types/events";
 
 // Capture URL passed to WebSocket so we can assert the connect-time
@@ -181,6 +182,24 @@ describe("WSClient", () => {
     expect(logger.warn.mock.calls[0]?.[0]).toBe(
       "ws: dropping frame without a string type",
     );
+  });
+
+  it("raises the read watermark from an event's ts before handlers run", () => {
+    resetReadWatermarkForTests();
+    const ws = new WSClient("ws://example.test/ws");
+    ws.setAuth("tok", "acme");
+    ws.connect();
+
+    let seenByHandler = 0;
+    ws.on("inbox:new", () => {
+      seenByHandler = readWatermark();
+    });
+    FakeWebSocket.lastInstance!.onmessage?.({
+      data: JSON.stringify({ type: "inbox:new", payload: {}, ts: 1733200000123 }),
+    });
+
+    expect(seenByHandler).toBe(1733200000123);
+    resetReadWatermarkForTests();
   });
 
   it("passes actor_id and actor_type to event handlers", () => {

@@ -1,6 +1,7 @@
 import type { WSMessage, WSEventType } from "../types/events";
 import { type Logger, noopLogger } from "../logger";
 import { getRealtimeObserver, runWithSyncCauses } from "./realtime-observer";
+import { observeWriteTime } from "./read-watermark";
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
 
@@ -151,6 +152,9 @@ export class WSClient {
         this.onAuthenticated();
         return;
       }
+      // Before dispatch: the refetch an event triggers must already carry the
+      // event's write in its read watermark.
+      observeWriteTime((msg as { ts?: unknown }).ts);
       this.logger.debug("received", msg.type);
       const observer = getRealtimeObserver();
       if (observer) {

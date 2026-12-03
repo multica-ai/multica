@@ -116,6 +116,8 @@ export interface WSMessage<T = unknown> {
   payload: T;
   actor_id?: string;
   actor_type?: string;
+  /** Server time (Unix ms) the event was sent; raises the read watermark. */
+  ts?: number;
 }
 
 export interface IssueCreatedPayload {

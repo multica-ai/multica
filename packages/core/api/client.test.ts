@@ -5,6 +5,7 @@ import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
+import { READ_AFTER_HEADER, WRITE_AT_HEADER, readWatermark, resetReadWatermarkForTests } from "./read-watermark";
 import { EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
 afterEach(() => {
@@ -24,6 +25,32 @@ describe("ApiClient status reorder", () => {
       category: "started", ids: ["review", "qa", "progress"], include_system: true,
     });
     expect(result.statuses).toEqual([]);
+  });
+});
+
+describe("ApiClient read watermark", () => {
+  afterEach(() => resetReadWatermarkForTests());
+
+  it("sends the watermark and raises it from a write response before resolving", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ statuses: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", [WRITE_AT_HEADER]: "1733200000123" },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ statuses: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    await client.reorderIssueStatuses("started", ["a"], true);
+    expect(fetchMock.mock.calls[0]?.[1]?.headers?.[READ_AFTER_HEADER]).toBe("0");
+    expect(readWatermark()).toBe(1733200000123);
+
+    await client.reorderIssueStatuses("started", ["a"], true);
+    expect(fetchMock.mock.calls[1]?.[1]?.headers?.[READ_AFTER_HEADER]).toBe("1733200000123");
   });
 });
 
