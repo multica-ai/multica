@@ -64,6 +64,7 @@ import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
 import { formatElapsedMs, formatMessageTime } from "../lib/format";
 import {
   canonicalAnswerText,
+  countProcessSteps,
   extractCopyText,
   splitTimeline,
 } from "../lib/copy-text";
@@ -1332,7 +1333,7 @@ function TimelineView({
             isStreaming={false}
             attachments={attachments}
             phase="settled"
-            stepCount={middle.length}
+            stepCount={countProcessSteps(middle)}
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
@@ -1369,6 +1370,7 @@ function TimelineView({
           isStreaming={!!isStreaming}
           attachments={attachments}
           phase={phase}
+          stepCount={countProcessSteps(middle)}
         />
       )}
       {final.length > 0 && (
@@ -1412,7 +1414,7 @@ function OuterProcessFold({
     if (wasStreaming.current && !isStreaming) setOpen(false);
     wasStreaming.current = !!isStreaming;
   }, [isStreaming]);
-  const displayedStepCount = stepCount ?? items.length;
+  const displayedStepCount = stepCount ?? countProcessSteps(items);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>

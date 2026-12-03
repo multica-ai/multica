@@ -166,7 +166,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const qc = new QueryClient();
     renderList(qc);
 
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     const footerBefore = foldTrigger.closest("div");
 
     pushTaskMessage(
@@ -175,9 +175,42 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // The fold re-renders in place: same DOM node, updated count.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("div")).toBe(footerBefore);
     expect(document.contains(foldTrigger)).toBe(true);
+  });
+
+  it("counts a tool call and its result as one process step", async () => {
+    const qc = new QueryClient();
+    // Interleave thinking with tool pairs so adjacent thinking fragments are
+    // not coalesced by buildTimeline — the same pattern as a real run.
+    const messages: TaskMessagePayload[] = [];
+    let seq = 0;
+    for (let i = 0; i < 40; i++) {
+      if (i < 25) {
+        messages.push(taskMsg(seq++, "thinking", { content: "thought " + String(i) }));
+      }
+      const call_id = "call-" + String(i);
+      messages.push(taskMsg(seq++, "tool_use", { tool: "Read", input: { path: "/x" }, call_id }));
+      messages.push(taskMsg(seq++, "tool_result", { tool: "Read", output: "ok", call_id }));
+    }
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), messages);
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    // 25 thinking + 40 calls. The raw timeline has 105 rows; the fold
+    // previously advertised that as "104/105 steps".
+    expect(await screen.findByText("65 steps")).toBeInTheDocument();
+    expect(screen.queryByText("105 steps")).not.toBeInTheDocument();
+    expect(screen.queryByText("104 steps")).not.toBeInTheDocument();
   });
 
   it("keeps the process fold closed by the user across streamed messages", async () => {
@@ -185,7 +218,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     renderList(qc);
 
     // Streaming defaults the fold open; the user closes it.
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     expect(screen.getByText("Bash")).toBeInTheDocument();
     act(() => {
       foldTrigger.click();
@@ -199,7 +232,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
 
     // Before the fix the footer remounted, useState re-seeded defaultOpen and
     // the fold sprang back open on every streamed message.
-    await screen.findByText("3 steps");
+    await screen.findByText("2 steps");
     expect(screen.queryByText("Bash")).not.toBeInTheDocument();
   });
 
@@ -488,7 +521,7 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("3 steps"));
+    fireEvent.click(await screen.findByText("2 steps"));
 
     expect(screen.getByText("mcp__treg__call")).toBeInTheDocument();
     expect(screen.getByText("zerobounce.people.email.verify")).toBeInTheDocument();

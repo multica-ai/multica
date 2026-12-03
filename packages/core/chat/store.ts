@@ -331,6 +331,8 @@ export interface ChatTimelineItem {
   seq: number;
   type: "tool_use" | "tool_result" | "thinking" | "text" | "error";
   tool?: string;
+  /** Opaque identity for pairing tool_use with its tool_result. */
+  callId?: string;
   content?: string;
   input?: Record<string, unknown>;
   output?: string;
