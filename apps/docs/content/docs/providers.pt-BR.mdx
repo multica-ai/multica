@@ -136,7 +136,7 @@ O Multica armazena o identificador de sessão retornado pela ferramenta. Na pró
 
 No runtime integrado do Pi, os arquivos de sessão gerenciados pelo Multica preservam o histórico quando um recurso de diretório local prepara um novo worktree. O Multica atualiza o diretório de trabalho registrado antes de retomar a mesma sessão. Comandos personalizados e sessões fora do armazenamento gerenciado não são movidos.
 
-No Claude Code e no runtime integrado do Qoder CLI, quando uma execução de diretório local continua na mesma branch em um novo caminho de worktree, o Multica copia a transcrição anterior não vazia da sessão para o diretório de projeto do novo caminho antes de retomá-la (no Qoder, resolvendo `QODER_CONFIG_DIR`, `--config-dir` ou `~/.qoder`). O Qoder CN CLI, comandos personalizados do Qoder e transcrições vazias não são migrados e iniciam uma nova sessão.
+No Claude Code e no runtime integrado do Qoder CLI, quando uma execução de diretório local continua na mesma branch em um novo caminho de worktree, o Multica copia a transcrição anterior não vazia da sessão para o diretório de projeto do novo caminho antes de retomá-la (no Qoder, `--config-dir` em `custom_args` prevalece sobre `QODER_CONFIG_DIR`, com fallback para `~/.qoder`). O Qoder CN CLI, comandos personalizados do Qoder e transcrições vazias não são migrados e iniciam uma nova sessão.
 
 As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks#manual-retry).
 

@@ -114,6 +114,8 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
+import { QuietRunFold } from "./quiet-run-fold";
+import { foldQuietRuns, type QuietRunFold as QuietRunFoldGroup } from "../utils/fold-quiet-runs";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -520,20 +522,28 @@ type TimelineItem =
   | { kind: "run"; id: string; run: CommentRun; entry?: TimelineEntry }
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
-  | { kind: "activity-group"; id: string; entries: TimelineEntry[] };
+  | { kind: "activity-group"; id: string; entries: TimelineEntry[] }
+  | { kind: "run-fold"; id: string; runs: CommentRun[]; expanded: boolean };
 
-type RawTimelineGroup = {
+type TimelineGroup = {
   type: "comment" | "activities";
   entries: TimelineEntry[];
 } | { type: "run"; run: CommentRun; entry?: TimelineEntry };
 
+type RawTimelineGroup = TimelineGroup | QuietRunFoldGroup<TimelineGroup>;
+
 function flattenGroups(
   groups: ReadonlyArray<RawTimelineGroup>,
   expandedResolved: ReadonlySet<string>,
+  expandedRunFolds: ReadonlySet<string>,
 ): TimelineItem[] {
   const out: TimelineItem[] = [];
   for (const group of groups) {
-    if (group.type === "run") {
+    if (group.type === "run-fold") {
+      const expanded = expandedRunFolds.has(group.id);
+      out.push({ kind: "run-fold", id: group.id, runs: group.runs, expanded });
+      if (expanded) out.push(...flattenGroups(group.groups, expandedResolved, expandedRunFolds));
+    } else if (group.type === "run") {
       out.push({ kind: "run", id: group.entry?.id ?? group.run.task.id, run: group.run, entry: group.entry });
     } else if (group.type === "comment") {
       const entry = group.entries[0]!;
@@ -1692,6 +1702,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // "show all" choice, and so the choice survives the block losing its
   // trailing position when a new comment lands after it.
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
+  // Quiet-run folds the reader opened. Closed by default; not persisted.
+  const [expandedRunFolds, setExpandedRunFolds] = useState<ReadonlySet<string>>(() => new Set());
+  const setRunFoldExpanded = useCallback((foldId: string, expanded: boolean) => {
+    setExpandedRunFolds((prev) => {
+      if (prev.has(foldId) === expanded) return prev;
+      const next = new Set(prev);
+      if (expanded) next.add(foldId);
+      else next.delete(foldId);
+      return next;
+    });
+  }, []);
   const toggleActivityBlock = useCallback((id: string, currentlyExpanded: boolean) => {
     if (currentlyExpanded) {
       setCollapsedActivityIds((prev) => {
@@ -1983,7 +2004,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
 
     // Group consecutive activities together so the connector line works
-    const groups: RawTimelineGroup[] = [];
+    const groups: TimelineGroup[] = [];
     for (const entry of coalesced) {
       if ("task" in entry) {
         groups.push({ type: "run", run: entry, entry: entry.hasReply && entry.commentId ? entryById.get(entry.commentId) : undefined });
@@ -1999,16 +2020,24 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
     }
 
-    return { threadReplies, groups };
+    return { threadReplies, groups: foldQuietRuns(groups) };
   }, [displayTimeline, standaloneRuns]);
+  // Which fold, if any, holds each quiet run, so a link to one can open it.
+  const runFoldByTask = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of timelineView.groups) {
+      if (group.type === "run-fold") for (const run of group.runs) map.set(run.task.id, group.id);
+    }
+    return map;
+  }, [timelineView.groups]);
 
   // Flat array consumed by <Virtuoso>. Recomputed when timelineView.groups
   // changes (timeline events) or expandedResolved flips (user toggles a
   // resolved thread). Kept in a useMemo so Virtuoso's data identity is stable
   // across unrelated re-renders.
   const items = useMemo<TimelineItem[]>(
-    () => flattenGroups(timelineView.groups, expandedResolved),
-    [timelineView.groups, expandedResolved],
+    () => flattenGroups(timelineView.groups, expandedResolved, expandedRunFolds),
+    [timelineView.groups, expandedResolved, expandedRunFolds],
   );
 
   // In-page find (Cmd/Ctrl+F). The timeline stays virtualized while the bar is
@@ -2069,6 +2098,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return map;
   }, [timelineView.threadReplies]);
 
+  // A deep link to a folded quiet run opens its fold, so the run has a row to land on.
+  const highlightRunFoldId = highlightCommentId ? runFoldByTask.get(highlightCommentId) : undefined;
+  useEffect(() => {
+    if (highlightRunFoldId) setRunFoldExpanded(highlightRunFoldId, true);
+  }, [highlightRunFoldId, setRunFoldExpanded]);
+
   // The anchor a deep-link target renders under. A failed run's notification
   // names its task, but a run that left a reply (its failure notice included)
   // renders under the reply's id, in a thread slot and at the top level alike.
@@ -2122,7 +2157,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const minimapThreads = useMemo<ThreadMinimapThread[]>(
     () =>
       items.flatMap((it) => {
-        if (it.kind === "activity-group" || !it.entry) return [];
+        if (it.kind === "activity-group" || it.kind === "run-fold" || !it.entry) return [];
         const replies = timelineView.threadReplies.get(it.id) ?? EMPTY_REPLIES;
         const resolution = deriveThreadResolution(it.entry, replies);
         return [
@@ -2354,7 +2389,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const rootId = replyToRoot.get(replyId);
       const index = rootId ? items.findIndex((it) => it.id === rootId) : -1;
       const rootItem = items[index];
-      const root = rootItem && rootItem.kind !== "activity-group" ? rootItem.entry : undefined;
+      const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
       if (!rootId || !root) return;
       const collapse = useCommentCollapseStore.getState();
       if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
@@ -2440,6 +2475,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     (taskId: string) => {
       let index = items.findIndex((it) => it.kind === "run" && it.run.task.id === taskId);
       let run = index >= 0 ? (items[index] as Extract<TimelineItem, { kind: "run" }>).run : undefined;
+      const foldId = runFoldByTask.get(taskId);
+      if (!run && foldId) {
+        // Open the fold; the run's row mounts below it, where the landing finds it.
+        setRunFoldExpanded(foldId, true);
+        const foldIndex = items.findIndex((it) => it.id === foldId);
+        if (foldIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: foldIndex, align: "start", offset: -16 });
+        setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+        return;
+      }
       if (!run) {
         for (const [rootId, runs] of commentRuns) {
           run = runs.find((candidate) => candidate.task.id === taskId);
@@ -2451,7 +2495,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       const rootItem = items[index];
       if (!run || !rootItem) return;
-      const root = rootItem.kind !== "activity-group" ? rootItem.entry : undefined;
+      const root = "entry" in rootItem ? rootItem.entry : undefined;
       const headsThread = run.hasReply && run.commentId === rootItem.id;
       if (root && !headsThread) {
         const collapse = useCommentCollapseStore.getState();
@@ -2466,7 +2510,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       setPendingRunJump({ taskId, rootId: rootItem.id, flashId: run.hasReply && run.commentId ? run.commentId : taskId });
     },
-    [id, items, commentRuns, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
+    [id, items, commentRuns, runFoldByTask, setRunFoldExpanded, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
   // Same frame-by-frame landing as a reply jump. A run that has replied may
   // only show as a log button in its comment's header, so align that comment.
@@ -3691,6 +3735,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           />
         </ResolvedToggleReveal>
       );
+    }
+    if (item.kind === "run-fold") {
+      return <QuietRunFold runs={item.runs} expanded={item.expanded}
+        onToggle={() => setRunFoldExpanded(item.id, !item.expanded)} />;
     }
     // activity-group
     const expanded = expandedActivityIds.has(item.id)

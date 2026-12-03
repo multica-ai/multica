@@ -127,6 +127,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `provider_capacity_or_rate_limit` | rate limit 또는 용량 부족 | 나중에 재시도 |
 | `provider_server_error` | 모델 서비스 오류(5xx) | 나중에 재시도 |
 | `provider_network` | 모델 서비스와의 네트워크 오류 | 자동 재시도됩니다. 계속 발생하면 실행 컴퓨터의 네트워크 확인 |
+| `provider_content_filter` | 모델 서비스의 콘텐츠 필터가 요청 또는 응답을 차단함 | 자동 재시도되지 않습니다. 표현을 바꾸거나 공급자의 콘텐츠 필터 설정 확인 |
 | `model_not_found_or_unavailable` | 모델이 없거나 현재 사용할 수 없음 | 에이전트 설정에서 사용 가능한 모델 선택 |
 | `context_overflow` | 컨텍스트가 모델 window를 초과함 | 태스크 범위를 줄이거나 입력 내용 축소 |
 | `missing_config` | API key 등 필수 설정이 없음 | 에이전트 환경 변수 또는 도구 설정 보완 |

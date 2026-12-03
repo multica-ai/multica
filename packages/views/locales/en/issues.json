@@ -631,7 +631,11 @@
     "loading": "Loading...",
     "jump_to_latest": "Jump to latest",
     "new_comments_one": "{{count}} new comment",
-    "new_comments_other": "{{count}} new comments"
+    "new_comments_other": "{{count}} new comments",
+    "quiet_runs_one": "ran once without commenting",
+    "quiet_runs_other": "ran {{count}} times without commenting",
+    "quiet_runs_mixed_one": "{{count}} run without comments",
+    "quiet_runs_mixed_other": "{{count}} runs without comments"
   },
   "activity": {
     "created": "created this issue",

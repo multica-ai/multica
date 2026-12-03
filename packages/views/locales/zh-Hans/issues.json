@@ -619,7 +619,9 @@
   "timeline": {
     "loading": "加载中...",
     "jump_to_latest": "跳到最新",
-    "new_comments_other": "{{count}} 条新评论"
+    "new_comments_other": "{{count}} 条新评论",
+    "quiet_runs_other": "运行了 {{count}} 次，均未发表评论",
+    "quiet_runs_mixed_other": "{{count}} 次运行均未发表评论"
   },
   "activity": {
     "created": "创建了这个任务",

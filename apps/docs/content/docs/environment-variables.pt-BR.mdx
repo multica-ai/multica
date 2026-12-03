@@ -194,6 +194,30 @@ Implantações atrás de um proxy reverso devem listar seus intervalos reais de 
 
 Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
 
+## Coedição em tempo real de documentos [#live-doc-co-editing]
+
+Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API. Execute o serviço opcional `collab` para permitir que várias pessoas editem um documento juntas em tempo real.
+
+| Variável | Serviço | Padrão | Descrição |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | vazio | Segredo compartilhado que assina tickets do editor e autentica backend e collab entre si (`openssl rand -hex 32`). Em `docker-compose.selfhost.yml`, defini-lo também aponta o backend para `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | vazio | Adicione `collab` (`COMPOSE_PROFILES=collab`) para iniciar o serviço collab |
+| `COLLAB_INTERNAL_URL` | backend | vazio (o Compose deriva `http://collab:8095` a partir de `COLLAB_SECRET`) | Onde o backend alcança o collab; a coedição em tempo real fica desativada sempre que esta variável ou `COLLAB_SECRET` estiver vazia |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Endereço de escuta dos callbacks de carga e salvamento do collab no backend. Mantenha fora de portas publicadas e proxies reversos; a porta pública responde `403` para esses caminhos |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de coedição que um mesmo IP cliente pode manter abertos em `/collab`; usa `RATE_LIMIT_TRUSTED_PROXIES` atrás de proxy |
+| `MULTICA_API_URL` | collab | obrigatório (o Compose define `http://backend:8096`) | Onde o collab alcança o listener de callbacks do backend |
+| `COLLAB_PORT` | collab | `8095` | Porta de escuta do serviço collab |
+| `MULTICA_CDN_DOMAIN` | collab | vazio | Deve coincidir com o domínio de CDN informado pelo backend (`CLOUDFRONT_DOMAIN` com S3, ou o host de `LOCAL_UPLOAD_BASE_URL` com uploads locais; vazio quando não definido) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Conexões simultâneas que uma pessoa ou agente pode manter entre todos os documentos; acima do limite, novas entradas recaem no salvamento via API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documentos abertos que um espaço de trabalho pode manter em memória ao mesmo tempo; acima do limite, novas entradas recaem no salvamento via API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Fração do limite de heap do Node acima da qual o collab não carrega mais documentos; defina o limite abaixo da memória do contêiner com `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Maior mensagem WebSocket aceita, inclusive antes da autenticação |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Período de inatividade em milissegundos antes de gravar um documento alterado |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Tempo máximo em milissegundos que um documento editado continuamente fica sem salvar |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Repositório da imagem do collab; a tag segue `MULTICA_IMAGE_TAG` |
+
+Execute exatamente uma instância do collab: cada documento aberto vive na memória desse processo. Mantenha o serviço collab e `COLLAB_CALLBACK_ADDR` fora de redes públicas e encaminhe `/collab` ao lado de `/ws` no proxy reverso. Para detalhes de Compose e Helm, veja [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## Integrações externas [#external-integrations]
 
 | Integração | Variável | Descrição |

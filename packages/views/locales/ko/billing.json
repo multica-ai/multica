@@ -107,7 +107,7 @@
       "launch_discount_badge": "{{percent}}% 할인",
       "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{percent}}% 할인",
       "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{percent}}% 할인",
-      "price_at_checkout": "결제 시 활성 사용자 멤버 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
+      "price_at_checkout": "결제 시 활성 사용자 멤버와 대기 중인 초대 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
       "recommended": "추천",
       "features": {
         "pro_members": "멤버 수 무제한",
@@ -116,9 +116,8 @@
         "pro_dashboard": "90일 분석 기록",
         "business_everything": "Pro의 모든 기능",
         "business_access": "비공개 프로젝트와 멤버별 접근 권한",
-        "business_apps": "팀 앱 계정과 승인 규칙",
-        "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
-        "business_reports": "멤버별 사용량 및 비용 보고서"
+        "business_apps": "팀 앱 계정",
+        "business_autopilots": "멤버당 매월 자동화 실행 3,000회"
       }
     },
     "management": {
@@ -244,7 +243,9 @@
     },
     "confirm": {
       "title": "Stripe Checkout으로 이동할까요?",
-      "description": "요금제: {{plan}}. 결제 주기: {{interval}}. 현재 사용자 멤버: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "description": "요금제: {{plan}}. 결제 주기: {{interval}}. 좌석: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "description_members": "요금제: {{plan}}. 결제 주기: {{interval}}. 현재 사용자 멤버: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "pending": "대기 중인 초대도 유료 좌석을 차지합니다(현재 {{pending}}개).",
       "held_invite": "{{email}}에게 보낼 초대를 위한 유료 좌석 1개가 추가됩니다. 결제가 완료되면 결제 및 요금제에서 초대를 보내세요."
     },
     "held_invite": {
@@ -294,6 +295,7 @@
       "free": "Free",
       "upgrade": "업그레이드",
       "ended_label": "Business 체험이 끝나 이 워크스페이스는 Free로 전환되었습니다. 결제 화면을 열어 업그레이드하세요.",
+      "ended_member_label": "Business 체험이 끝나 이 워크스페이스는 Free로 전환되었습니다. 결제 화면을 열어 요금제를 확인하세요.",
       "ending": "곧 종료",
       "ending_label": "Business 체험이 곧 끝납니다. 결제 화면을 엽니다."
     },
@@ -357,7 +359,9 @@
     "trial_title_without_name_other": "이 워크스페이스에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
     "trial_body": "카드가 필요 없습니다. 비공개 프로젝트, 멤버 단위 접근 권한, 팀 앱 계정을 바로 쓸 수 있습니다.",
     "unchanged_title": "지금은 아무것도 바뀌지 않습니다",
-    "unchanged_body": "출시 후 몇 주 동안은 한도를 집계만 하고 제한하지 않습니다. 이 워크스페이스가 Free 한도를 넘으면 제한이 시작되기 전에 알려 드립니다.",
+    "unchanged_body": "지금은 한도를 집계만 하고 제한하지 않습니다.",
+    "enforced_title": "Free 한도가 적용됩니다",
+    "enforced_body": "적용 중인 Free 한도를 넘으면 워크스페이스를 업그레이드할 때까지 더 추가할 수 없습니다.",
     "discount_title_first_year": "출시 혜택: 첫해 {{percent}}% 할인",
     "discount_title_yearly": "출시 혜택: {{percent}}% 할인",
     "discount_body": "{{date}} 전에 Pro 또는 Business를 연간 결제로 구독하세요.",

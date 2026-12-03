@@ -194,6 +194,30 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 `REDIS_URL`이 비어 있으면 인증 rate limit은 제한된 단일 노드 인메모리 IP별 리미터(IPv6는 `/64` 단위로 집계)로 폴백하며, 초대 제한도 프로세스 메모리에서 동작합니다. `REDIS_URL`을 설정하면 둘 다 여러 replica가 공유하며, 설정된 Redis를 사용할 수 없는 경우 인증 경로와 초대 생성 모두 fail-closed로 동작해 재시도 가능한 `503`을 반환합니다.
 
+## 문서 실시간 공동 편집 [#live-doc-co-editing]
+
+[문서](/workspace-docs)는 기본적으로 API를 통해 자동 저장됩니다. 선택형 `collab` 서비스를 실행하면 여러 멤버가 같은 문서를 실시간으로 함께 편집할 수 있습니다.
+
+| 변수 | 서비스 | 기본값 | 설명 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | 비어 있음 | 편집기 티켓에 서명하고 backend와 collab이 상호 인증하는 공유 시크릿(`openssl rand -hex 32`). `docker-compose.selfhost.yml`에서는 이 값을 설정하면 backend가 `http://collab:8095`를 가리키도록 자동 연결됩니다 |
+| `COMPOSE_PROFILES` | Compose | 비어 있음 | `collab`을 추가(`COMPOSE_PROFILES=collab`)해 collab 서비스를 시작합니다 |
+| `COLLAB_INTERNAL_URL` | backend | 비어 있음(Compose는 `COLLAB_SECRET`에서 `http://collab:8095`를 유도) | backend가 collab에 연결하는 URL. 이 값이나 `COLLAB_SECRET` 중 하나라도 비어 있으면 실시간 공동 편집이 꺼집니다 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | collab이 문서를 불러오고 저장하는 backend 콜백 리스너 주소. 공개 포트나 리버스 프록시로 노출하지 마세요. 공개 리스너는 해당 경로에 `403`을 반환합니다 |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 클라이언트 IP 하나가 `/collab`을 통해 동시에 열 수 있는 WebSocket 상한. 프록시 뒤에서는 `RATE_LIMIT_TRUSTED_PROXIES`를 사용합니다 |
+| `MULTICA_API_URL` | collab | 필수(Compose는 `http://backend:8096` 설정) | collab이 backend 콜백 리스너에 연결하는 URL |
+| `COLLAB_PORT` | collab | `8095` | collab 서비스 리스닝 포트 |
+| `MULTICA_CDN_DOMAIN` | collab | 비어 있음 | backend가 반환하는 CDN 도메인과 일치해야 합니다(S3는 `CLOUDFRONT_DOMAIN`, 로컬 업로드는 `LOCAL_UPLOAD_BASE_URL` 호스트명, 미설정 시 빈 값) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 사용자 또는 에이전트 하나가 모든 문서에 걸쳐 동시에 유지할 수 있는 실시간 연결 상한. 초과 시 새 참여는 API 저장으로 폴백합니다 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 워크스페이스 하나가 메모리에 동시에 열어 둘 수 있는 문서 상한. 초과 시 새 참여는 API 저장으로 폴백합니다 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Node 힙 한도의 이 비율을 넘으면 새 문서를 더 불러오지 않습니다. `NODE_OPTIONS=--max-old-space-size=<MB>`로 컨테이너 메모리 한도보다 낮게 설정하세요 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`(8 MiB) | 허용하는 최대 WebSocket 메시지 크기(인증 전 포함) |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 변경된 문서를 backend에 다시 저장하기 전 유휴 대기 시간(밀리초) |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 계속 편집 중인 문서가 저장 없이 유지되는 최대 시간(밀리초) |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 이미지 저장소. 태그는 `MULTICA_IMAGE_TAG`를 따릅니다 |
+
+collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문서 상태가 그 프로세스 메모리에 유지됩니다). collab 서비스와 `COLLAB_CALLBACK_ADDR`는 공개 네트워크에서 차단하고, 리버스 프록시에서는 `/ws`와 나란히 `/collab`을 라우팅하세요. Compose 및 Helm 설정은 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)을 참고하세요.
+
 ## 외부 연동 [#external-integrations]
 
 | 연동 | 변수 | 설명 |
