@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // The disk pressure guard protects the workspaces root's filesystem from a
@@ -38,11 +40,11 @@ const (
 func (l diskLevel) String() string {
 	switch l {
 	case diskLevelLow:
-		return "low"
+		return protocol.DaemonDiskLevelLow
 	case diskLevelCritical:
-		return "critical"
+		return protocol.DaemonDiskLevelCritical
 	default:
-		return "ok"
+		return protocol.DaemonDiskLevelOK
 	}
 }
 
@@ -166,6 +168,9 @@ type diskGuard struct {
 	mu              sync.Mutex
 	level           diskLevel
 	statFailed      bool
+	checked         bool // at least one check has succeeded; free, total and thresholds hold its reading
+	free, total     uint64
+	thresholds      diskThresholds
 	lastEmergencyGC time.Time
 	lastStop        time.Time
 	tasks           map[string]diskGuardTask
@@ -193,13 +198,55 @@ func (g *diskGuard) underPressure() bool {
 	return g.level != diskLevelOK
 }
 
-func (g *diskGuard) observe(free uint64, th diskThresholds) (prev, next diskLevel) {
+func (g *diskGuard) observe(free, total uint64, th diskThresholds) (prev, next diskLevel) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	prev = g.level
 	g.level = classifyDiskLevel(prev, free, th)
 	g.statFailed = false
+	g.checked = true
+	g.free, g.total, g.thresholds = free, total, th
 	return prev, g.level
+}
+
+// health reports the last reading for the daemon's health endpoint, or nil
+// before the first successful check.
+func (g *diskGuard) health() *HealthDisk {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.checked {
+		return nil
+	}
+	return &HealthDisk{
+		Level:                  g.level.String(),
+		FreeBytes:              g.free,
+		TotalBytes:             g.total,
+		LowThresholdBytes:      g.thresholds.low,
+		CriticalThresholdBytes: g.thresholds.critical,
+		StatFailed:             g.statFailed,
+	}
+}
+
+// heartbeatReport is the disk status sent with each runtime heartbeat, or nil
+// before the first successful check. Free and total space are included only
+// while the daemon is not claiming, rounded down so the report changes rarely.
+func (g *diskGuard) heartbeatReport() *protocol.DaemonDiskStatus {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.checked {
+		return nil
+	}
+	report := &protocol.DaemonDiskStatus{
+		Level:                  g.level.String(),
+		LowThresholdBytes:      g.thresholds.low,
+		CriticalThresholdBytes: g.thresholds.critical,
+	}
+	if g.level != diskLevelOK {
+		step := protocol.DaemonDiskFreeReportGranularity
+		report.FreeBytes = g.free / step * step
+		report.TotalBytes = g.total
+	}
+	return report
 }
 
 // noteStatFailure reports whether this is the first failure since the last
@@ -296,7 +343,7 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now time.Time) {
 		return
 	}
 	th := diskThresholdsFor(d.cfg.DiskLowFreeGB, d.cfg.DiskCriticalFreeGB, total)
-	prev, level := d.diskGuard.observe(free, th)
+	prev, level := d.diskGuard.observe(free, total, th)
 	if level != prev {
 		attrs := []any{
 			"from", prev.String(), "to", level.String(), "path", statPath,

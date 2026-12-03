@@ -19,6 +19,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestClassifyDiskLevel(t *testing.T) {
@@ -330,7 +332,7 @@ func TestRunBatchPoller_ClaimsNothingUnderDiskPressure(t *testing.T) {
 	d := New(Config{ServerBaseURL: srv.URL, DaemonID: "daemon", WorkspacesRoot: t.TempDir(), PollInterval: 10 * time.Millisecond, MaxConcurrentTasks: 1}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.workspaces["workspace"] = &workspaceState{workspaceID: "workspace", runtimeIDs: []string{"local"}}
 	d.runtimeIndex["local"] = Runtime{ID: "local", Provider: "codex"}
-	d.diskGuard.observe(0, diskThresholds{low: 1})
+	d.diskGuard.observe(0, 100, diskThresholds{low: 1})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var taskWG sync.WaitGroup
@@ -350,7 +352,7 @@ func TestRunBatchPoller_ClaimsNothingUnderDiskPressure(t *testing.T) {
 		t.Fatalf("claims under disk pressure = %d, want 0", got)
 	}
 
-	d.diskGuard.observe(10, diskThresholds{low: 1})
+	d.diskGuard.observe(10, 100, diskThresholds{low: 1})
 	deadline := time.Now().Add(5 * time.Second)
 	for claims.Load() == 0 {
 		if time.Now().After(deadline) {
@@ -367,7 +369,7 @@ func TestArtifactRetentionElapsed_IgnoresRetentionUnderPressure(t *testing.T) {
 	if d.artifactRetentionElapsed(recent) {
 		t.Fatal("a task completed a minute ago is inside the 12h retention")
 	}
-	d.diskGuard.observe(0, diskThresholds{low: 1})
+	d.diskGuard.observe(0, 100, diskThresholds{low: 1})
 	if !d.artifactRetentionElapsed(recent) {
 		t.Fatal("under disk pressure any completed task's artifacts are reclaimable")
 	}
@@ -462,5 +464,52 @@ func TestTaskRunFailureReasonLabelsDiskFull(t *testing.T) {
 	// The same words in agent output are the agent's report, not the daemon's.
 	if got := taskRunFailureReason(errors.New("tool failed: write out.bin: no space left on device")); got == taskfailure.ReasonRuntimeDiskFull.String() {
 		t.Errorf("agent output quoting the OS text was classified as %q", got)
+	}
+}
+
+func TestDiskGuardHealthReportsLastReading(t *testing.T) {
+	t.Parallel()
+	var free atomic.Uint64
+	free.Store(10 * diskGiB)
+	d := newDiskGuardTestDaemon(t, &free)
+	if got := d.diskGuard.health(); got != nil {
+		t.Fatalf("health before the first check = %+v, want nil", got)
+	}
+
+	d.checkDiskPressure(context.Background(), time.Now())
+	want := HealthDisk{Level: "low", FreeBytes: 10 * diskGiB, TotalBytes: 1000 * diskGiB, LowThresholdBytes: 20 * diskGiB, CriticalThresholdBytes: 5 * diskGiB}
+	if got := d.diskGuard.health(); got == nil || *got != want {
+		t.Fatalf("health after a low reading = %+v, want %+v", got, want)
+	}
+
+	d.diskSpace = func(string) (uint64, uint64, error) { return 0, 0, errors.New("stat failed") }
+	d.checkDiskPressure(context.Background(), time.Now())
+	want.StatFailed = true
+	if got := d.diskGuard.health(); got == nil || *got != want {
+		t.Fatalf("health after a failed check = %+v, want the previous reading marked stale %+v", got, want)
+	}
+}
+
+func TestDiskGuardHeartbeatReport(t *testing.T) {
+	t.Parallel()
+	var free atomic.Uint64
+	free.Store(100 * diskGiB)
+	d := newDiskGuardTestDaemon(t, &free)
+	if got := d.diskGuard.heartbeatReport(); got != nil {
+		t.Fatalf("report before the first check = %+v, want nil", got)
+	}
+
+	d.checkDiskPressure(context.Background(), time.Now())
+	ok := protocol.DaemonDiskStatus{Level: protocol.DaemonDiskLevelOK, LowThresholdBytes: 20 * diskGiB, CriticalThresholdBytes: 5 * diskGiB}
+	if got := d.diskGuard.heartbeatReport(); got == nil || *got != ok {
+		t.Fatalf("ok report = %+v, want %+v without free space", got, ok)
+	}
+
+	free.Store(10*diskGiB + 123)
+	d.checkDiskPressure(context.Background(), time.Now())
+	step := protocol.DaemonDiskFreeReportGranularity
+	low := protocol.DaemonDiskStatus{Level: protocol.DaemonDiskLevelLow, FreeBytes: 10 * diskGiB / step * step, TotalBytes: 1000 * diskGiB, LowThresholdBytes: 20 * diskGiB, CriticalThresholdBytes: 5 * diskGiB}
+	if got := d.diskGuard.heartbeatReport(); got == nil || *got != low {
+		t.Fatalf("low report = %+v, want %+v with free space rounded down", got, low)
 	}
 }

@@ -1687,6 +1687,9 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 			rows = append(rows, row{"Skipped agents", strings.Join(parts, "; ")})
 		}
 	}
+	if disk, ok := health["disk"].(map[string]any); ok {
+		rows = append(rows, row{"Disk", describeDaemonDisk(disk)})
+	}
 	if ws, ok := health["workspaces"].([]any); ok {
 		rows = append(rows, row{"Workspaces", strconv.Itoa(len(ws))})
 	}
@@ -1700,6 +1703,36 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	for _, r := range rows {
 		fmt.Fprintf(w, "%-*s  %s\n", keyWidth+1, r.key+":", r.value)
 	}
+}
+
+// describeDaemonDisk renders the disk pressure guard's state from the health
+// response: free space, and while the daemon is not claiming, why.
+func describeDaemonDisk(disk map[string]any) string {
+	bytesField := func(key string) int64 {
+		v, _ := disk[key].(float64)
+		return int64(v)
+	}
+	free, low, critical := bytesField("free_bytes"), bytesField("low_threshold_bytes"), bytesField("critical_threshold_bytes")
+	out := formatBytes(free) + " free"
+	if total := bytesField("total_bytes"); total > 0 {
+		out += " of " + formatBytes(total)
+	}
+	level, _ := disk["level"].(string)
+	switch level {
+	case "ok":
+	case "critical":
+		out += fmt.Sprintf("; not claiming new tasks, and stopping the largest source's running tasks (below %s)", formatBytes(critical))
+	default:
+		if low > 0 && free >= low {
+			out += fmt.Sprintf("; not claiming new tasks until free space recovers (low threshold %s)", formatBytes(low))
+		} else {
+			out += fmt.Sprintf("; not claiming new tasks (below %s)", formatBytes(low))
+		}
+	}
+	if failed, _ := disk["stat_failed"].(bool); failed {
+		out += " (last check failed; showing the previous reading)"
+	}
+	return out
 }
 
 // --- daemon logs ---
