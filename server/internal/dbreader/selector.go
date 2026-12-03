@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -28,10 +29,12 @@ type Business struct {
 }
 
 var (
-	BusinessDashboard        = Business{label: "dashboard"}
-	BusinessDaemonWorkspaces = Business{label: "daemon_workspaces"}
-	BusinessGitHubPRRefresh  = Business{label: "github_pr_refresh"}
-	businessUnknown          = Business{label: "unknown"}
+	BusinessDashboard                = Business{label: "dashboard"}
+	BusinessDaemonWorkspaces         = Business{label: "daemon_workspaces"}
+	BusinessGitHubPRRefresh          = Business{label: "github_pr_refresh"}
+	BusinessInboxList                = Business{label: "inbox_list"}
+	BusinessDelegatedFailureRecovery = Business{label: "delegated_failure_recovery"}
+	businessUnknown                  = Business{label: "unknown"}
 )
 
 type Consistency string
@@ -59,6 +62,18 @@ const (
 	ReasonRecoveryConflict  Reason = "recovery_conflict"
 )
 
+// TxStarter begins a transaction on one database. *pgxpool.Pool implements it.
+type TxStarter interface {
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+// ReplicaPool is the read replica's connection pool: Read runs queries on it
+// and ReadTx begins transactions on it. *pgxpool.Pool implements it.
+type ReplicaPool interface {
+	db.DBTX
+	TxStarter
+}
+
 // Recorder is implemented by the optional Prometheus metrics sink. The
 // selector stays usable when metrics are disabled by accepting nil.
 type Recorder interface {
@@ -67,14 +82,17 @@ type Recorder interface {
 
 // Selector keeps primary as the safe default. Existing handlers continue to
 // use their primary *db.Queries directly; an eventual-consistency read must
-// explicitly use Read, which owns replica selection, fallback, and recovery.
+// explicitly use Read or ReadTx, which own replica selection, fallback, and
+// recovery.
 type Selector struct {
-	primary  *db.Queries
-	replica  *db.Queries
-	recorder Recorder
-	logger   *slog.Logger
-	now      func() time.Time
-	circuit  replicaCircuit
+	primary *db.Queries
+	// replica and replicaTx wrap the same pool; both are nil without one.
+	replica   *db.Queries
+	replicaTx TxStarter
+	recorder  Recorder
+	logger    *slog.Logger
+	now       func() time.Time
+	circuit   replicaCircuit
 }
 
 type replicaCircuit struct {
@@ -85,7 +103,6 @@ type replicaCircuit struct {
 }
 
 type selection struct {
-	queries    *db.Queries
 	role       Role
 	reason     Reason
 	generation uint64
@@ -98,7 +115,9 @@ type fallbackDecision struct {
 	reason      Reason
 }
 
-func New(primary, replica *db.Queries, recorder Recorder) *Selector {
+// New routes eventual-consistency reads to replica. A nil replica keeps every
+// read on primary; pass an untyped nil, not a nil *pgxpool.Pool.
+func New(primary *db.Queries, replica ReplicaPool, recorder Recorder) *Selector {
 	return newSelector(primary, replica, recorder, slog.Default())
 }
 
@@ -106,17 +125,21 @@ func NewPrimaryOnly(primary *db.Queries) *Selector {
 	return newSelector(primary, nil, nil, slog.Default())
 }
 
-func newSelector(primary, replica *db.Queries, recorder Recorder, logger *slog.Logger) *Selector {
+func newSelector(primary *db.Queries, replica ReplicaPool, recorder Recorder, logger *slog.Logger) *Selector {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Selector{
+	selector := &Selector{
 		primary:  primary,
-		replica:  replica,
 		recorder: recorder,
 		logger:   logger,
 		now:      time.Now,
 	}
+	if replica != nil {
+		selector.replica = db.New(replica)
+		selector.replicaTx = replica
+	}
+	return selector
 }
 
 // Read executes one explicitly idempotent read. Strong-consistency and
@@ -131,16 +154,42 @@ func Read[T any](
 	consistency Consistency,
 	query func(context.Context, *db.Queries) (T, error),
 ) (T, error) {
+	return read(ctx, selector, business, consistency, selector.primary, selector.replica, query)
+}
+
+// ReadTx routes like Read for a read that runs in its own transaction, such as
+// one that sets a statement timeout. The callback begins that transaction on
+// the TxStarter it is handed: the replica pool, or primary. The selector does
+// not own the primary pool, so the caller passes it.
+func ReadTx[T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	primary TxStarter,
+	query func(context.Context, TxStarter) (T, error),
+) (T, error) {
+	return read(ctx, selector, business, consistency, primary, selector.replicaTx, query)
+}
+
+func read[DB, T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	primary, replica DB,
+	query func(context.Context, DB) (T, error),
+) (T, error) {
 	selected := selector.selectForRead(business, consistency)
 	if selected.halfOpen {
 		// Normal returns finish the trial through succeed, fail, or
 		// abandonTrial. This defer is the panic-safe liveness backstop.
 		defer selector.circuit.releaseTrial(selected.generation)
 	}
-	result, err := query(ctx, selected.queries)
 	if selected.role != RoleReplica {
-		return result, err
+		return query(ctx, primary)
 	}
+	result, err := query(ctx, replica)
 	if err == nil {
 		selector.replicaSucceeded(selected)
 		return result, nil
@@ -161,27 +210,26 @@ func Read[T any](
 	}
 
 	selector.recordRoute(business, RolePrimary, decision.reason)
-	return query(ctx, selector.primary)
+	return query(ctx, primary)
 }
 
 func (s *Selector) selectForRead(business Business, consistency Consistency) selection {
 	if consistency != EventualConsistency {
-		return s.route(business, s.primary, RolePrimary, ReasonStrongConsistency, 0, false)
+		return s.route(business, RolePrimary, ReasonStrongConsistency, 0, false)
 	}
 	if s.replica == nil {
-		return s.route(business, s.primary, RolePrimary, ReasonReplicaDisabled, 0, false)
+		return s.route(business, RolePrimary, ReasonReplicaDisabled, 0, false)
 	}
 
 	allowed, generation, halfOpen := s.circuit.allow(s.now())
 	if !allowed {
-		return s.route(business, s.primary, RolePrimary, ReasonCircuitOpen, generation, false)
+		return s.route(business, RolePrimary, ReasonCircuitOpen, generation, false)
 	}
-	return s.route(business, s.replica, RoleReplica, ReasonReplicaSelected, generation, halfOpen)
+	return s.route(business, RoleReplica, ReasonReplicaSelected, generation, halfOpen)
 }
 
 func (s *Selector) route(
 	business Business,
-	queries *db.Queries,
 	role Role,
 	reason Reason,
 	generation uint64,
@@ -189,7 +237,6 @@ func (s *Selector) route(
 ) selection {
 	s.recordRoute(business, role, reason)
 	return selection{
-		queries:    queries,
 		role:       role,
 		reason:     reason,
 		generation: generation,
