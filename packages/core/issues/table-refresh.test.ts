@@ -2,27 +2,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
-import { onIssueCreated, onIssueMetadataChanged } from "./ws-updaters";
+import {
+  onIssueCreated,
+  onIssueMetadataChanged,
+  onIssuePropertiesChanged,
+  onIssueUpdated,
+} from "./ws-updaters";
 import {
   ISSUE_TABLE_REFRESH_WINDOW_MS,
   refreshAllIssueQueries,
   refreshIssueTableQueries,
+  withCoalescedIssueRefresh,
 } from "./table-refresh";
-import type { Issue, IssueTableFacetsRequest } from "../types";
+import type {
+  Issue,
+  IssueTableFacetsRequest,
+  IssueTableGroupSpec,
+  IssueTableQuerySpec,
+  IssueTableRowsResponse,
+} from "../types";
 
 const WS_ID = "ws-1";
+const ISSUE_ID = "issue-1";
+
+const QUERY = {
+  filters: {},
+  sort: { field: "position", direction: "asc" },
+} as unknown as IssueTableQuerySpec;
 
 const FACETS_REQUEST = {
-  query: { filters: {}, sort: { field: "position", direction: "asc" } },
+  query: QUERY,
   facets: [{ kind: "priority" }],
 } as unknown as IssueTableFacetsRequest;
 
-function issue(id: string, revision: number): Issue {
+const ROWS_KEY = issueKeys.tableRows(
+  WS_ID,
+  QUERY,
+  { kind: "none" } as unknown as IssueTableGroupSpec,
+  null,
+  false,
+  null,
+);
+
+function issue(id: string, revision: number, title = id): Issue {
   return {
     id,
     workspace_id: WS_ID,
     identifier: `MUL-${revision}`,
-    title: id,
+    title,
     status: "todo",
     status_category: "unstarted",
     priority: "none",
@@ -30,12 +57,36 @@ function issue(id: string, revision: number): Issue {
   } as unknown as Issue;
 }
 
+function rowsPage(row: Issue): IssueTableRowsResponse {
+  return {
+    query_fingerprint: "fp",
+    group_key: null,
+    parent_id: null,
+    total: 1,
+    rows: [{ issue: row, direct_child_count: 0 }],
+    branch_total: 1,
+    next_cursor: null,
+  };
+}
+
+/** Realtime event handlers run inside the coalescing scope. */
+const remote = withCoalescedIssueRefresh;
+
 /** Mount an observer like a rendered view, counting how often it fetches. */
-function observe(qc: QueryClient, queryKey: QueryKey) {
-  const queryFn = vi.fn(async () => ({}));
+function observe(qc: QueryClient, queryKey: QueryKey, result: () => unknown = () => ({})) {
+  const queryFn = vi.fn(async () => result());
   const observer = new QueryObserver(qc, { queryKey, queryFn, staleTime: Infinity });
   const unsubscribe = observer.subscribe(() => {});
   return { queryFn, unsubscribe };
+}
+
+/** Like {@link observe}, but each fetch waits until the test resolves it. */
+function observeManually<T>(qc: QueryClient, queryKey: QueryKey) {
+  const responses: Array<(value: T) => void> = [];
+  const queryFn = vi.fn(() => new Promise<T>((resolve) => responses.push(resolve)));
+  const observer = new QueryObserver(qc, { queryKey, queryFn, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => {});
+  return { queryFn, responses, unsubscribe };
 }
 
 async function flushTicks() {
@@ -64,9 +115,9 @@ describe("issue table refresh coalescing", () => {
     // in two seconds.
     for (let n = 1; n <= 20; n++) {
       const id = `issue-${n}`;
-      onIssueCreated(qc, WS_ID, issue(id, 1));
+      remote(() => onIssueCreated(qc, WS_ID, issue(id, 1)));
       for (let revision = 2; revision <= 6; revision++) {
-        onIssueMetadataChanged(qc, WS_ID, id, { key: String(revision) }, revision);
+        remote(() => onIssueMetadataChanged(qc, WS_ID, id, { key: String(revision) }, revision));
       }
       await vi.advanceTimersByTimeAsync(100);
     }
@@ -77,16 +128,34 @@ describe("issue table refresh coalescing", () => {
     facets.unsubscribe();
   });
 
+  it("coalesces the row pages that hold the written issue as well as the facets", async () => {
+    const rows = observe(qc, ROWS_KEY, () => rowsPage(issue(ISSUE_ID, 1)));
+    const facets = observe(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
+    await flushTicks();
+
+    // 200 metadata writes on an issue the mounted page shows, over two seconds.
+    for (let revision = 2; revision <= 201; revision++) {
+      remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { key: String(revision) }, revision));
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS * 3);
+
+    expect(rows.queryFn.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(facets.queryFn.mock.calls.length).toBeLessThanOrEqual(5);
+    rows.unsubscribe();
+    facets.unsubscribe();
+  });
+
   it("refreshes a single write at once and once more for a write inside the window", async () => {
     const facets = observe(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
     await flushTicks();
 
-    onIssueMetadataChanged(qc, WS_ID, "issue-1", { a: "1" }, 2);
+    remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { a: "1" }, 2));
     await flushTicks();
     expect(facets.queryFn).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(200);
-    onIssueMetadataChanged(qc, WS_ID, "issue-1", { a: "2" }, 3);
+    remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { a: "2" }, 3));
     await flushTicks();
     expect(facets.queryFn).toHaveBeenCalledTimes(2);
 
@@ -95,9 +164,70 @@ describe("issue table refresh coalescing", () => {
 
     // A quiet window closes; the next write refreshes at once again.
     await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS * 2);
-    onIssueMetadataChanged(qc, WS_ID, "issue-1", { a: "3" }, 4);
+    remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { a: "3" }, 4));
     await flushTicks();
     expect(facets.queryFn).toHaveBeenCalledTimes(4);
+    facets.unsubscribe();
+  });
+
+  it("keeps a write's patch when an older response lands inside the window", async () => {
+    const rows = observeManually<IssueTableRowsResponse>(qc, ROWS_KEY);
+    rows.responses[0]!(rowsPage(issue(ISSUE_ID, 1, "v1")));
+    await flushTicks();
+    const title = () => qc.getQueryData<IssueTableRowsResponse>(ROWS_KEY)?.rows[0]?.issue.title;
+
+    remote(() => onIssueUpdated(qc, WS_ID, issue(ISSUE_ID, 2, "v2")));
+    await flushTicks();
+    expect(rows.queryFn).toHaveBeenCalledTimes(2); // leading refresh, in flight
+
+    await vi.advanceTimersByTimeAsync(200);
+    remote(() => onIssueUpdated(qc, WS_ID, issue(ISSUE_ID, 3, "v3")));
+    expect(title()).toBe("v3");
+
+    // The leading response was read before the second write.
+    rows.responses[1]!(rowsPage(issue(ISSUE_ID, 2, "v2")));
+    await flushTicks();
+    expect(title()).toBe("v3");
+
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
+    expect(rows.queryFn).toHaveBeenCalledTimes(3);
+    rows.responses[2]!(rowsPage(issue(ISSUE_ID, 3, "v3")));
+    await flushTicks();
+    expect(qc.getQueryState(ROWS_KEY)).toMatchObject({ fetchStatus: "idle", status: "success" });
+    expect(title()).toBe("v3");
+    rows.unsubscribe();
+  });
+
+  it("sends a new request when a write arrives during a view's first load", async () => {
+    const facets = observeManually<object>(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
+    await flushTicks();
+    expect(facets.queryFn).toHaveBeenCalledTimes(1);
+
+    remote(() => onIssueMetadataChanged(qc, WS_ID, ISSUE_ID, { a: "1" }, 2));
+    await flushTicks();
+
+    expect(facets.queryFn).toHaveBeenCalledTimes(2);
+    facets.responses[0]!({ stale: true });
+    facets.responses[1]!({ stale: false });
+    await flushTicks();
+    expect(qc.getQueryData(issueKeys.tableFacets(WS_ID, FACETS_REQUEST))).toEqual({ stale: false });
+    facets.unsubscribe();
+  });
+
+  it("refreshes this client's own write at once while a realtime window is open", async () => {
+    const facets = observe(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
+    await flushTicks();
+
+    remote(() => onIssueMetadataChanged(qc, WS_ID, "other-issue", { a: "1" }, 2));
+    await flushTicks();
+    expect(facets.queryFn).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(200);
+    // A committed custom-property mutation runs the same updater outside the
+    // realtime scope.
+    onIssuePropertiesChanged(qc, WS_ID, ISSUE_ID, { prop: "x" }, 3);
+    await flushTicks();
+    expect(facets.queryFn).toHaveBeenCalledTimes(3);
     facets.unsubscribe();
   });
 
@@ -105,9 +235,11 @@ describe("issue table refresh coalescing", () => {
     const facets = observe(qc, issueKeys.tableFacets(WS_ID, FACETS_REQUEST));
     await flushTicks();
 
-    refreshIssueTableQueries(qc, WS_ID, () => true);
-    refreshIssueTableQueries(qc, WS_ID);
-    refreshAllIssueQueries(qc, WS_ID);
+    remote(() => {
+      refreshIssueTableQueries(qc, WS_ID, () => true);
+      refreshIssueTableQueries(qc, WS_ID);
+      refreshAllIssueQueries(qc, WS_ID);
+    });
     await flushTicks();
     expect(facets.queryFn).toHaveBeenCalledTimes(2);
 
@@ -133,8 +265,10 @@ describe("issue table refresh coalescing", () => {
     await flushTicks();
     expect(queryFn).toHaveBeenCalledTimes(2);
 
-    refreshIssueTableQueries(qc, WS_ID, (query) => query.queryKey[4] === sorted);
-    refreshIssueTableQueries(qc, WS_ID);
+    remote(() => {
+      refreshIssueTableQueries(qc, WS_ID, (query) => query.queryKey[4] === sorted);
+      refreshIssueTableQueries(qc, WS_ID);
+    });
     await flushTicks();
 
     expect(sortedFacets.queryFn).toHaveBeenCalledTimes(2);
@@ -150,9 +284,9 @@ describe("issue table refresh coalescing", () => {
     const status = observe(qc, issueKeys.tableFacets(WS_ID, otherRequest));
     await flushTicks();
 
-    refreshIssueTableQueries(qc, WS_ID, () => false);
+    remote(() => refreshIssueTableQueries(qc, WS_ID, () => false));
     await flushTicks();
-    refreshIssueTableQueries(qc, WS_ID, (query) => query.queryKey[4] === otherRequest);
+    remote(() => refreshIssueTableQueries(qc, WS_ID, (query) => query.queryKey[4] === otherRequest));
     await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
 
     expect(priority.queryFn).toHaveBeenCalledTimes(1);
@@ -166,9 +300,9 @@ describe("issue table refresh coalescing", () => {
     const two = observe(qc, issueKeys.tableFacets("ws-2", FACETS_REQUEST));
     await flushTicks();
 
-    refreshIssueTableQueries(qc, WS_ID);
+    remote(() => refreshIssueTableQueries(qc, WS_ID));
     await flushTicks();
-    refreshIssueTableQueries(qc, "ws-2");
+    remote(() => refreshIssueTableQueries(qc, "ws-2"));
     await flushTicks();
 
     expect(one.queryFn).toHaveBeenCalledTimes(2);

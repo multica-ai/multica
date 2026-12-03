@@ -68,7 +68,7 @@ import {
   invalidateLastActivitySortedIssueLists,
   invalidateUpdatedAtSortedIssueLists,
 } from "../issues/cache-coordinator";
-import { refreshAllIssueQueries } from "../issues/table-refresh";
+import { refreshAllIssueQueries, withCoalescedIssueRefresh } from "../issues/table-refresh";
 import { onInboxNew, onInboxInvalidate, onInboxIssueStatusChanged, onInboxIssueDeleted, onInboxSummaryInvalidate } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
@@ -857,7 +857,11 @@ function replayableSubscriptions(ws: WSClient) {
   const handlers = new Map<string, Set<SyncEventHandler>>();
   const anyHandlers = new Set<(msg: WSMessage) => void>();
   return {
-    on(event: Parameters<WSClient["on"]>[0], handler: SyncEventHandler) {
+    // Table and sidebar refreshes caused by remote writes are coalesced; this
+    // client's own mutations still refresh at once.
+    on(event: Parameters<WSClient["on"]>[0], eventHandler: SyncEventHandler) {
+      const handler: SyncEventHandler = (...args) =>
+        withCoalescedIssueRefresh(() => eventHandler(...args));
       const set = handlers.get(event) ?? new Set();
       handlers.set(event, set);
       set.add(handler);
@@ -867,7 +871,8 @@ function replayableSubscriptions(ws: WSClient) {
         unsubscribe();
       };
     },
-    onAny(handler: (msg: WSMessage) => void) {
+    onAny(anyHandler: (msg: WSMessage) => void) {
+      const handler = (msg: WSMessage) => withCoalescedIssueRefresh(() => anyHandler(msg));
       anyHandlers.add(handler);
       const unsubscribe = ws.onAny(handler);
       return () => {

@@ -1,5 +1,5 @@
 import { issueStatusCategory } from "./status-category";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
@@ -305,10 +305,14 @@ function invalidateIssueOwnerProjectionsWhere(
       invalidateExact(key);
     }
   }
+  const staleTablePages = new Set<string>();
   for (const [key, data] of tableRowEntries(qc, wsId)) {
     if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
-      invalidateExact(key);
+      staleTablePages.add(hashKey(key));
     }
+  }
+  if (staleTablePages.size > 0) {
+    refreshIssueTableQueries(qc, wsId, (query) => staleTablePages.has(query.queryHash));
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [key, data] of issueArrayEntries(qc, prefix)) {

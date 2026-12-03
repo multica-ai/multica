@@ -1330,12 +1330,11 @@ describe("sidebar issue lists", () => {
     expect(invalidated(noProjectKey)).toBe(true);
   });
 
-  it("refetches every list when an issue is created", () => {
+  it("refetches every list when an issue is created or deleted", () => {
     onIssueCreated(qc, WS_ID, otherIssue);
     expect(invalidated(otherKey)).toBe(true);
-  });
 
-  it("refetches every list when an issue is deleted", () => {
+    qc.setQueryData(otherKey, { issues: [], total: 0 });
     onIssueDeleted(qc, WS_ID, ISSUE_ID);
     expect(invalidated(otherKey)).toBe(true);
   });
