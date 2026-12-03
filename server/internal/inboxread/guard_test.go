@@ -360,3 +360,58 @@ func TestPendingSummaryCallersCountsJoinedGeneration(t *testing.T) {
 		t.Fatalf("finished pending = %d", n)
 	}
 }
+
+// stalledSetupTx begins at once but never answers its setup statements.
+type stalledSetupTx struct{ pgx.Tx }
+
+func (stalledSetupTx) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	<-ctx.Done()
+	return pgconn.CommandTag{}, ctx.Err()
+}
+func (stalledSetupTx) Rollback(context.Context) error { return nil }
+
+type stalledSetupStarter struct{}
+
+func (stalledSetupStarter) Begin(context.Context) (pgx.Tx, error) { return stalledSetupTx{}, nil }
+
+// A begin or setup statement that outlives the setup budget, while the request
+// still has time, is reported as a setup timeout: the query never ran, so the
+// caller may try another database. It still reads as unavailable (503).
+func TestSetupThatOutlivesItsBudgetIsASetupTimeout(t *testing.T) {
+	g := New(Config{Concurrency: 1, StatementTimeout: time.Second, RequestTimeout: 3 * time.Second})
+	for name, starter := range map[string]TxStarter{
+		"begin":           blockedStarter{},
+		"setup statement": stalledSetupStarter{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			queried := false
+			err := g.Run(context.Background(), "list", starter, func(context.Context, pgx.Tx) error {
+				queried = true
+				return nil
+			})
+			var setupTimeout *SetupTimeoutError
+			if !errors.As(err, &setupTimeout) {
+				t.Fatalf("err = %v, want a SetupTimeoutError", err)
+			}
+			if queried {
+				t.Fatal("the query ran after setup failed")
+			}
+			if !IsUnavailable(err) {
+				t.Fatalf("IsUnavailable(%v) = false, want true", err)
+			}
+		})
+	}
+}
+
+// When the request's own deadline is what ran out, it is not a setup timeout:
+// no other database could serve it in time either.
+func TestSetupCutOffByTheRequestDeadlineIsNotASetupTimeout(t *testing.T) {
+	g := New(Config{Concurrency: 1, StatementTimeout: time.Second, RequestTimeout: 3 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := g.Run(ctx, "list", stalledSetupStarter{}, func(context.Context, pgx.Tx) error { return nil })
+	var setupTimeout *SetupTimeoutError
+	if err == nil || errors.As(err, &setupTimeout) {
+		t.Fatalf("err = %v, want a deadline error that is not a SetupTimeoutError", err)
+	}
+}

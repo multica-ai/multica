@@ -222,9 +222,17 @@ type replicaStarter struct{ TxStarter }
 func (s replicaStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil && ctx.Err() != nil {
-		return nil, &replicaBusyError{err: err}
+		return nil, ReplicaBusy(err)
 	}
 	return tx, err
+}
+
+// ReplicaBusy marks err as the database having had no capacity for the read
+// in time, before any of the read's queries ran. On a replica route the read
+// is retried once on primary, without ejecting the replica; on primary the
+// error is returned unchanged in meaning.
+func ReplicaBusy(err error) error {
+	return &replicaBusyError{err: err}
 }
 
 type replicaBusyError struct{ err error }

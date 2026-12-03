@@ -169,7 +169,7 @@ func (g *Guard) Run(ctx context.Context, operation string, starter TxStarter, qu
 	defer setupCancel()
 	tx, err := starter.Begin(setupCtx)
 	if err != nil {
-		return fmt.Errorf("begin inbox read: %w", err)
+		return setupFailure(ctx, setupCtx, fmt.Errorf("begin inbox read: %w", err))
 	}
 	var uncertainUntil time.Time
 	defer func() {
@@ -186,10 +186,10 @@ func (g *Guard) Run(ctx context.Context, operation string, starter TxStarter, qu
 		}
 	}()
 	if _, err = tx.Exec(setupCtx, fmt.Sprintf("SET LOCAL statement_timeout = %d", g.statementTimeout.Milliseconds())); err != nil {
-		return err
+		return setupFailure(ctx, setupCtx, err)
 	}
 	if _, err = tx.Exec(setupCtx, "SET LOCAL transaction_read_only = on"); err != nil {
-		return err
+		return setupFailure(ctx, setupCtx, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -308,6 +308,21 @@ func (g *Guard) runSummary(userID string, queue *summaryQueue) {
 		queue.current, queue.next = queue.next, nil
 		g.summaryMu.Unlock()
 	}
+}
+
+// SetupTimeoutError reports that beginning and preparing the read transaction
+// ran out of the setup budget while the request still had time. The read's
+// query never ran, so another database may still serve it.
+type SetupTimeoutError struct{ Err error }
+
+func (e *SetupTimeoutError) Error() string { return "inbox read setup timed out: " + e.Err.Error() }
+func (e *SetupTimeoutError) Unwrap() error { return e.Err }
+
+func setupFailure(ctx, setupCtx context.Context, err error) error {
+	if setupCtx.Err() != nil && ctx.Err() == nil {
+		return &SetupTimeoutError{Err: err}
+	}
+	return err
 }
 
 func IsUnavailable(err error) bool {

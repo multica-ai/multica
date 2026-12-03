@@ -37,6 +37,12 @@ func runInboxRead[T any](ctx context.Context, h *Handler, operation string, quer
 			result, queryErr = query(ctx, h.Queries.WithTx(tx))
 			return queryErr
 		})
+		// Setup that ran out of its budget never reached the query: a replica
+		// too busy to prepare it in time leaves the read to primary.
+		var setupTimeout *inboxread.SetupTimeoutError
+		if errors.As(err, &setupTimeout) {
+			err = dbreader.ReplicaBusy(err)
+		}
 		return result, err
 	})
 }

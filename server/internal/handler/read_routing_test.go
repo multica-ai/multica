@@ -362,3 +362,39 @@ func TestInboxFallsBackWhenReplicaPoolIsBusy(t *testing.T) {
 		t.Fatalf("replica begins = %d, want 1 before falling back", busy.begins.Load())
 	}
 }
+
+// stalledSetupTx begins at once but never answers a statement.
+type stalledSetupTx struct{ pgx.Tx }
+
+func (stalledSetupTx) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	<-ctx.Done()
+	return pgconn.CommandTag{}, ctx.Err()
+}
+
+func (stalledSetupTx) Rollback(context.Context) error { return nil }
+
+// stalledSetupReplicaPool hands out connections that cannot prepare a read in
+// time, as an overloaded replica does.
+type stalledSetupReplicaPool struct{ busyReplicaPool }
+
+func (p *stalledSetupReplicaPool) Begin(context.Context) (pgx.Tx, error) {
+	p.begins.Add(1)
+	return stalledSetupTx{}, nil
+}
+
+// The inbox read guard's setup budget covers its SET LOCAL statements as well
+// as the begin; a replica too slow to run them must leave the read to primary.
+func TestInboxFallsBackWhenReplicaSetupTimesOut(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	stalled := &stalledSetupReplicaPool{}
+	useReplica(t, stalled)
+	useWatermarkGate(t, time.Now().Add(time.Hour))
+
+	req := withReadAfter(inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID), time.Now())
+	testutil.Call(t, ReadWatermarkHeaders(inboxWorkspaceHandler(testHandler.ListInbox)).ServeHTTP, req).Want(http.StatusOK)
+	if stalled.begins.Load() != 1 {
+		t.Fatalf("replica begins = %d, want 1 before falling back", stalled.begins.Load())
+	}
+}
