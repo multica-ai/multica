@@ -141,7 +141,7 @@ interface CommentCardProps {
    * `CommentRow` has to rerun the rule per row.
    */
   canModerate?: boolean;
-  onReply: (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  onReply: (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], suppressMemberIds?: string[]) => Promise<string | boolean>;
   onReplyAccepted?: (commentId: string) => void;
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
   onDelete: (commentId: string) => void;
@@ -1757,11 +1757,11 @@ function CommentCardImpl({
                   draftKey={`reply:${issueId}:${entry.id}`}
                   onEditAnnotation={(id) => annotation.editAnnotation(id, true)}
                   steerByDefault={steerThreadRunByDefault}
-                  onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds) => {
+                  onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, suppressMemberIds) => {
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[`reply:${issueId}:${entry.id}`]?.replyTarget?.commentId ?? entry.id;
                     return isReplyTargetMissing(targetId) ? Promise.resolve(false)
-                      : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds);
+                      : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, suppressMemberIds);
                   }}
                   onAccepted={onReplyAccepted}
                 />

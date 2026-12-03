@@ -31,6 +31,7 @@ import {
   useComposerFocus,
 } from "./composer-frame";
 import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
+import { useMemberNotifications } from "../hooks/use-member-notifications";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { SteerAttachmentNotice } from "./steer-attachment-notice";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
@@ -44,7 +45,7 @@ interface CommentInputProps {
   /** Resolves true on success, false on failure. The composer keeps the text
    *  (editor locked + button spinning) until this settles, then clears only on
    *  success — a failed send must not silently discard the user's draft. */
-  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], suppressMemberIds?: string[]) => Promise<string | boolean>;
   /** Called after the server accepts the comment and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
   onEditAnnotation?: (id: string) => boolean;
@@ -106,6 +107,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     resetKey: issueId,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
+  const memberNotifications = useMemberNotifications(previewContent, draftKey);
 
   // Readonly-first: the composer renders as a same-looking static shell until
   // the user shows intent (click / keyboard / file drop). An unsent draft is
@@ -196,6 +198,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     onSubmit: async (content) => {
       editorScrubbedRef.current = false;
       const { suppressAgentIds, steerTaskIds } = routing;
+      const suppressMemberIds = memberNotifications.suppressedForSubmit(content);
       // A preview still catching up with an edited @mention can name a
       // recipient this comment no longer addresses: never stop a run on it.
       const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
@@ -218,6 +221,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
         activeIds.length > 0 ? activeIds : undefined,
         suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
         steerTaskIds.length > 0 ? steerTaskIds : undefined,
+        suppressMemberIds,
       ).then((commentId) => {
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
@@ -254,14 +258,14 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     scope: issueId,
   });
   const { focused, focusProps } = useComposerFocus();
-  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention || memberNotifications.members.size > 0;
 
   return (<>
     {annotationComposer?.render({
       submit, submitting, uploading: gate.uploading, restart: routing.restartTaskIds.length > 0,
       draftContent: content, annotations,
       recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
-        hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
+        hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} memberNotifications={{ ...memberNotifications, disabled: submitting }} onActionChange={setAction} />,
     })}
     <div
       data-mc="comment-composer"
@@ -360,7 +364,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
         className="px-1.5 pb-1"
         voice={voice}
         hasRecipients={guest || showsTriggerChips}
-        recipients={guest ? (
+        recipients={guest && !showsTriggerChips ? (
           <p className="flex items-center gap-1.5 px-1.5 text-caption text-muted-foreground">
             <Info className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{t(($) => $.comment.guest_hint)}</span>
@@ -370,6 +374,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
           blocked={triggerPreview.blocked}
           hasAllMembersMention={triggerPreview.hasAllMembersMention}
           draftContent={composedContent}
+          memberNotifications={{ ...memberNotifications, disabled: submitting }}
           onActionChange={setAction}
         />}
         tools={guest ? null : <ComposerTools voice={voice} onAttach={(file) => lazy.uploadOrQueue([file])} />}

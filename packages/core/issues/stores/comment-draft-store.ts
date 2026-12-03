@@ -53,6 +53,7 @@ interface CommentDraft {
   /** Unconfirmed selection-annotation note kept across virtualization unmount / tab switches. */
   pendingAnnotation?: PendingAnnotationDraft;
   replyTarget?: { commentId: string; actorName: string };
+  suppressedMemberIds?: string[];
   updatedAt: number;
 }
 
@@ -64,6 +65,7 @@ interface CommentDraftStore {
   /** Every upload for this draft (placeholders included) — for status chips. */
   getUploads: (key: CommentDraftKey) => DraftUpload[];
   setDraft: (key: CommentDraftKey, content: string) => void;
+  setSuppressedMemberIds: (key: CommentDraftKey, ids: string[]) => void;
   /**
    * Append a markdown fragment to the draft body (upload write-back,
    * MUL-5181): an upload that finished after its composer unmounted has no
@@ -193,7 +195,7 @@ function writeDraft(
   }
   return {
     ...drafts,
-    [key]: { content, attachments: uploads, annotations, pendingAnnotation, replyTarget, updatedAt: Date.now() },
+    [key]: { ...existing, content, attachments: uploads, annotations, pendingAnnotation, replyTarget, updatedAt: Date.now() },
   };
 }
 
@@ -215,7 +217,10 @@ function pruneStaleDrafts(drafts: Record<string, CommentDraft>): Record<string, 
       const first = annotations[0];
       const replyTarget = k.startsWith("reply:") && first ? (v.replyTarget && typeof v.replyTarget.commentId === "string" && typeof v.replyTarget.actorName === "string"
         ? v.replyTarget : { commentId: first.sourceCommentId, actorName: first.sourceActorName }) : undefined;
-      out[k] = { ...v, attachments: uploads, annotations, pendingAnnotation, replyTarget };
+      const suppressedMemberIds = Array.isArray(v.suppressedMemberIds)
+        ? v.suppressedMemberIds.filter((id) => typeof id === "string")
+        : undefined;
+      out[k] = { ...v, attachments: uploads, annotations, pendingAnnotation, replyTarget, suppressedMemberIds };
     }
   }
   return out;
@@ -232,6 +237,17 @@ export const useCommentDraftStore = create<CommentDraftStore>()(
         set((s) => ({
           drafts: writeDraft(s.drafts, key, content, uploadsOf(s.drafts, key)),
         })),
+      setSuppressedMemberIds: (key, ids) =>
+        set((s) => {
+          const draft = s.drafts[key];
+          if (!draft) return s;
+          return {
+            drafts: {
+              ...s.drafts,
+              [key]: { ...draft, suppressedMemberIds: ids.length ? ids : undefined, updatedAt: Date.now() },
+            },
+          };
+        }),
       appendToDraftContent: (key, markdown) =>
         set((s) => {
           const existing = s.drafts[key]?.content ?? "";

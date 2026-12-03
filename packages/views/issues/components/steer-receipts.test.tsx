@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@multica/core/api";
+import { ApiClient } from "@multica/core/api/client";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { AgentTask, Comment, TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -14,6 +15,14 @@ vi.mock("@multica/core/api", () => ({ api: {
 
 function recipients(...ids: string[]) {
   return { agents: ids.map((id) => ({ id, name: id, source: "mention_agent", reason: "" })) };
+}
+
+function captureCommentRequest() {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ id: "resent" } satisfies Partial<Comment>));
+  vi.stubGlobal("fetch", fetch);
+  const client = new ApiClient("https://api.example.test");
+  vi.mocked(api.createComment).mockImplementation(client.createComment.bind(client));
+  return fetch;
 }
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("@multica/core/workspace/hooks", () => ({
@@ -43,6 +52,7 @@ function render(node: React.ReactNode, tasks: AgentTask[] = [task()]) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("SteerReceipts", () => {
@@ -74,7 +84,7 @@ describe("SteerReceipts", () => {
   });
 
   it("settles a pending receipt when its run ends first and offers a new run instead", async () => {
-    vi.mocked(api.createComment).mockResolvedValue({ id: "resent" } as Comment);
+    const fetch = captureCommentRequest();
     vi.mocked(api.previewCommentTriggers).mockResolvedValue(recipients("lambda"));
     const client = render(<SteerReceipts issueId="issue" entry={entry({
       supplement_task_id: turn, supplement_status: "pending",
@@ -84,26 +94,34 @@ describe("SteerReceipts", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Lambda didn't get it · the run ended before delivery"));
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send as a new run" }));
-    await waitFor(() => expect(api.createComment).toHaveBeenCalledWith(
-      "issue", "Only fix web.", undefined, "thread", undefined, undefined, undefined,
-    ));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const [url, request] = fetch.mock.calls[0]!;
+    expect(new URL(url).pathname).toBe("/api/issues/issue/comments");
+    expect(JSON.parse(request.body)).toEqual({ content: "Only fix web.", type: "comment", parent_id: "thread" });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Send as a new run" })).not.toBeInTheDocument());
   });
 
-  it("resends a failed receipt only to its own agent", async () => {
-    vi.mocked(api.createComment).mockResolvedValue({ id: "resent" } as Comment);
+  it("resends a failed receipt without notifying members mentioned in the original comment", async () => {
+    const fetch = captureCommentRequest();
     vi.mocked(api.previewCommentTriggers).mockResolvedValue(recipients("lambda", "orion"));
+    const member = "7f9b48f7-0bad-4bb5-897a-e51a93afb26e";
+    const content = `[@Lambda](mention://agent/lambda) fix web; [@Orion](mention://agent/orion) check desktop; [@Ari](mention://member/${member}) for context`;
     render(<SteerReceipts issueId="issue" entry={entry({
-      content: "[@Lambda](mention://agent/lambda) fix web; [@Orion](mention://agent/orion) check desktop",
+      content,
       supplements: [
         { task_id: turn, agent_id: "lambda", status: "failed", failure_reason: "turn_ended" },
         { task_id: "other-turn", agent_id: "orion", status: "delivered" },
       ],
     })} />, [task({ status: "completed" }), task({ id: "other-turn", agent_id: "orion", status: "completed" })]);
     fireEvent.click(screen.getByRole("button", { name: "Send as a new run" }));
-    await waitFor(() => expect(api.createComment).toHaveBeenCalled());
-    const suppressed = vi.mocked(api.createComment).mock.calls[0]![5];
-    expect(suppressed).toEqual(["orion"]);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({
+      content,
+      type: "comment",
+      parent_id: "thread",
+      suppress_agent_ids: ["orion"],
+      suppress_member_ids: [member],
+    });
   });
 
   it("retries a stable delivery failure into the same running turn", async () => {

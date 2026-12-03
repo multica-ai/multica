@@ -33,6 +33,7 @@ import {
   useComposerFocus,
 } from "./composer-frame";
 import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
+import { useMemberNotifications } from "../hooks/use-member-notifications";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { SteerAttachmentNotice } from "./steer-attachment-notice";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
@@ -55,7 +56,7 @@ interface ReplyInputProps {
   avatarId: string;
   /** Resolves true on success, false on failure — the reply box keeps its text
    *  (locked + spinning) until then, clearing only on success. */
-  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], suppressMemberIds?: string[]) => Promise<string | boolean>;
   /** Called after the server accepts the reply and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
   size?: "sm" | "default";
@@ -136,9 +137,10 @@ function ReplyInput({
     resetKey: `${issueId}:${previewParentId}`,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
+  const memberNotifications = useMemberNotifications(previewContent, draftKey);
   // A pending annotation note previews recipients while the reply itself is
   // still empty, so the chip row can render under the one-line placeholder.
-  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention || memberNotifications.members.size > 0;
 
   // Readonly-first: static shell until intent; an unsent draft mounts the
   // real editor immediately (see CommentInput). This is also what keeps the
@@ -215,6 +217,7 @@ function ReplyInput({
         return false;
       }
       const { suppressAgentIds, steerTaskIds } = routing;
+      const suppressMemberIds = memberNotifications.suppressedForSubmit(content);
       // A preview still catching up with an edited @mention can name a
       // recipient this comment no longer addresses: never stop a run on it.
       const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
@@ -237,6 +240,7 @@ function ReplyInput({
         activeIds.length > 0 ? activeIds : undefined,
         suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
         steerTaskIds.length > 0 ? steerTaskIds : undefined,
+        suppressMemberIds,
       ).then((commentId) => {
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
@@ -260,6 +264,7 @@ function ReplyInput({
       setContent("");
       setIsEmpty(true);
       resetRecipients();
+      memberNotifications.reset();
       editorScrubbedRef.current = true;
       if (acceptedCommentIdRef.current) onAccepted?.(acceptedCommentIdRef.current);
     },
@@ -290,7 +295,7 @@ function ReplyInput({
       submit, submitting, uploading: gate.uploading, targetMissing, restart: routing.restartTaskIds.length > 0,
       draftContent: content, annotations,
       recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
-        hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
+        hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} memberNotifications={{ ...memberNotifications, disabled: submitting }} onActionChange={setAction} />,
     })}
     <div className="group/editor flex items-start gap-2.5">
       <ActorAvatar
@@ -386,6 +391,7 @@ function ReplyInput({
             blocked={triggerPreview.blocked}
             hasAllMembersMention={triggerPreview.hasAllMembersMention}
             draftContent={composedContent}
+            memberNotifications={{ ...memberNotifications, disabled: submitting }}
             onActionChange={setAction}
           />}
           tools={<ComposerTools voice={voice} onAttach={(file) => lazy.uploadOrQueue([file])} />}

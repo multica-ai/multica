@@ -12,6 +12,7 @@ import type { AgentTask, CommentSupplementReceipt, TimelineEntry } from "@multic
 import { useActorName } from "@multica/core/workspace/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { useLocale, useT } from "../../i18n";
+import { mentionedMembers } from "../utils/mentioned-members";
 
 const TERMINAL = new Set<AgentTask["status"]>(["completed", "failed", "cancelled"]);
 
@@ -102,8 +103,8 @@ function SteerReceipt({ issueId, entry, receipt }: {
   const inFlight = isSupplementInFlight(receipt);
   const queryClient = useQueryClient();
   const [resending, setResending] = useState(false);
-  // Only this receipt's agent missed the message: the same text as a new
-  // comment must not reach anyone it already served, or who chose to skip it.
+  // Resend to this receipt's agent alone. Direct member mentions remain in the
+  // text as context and do not send another notification.
   const resendToAgent = async () => {
     const content = entry.content ?? "";
     const parentId = entry.parent_id ?? undefined;
@@ -117,7 +118,12 @@ function SteerReceipt({ issueId, entry, receipt }: {
       });
       if (!agentId || !preview.agents.some((agent) => agent.id === agentId)) throw new Error("recipient unavailable");
       const others = preview.agents.filter((agent) => agent.id !== agentId).map((agent) => agent.id);
-      await resend.mutateAsync({ content, parentId, suppressAgentIds: others.length > 0 ? others : undefined });
+      await resend.mutateAsync({
+        content,
+        parentId,
+        suppressAgentIds: others,
+        suppressMemberIds: Array.from(mentionedMembers(content).keys()),
+      });
       setResent(true);
     } catch {
       toast.error(t(($) => $.inline_run.steer_resend_failed));

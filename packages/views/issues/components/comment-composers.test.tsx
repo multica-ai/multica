@@ -609,6 +609,79 @@ async function chooseRecipientAction(chip: string, action: RegExp) {
 }
 
 describe("comment composers", () => {
+  it("keeps a silent member mention through reopening and a failed send", async () => {
+    apiListWorkspaces.mockResolvedValue([]);
+    apiPreviewCommentTriggers.mockResolvedValue({ agents: [], blocked: [] });
+    const id = "00000000-0000-0000-0000-000000000014";
+    const mention = `[@Ari](mention://member/${id})`;
+    const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("comment-new");
+    const initial = renderCommentInput(onSubmit);
+    activateComposer("comment-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: mention } });
+    await chooseRecipientAction("Ari · Notify", /^Do not notify$/);
+    initial.unmount();
+
+    const { container } = renderCommentInput(onSubmit);
+    expect(screen.getByRole("button", { name: "Ari · Do not notify" })).toBeInTheDocument();
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenNthCalledWith(1, mention, undefined, undefined, undefined, [id]);
+      expect(getSubmitButton(container)).not.toBeDisabled();
+    });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenNthCalledWith(2, mention, undefined, undefined, undefined, [id]);
+      expect(useCommentDraftStore.getState().drafts["new:issue-1"]).toBeUndefined();
+    });
+  });
+
+  it("chooses notification per member in a reply and ignores mentions in code", async () => {
+    apiListWorkspaces.mockResolvedValue([]);
+    apiPreviewCommentTriggers.mockResolvedValue({ agents: [], blocked: [] });
+    const ari = "00000000-0000-0000-0000-000000000014";
+    const cam = "00000000-0000-0000-0000-000000000015";
+    const code = "00000000-0000-0000-0000-000000000016";
+    const reply = `[@Ari](mention://member/${ari}) [@Cam](mention://member/${cam}) \`[@Code](mention://member/${code})\``;
+    const { container, onSubmit } = renderReplyInput({ draftKey: "reply:issue-1:comment-1" });
+    activateComposer("reply-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: reply } });
+    fireEvent.click(screen.getByRole("button", { name: "Member notifications · 2/2" }));
+    const ariOption = await screen.findByRole("menuitemcheckbox", { name: "Ari" });
+    expect(ariOption).toBeChecked();
+    expect(screen.queryByRole("menuitemcheckbox", { name: "Code" })).not.toBeInTheDocument();
+    fireEvent.click(ariOption);
+    expect(ariOption).not.toBeChecked();
+    fireEvent.keyDown(ariOption, { key: "Escape" });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(reply, undefined, undefined, undefined, [ari]));
+  });
+
+  it("shows one recipient control for a member and an agent and sends both choices", async () => {
+    const memberId = "00000000-0000-0000-0000-000000000014";
+    const agentId = "00000000-0000-0000-0000-000000000015";
+    const comment = `[@Ari](mention://member/${memberId}) [@Lambda](mention://agent/${agentId})`;
+    apiListWorkspaces.mockResolvedValue([]);
+    apiListTasksByIssue.mockResolvedValue([]);
+    apiPreviewCommentTriggers.mockResolvedValue({
+      agents: [{ id: agentId, name: "Lambda", source: "mention_agent", reason: "" }],
+      blocked: [],
+    });
+    const { container, onSubmit } = renderCommentInput();
+    activateComposer("comment-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: comment } });
+
+    const recipients = await screen.findByRole("button", { name: "Recipients · 2" });
+    expect(screen.queryByRole("button", { name: "Ari · Notify" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lambda trigger: Will start when sent" })).not.toBeInTheDocument();
+    fireEvent.click(recipients);
+    await chooseRecipientAction("Ari · Notify", /^Do not notify$/);
+    await chooseRecipientAction("Lambda trigger: Will start when sent", /Won't start this time/);
+    expect(screen.getByRole("button", { name: "Ari · Do not notify" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Ari · Do not notify" }), { key: "Escape" });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(comment, undefined, [agentId], undefined, [memberId]));
+  });
+
   it("renders the main comment composer without a manual expand control", () => {
     const { container } = renderCommentInput();
 
@@ -670,7 +743,7 @@ describe("comment composers", () => {
     fireEvent.click(getSubmitButton(container));
 
     await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledWith("hello from composer", undefined, undefined, undefined);
+      expect(onSubmit).toHaveBeenCalledWith("hello from composer", undefined, undefined, undefined, undefined);
     });
   });
 
@@ -697,13 +770,13 @@ describe("comment composers", () => {
     await screen.findByText("Add to current run", {}, { timeout: 5000 });
     fireEvent.click(getSubmitButton(container));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("only fix web", undefined, undefined,
-      ["turn-1"]), { timeout: 5000 });
+      ["turn-1"], undefined), { timeout: 5000 });
     expect(apiCancelTask).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "start over on web" } });
     await chooseRecipientAction("Lambda trigger: Add to current run", /Stop and start over/);
     fireEvent.click(await screen.findByRole("button", { name: "Stop and send" }, { timeout: 5000 }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("start over on web", undefined, undefined, undefined), { timeout: 5000 });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("start over on web", undefined, undefined, undefined, undefined), { timeout: 5000 });
     expect(apiCancelTask).toHaveBeenCalledWith("issue-1", "turn-1");
     expect(apiCancelTask.mock.invocationCallOrder[0]!).toBeLessThan(onSubmit.mock.invocationCallOrder[1]!);
   }, 15_000);
@@ -728,7 +801,7 @@ describe("comment composers", () => {
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "only fix web" } });
     await screen.findByRole("button", { name: "Lambda trigger: Start after this run" }, { timeout: 5000 });
     fireEvent.click(getSubmitButton(container));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("only fix web", undefined, undefined, undefined), { timeout: 5000 });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("only fix web", undefined, undefined, undefined, undefined), { timeout: 5000 });
 
     // One message can still go into the running turn.
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "and keep desktop as is" } });
@@ -736,7 +809,7 @@ describe("comment composers", () => {
     await screen.findByRole("button", { name: "Lambda trigger: Add to current run" }, { timeout: 5000 });
     fireEvent.click(getSubmitButton(container));
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("and keep desktop as is", undefined, undefined,
-      ["turn-1"]), { timeout: 5000 });
+      ["turn-1"], undefined), { timeout: 5000 });
   }, 15_000);
 
   it("steers every running recipient the message addresses", async () => {
@@ -763,7 +836,7 @@ describe("comment composers", () => {
     expect(screen.getByRole("button", { name: "Orion trigger: Add to current run" })).toBeInTheDocument();
     fireEvent.click(getSubmitButton(container));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("only fix web", undefined, undefined,
-      ["turn-1", "turn-2"]), { timeout: 5000 });
+      ["turn-1", "turn-2"], undefined), { timeout: 5000 });
   }, 15_000);
 
   it("never stops the previous recipient after the mentions change under a stale preview", async () => {
@@ -803,7 +876,7 @@ describe("comment composers", () => {
     fireEvent.click(getSubmitButton(container));
 
     await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledWith("thread reply", undefined, undefined, undefined);
+      expect(onSubmit).toHaveBeenCalledWith("thread reply", undefined, undefined, undefined, undefined);
     });
   });
 
@@ -853,7 +926,7 @@ describe("comment composers", () => {
         "true",
       ),
     );
-    expect(onSubmit).toHaveBeenCalledWith("sending", undefined, undefined, undefined);
+    expect(onSubmit).toHaveBeenCalledWith("sending", undefined, undefined, undefined, undefined);
 
     resolveSubmit(true);
 
@@ -1346,6 +1419,7 @@ describe("comment composers — upload submit gate", () => {
         ["att-9"],
         undefined,
         undefined,
+        undefined,
       ),
     );
   });
@@ -1367,7 +1441,7 @@ describe("comment composers — upload submit gate", () => {
     fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(onSubmit).toHaveBeenCalledWith("keep this, dropped the image", undefined, undefined, undefined);
+    expect(onSubmit).toHaveBeenCalledWith("keep this, dropped the image", undefined, undefined, undefined, undefined);
   });
 
   it("writes the finished upload's link into the persisted draft after the composer unmounts", async () => {

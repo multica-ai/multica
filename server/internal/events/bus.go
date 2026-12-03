@@ -21,6 +21,9 @@ type Event struct {
 	ActorID     string
 	Payload     any // JSON-serializable, same shape as current WS payloads
 
+	// SuppressedCommentMemberIDs are delivery instructions for this comment.
+	SuppressedCommentMemberIDs []string `json:"-"`
+
 	// Optional scope hints used by the realtime fanout layer to route the
 	// event to a more specific scope than `workspace:{WorkspaceID}`. When set
 	// these tell the listener which Redis stream / Hub room to publish on

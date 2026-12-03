@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -539,6 +546,58 @@ func TestNotification_CommentMentionIsOneNotification(t *testing.T) {
 		}
 		if items[0].Body.String != content {
 			t.Fatalf("%s: expected the comment as body, got %q", tc.name, items[0].Body.String)
+		}
+	}
+}
+
+func TestNotification_CommentSilentMemberMention(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+	router := NewRouter(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil)
+
+	quietEmail := "quiet-mention@example.invalid"
+	notifyEmail := "notify-mention@example.invalid"
+	subscriberEmail := "unmentioned-subscriber@example.invalid"
+	quiet := createNotificationMember(t, quietEmail)
+	notify := createNotificationMember(t, notifyEmail)
+	subscriber := createNotificationMember(t, subscriberEmail)
+	t.Cleanup(func() {
+		cleanupTestUser(t, quietEmail)
+		cleanupTestUser(t, notifyEmail)
+		cleanupTestUser(t, subscriberEmail)
+	})
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, issueID)
+		cleanupTestIssue(t, issueID)
+	})
+	addTestSubscriber(t, issueID, "member", quiet, "commenter")
+	addTestSubscriber(t, issueID, "member", subscriber, "commenter")
+
+	content := fmt.Sprintf("[@Jamie](mention://member/%s) [@Alex](mention://member/%s) please look", strings.ToUpper(quiet), notify)
+	body, err := json.Marshal(map[string]any{
+		"content": content,
+		// Unmentioned IDs cannot opt other recipients out.
+		"suppress_member_ids": []string{quiet, subscriber},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	var saved handler.CommentResponse
+	testutil.Call(t, router.ServeHTTP, req).Want(http.StatusCreated).JSON(&saved)
+	if saved.Content != content {
+		t.Fatalf("want the original mentions in the saved comment, got %q", saved.Content)
+	}
+	if items := inboxItemsForRecipient(t, queries, quiet); len(items) > 0 {
+		t.Fatalf("quiet recipient got %d notifications", len(items))
+	}
+	for recipient, want := range map[string]string{notify: "mentioned", subscriber: "new_comment"} {
+		if items := inboxItemsForRecipient(t, queries, recipient); len(items) != 1 || items[0].Type != want {
+			t.Errorf("recipient %s: expected one %s notification, got %v", recipient, want, items)
 		}
 	}
 }
