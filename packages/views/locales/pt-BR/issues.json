@@ -630,6 +630,7 @@
   "timeline": {
     "loading": "Carregando...",
     "jump_to_latest": "Ir para o mais recente",
+    "back_to_top": "Voltar ao topo",
     "new_comments_one": "{{count}} novo comentário",
     "new_comments_other": "{{count}} novos comentários"
   },
