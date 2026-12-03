@@ -299,14 +299,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const isMobile = useIsMobile();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
-  // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
-  // project opens on the tab this person last left it on.
+  // An explicit tab wins and is remembered. A saved view link needs the Issues tab.
   const tabParam = router.searchParams.get("tab");
+  const viewTab = router.searchParams.get("view") ? "issues" : undefined;
   const rememberedTab = useProjectTabStore((s) => s.lastTab[projectId]);
   const rememberTab = useProjectTabStore((s) => s.remember);
   const tab: ProjectTab = isProjectTab(tabParam)
     ? tabParam
-    : defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
+    : viewTab ?? defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
   useEffect(() => {
     if (isProjectTab(tabParam)) rememberTab(projectId, tabParam);
   }, [projectId, tabParam, rememberTab]);

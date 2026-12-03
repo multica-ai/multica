@@ -404,6 +404,14 @@ describe("ProjectDetail tabs", () => {
     expect(useProjectTabStore.getState().lastTab["project-1"]).toBe("issues");
   });
 
+  it("opens a saved view in Issues even when the project is empty", () => {
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, issue_count: 0, done_count: 0 });
+    renderProjectDetail("view=saved-view-1");
+
+    expect(screen.getByTestId("issue-view-header")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues/ })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("switches tabs through the URL", async () => {
     renderProjectDetail();
     await userEvent.click(screen.getByRole("tab", { name: /Issues/ }));
