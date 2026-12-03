@@ -519,7 +519,37 @@ type DaemonHeartbeatRequestPayload struct {
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
+	// Disk is the daemon's disk pressure state for the filesystem holding its
+	// workspaces root. Omitted by daemons without the guard, with the guard
+	// disabled, or before its first successful check.
+	Disk *DaemonDiskStatus `json:"disk,omitempty"`
 }
+
+// Daemon disk pressure levels. The daemon claims no tasks unless the level is
+// ok; at critical it also stops the running tasks of the source using the most
+// disk.
+const (
+	DaemonDiskLevelOK       = "ok"
+	DaemonDiskLevelLow      = "low"
+	DaemonDiskLevelCritical = "critical"
+)
+
+// DaemonDiskStatus is a heartbeat's disk pressure report. Free and total
+// space are reported only while the level is not ok, and free space is
+// rounded down to DaemonDiskFreeReportGranularity, so a report changes rarely
+// and the server can store it only when it does. A zero threshold means that
+// level is disabled.
+type DaemonDiskStatus struct {
+	Level                  string `json:"level"`
+	FreeBytes              uint64 `json:"free_bytes,omitempty"`
+	TotalBytes             uint64 `json:"total_bytes,omitempty"`
+	LowThresholdBytes      uint64 `json:"low_threshold_bytes"`
+	CriticalThresholdBytes uint64 `json:"critical_threshold_bytes"`
+}
+
+// DaemonDiskFreeReportGranularity is the step free space is rounded down to in
+// a DaemonDiskStatus.
+const DaemonDiskFreeReportGranularity = uint64(100) << 20
 
 // DaemonHeartbeatAckPayload is the server's reply to DaemonHeartbeatRequestPayload.
 // JSON shape mirrors the HTTP heartbeat response so daemon code can decode either.
