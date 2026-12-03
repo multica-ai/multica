@@ -224,10 +224,12 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
-	InboxReads             *inboxread.Guard
-	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
-	Queries                *db.Queries
-	ReadSelector           *dbreader.Selector
+	InboxReads   *inboxread.Guard
+	InboxTrimmer *inbox.Trimmer // nil leaves inboxes untrimmed
+	Queries      *db.Queries
+	ReadSelector *dbreader.Selector
+	// ReadWatermark is nil without a replica; see dbreader.WatermarkGate.
+	ReadWatermark          *dbreader.WatermarkGate
 	DB                     dbExecutor
 	TxStarter              txStarter
 	Hub                    *realtime.Hub

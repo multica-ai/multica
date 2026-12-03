@@ -29,11 +29,17 @@ type Business struct {
 }
 
 var (
-	BusinessDashboard        = Business{label: "dashboard"}
-	BusinessDaemonWorkspaces = Business{label: "daemon_workspaces"}
-	BusinessGitHubPRRefresh  = Business{label: "github_pr_refresh"}
-	BusinessIssueSearch      = Business{label: "issue_search"}
-	businessUnknown          = Business{label: "unknown"}
+	BusinessDashboard         = Business{label: "dashboard"}
+	BusinessDaemonWorkspaces  = Business{label: "daemon_workspaces"}
+	BusinessGitHubPRRefresh   = Business{label: "github_pr_refresh"}
+	BusinessIssueSearch       = Business{label: "issue_search"}
+	BusinessIssueTable        = Business{label: "issue_table"}
+	BusinessAgentTasks        = Business{label: "agent_tasks"}
+	BusinessIssueTaskRuns     = Business{label: "issue_task_runs"}
+	BusinessInbox             = Business{label: "inbox"}
+	BusinessAgentTaskSnapshot = Business{label: "agent_task_snapshot"}
+	BusinessChatSessions      = Business{label: "chat_sessions"}
+	businessUnknown           = Business{label: "unknown"}
 )
 
 type Consistency string
