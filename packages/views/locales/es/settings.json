@@ -1077,6 +1077,9 @@
     "usage_help": "Uso"
   },
   "workspace": {
+    "feishu_issue_topic_section": "Feishu",
+    "feishu_issue_topic_label": "Agrupar respuestas por tema de la tarea",
+    "feishu_issue_topic_description": "Crea un tema para cada tarea creada en Feishu. El agente conectado responde en ese tema en chats privados y de grupo.",
     "section_general": "Detalles del espacio de trabajo",
     "logo_label": "Logo del espacio de trabajo",
     "change_logo_aria": "Cambiar logo del espacio de trabajo",

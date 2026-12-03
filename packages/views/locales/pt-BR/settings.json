@@ -1077,6 +1077,9 @@
     "usage_help": "Uso"
   },
   "workspace": {
+    "feishu_issue_topic_section": "Feishu",
+    "feishu_issue_topic_label": "Agrupar respostas por tópico da tarefa",
+    "feishu_issue_topic_description": "Crie um tópico para cada tarefa criada no Feishu. O agente conectado responde nesse tópico em conversas diretas e em grupo.",
     "section_general": "Detalhes do espaço de trabalho",
     "logo_label": "Logo do espaço de trabalho",
     "change_logo_aria": "Alterar logo do espaço de trabalho",

@@ -1067,6 +1067,9 @@
     "usage_help": "使用方法"
   },
   "workspace": {
+    "feishu_issue_topic_section": "飛書",
+    "feishu_issue_topic_label": "按 Issue 歸組到話題",
+    "feishu_issue_topic_description": "在飛書私聊或群聊中建立的任務各有一個話題，已連線的代理會在該話題中回覆。",
     "section_general": "工作區資訊",
     "logo_label": "工作區圖示",
     "change_logo_aria": "更換工作區圖示",

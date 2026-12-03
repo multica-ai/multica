@@ -1097,6 +1097,9 @@
     "usage_help": "Использование"
   },
   "workspace": {
+    "feishu_issue_topic_section": "Feishu",
+    "feishu_issue_topic_label": "Группировать ответы по темам задач",
+    "feishu_issue_topic_description": "Для каждой задачи, созданной в Feishu, создаётся тема. Подключённый агент отвечает в этой теме в личных и групповых чатах.",
     "section_general": "Данные рабочего пространства",
     "logo_label": "Логотип рабочего пространства",
     "change_logo_aria": "Изменить логотип рабочего пространства",
