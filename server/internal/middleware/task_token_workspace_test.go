@@ -101,14 +101,18 @@ func (r fakeRow) Scan(dest ...any) error {
 
 func TestAuth_TaskTokenLookupFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		lookupErr  error
-		wantStatus int
-		wantBody   string
+		name          string
+		lookupErr     error
+		cancelRequest bool
+		wantStatus    int
+		wantBody      string
 	}{
-		{"no active token", fmt.Errorf("lookup: %w", pgx.ErrNoRows), http.StatusUnauthorized, `{"error":"invalid token"}`},
-		{"database timeout", context.DeadlineExceeded, http.StatusServiceUnavailable, `{"error":"task token lookup unavailable"}`},
-		{"database connection error", errors.New("database connection reset"), http.StatusServiceUnavailable, `{"error":"task token lookup unavailable"}`},
+		{"no active token", fmt.Errorf("lookup: %w", pgx.ErrNoRows), false, http.StatusUnauthorized, `{"error":"invalid token"}`},
+		{"database timeout", context.DeadlineExceeded, false, http.StatusServiceUnavailable, `{"error":"task token lookup unavailable"}`},
+		{"database connection error", errors.New("database connection reset"), false, http.StatusServiceUnavailable, `{"error":"task token lookup unavailable"}`},
+		// A client that disconnects mid-lookup is not a server failure:
+		// report 499 so the request log and 5xx metrics stay clean.
+		{"client closed request", fmt.Errorf("lookup: %w", context.Canceled), true, StatusClientClosedRequest, ``},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := Auth(db.New(&fakeTaskTokenDB{t: t, lookupErr: tc.lookupErr}), nil, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -116,6 +120,11 @@ func TestAuth_TaskTokenLookupFailure(t *testing.T) {
 			}))
 			req := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
 			req.Header.Set("Authorization", "Bearer "+ttTestToken)
+			if tc.cancelRequest {
+				ctx, cancel := context.WithCancel(req.Context())
+				cancel()
+				req = req.WithContext(ctx)
+			}
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 			if rr.Code != tc.wantStatus || strings.TrimSpace(rr.Body.String()) != tc.wantBody {

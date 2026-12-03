@@ -136,6 +136,10 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 						http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
 						return
 					}
+					if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
+						w.WriteHeader(StatusClientClosedRequest)
+						return
+					}
 					slog.Warn("auth: task token lookup unavailable", "path", r.URL.Path, "error", err)
 					http.Error(w, `{"error":"task token lookup unavailable"}`, http.StatusServiceUnavailable)
 					return
