@@ -224,3 +224,25 @@ func TestBriefClosedRulePicksByCategory(t *testing.T) {
 		}
 	}
 }
+
+// TestBriefDuplicateIsAlwaysCancelled pins duplicates outside the "closed
+// status that fits" choice: --duplicate-of accepts only `cancelled`, so a
+// brief that let a custom closed status such as `duplicate` fit would send
+// the agent into a rejected write or an unlinked cancel (MUL-10467).
+func TestBriefDuplicateIsAlwaysCancelled(t *testing.T) {
+	t.Parallel()
+	catalog := []IssueStatusForEnv{{Key: "duplicate", Name: "Duplicate", Category: "closed"}}
+	for name, ctx := range map[string]TaskContextForEnv{
+		"built-in":   {IssueID: "issue-1"},
+		"catalog":    {IssueID: "issue-1", IssueStatuses: catalog},
+		"status map": {IssueID: "issue-1", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IssueStatuses: catalog},
+	} {
+		out := buildMetaSkillContent("claude", ctx)
+		if !strings.Contains(out, issueStatusDuplicateRule) {
+			t.Errorf("%s: brief missing the duplicate rule\n---\n%s", name, out)
+		}
+		if strings.Contains(out, "not reproducible, a duplicate") {
+			t.Errorf("%s: brief still lets a duplicate pick a closed status that fits\n---\n%s", name, out)
+		}
+	}
+}

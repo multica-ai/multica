@@ -102,7 +102,7 @@ MULTICA_LARK_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 openssl rand -base64 32
 ```
 
-重啟 API 服務後，再從 AI 代理的 **訊息渠道** 頁面連線 Bot。該金鑰需要長期儲存：更換或丟失後，已有憑據無法解密，需要重新連線。
+重啟 API 服務後，再從 AI 代理的 **訊息渠道** 頁面連線 Bot。該金鑰需要長期儲存：如果丟失或直接替換，已有憑據無法解密，需要重新連線。如需不停機輪換且不中斷已有連線，可將舊金鑰配置到 `MULTICA_LARK_SECRET_KEY_PREVIOUS` 並使用 `server/cmd/rekey_secrets` 重加密已儲存記錄，詳見[環境變數](/environment-variables#external-integrations)。
 
 `MULTICA_LARK_HTTP_BASE_URL` 和 `MULTICA_LARK_CALLBACK_BASE_URL` 只用於代理、測試等特殊部署，正常情況下不需要設定。
 

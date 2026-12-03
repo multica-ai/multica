@@ -86,6 +86,32 @@ Multica は現在、次のコマンドを検出します。
 次のツールは、ログインのほかに追加の設定が必要です。
 
 <Accordions type="multiple">
+<Accordion title="Amp" id="amp">
+
+デーモンを実行するマシンに最新の [Amp CLI](https://ampcode.com/docs/cli) をインストールしてください。Amp は macOS、Linux、および WSL 経由の Windows に対応しています（Windows では WSL 内でデーモンを起動してください）。公式の非対話実行ガイドに従い、デーモンまたはエージェントの環境に Amp のアクセストークン `AMP_API_KEY` を設定します。対話ログインや保存済みログインセッションだけでは本アダプターでは起動できません。認証情報はプロンプトやカスタム引数に含めないでください。
+
+検出後、エージェント作成時に Amp ランタイムを選んでタスクを割り当てます。`MULTICA_AMP_PATH` で実行ファイルを上書きできます。モデル欄を空にすると Amp の既定が使われ、`high` のような Amp の **モード** を指定することもできます。`MULTICA_AMP_MODEL` でデーモンの既定モードを設定でき、基盤モデルは Amp が管理します。`MULTICA_AMP_ARGS` とエージェントのカスタム引数は `--settings-file`、`--features`、`--fast`、`--plugin-ready-timeout <秒>`、`--timings`、`--visibility`、`--label`、`--no-archive-after-execute` を受け付けます。
+
+Multica は `amp --execute --stream-json --executor local` を実行し、標準入力からプロンプトを渡し、保存済みのスレッド ID だけを再開します。Amp は `AGENTS.md` を読み込み、`.agents/skills/` からプロジェクトスキルを検出します。MCP は Amp 側で設定してください。Multica 管理の MCP、実行中の追加メッセージ、`max_turns`、orb、リモートランナーには対応していません。実行時間はタスクのタイムアウトで制限します。プロトコル、モード、実行先の上書きオプションは除外され、余分なプロンプト、サブコマンド、未検証オプションは起動前にエラーになります。
+
+未インストール、`AMP_API_KEY` の未設定、起動エラーは失敗として報告されます。認証エラーの場合は実行環境のアクセストークンを差し替えてください。最終回答として公開されるのは成功の終端 `result` のみで、正常終了やアシスタントの `end_turn` だけでは成功になりません。終端結果の受信後、Amp には後処理のため最大 10 秒の猶予が与えられます。その後 Multica がプロセスを停止しても最終回答は保持されて警告が記録されますが、猶予期間中にゼロ以外の終了コードが観測された場合は失敗になります。Amp が報告した権限拒否は実行記録に警告として表示されます。無人実行で許可済みのコマンドが拒否される場合は、実行マシンの Amp 設定にある `amp.permissions` を確認してください。キャンセルとタイムアウトは配下のローカルプロセスツリーを終了し、取得済みのスレッド ID を保持します。[Amp のバックグラウンドサブエージェント](https://ampcode.com/docs/cli/streaming-json)は CLI 終了後も Amp サービス上で動き続ける場合があり、このアダプターからリモートキャンセルはできません。厳密なキャンセルが必要な場合は非同期サブエージェントを避け、保存された Amp スレッドで残りの作業を確認してください。
+
+</Accordion>
+<Accordion title="Factory Droid" id="droid">
+
+[公式手順](https://docs.factory.com/droid-exec/overview)に従ってネイティブの Droid CLI をインストールしてください。Multica は macOS、Windows、glibc ベースの Linux 上で Droid 1.8.0 以降をサポートします（Alpine は非対応）。`droid` でサインインするか、デーモン環境またはエージェントのカスタム環境に `FACTORY_API_KEY` を設定してください。認証情報はプロンプトやカスタム引数に含めないでください。
+
+デーモンが `droid` を検出したら、エージェント作成時に Droid ランタイムを選んでタスクを割り当てます。実行中はアシスタントとツールの出力がストリーミングされ、完了後に最終回答が公開されます。モデルは Multica でモデル ID を指定しない限り Droid の既定が使われます。デーモン側の上書き変数は `MULTICA_DROID_PATH`、`MULTICA_DROID_MODEL`、`MULTICA_DROID_ARGS` です。推論の強さはカスタム引数（例：`--reasoning-effort high`）で指定できます。
+
+実行には `droid exec --output-format stream-json --auto high` を使用し、`AGENTS.md` を読み込み、`.factory/skills/` からスキルを検出します。同じ作業ディレクトリでの継続実行では保存済みのセッション ID を引き継ぎます。Droid がセッションを確定する前またはツールを呼び出す前に継続が失敗した場合、Multica は新しいセッションで 1 回だけ再試行することがあります。認証エラーやネットワークエラーでは既存セッションを保持し、自動再試行しません。
+
+カスタム引数では Droid のツールフィルタ、スペックモード設定、`--settings`、セッションタグ、`--disable-builtin-skills` も利用できます。MCP、フック、プラグイン、カスタム Droid、BYOK モデルは Droid 側で設定してください。Multica はそれらの設定管理や Mission オーケストレーション、実行中の追加メッセージ、`max_turns` には対応していません。実行時間はタスクのタイムアウトで制限します。プロトコル、作業ディレクトリ、モデル、セッション、Mission の上書きオプションはカスタム引数から除外され、不明なオプションや余分な位置プロンプトは起動前に拒否されます。ネイティブの `stream-json` 出力に対応しており、非推奨の `stream-json` 入力モードは使用しません。
+
+`--auto high` でも Droid のコマンドポリシーによってタスクが拒否される場合があります。失敗までに完了した編集内容は作業ツリーに残ります。無人タスクを割り当てる前に、[公式の権限ルールコマンド](https://docs.factory.com/autonomy-and-safety/permission-rules)で実行マシンのポリシーを確認してください。
+
+Droid が見つからない場合は、デーモンを実行するマシンにインストールするか、`MULTICA_DROID_PATH` にネイティブ実行ファイルのパスを指定してください。認証に失敗した場合は再サインインするか、実行環境の API キーを差し替えてください。権限・プロバイダー・プロトコルのエラーは失敗として報告され、キャンセルとタイムアウトは配下のプロセスツリーを終了してそれぞれの最終状態を記録します。完了イベントのない正常終了も失敗扱いとなり、途中の説明テキストが最終結果として公開されることはありません。
+
+</Accordion>
 <Accordion title="CodeArts" id="codearts">
 
 TUI だけでなく、`codearts run --model provider/model "OK とだけ返してください"` で非対話モードを確認してください。現在の CodeArts CLI では、カスタム provider が TUI で動作しても、`run`、`models`、`serve` には引き続き [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html) が必要な場合があります。Multica は `~/.codeartsdoer/codearts_cli.json` または `.jsonc` からカスタムモデルを検出できますが、実行には `codearts run` を使用するため、その認証要件に従います。
@@ -110,6 +136,11 @@ Node.js 20+ をインストールして `npm install -g @deepseek-ai/dsh` を実
 プローブが、インストール済みの DSH と要件が合わないため `@multica-ai/dsh-runtime` を読み込まなかったと報告した場合は、マニフェストをバックアップし、Multica ブリッジを互換性のあるビルドに更新してください。更新後に `dsh --profile multica --probe` を再実行します。
 
 デーモンは `dsh --profile multica --probe` が成功した場合のみ DeepSeek Harness を登録します。`/health` の診断では、プロファイルの欠落、確認済みの手動修復、プロトコルの非互換、プローブの一時的な利用不可を区別します。起動失敗時には、検出した CLI バージョン、マニフェストの場所、取得できた機密情報を除去した診断出力を示します。
+
+</Accordion>
+<Accordion title="Devin CLI" id="devin-cli">
+
+Devin はクラウドの Devin VM ではなく、`devin acp` 経由でローカル実行されます。先に `devin auth login` を実行してください。Multica は ACP の `agentInfo.version`（`0.0.0-dev` の場合があります）ではなく、バイナリ自体のバージョンを確認します。
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

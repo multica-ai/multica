@@ -47,7 +47,7 @@ Multica 參考騰訊 [OpenClaw Weixin 外掛](https://github.com/Tencent/opencla
 openssl rand -base64 32
 ```
 
-將結果配置為 API 服務的 `MULTICA_WEIXIN_SECRET_KEY`，然後重新啟動服務。所有副本使用相同金鑰，並與部署金鑰和備份一起妥善儲存。更換金鑰會導致原憑據無法解密，需要重新連接機器人。未配置時不開放連線入口，Docker Compose 已傳遞此變數。
+將結果配置為 API 服務的 `MULTICA_WEIXIN_SECRET_KEY`，然後重新啟動服務。未配置時不開放連線入口，Docker Compose 已傳遞此變數。所有副本使用相同金鑰，並與部署金鑰和備份一起妥善儲存。丟失或直接替換金鑰會導致原憑據無法解密，需要重新連接機器人；如需不停機輪換且不中斷已有連線，可將舊金鑰配置到 `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` 並使用 `server/cmd/rekey_secrets` 重加密已儲存記錄，詳見[環境變數](/environment-variables#external-integrations)。
 
 API 服務需要透過 HTTPS 存取 `ilinkai.weixin.qq.com`、微信返回的 `*.weixin.qq.com` 區域位址和 `novac2c.cdn.weixin.qq.com`。無需公網 webhook 或入站通道。瀏覽器只接收 QR 碼顯示內容及狀態；機器人憑據和回覆上下文在伺服器端加密儲存。
 

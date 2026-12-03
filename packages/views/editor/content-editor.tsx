@@ -303,7 +303,8 @@ type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 interface ContentEditorRef {
   getMarkdown: () => string;
   clearContent: () => void;
-  focus: () => void;
+  /** Focus the editor; `"end"` also moves the caret past the last character. */
+  focus: (position?: "end") => void;
   /**
    * Focus and place the caret at the document position under the given
    * viewport coordinates. Used by readonly-first hosts so the click that
@@ -771,7 +772,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // after typing `1.`) parses into a caretless, schema-invalid item;
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
-        lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        // The watermark only gates emitting and syncing `value`, which a
+        // shared document does without; serializing it here was a pass over
+        // the whole document on every open.
+        if (!collaboration) lastEmittedRef.current = normalizeEditorMarkdown(ed);
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
@@ -1045,8 +1049,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // start (0 clamps to the first text position).
         editor.commands.setTextSelection(0);
       },
-      focus: () => {
-        if (editor) editor.commands.focus();
+      focus: (position?: "end") => {
+        if (editor) editor.commands.focus(position);
         // Editor not mounted yet — defer the focus to `onCreate`.
         else focusOnReadyRef.current = true;
       },

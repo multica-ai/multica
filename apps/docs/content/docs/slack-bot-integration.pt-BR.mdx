@@ -204,7 +204,7 @@ Gere uma assim:
 openssl rand -base64 32
 ```
 
-Reinicie o servidor de API e depois conecte o app do Slack. Guarde essa chave de forma permanente: se ela for rotacionada ou perdida, os tokens existentes não poderão mais ser descriptografados e o bot precisará ser reconectado.
+Reinicie o servidor de API e depois conecte o app do Slack. Guarde essa chave de forma permanente: se ela for perdida ou substituída diretamente, os tokens existentes não poderão mais ser descriptografados e o bot precisará ser reconectado. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_SLACK_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 Os links de vínculo de conta usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN` quando não definida; ela deve apontar para um endereço do Multica acessível aos membros.
 

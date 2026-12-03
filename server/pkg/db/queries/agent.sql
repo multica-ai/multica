@@ -2696,12 +2696,29 @@ ORDER BY atq.agent_id, bucket;
 -- ties or is NULL — plain completed_at DESC returned an arbitrary row there.
 -- Deferred wakeup retries also remain visible as queued work.
 --
--- Both halves JOIN / scan agent because agent_task_queue has no workspace_id.
+-- The active and deferred-wakeup rows are separate UNION ALL branches, not one
+-- OR. With the OR, the planner cannot use agent_id as the index condition per
+-- workspace agent; it instead builds a BitmapOr over every active row (a scan
+-- of the whole idx_agent_task_queue_agent, where status is not the leading
+-- column) and every deferred row in the database, then hash-joins the result to
+-- this workspace's agents. That made each call cost grow with the whole table,
+-- not the workspace. As separate branches, each one is an
+-- (agent_id, status) index lookup per workspace agent. The status sets are
+-- disjoint, so UNION ALL cannot duplicate a row.
+--
+-- Every branch JOINs / scans agent because agent_task_queue has no workspace_id.
 SELECT atq.* FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
-  AND (atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
-    OR (atq.status='deferred' AND atq.context->>'wakeup_id' IS NOT NULL))
+  AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+
+UNION ALL
+
+SELECT atq.* FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND atq.status = 'deferred'
+  AND atq.context->>'wakeup_id' IS NOT NULL
 
 UNION ALL
 

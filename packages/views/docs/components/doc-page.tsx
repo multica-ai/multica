@@ -53,6 +53,7 @@ import {
   type ContentEditorRef,
 } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT, useTimeAgo } from "../../i18n";
@@ -68,15 +69,6 @@ import { MoveDialog } from "./move-dialog";
 import { DeleteDocDialog } from "./doc-tree";
 import { useCanDeleteDoc } from "./use-can-delete-doc";
 import { DocNotFound } from "./doc-not-found";
-import { DocsGate } from "./docs-gate";
-
-export function DocPage({ docId }: { docId: string }) {
-  return (
-    <DocsGate>
-      <DocPageContent docId={docId} />
-    </DocsGate>
-  );
-}
 
 /** How long the page waits for the doc's live session info before showing
  *  the doc without it. The two requests leave together, so this is rarely
@@ -116,7 +108,7 @@ function useLiveInfoSettled(docId: string): boolean {
   return settled;
 }
 
-function DocPageContent({ docId }: { docId: string }) {
+export function DocPage({ docId }: { docId: string }) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
@@ -196,6 +188,17 @@ function DocTitleInput({
   );
 }
 
+function DocBodySkeleton({ className }: { className?: string }) {
+  return (
+    <div className={cn("space-y-3", className)}>
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-11/12" />
+      <Skeleton className="h-4 w-4/5" />
+      <Skeleton className="h-4 w-2/3" />
+    </div>
+  );
+}
+
 /**
  * The editor's frame while the doc loads: the header and reading column sit
  * where the loaded page puts them, so nothing moves when the content lands.
@@ -250,12 +253,7 @@ function DocPageSkeleton({
                 <Skeleton className="size-4 rounded-full" />
                 <Skeleton className="h-3.5 w-40" />
               </div>
-              <div className="space-y-3">
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-11/12" />
-                <Skeleton className="h-4 w-4/5" />
-                <Skeleton className="h-4 w-2/3" />
-              </div>
+              <DocBodySkeleton />
             </>
           )}
         </div>
@@ -581,7 +579,15 @@ function DocEditor({ doc }: { doc: Doc }) {
               >
                 {!solo ? (
                   <>
-                    {!showLiveEditor && <ReadonlyContent content={doc.content} className="min-h-80" />}
+                    {!showLiveEditor &&
+                      // A doc too long to format would stand in as its raw
+                      // text: nothing like what the editor then shows, and a
+                      // layout of all of it while the editor is loading.
+                      (rendersAsPlainText(doc.content) ? (
+                        <DocBodySkeleton className="min-h-80" />
+                      ) : (
+                        <ReadonlyContent content={doc.content} className="min-h-80" />
+                      ))}
                     {live?.ready && (
                       <div hidden={!showLiveEditor}>
                         <ContentEditor
