@@ -1263,7 +1263,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	// Search results are display data, so a lagging replica may serve them.
 	// Each attempt collects its own rows: a fallback to primary must not
 	// append to rows a failed replica attempt already scanned.
-	results, err := replicaReadTx(ctx, h, dbreader.BusinessIssueSearch, func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
+	results, err := replicaReadTx(ctx, h, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
 		var results []searchResult
 		err := runSearchQuery(ctx, starter, sqlQuery, args, func(rows pgx.Rows) error {
 			for rows.Next() {

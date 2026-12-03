@@ -3,8 +3,11 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -122,11 +125,31 @@ func TestIssueSearchReadsFromReplica(t *testing.T) {
 	replica.want(t, 0, 1)
 }
 
+type stubProgress struct {
+	caughtUpTo time.Time
+}
+
+func (p stubProgress) CaughtUpTo() (time.Time, bool) { return p.caughtUpTo, true }
+
+// useWatermarkGate routes testHandler's write-triggered reads through a gate
+// whose replica has caught up to caughtUpTo.
+func useWatermarkGate(t *testing.T, mode dbreader.WatermarkMode, caughtUpTo time.Time) {
+	t.Helper()
+	previous := testHandler.ReadWatermark
+	testHandler.ReadWatermark = dbreader.NewWatermarkGate(stubProgress{caughtUpTo: caughtUpTo}, mode, nil)
+	t.Cleanup(func() { testHandler.ReadWatermark = previous })
+}
+
+func withReadAfter(req *http.Request, watermark time.Time) *http.Request {
+	req.Header.Set(HeaderReadAfter, strconv.FormatInt(watermark.UnixMilli(), 10))
+	return req
+}
+
 // The client refetches these lists right after a write (its own mutation or a
-// realtime event). A replica that has not replayed that write would answer with
-// the old state and the client would keep it, so they must not reach the
-// replica even when one is configured.
-func TestWriteTriggeredReadsStayOnPrimary(t *testing.T) {
+// realtime event). They may use the replica only when it holds every write the
+// request's watermark covers; otherwise a refetch could read the old state and
+// the client would keep it.
+func TestWriteTriggeredReadsFollowWatermark(t *testing.T) {
 	replica := useCountingReplica(t)
 
 	agentID := createHandlerTestAgent(t, "ReplicaRouting", []byte("[]"))
@@ -137,41 +160,131 @@ func TestWriteTriggeredReadsStayOnPrimary(t *testing.T) {
 		"issue_id":   issueID,
 	})
 
-	for _, call := range []struct {
-		name string
-		run  func(t *testing.T)
+	type endpoint struct {
+		name    string
+		handler http.HandlerFunc
+		request func() *http.Request
+		// What a replica read of this endpoint sends to the replica.
+		replicaQueries, replicaBegins int64
+	}
+	endpoints := []endpoint{
+		{"issue table rows", testHandler.ListIssueTableRows, issueTableRowsTestRequest, 0, 1},
+		{"agent tasks with usage", testHandler.ListAgentTasks, func() *http.Request {
+			return withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil), "id", agentID)
+		}, 2, 0},
+		{"issue task runs", testHandler.ListTasksByIssue, func() *http.Request {
+			return withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
+		}, 2, 0},
+		{"agent task snapshot", testHandler.ListWorkspaceAgentTaskSnapshot, func() *http.Request {
+			return newRequest(http.MethodGet, "/api/agent-task-snapshot", nil)
+		}, 1, 0},
+		{"all chat sessions", testHandler.ListChatSessions, func() *http.Request {
+			return withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/chat/sessions?status=all", nil))
+		}, 1, 0},
+	}
+	for _, inbox := range []struct{ path string }{{"/api/inbox"}, {"/api/inbox/snoozed"}, {"/api/inbox/archived/page"}} {
+		handler := map[string]http.HandlerFunc{
+			"/api/inbox":               testHandler.ListInbox,
+			"/api/inbox/snoozed":       testHandler.ListSnoozedInbox,
+			"/api/inbox/archived/page": testHandler.ListArchivedInboxPage,
+		}[inbox.path]
+		path := inbox.path
+		endpoints = append(endpoints, endpoint{path, inboxWorkspaceHandler(handler), func() *http.Request {
+			return inboxRequest(http.MethodGet, path, testWorkspaceID)
+		}, 0, 1})
+	}
+
+	now := time.Now()
+	for _, tc := range []struct {
+		name       string
+		mode       dbreader.WatermarkMode
+		caughtUpTo time.Time
+		watermark  *time.Time
+		onReplica  bool
 	}{
-		{"issue table rows", func(t *testing.T) {
-			testutil.Call(t, testHandler.ListIssueTableRows, issueTableRowsTestRequest()).Want(http.StatusOK)
-		}},
-		{"agent tasks with usage", func(t *testing.T) {
-			req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil), "id", agentID)
-			testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK)
-		}},
-		{"issue task runs", func(t *testing.T) {
-			req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
-			testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK)
-		}},
-		{"agent task snapshot", func(t *testing.T) {
-			testutil.Call(t, testHandler.ListWorkspaceAgentTaskSnapshot, newRequest(http.MethodGet, "/api/agent-task-snapshot", nil)).Want(http.StatusOK)
-		}},
-		{"all chat sessions", func(t *testing.T) {
-			req := withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/chat/sessions?status=all", nil))
-			testutil.Call(t, testHandler.ListChatSessions, req).Want(http.StatusOK)
-		}},
-		{"inbox", func(t *testing.T) {
-			testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID)).Want(http.StatusOK)
-		}},
-		{"inbox unread summary", func(t *testing.T) {
-			testutil.Call(t, inboxWorkspaceHandler(testHandler.UnreadInboxSummary), inboxRequest(http.MethodGet, "/api/inbox/unread-summary", testWorkspaceID)).Want(http.StatusOK)
-		}},
+		{"no watermark stays on primary", dbreader.WatermarkEnforce, now.Add(time.Hour), nil, false},
+		{"replica holding the watermark serves it", dbreader.WatermarkEnforce, now.Add(time.Hour), &now, true},
+		{"replica behind the watermark stays on primary", dbreader.WatermarkEnforce, now.Add(-time.Second), &now, false},
+		{"shadow mode stays on primary", dbreader.WatermarkShadow, now.Add(time.Hour), &now, false},
 	} {
-		t.Run(call.name, func(t *testing.T) {
-			replica.reset()
-			call.run(t)
-			replica.want(t, 0, 0)
+		t.Run(tc.name, func(t *testing.T) {
+			useWatermarkGate(t, tc.mode, tc.caughtUpTo)
+			for _, e := range endpoints {
+				t.Run(e.name, func(t *testing.T) {
+					replica.reset()
+					req := e.request()
+					if tc.watermark != nil {
+						req = withReadAfter(req, *tc.watermark)
+					}
+					testutil.Call(t, ReadWatermarkHeaders(e.handler).ServeHTTP, req).Want(http.StatusOK)
+					if tc.onReplica {
+						replica.want(t, e.replicaQueries, e.replicaBegins)
+					} else {
+						replica.want(t, 0, 0)
+					}
+				})
+			}
 		})
 	}
+}
+
+// One unread summary answers every request of an account that joined its
+// generation, whatever their watermarks, so it never uses the replica.
+func TestUnreadInboxSummaryStaysOnPrimary(t *testing.T) {
+	replica := useCountingReplica(t)
+	useWatermarkGate(t, dbreader.WatermarkEnforce, time.Now().Add(time.Hour))
+
+	req := withReadAfter(inboxRequest(http.MethodGet, "/api/inbox/unread-summary", testWorkspaceID), time.Now())
+	testutil.Call(t, ReadWatermarkHeaders(inboxWorkspaceHandler(testHandler.UnreadInboxSummary)).ServeHTTP, req).Want(http.StatusOK)
+	replica.want(t, 0, 0)
+}
+
+func TestReadWatermarkHeaders(t *testing.T) {
+	var gotReadAfter string
+	h := ReadWatermarkHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotReadAfter = dbreader.ReadAfter(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	t.Run("a write response is stamped after the handler runs", func(t *testing.T) {
+		before := time.Now().UnixMilli()
+		req := httptest.NewRequest(http.MethodPost, "/api/issues", nil)
+		req.Header.Set(HeaderReadAfter, "123")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		stamp, err := strconv.ParseInt(rec.Header().Get(HeaderWriteAt), 10, 64)
+		if err != nil || stamp < before {
+			t.Fatalf("%s = %q, want a Unix millisecond time >= %d", HeaderWriteAt, rec.Header().Get(HeaderWriteAt), before)
+		}
+		if gotReadAfter != "123" {
+			t.Fatalf("handler saw watermark %q, want 123", gotReadAfter)
+		}
+	})
+
+	t.Run("a read response is not stamped", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/issues", nil))
+		if got := rec.Header().Get(HeaderWriteAt); got != "" {
+			t.Fatalf("GET response %s = %q, want none", HeaderWriteAt, got)
+		}
+		if gotReadAfter != "" {
+			t.Fatalf("handler saw watermark %q without the header", gotReadAfter)
+		}
+	})
+
+	t.Run("a streamed write response is stamped before its first flush", func(t *testing.T) {
+		streaming := ReadWatermarkHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Fatalf("flush through the stamping writer: %v", err)
+			}
+		}))
+		rec := httptest.NewRecorder()
+		streaming.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/daemon/claim", nil))
+		if !rec.Flushed || rec.Header().Get(HeaderWriteAt) == "" {
+			t.Fatalf("flushed = %v, %s = %q; want a flushed, stamped response", rec.Flushed, HeaderWriteAt, rec.Header().Get(HeaderWriteAt))
+		}
+	})
 }
 
 // A replica that refuses connections must not fail issue search: the search

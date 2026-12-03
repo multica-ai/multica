@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -3241,9 +3242,14 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
-		PageLimit: int32(limit + 1),
+	// Run history is refetched as tasks change, so it follows the request's
+	// watermark; the access checks above stay on primary.
+	readConsistency := h.readAfterConsistency(r.Context(), dbreader.BusinessAgentTasks)
+	tasks, err := replicaRead(r.Context(), h, dbreader.BusinessAgentTasks, readConsistency, func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+		return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
+			AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+			PageLimit: int32(limit + 1),
+		})
 	})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -3634,7 +3640,9 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		return
 	}
 
-	tasks, err := h.Queries.ListWorkspaceAgentTaskSnapshot(r.Context(), parseUUID(workspaceID))
+	tasks, err := replicaRead(r.Context(), h, dbreader.BusinessAgentTaskSnapshot, h.readAfterConsistency(r.Context(), dbreader.BusinessAgentTaskSnapshot), func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+		return q.ListWorkspaceAgentTaskSnapshot(ctx, parseUUID(workspaceID))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return

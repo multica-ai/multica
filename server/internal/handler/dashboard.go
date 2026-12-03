@@ -63,7 +63,7 @@ func dashboardRead[P, T any](
 	query func(*db.Queries, context.Context, P) (T, error),
 	params P,
 ) (T, error) {
-	return replicaRead(ctx, h, dbreader.BusinessDashboard, func(ctx context.Context, q *db.Queries) (T, error) {
+	return replicaRead(ctx, h, dbreader.BusinessDashboard, dbreader.EventualConsistency, func(ctx context.Context, q *db.Queries) (T, error) {
 		return query(q, ctx, params)
 	})
 }

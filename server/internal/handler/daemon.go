@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -6766,7 +6767,12 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	} else if activeOnly {
 		tasks, err = h.Queries.ListActiveTasksByIssue(r.Context(), issue.ID)
 	} else {
-		tasks, err = h.Queries.ListTasksByIssue(r.Context(), issue.ID)
+		// The full execution log follows the request's watermark. Coordination
+		// reads (the active-only and subtree branches) stay on primary.
+		consistency := h.readAfterConsistency(r.Context(), dbreader.BusinessIssueTaskRuns)
+		tasks, err = replicaRead(r.Context(), h, dbreader.BusinessIssueTaskRuns, consistency, func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+			return q.ListTasksByIssue(ctx, issue.ID)
+		})
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tasks")
@@ -6861,7 +6867,10 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 		return
 	}
 
-	rows, err := h.Queries.ListIssueTaskUsage(ctx, issueID)
+	consistency := h.readAfterConsistency(ctx, dbreader.BusinessIssueTaskRuns)
+	rows, err := replicaRead(ctx, h, dbreader.BusinessIssueTaskRuns, consistency, func(ctx context.Context, q *db.Queries) ([]db.ListIssueTaskUsageRow, error) {
+		return q.ListIssueTaskUsage(ctx, issueID)
+	})
 	if err != nil || len(rows) == 0 {
 		return
 	}
@@ -6884,9 +6893,12 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 		return nil
 	}
 
-	rows, err := h.Queries.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-		AgentID: agentID,
-		TaskIds: taskIDs,
+	consistency := h.readAfterConsistency(ctx, dbreader.BusinessAgentTasks)
+	rows, err := replicaRead(ctx, h, dbreader.BusinessAgentTasks, consistency, func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
+		return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
+			AgentID: agentID,
+			TaskIds: taskIDs,
+		})
 	})
 	if err != nil {
 		return err
