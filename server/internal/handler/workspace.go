@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -1405,6 +1407,67 @@ func (h *Handler) purgeWorkspaceIssueFeed(ctx context.Context, workspaceID pgtyp
 	return nil
 }
 
+// workspaceDeleteSubscriptionActiveCode is the error code of a delete refused
+// because the workspace still has a subscription that will renew.
+const workspaceDeleteSubscriptionActiveCode = "workspace_subscription_active"
+
+// cloudSubscriptionDeleteGate is the part of Cloud's subscription summary that
+// decides whether a workspace may be deleted. Fields are pointers so a summary
+// that lacks one is told apart from one that says false.
+type cloudSubscriptionDeleteGate struct {
+	CancelAtPeriodEnd *bool `json:"cancel_at_period_end"`
+	AvailableActions  *struct {
+		Checkout *bool `json:"checkout"`
+	} `json:"available_actions"`
+}
+
+// refuseDeleteWithLiveSubscription writes a refusal and returns true when the
+// workspace has a paid subscription that is not set to cancel: deleting the
+// workspace would leave that subscription billing with nothing behind it, so the
+// owner cancels it first. Cloud offers an owner Checkout exactly when no
+// subscription is in effect (a no-card trial still offers it), and
+// cancel_at_period_end means the subscription ends on its own.
+//
+// Without Cloud or with workspace subscriptions off there is nothing to check.
+// When the summary cannot be read, deletion is refused as retryable rather than
+// risk deleting a workspace that is still being billed.
+func (h *Handler) refuseDeleteWithLiveSubscription(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
+	if h.CloudClient == nil || !h.CloudClient.Enabled() ||
+		!featureflags.BillingWorkspaceSubscriptionsEnabled(r.Context(), h.FeatureFlags) {
+		return false
+	}
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
+		Method:    http.MethodGet,
+		Path:      "/api/v1/subscriptions/" + workspaceID + "/summary",
+		UserID:    requestUserID(r),
+		RequestID: cloudRequestID(r),
+		Op:        "billing",
+	})
+	var gate cloudSubscriptionDeleteGate
+	switch {
+	case err != nil:
+	case resp.StatusCode != http.StatusOK:
+		err = fmt.Errorf("subscription summary answered %d", resp.StatusCode)
+	default:
+		err = json.Unmarshal(resp.Body, &gate)
+		if err == nil && (gate.CancelAtPeriodEnd == nil || gate.AvailableActions == nil || gate.AvailableActions.Checkout == nil) {
+			err = errors.New("subscription summary lacks cancel_at_period_end or available_actions.checkout")
+		}
+	}
+	if err != nil {
+		slog.Warn("workspace delete could not read the subscription summary",
+			append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+		writeError(w, http.StatusServiceUnavailable, "could not check this workspace's subscription, please try again")
+		return true
+	}
+	if !*gate.AvailableActions.Checkout && !*gate.CancelAtPeriodEnd {
+		writeErrorCode(w, http.StatusConflict, workspaceDeleteSubscriptionActiveCode,
+			"cancel this workspace's subscription before deleting the workspace")
+		return true
+	}
+	return false
+}
+
 // lockWorkspaceTaskOwners locks every row through which a task can belong to this
 // workspace.
 //
@@ -1459,6 +1522,9 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if requester.Role != "owner" {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return
+	}
+	if h.refuseDeleteWithLiveSubscription(w, r, uuidToString(requester.WorkspaceID)) {
 		return
 	}
 

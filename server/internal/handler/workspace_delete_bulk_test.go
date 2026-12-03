@@ -2,9 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 )
 
 type bulkDeleteFixture struct {
@@ -166,5 +171,105 @@ func TestDeleteWorkspace_InterruptedDeleteKeepsWorkspaceAndResumes(t *testing.T)
 	}
 	if issueExists {
 		t.Fatal("issue still exists after the second delete")
+	}
+}
+
+func subscriptionSummaryProxy(checkout, cancelAtPeriodEnd bool) *fakeCloudProxy {
+	body, _ := json.Marshal(map[string]any{
+		"cancel_at_period_end": cancelAtPeriodEnd,
+		"available_actions":    map[string]any{"checkout": checkout, "portal": true},
+	})
+	return &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: body}}
+}
+
+func TestDeleteWorkspace_SubscriptionGate(t *testing.T) {
+	if testPool == nil {
+		t.Skip("DATABASE_URL not set; skipping live-Postgres workspace delete test")
+	}
+
+	cases := []struct {
+		name        string
+		flag        bool
+		proxy       *fakeCloudProxy
+		wantStatus  int
+		wantCode    string
+		wantCalled  bool
+		wantDeleted bool
+	}{
+		{
+			name:       "a subscription that renews refuses the delete",
+			flag:       true,
+			proxy:      subscriptionSummaryProxy(false, false),
+			wantStatus: http.StatusConflict, wantCode: workspaceDeleteSubscriptionActiveCode,
+			wantCalled: true,
+		},
+		{
+			name:       "a subscription set to cancel allows the delete",
+			flag:       true,
+			proxy:      subscriptionSummaryProxy(false, true),
+			wantStatus: http.StatusNoContent, wantCalled: true, wantDeleted: true,
+		},
+		{
+			name:       "no subscription in effect allows the delete",
+			flag:       true,
+			proxy:      subscriptionSummaryProxy(true, false),
+			wantStatus: http.StatusNoContent, wantCalled: true, wantDeleted: true,
+		},
+		{
+			name:       "an unreadable summary refuses the delete as retryable",
+			flag:       true,
+			proxy:      &fakeCloudProxy{enabled: true, err: errors.New("cloud unavailable")},
+			wantStatus: http.StatusServiceUnavailable, wantCalled: true,
+		},
+		{
+			name:       "a summary without the gate fields refuses the delete as retryable",
+			flag:       true,
+			proxy:      &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{}`)}},
+			wantStatus: http.StatusServiceUnavailable, wantCalled: true,
+		},
+		{
+			name:       "workspace subscriptions off skips the check",
+			flag:       false,
+			proxy:      subscriptionSummaryProxy(false, false),
+			wantStatus: http.StatusNoContent, wantDeleted: true,
+		},
+		{
+			name:       "no cloud skips the check",
+			flag:       true,
+			proxy:      &fakeCloudProxy{enabled: false},
+			wantStatus: http.StatusNoContent, wantDeleted: true,
+		},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, tc.flag)
+			useCloudProxy(t, tc.proxy)
+			wsID := createDeleteLockTestWorkspace(t, "handler-tests-delete-subscription-"+string(rune('a'+i)))
+
+			w := deleteWorkspaceWithDeadline(t, wsID, 15*time.Second, func() {})
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantCode != "" {
+				var body map[string]string
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["code"] != tc.wantCode {
+					t.Fatalf("body = %s, want code %q", w.Body.String(), tc.wantCode)
+				}
+			}
+			if tc.proxy.called != tc.wantCalled {
+				t.Fatalf("cloud called = %v, want %v", tc.proxy.called, tc.wantCalled)
+			}
+			if tc.wantCalled {
+				wantPath := "/api/v1/subscriptions/" + wsID + "/summary"
+				if tc.proxy.req.Method != http.MethodGet || tc.proxy.req.Path != wantPath || tc.proxy.req.UserID != testUserID {
+					t.Fatalf("cloud request = %s %s as %q, want GET %s as %q",
+						tc.proxy.req.Method, tc.proxy.req.Path, tc.proxy.req.UserID, wantPath, testUserID)
+				}
+			}
+			if got := workspaceExists(t, wsID); got == tc.wantDeleted {
+				t.Fatalf("workspace exists = %v after a delete that should %s", got,
+					map[bool]string{true: "succeed", false: "be refused"}[tc.wantDeleted])
+			}
+		})
 	}
 }
