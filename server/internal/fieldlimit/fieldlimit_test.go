@@ -48,6 +48,20 @@ func TestCheckIssueDescription(t *testing.T) {
 	}
 }
 
+func TestCheckAutopilotPrompt(t *testing.T) {
+	max := AutopilotPromptMaxChars
+	if err := CheckAutopilotPrompt(strings.Repeat("界", max), ""); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	var tooLong *TooLongError
+	if err := CheckAutopilotPrompt(strings.Repeat("a", max+1), ""); !errors.As(err, &tooLong) || tooLong.Field != "description" || tooLong.Actual != max+1 {
+		t.Fatalf("one over: %v", err)
+	}
+	if err := CheckAutopilotPrompt(strings.Repeat("a", max+1), strings.Repeat("b", max+2)); err != nil {
+		t.Fatalf("a stored prompt over the limit can shrink: %v", err)
+	}
+}
+
 func TestTooLongErrorMessage(t *testing.T) {
 	got := (&TooLongError{Field: "description", Max: 65536, Actual: 70000}).Error()
 	if got != "description must be at most 65536 characters (got 70000); put long content in an attachment" {

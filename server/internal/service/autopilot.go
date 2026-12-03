@@ -2094,13 +2094,23 @@ func autopilotTriggerLocation(timezone string) (*time.Location, string) {
 // it understands the actual work. For webhook-sourced runs, also appends
 // a payload section so the agent has the event context inline (otherwise
 // the agent only sees the issue body, never the run's trigger_payload).
+//
+// The three parts share the description limit and are filled in that order:
+// the prompt, the instruction, then the payload section. A part that does not
+// fit in what is left is left out; a prompt longer than the whole limit is cut
+// from the end.
 func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.AutopilotRun, triggerTimezone string) pgtype.Text {
 	triggeredAt := formatAutopilotRunTimestamp(run, triggerTimezone)
+	room := fieldlimit.IssueDescriptionMaxChars
 	var b strings.Builder
-	b.WriteString(ap.Description.String)
-	b.WriteString("\n\n---\n*Autopilot run triggered at ")
-	b.WriteString(triggeredAt)
-	b.WriteString(". After starting work, rename this issue to accurately reflect what you are doing.*")
+	prompt := fitAutopilotPrompt(ap.Description.String, util.UUIDToString(ap.ID), room)
+	b.WriteString(prompt)
+	room -= utf8.RuneCountInString(prompt)
+	instruction := "\n\n---\n*Autopilot run triggered at " + triggeredAt + ". After starting work, rename this issue to accurately reflect what you are doing.*"
+	if n := utf8.RuneCountInString(instruction); n <= room {
+		b.WriteString(instruction)
+		room -= n
+	}
 
 	if run.Source == "webhook" && len(run.TriggerPayload) > 0 {
 		event := "webhook.received"
@@ -2126,10 +2136,21 @@ func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.Autopil
 				payloadJSON = run.TriggerPayload
 			}
 		}
-		b.WriteString(webhookDescriptionBlock(event, payloadJSON, fieldlimit.IssueDescriptionMaxChars-utf8.RuneCountInString(b.String())))
+		b.WriteString(webhookDescriptionBlock(event, payloadJSON, room))
 	}
 
 	return pgtype.Text{String: b.String(), Valid: true}
+}
+
+// fitAutopilotPrompt fits an autopilot's prompt into budget characters. A
+// prompt saved before prompts had a limit can be longer: it is cut from the
+// end, with a note saying where the whole prompt is.
+func fitAutopilotPrompt(prompt, autopilotID string, budget int) string {
+	if len(prompt) <= budget || utf8.RuneCountInString(prompt) <= budget {
+		return prompt
+	}
+	note := "\n\n… (prompt truncated to fit the issue description; read the whole prompt with `multica autopilot get " + autopilotID + "`)"
+	return firstRunes(prompt, max(budget-utf8.RuneCountInString(note), 0)) + note
 }
 
 // webhookDescriptionBlock renders the webhook section of an issue description

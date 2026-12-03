@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -207,6 +208,39 @@ func TestWebhookDescriptionBlock(t *testing.T) {
 		if got := webhookDescriptionBlock("x", long, budget); got != "" {
 			t.Fatalf("budget %d: block = %q, want none", budget, got)
 		}
+	}
+}
+
+// A prompt that fills the description on its own is kept whole; the
+// instruction and the webhook section are left out.
+func TestBuildIssueDescription_PromptAtTheLimit(t *testing.T) {
+	s := &AutopilotService{}
+	prompt := strings.Repeat("界", fieldlimit.IssueDescriptionMaxChars)
+	ap := db.Autopilot{Description: pgtype.Text{String: prompt, Valid: true}}
+	run := db.AutopilotRun{Source: "webhook", TriggerPayload: []byte(`{"event":"x"}`), TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+	if got := s.buildIssueDescription(ap, run, "UTC").String; got != prompt {
+		t.Fatalf("description is %d characters, want the prompt alone", utf8.RuneCountInString(got))
+	}
+}
+
+// A prompt saved before prompts had a limit is cut from the end, with a note
+// pointing at the whole prompt, so the run still creates its issue.
+func TestBuildIssueDescription_LongPromptIsCutFromTheEnd(t *testing.T) {
+	s := &AutopilotService{}
+	id := pgtype.UUID{Bytes: [16]byte{1, 2, 3}, Valid: true}
+	prompt := "HEAD" + strings.Repeat("p", fieldlimit.IssueDescriptionMaxChars+5000) + "TAIL"
+	ap := db.Autopilot{ID: id, Description: pgtype.Text{String: prompt, Valid: true}}
+	run := db.AutopilotRun{TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+
+	got := s.buildIssueDescription(ap, run, "UTC").String
+	if err := fieldlimit.CheckIssueDescription(got, ""); err != nil {
+		t.Fatalf("description over the limit: %v", err)
+	}
+	if !strings.HasPrefix(got, "HEAD") || strings.Contains(got, "TAIL") {
+		t.Fatalf("prompt must be cut from the end: %q ... %q", got[:20], got[len(got)-200:])
+	}
+	if !strings.HasSuffix(got, "`multica autopilot get "+util.UUIDToString(id)+"`)") {
+		t.Fatalf("a cut prompt must say where the whole prompt is: %q", got[len(got)-200:])
 	}
 }
 

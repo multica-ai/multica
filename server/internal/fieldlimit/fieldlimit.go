@@ -17,6 +17,11 @@ const IssueDescriptionMaxChars = 65536
 // IssueDescriptionMaxChars can take: four bytes per code point.
 const IssueDescriptionMaxBytes = 4 * IssueDescriptionMaxChars
 
+// AutopilotPromptMaxChars caps an autopilot's prompt (its description). In
+// create_issue mode the prompt becomes the issue description, so it shares
+// that limit.
+const AutopilotPromptMaxChars = IssueDescriptionMaxChars
+
 // TooLongError reports a field over its limit. Actual is 0 when the size of
 // the rejected value is not known, e.g. when an edit was refused before it
 // was applied.
@@ -40,6 +45,12 @@ func (e *TooLongError) Error() string {
 // a new issue.
 func CheckIssueDescription(next, current string) error {
 	return checkGrandfathered("description", IssueDescriptionMaxChars, next, current)
+}
+
+// CheckAutopilotPrompt is CheckIssueDescription for an autopilot's prompt,
+// whose API field is also named description.
+func CheckAutopilotPrompt(next, current string) error {
+	return checkGrandfathered("description", AutopilotPromptMaxChars, next, current)
 }
 
 func checkGrandfathered(field string, max int, next, current string) error {
