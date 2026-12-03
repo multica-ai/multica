@@ -34,6 +34,10 @@ var (
 	BusinessGitHubPRRefresh          = Business{label: "github_pr_refresh"}
 	BusinessInboxList                = Business{label: "inbox_list"}
 	BusinessDelegatedFailureRecovery = Business{label: "delegated_failure_recovery"}
+	BusinessIssueTaskRuns            = Business{label: "issue_task_runs"}
+	BusinessAgentTasks               = Business{label: "agent_tasks"}
+	BusinessAgentTaskUsage           = Business{label: "agent_task_usage"}
+	BusinessChatSessionList          = Business{label: "chat_session_list"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 

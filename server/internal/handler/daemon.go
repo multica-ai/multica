@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -6766,7 +6767,16 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	} else if activeOnly {
 		tasks, err = h.Queries.ListActiveTasksByIssue(r.Context(), issue.ID)
 	} else {
-		tasks, err = h.Queries.ListTasksByIssue(r.Context(), issue.ID)
+		// The full run history backs the issue timeline and execution log,
+		// which refetch it after every task event, so it reads the replica when
+		// one is configured. A refetch that reaches the replica before it
+		// replays the change that prompted it shows the previous run state
+		// until the next task event refetches it. Authorization and the
+		// per-task supplements below still read primary.
+		tasks, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+				return q.ListTasksByIssue(ctx, issue.ID)
+			})
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tasks")
@@ -6884,10 +6894,15 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 		return nil
 	}
 
-	rows, err := h.Queries.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-		AgentID: agentID,
-		TaskIds: taskIDs,
-	})
+	// Display metadata for rows ListAgentTasks already read, so it follows
+	// them to the replica.
+	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
+			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
+				AgentID: agentID,
+				TaskIds: taskIDs,
+			})
+		})
 	if err != nil {
 		return err
 	}
