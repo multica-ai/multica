@@ -361,7 +361,7 @@
     "unchanged_title": "지금은 아무것도 바뀌지 않습니다",
     "unchanged_body": "지금은 한도를 집계만 하고 제한하지 않습니다.",
     "enforced_title": "Free 한도가 적용됩니다",
-    "enforced_body": "Free 한도를 넘으면 워크스페이스를 업그레이드할 때까지 새 멤버 추가, 업로드, 자동화 실행이 차단됩니다.",
+    "enforced_body": "적용 중인 Free 한도를 넘으면 워크스페이스를 업그레이드할 때까지 더 추가할 수 없습니다.",
     "discount_title_first_year": "출시 혜택: 첫해 {{percent}}% 할인",
     "discount_title_yearly": "출시 혜택: {{percent}}% 할인",
     "discount_body": "{{date}} 전에 Pro 또는 Business를 연간 결제로 구독하세요.",

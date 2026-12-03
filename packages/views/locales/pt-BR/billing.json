@@ -375,7 +375,7 @@
     "unchanged_title": "Nada muda hoje",
     "unchanged_body": "Por enquanto, os limites só são contados, nunca aplicados.",
     "enforced_title": "Os limites do Free se aplicam",
-    "enforced_body": "Ao passar de um limite do Free, novos membros, uploads e execuções de automações ficam bloqueados até o espaço de trabalho fazer upgrade.",
+    "enforced_body": "Ao passar de um limite do Free que está sendo aplicado, não é possível adicionar mais até o espaço de trabalho fazer upgrade.",
     "discount_title_first_year": "Oferta de lançamento: {{percent}}% de desconto no primeiro ano",
     "discount_title_yearly": "Oferta de lançamento: {{percent}}% de desconto",
     "discount_body": "Assine o Pro ou o Business no plano anual antes de {{date}}.",

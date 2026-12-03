@@ -375,7 +375,7 @@
     "unchanged_title": "Rien ne change aujourd’hui",
     "unchanged_body": "Pour l’instant, les limites sont seulement comptées, jamais appliquées.",
     "enforced_title": "Les limites de Free s’appliquent",
-    "enforced_body": "Au-delà d’une limite de Free, les nouveaux membres, les envois de fichiers et les exécutions d’automatisations sont bloqués jusqu’à la mise à niveau de l’espace de travail.",
+    "enforced_body": "Au-delà d’une limite de Free appliquée, plus rien ne peut être ajouté jusqu’à la mise à niveau de l’espace de travail.",
     "discount_title_first_year": "Offre de lancement : -{{percent}} % la première année",
     "discount_title_yearly": "Offre de lancement : -{{percent}} %",
     "discount_body": "Souscrivez Pro ou Business en annuel avant le {{date}}.",

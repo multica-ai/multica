@@ -136,7 +136,6 @@ function latestHeldCheckoutAt(invites: HeldInvite[]): number | null {
   );
 }
 
-/** Brings the plan cards into view, as a settings deep link would. */
 /**
  * Pending member and admin invitations that have not expired: Cloud reserves a
  * paid seat for each at checkout. Guest invitations never take a seat.
@@ -150,6 +149,7 @@ export function countPendingSeatInvitations(invitations: Invitation[], now: numb
   ).length;
 }
 
+/** Brings the plan cards into view, as a settings deep link would. */
 function scrollToUpgrade() {
   const target = document.querySelector<HTMLElement>(
     `[${SETTINGS_ANCHOR_ATTR}="${UPGRADE_SECTION_ANCHOR}"]`,

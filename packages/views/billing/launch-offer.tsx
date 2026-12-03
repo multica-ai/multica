@@ -121,11 +121,13 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
 
   const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: open && !seen });
   // Whether Free's limits block yet decides what the dialog promises about
-  // them (MUL-10573): the rollout starts with every limit observed.
+  // them (MUL-10573): the rollout starts with every limit observed. Read from
+  // eligibility on, so the row is usually there when the dialog opens.
+  const readLimits = eligible && !seen;
   const limitReads = [
-    useQuery({ ...memberLimitOptions(wsId), enabled: open && !seen }),
-    useQuery({ ...storageUsageOptions(wsId), enabled: open && !seen }),
-    useQuery({ ...autopilotQuotaUsageOptions(wsId), enabled: open && !seen }),
+    useQuery({ ...memberLimitOptions(wsId), enabled: readLimits }),
+    useQuery({ ...storageUsageOptions(wsId), enabled: readLimits }),
+    useQuery({ ...autopilotQuotaUsageOptions(wsId), enabled: readLimits }),
   ];
   if (!open || seen) return null;
   const limitsMode = resolveLimitsMode(limitReads.map((read) => read.data?.action));

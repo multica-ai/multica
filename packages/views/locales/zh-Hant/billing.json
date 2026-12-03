@@ -361,7 +361,7 @@
     "unchanged_title": "現在什麼都不會變",
     "unchanged_body": "目前所有限制只統計不攔截。",
     "enforced_title": "Free 的限制已生效",
-    "enforced_body": "超出 Free 的限制後，新增成員、上傳檔案和 自動化執行會被攔截，直到工作區升級。",
+    "enforced_body": "超出已生效的 Free 限制後，就不能再新增，直到工作區升級。",
     "discount_title_first_year": "發布優惠：首年優惠 {{percent}}%",
     "discount_title_yearly": "發布優惠：優惠 {{percent}}%",
     "discount_body": "{{date}}前訂閱 Pro 或 Business 年付。",

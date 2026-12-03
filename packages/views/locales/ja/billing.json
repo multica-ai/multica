@@ -361,7 +361,7 @@
     "unchanged_title": "今は何も変わりません",
     "unchanged_body": "現在、上限は集計するだけで制限はしません。",
     "enforced_title": "Free の上限が適用されます",
-    "enforced_body": "Free の上限を超えると、ワークスペースをアップグレードするまで、新しいメンバーの追加、アップロード、自動化の実行はブロックされます。",
+    "enforced_body": "適用中の Free の上限を超えると、ワークスペースをアップグレードするまでそれ以上追加できません。",
     "discount_title_first_year": "公開記念：初年度 {{percent}}% オフ",
     "discount_title_yearly": "公開記念：{{percent}}% オフ",
     "discount_body": "{{date}}より前に Pro または Business を年払いでお申し込みください。",
