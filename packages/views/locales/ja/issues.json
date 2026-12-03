@@ -619,7 +619,9 @@
   "timeline": {
     "loading": "読み込み中...",
     "jump_to_latest": "最新に移動",
-    "new_comments_other": "新しいコメント {{count}} 件"
+    "new_comments_other": "新しいコメント {{count}} 件",
+    "quiet_runs_other": "が {{count}} 回実行、コメントなし",
+    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回"
   },
   "activity": {
     "created": "このタスクを作成しました",

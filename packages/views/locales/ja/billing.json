@@ -107,7 +107,7 @@
       "launch_discount_badge": "{{percent}}% オフ",
       "launch_discount_first_year": "{{date}}より前に年払いで申し込むと初年度 {{percent}}% オフ",
       "launch_discount_yearly": "{{date}}より前に年払いで申し込むと {{percent}}% オフ",
-      "price_at_checkout": "チェックアウト時にアクティブなメンバー数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
+      "price_at_checkout": "チェックアウト時にアクティブなメンバーと保留中の招待の数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
       "recommended": "おすすめ",
       "features": {
         "pro_members": "メンバー数無制限",
@@ -116,9 +116,8 @@
         "pro_dashboard": "90 日間の分析履歴",
         "business_everything": "Pro のすべての機能",
         "business_access": "非公開プロジェクトとメンバー単位のアクセス設定",
-        "business_apps": "チームのアプリアカウントと承認ルール",
-        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
-        "business_reports": "メンバー別の使用量とコストのレポート"
+        "business_apps": "チームのアプリアカウント",
+        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行"
       }
     },
     "management": {
@@ -244,7 +243,9 @@
     },
     "confirm": {
       "title": "Stripe Checkout に進みますか？",
-      "description": "プラン: {{plan}}。請求期間: {{interval}}。現在のユーザーメンバー: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "description": "プラン: {{plan}}。請求期間: {{interval}}。席数: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "description_members": "プラン: {{plan}}。請求期間: {{interval}}。現在のユーザーメンバー: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "pending": "保留中の招待も有料の席を使います（現在 {{pending}} 件）。",
       "held_invite": "{{email}} への招待用に有料席が 1 席追加されます。支払いが完了したら、請求とプランから招待を送信してください。"
     },
     "held_invite": {
@@ -294,6 +295,7 @@
       "free": "Free",
       "upgrade": "アップグレード",
       "ended_label": "Business トライアルが終了し、このワークスペースは Free になりました。請求を開いてアップグレードします。",
+      "ended_member_label": "Business トライアルが終了し、このワークスペースは Free になりました。請求を開いてプランを確認します。",
       "ending": "まもなく終了",
       "ending_label": "Business トライアルはまもなく終了します。請求を開きます。"
     },
@@ -357,7 +359,9 @@
     "trial_title_without_name_other": "このワークスペースは Business を {{count}} 日間無料でお試しいただけます",
     "trial_body": "カード登録は不要です。プライベートプロジェクト、メンバー単位のアクセス、チームのアプリアカウントをすぐに使えます。",
     "unchanged_title": "今は何も変わりません",
-    "unchanged_body": "公開後しばらくは、上限は集計するだけで制限はしません。このワークスペースが Free の上限を超えた場合は、制限が始まる前にお知らせします。",
+    "unchanged_body": "現在、上限は集計するだけで制限はしません。",
+    "enforced_title": "Free の上限が適用されます",
+    "enforced_body": "適用中の Free の上限を超えると、ワークスペースをアップグレードするまでそれ以上追加できません。",
     "discount_title_first_year": "公開記念：初年度 {{percent}}% オフ",
     "discount_title_yearly": "公開記念：{{percent}}% オフ",
     "discount_body": "{{date}}より前に Pro または Business を年払いでお申し込みください。",

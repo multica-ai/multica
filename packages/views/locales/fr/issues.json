@@ -631,7 +631,11 @@
     "loading": "Chargement...",
     "jump_to_latest": "Aller au plus récent",
     "new_comments_one": "{{count}} nouveau commentaire",
-    "new_comments_other": "{{count}} nouveaux commentaires"
+    "new_comments_other": "{{count}} nouveaux commentaires",
+    "quiet_runs_one": "s’est exécuté une fois sans commenter",
+    "quiet_runs_other": "s’est exécuté {{count}} fois sans commenter",
+    "quiet_runs_mixed_one": "{{count}} exécution sans commentaire",
+    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire"
   },
   "activity": {
     "created": "a créé cette tâche",

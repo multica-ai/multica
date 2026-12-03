@@ -190,6 +190,30 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
+## 文件即時協同編輯 [#live-doc-co-editing]
+
+[知識庫](/workspace-docs)預設透過 API 自動儲存。部署可選的 `collab` 服務後，多位成員可以即時共同編輯同一份文件。
+
+| 變數 | 服務 | 預設值 | 說明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | 簽發編輯器票據並供後端與 collab 雙向驗證的共享密鑰（`openssl rand -hex 32`）。在 `docker-compose.selfhost.yml` 中，設定它也會讓後端指向 `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以啟動 collab 服務 |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose 在設定 `COLLAB_SECRET` 時推導為 `http://collab:8095`） | 後端連線到 collab 的位址；此項或 `COLLAB_SECRET` 任一為空時關閉即時協同編輯 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 後端提供給 collab 讀取和儲存文件的回呼監聽位址。不要對外開放連接埠或經反向代理轉發；公開監聽連接埠對這些路徑回傳 `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
+| `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 單一人員或 AI 代理跨文件可同時保持的即時連線上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 單一工作區可同時常駐在記憶體中的文件上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | 超過此 Node 堆積上限比例後不再載入新文件；建議透過 `NODE_OPTIONS=--max-old-space-size=<MB>` 將堆積上限設於容器記憶體上限之下 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 允許接收的最大 WebSocket 訊息（包含驗證前訊息） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 文件變更後靜默多少毫秒寫回後端 |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 持續編輯時文件最長未寫回間隔（毫秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 映像檔儲存庫；標籤跟隨 `MULTICA_IMAGE_TAG` |
+
+collab 只能執行單一執行個體：每份開啟的文件狀態都存放在該程序的記憶體中。不要將 collab 服務或 `COLLAB_CALLBACK_ADDR` 暴露於公開網路，並在反向代理中與 `/ws` 並列轉發 `/collab`。Compose 與 Helm 完整設定見 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+
 ## 外部整合 [#external-integrations]
 
 | 整合 | 變數 | 說明 |

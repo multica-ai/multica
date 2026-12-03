@@ -5954,34 +5954,21 @@ func resumeUnsafeFailureReason(reason string) bool {
 // reads the exact source task instead of GetLastTaskSession and would otherwise
 // bypass the error-text guard.
 func ResumeUnsafeFailure(failureReason, errorText string) bool {
+	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
+	switch taskfailure.InvalidRequestReason(errorText) {
+	case taskfailure.ReasonAPIInvalidRequest:
+		return true
+	case taskfailure.ReasonAgentProviderContentFilter:
+		// Historical rows can carry the generic 400 label. Other unsafe
+		// reasons still apply even when their diagnostics mention a filter.
+		if failureReason == taskfailure.ReasonAPIInvalidRequest.String() {
+			failureReason = taskfailure.ReasonAgentProviderContentFilter.String()
+		}
+	}
 	if resumeUnsafeFailureReason(failureReason) {
 		return true
 	}
-	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
-	lower := strings.ToLower(errorText)
-	if strings.Contains(lower, "400") && strings.Contains(lower, "invalid_request_error") {
-		return true
-	}
-	// Provider credential-resolution failures are deterministic on resume: the
-	// missing api_key / auth_token / auth header is baked into the session's
-	// provider state, so a rerun must start fresh instead of replaying the same
-	// auth error on the recorded (agent, issue) session. taskfailure.Classify
-	// deliberately leaves this error as agent_error.unknown, so this
-	// reason-independent text guard is the load-bearing protection for both new
-	// and already persisted rows. Keep it in sync with the GetLastTaskSession /
-	// GetLastChatTaskSession resume queries.
-	//
-	// The phrase itself lives in taskfailure.AuthMethodUnresolved, shared with
-	// the daemon's in-turn fresh-session retry gate so the two layers cannot
-	// disagree about which errors mean "this session can never be resumed".
-	if taskfailure.AuthMethodUnresolved(errorText) {
-		return true
-	}
-	// Same defense-in-depth for the provider-agnostic empty-message shape:
-	// a daemon too old to carry classifyPoisonedError's new branch reports
-	// agent_error.unknown, and without this the manual-retry path would
-	// happily resume the transcript the provider just refused (GH #6066).
-	return taskfailure.UnresumableHistory(errorText)
+	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
 // retryEligible reports whether a failed task qualifies for an automatic retry

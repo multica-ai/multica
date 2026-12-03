@@ -61,7 +61,17 @@ func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessagePa
 }
 
 const createTaskMessages = `-- name: CreateTaskMessages :many
-WITH incoming AS (
+WITH async_commit AS (
+    -- Transaction-local (is_local = true), so it ends with this statement's
+    -- implicit transaction and never leaks onto the pooled connection; the
+    -- commit reads it before transaction-local settings are reset. Setting it
+    -- inside the statement keeps this a single round trip — SET LOCAL would
+    -- need an explicit BEGIN / COMMIT around it. A SELECT CTE that nothing
+    -- references is never evaluated, hence the join below. Do not run this query
+    -- inside a larger transaction: the setting would apply to that
+    -- transaction's other writes too.
+    SELECT set_config('synchronous_commit', 'off', true)
+), incoming AS (
     -- Several single-argument unnest calls in one SELECT list expand in
     -- lockstep (PostgreSQL 10+ set-returning-function semantics), which is the
     -- same row-wise zip the multi-argument unnest(a, b, ...) form gives — but
@@ -93,6 +103,7 @@ WITH incoming AS (
         NULLIF(m.output_truncated, '')::bool,
         NULLIF(m.call_id, '')
     FROM incoming AS m
+    CROSS JOIN async_commit
     ON CONFLICT (id) DO NOTHING
     RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
 )
@@ -129,9 +140,24 @@ type CreateTaskMessagesRow struct {
 
 // Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
 // ONE statement — therefore one round trip and, more importantly, one commit
-// instead of one per message. Commit acknowledgement (IO:XactSync) is ~94% of
-// this SQL's load in production, so the commit count is the thing being
-// optimized; the round trip is a bonus.
+// instead of one per message. The commit, not the insert, is what this
+// statement spends its time on; the round trip is a bonus.
+//
+// The commit is also asynchronous (synchronous_commit = off, see the
+// async_commit CTE): the statement returns once the commit record is written,
+// without waiting for it to reach durable storage. Every running task calls
+// this several times a second, and that durability wait — not CPU or I/O on
+// the rows — was most of its cost. The trade is that a database crash can
+// lose the most recent batches the server already acknowledged. That is
+// acceptable here: the transcript is a live log whose loss mode already
+// exists (the daemon does not retry this endpoint, so a failed request drops
+// its batch), subscribers received the rows through realtime events either
+// way, and crash recovery still keeps each batch all-or-nothing and the table
+// consistent. Any later synchronous commit on the server flushes these with
+// it. The one decision that reads these rows is chat cancellation, which
+// treats a task with no rows as having produced nothing and restores the
+// user's input as a draft; a turn whose only output was lost in a crash
+// settles that way too, the same as when the daemon's report never arrives.
 //
 // The rows arrive as parallel arrays rather than as one jsonb document, even
 // though a jsonb document is the tidier Go side. content and output routinely

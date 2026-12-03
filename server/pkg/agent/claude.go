@@ -1140,7 +1140,7 @@ func claudeTerminalReasonFailure(terminalReason, resultText string) string {
 // depending on Claude Code's refusal copy, which changes between releases
 // (2.1.263 writes "can't help with this", 2.1.280 "safeguards flagged this
 // message").
-const ClaudeModelRefusalMarker = "claude ended the turn with stop_reason=refusal"
+const ClaudeModelRefusalMarker = taskfailure.ClaudeModelRefusalMarker
 
 // claudeSubtypeModelRefusalNoFallback is the system event Claude Code emits on
 // the main thread when the model refused the turn and no fallback model

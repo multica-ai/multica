@@ -108,7 +108,7 @@
       "launch_discount_badge": "{{percent}}% off",
       "launch_discount_first_year": "{{percent}}% off the first year when you subscribe before {{date}}",
       "launch_discount_yearly": "{{percent}}% off when you subscribe before {{date}}",
-      "price_at_checkout": "Active human members are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
+      "price_at_checkout": "Active human members and pending invitations are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
@@ -117,9 +117,8 @@
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
-        "business_apps": "Team app accounts and approval rules",
-        "business_autopilots": "3,000 autopilot runs per member each month",
-        "business_reports": "Usage and cost reports by member"
+        "business_apps": "Team app accounts",
+        "business_autopilots": "3,000 autopilot runs per member each month"
       }
     },
     "management": {
@@ -250,7 +249,9 @@
     },
     "confirm": {
       "title": "Continue to Stripe Checkout?",
-      "description": "Plan: {{plan}}. Billing interval: {{interval}}. Current human members: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "description": "Plan: {{plan}}. Billing interval: {{interval}}. Seats: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "description_members": "Plan: {{plan}}. Billing interval: {{interval}}. Current human members: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "pending": "Pending invitations take a paid seat too ({{pending}} now).",
       "held_invite": "One more paid seat is included for the invitation to {{email}}. Once the payment goes through, send it from Billing."
     },
     "held_invite": {
@@ -302,6 +303,7 @@
       "free": "Free",
       "upgrade": "Upgrade",
       "ended_label": "The Business trial has ended and this workspace is on Free. Open Billing to upgrade.",
+      "ended_member_label": "The Business trial has ended and this workspace is on Free. Open Billing to see the plan.",
       "ending": "ending",
       "ending_label": "Business trial ending. Open Billing."
     },
@@ -371,7 +373,9 @@
     "trial_title_without_name_other": "This workspace can try Business free for {{count}} days",
     "trial_body": "No card needed. Private projects, member-level access, and team app accounts work from day one.",
     "unchanged_title": "Nothing changes today",
-    "unchanged_body": "For the first few weeks, limits are only counted, never enforced. If this workspace goes over a Free limit, you'll hear about it before anything is restricted.",
+    "unchanged_body": "For now, limits are only counted, never enforced.",
+    "enforced_title": "Free limits apply",
+    "enforced_body": "Past a Free limit that is enforced, adding more is blocked until the workspace upgrades.",
     "discount_title_first_year": "Launch offer: {{percent}}% off the first year",
     "discount_title_yearly": "Launch offer: {{percent}}% off",
     "discount_body": "Subscribe to Pro or Business yearly before {{date}}.",

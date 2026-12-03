@@ -1,9 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import type { Issue, IssueAssigneeGroup, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
+import type { Issue, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
 import {
   applyIssueFilters,
-  filterAssigneeGroups,
   filterIssues,
   issueMatchesPropertyFilters,
   NO_PROPERTY_VALUE,
@@ -428,91 +427,6 @@ describe("filterIssues", () => {
   });
 });
 
-describe("filterAssigneeGroups", () => {
-  const group = (id: string, groupIssues: Issue[]): IssueAssigneeGroup => ({
-    id,
-    assignee_type: id === "none" ? null : "agent",
-    assignee_id: id === "none" ? null : id,
-    issues: groupIssues,
-    total: groupIssues.length,
-  });
-
-  it("returns the same reference when no client-side filter is active", () => {
-    const groups = [group("a1", [makeIssue({ id: "1" })])];
-    expect(filterAssigneeGroups(groups, {})).toBe(groups);
-    expect(filterAssigneeGroups(groups, { showSubIssues: true })).toBe(groups);
-    expect(filterAssigneeGroups(groups, { agentRunningFilter: false })).toBe(groups);
-  });
-
-  it("passes undefined through untouched", () => {
-    expect(filterAssigneeGroups(undefined, { showSubIssues: false })).toBeUndefined();
-  });
-
-  it("keeps idle issues across assignee groups and drops busy-only groups", () => {
-    const groups = [
-      group("a1", [makeIssue({ id: "busy" }), makeIssue({ id: "idle" })]),
-      group("a2", [makeIssue({ id: "queued" })]),
-      group("none", [makeIssue({ id: "unassigned" })]),
-    ];
-    expect(filterAssigneeGroups(groups, { agentIdleFilter: true })).toEqual([]);
-    const result = filterAssigneeGroups(groups, { agentIdleFilter: true, activeIssueIds: new Set(["busy", "queued"]) });
-    expect(result?.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total }))).toEqual([
-      { id: "a1", ids: ["idle"], total: 1 },
-      { id: "none", ids: ["unassigned"], total: 1 },
-    ]);
-  });
-
-  it("hides sub-issues, recomputes total, and drops emptied groups", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P1", parent_issue_id: null }),
-        makeIssue({ id: "C1", parent_issue_id: "P1" }),
-      ]),
-      // Every issue in this group is a sub-issue → group is removed entirely.
-      group("a2", [makeIssue({ id: "C2", parent_issue_id: "P2" })]),
-    ];
-    const result = filterAssigneeGroups(groups, { showSubIssues: false });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([{ id: "a1", ids: ["P1"], total: 1 }]);
-  });
-
-  it("keeps only running issues when agentRunningFilter is on", () => {
-    const groups = [
-      group("a1", [makeIssue({ id: "1" }), makeIssue({ id: "2" })]),
-      group("a2", [makeIssue({ id: "3" })]),
-      group("none", [makeIssue({ id: "4" })]),
-    ];
-    const result = filterAssigneeGroups(groups, {
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["2", "4"]),
-    });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([
-      { id: "a1", ids: ["2"], total: 1 },
-      { id: "none", ids: ["4"], total: 1 },
-    ]);
-  });
-
-  it("composes showSubIssues and agentRunningFilter (AND semantics)", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P", parent_issue_id: null }),
-        makeIssue({ id: "C", parent_issue_id: "P" }),
-      ]),
-    ];
-    // "C" is running but is a sub-issue; "P" is a top-level issue but not
-    // running → both dropped, group removed.
-    const result = filterAssigneeGroups(groups, {
-      showSubIssues: false,
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["C"]),
-    });
-    expect(result).toEqual([]);
-  });
-});
-
 describe("property filters", () => {
   const sevId = "prop-severity";
   const platId = "prop-platforms";
@@ -662,17 +576,6 @@ describe("property filters", () => {
       propertyFilters: { [sevId]: [] },
     });
     expect(result).toHaveLength(3);
-  });
-
-  it("filterAssigneeGroups applies property filters per group", () => {
-    const groups: IssueAssigneeGroup[] = [
-      { id: "assignee:member:u-1", assignee_type: "member", assignee_id: "u-1", issues: [critical, minor], total: 2 },
-    ];
-    const result = filterAssigneeGroups(groups, {
-      propertyFilters: { [sevId]: ["opt-critical"] },
-    });
-    expect(result?.[0]?.issues.map((i) => i.id)).toEqual(["P1"]);
-    expect(result?.[0]?.total).toBe(1);
   });
 });
 

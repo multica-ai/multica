@@ -264,11 +264,6 @@ describe("auxiliary revision — sibling caches under a shared key prefix", () =
       issueKeys.tableFacets("ws-1", { query, facets: [{ kind: "status" }] }),
       { query_fingerprint: "sha256:facets", total: 1, facets: [] },
     );
-    // The assignee-grouped caches share the `my` prefix with the bucketed
-    // ones but carry no `byStatus`.
-    qc.setQueryData(issueKeys.myAssigneeGroups("ws-1", "assigned", {}), {
-      groups: [],
-    });
   }
 
   it("skips them instead of throwing, and still invalidates stale row pages", () => {
@@ -292,11 +287,6 @@ describe("auxiliary revision — sibling caches under a shared key prefix", () =
     expect(
       qc.getQueryState(
         issueKeys.tableGroups("ws-1", query, { kind: "status" }),
-      )?.isInvalidated,
-    ).toBe(false);
-    expect(
-      qc.getQueryState(
-        issueKeys.myAssigneeGroups("ws-1", "assigned", {}),
       )?.isInvalidated,
     ).toBe(false);
   });
