@@ -66,6 +66,24 @@ func TestListInboxFallsBackToPrimaryWhenReplicaIsUnreachable(t *testing.T) {
 	}
 }
 
+// stalledReplicaPool hands out no connection until the caller gives up, as a
+// saturated or slow-to-dial replica pool does.
+type stalledReplicaPool struct{ *pgxpool.Pool }
+
+func (stalledReplicaPool) Begin(ctx context.Context) (pgx.Tx, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestListInboxFallsBackToPrimaryWhenReplicaConnectionTimesOut(t *testing.T) {
+	workspaceID := limitInboxWorkspace(t, "Inbox replica acquire timeout")
+	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+
+	if items := listInboxWithReplica(t, stalledReplicaPool{Pool: testPool}, workspaceID); len(items) != 2 {
+		t.Fatalf("items = %d, want the 2 rows from primary", len(items))
+	}
+}
+
 func TestInboxReadPostgresTimeoutAndLocalSettings(t *testing.T) {
 	conn, err := testPool.Acquire(context.Background())
 	if err != nil {

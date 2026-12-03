@@ -3,6 +3,7 @@ package dbreader
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -385,6 +386,36 @@ func TestReadDoesNotHideApplicationOrCancellationErrors(t *testing.T) {
 				t.Fatalf("err=%v calls=%d routes=%#v", err, calls, recorder.routes)
 			}
 		})
+	}
+}
+
+func TestNotStartedReadFallsBackAndOpensCircuit(t *testing.T) {
+	selector, primary, replica, recorder := testSelector()
+	notStarted := fmt.Errorf("begin: %w: %w", ErrNotStarted, context.DeadlineExceeded)
+	var calls []*db.Queries
+	got, err := Read(context.Background(), selector, testBusiness, EventualConsistency,
+		func(_ context.Context, queries *db.Queries) (string, error) {
+			calls = append(calls, queries)
+			if queries == replica {
+				return "", notStarted
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" || len(calls) != 2 || calls[1] != primary {
+		t.Fatalf("Read = %q, %v, calls=%#v; want replica then primary", got, err, calls)
+	}
+	if last := recorder.routes[len(recorder.routes)-1]; last.role != RolePrimary || last.reason != ReasonNotStarted {
+		t.Fatalf("routes = %#v, want a not-started primary retry", recorder.routes)
+	}
+	if allowed, _, _ := selector.circuit.allow(selector.now()); allowed {
+		t.Fatal("a read that never started on the replica left the circuit closed")
+	}
+
+	// The caller giving up is not a replica fault, whatever the callback wraps.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if shouldFallback(ctx, notStarted) {
+		t.Fatal("a canceled caller fell back to primary")
 	}
 }
 
