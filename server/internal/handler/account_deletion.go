@@ -354,10 +354,11 @@ func (h *Handler) SendAccountDeletionCode(w http.ResponseWriter, r *http.Request
 // accountDeletionCommit is what the deletion transaction changed, for the
 // side effects that follow its commit.
 type accountDeletionCommit struct {
-	deletion           db.AccountDeletion
-	patHashes          []string
-	daemonTokenHashes  []string
-	revokedInvitations []db.ListPendingInvitationsForInviteeRow
+	deletion              db.AccountDeletion
+	patHashes             []string
+	daemonTokenHashes     []string
+	revokedInvitations    []db.ListPendingInvitationsForInviteeRow
+	deletedWorkspaceNames []string
 }
 
 var (
@@ -469,18 +470,17 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.afterAccountDeletionCommit(r.Context(), userID, commit)
+	// The deletion has committed: what follows must run even if the client
+	// has gone away.
+	afterCtx := context.WithoutCancel(r.Context())
+	h.afterAccountDeletionCommit(afterCtx, userID, commit)
 	slog.Info("account deleted", append(logger.RequestAttrs(r), "user_id", userID, "deletion_id", uuidToString(commit.deletion.ID))...)
 
-	deletedWorkspaceNames := make([]string, 0, len(plan.WorkspacesToDelete))
-	for _, ws := range plan.WorkspacesToDelete {
-		deletedWorkspaceNames = append(deletedWorkspaceNames, ws.Name)
-	}
 	if err := h.EmailService.SendAccountDeletedEmail(service.AccountDeletedEmail{
 		To:                email,
 		Language:          user.Language.String,
 		DeletedAt:         commit.deletion.CreatedAt.Time,
-		DeletedWorkspaces: deletedWorkspaceNames,
+		DeletedWorkspaces: commit.deletedWorkspaceNames,
 	}); err != nil {
 		slog.Warn("failed to send account deleted email", "user_id", userID, "error", err)
 	}
@@ -500,6 +500,11 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // commitAccountDeletion is the point of no return: the tombstone, the
 // credential revocation and the account_deletion row commit together.
+//
+// Lock order: pending invitations first, then the account row, then each
+// owned workspace's owner rows. Accepting an invitation locks the invitation
+// before its member insert takes a key-share lock on the account row, so
+// taking the invitations first keeps the two from deadlocking.
 func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID, email string, codeID pgtype.UUID, requestedVia string) (accountDeletionCommit, error) {
 	var out accountDeletionCommit
 	tx, err := h.TxStarter.Begin(ctx)
@@ -508,72 +513,6 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
-
-	locked, err := qtx.LockUserForDeletion(ctx, userID)
-	if err != nil {
-		return out, err
-	}
-	if locked.DeletedAt.Valid {
-		return out, errAccountAlreadyDeleted
-	}
-
-	// A workspace's owner rows are locked before its counts are read, so an
-	// owner leaving or being demoted concurrently either lands first and is
-	// seen here, or waits for this commit. Members joining after this check
-	// are covered by the cleanup job, which promotes a successor instead.
-	workspaces, err := qtx.ListAccountDeletionWorkspaces(ctx, userID)
-	if err != nil {
-		return out, err
-	}
-	var blocked accountDeletionPlan
-	for _, ws := range workspaces {
-		if ws.Role != "owner" {
-			continue
-		}
-		owners, err := qtx.LockWorkspaceOwners(ctx, ws.WorkspaceID)
-		if err != nil {
-			return out, err
-		}
-		members, err := qtx.CountWorkspaceMembers(ctx, ws.WorkspaceID)
-		if err != nil {
-			return out, err
-		}
-		if len(owners) <= 1 && members > 1 {
-			row := accountDeletionWorkspace(ws)
-			row.MemberCount = members
-			blocked.Blockers = append(blocked.Blockers, AccountDeletionBlockerResponse{Kind: accountDeletionBlockerSoleOwner, Workspace: &row})
-		}
-	}
-	if len(blocked.Blockers) > 0 {
-		return out, accountDeletionBlockedError{plan: blocked}
-	}
-
-	used, err := qtx.MarkVerificationCodeUsed(ctx, codeID)
-	if err != nil {
-		return out, err
-	}
-	if used == 0 {
-		return out, errAccountDeletionCodeUsed
-	}
-
-	if _, err := qtx.TombstoneUser(ctx, userID); err != nil {
-		if isNotFound(err) {
-			return out, errAccountAlreadyDeleted
-		}
-		return out, err
-	}
-	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if out.daemonTokenHashes, err = qtx.DeleteDaemonTokensByOwner(ctx, userID); err != nil {
-		return out, err
-	}
-	if _, err := qtx.StopCloudAgentConnectionsByOwner(ctx, userID); err != nil {
-		return out, err
-	}
 
 	// Invitations are matched by address too, and the address is gone after
 	// this commit, so they are revoked here rather than by the cleanup job.
@@ -599,14 +538,96 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		out.revokedInvitations = append(out.revokedInvitations, inv)
 	}
 
+	locked, err := qtx.LockUserForDeletion(ctx, userID)
+	if err != nil {
+		return out, err
+	}
+	if locked.DeletedAt.Valid {
+		return out, errAccountAlreadyDeleted
+	}
+
+	// A workspace's owner rows are locked before its counts are read, so an
+	// owner leaving or being demoted concurrently either lands first and is
+	// seen here, or waits for this commit.
+	workspaces, err := qtx.ListAccountDeletionWorkspaces(ctx, userID)
+	if err != nil {
+		return out, err
+	}
+	var blocked accountDeletionPlan
+	var report accountDeletionReport
+	for _, ws := range workspaces {
+		members := ws.MemberCount
+		if ws.Role == "owner" {
+			owners, err := qtx.LockWorkspaceOwners(ctx, ws.WorkspaceID)
+			if err != nil {
+				return out, err
+			}
+			if members, err = qtx.CountWorkspaceMembers(ctx, ws.WorkspaceID); err != nil {
+				return out, err
+			}
+			if len(owners) <= 1 && members > 1 {
+				row := accountDeletionWorkspace(ws)
+				row.MemberCount = members
+				blocked.Blockers = append(blocked.Blockers, AccountDeletionBlockerResponse{Kind: accountDeletionBlockerSoleOwner, Workspace: &row})
+				continue
+			}
+		}
+		if members <= 1 {
+			// Decided now, with the account's consent: the cleanup deletes
+			// these even if someone joins through an old invitation or
+			// share link before it gets there.
+			report.PlannedWorkspaceDeletes = append(report.PlannedWorkspaceDeletes, uuidToString(ws.WorkspaceID))
+			out.deletedWorkspaceNames = append(out.deletedWorkspaceNames, ws.WorkspaceName)
+		}
+	}
+	if len(blocked.Blockers) > 0 {
+		return out, accountDeletionBlockedError{plan: blocked}
+	}
+
+	used, err := qtx.MarkVerificationCodeUsed(ctx, codeID)
+	if err != nil {
+		return out, err
+	}
+	if used == 0 {
+		return out, errAccountDeletionCodeUsed
+	}
+
+	// Kept only until the cleanup removes the object behind it.
+	report.PendingAvatarURL = locked.AvatarUrl.String
+	if _, err := qtx.TombstoneUser(ctx, userID); err != nil {
+		if isNotFound(err) {
+			return out, errAccountAlreadyDeleted
+		}
+		return out, err
+	}
+	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if out.daemonTokenHashes, err = qtx.DeleteDaemonTokensByOwner(ctx, userID); err != nil {
+		return out, err
+	}
+	if _, err := qtx.StopCloudAgentConnectionsByOwner(ctx, userID); err != nil {
+		return out, err
+	}
+	// Chat app messages authenticate by these bindings, not by a token.
+	if err := qtx.DeleteChatAppBindingsByUser(ctx, userID); err != nil {
+		return out, err
+	}
 	if err := qtx.DeleteVerificationCodesByEmail(ctx, email); err != nil {
 		return out, err
 	}
 	if err := qtx.ResetVerificationCodeLockout(ctx, email); err != nil {
 		return out, err
 	}
+	rawReport, err := json.Marshal(report)
+	if err != nil {
+		return out, err
+	}
 	if out.deletion, err = qtx.CreateAccountDeletion(ctx, db.CreateAccountDeletionParams{
-		UserID: userID, RequestedVia: requestedVia,
+		UserID: userID, RequestedVia: requestedVia, Report: rawReport,
 	}); err != nil {
 		return out, err
 	}

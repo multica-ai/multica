@@ -43,6 +43,9 @@ UPDATE "user" SET
     END,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: MarkUserOnboarded :one
@@ -61,6 +64,9 @@ UPDATE "user" SET
     onboarding_questionnaire = COALESCE(sqlc.narg('questionnaire'), onboarding_questionnaire),
     updated_at = now()
 WHERE id = sqlc.arg('id')
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: AdvanceWhatsNewSeenVersion :one
@@ -110,6 +116,9 @@ UPDATE "user" SET
     cloud_waitlist_reason = $3,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: GetUserDeletedAt :one

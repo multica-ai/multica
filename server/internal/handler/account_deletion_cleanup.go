@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,13 +45,21 @@ const (
 // accountDeletionReport is the account_deletion.report JSON: what each step
 // did, kept so an operator can see where a deletion stands.
 type accountDeletionReport struct {
-	WorkspacesDeleted   []string `json:"workspaces_deleted,omitempty"`
-	WorkspacesLeft      []string `json:"workspaces_left,omitempty"`
-	OwnersPromoted      []string `json:"owners_promoted,omitempty"`
-	ChatSessionsDeleted int      `json:"chat_sessions_deleted,omitempty"`
-	ObjectsDeleted      int      `json:"objects_deleted,omitempty"`
-	PostHog             string   `json:"posthog,omitempty"`
-	Cloud               string   `json:"cloud,omitempty"`
+	// Set when the deletion commits: the workspaces nobody else belonged to
+	// then, which the account agreed to delete, and the avatar to remove.
+	PlannedWorkspaceDeletes []string `json:"planned_workspace_deletes,omitempty"`
+	PendingAvatarURL        string   `json:"pending_avatar_url,omitempty"`
+
+	WorkspacesDeleted []string `json:"workspaces_deleted,omitempty"`
+	WorkspacesLeft    []string `json:"workspaces_left,omitempty"`
+	// Workspaces the account still belongs to because nobody can take
+	// them over (only guests are left). They need an operator.
+	WorkspacesUnresolved []string `json:"workspaces_unresolved,omitempty"`
+	OwnersPromoted       []string `json:"owners_promoted,omitempty"`
+	ChatSessionsDeleted  int      `json:"chat_sessions_deleted,omitempty"`
+	ObjectsDeleted       int      `json:"objects_deleted,omitempty"`
+	PostHog              string   `json:"posthog,omitempty"`
+	Cloud                string   `json:"cloud,omitempty"`
 }
 
 // RunAccountDeletionCleanup claims due deletions and works through them. When
@@ -161,30 +170,55 @@ func (h *Handler) runAccountDeletionStep(ctx context.Context, userID pgtype.UUID
 	}
 }
 
-// accountDeletionWorkspaces deletes the workspaces nobody else belongs to and
-// leaves the rest the way LeaveWorkspace does. It reads the memberships that
-// remain on every run, so a rerun picks up where the last one stopped.
+// accountDeletionWorkspaces deletes the workspaces the account agreed to
+// delete (nobody else belonged to them when the deletion committed, or nobody
+// does now) and leaves the rest the way LeaveWorkspace does. It reads the
+// memberships that remain on every run, so a rerun picks up where the last
+// one stopped.
 func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
 	workspaces, err := h.Queries.ListAccountDeletionWorkspaces(ctx, userID)
 	if err != nil {
 		return err
 	}
+	planned := make(map[string]bool, len(report.PlannedWorkspaceDeletes))
+	for _, id := range report.PlannedWorkspaceDeletes {
+		planned[id] = true
+	}
+	unresolved := make(map[string]bool, len(report.WorkspacesUnresolved))
+	for _, id := range report.WorkspacesUnresolved {
+		unresolved[id] = true
+	}
 	for _, ws := range workspaces {
 		wsID := uuidToString(ws.WorkspaceID)
-		if ws.MemberCount <= 1 {
+		if planned[wsID] || ws.MemberCount <= 1 {
 			if err := h.deleteWorkspaceData(ctx, ws.WorkspaceID, uuidToString(userID)); err != nil {
 				return fmt.Errorf("delete workspace %s: %w", wsID, err)
 			}
 			report.WorkspacesDeleted = append(report.WorkspacesDeleted, wsID)
 			continue
 		}
-		if err := h.accountDeletionLeaveWorkspace(ctx, userID, ws, report); err != nil {
+		if unresolved[wsID] {
+			continue
+		}
+		err := h.accountDeletionLeaveWorkspace(ctx, userID, ws, report)
+		if errors.Is(err, errNoOwnerSuccessor) {
+			// Nothing else in the deletion depends on this workspace, so
+			// the rest goes ahead; the account stays its owner until an
+			// operator resolves it.
+			slog.Error("account deletion: no one can take over the workspace", "workspace_id", wsID, "user_id", uuidToString(userID))
+			report.WorkspacesUnresolved = append(report.WorkspacesUnresolved, wsID)
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("leave workspace %s: %w", wsID, err)
 		}
 		report.WorkspacesLeft = append(report.WorkspacesLeft, wsID)
 	}
 	return nil
 }
+
+// errNoOwnerSuccessor means only guests are left to take over a workspace.
+var errNoOwnerSuccessor = errors.New("no admin or member can take over the workspace")
 
 func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgtype.UUID, ws db.ListAccountDeletionWorkspacesRow, report *accountDeletionReport) error {
 	if err := h.Queries.DeleteMemberPersonalData(ctx, db.DeleteMemberPersonalDataParams{
@@ -249,7 +283,7 @@ func (h *Handler) promoteAccountDeletionSuccessor(ctx context.Context, workspace
 		return err
 	}
 	if len(candidates) == 0 {
-		return errors.New("no admin or member can take over the workspace")
+		return errNoOwnerSuccessor
 	}
 	promoted, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: candidates[0].ID, Role: "owner"})
 	if err != nil {
@@ -344,16 +378,57 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, session db.ChatS
 	return nil
 }
 
-// accountDeletionObjects deletes the files stored under the account's own
-// prefix (uploads made outside any workspace, including avatars). Workspace
-// files stay with their workspace or went with it.
+// accountDeletionObjects deletes the account's avatar and the files stored
+// under its own prefix (uploads made outside any workspace). Other workspace
+// files are content: they stay with their workspace or went with it.
 func (h *Handler) accountDeletionObjects(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
+	if h.Storage == nil {
+		report.PendingAvatarURL = ""
+		return nil
+	}
+	if report.PendingAvatarURL != "" {
+		if err := h.deleteAccountAvatar(ctx, userID, report.PendingAvatarURL); err != nil {
+			return fmt.Errorf("avatar: %w", err)
+		}
+		report.PendingAvatarURL = ""
+	}
 	store, ok := h.Storage.(storage.PrefixStorage)
-	if !ok || h.Storage == nil {
+	if !ok {
 		return nil
 	}
 	deleted, err := storage.DeletePrefix(ctx, store, "users/"+uuidToString(userID)+"/")
 	report.ObjectsDeleted += deleted
+	return err
+}
+
+// deleteAccountAvatar removes the object behind an avatar URL when this
+// deployment stored it for the account: an unbound upload of the account's in
+// a workspace, or anything under its own prefix (removed with that prefix).
+// An external picture (a Google profile photo) or an object the operator put
+// in the bucket is left alone.
+func (h *Handler) deleteAccountAvatar(ctx context.Context, userID pgtype.UUID, avatarURL string) error {
+	key := h.ownedStorageKey(avatarURL)
+	if key == "" || !strings.HasPrefix(key, workspaceUploadNamespace) {
+		return nil
+	}
+	attID, ok := attachmentIDFromStorageKey(key)
+	if !ok {
+		return nil
+	}
+	att, err := h.Queries.GetAttachmentByIDOnly(ctx, attID)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if att.UploaderType != "member" || att.UploaderID != userID || attachmentIsBound(att) || att.SourceContextID.Valid {
+		return nil
+	}
+	// Object first: if this run dies in between, the row is still there and
+	// the next run deletes both.
+	h.deleteS3Objects(ctx, []string{avatarURL})
+	_, err = h.Queries.DeleteAccountAvatarAttachment(ctx, db.DeleteAccountAvatarAttachmentParams{ID: attID, UserID: userID})
 	return err
 }
 

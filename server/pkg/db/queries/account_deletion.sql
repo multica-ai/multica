@@ -3,8 +3,8 @@
 -- running rows and works through their remaining steps.
 
 -- name: CreateAccountDeletion :one
-INSERT INTO account_deletion (user_id, requested_via)
-VALUES ($1, $2)
+INSERT INTO account_deletion (user_id, requested_via, report)
+VALUES ($1, $2, $3)
 RETURNING *;
 
 -- name: GetAccountDeletionByUser :one
@@ -156,9 +156,6 @@ remote_apps AS (
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
-lark_bindings AS (
-    DELETE FROM lark_user_binding WHERE multica_user_id = $1
-),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
 )
@@ -194,3 +191,26 @@ plugin_storage_rows AS (
       AND ps.installation_id IN (SELECT pi.id FROM plugin_installation AS pi WHERE pi.workspace_id = sqlc.arg(workspace_id)::uuid)
 )
 DELETE FROM member_search_access AS msa WHERE msa.workspace_id = sqlc.arg(workspace_id)::uuid AND msa.user_id = sqlc.arg(user_id)::uuid;
+
+-- name: DeleteChatAppBindingsByUser :exec
+-- Chat app identities linked to the account, in every workspace. Removed in
+-- the deletion request itself so a linked chat identity cannot keep acting
+-- as the account until the cleanup reaches its workspaces.
+WITH lark AS (
+    DELETE FROM lark_user_binding AS lb WHERE lb.multica_user_id = sqlc.arg(user_id)::uuid
+)
+DELETE FROM channel_user_binding AS cb WHERE cb.multica_user_id = sqlc.arg(user_id)::uuid;
+
+-- name: DeleteAccountAvatarAttachment :execrows
+-- The upload behind an avatar: an attachment the account uploaded and never
+-- bound to anything. A bound one is content and stays.
+DELETE FROM attachment
+WHERE id = sqlc.arg(id)
+  AND uploader_type = 'member'
+  AND uploader_id = sqlc.arg(user_id)
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL;

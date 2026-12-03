@@ -277,6 +277,9 @@ UPDATE "user" SET
     cloud_waitlist_reason = $3,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at
 `
 
@@ -425,6 +428,9 @@ UPDATE "user" SET
     onboarding_questionnaire = COALESCE($1, onboarding_questionnaire),
     updated_at = now()
 WHERE id = $2
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at
 `
 
@@ -527,6 +533,9 @@ UPDATE "user" SET
     END,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at
 `
 

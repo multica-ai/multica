@@ -114,21 +114,22 @@ func (q *Queries) CountWorkspaceMembers(ctx context.Context, workspaceID pgtype.
 
 const createAccountDeletion = `-- name: CreateAccountDeletion :one
 
-INSERT INTO account_deletion (user_id, requested_via)
-VALUES ($1, $2)
+INSERT INTO account_deletion (user_id, requested_via, report)
+VALUES ($1, $2, $3)
 RETURNING id, user_id, status, step, report, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
 `
 
 type CreateAccountDeletionParams struct {
 	UserID       pgtype.UUID `json:"user_id"`
 	RequestedVia string      `json:"requested_via"`
+	Report       []byte      `json:"report"`
 }
 
 // Self-service account deletion (MUL-10578). The deletion request commits the
 // account tombstone and one account_deletion row; the cleanup job then claims
 // running rows and works through their remaining steps.
 func (q *Queries) CreateAccountDeletion(ctx context.Context, arg CreateAccountDeletionParams) (AccountDeletion, error) {
-	row := q.db.QueryRow(ctx, createAccountDeletion, arg.UserID, arg.RequestedVia)
+	row := q.db.QueryRow(ctx, createAccountDeletion, arg.UserID, arg.RequestedVia, arg.Report)
 	var i AccountDeletion
 	err := row.Scan(
 		&i.ID,
@@ -145,6 +146,49 @@ func (q *Queries) CreateAccountDeletion(ctx context.Context, arg CreateAccountDe
 		&i.CompletedAt,
 	)
 	return i, err
+}
+
+const deleteAccountAvatarAttachment = `-- name: DeleteAccountAvatarAttachment :execrows
+DELETE FROM attachment
+WHERE id = $1
+  AND uploader_type = 'member'
+  AND uploader_id = $2
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+`
+
+type DeleteAccountAvatarAttachmentParams struct {
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+// The upload behind an avatar: an attachment the account uploaded and never
+// bound to anything. A bound one is content and stays.
+func (q *Queries) DeleteAccountAvatarAttachment(ctx context.Context, arg DeleteAccountAvatarAttachmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccountAvatarAttachment, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteChatAppBindingsByUser = `-- name: DeleteChatAppBindingsByUser :exec
+WITH lark AS (
+    DELETE FROM lark_user_binding AS lb WHERE lb.multica_user_id = $1::uuid
+)
+DELETE FROM channel_user_binding AS cb WHERE cb.multica_user_id = $1::uuid
+`
+
+// Chat app identities linked to the account, in every workspace. Removed in
+// the deletion request itself so a linked chat identity cannot keep acting
+// as the account until the cleanup reaches its workspaces.
+func (q *Queries) DeleteChatAppBindingsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatAppBindingsByUser, userID)
+	return err
 }
 
 const deleteChatAttachmentsBySession = `-- name: DeleteChatAttachmentsBySession :many
@@ -285,9 +329,6 @@ remote_apps AS (
 ),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
-),
-lark_bindings AS (
-    DELETE FROM lark_user_binding WHERE multica_user_id = $1
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1

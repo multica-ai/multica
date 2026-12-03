@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
@@ -377,11 +378,7 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "private"})
 
-	dbfx.Exec(t, `UPDATE "user" SET deleted_at = now() WHERE id = $1`, userID)
-	deletion, err := testHandler.Queries.CreateAccountDeletion(ctx, db.CreateAccountDeletionParams{UserID: parseUUID(userID), RequestedVia: "web"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 	if claimed := testHandler.RunAccountDeletionCleanup(ctx, deletion.ID); claimed != 1 {
 		t.Fatalf("claimed = %d, want 1", claimed)
 	}
@@ -403,5 +400,153 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1`, chat); n != 0 {
 		t.Fatal("the deleted account's chat messages should be deleted")
+	}
+}
+
+// commitTestDeletion tombstones userID and records its deletion with report,
+// the state the deletion request leaves for the cleanup.
+func commitTestDeletion(t *testing.T, userID string, report accountDeletionReport) db.AccountDeletion {
+	t.Helper()
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testHandler.Queries.TombstoneUser(context.Background(), parseUUID(userID)); err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	deletion, err := testHandler.Queries.CreateAccountDeletion(context.Background(), db.CreateAccountDeletionParams{
+		UserID: parseUUID(userID), RequestedVia: "web", Report: raw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deletion
+}
+
+// A workspace that was the account's alone when it agreed to the deletion is
+// deleted even if someone joins it (an old invitation, a share link) before
+// the cleanup gets there, instead of being handed to the newcomer.
+func TestAccountDeletionDeletesPlannedWorkspaceEvenAfterSomeoneJoins(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Planned", "account-deletion-planned-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{PlannedWorkspaceDeletes: []string{ws}})
+
+	latecomer := dbfx.User(t, "Latecomer", "account-deletion-late-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, latecomer, "member")
+
+	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
+	row, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 0 {
+		t.Fatal("the planned workspace should be deleted")
+	}
+}
+
+// When only guests are left to take a workspace over, the rest of the
+// deletion still completes and the workspace is reported for an operator.
+func TestAccountDeletionReportsWorkspaceNobodyCanTakeOver(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Guests only", "account-deletion-guests-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	guest := dbfx.User(t, "Guest", "account-deletion-guest-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, guest, "guest")
+	dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": ws, "recipient_type": "member", "recipient_id": userID, "type": "mentioned",
+		"severity": "info", "title": "personal",
+	})
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
+	row, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	var report accountDeletionReport
+	if err := json.Unmarshal(row.Report, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
+		t.Fatalf("report = %+v, want the guest-only workspace unresolved", report)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1`, userID); n != 0 {
+		t.Fatal("personal data should still be removed")
+	}
+}
+
+// A profile write that was already in flight when the deletion committed
+// must not put personal data back on the tombstone.
+func TestTombstoneRefusesProfileWrites(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	commitTestDeletion(t, userID, accountDeletionReport{})
+
+	_, err := testHandler.Queries.UpdateUser(ctx, db.UpdateUserParams{
+		ID:   parseUUID(userID),
+		Name: "Restored Name",
+	})
+	if !isNotFound(err) {
+		t.Fatalf("UpdateUser on a tombstone = %v, want no rows", err)
+	}
+	_, err = testHandler.Queries.JoinCloudWaitlist(ctx, db.JoinCloudWaitlistParams{
+		ID:                 parseUUID(userID),
+		CloudWaitlistEmail: pgtype.Text{String: "restored@example.test", Valid: true},
+	})
+	if !isNotFound(err) {
+		t.Fatalf("JoinCloudWaitlist on a tombstone = %v, want no rows", err)
+	}
+}
+
+// The avatar the account uploaded inside a workspace is removed with the
+// account; a picture hosted elsewhere is not touched.
+func TestAccountDeletionRemovesUploadedAvatar(t *testing.T) {
+	ctx := context.Background()
+	store := &recordingStorage{}
+	h := *testHandler
+	h.Storage = store
+
+	userID, _ := newDeletionTestUser(t, "")
+	attID := uuid.Must(uuid.NewV7()).String()
+	avatarURL := "https://cdn.example.com/workspaces/" + testWorkspaceID + "/" + attID + ".png"
+	dbfx.Insert(t, "attachment", testutil.Cols{
+		"id": attID, "workspace_id": testWorkspaceID, "uploader_type": "member", "uploader_id": userID,
+		"filename": "me.png", "url": avatarURL, "content_type": "image/png", "size_bytes": 10,
+	})
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{PendingAvatarURL: avatarURL})
+
+	h.RunAccountDeletionCleanup(ctx, deletion.ID)
+	row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id = $1`, attID); n != 0 {
+		t.Fatal("the avatar upload row should be deleted")
+	}
+	store.mu.Lock()
+	deleted := strings.Join(store.deleted, ",")
+	store.mu.Unlock()
+	if !strings.Contains(deleted, "workspaces/"+testWorkspaceID+"/"+attID+".png") {
+		t.Fatalf("deleted objects = %q, want the avatar", deleted)
+	}
+	if strings.Contains(string(row.Report), "pending_avatar_url") {
+		t.Fatal("the avatar URL should not stay in the report")
+	}
+
+	// An external picture is not this deployment's to delete.
+	otherID, _ := newDeletionTestUser(t, "")
+	other := commitTestDeletion(t, otherID, accountDeletionReport{PendingAvatarURL: "https://lh3.googleusercontent.com/a/photo.png"})
+	store.mu.Lock()
+	store.deleted = nil
+	store.mu.Unlock()
+	h.RunAccountDeletionCleanup(ctx, other.ID)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.deleted) != 0 {
+		t.Fatalf("deleted %v for an external avatar", store.deleted)
 	}
 }
