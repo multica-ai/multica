@@ -1196,6 +1196,18 @@
     "title": "Agent is paused in Backlog",
     "description": "This issue is parked, so the assigned agent will wait. Move it to Todo when you want the agent to start."
   },
+  "ask_user_question": {
+    "prompt": "Please make a selection for the question below:",
+    "submit": "Confirm",
+    "ignore": "Ignore",
+    "submitted": "Selected",
+    "ignored": "Ignored",
+    "submit_failed": "Failed to submit selection",
+    "ignore_failed": "Failed to ignore",
+    "other": "Other",
+    "custom_placeholder": "Enter your answer...",
+    "multi_hint": "(multiple choice)"
+  },
   "save_view": {
     "scope_label_workspace": "Assignee type",
     "scope_label_my": "Relation to me",

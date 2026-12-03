@@ -1140,6 +1140,18 @@
     "title": "バックログではエージェントが一時停止します",
     "description": "このタスクは保留中のため、割り当てられたエージェントは待機します。エージェントを開始したいときは未着手に移動してください。"
   },
+  "ask_user_question": {
+    "prompt": "以下の質問について選択してください:",
+    "submit": "確認",
+    "ignore": "無視",
+    "submitted": "選択済み",
+    "ignored": "無視しました",
+    "submit_failed": "選択の送信に失敗しました",
+    "ignore_failed": "無視に失敗しました",
+    "other": "その他",
+    "custom_placeholder": "回答を入力…",
+    "multi_hint": "(複数選択可)"
+  },
   "save_view": {
     "scope_label_workspace": "担当者タイプ",
     "scope_label_my": "自分との関係",

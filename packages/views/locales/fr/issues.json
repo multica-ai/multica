@@ -1196,6 +1196,18 @@
     "title": "L'agent est en pause dans À planifier",
     "description": "Cette tâche est mise de côté : l'agent assigné attendra donc. Déplacez-la vers « À faire » quand vous voulez que l'agent démarre."
   },
+  "ask_user_question": {
+    "prompt": "Veuillez répondre à la question ci-dessous :",
+    "submit": "Confirmer",
+    "ignore": "Ignorer",
+    "submitted": "Sélectionné",
+    "ignored": "Ignoré",
+    "submit_failed": "Échec de l'envoi de la sélection",
+    "ignore_failed": "Impossible d'ignorer",
+    "other": "Autre",
+    "custom_placeholder": "Saisissez votre réponse…",
+    "multi_hint": "(choix multiple)"
+  },
   "save_view": {
     "scope_label_workspace": "Type d'assigné",
     "scope_label_my": "Relation avec moi",

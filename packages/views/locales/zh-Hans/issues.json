@@ -1140,6 +1140,18 @@
     "title": "智能体在\"待规划\"状态下暂停",
     "description": "这个任务处于\"待规划\"状态，已分配的智能体会暂时等待。准备启动时，请将其移到\"待办\"。"
   },
+  "ask_user_question": {
+    "prompt": "以下问题请做选择:",
+    "submit": "确认提交",
+    "ignore": "忽略",
+    "submitted": "已选择",
+    "ignored": "已忽略",
+    "submit_failed": "提交选择失败",
+    "ignore_failed": "忽略失败",
+    "other": "其他",
+    "custom_placeholder": "请输入...",
+    "multi_hint": "(可多选)"
+  },
   "save_view": {
     "scope_label_workspace": "负责人类型",
     "scope_label_my": "与我的关系",
