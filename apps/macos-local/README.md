@@ -23,7 +23,8 @@ skipping a failed patch or disabling the signed-bundle audit.
 ## Check the window shortcuts
 
 In a logged-in graphical session, pass the exact bundle path printed by the
-build (not an installed copy):
+build (not an installed copy). If packaging via `macos-local/build.py`, check
+its output bundle too; both entrypoints compile the same AppKit launcher:
 
 ```sh
 python3 apps/macos-local/tests/windows.py "/path/to/Multica Local.app"

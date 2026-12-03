@@ -89,7 +89,9 @@ shutil.copy2(root / "apps/desktop/build/icon.icns", r)
 shutil.copy2(root / "macos-local/runtime.mjs", r)
 for f in [r/"api", r/"migrate", r/"multica", r/"node", *sharp.glob("*/lib/*.node"), *sharp.glob("*/lib/*.dylib")]:
     run("codesign", "--force", "-s", "-", f)
-run("swiftc", "-O", root / "macos-local/App.swift", root / "macos-local/ProjectFolder.swift", "-o", c / "MacOS/MulticaLocal")
+# Both packaging entrypoints must ship the same window lifecycle and menus.
+native = root / "apps/macos-local"
+run("swiftc", "-O", native / "App.swift", native / "ProjectFolder.swift", "-o", c / "MacOS/MulticaLocal")
 run("swiftc", "-O", root / "macos-local/zcode-local.swift", "-o", r / "zcode-local")
 with (c / "Info.plist").open("wb") as f:
     plistlib.dump(dict(CFBundleIdentifier="local.multica.personal.mac", CFBundleName="Multica Local",
