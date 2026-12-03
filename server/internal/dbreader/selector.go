@@ -60,7 +60,14 @@ const (
 	ReasonCircuitOpen       Reason = "circuit_open"
 	ReasonConnectionFailed  Reason = "connection_failed"
 	ReasonRecoveryConflict  Reason = "recovery_conflict"
+	ReasonNotStarted        Reason = "not_started"
 )
+
+// ErrNotStarted marks a read that never reached the selected database, such as
+// one whose pooled connection did not arrive within its setup budget. A
+// callback wraps it around the cause; Read and ReadTx then retry on primary
+// while the caller's context is live, which a bare context error does not get.
+var ErrNotStarted = errors.New("database read did not start")
 
 // TxStarter begins a transaction on one database. *pgxpool.Pool implements it.
 type TxStarter interface {
@@ -268,6 +275,12 @@ func fallbackFor(ctx context.Context, err error) fallbackDecision {
 	var connectErr *pgconn.ConnectError
 	if errors.As(err, &connectErr) {
 		return fallbackDecision{retry: true, openCircuit: true, reason: ReasonConnectionFailed}
+	}
+	// Checked before the context errors it usually wraps. The circuit opens so
+	// a saturated or slow-to-dial replica costs one setup budget per cooldown,
+	// not one per request.
+	if errors.Is(err, ErrNotStarted) {
+		return fallbackDecision{retry: true, openCircuit: true, reason: ReasonNotStarted}
 	}
 	// A bare context error belongs to a narrower operation inside the callback,
 	// not the replica connection. ConnectError is checked first because pgx may
