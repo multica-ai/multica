@@ -326,10 +326,11 @@ func (h *Handler) GetDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 type CreateDocRequest struct {
-	Title    string  `json:"title"`
-	Content  string  `json:"content"`
-	FolderID *string `json:"folder_id"`
-	Message  string  `json:"message"`
+	Title         string   `json:"title"`
+	Content       string   `json:"content"`
+	FolderID      *string  `json:"folder_id"`
+	Message       string   `json:"message"`
+	AttachmentIDs []string `json:"attachment_ids"`
 }
 
 func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
@@ -353,6 +354,10 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	taskID, issueID := h.docTaskContext(r, actorType)
+	attachmentIDs, ok := parseUUIDSliceOrBadRequest(w, req.AttachmentIDs, "attachment_ids")
+	if !ok {
+		return
+	}
 
 	ctx := r.Context()
 	tx, err := h.TxStarter.Begin(ctx)
@@ -381,6 +386,24 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create doc")
 		return
+	}
+	if len(attachmentIDs) > 0 {
+		linked, err := qtx.BindUploaderDraftAttachmentsToDoc(ctx, db.BindUploaderDraftAttachmentsToDocParams{
+			DocID: doc.ID, WorkspaceID: wsUUID, AttachmentIds: attachmentIDs,
+			UploaderType: actorType, UploaderID: parseUUID(actorID),
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to attach doc files")
+			return
+		}
+		unique := make(map[pgtype.UUID]struct{}, len(attachmentIDs))
+		for _, id := range attachmentIDs {
+			unique[id] = struct{}{}
+		}
+		if len(linked) != len(unique) {
+			writeError(w, http.StatusBadRequest, "attachment_ids must name your unbound uploads in this workspace")
+			return
+		}
 	}
 	if _, err := qtx.InsertDocVersion(ctx, db.InsertDocVersionParams{
 		DocID:        doc.ID,
@@ -634,6 +657,11 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 	if !h.requireDocDeletionFor(w, r, doc) {
 		return
 	}
+	attachmentURLs, err := q.DeleteDocAttachments(ctx, db.DeleteDocAttachmentsParams{DocID: id, WorkspaceID: wsUUID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete doc files")
+		return
+	}
 	if err = q.DeleteDoc(ctx, db.DeleteDocParams{ID: id, WorkspaceID: wsUUID}); err != nil {
 		writeError(w, 500, "failed to delete doc")
 		return
@@ -642,6 +670,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "failed to delete doc")
 		return
 	}
+	h.deleteS3Objects(ctx, attachmentURLs)
 	// Runs answering the doc's discussions have nothing left to answer.
 	if err := h.TaskService.CancelTasksForDoc(ctx, id); err != nil {
 		slog.Warn("delete doc: cancel doc runs failed", "doc_id", uuidToString(id), "error", err)

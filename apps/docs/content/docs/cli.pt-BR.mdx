@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 Criar um despertar pelo terminal como membro exige `--agent-id`; um agente que cria um despertar dentro da própria execução desperta a si mesmo por padrão.
 
+## Documentos da base de conhecimento [#docs]
+
+Repita `--attachment` em `doc create` e `doc update`. Links locais de imagens e arquivos no Markdown são substituídos pelas referências enviadas; arquivos sem um link existente são acrescentados ao final. Os caminhos ficam dentro do diretório de trabalho, exceto com `--allow-external-file`.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+Os arquivos pertencem ao documento e continuam disponíveis após edições e restaurações de versões. Excluir uma issue ou um chat sem relação não os remove; excluir o documento remove seus arquivos. `doc attachment upload` imprime uma referência Markdown para usar em `doc edit`.
+
+Uma edição ainda exige `--base-revision`. Se a gravação do conteúdo falhar após o envio, os arquivos continuam anexados ao documento e a CLI imprime referências reutilizáveis. Leia o documento novamente e refaça a edição; não reenvie o mesmo conteúdo com uma revisão mais recente.
+
 ## Despertar no chat [#chat-wakeups]
 
 Apenas um agente dentro de uma execução de chat pode usar `chat wakeup`; a conversa atual é implícita. Esses comandos não aceitam ID de sessão e não podem ser usados em um terminal comum de membro nem em uma execução de tarefa. Veja [Retomar depois](/chat#follow-up-later) para os controles do usuário.
@@ -410,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | Comando | Finalidade |
 | --- | --- |
+| `doc` | Criar e editar documentos; enviar arquivos pertencentes ao documento |
 | `issue` | Criar, atualizar, atribuir e buscar tarefas; gerenciar comentários, inscritos, etiquetas, propriedades, despertares, linha do tempo e execuções |
 | `project` | Gerenciar projetos, seus recursos e o fluxo de trabalho que usam |
 | `inbox` | Ler e gerenciar suas notificações: listar, marcar como lida, arquivar, adiar |

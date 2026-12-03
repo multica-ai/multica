@@ -421,6 +421,10 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if r.FormValue("doc_id") != "" && workspaceID == "" {
+		writeError(w, http.StatusBadRequest, "workspace_id is required for doc files")
+		return
+	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -488,6 +492,28 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:    int64(len(data)),
 		}
 
+		if docID := r.FormValue("doc_id"); docID != "" {
+			for _, field := range []string{"issue_id", "comment_id", "chat_session_id", "task_id"} {
+				if r.FormValue(field) != "" {
+					writeError(w, http.StatusBadRequest, "doc_id cannot be combined with another attachment owner")
+					return
+				}
+			}
+			if projectaccess.IsGuestRole(member.Role) {
+				writeError(w, http.StatusForbidden, "guests cannot upload doc files")
+				return
+			}
+			docUUID, ok := parseUUIDOrBadRequest(w, docID, "doc_id")
+			if !ok {
+				return
+			}
+			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: docUUID, WorkspaceID: params.WorkspaceID})
+			if err != nil {
+				writeError(w, http.StatusForbidden, "invalid doc_id")
+				return
+			}
+			params.DocID = doc.ID
+		}
 		if issueID := r.FormValue("issue_id"); issueID != "" {
 			issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
 			if !ok {
@@ -629,7 +655,18 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		params.Url = link
 
 		var att db.CreateAttachmentRow
-		if params.CommentID.Valid {
+		if params.DocID.Valid {
+			err = h.withDocAttachmentLock(r.Context(), params.DocID, params.WorkspaceID, func(q *db.Queries) error {
+				var createErr error
+				att, createErr = q.CreateAttachment(r.Context(), params)
+				return createErr
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				h.deleteS3Objects(r.Context(), []string{link})
+				writeError(w, http.StatusForbidden, "invalid doc_id")
+				return
+			}
+		} else if params.CommentID.Valid {
 			// A comment attachment is written under the comment's lock, so a
 			// delete that commits while the object uploaded cannot leave it on
 			// a tombstone. A refused upload takes its stored object with it.
@@ -652,6 +689,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if writeRequestCancellation(w, r, err) {
 				// The record write may have committed. Deleting uploaded bytes
 				// could leave a committed attachment pointing at a missing object.
+				return
+			}
+			if params.DocID.Valid {
+				// A commit error can be ambiguous; retain the bytes unless the
+				// owner was confirmed missing above.
+				writeError(w, http.StatusInternalServerError, "failed to attach doc file")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)
@@ -1644,6 +1687,11 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	if att.DocID.Valid {
+		if _, err := qtx.GetDocForUpdate(ctx, db.GetDocForUpdateParams{ID: att.DocID, WorkspaceID: att.WorkspaceID}); err != nil {
+			return db.Attachment{}, err
+		}
+	}
 	if att.IssueID.Valid {
 		// A missing issue is not an error here: its cascade took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
@@ -1663,7 +1711,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 		}
 	}
 	var fresh db.Attachment
-	if att.IssueID.Valid || att.CommentID.Valid {
+	if att.DocID.Valid || att.IssueID.Valid || att.CommentID.Valid {
 		fresh, err = qtx.GetAttachment(ctx, db.GetAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID})
 	} else {
 		// Nothing to lock above: take the row itself so it cannot gain an owner
@@ -1673,7 +1721,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	if err != nil {
 		return db.Attachment{}, err
 	}
-	if fresh.IssueID != att.IssueID || fresh.CommentID != att.CommentID {
+	if fresh.DocID != att.DocID || fresh.IssueID != att.IssueID || fresh.CommentID != att.CommentID {
 		return fresh, errAttachmentOwnerChanged
 	}
 	if err := write(qtx); err != nil {

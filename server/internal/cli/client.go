@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -546,6 +547,20 @@ func (c *APIClient) UploadFile(ctx context.Context, fileData []byte, filename st
 // issue exists, its `markdown_url` goes into the description, and the create
 // call binds it via `attachment_ids`.
 func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, filename string, issueID string) (AttachmentResponse, error) {
+	return c.uploadAttachment(ctx, fileData, filename, "/api/upload-file", "issue_id", issueID)
+}
+
+// UploadDocAttachment uploads a draft for CreateDoc, or a file owned by an
+// existing doc. A dedicated route refuses unsupported servers before storage.
+func (c *APIClient) UploadDocAttachment(ctx context.Context, fileData []byte, filename, docID string) (AttachmentResponse, error) {
+	endpoint := "/api/docs/attachments"
+	if docID != "" {
+		endpoint = "/api/docs/" + url.PathEscape(docID) + "/attachments"
+	}
+	return c.uploadAttachment(ctx, fileData, filename, endpoint, "", "")
+}
+
+func (c *APIClient) uploadAttachment(ctx context.Context, fileData []byte, filename, endpoint, ownerField, ownerID string) (AttachmentResponse, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -557,9 +572,9 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 		return AttachmentResponse{}, fmt.Errorf("write file data: %w", err)
 	}
 
-	if issueID != "" {
-		if err := writer.WriteField("issue_id", issueID); err != nil {
-			return AttachmentResponse{}, fmt.Errorf("write issue_id field: %w", err)
+	if ownerID != "" {
+		if err := writer.WriteField(ownerField, ownerID); err != nil {
+			return AttachmentResponse{}, fmt.Errorf("write attachment owner: %w", err)
 		}
 	}
 
@@ -567,7 +582,7 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 		return AttachmentResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/upload-file", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+endpoint, &body)
 	if err != nil {
 		return AttachmentResponse{}, err
 	}
@@ -595,7 +610,7 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return AttachmentResponse{}, newHTTPError(http.MethodPost, "/api/upload-file", resp)
+		return AttachmentResponse{}, newHTTPError(http.MethodPost, endpoint, resp)
 	}
 
 	var result AttachmentResponse

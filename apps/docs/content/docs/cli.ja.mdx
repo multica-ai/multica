@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 ターミナルからメンバーとして作成するときは `--agent-id` が必要です。エージェントが自分の実行の中で作成した場合は、既定でそのエージェント自身を起こします。
 
+## ナレッジベースの文書 [#docs]
+
+`doc create` と `doc update` では `--attachment` を繰り返し指定できます。Markdown 内のローカル画像・ファイルへのリンクはアップロード先の参照に置き換わり、リンクがないファイルは末尾に追加されます。`--allow-external-file` を指定しない限り、パスは作業ディレクトリ内に限定されます。
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+ファイルは文書に属し、編集やバージョン復元後も保持されます。無関係な issue やチャットを削除しても消えません。文書を削除すると、そのファイルも削除されます。`doc attachment upload` は `doc edit` で使える Markdown 参照を表示します。
+
+更新には引き続き `--base-revision` が必要です。アップロード後に本文の更新が失敗した場合、ファイルは文書に残り、CLI に再利用できる参照が表示されます。文書を読み直して編集をやり直してください。同じ本文を新しいリビジョンで再送しないでください。
+
 ## チャットのウェイクアップ [#chat-wakeups]
 
 `chat wakeup` はチャット実行中のエージェント専用で、対象は現在の会話です。セッション ID は指定できず、通常のメンバーの端末やタスクの実行からは使えません。ユーザー向けの操作は[後で報告してもらう](/chat#follow-up-later)を参照してください。
@@ -410,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | コマンド | 用途 |
 | --- | --- |
+| `doc` | ナレッジベース文書の作成・更新と文書所有ファイルのアップロード |
 | `issue` | タスクの作成、更新、割り当て、検索。コメント、購読者、ラベル、プロパティ、ウェイクアップ、タイムライン、実行履歴の管理 |
 | `project` | プロジェクトとそのリソース、および使用するワークフローを管理 |
 | `inbox` | 自分の通知を読み取り、管理する：一覧、既読、アーカイブ、スヌーズ |

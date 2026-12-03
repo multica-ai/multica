@@ -1,12 +1,12 @@
 -- name: CreateAttachment :one
 WITH inserted AS (
   INSERT INTO attachment (
-    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
+    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id, doc_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
   VALUES (
-    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id),
+    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id), sqlc.narg(doc_id),
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
   )
@@ -110,6 +110,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
     AND uploader_id = sqlc.arg(uploader_id)
   ))
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[]);
 
@@ -133,6 +134,7 @@ issue_id = CASE
   ELSE issue_id
 END
 WHERE issue_id = $2
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     (comment_id = $1 AND NOT id = ANY(sqlc.arg(attachment_ids)::uuid[]))
@@ -153,6 +155,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = sqlc.arg(uploader_type)
   AND uploader_id = sqlc.arg(uploader_id);
@@ -165,6 +168,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     chat_session_id IS NULL
@@ -198,6 +202,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL;
 
 -- name: BindChatAttachmentsToMessage :many
@@ -212,6 +217,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
 RETURNING id;
 
@@ -235,6 +241,7 @@ ORDER BY created_at ASC;
 SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
 ORDER BY id
@@ -252,6 +259,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = sqlc.arg(uploader_type)
   AND uploader_id = sqlc.arg(uploader_id)
@@ -279,6 +287,7 @@ SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id = sqlc.arg(issue_id)
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
 ORDER BY id
@@ -299,7 +308,8 @@ WITH linked AS (
   SET issue_id = sqlc.arg(issue_id)
   WHERE attachment.workspace_id = sqlc.arg(workspace_id)
     AND attachment.issue_id IS NULL
-    AND attachment.source_context_id IS NULL
+    AND attachment.doc_id IS NULL
+  AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
   RETURNING attachment.issue_id
 ), bumped_issue AS (
@@ -382,3 +392,23 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 SELECT COALESCE(SUM(size_bytes), 0)::bigint AS used_bytes
 FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id);
+
+-- name: BindUploaderDraftAttachmentsToDoc :many
+UPDATE attachment SET doc_id = sqlc.arg(doc_id)
+WHERE workspace_id = sqlc.arg(workspace_id)
+  AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+  AND uploader_type = sqlc.arg(uploader_type)
+  AND uploader_id = sqlc.arg(uploader_id)
+RETURNING id;
+
+-- name: DeleteDocAttachments :many
+DELETE FROM attachment
+WHERE workspace_id = sqlc.arg(workspace_id) AND doc_id = sqlc.arg(doc_id)
+RETURNING url;

@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 터미널에서 멤버로 만들 때는 `--agent-id`가 필요합니다. 에이전트가 자기 실행 안에서 만들면 기본적으로 자기 자신을 깨웁니다.
 
+## 지식 기반 문서 [#docs]
+
+`doc create`와 `doc update`에서 `--attachment`를 반복해서 지정할 수 있습니다. Markdown의 로컬 이미지·파일 링크는 업로드된 참조로 바뀌며, 기존 링크가 없는 파일은 끝에 추가됩니다. `--allow-external-file`을 지정하지 않으면 작업 디렉터리 안의 경로만 허용됩니다.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+파일은 문서에 속하며 편집하거나 이전 버전을 복원해도 유지됩니다. 관련 없는 이슈나 채팅을 삭제해도 지워지지 않습니다. 문서를 삭제하면 해당 파일도 삭제됩니다. `doc attachment upload`는 `doc edit`에서 사용할 Markdown 참조를 출력합니다.
+
+수정에는 여전히 `--base-revision`이 필요합니다. 업로드 후 본문 수정에 실패하면 파일은 문서에 남고 CLI가 재사용할 참조를 출력합니다. 문서를 다시 읽고 수정을 다시 적용하세요. 같은 본문을 새 리비전으로 재전송하지 마세요.
+
 ## 채팅 웨이크업 [#chat-wakeups]
 
 `chat wakeup`은 채팅 실행 중인 에이전트만 사용할 수 있으며 현재 대화가 대상입니다. 세션 ID를 받지 않으며 일반 멤버 터미널이나 태스크 실행에서는 사용할 수 없습니다. 사용자 조작은 [나중에 결과 받기](/chat#follow-up-later)를 참고하세요.
@@ -410,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | 명령 | 용도 |
 | --- | --- |
+| `doc` | 지식 기반 문서 작성·수정 및 문서 소유 파일 업로드 |
 | `issue` | 태스크 생성, 업데이트, 할당, 검색. 댓글, 구독, 라벨, 속성, 깨우기, 타임라인, 실행 기록 관리 |
 | `project` | 프로젝트, 리소스, 적용 워크플로 관리 |
 | `inbox` | 내 알림 읽기와 관리: 목록, 읽음 표시, 보관, 다시 알림 |
