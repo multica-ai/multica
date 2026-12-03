@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -28,10 +29,17 @@ type Business struct {
 }
 
 var (
-	BusinessDashboard        = Business{label: "dashboard"}
-	BusinessDaemonWorkspaces = Business{label: "daemon_workspaces"}
-	BusinessGitHubPRRefresh  = Business{label: "github_pr_refresh"}
-	businessUnknown          = Business{label: "unknown"}
+	BusinessDashboard         = Business{label: "dashboard"}
+	BusinessDaemonWorkspaces  = Business{label: "daemon_workspaces"}
+	BusinessGitHubPRRefresh   = Business{label: "github_pr_refresh"}
+	BusinessIssueTable        = Business{label: "issue_table"}
+	BusinessAgentTasks        = Business{label: "agent_tasks"}
+	BusinessIssueTaskRuns     = Business{label: "issue_task_runs"}
+	BusinessInbox             = Business{label: "inbox"}
+	BusinessIssueSearch       = Business{label: "issue_search"}
+	BusinessAgentTaskSnapshot = Business{label: "agent_task_snapshot"}
+	BusinessChatSessions      = Business{label: "chat_sessions"}
+	businessUnknown           = Business{label: "unknown"}
 )
 
 type Consistency string
@@ -65,16 +73,33 @@ type Recorder interface {
 	RecordReadRoute(business, role, reason string)
 }
 
+// TxStarter begins a transaction. Reads that set transaction-local options or
+// hold a snapshot route through ReadTx with one of these.
+type TxStarter interface {
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+// Pool is a replica connection pool: sqlc reads run on it directly and ReadTx
+// reads begin their transactions on it. *pgxpool.Pool satisfies it.
+type Pool interface {
+	db.DBTX
+	TxStarter
+}
+
 // Selector keeps primary as the safe default. Existing handlers continue to
 // use their primary *db.Queries directly; an eventual-consistency read must
-// explicitly use Read, which owns replica selection, fallback, and recovery.
+// explicitly use Read or ReadTx, which own replica selection, fallback, and
+// recovery.
 type Selector struct {
-	primary  *db.Queries
-	replica  *db.Queries
-	recorder Recorder
-	logger   *slog.Logger
-	now      func() time.Time
-	circuit  replicaCircuit
+	primary *db.Queries
+	replica *db.Queries
+	// replicaTx is the replica for ReadTx. It is nil when the selector was
+	// built from query handles alone, which keeps ReadTx on primary.
+	replicaTx TxStarter
+	recorder  Recorder
+	logger    *slog.Logger
+	now       func() time.Time
+	circuit   replicaCircuit
 }
 
 type replicaCircuit struct {
@@ -85,7 +110,6 @@ type replicaCircuit struct {
 }
 
 type selection struct {
-	queries    *db.Queries
 	role       Role
 	reason     Reason
 	generation uint64
@@ -104,6 +128,17 @@ func New(primary, replica *db.Queries, recorder Recorder) *Selector {
 
 func NewPrimaryOnly(primary *db.Queries) *Selector {
 	return newSelector(primary, nil, nil, slog.Default())
+}
+
+// NewWithReplicaPool routes both Read and ReadTx to replica. A nil replica
+// keeps every read on primary.
+func NewWithReplicaPool(primary *db.Queries, replica Pool, recorder Recorder) *Selector {
+	if replica == nil {
+		return newSelector(primary, nil, recorder, slog.Default())
+	}
+	selector := newSelector(primary, db.New(replica), recorder, slog.Default())
+	selector.replicaTx = replica
+	return selector
 }
 
 func newSelector(primary, replica *db.Queries, recorder Recorder, logger *slog.Logger) *Selector {
@@ -131,13 +166,67 @@ func Read[T any](
 	consistency Consistency,
 	query func(context.Context, *db.Queries) (T, error),
 ) (T, error) {
-	selected := selector.selectForRead(business, consistency)
+	return ReadWithPrimary(ctx, selector, business, consistency, selector.primary, query)
+}
+
+// ReadWithPrimary is Read for a caller that holds its own primary handle, such
+// as a handler whose Queries can be replaced: a route that stays on primary
+// uses that handle instead of the one the selector was built with.
+func ReadWithPrimary[T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	primary *db.Queries,
+	query func(context.Context, *db.Queries) (T, error),
+) (T, error) {
+	return route(ctx, selector, business, consistency, selector.replica != nil,
+		func(ctx context.Context, role Role) (T, error) {
+			if role == RoleReplica {
+				return query(ctx, selector.replica)
+			}
+			return query(ctx, primary)
+		})
+}
+
+// ReadTx is Read for a read that begins its own transaction. A route that
+// stays on primary gets the caller's own primary starter, so the read is
+// exactly the caller's existing path; a replica route gets the replica pool.
+// query owns the transaction it begins and must roll it back on error. When
+// query returns an open transaction, failures after it returns are the
+// caller's: they neither retry on primary nor move the circuit.
+func ReadTx[T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	primary TxStarter,
+	query func(context.Context, TxStarter) (T, error),
+) (T, error) {
+	return route(ctx, selector, business, consistency, selector.replicaTx != nil,
+		func(ctx context.Context, role Role) (T, error) {
+			if role == RoleReplica {
+				return query(ctx, selector.replicaTx)
+			}
+			return query(ctx, primary)
+		})
+}
+
+func route[T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	replicaConfigured bool,
+	run func(context.Context, Role) (T, error),
+) (T, error) {
+	selected := selector.selectForRead(business, consistency, replicaConfigured)
 	if selected.halfOpen {
 		// Normal returns finish the trial through succeed, fail, or
 		// abandonTrial. This defer is the panic-safe liveness backstop.
 		defer selector.circuit.releaseTrial(selected.generation)
 	}
-	result, err := query(ctx, selected.queries)
+	result, err := run(ctx, selected.role)
 	if selected.role != RoleReplica {
 		return result, err
 	}
@@ -161,27 +250,26 @@ func Read[T any](
 	}
 
 	selector.recordRoute(business, RolePrimary, decision.reason)
-	return query(ctx, selector.primary)
+	return run(ctx, RolePrimary)
 }
 
-func (s *Selector) selectForRead(business Business, consistency Consistency) selection {
+func (s *Selector) selectForRead(business Business, consistency Consistency, replicaConfigured bool) selection {
 	if consistency != EventualConsistency {
-		return s.route(business, s.primary, RolePrimary, ReasonStrongConsistency, 0, false)
+		return s.choose(business, RolePrimary, ReasonStrongConsistency, 0, false)
 	}
-	if s.replica == nil {
-		return s.route(business, s.primary, RolePrimary, ReasonReplicaDisabled, 0, false)
+	if !replicaConfigured {
+		return s.choose(business, RolePrimary, ReasonReplicaDisabled, 0, false)
 	}
 
 	allowed, generation, halfOpen := s.circuit.allow(s.now())
 	if !allowed {
-		return s.route(business, s.primary, RolePrimary, ReasonCircuitOpen, generation, false)
+		return s.choose(business, RolePrimary, ReasonCircuitOpen, generation, false)
 	}
-	return s.route(business, s.replica, RoleReplica, ReasonReplicaSelected, generation, halfOpen)
+	return s.choose(business, RoleReplica, ReasonReplicaSelected, generation, halfOpen)
 }
 
-func (s *Selector) route(
+func (s *Selector) choose(
 	business Business,
-	queries *db.Queries,
 	role Role,
 	reason Reason,
 	generation uint64,
@@ -189,7 +277,6 @@ func (s *Selector) route(
 ) selection {
 	s.recordRoute(business, role, reason)
 	return selection{
-		queries:    queries,
 		role:       role,
 		reason:     reason,
 		generation: generation,

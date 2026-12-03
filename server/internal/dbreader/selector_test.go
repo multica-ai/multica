@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -346,5 +347,136 @@ func TestReadDoesNotHideApplicationOrCancellationErrors(t *testing.T) {
 func TestBareContextDeadlineDoesNotFallback(t *testing.T) {
 	if shouldFallback(context.Background(), context.DeadlineExceeded) {
 		t.Fatal("bare operation deadline should not fall back")
+	}
+}
+
+type starterStub struct{ name string }
+
+func (*starterStub) Begin(context.Context) (pgx.Tx, error) { return nil, nil }
+
+func testTxSelector() (*Selector, *starterStub, *recorderStub) {
+	selector, _, _, recorder := testSelector()
+	replica := &starterStub{name: "replica"}
+	selector.replicaTx = replica
+	return selector, replica, recorder
+}
+
+func readTxStarter(t *testing.T, selector *Selector, consistency Consistency, primary TxStarter) TxStarter {
+	t.Helper()
+	got, err := ReadTx(context.Background(), selector, testBusiness, consistency, primary,
+		func(_ context.Context, starter TxStarter) (TxStarter, error) {
+			return starter, nil
+		})
+	if err != nil {
+		t.Fatalf("ReadTx: %v", err)
+	}
+	return got
+}
+
+func TestReadTxUsesReplicaPool(t *testing.T) {
+	selector, replica, recorder := testTxSelector()
+	primary := &starterStub{name: "primary"}
+
+	if got := readTxStarter(t, selector, EventualConsistency, primary); got != replica {
+		t.Fatalf("ReadTx starter = %#v, want replica", got)
+	}
+	if len(recorder.routes) != 1 || recorder.routes[0].role != RoleReplica {
+		t.Fatalf("routes = %#v, want one replica route", recorder.routes)
+	}
+}
+
+func TestReadTxStrongConsistencyUsesCallerPrimary(t *testing.T) {
+	selector, _, _ := testTxSelector()
+	primary := &starterStub{name: "primary"}
+
+	if got := readTxStarter(t, selector, StrongConsistency, primary); got != primary {
+		t.Fatalf("ReadTx starter = %#v, want caller primary", got)
+	}
+}
+
+// A selector built from query handles alone has no replica pool, so ReadTx
+// must stay on the caller's primary even though Read may use a replica.
+func TestReadTxWithoutReplicaPoolUsesCallerPrimary(t *testing.T) {
+	selector, _, _, recorder := testSelector()
+	primary := &starterStub{name: "primary"}
+
+	if got := readTxStarter(t, selector, EventualConsistency, primary); got != primary {
+		t.Fatalf("ReadTx starter = %#v, want caller primary", got)
+	}
+	if len(recorder.routes) != 1 || recorder.routes[0].reason != ReasonReplicaDisabled {
+		t.Fatalf("routes = %#v, want one replica-disabled route", recorder.routes)
+	}
+}
+
+func TestReadTxFallsBackToCallerPrimaryOnConnectionError(t *testing.T) {
+	selector, replica, recorder := testTxSelector()
+	primary := &starterStub{name: "primary"}
+	var calls []TxStarter
+
+	got, err := ReadTx(context.Background(), selector, testBusiness, EventualConsistency, primary,
+		func(_ context.Context, starter TxStarter) (string, error) {
+			calls = append(calls, starter)
+			if starter == replica {
+				return "", &pgconn.PgError{Code: "08006", Message: "connection failure"}
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" {
+		t.Fatalf("ReadTx = %q, %v; want primary result", got, err)
+	}
+	if len(calls) != 2 || calls[0] != replica || calls[1] != primary {
+		t.Fatalf("calls = %#v, want replica then caller primary", calls)
+	}
+	if len(recorder.routes) != 2 || recorder.routes[1].reason != ReasonConnectionFailed {
+		t.Fatalf("routes = %#v, want replica then connection-failed primary", recorder.routes)
+	}
+	// The failure opened the shared circuit, so the next sqlc read stays on
+	// primary too.
+	gotQueries, err := Read(context.Background(), selector, testBusiness, EventualConsistency,
+		func(_ context.Context, queries *db.Queries) (*db.Queries, error) { return queries, nil })
+	if err != nil || gotQueries != selector.primary {
+		t.Fatalf("Read after ReadTx failure = %#v, %v; want primary", gotQueries, err)
+	}
+}
+
+func TestNewWithReplicaPoolNilKeepsReadsOnPrimary(t *testing.T) {
+	primaryQueries := &db.Queries{}
+	selector := NewWithReplicaPool(primaryQueries, nil, nil)
+	primary := &starterStub{name: "primary"}
+
+	if got := readTxStarter(t, selector, EventualConsistency, primary); got != primary {
+		t.Fatalf("ReadTx starter = %#v, want caller primary", got)
+	}
+	gotQueries, err := Read(context.Background(), selector, testBusiness, EventualConsistency,
+		func(_ context.Context, queries *db.Queries) (*db.Queries, error) { return queries, nil })
+	if err != nil || gotQueries != primaryQueries {
+		t.Fatalf("Read = %#v, %v; want primary", gotQueries, err)
+	}
+}
+
+func TestReadWithPrimaryUsesCallerPrimaryOffReplica(t *testing.T) {
+	selector, _, replica, _ := testSelector()
+	callerPrimary := &db.Queries{}
+	read := func(consistency Consistency) *db.Queries {
+		t.Helper()
+		got, err := ReadWithPrimary(context.Background(), selector, testBusiness, consistency, callerPrimary,
+			func(_ context.Context, queries *db.Queries) (*db.Queries, error) { return queries, nil })
+		if err != nil {
+			t.Fatalf("ReadWithPrimary: %v", err)
+		}
+		return got
+	}
+
+	if got := read(StrongConsistency); got != callerPrimary {
+		t.Fatalf("strong read = %#v, want caller primary", got)
+	}
+	if got := read(EventualConsistency); got != replica {
+		t.Fatalf("eventual read = %#v, want replica", got)
+	}
+	primaryOnly := NewPrimaryOnly(&db.Queries{})
+	got, err := ReadWithPrimary(context.Background(), primaryOnly, testBusiness, EventualConsistency, callerPrimary,
+		func(_ context.Context, queries *db.Queries) (*db.Queries, error) { return queries, nil })
+	if err != nil || got != callerPrimary {
+		t.Fatalf("primary-only read = %#v, %v; want caller primary", got, err)
 	}
 }
