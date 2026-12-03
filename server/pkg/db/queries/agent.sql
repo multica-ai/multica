@@ -2191,7 +2191,19 @@ WHERE id = @comment_id
   AND source_task_id IS NOT NULL
   AND recovery_settled_at IS NULL;
 
--- name: ListPendingDelegatedFailureRecoveries :many
+-- name: GetDelegatedFailureRecoveryScanEnd :one
+-- A reverse scan of idx_comment_delegated_failure_unsettled bounds a traversal,
+-- so a steady stream of newer signals cannot indefinitely postpone its wrap.
+SELECT created_at, id
+FROM comment
+WHERE author_type = 'system'
+  AND type = 'progress_update'
+  AND source_task_id IS NOT NULL
+  AND recovery_settled_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: ListPendingDelegatedFailureRecoveriesInRange :many
 -- Durable outbox scan for platform recovery comments that are not yet owned by
 -- an executable task and have no terminal delivery receipt. Starting from the
 -- explicit recovery signal avoids retroactively waking unrelated historical
@@ -2240,6 +2252,15 @@ WHERE recovery.author_type = 'system'
   AND recovery.type = 'progress_update'
   AND recovery.source_task_id IS NOT NULL
   AND recovery.recovery_settled_at IS NULL
+  -- Both ranges follow the partial index, even if the cursor row disappears.
+  AND (recovery.created_at, recovery.id) > (
+      COALESCE(sqlc.narg(after_created_at)::timestamptz, '-infinity'::timestamptz),
+      COALESCE(sqlc.narg(after_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  )
+  AND (recovery.created_at, recovery.id) <= (
+      COALESCE(sqlc.narg(through_created_at)::timestamptz, 'infinity'::timestamptz),
+      COALESCE(sqlc.narg(through_id)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+  )
   -- A deleted recovery signal is withdrawn, even when replies keep its row.
   AND recovery.deleted_at IS NULL
   AND recovery.issue_id = source_issue.id
