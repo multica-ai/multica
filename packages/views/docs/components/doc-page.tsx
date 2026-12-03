@@ -56,6 +56,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
+import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useT, useTimeAgo } from "../../i18n";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
@@ -108,7 +109,13 @@ function useLiveInfoSettled(docId: string): boolean {
   return settled;
 }
 
-export function DocPage({ docId }: { docId: string }) {
+export function DocPage({
+  docId,
+  restoreScroll = false,
+}: {
+  docId: string;
+  restoreScroll?: boolean;
+}) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
@@ -125,7 +132,7 @@ export function DocPage({ docId }: { docId: string }) {
         ) : null}
       </DocPageSkeleton>
     );
-  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} />;
+  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} restoreScroll={restoreScroll} />;
 }
 
 const DOC_TITLE_CLASS = "text-display-sm font-semibold leading-snug wrap-anywhere";
@@ -261,7 +268,7 @@ function DocPageSkeleton({
     </div>
   );
 }
-function DocEditor({ doc }: { doc: Doc }) {
+function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -327,6 +334,14 @@ function DocEditor({ doc }: { doc: Doc }) {
   const { uploadWithToast } = useEditorUpload();
   const uploadFile = useCallback((file: File) => uploadWithToast(file), [uploadWithToast]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const restoreScrollRef = useRestoredScrollRef("doc-body");
+  const attachScrollRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element;
+      if (restoreScroll) restoreScrollRef(element);
+    },
+    [restoreScroll, restoreScrollRef],
+  );
   const bodyRef = useRef<HTMLDivElement>(null);
   // Changes when the body switches between the static copy and an editor.
   const bodyKey = solo ? "solo" : showLiveEditor ? live!.generation : "static";
@@ -514,7 +529,11 @@ function DocEditor({ doc }: { doc: Doc }) {
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <div ref={scrollRef} className="@container min-h-0 min-w-0 flex-1 overflow-auto">
+      <div
+        ref={attachScrollRef}
+        data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
+        className="@container min-h-0 min-w-0 flex-1 overflow-auto"
+      >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
             <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
