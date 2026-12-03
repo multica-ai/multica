@@ -76,7 +76,7 @@ func TestTaskCommentDeliveryOverlapsCompletionAndDeletion(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("comment delivery did not finish after task completion")
 		}
-		if completed.Code != http.StatusOK || created.Code != http.StatusCreated {
+		if completed.Code != http.StatusOK || created.Code != http.StatusOK || created.Header().Get(commentIdempotencyReplayedHeader) != "true" {
 			t.Fatalf("completion=%d %s, creation=%d %s", completed.Code, completed.Body, created.Code, created.Body)
 		}
 		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1`, issueID); n != 1 {

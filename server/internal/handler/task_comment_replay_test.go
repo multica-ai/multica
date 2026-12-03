@@ -46,6 +46,7 @@ func (f commentReplayFixture) stage(t *testing.T, body map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer blocker.Rollback(context.Background())
 	if _, err := blocker.Exec(t.Context(), `SELECT 1 FROM issue WHERE id=$1 FOR NO KEY UPDATE`, f.issue); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +147,9 @@ func newReplayLockHolder(t *testing.T) pgx.Tx {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `SET LOCAL lock_timeout='5s'`); err != nil {
+		t.Fatal(err)
+	}
 	return tx
 }
 
@@ -155,10 +159,13 @@ func waitForReplayWaiter(t *testing.T, holder pgx.Tx, queryName string) {
 	defer cancel()
 	for {
 		var blocked bool
-		err := testPool.QueryRow(ctx, `SELECT EXISTS (
+		err := testPool.QueryRow(ctx, `WITH RECURSIVE waiters(pid) AS (
+			SELECT $1::int UNION SELECT a.pid FROM pg_stat_activity a JOIN waiters w
+			ON w.pid=ANY(pg_blocking_pids(a.pid)) WHERE a.datname=current_database()
+		) SELECT EXISTS (
 			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
 			WHERE NOT l.granted AND a.datname=current_database()
-			AND $1::int=ANY(pg_blocking_pids(a.pid)) AND a.query LIKE $2
+			AND a.pid IN (SELECT pid FROM waiters WHERE pid <> $1) AND a.query LIKE $2
 		)`, int(holder.Conn().PgConn().PID()), "-- name: "+queryName+" :%").Scan(&blocked)
 		if err != nil {
 			t.Fatalf("inspect lock wait for %s: %v", queryName, err)
@@ -186,8 +193,93 @@ func expectReplayResponse(t *testing.T, done <-chan *httptest.ResponseRecorder, 
 	}
 }
 
+func TestCompleteTaskCommentReplayLockOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, query string
+		intentFirst         bool
+		want                int
+	}{
+		{"intent-first/edit", http.MethodPut, "UpdateComment", true, http.StatusOK},
+		{"intent-first/delete", http.MethodDelete, "LockCommentForDelete", true, http.StatusNoContent},
+		{"issue-first/edit", http.MethodPut, "UpdateComment", false, http.StatusOK},
+		{"issue-first/delete", http.MethodDelete, "LockCommentForDelete", false, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCommentReplayFixture(t)
+			other := dbfx.Comment(t, f.issue, "member comment")
+			body := map[string]any{"content": "explicit delivery"}
+			f.stage(t, body)
+			holder := newReplayLockHolder(t)
+			if tc.intentFirst {
+				if _, err := holder.Exec(t.Context(), `SELECT 1 FROM task_delivery_intent WHERE workspace_id=$1 AND idempotency_key=$2 FOR UPDATE`, testWorkspaceID, f.key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := holder.Exec(t.Context(), `SELECT 1 FROM issue WHERE id=$1 FOR NO KEY UPDATE`, f.issue); err != nil {
+				t.Fatal(err)
+			}
+			completed := make(chan *httptest.ResponseRecorder, 1)
+			go func() { completed <- completeTaskViaHandler(t, f.task, "fallback") }()
+			if tc.intentFirst {
+				waitForReplayWaiter(t, holder, "LockTaskDeliveryIntent")
+			} else {
+				waitForReplayWaiter(t, holder, "LockIssueForWrite")
+			}
+			// A replay waiting for either row must already have committed and released the run lock.
+			var terminal bool
+			if err := holder.QueryRow(t.Context(), `SELECT status='completed' FROM agent_task_queue WHERE id=$1 FOR UPDATE NOWAIT`, f.task).Scan(&terminal); err != nil || !terminal {
+				t.Fatalf("run lock was not released before replay: completed=%v, err=%v", terminal, err)
+			}
+			h := *testHandler
+			h.TxStarter = replayLockTimeoutStarter{h.TxStarter}
+			handle := h.UpdateComment
+			if tc.method == http.MethodDelete {
+				handle = h.DeleteComment
+			}
+			req := withURLParam(newRequest(tc.method, "/api/comments/"+other, map[string]any{"content": "edited"}), "commentId", other)
+			changed := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				w := httptest.NewRecorder()
+				handle(w, req)
+				changed <- w
+			}()
+			waitForReplayWaiter(t, holder, tc.query)
+			if err := holder.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			// PostgreSQL still enforces the five-second lock timeout. Allow
+			// additional time for non-locking handler work on slow test hosts.
+			expectReplayResponse(t, changed, tc.want, 20*time.Second)
+			expectReplayResponse(t, completed, http.StatusOK, 20*time.Second)
+			result := f.assertDelivered(t)
+			newCommentEventRecorder().delete(t, result).Want(http.StatusNoContent)
+			testutil.Call(t, testHandler.CreateComment, f.withTask(idempotentCommentRequest(f.issue, f.key, body))).Want(http.StatusConflict)
+			if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND source_task_id=$2 AND deleted_at IS NULL`, f.issue, f.task); n != 0 {
+				t.Fatal("retry resurrected the deleted comment")
+			}
+		})
+	}
+}
+
+type replayLockTimeoutStarter struct{ txStarter }
+
+func (s replayLockTimeoutStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.txStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='5s'`); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
 func TestCompleteTaskBoundsCommentReplayLockWait(t *testing.T) {
 	f := newCommentReplayFixture(t)
+	// Isolate the replay wait from the existing first-completion analytics
+	// write, which independently takes the issue lock after replay returns.
+	dbfx.Exec(t, `UPDATE issue SET first_executed_at=now() WHERE id=$1`, f.issue)
 	f.stage(t, map[string]any{"content": "explicit delivery"})
 	holder := newReplayLockHolder(t)
 	if _, err := holder.Exec(t.Context(), `SELECT 1 FROM issue WHERE id=$1 FOR NO KEY UPDATE`, f.issue); err != nil {
