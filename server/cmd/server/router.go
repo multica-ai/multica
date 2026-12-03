@@ -500,6 +500,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		LLMDisableThinking:             opts.LLMDisableThinking,
 		ServerVersion:                  normalizeServerVersion(version),
 		GitExtraCACerts:                gitca.Load(slog.Default()),
+		QoderAllowedBaseURLs:           handler.ParseQoderAllowedBaseURLs(os.Getenv("MULTICA_QODER_ALLOWED_BASE_URLS"), slog.Default()),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
 	invitationRateLimits := handler.DefaultInvitationRateLimits()

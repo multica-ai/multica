@@ -357,12 +357,12 @@ Qoder Cloud Agents 透過遠端會話執行分配的任務。Multica 服務端�
 
 - 需要工作區管理員權限。每個工作區只有一個 Qoder 連線。
 - 建立 Qoder 個人訪問令牌（PAT）、至少一個執行環境，以及要在 Qoder Cloud Agents 中使用的 AI 代理。模型、工具和 skill 都在 Qoder Cloud Agents 中的遠端 AI 代理上配置，不在 Multica 中配置。
-- 自託管部署需在服務端設定 `MULTICA_VCS_SECRET_KEY`：一個 base64 編碼的 32 位元組金鑰，重啟前後必須保持不變。未設定時，**新增**選單中不會出現 Qoder Cloud Agents。
+- 自託管部署需在服務端設定 `MULTICA_VCS_SECRET_KEY`：一個 base64 編碼的 32 位元組金鑰，重啟前後必須保持不變。未設定時，**新增**選單中不會出現 Qoder Cloud Agents。如需在官方站點之外連線 VPC 或私有化部署的 Qoder Cloud Agents 閘道，可同時設定 `MULTICA_QODER_ALLOWED_BASE_URLS`（半形逗號分隔的 HTTPS API 基礎網址，例如 `https://vpc-gw.internal/api/v1/cloud`）。
 
 ### 連線 Qoder
 
 1. 在**執行時**頁面點選**新增**，在**雲服務**下選擇 **Qoder Cloud Agents**。
-2. 在**服務區域**中選擇簽發 PAT 的站點：**國際站**（qoder.com）或**中國站**（qoder.com.cn）。PAT 只在簽發它的站點有效；如果被拒絕，可點選按鈕改用另一站點重試。
+2. 在**服務區域**中選擇簽發 PAT 的站點：**國際站**（qoder.com）、**中國站**（qoder.com.cn），或**自訂**（服務端已設定自訂閘道白名單時顯示，填入對應的 API 基礎網址）。PAT 只在簽發它的站點有效；如果在官方站點被拒絕，可點選按鈕改用另一站點重試。
 3. 將 PAT 貼上到**個人訪問令牌**。驗證透過後會從 Qoder 載入**執行環境**列表；只有一個環境時自動選中，否則手動選擇。
 4. 可選：展開 **GitHub 倉庫授權**，為 AI 代理需要克隆的每個倉庫填寫倉庫 URL 和令牌。AI 代理只能克隆這裡授權過的倉庫。
 5. 可選：展開**執行設定**，設定併發執行數（預設 3，最多 10）和執行超時（預設 60 分鐘，可設 5 到 240 分鐘）。

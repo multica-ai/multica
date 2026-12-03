@@ -486,6 +486,8 @@
     "region": "服务区域",
     "region_global": "国际站（qoder.com）",
     "region_cn": "中国站（qoder.com.cn）",
+    "region_custom": "自定义",
+    "custom_endpoint": "API 基础地址",
     "region_hint": "选择创建 PAT 的站点，PAT 只能在对应区域使用。",
     "keep_secret": "留空保留已保存的凭证",
     "repositories": "GitHub 仓库授权",

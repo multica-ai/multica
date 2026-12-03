@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,18 +20,100 @@ import (
 
 const qoderAPIURL = "https://api.qoder.com/api/v1/cloud"
 
-// Managed connections may only reach Qoder's public regional APIs, preventing SSRF.
+// Managed connections may only reach Qoder's public regional APIs unless an
+// operator explicitly allowlists VPC/private gateway URLs, preventing SSRF.
 var qoderAPIURLs = map[string]bool{
 	qoderAPIURL:                             true,
 	"https://api.qoder.com.cn/api/v1/cloud": true,
 }
 
-func qoderBaseURL(raw string) (string, bool) {
+func normalizeQoderAllowedBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", errors.New("empty Qoder base URL")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("base URL must be an absolute HTTP(S) URL without userinfo, query, or fragment")
+	}
+	host := u.Hostname()
+	if u.Scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return "", errors.New("base URL must use HTTPS except on loopback")
+	}
+	return trimmed, nil
+}
+
+// ParseQoderAllowedBaseURLs parses comma-separated custom Qoder Cloud Agents
+// gateway URLs from MULTICA_QODER_ALLOWED_BASE_URLS. Invalid entries are logged
+// and ignored; built-in regional URLs and duplicates are deduplicated.
+func ParseQoderAllowedBaseURLs(raw string, logger *slog.Logger) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		normalized, err := normalizeQoderAllowedBaseURL(entry)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("qoder: ignoring invalid allowed base URL", "url", strings.TrimSpace(entry), "error", err)
+			}
+			continue
+		}
+		if qoderAPIURLs[normalized] || seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		out = append(out, normalized)
+	}
+	return out
+}
+
+func qoderBaseURL(raw string, customAllowed []string) (string, bool) {
 	base := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if base == "" {
 		return qoderAPIURL, true
 	}
-	return base, qoderAPIURLs[base]
+	if qoderAPIURLs[base] {
+		return base, true
+	}
+	for _, allowed := range customAllowed {
+		if strings.TrimRight(strings.TrimSpace(allowed), "/") == base {
+			normalized, err := normalizeQoderAllowedBaseURL(base)
+			return normalized, err == nil
+		}
+	}
+	return base, false
+}
+
+func (h *Handler) qoderBaseURL(raw string) (string, bool) {
+	if h == nil {
+		return qoderBaseURL(raw, nil)
+	}
+	return qoderBaseURL(raw, h.cfg.QoderAllowedBaseURLs)
+}
+
+func (h *Handler) qoderCustomBaseURLs() []string {
+	if h == nil || len(h.cfg.QoderAllowedBaseURLs) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(h.cfg.QoderAllowedBaseURLs))
+	for _, entry := range h.cfg.QoderAllowedBaseURLs {
+		normalized, err := normalizeQoderAllowedBaseURL(entry)
+		if err != nil || qoderAPIURLs[normalized] || seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		out = append(out, normalized)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 type qoderCatalogItem struct {
@@ -127,7 +210,7 @@ func (h *Handler) ListQoderAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "cannot read Qoder Cloud Agents configuration")
 		return
 	}
-	base, ok := qoderBaseURL(cfg.BaseURL)
+	base, ok := h.qoderBaseURL(cfg.BaseURL)
 	if !ok {
 		writeError(w, 409, "unsupported Qoder Cloud Agents API URL")
 		return
@@ -175,7 +258,7 @@ func (h *Handler) ListQoderEnvironments(w http.ResponseWriter, r *http.Request) 
 	if strings.TrimSpace(requested) == "" {
 		requested = cfg.BaseURL
 	}
-	base, ok := qoderBaseURL(requested)
+	base, ok := h.qoderBaseURL(requested)
 	if !ok {
 		writeError(w, 400, "unsupported Qoder Cloud Agents API URL")
 		return

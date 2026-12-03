@@ -358,12 +358,12 @@ Qoder Cloud Agents runs assigned issues through remote sessions. The Multica ser
 
 - You need to be a workspace administrator. Each workspace has one Qoder connection.
 - Create a Qoder personal access token (PAT), at least one environment, and the agents you want to use in Qoder Cloud Agents. Models, tools, and skills are configured on the remote agent in Qoder Cloud Agents, not in Multica.
-- Self-hosted installations must set `MULTICA_VCS_SECRET_KEY` on the server: a base64-encoded 32-byte key that stays the same across restarts. Without it, Qoder Cloud Agents does not appear in the **Add** menu.
+- Self-hosted installations must set `MULTICA_VCS_SECRET_KEY` on the server: a base64-encoded 32-byte key that stays the same across restarts. Without it, Qoder Cloud Agents does not appear in the **Add** menu. To allow VPC or private Qoder Cloud Agents gateways in addition to the public sites, also set `MULTICA_QODER_ALLOWED_BASE_URLS` to a comma-separated list of HTTPS gateway base URLs (for example `https://vpc-gw.internal/api/v1/cloud`).
 
 ### Connect Qoder
 
 1. On the **Runtimes** page, click **Add** and choose **Qoder Cloud Agents** under **Cloud services**.
-2. Under **Region**, pick the site that issued your PAT: **Global (qoder.com)** or **China (qoder.com.cn)**. A PAT only works in its own region; if it is rejected, use the button that retries on the other site.
+2. Under **Region**, pick the site that issued your PAT: **Global (qoder.com)**, **China (qoder.com.cn)**, or **Custom** (when custom gateway URLs are configured on the server). A PAT only works on the site that issued it; if a public site rejects it, use the button that retries on the other site.
 3. Paste the PAT into **Personal access token**. Once it is verified, the **Environment** list loads from Qoder. A single environment is selected automatically; otherwise choose one.
 4. Optional: open **GitHub authorization** and add a repository URL and token for each repository agents may clone. Agents can only clone repositories authorized here.
 5. Optional: open **Execution** to set concurrent runs (default 3, up to 10) and the run timeout (default 60 minutes, from 5 to 240).

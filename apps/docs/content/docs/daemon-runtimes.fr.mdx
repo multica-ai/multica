@@ -356,12 +356,12 @@ Qoder Cloud Agents exécute les tickets assignés dans des sessions distantes. L
 
 - Vous devez être administrateur de l'espace de travail. Chaque espace de travail a une seule connexion Qoder.
 - Créez un jeton d'accès personnel Qoder (PAT), au moins un environnement et les agents à utiliser dans Qoder Cloud Agents. Les modèles, outils et skills se configurent sur l'agent distant dans Qoder Cloud Agents, pas dans Multica.
-- Les installations auto-hébergées doivent définir `MULTICA_VCS_SECRET_KEY` sur le serveur : une clé de 32 octets encodée en base64, identique d'un redémarrage à l'autre. Sans elle, Qoder Cloud Agents n'apparaît pas dans le menu **Ajouter**.
+- Les installations auto-hébergées doivent définir `MULTICA_VCS_SECRET_KEY` sur le serveur : une clé de 32 octets encodée en base64, identique d'un redémarrage à l'autre. Sans elle, Qoder Cloud Agents n'apparaît pas dans le menu **Ajouter**. Pour autoriser des passerelles Qoder Cloud Agents VPC ou privées en plus des sites publics, définissez également `MULTICA_QODER_ALLOWED_BASE_URLS` avec une liste d'URL de base HTTPS séparées par des virgules (par exemple `https://vpc-gw.internal/api/v1/cloud`).
 
 ### Connecter Qoder
 
 1. Sur la page **Runtimes**, cliquez sur **Ajouter** et choisissez **Qoder Cloud Agents** sous **Services cloud**.
-2. Sous **Région**, choisissez le site qui a émis votre PAT : **International (qoder.com)** ou **Chine (qoder.com.cn)**. Un PAT ne fonctionne que dans sa propre région ; s'il est refusé, utilisez le bouton qui réessaie sur l'autre site.
+2. Sous **Région**, choisissez le site qui a émis votre PAT : **International (qoder.com)**, **Chine (qoder.com.cn)** ou **Personnalisé** (lorsque des URL de passerelle personnalisées sont configurées sur le serveur). Un PAT ne fonctionne que sur le site qui l'a émis ; s'il est refusé par un site public, utilisez le bouton qui réessaie sur l'autre site.
 3. Collez le PAT dans **Jeton d'accès personnel**. Une fois vérifié, la liste **Environnement** est chargée depuis Qoder. Un environnement unique est sélectionné automatiquement ; sinon, choisissez-en un.
 4. Facultatif : ouvrez **Autorisation GitHub** et ajoutez l'URL et un jeton pour chaque dépôt que les agents peuvent cloner. Les agents ne peuvent cloner que les dépôts autorisés ici.
 5. Facultatif : ouvrez **Exécution** pour régler le nombre d'exécutions simultanées (3 par défaut, 10 au maximum) et le délai d'expiration (60 minutes par défaut, de 5 à 240).

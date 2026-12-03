@@ -358,12 +358,12 @@ O Qoder Cloud Agents executa tarefas atribuídas por meio de sessões remotas. O
 
 - Você precisa ser administrador do espaço de trabalho. Cada espaço de trabalho tem uma conexão Qoder.
 - Crie um token de acesso pessoal (PAT) do Qoder, pelo menos um ambiente e os agentes que deseja usar no Qoder Cloud Agents. Modelos, ferramentas e skills são configurados no agente remoto no Qoder Cloud Agents, não no Multica.
-- Instalações auto-hospedadas devem definir `MULTICA_VCS_SECRET_KEY` no servidor: uma chave de 32 bytes codificada em base64 que permaneça igual entre reinicializações. Sem ela, Qoder Cloud Agents não aparece no menu **Adicionar**.
+- Instalações auto-hospedadas devem definir `MULTICA_VCS_SECRET_KEY` no servidor: uma chave de 32 bytes codificada em base64 que permaneça igual entre reinicializações. Sem ela, Qoder Cloud Agents não aparece no menu **Adicionar**. Para permitir gateways VPC ou privados do Qoder Cloud Agents além dos sites públicos, defina também `MULTICA_QODER_ALLOWED_BASE_URLS` com uma lista de URLs base HTTPS separadas por vírgula (por exemplo, `https://vpc-gw.internal/api/v1/cloud`).
 
 ### Conectar o Qoder
 
 1. Na página **Runtimes**, clique em **Adicionar** e escolha **Qoder Cloud Agents** em **Serviços em nuvem**.
-2. Em **Região**, escolha o site que emitiu o seu PAT: **Global (qoder.com)** ou **China (qoder.com.cn)**. Um PAT só funciona em sua própria região; se for rejeitado, use o botão que tenta novamente no outro site.
+2. Em **Região**, escolha o site que emitiu o seu PAT: **Global (qoder.com)**, **China (qoder.com.cn)** ou **Personalizado** (quando URLs de gateway personalizadas estiverem configuradas no servidor). Um PAT só funciona no site que o emitiu; se for rejeitado em um site público, use o botão que tenta novamente no outro site.
 3. Cole o PAT em **Token de acesso pessoal**. Assim que for verificado, a lista **Ambiente** é carregada do Qoder. Um único ambiente é selecionado automaticamente; caso contrário, escolha um.
 4. Opcional: abra **Autorização do GitHub** e adicione uma URL de repositório e um token para cada repositório que os agentes podem clonar. Os agentes só conseguem clonar repositórios autorizados aqui.
 5. Opcional: abra **Execução** para definir execuções simultâneas (padrão 3, até 10) e o tempo limite da execução (padrão 60 minutos, de 5 a 240).

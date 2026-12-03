@@ -56,6 +56,7 @@ type qoderSettingsView struct {
 	Available         bool     `json:"available"`
 	Name              string   `json:"name"`
 	BaseURL           string   `json:"base_url"`
+	CustomBaseURLs    []string `json:"custom_base_urls,omitempty"`
 	EnvironmentID     string   `json:"environment_id"`
 	HasToken          bool     `json:"has_token"`
 	Repositories      []string `json:"repositories"`
@@ -89,8 +90,13 @@ func (h *Handler) GetQoderConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view := qoderSettingsView{Available: h.VCSSecretBox != nil, Repositories: []string{}}
+	view := qoderSettingsView{
+		Available:      h.VCSSecretBox != nil,
+		CustomBaseURLs: h.qoderCustomBaseURLs(),
+		Repositories:   []string{},
+	}
 	if !view.Available {
+		view.CustomBaseURLs = nil
 		writeJSON(w, 200, view)
 		return
 	}
@@ -158,10 +164,12 @@ func (h *Handler) qoderInput(w http.ResponseWriter, r *http.Request, ws string) 
 		return cfg, false
 	}
 	cfg.Name = strings.TrimSpace(req.Name)
-	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	rawBaseURL := strings.TrimSpace(req.BaseURL)
+	baseURL, validBaseURL := h.qoderBaseURL(rawBaseURL)
+	cfg.BaseURL = baseURL
 	cfg.EnvironmentID = strings.TrimSpace(req.EnvironmentID)
-	if !qoderAPIURLs[cfg.BaseURL] || cfg.EnvironmentID == "" || cfg.Name == "" {
-		writeError(w, 400, "name, environment and official API URL are required")
+	if rawBaseURL == "" || !validBaseURL || cfg.EnvironmentID == "" || cfg.Name == "" {
+		writeError(w, 400, "name, environment and allowed API URL are required")
 		return cfg, false
 	}
 	if req.MaxConcurrency != 0 {
@@ -485,7 +493,12 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 			if err != nil {
 				continue
 			}
-			bridge, err := qoderruntime.New(qoderruntime.Config{DaemonID: "qoder-managed-" + ws, MulticaURL: serverURL, MulticaToken: cfg.MulticaToken, WorkspaceID: ws, QoderURL: cfg.BaseURL, QoderToken: cfg.QoderToken, EnvironmentID: cfg.EnvironmentID, Name: cfg.Name, MaxConcurrency: cfg.MaxConcurrency, RunTimeout: time.Duration(cfg.RunTimeoutMinutes) * time.Minute, GitHubTokens: cfg.GitHubTokens,
+			baseURL, validBaseURL := h.qoderBaseURL(cfg.BaseURL)
+			if !validBaseURL {
+				_, _ = conn.Exec(ctx, `UPDATE cloud_agent_connection SET status='error',last_error='unsupported Qoder Cloud Agents API URL' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)
+				continue
+			}
+			bridge, err := qoderruntime.New(qoderruntime.Config{DaemonID: "qoder-managed-" + ws, MulticaURL: serverURL, MulticaToken: cfg.MulticaToken, WorkspaceID: ws, QoderURL: baseURL, QoderToken: cfg.QoderToken, EnvironmentID: cfg.EnvironmentID, Name: cfg.Name, MaxConcurrency: cfg.MaxConcurrency, RunTimeout: time.Duration(cfg.RunTimeoutMinutes) * time.Minute, GitHubTokens: cfg.GitHubTokens,
 				LoadState: func(loadCtx context.Context) ([]byte, error) {
 					var encrypted string
 					if err := h.DB.QueryRow(loadCtx, `SELECT journal_encrypted FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, ws).Scan(&encrypted); err != nil {

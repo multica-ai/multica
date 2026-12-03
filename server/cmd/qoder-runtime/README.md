@@ -259,7 +259,11 @@ repository tokens, and **Connect**. The Qoder Cloud Agents page can later **Paus
 resource picker selects the repository and starting branch. The managed form
 offers Qoder's official regions, `https://api.qoder.com/api/v1/cloud` (Global) and
 `https://api.qoder.com.cn/api/v1/cloud` (China); a PAT works only in the region
-that issued it. Custom endpoints remain available to the standalone bridge only.
+that issued it. Self-hosted operators can also allow VPC or private Qoder Cloud
+Agents gateways by setting `MULTICA_QODER_ALLOWED_BASE_URLS` (comma-separated
+HTTPS base URLs, e.g. `https://vpc-gw.internal/api/v1/cloud`), which unlocks the
+**Custom** region mode in the web and desktop apps while preserving SSRF
+protection against arbitrary hosts.
 
 Server setup requires `MULTICA_VCS_SECRET_KEY` (a base64-encoded 32-byte encryption
 key). Keep the key stable across restarts. Credentials and the run journal are

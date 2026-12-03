@@ -97,15 +97,121 @@ func TestQoderBaseURL(t *testing.T) {
 		"https://api.qoder.com/api/v1/cloud/":    qoderAPIURL,
 		" https://api.qoder.com.cn/api/v1/cloud": "https://api.qoder.com.cn/api/v1/cloud",
 	} {
-		if got, ok := qoderBaseURL(raw); !ok || got != want {
-			t.Fatalf("qoderBaseURL(%q) = %q, %v", raw, got, ok)
+		if got, ok := qoderBaseURL(raw, nil); !ok || got != want {
+			t.Fatalf("qoderBaseURL(%q, nil) = %q, %v", raw, got, ok)
 		}
 	}
 	for _, raw := range []string{"https://api.qoder.com.cn.evil.test/api/v1/cloud", "http://api.qoder.com/api/v1/cloud", "https://api.qoder.com.cn/api/v1"} {
-		if _, ok := qoderBaseURL(raw); ok {
-			t.Fatalf("qoderBaseURL(%q) accepted", raw)
+		if _, ok := qoderBaseURL(raw, nil); ok {
+			t.Fatalf("qoderBaseURL(%q, nil) accepted", raw)
 		}
 	}
+
+	custom := ParseQoderAllowedBaseURLs(strings.Join([]string{
+		" https://vpc.qoder.internal/api/v1/cloud/ ",
+		"https://10.20.30.40:8443/api/v1/cloud",
+		"http://127.0.0.1:18080/api/v1/cloud/",
+		"https://api.qoder.com/api/v1/cloud/",
+		"https://vpc.qoder.internal/api/v1/cloud",
+		"http://vpc.qoder.internal/api/v1/cloud",
+		"https://user:pass@vpc.qoder.internal/api/v1/cloud",
+		"https://vpc.qoder.internal/api/v1/cloud?env=prod",
+		"https://vpc.qoder.internal/api/v1/cloud#frag",
+		"ftp://vpc.qoder.internal/api/v1/cloud",
+	}, ","), nil)
+	wantCustom := []string{
+		"https://vpc.qoder.internal/api/v1/cloud",
+		"https://10.20.30.40:8443/api/v1/cloud",
+		"http://127.0.0.1:18080/api/v1/cloud",
+	}
+	if len(custom) != len(wantCustom) {
+		t.Fatalf("ParseQoderAllowedBaseURLs = %v, want %v", custom, wantCustom)
+	}
+	for i := range wantCustom {
+		if custom[i] != wantCustom[i] {
+			t.Fatalf("ParseQoderAllowedBaseURLs[%d] = %q, want %q", i, custom[i], wantCustom[i])
+		}
+	}
+	if got, ok := qoderBaseURL("https://vpc.qoder.internal/api/v1/cloud/", custom); !ok || got != "https://vpc.qoder.internal/api/v1/cloud" {
+		t.Fatalf("allowlisted VPC URL rejected: %q, %v", got, ok)
+	}
+	if _, ok := qoderBaseURL("https://vpc.qoder.internal/api/v1/cloud/v2", custom); ok {
+		t.Fatal("subpath outside exact allowlisted base URL was accepted")
+	}
+	if _, ok := qoderBaseURL("http://vpc.qoder.internal/api/v1/cloud", []string{"http://vpc.qoder.internal/api/v1/cloud"}); ok {
+		t.Fatal("non-HTTPS non-loopback custom base URL was accepted")
+	}
+}
+
+func TestQoderCustomEndpointAllowlist(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withVCSBox(t)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/cloud/environments":
+			_, _ = w.Write([]byte(`{"data":[{"id":"env_vpc","name":"VPC Env"}],"has_more":false}`))
+		case "/api/v1/cloud/environments/env_vpc":
+			_, _ = w.Write([]byte(`{"id":"env_vpc"}`))
+		case "/api/v1/cloud/agents":
+			_, _ = w.Write([]byte(`{"data":[{"id":"agent_vpc","name":"VPC Agent"}],"has_more":false}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+
+	vpcBaseURL := remote.URL + "/api/v1/cloud"
+	prevAllowed := testHandler.cfg.QoderAllowedBaseURLs
+	t.Cleanup(func() {
+		testHandler.cfg.QoderAllowedBaseURLs = prevAllowed
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM daemon_token WHERE id IN (SELECT token_id FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1)`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID)
+	})
+
+	// Without operator allowlisting, custom base URLs are rejected across all endpoints.
+	testHandler.cfg.QoderAllowedBaseURLs = nil
+	body := map[string]any{"name": "VPC Qoder", "base_url": vpcBaseURL, "environment_id": "env_vpc", "qoder_token": "vpc-pat"}
+	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(400)
+	testutil.Call(t, testHandler.CheckQoderConnection, vcsHandlerRequest("POST", "/qoder/check", body, "")).Want(400)
+	testutil.Call(t, testHandler.ListQoderEnvironments, vcsHandlerRequest("POST", "/qoder/environments", map[string]any{"qoder_token": "vpc-pat", "base_url": vpcBaseURL}, "")).Want(400)
+
+	// Once allowlisted on the server, custom base URLs are surfaced and accepted.
+	testHandler.cfg.QoderAllowedBaseURLs = []string{vpcBaseURL + "/"}
+	var initialView qoderSettingsView
+	testutil.Call(t, testHandler.GetQoderConnection, vcsHandlerRequest("GET", "/qoder", nil, "")).Want(200).JSON(&initialView)
+	if len(initialView.CustomBaseURLs) != 1 || initialView.CustomBaseURLs[0] != vpcBaseURL {
+		t.Fatalf("expected custom_base_urls=[%q], got %+v", vpcBaseURL, initialView.CustomBaseURLs)
+	}
+
+	var envCatalog struct {
+		Items []qoderCatalogItem `json:"items"`
+	}
+	testutil.Call(t, testHandler.ListQoderEnvironments, vcsHandlerRequest("POST", "/qoder/environments", map[string]any{"qoder_token": "vpc-pat", "base_url": vpcBaseURL + "/"}, "")).Want(200).JSON(&envCatalog)
+	if len(envCatalog.Items) != 1 || envCatalog.Items[0].ID != "env_vpc" {
+		t.Fatalf("unexpected environments from custom endpoint: %+v", envCatalog.Items)
+	}
+
+	testutil.Call(t, testHandler.CheckQoderConnection, vcsHandlerRequest("POST", "/qoder/check", body, "")).Want(200)
+	var savedView qoderSettingsView
+	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200).JSON(&savedView)
+	if savedView.BaseURL != vpcBaseURL {
+		t.Fatalf("saved base_url = %q, want %q", savedView.BaseURL, vpcBaseURL)
+	}
+
+	var agentCatalog struct {
+		Items []qoderCatalogItem `json:"items"`
+	}
+	testutil.Call(t, testHandler.ListQoderAgents, vcsHandlerRequest("GET", "/qoder/agents", nil, "")).Want(200).JSON(&agentCatalog)
+	if len(agentCatalog.Items) != 1 || agentCatalog.Items[0].ID != "agent_vpc" {
+		t.Fatalf("unexpected agents from custom endpoint: %+v", agentCatalog.Items)
+	}
+
+	// Removing the URL from the allowlist blocks catalog reads for the stored connection.
+	testHandler.cfg.QoderAllowedBaseURLs = nil
+	testutil.Call(t, testHandler.ListQoderAgents, vcsHandlerRequest("GET", "/qoder/agents", nil, "")).Want(409)
 }
 
 func TestQoderConnectionLimits(t *testing.T) {
