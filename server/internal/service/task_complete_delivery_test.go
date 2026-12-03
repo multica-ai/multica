@@ -3,62 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
-
-type failFallbackWriteStarter struct{ pool *pgxpool.Pool }
-
-func (s failFallbackWriteStarter) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return failFallbackWriteTx{tx}, nil
-}
-
-type failFallbackWriteTx struct{ pgx.Tx }
-
-func (tx failFallbackWriteTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "name: CreateComment ") {
-		return &mockRow{err: context.DeadlineExceeded}
-	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func TestCompleteTaskRetriesUncommittedIssueFallback(t *testing.T) {
-	d := newDeliveryFixture(t)
-	task := d.runningTask(t, nil)
-	result, err := json.Marshal(protocol.TaskCompletedPayload{Output: "Final answer text."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	starter := d.s.TxStarter
-	d.s.TxStarter = failFallbackWriteStarter{pool: d.f.Pool}
-	_, transitioned, err := d.s.CompleteTaskWithTransition(context.Background(), task, result, "", "", "", false, "", "")
-	d.s.TxStarter = starter
-	if transitioned || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("failed fallback write: transitioned=%t err=%v", transitioned, err)
-	}
-	stored, err := d.s.Queries.GetAgentTask(context.Background(), task)
-	if err != nil || stored.Status != "running" {
-		t.Fatalf("task after rolled-back delivery: status=%s err=%v", stored.Status, err)
-	}
-	if !d.complete(t, task, "Final answer text.") || d.complete(t, task, "Final answer text.") {
-		t.Fatal("retry should transition the task exactly once")
-	}
-	if got := d.f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND source_task_id=$2", d.source, task); got != 1 {
-		t.Fatalf("got %d result comments after retry, want 1", got)
-	}
-}
 
 // deliveryFixture is a run of agent on source issue A that reports to target
 // issue B. It counts the agent's comments on each issue.
