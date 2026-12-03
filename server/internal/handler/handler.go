@@ -21,7 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -180,9 +180,9 @@ type Config struct {
 	GitExtraCACerts []byte
 }
 
-type cloudRuntimeProxy interface {
+type cloudProxy interface {
 	Enabled() bool
-	Do(ctx context.Context, req cloudruntime.Request) (*cloudruntime.Response, error)
+	Do(ctx context.Context, req cloudclient.Request) (*cloudclient.Response, error)
 }
 
 type RuntimeProfileRefreshNotifier interface {
@@ -300,7 +300,7 @@ type Handler struct {
 	WebhookAbsoluteIPRateLimiter WebhookRateLimiter
 	InvitationRateLimiters       InvitationRateLimiters
 	WebhookDeliveryWorker        *WebhookDeliveryWorker
-	CloudRuntime                 cloudRuntimeProxy
+	CloudClient                  cloudProxy
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
 	// Optional overrides for per-email verification code lockout policy. Zero
@@ -361,6 +361,11 @@ type Handler struct {
 	// where the storage backend exists; main.go starts it as an independent
 	// worker goroutine. Nil when no storage backend is configured.
 	ChannelMediaReconciler *service.ChannelMediaReconciler
+	// WorkspaceObjectPurger deletes a deleted workspace's stored objects.
+	// DeleteWorkspace runs its first pass right after the delete commits;
+	// main.go starts it as a worker that retries the rest. Nil when the
+	// storage backend cannot delete by prefix.
+	WorkspaceObjectPurger *service.WorkspaceObjectPurger
 	// LarkTyping owns the durable reaction cleanup worker, started under sweepCtx.
 	LarkTyping *lark.TypingIndicatorManager
 	// SlackInstall owns the bring-your-own-app Slack install lifecycle (register
@@ -573,7 +578,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		WebhookIPRateLimiter:         NewMemoryWebhookIPRateLimiter(DefaultWebhookIPRateLimit()),
 		WebhookAbsoluteIPRateLimiter: NewMemoryWebhookAbsoluteIPRateLimiter(DefaultWebhookAbsoluteIPRateLimit()),
 		InvitationRateLimiters:       NewMemoryInvitationRateLimiters(DefaultInvitationRateLimits()),
-		CloudRuntime: cloudruntime.NewClient(cloudruntime.Config{
+		CloudClient: cloudclient.NewClient(cloudclient.Config{
 			BaseURL: cfg.CloudURL,
 			Timeout: cfg.CloudTimeout,
 		}),

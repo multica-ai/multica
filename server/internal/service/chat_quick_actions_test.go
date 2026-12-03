@@ -104,6 +104,39 @@ func TestParseChatQuickActionsOutputToleratesFencesAndProse(t *testing.T) {
 	}
 }
 
+func TestParseChatQuickActionsOutputIgnoresJunkAfterTheJSON(t *testing.T) {
+	t.Parallel()
+	// The shape GPT-6 Luna sometimes returns in JSON mode: a complete object,
+	// a stray token, then a second copy of the object.
+	raw := `{"actions":[{"label":"Clarify safeguards","prompt":"Explain the safeguards","primary":true},` +
+		`{"label":"Add the site rule","prompt":"Add the site rule to the ticket"}]}` +
+		"<|im_end|>\n\n" +
+		`{"actions":[{"label":"Second copy","prompt":"Never shown"}]}`
+	actions := parseChatQuickActionsOutput(raw)
+	if len(actions) != 2 || actions[0].Label != "Clarify safeguards" || !actions[0].Primary || actions[1].Label != "Add the site rule" {
+		t.Fatalf("junk after a complete object must not drop its actions: %+v", actions)
+	}
+}
+
+func TestParseChatQuickActionsOutputEmptyPrefixFallsThroughToFence(t *testing.T) {
+	t.Parallel()
+	// An empty leading value followed by more output is not an answer: the
+	// later fenced block still has to be tried, as it was before trailing data
+	// was tolerated.
+	fence := "\n```json\n" + `{"actions":[{"label":"Continue","prompt":"Continue the work"}]}` + "\n```"
+	for name, prefix := range map[string]string{
+		"empty actions": `{"actions":[]}`,
+		"null":          `null`,
+		"empty array":   `[]`,
+		"no valid":      `{"actions":[{"label":"  ","prompt":"blank label"}]}`,
+	} {
+		actions := parseChatQuickActionsOutput(prefix + fence)
+		if len(actions) != 1 || actions[0].Label != "Continue" {
+			t.Fatalf("%s: fenced actions after an empty prefix must be recovered: %+v", name, actions)
+		}
+	}
+}
+
 func TestParseChatQuickActionsOutputDegradesToNone(t *testing.T) {
 	t.Parallel()
 	for name, raw := range map[string]string{

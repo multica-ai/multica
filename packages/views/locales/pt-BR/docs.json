@@ -1,0 +1,148 @@
+{
+  "untitled": "Sem título",
+  "version_number": "v{{number}}",
+  "kb": "Documentos",
+  "actions": {
+    "new": "Novo",
+    "new_doc": "Novo documento",
+    "new_folder": "Nova pasta",
+    "rename": "Renomear",
+    "move": "Mover para...",
+    "delete": "Excluir",
+    "cancel": "Cancelar",
+    "history": "Histórico",
+    "more": "Mais",
+    "copy_link": "Copiar link"
+  },
+  "errors": {
+    "move": "Não foi possível mover o item",
+    "delete": "Não foi possível excluir o item",
+    "save": "Não foi possível salvar as alterações"
+  },
+  "move": {
+    "title": "Mover \"{{title}}\"",
+    "destination": "Destino",
+    "root": "Documentos (nível superior)",
+    "current": "Atual",
+    "confirm": "Mover"
+  },
+  "delete": {
+    "title": "Excluir este documento?",
+    "description": "\"{{title}}\" e todo o seu histórico serão excluídos. Esta ação não pode ser desfeita.",
+    "confirm": "Excluir",
+    "folder_title": "Excluir esta pasta?",
+    "folder_description": "Excluir \"{{title}}\"? Apenas pastas vazias podem ser excluídas. Esta ação não pode ser desfeita."
+  },
+  "tree": {
+    "more": "Mais ações para {{title}}",
+    "empty": "Nenhum documento ainda",
+    "new_doc_in": "Novo documento em {{title}}",
+    "empty_folder": "Pasta vazia"
+  },
+  "editor": {
+    "placeholder": "Escreva ou digite / para ver os comandos...",
+    "title_label": "Título",
+    "saving": "Salvando...",
+    "saved": "Salvo",
+    "save_failed": "Não salvo · Tentar novamente",
+    "retry": "Tentar novamente",
+    "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
+    "reload": "Recarregar versão mais recente",
+    "draft": "Seu rascunho salvo",
+    "unsaved_changes": "Alterações não salvas",
+    "live": "Ao vivo",
+    "reconnecting": "Reconectando...",
+    "connecting": "Conectando...",
+    "title_save_failed": "Título não salvo",
+    "editing_now": "Editando agora"
+  },
+  "history": {
+    "title": "Histórico",
+    "current": "Atual",
+    "restore": "Restaurar esta versão",
+    "loading": "Carregando...",
+    "from_discussion": "Do comentário: {{quote}}"
+  },
+  "not_found": {
+    "title": "Documento não encontrado",
+    "description": "Ele pode ter sido excluído."
+  },
+  "edited": "Editado {{time}}",
+  "view_history": "Ver histórico",
+  "outline": "Sumário",
+  "link_copied": "Link copiado",
+  "comments": {
+    "title": "Comentários",
+    "add": "Comentar",
+    "open": "Abertos {{count}}",
+    "resolved": "Resolvidos {{count}}",
+    "close": "Fechar comentários",
+    "quote_missing": "O texto comentado foi alterado",
+    "quote_changed": "Texto alterado",
+    "reply_placeholder": "Responda ou mencione alguém com @...",
+    "new_placeholder": "Adicione um comentário ou mencione alguém com @...",
+    "submit": "Comentar",
+    "reply": "Responder",
+    "cancel": "Cancelar",
+    "resolve": "Resolver",
+    "reopen": "Reabrir",
+    "delete": "Excluir comentário",
+    "resolved_by": "Resolvido por {{name}}",
+    "replies_one": "{{count}} resposta",
+    "replies_other": "{{count}} respostas",
+    "empty_open": "Nenhum comentário aberto. Selecione um texto e clique em Comentar para iniciar um.",
+    "empty_resolved": "Nenhum comentário resolvido.",
+    "errors": {
+      "save": "Não foi possível publicar o comentário",
+      "delete": "Não foi possível excluir o comentário",
+      "resolve": "Não foi possível atualizar o comentário"
+    },
+    "run_waiting_retry": "Aguardando nova tentativa"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Esta pasta está vazia",
+      "description": "Crie um documento em \"{{title}}\" ou arraste um da barra lateral."
+    },
+    "folder_not_found": {
+      "title": "Pasta não encontrada",
+      "description": "Ela pode ter sido excluída."
+    },
+    "load_error": {
+      "title": "Não foi possível carregar os documentos",
+      "fallback": "Algo deu errado. Tente novamente."
+    }
+  },
+  "intro": {
+    "title": "Mantenha o conhecimento do time com seus agentes",
+    "description": "Guarde checklists de onboarding, decisões de projeto e runbooks no seu espaço de trabalho. Membros e agentes podem ler e editar, e cada alteração pode ser restaurada.",
+    "slides": {
+      "library": {
+        "title": "O conhecimento do time em um só lugar",
+        "description": "Documentos e pastas pertencem a todo o espaço de trabalho. Qualquer membro pode abrir e editar."
+      },
+      "agents": {
+        "title": "@ um agente para continuar escrevendo",
+        "description": "Comente um trecho e mencione um agente. Ele responde na discussão e pode editar o documento."
+      },
+      "history": {
+        "title": "Cada alteração pode ser restaurada",
+        "description": "O histórico guarda todas as versões: veja quem mudou o quê e restaure."
+      }
+    },
+    "art": {
+      "folder": "Time",
+      "doc_title": "Checklist de onboarding",
+      "doc_meta": "Mia · editado há 2 horas",
+      "heading": "Primeira semana",
+      "task_accounts": "Criar contas no GitHub e no Multica",
+      "task_guide": "Ler o guia de engenharia",
+      "task_issue": "Pegar a primeira tarefa",
+      "quote": "Antes do rollback, pare os workers e depois rode migrate down.",
+      "comment": "complete os passos de rollback e adicione um comando para verificar",
+      "edited_doc": "editou o documento",
+      "change": "Runbook · 4 passos adicionados",
+      "from_comment": "De um comentário"
+    }
+  }
+}

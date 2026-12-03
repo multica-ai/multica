@@ -194,6 +194,30 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 未配置 `REDIS_URL` 时，认证限流会回退到有界的单节点内存按 IP 限流器（IPv6 按 `/64` 聚合），邀请限流同样使用进程内存。配置 `REDIS_URL` 后，两者都在多个副本间共享额度；如果已配置的 Redis 不可用，认证接口与邀请创建都会快速失败（fail closed）并返回可重试的 `503`，避免在失去防护时放行请求。
 
+## 文档实时协同编辑 [#live-doc-co-editing]
+
+[知识库](/workspace-docs)默认通过 API 自动保存。部署可选的 `collab` 服务后，多位成员可以实时共同编辑同一篇文档。
+
+| 变量 | 服务 | 默认值 | 说明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | 签发编辑器票据并供后端与 collab 双向鉴权的共享密钥（`openssl rand -hex 32`）。在 `docker-compose.selfhost.yml` 中，设置它也会让后端指向 `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以启动 collab 服务 |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose 在设置 `COLLAB_SECRET` 时推导为 `http://collab:8095`） | 后端访问 collab 的地址；此项或 `COLLAB_SECRET` 任一为空时关闭实时协同编辑 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 后端提供给 collab 读取和保存文档的回调监听地址。不要对外暴露端口或经反向代理转发；公网监听端口对这些路径返回 `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 单个客户端 IP 通过 `/collab` 可同时保持的实时编辑 WebSocket 上限；经代理时遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `MULTICA_API_URL` | collab | 必填（Compose 设为 `http://backend:8096`） | collab 访问后端回调监听器的地址 |
+| `COLLAB_PORT` | collab | `8095` | collab 服务监听端口 |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | 须与后端返回的 CDN 域名一致（使用 S3 时为 `CLOUDFRONT_DOMAIN`，使用本地上传时为 `LOCAL_UPLOAD_BASE_URL` 的主机名，未设置则留空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 单个人或智能体跨文档可同时保持的实时连接上限；超出后新加入会回退到通过 API 保存 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 单个工作区可同时驻留在内存中的文档上限；超出后新加入会回退到通过 API 保存 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | 超过该 Node 堆上限比例后不再加载新文档；建议通过 `NODE_OPTIONS=--max-old-space-size=<MB>` 将堆上限设在容器内存上限之下 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 允许接收的最大 WebSocket 消息体（含鉴权前消息） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 文档修改后静默多少毫秒写回后端 |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 连续编辑时文档最长未写回间隔（毫秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 镜像仓库；标签跟随 `MULTICA_IMAGE_TAG` |
+
+collab 只能运行单个实例：每篇打开的文档状态都保存在该进程内存中。不要把 collab 服务或 `COLLAB_CALLBACK_ADDR` 暴露到公网，并在反向代理中与 `/ws` 并列转发 `/collab`。Compose 与 Helm 的完整配置见 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+
 ## 外部集成 [#external-integrations]
 
 | 集成 | 变量 | 说明 |

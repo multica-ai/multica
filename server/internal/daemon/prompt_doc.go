@@ -26,7 +26,7 @@ func buildDocCommentPrompt(task Task) string {
 		if author == "" {
 			author = "Someone"
 		}
-		fmt.Fprintf(&b, "[NEW COMMENT] %s just wrote this in the discussion. Focus on THIS comment — earlier ones are context:\n\n", author)
+		fmt.Fprintf(&b, "[NEW COMMENT] %s just wrote this in the discussion. Focus on the comment below; earlier ones are context:\n\n", author)
 		writeQuoted(&b, content)
 	} else {
 		b.WriteString("The comment that asked for you has been deleted. Read the discussion and answer what is still open in it.\n\n")

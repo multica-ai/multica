@@ -309,8 +309,9 @@ var issueUpdateCmd = &cobra.Command{
 var issueEditDescriptionCmd = &cobra.Command{
 	Use:   "edit-description <id>",
 	Short: "Replace exact text in an issue's description",
-	Long: "Replace text in an issue's description, quoting it exactly as it appears now " +
-		"(with enough surrounding text to be unique), or at least once with --replace-all. " +
+	Long: "Replace text in an issue's description without rewriting the rest of it.\n\n" +
+		"--old (or --old-file) must match the current description exactly once (copy it from `multica issue get`, " +
+		"with enough surrounding text to be unique), or at least once with --replace-all. " +
 		"The edit lands wherever that text is, even while people are editing the description live; " +
 		"it fails, with nothing written, only when the quoted text is gone or, without --replace-all, appears more than once. " +
 		"Prefer this over `issue update --description*` for changing part of a description.",

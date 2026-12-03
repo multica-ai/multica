@@ -1104,6 +1104,11 @@ export interface IssueDetailInboxHost {
    * the issue's own actions to keep in it.
    */
   bar: (issueActions: ReactNode) => ReactNode;
+  /**
+   * Turned off in Settings: `bar` still mounts, unseen, for its shortcuts, so
+   * the header carries the issue's actions instead.
+   */
+  barHidden?: boolean;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
 }
@@ -2049,15 +2054,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     return null;
   }, [timelineView.groups]);
-  // Squad handoffs say who holds the issue between comments, so their blocks
-  // open by default like the trailing one.
-  const handoffActivityGroupIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const g of timelineView.groups) {
-      if (g.type === "activities" && g.entries.some((e) => e.action === "squad_handoff")) ids.add(g.entries[0]!.id);
-    }
-    return ids;
-  }, [timelineView.groups]);
 
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
@@ -2168,7 +2164,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         // Mirrors renderItem: only the trailing block opens by default, and it
         // shows its latest entries until the reader asks for older ones.
         activityLines: (itemId) => {
-          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && (itemId === lastActivityGroupId || handoffActivityGroupIds.has(itemId)));
+          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && itemId === lastActivityGroupId);
           if (!expanded) return 0;
           const count = activityCounts.get(itemId) ?? 0;
           return itemId === lastActivityGroupId && !showOlderActivityIds.has(itemId)
@@ -2177,7 +2173,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, handoffActivityGroupIds]);
+    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -3572,7 +3568,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         </div>
     ),
     // Blockers, the issues this one blocks, and duplicates (MUL-10050).
-    relations: <IssueRelationsSection issue={issue} />,
+    relations: <IssueRelationsSection issue={issue} siblings={parentChildIssues} onUpdate={handleUpdateField} />,
     // Pull requests — unavailable when the workspace disables the PR sidebar
     // (or the GitHub master switch is off). Backend data is kept either
     // way so re-enabling restores the section instantly.
@@ -3701,7 +3697,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       ? true
       : collapsedActivityIds.has(item.id)
         ? false
-        : item.id === lastActivityGroupId || handoffActivityGroupIds.has(item.id);
+        : item.id === lastActivityGroupId;
     const truncateOlder = item.id === lastActivityGroupId;
     const showOlder = showOlderActivityIds.has(item.id);
     return (
@@ -3765,7 +3761,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       isDuplicate={isDuplicateIssue(issue)}
     />
   );
-  const inboxBar = inbox?.bar(inboxIssueActions);
+  const inboxBar = inbox?.bar(inbox.barHidden ? undefined : inboxIssueActions);
+  const inboxBarShown = !!inboxBar && !inbox?.barHidden;
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -3775,7 +3772,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && !inbox && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !guest && (!inbox || inbox.barHidden) && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3845,8 +3842,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already
-                carries them, and the peek shows them as pills under the
-                title. */}
+                carries them unless Settings hides it, and the peek shows
+                them as pills under the title. */}
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
@@ -4596,7 +4593,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (
-            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBar && "mt-14")}>
+            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
               <ComposerDock className="bottom-0" inboxBar={inboxBar} jump={jumpToLatestButton} />
             </div>
           )}
@@ -4604,7 +4601,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             ref={composerRef}
             data-comment-images={commentImageLayout}
             className={cn(
-              !inboxBar ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
+              !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Mirrors the column's bottom padding; the composer is never sticky below `md`.
