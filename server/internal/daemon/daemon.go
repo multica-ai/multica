@@ -10350,7 +10350,8 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 // freshSessionMayHelp reports whether restarting the conversation could
 // plausibly fix errText. It answers "is this failure about the session at
 // all?", so every reason with a defined non-session remedy — wait, back off,
-// top up, re-auth, fix the config, install the binary — is excluded. Those
+// top up, re-auth, fix the config, install the binary, change the request — is
+// excluded. Those
 // keep the session pointer so the platform's own retry can resume the
 // truncated conversation.
 //
@@ -10362,6 +10363,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 func freshSessionMayHelp(errText string) bool {
 	switch taskfailure.Classify(errText) {
 	case taskfailure.ReasonAgentProviderNetwork,
+		taskfailure.ReasonAgentProviderContentFilter,
 		taskfailure.ReasonAgentProviderCapacityOrRateLimit,
 		taskfailure.ReasonAgentProviderQuotaLimit,
 		taskfailure.ReasonAgentProviderServerError,
