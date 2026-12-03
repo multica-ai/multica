@@ -86,6 +86,7 @@
       "environment_prepare_failed": "A máquina que executa o agente não conseguiu preparar esta execução, então ela não chegou a iniciar. O erro abaixo indica o que falhou — geralmente espaço em disco, permissão, uma pasta ainda em uso ou uma configuração local ilegível. Não é problema do agente nem do provedor do modelo.",
       "local_directory_missing": "A pasta local vinculada a este projeto não existe mais na máquina que executa o agente, então a execução não chegou a iniciar. Restaure a pasta e tente novamente. Para usar outra pasta, abra o projeto no app Desktop nessa máquina, remova a pasta antiga em Recursos e adicione a nova em Adicionar → Pasta local... — o navegador não pode selecionar pastas.",
       "provider_network": "A conexão com o provedor do modelo caiu antes da resposta terminar. Verifique sua rede e tente novamente.",
+      "provider_content_filter": "O filtro de conteúdo do provedor do modelo bloqueou esta execução. A mesma solicitação provavelmente será bloqueada de novo: reformule-a ou revise as configurações de filtro de conteúdo do provedor.",
       "provider_auth_or_access": "O provedor recusou as credenciais ou o acesso deste agente. Verifique a chave de API ou a conta — ela pode ter expirado ou perdido o acesso.",
       "provider_quota_limit": "A conta do modelo deste agente ficou sem crédito. Recarregue ou troque de conta e tente novamente.",
       "provider_capacity_or_rate_limit": "O provedor do modelo está sobrecarregado ou limitando a taxa desta conta. Tente novamente em instantes.",

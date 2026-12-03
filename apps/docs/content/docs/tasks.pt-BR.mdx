@@ -127,6 +127,7 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
 | `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
 | `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
+| `provider_content_filter` | O filtro de conteúdo do provedor do modelo bloqueou a solicitação ou a resposta | Não repete automaticamente; reformule a solicitação ou revise as configurações de filtro do provedor |
 | `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
 | `context_overflow` | O contexto excedeu a janela do modelo | Reduza o escopo da tarefa ou o tamanho da entrada |
 | `missing_config` | Falta uma configuração obrigatória, como uma chave de API | Preencha as variáveis de ambiente do agente ou a configuração da ferramenta |

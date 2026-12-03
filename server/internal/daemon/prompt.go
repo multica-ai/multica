@@ -540,9 +540,9 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
 		if editedSinceResume {
-			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. Focus on THIS comment — do not confuse it with previous ones:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
 		} else {
-			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. Focus on THIS comment — do not confuse it with previous ones:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
 		}
 		quote := task.TriggerCommentContent
 		if quote == "" {
