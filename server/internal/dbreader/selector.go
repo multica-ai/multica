@@ -43,6 +43,8 @@ var (
 	BusinessIssueSearch              = Business{label: "issue_search"}
 	BusinessArchivedInboxPage        = Business{label: "archived_inbox_page"}
 	BusinessTaskSupplementMetadata   = Business{label: "task_supplement_metadata"}
+	BusinessIssueCommentRoots        = Business{label: "issue_comment_roots"}
+	BusinessIssueCommentList         = Business{label: "issue_comment_list"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
