@@ -728,6 +728,12 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 					trySend(ch, Message{Type: MessageThinking, Content: block.Thinking})
 				}
 			}
+		case "redacted_thinking":
+			// Anthropic emits this when thinking ran but the thinking text
+			// is withheld. It carries no model answer, so it is a silent
+			// block like an empty thinking event: leave understood true so
+			// a sibling or earlier text reply can still be the empty-result
+			// fallback (GH #11987).
 		case "tool_use":
 			toolUseCount++
 			var input map[string]any
