@@ -4,36 +4,35 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const (
-	defaultProgressInterval = 100 * time.Millisecond
-	// The largest lag seen over this window is the one applied, so a lag that
-	// is climbing is not hidden by one lower sample.
-	defaultProgressWindow = time.Second
-	// A probe that has not succeeded for this long says nothing about the
-	// replica any more; reads that need fresh data go to primary.
+	defaultProgressInterval = 50 * time.Millisecond
+	// A probe that has not succeeded for this long says nothing current about
+	// the replica; reads that need fresh data go to primary.
 	defaultProgressStaleAfter = time.Second
-	// Covers clock skew between API processes and error in the reported lag.
-	defaultProgressMargin = 50 * time.Millisecond
+	// Covers clock skew between API processes and database instances.
+	defaultProgressMargin = 20 * time.Millisecond
 	progressProbeTimeout  = 500 * time.Millisecond
 )
 
-// Aurora readers share storage with the writer and report their lag here; the
-// writer's own row carries MASTER_SESSION_ID. The largest reader lag is used
-// because a reader endpoint may route a connection to any reader.
-const auroraLagSQL = `SELECT max(replica_lag_in_msec)::float8 FROM aurora_replica_status() WHERE session_id <> 'MASTER_SESSION_ID'`
+// Each Aurora reader reports how far its page cache trailed the writer
+// (replica_lag_in_msec) as of last_update_timestamp, so it had applied every
+// commit up to their difference. The writer's own row carries
+// MASTER_SESSION_ID. The earliest reader counts because a reader endpoint may
+// route a connection to any of them.
+const auroraCaughtUpSQL = `SELECT min(last_update_timestamp::timestamptz - replica_lag_in_msec * interval '1 millisecond') FROM aurora_replica_status() WHERE session_id <> 'MASTER_SESSION_ID'`
 
-// A PostgreSQL streaming standby reports when it last replayed a commit. With
-// an idle primary this overstates the lag, which only keeps more reads on
-// primary.
-const standbyLagSQL = `SELECT (EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp())) * 1000)::float8`
+// A PostgreSQL streaming standby reports the commit time of the last
+// transaction it replayed. With an idle primary that trails the true position,
+// which only keeps more reads on primary.
+const standbyCaughtUpSQL = `SELECT pg_last_xact_replay_timestamp()`
 
 // ProgressRecorder receives the sampled replica lag. The metrics sink
 // implements it; nil disables it.
@@ -41,27 +40,22 @@ type ProgressRecorder interface {
 	SetReplicaLag(lag time.Duration)
 }
 
-// ReplicaProgress samples how far the replica trails primary, so a read can
-// tell whether the replica already holds a write the client has seen.
+// ReplicaProgress samples the time up to which the replica has applied every
+// commit, as the database reports it, so a read can tell whether the replica
+// already holds a write the client has seen.
 type ReplicaProgress struct {
 	replica    db.DBTX
 	recorder   ProgressRecorder
 	logger     *slog.Logger
 	now        func() time.Time
 	interval   time.Duration
-	window     time.Duration
 	staleAfter time.Duration
 	margin     time.Duration
 
-	mu      sync.Mutex
-	samples []lagSample
-	lastOK  time.Time
-	query   string
-}
-
-type lagSample struct {
-	at  time.Time
-	lag time.Duration
+	mu         sync.Mutex
+	caughtUpTo time.Time
+	sampledAt  time.Time
+	query      string
 }
 
 func NewReplicaProgress(replica db.DBTX, recorder ProgressRecorder) *ReplicaProgress {
@@ -71,10 +65,9 @@ func NewReplicaProgress(replica db.DBTX, recorder ProgressRecorder) *ReplicaProg
 		logger:     slog.Default(),
 		now:        time.Now,
 		interval:   defaultProgressInterval,
-		window:     defaultProgressWindow,
 		staleAfter: defaultProgressStaleAfter,
 		margin:     defaultProgressMargin,
-		query:      auroraLagSQL,
+		query:      auroraCaughtUpSQL,
 	}
 }
 
@@ -93,82 +86,71 @@ func (p *ReplicaProgress) Run(ctx context.Context) {
 }
 
 // CaughtUpTo reports a time before which the replica has applied every commit:
-// now, less the largest lag reported over the window and a margin. A reported
-// lag is how far the replica trails at that moment, and a replica that stalls
-// reports a growing lag on the next sample. ok is false while no recent sample
-// exists.
+// the latest position the database reported, less a margin for clock skew. It
+// moves only with a new sample, so a replica that stops applying is never
+// assumed to have kept up. ok is false while no recent sample exists.
 func (p *ReplicaProgress) CaughtUpTo() (time.Time, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := p.now()
-	if p.lastOK.IsZero() || now.Sub(p.lastOK) > p.staleAfter {
+	if p.sampledAt.IsZero() || p.now().Sub(p.sampledAt) > p.staleAfter {
 		return time.Time{}, false
 	}
-	var maxLag time.Duration
-	for _, s := range p.samples {
-		if now.Sub(s.at) <= p.window && s.lag > maxLag {
-			maxLag = s.lag
-		}
-	}
-	return now.Add(-maxLag - p.margin), true
+	return p.caughtUpTo.Add(-p.margin), true
 }
 
 func (p *ReplicaProgress) sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, progressProbeTimeout)
 	defer cancel()
-	lag, err := p.probe(ctx)
+	caughtUpTo, err := p.probe(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			p.logger.Debug("database replica progress probe failed", "error", err)
 		}
 		return
 	}
-	p.record(lag)
+	p.record(caughtUpTo)
 }
 
-func (p *ReplicaProgress) probe(ctx context.Context) (time.Duration, error) {
+func (p *ReplicaProgress) probe(ctx context.Context) (time.Time, error) {
 	p.mu.Lock()
 	query := p.query
 	p.mu.Unlock()
-	lag, err := p.queryLag(ctx, query)
+	caughtUpTo, err := p.queryCaughtUpTo(ctx, query)
 	var pgErr *pgconn.PgError
-	if query == auroraLagSQL && errors.As(err, &pgErr) && pgErr.Code == "42883" {
+	if query == auroraCaughtUpSQL && errors.As(err, &pgErr) && pgErr.Code == "42883" {
 		// undefined_function: not Aurora. Use the standby function from now on.
 		p.mu.Lock()
-		p.query = standbyLagSQL
+		p.query = standbyCaughtUpSQL
 		p.mu.Unlock()
-		return p.queryLag(ctx, standbyLagSQL)
+		return p.queryCaughtUpTo(ctx, standbyCaughtUpSQL)
 	}
-	return lag, err
+	return caughtUpTo, err
 }
 
-var errLagUnknown = errors.New("replica lag unavailable")
+var errProgressUnknown = errors.New("replica position unavailable")
 
-func (p *ReplicaProgress) queryLag(ctx context.Context, query string) (time.Duration, error) {
-	var ms *float64
-	if err := p.replica.QueryRow(ctx, query).Scan(&ms); err != nil {
-		return 0, err
+func (p *ReplicaProgress) queryCaughtUpTo(ctx context.Context, query string) (time.Time, error) {
+	var at pgtype.Timestamptz
+	if err := p.replica.QueryRow(ctx, query).Scan(&at); err != nil {
+		return time.Time{}, err
 	}
-	if ms == nil || math.IsNaN(*ms) || math.IsInf(*ms, 0) {
-		return 0, errLagUnknown
+	if !at.Valid || at.InfinityModifier != pgtype.Finite {
+		return time.Time{}, errProgressUnknown
 	}
-	lag := time.Duration(math.Max(*ms, 0) * float64(time.Millisecond))
-	return lag, nil
+	return at.Time, nil
 }
 
-func (p *ReplicaProgress) record(lag time.Duration) {
+func (p *ReplicaProgress) record(caughtUpTo time.Time) {
 	p.mu.Lock()
 	now := p.now()
-	kept := p.samples[:0]
-	for _, s := range p.samples {
-		if now.Sub(s.at) <= p.window {
-			kept = append(kept, s)
-		}
+	// A database clock ahead of this process must not vouch for the future.
+	if caughtUpTo.After(now) {
+		caughtUpTo = now
 	}
-	p.samples = append(kept, lagSample{at: now, lag: lag})
-	p.lastOK = now
+	p.caughtUpTo = caughtUpTo
+	p.sampledAt = now
 	p.mu.Unlock()
 	if p.recorder != nil {
-		p.recorder.SetReplicaLag(lag)
+		p.recorder.SetReplicaLag(now.Sub(caughtUpTo))
 	}
 }

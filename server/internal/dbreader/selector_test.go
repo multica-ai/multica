@@ -361,11 +361,19 @@ func testTxSelector() (*Selector, *starterStub, *recorderStub) {
 	return selector, replica, recorder
 }
 
+// unwrapStarter returns the starter ReadTx wrapped for its replica route.
+func unwrapStarter(starter TxStarter) TxStarter {
+	if replica, ok := starter.(replicaStarter); ok {
+		return replica.TxStarter
+	}
+	return starter
+}
+
 func readTxStarter(t *testing.T, selector *Selector, consistency Consistency, primary TxStarter) TxStarter {
 	t.Helper()
 	got, err := ReadTx(context.Background(), selector, testBusiness, consistency, primary,
 		func(_ context.Context, starter TxStarter) (TxStarter, error) {
-			return starter, nil
+			return unwrapStarter(starter), nil
 		})
 	if err != nil {
 		t.Fatalf("ReadTx: %v", err)
@@ -415,6 +423,7 @@ func TestReadTxFallsBackToCallerPrimaryOnConnectionError(t *testing.T) {
 
 	got, err := ReadTx(context.Background(), selector, testBusiness, EventualConsistency, primary,
 		func(_ context.Context, starter TxStarter) (string, error) {
+			starter = unwrapStarter(starter)
 			calls = append(calls, starter)
 			if starter == replica {
 				return "", &pgconn.PgError{Code: "08006", Message: "connection failure"}
@@ -479,4 +488,65 @@ func TestReadWithPrimaryUsesCallerPrimaryOffReplica(t *testing.T) {
 	if err != nil || got != callerPrimary {
 		t.Fatalf("primary-only read = %#v, %v; want caller primary", got, err)
 	}
+}
+
+type blockingStarter struct{}
+
+func (blockingStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A replica pool that cannot hand out a connection within the begin's own
+// deadline sends the read to primary, and leaves the replica in rotation.
+func TestReadTxFallsBackToPrimaryWhenReplicaPoolIsBusy(t *testing.T) {
+	selector, _, _, recorder := testSelector()
+	selector.replicaTx = blockingStarter{}
+	primary := &starterStub{name: "primary"}
+
+	got, err := ReadTx(context.Background(), selector, testBusiness, EventualConsistency, primary,
+		func(ctx context.Context, starter TxStarter) (string, error) {
+			beginCtx, cancel := context.WithTimeout(ctx, time.Millisecond)
+			defer cancel()
+			if _, err := starter.Begin(beginCtx); err != nil {
+				return "", err
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" {
+		t.Fatalf("ReadTx = %q, %v; want primary result", got, err)
+	}
+	if len(recorder.routes) != 2 || recorder.routes[1].reason != ReasonReplicaBusy {
+		t.Fatalf("routes = %#v, want replica then replica-busy primary", recorder.routes)
+	}
+	if starter := readTxStarter(t, selector, EventualConsistency, primary); starter != selector.replicaTx {
+		t.Fatalf("next read starter = %#v, want replica (circuit must stay closed)", starter)
+	}
+}
+
+// When the read's own deadline is what ran out, there is no time left for
+// primary either.
+func TestReadTxDoesNotRetryWhenTheReadItselfTimedOut(t *testing.T) {
+	selector, _, _, _ := testSelector()
+	selector.replicaTx = blockingStarter{}
+	primaryCalls := 0
+	primary := &countingStarter{calls: &primaryCalls}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	_, err := ReadTx(ctx, selector, testBusiness, EventualConsistency, primary,
+		func(ctx context.Context, starter TxStarter) (struct{}, error) {
+			_, err := starter.Begin(ctx)
+			return struct{}{}, err
+		})
+	if err == nil || primaryCalls != 0 {
+		t.Fatalf("err = %v, primary begins = %d; want an error and no primary attempt", err, primaryCalls)
+	}
+}
+
+type countingStarter struct{ calls *int }
+
+func (s *countingStarter) Begin(context.Context) (pgx.Tx, error) {
+	*s.calls++
+	return nil, nil
 }

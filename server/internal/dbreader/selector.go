@@ -65,6 +65,7 @@ const (
 	ReasonCircuitOpen       Reason = "circuit_open"
 	ReasonConnectionFailed  Reason = "connection_failed"
 	ReasonRecoveryConflict  Reason = "recovery_conflict"
+	ReasonReplicaBusy       Reason = "replica_busy"
 )
 
 // Recorder is implemented by the optional Prometheus metrics sink. The
@@ -206,11 +207,30 @@ func ReadTx[T any](
 	return route(ctx, selector, business, consistency, selector.replicaTx != nil,
 		func(ctx context.Context, role Role) (T, error) {
 			if role == RoleReplica {
-				return query(ctx, selector.replicaTx)
+				return query(ctx, replicaStarter{selector.replicaTx})
 			}
 			return query(ctx, primary)
 		})
 }
+
+// replicaStarter marks a replica begin that ran out of its own deadline, such
+// as a short acquire budget, while the read itself still has time: the replica
+// pool had no connection to hand out. The read then retries on primary, as it
+// would on primary alone, without ejecting a replica that is only busy.
+type replicaStarter struct{ TxStarter }
+
+func (s replicaStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil && ctx.Err() != nil {
+		return nil, &replicaBusyError{err: err}
+	}
+	return tx, err
+}
+
+type replicaBusyError struct{ err error }
+
+func (e *replicaBusyError) Error() string { return "database replica busy: " + e.err.Error() }
+func (e *replicaBusyError) Unwrap() error { return e.err }
 
 func route[T any](
 	ctx context.Context,
@@ -240,9 +260,13 @@ func route[T any](
 		selector.replicaDidNotProveAvailability(selected, err)
 		return result, err
 	}
-	if decision.openCircuit {
+	switch {
+	case decision.openCircuit:
 		selector.replicaFailed(selected, decision.reason, err)
-	} else {
+	case decision.reason == ReasonReplicaBusy:
+		// A busy pool proves nothing either way about the replica.
+		selector.replicaDidNotProveAvailability(selected, err)
+	default:
 		// A structured server response proves the connection is usable. A
 		// recovery conflict affects only this query and must not eject the
 		// replica globally.
@@ -308,6 +332,11 @@ func fallbackFor(ctx context.Context, err error) fallbackDecision {
 	var connectErr *pgconn.ConnectError
 	if errors.As(err, &connectErr) {
 		return fallbackDecision{retry: true, openCircuit: true, reason: ReasonConnectionFailed}
+	}
+	// ReadTx's replica begin ran out of its own deadline: the pool was busy.
+	var busy *replicaBusyError
+	if errors.As(err, &busy) {
+		return fallbackDecision{retry: true, reason: ReasonReplicaBusy}
 	}
 	// A bare context error belongs to a narrower operation inside the callback,
 	// not the replica connection. ConnectError is checked first because pgx may

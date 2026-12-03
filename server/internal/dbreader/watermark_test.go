@@ -4,56 +4,69 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type lagRow struct {
-	ms  *float64
+type positionRow struct {
+	at  pgtype.Timestamptz
 	err error
 }
 
-func (r lagRow) Scan(dest ...any) error {
+func (r positionRow) Scan(dest ...any) error {
 	if r.err != nil {
 		return r.err
 	}
-	*(dest[0].(**float64)) = r.ms
+	*(dest[0].(*pgtype.Timestamptz)) = r.at
 	return nil
 }
 
-// lagDB answers the lag probes; queries records what it was asked.
-type lagDB struct {
-	rows    map[string]lagRow
+// positionDB answers the progress probes; queries records what it was asked.
+type positionDB struct {
+	mu      sync.Mutex
+	rows    map[string]positionRow
 	queries []string
 }
 
-func (d *lagDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (d *positionDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, errors.New("unexpected Exec")
 }
 
-func (d *lagDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+func (d *positionDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return nil, errors.New("unexpected Query")
 }
 
-func (d *lagDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+func (d *positionDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.queries = append(d.queries, sql)
 	row, ok := d.rows[sql]
 	if !ok {
-		return lagRow{err: errors.New("unexpected query")}
+		return positionRow{err: errors.New("unexpected query")}
 	}
 	return row
 }
 
-func ms(v float64) *float64 { return &v }
+func (d *positionDB) set(sql string, row positionRow) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rows[sql] = row
+}
+
+func at(t time.Time) positionRow {
+	return positionRow{at: pgtype.Timestamptz{Time: t, Valid: true}}
+}
 
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
-func testProgress(replica *lagDB) (*ReplicaProgress, *clock) {
+func testProgress(replica *positionDB) (*ReplicaProgress, *clock) {
 	c := &clock{t: time.Unix(1_000_000, 0)}
 	p := NewReplicaProgress(replica, nil)
 	p.now = c.now
@@ -61,7 +74,7 @@ func testProgress(replica *lagDB) (*ReplicaProgress, *clock) {
 }
 
 func TestReplicaProgressUnknownUntilSampled(t *testing.T) {
-	p, _ := testProgress(&lagDB{rows: map[string]lagRow{}})
+	p, _ := testProgress(&positionDB{rows: map[string]positionRow{}})
 	if _, ok := p.CaughtUpTo(); ok {
 		t.Fatal("CaughtUpTo ok before any sample")
 	}
@@ -71,35 +84,51 @@ func TestReplicaProgressUnknownUntilSampled(t *testing.T) {
 	}
 }
 
-func TestReplicaProgressSubtractsLargestRecentLagAndMargin(t *testing.T) {
-	replica := &lagDB{rows: map[string]lagRow{auroraLagSQL: {ms: ms(80)}}}
+func TestReplicaProgressUsesTheReportedPositionLessMargin(t *testing.T) {
+	replica := &positionDB{rows: map[string]positionRow{}}
 	p, c := testProgress(replica)
+	reported := c.t.Add(-30 * time.Millisecond)
+	replica.set(auroraCaughtUpSQL, at(reported))
 
-	p.sample(context.Background())
-	c.t = c.t.Add(200 * time.Millisecond)
-	replica.rows[auroraLagSQL] = lagRow{ms: ms(10)}
 	p.sample(context.Background())
 
 	got, ok := p.CaughtUpTo()
-	if !ok {
-		t.Fatal("CaughtUpTo not ok after samples")
+	if !ok || !got.Equal(reported.Add(-p.margin)) {
+		t.Fatalf("CaughtUpTo = %v, %v; want %v", got, ok, reported.Add(-p.margin))
 	}
-	if want := c.t.Add(-80*time.Millisecond - p.margin); !got.Equal(want) {
-		t.Fatalf("CaughtUpTo = %v, want %v (largest lag in window)", got, want)
-	}
+}
 
-	// Once the 80ms sample leaves the window, the newer, smaller lag applies.
-	c.t = c.t.Add(900 * time.Millisecond)
+// Without a new sample the position must not move: a replica that stopped
+// applying is never assumed to have kept up with the clock.
+func TestReplicaProgressDoesNotAdvanceWithoutASample(t *testing.T) {
+	replica := &positionDB{rows: map[string]positionRow{}}
+	p, c := testProgress(replica)
+	replica.set(auroraCaughtUpSQL, at(c.t))
 	p.sample(context.Background())
-	got, _ = p.CaughtUpTo()
-	if want := c.t.Add(-10*time.Millisecond - p.margin); !got.Equal(want) {
-		t.Fatalf("CaughtUpTo = %v, want %v after the larger lag aged out", got, want)
+	first, _ := p.CaughtUpTo()
+
+	c.t = c.t.Add(500 * time.Millisecond)
+	if got, ok := p.CaughtUpTo(); !ok || !got.Equal(first) {
+		t.Fatalf("CaughtUpTo after 500ms without a sample = %v, %v; want unchanged %v", got, ok, first)
+	}
+}
+
+func TestReplicaProgressDoesNotVouchForTheFuture(t *testing.T) {
+	replica := &positionDB{rows: map[string]positionRow{}}
+	p, c := testProgress(replica)
+	replica.set(auroraCaughtUpSQL, at(c.t.Add(time.Second)))
+
+	p.sample(context.Background())
+
+	if got, _ := p.CaughtUpTo(); got.After(c.t.Add(-p.margin)) {
+		t.Fatalf("CaughtUpTo = %v, want no later than the sample time less margin %v", got, c.t.Add(-p.margin))
 	}
 }
 
 func TestReplicaProgressGoesUnknownWhenSamplesStop(t *testing.T) {
-	replica := &lagDB{rows: map[string]lagRow{auroraLagSQL: {ms: ms(5)}}}
+	replica := &positionDB{rows: map[string]positionRow{}}
 	p, c := testProgress(replica)
+	replica.set(auroraCaughtUpSQL, at(c.t))
 	p.sample(context.Background())
 
 	c.t = c.t.Add(p.staleAfter + time.Millisecond)
@@ -108,23 +137,23 @@ func TestReplicaProgressGoesUnknownWhenSamplesStop(t *testing.T) {
 	}
 }
 
-func TestReplicaProgressNullLagIsUnknown(t *testing.T) {
-	replica := &lagDB{rows: map[string]lagRow{auroraLagSQL: {ms: nil}}}
+func TestReplicaProgressNullPositionIsUnknown(t *testing.T) {
+	replica := &positionDB{rows: map[string]positionRow{auroraCaughtUpSQL: {}}}
 	p, _ := testProgress(replica)
 	p.sample(context.Background())
 	if _, ok := p.CaughtUpTo(); ok {
-		t.Fatal("CaughtUpTo ok after a NULL lag")
+		t.Fatal("CaughtUpTo ok after a NULL position")
 	}
 }
 
 // Without Aurora's status function the probe switches to the standby
 // function once, and keeps using it.
 func TestReplicaProgressFallsBackToStandbyFunction(t *testing.T) {
-	replica := &lagDB{rows: map[string]lagRow{
-		auroraLagSQL:  {err: &pgconn.PgError{Code: "42883", Message: "function aurora_replica_status() does not exist"}},
-		standbyLagSQL: {ms: ms(20)},
+	replica := &positionDB{rows: map[string]positionRow{
+		auroraCaughtUpSQL: {err: &pgconn.PgError{Code: "42883", Message: "function aurora_replica_status() does not exist"}},
 	}}
-	p, _ := testProgress(replica)
+	p, c := testProgress(replica)
+	replica.set(standbyCaughtUpSQL, at(c.t))
 
 	p.sample(context.Background())
 	p.sample(context.Background())
@@ -132,7 +161,7 @@ func TestReplicaProgressFallsBackToStandbyFunction(t *testing.T) {
 	if _, ok := p.CaughtUpTo(); !ok {
 		t.Fatal("CaughtUpTo not ok on a standby")
 	}
-	want := []string{auroraLagSQL, standbyLagSQL, standbyLagSQL}
+	want := []string{auroraCaughtUpSQL, standbyCaughtUpSQL, standbyCaughtUpSQL}
 	if len(replica.queries) != len(want) {
 		t.Fatalf("queries = %q, want %q", replica.queries, want)
 	}
@@ -207,7 +236,7 @@ func TestReadAfterContext(t *testing.T) {
 
 // Run samples in the background while requests read CaughtUpTo.
 func TestReplicaProgressRunIsSafeAlongsideReads(t *testing.T) {
-	p := NewReplicaProgress(&lagDB{rows: map[string]lagRow{auroraLagSQL: {ms: ms(5)}}}, nil)
+	p := NewReplicaProgress(&positionDB{rows: map[string]positionRow{auroraCaughtUpSQL: at(time.Now())}}, nil)
 	p.interval = time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
