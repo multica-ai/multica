@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 
@@ -12,12 +12,14 @@ export function ViewNameInput({
   initial,
   onCommit,
   onDone,
+  returnFocus,
   className,
 }: {
   initial: string;
   onCommit: (name: string) => void;
   /** `submitted` is true only when Enter ended the edit. */
   onDone: (submitted: boolean) => void;
+  returnFocus?: RefObject<HTMLElement | null>;
   className?: string;
 }) {
   const { t } = useT("issues");
@@ -47,10 +49,18 @@ export function ViewNameInput({
       onBlur={() => finish(true)}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Enter") finish(true, true);
-        else if (event.key === "Escape") finish(false);
+        if (event.key === "Enter" || event.key === "Escape") {
+          event.preventDefault();
+          const target = returnFocus?.current;
+          const submitted = event.key === "Enter";
+          finish(submitted, submitted);
+          target?.focus({ preventScroll: true });
+        }
       }}
       onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onAuxClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.stopPropagation()}
       className={cn(
         "h-6 min-w-0 rounded-md border border-ring bg-background px-1.5 text-body text-foreground outline-none",
         className,

@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Copy,
+  Filter,
   Layers,
   Link2,
+  Pencil,
   Plus,
   Star,
   Trash2,
@@ -52,6 +54,7 @@ import { useT } from "../i18n";
 import { BUILTIN_VIEW_ICON, useBuiltinViewNavigation } from "./builtin-views";
 import { DeleteViewDialog } from "./delete-view-dialog";
 import { useIssueViewActions } from "./use-view-actions";
+import { ViewNameInput } from "./view-name-input";
 import { ViewVisibilityMenuItems } from "./view-visibility-menu-items";
 
 type DirectoryScope = "all" | "builtin" | "mine" | "shared";
@@ -67,6 +70,7 @@ type DirectoryRow =
 /** Every view the user can open, and the switch that puts it in the sidebar. */
 export function AllViewsPage() {
   const { t } = useT("issues");
+  const { t: tLayout } = useT("layout");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const userId = useAuthStore((s) => s.user?.id);
@@ -78,6 +82,8 @@ export function AllViewsPage() {
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const [scope, setScope] = useState<DirectoryScope>("all");
   const [deleteTarget, setDeleteTarget] = useState<IssueView | null>(null);
+  const [renamingViewId, setRenamingViewId] = useState<string | null>(null);
+  const renameTrigger = useRef<HTMLButtonElement>(null);
 
   const projectTitle = useMemo(() => new Map(projects.map((p) => [p.id, p.title])), [projects]);
   const memberName = useMemo(() => new Map(members.map((m) => [m.user_id, m.name])), [members]);
@@ -141,18 +147,29 @@ export function AllViewsPage() {
     {
       key: "name",
       header: t(($) => $.views.directory.col_name),
-      cell: (row) => (
-        <CollectionNameCell
-          icon={
-            row.kind === "builtin" ? (
-              <span className="flex text-muted-foreground">{BUILTIN_VIEW_ICON[row.key]}</span>
-            ) : (
-              <Layers className="size-4 shrink-0 text-muted-foreground" />
-            )
-          }
-          title={rowName(row)}
-        />
-      ),
+      cell: (row) => {
+        const renaming = row.kind === "view" && row.view.id === renamingViewId;
+        return (
+          <CollectionNameCell
+            icon={
+              row.kind === "builtin" ? (
+                <span className="flex text-muted-foreground">{BUILTIN_VIEW_ICON[row.key]}</span>
+              ) : (
+                <Layers className="size-4 shrink-0 text-muted-foreground" />
+              )
+            }
+            title={renaming ? (
+              <ViewNameInput
+                initial={row.view.name}
+                onCommit={(name) => actions.rename(row.view, name)}
+                onDone={() => setRenamingViewId(null)}
+                returnFocus={renameTrigger}
+                className="w-48 max-w-full"
+              />
+            ) : rowName(row)}
+          />
+        );
+      },
     },
     {
       key: "location",
@@ -261,11 +278,27 @@ export function AllViewsPage() {
         rowMenu={(row) => {
           if (row.kind !== "view") return null;
           const { view } = row;
+          const canManage = actions.canManage(view);
+          const renaming = view.id === renamingViewId;
           return (
             <CollectionRowMenu
               label={t(($) => $.views.directory.row_actions, { name: view.name })}
               contentClassName="w-auto min-w-44"
+              finalFocus={renaming ? () => false : undefined}
+              triggerRef={renaming ? renameTrigger : undefined}
             >
+              {canManage && (
+                <>
+                  <DropdownMenuItem onClick={() => actions.edit(view)}>
+                    <Filter className="size-3.5" />
+                    {tLayout(($) => $.panels.work.view_edit)}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setRenamingViewId(view.id)}>
+                    <Pencil className="size-3.5" />
+                    {tLayout(($) => $.panels.work.view_rename)}
+                  </DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuItem onClick={() => actions.duplicate(view, "header")}>
                 <Copy className="size-3.5" />
                 {t(($) => $.views.duplicate)}
@@ -277,7 +310,7 @@ export function AllViewsPage() {
                 {t(($) => $.views.copy_link)}
               </DropdownMenuItem>
               <ViewVisibilityMenuItems view={view} actions={actions} />
-              {actions.canManage(view) && (
+              {canManage && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget(view)}>

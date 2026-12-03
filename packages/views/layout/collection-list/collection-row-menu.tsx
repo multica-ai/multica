@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import { MoreHorizontal } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
@@ -26,6 +26,7 @@ export function CollectionRowMenu({
   triggerClassName,
   triggerHidden = false,
   finalFocus,
+  triggerRef,
 }: {
   label?: string;
   children: ReactNode;
@@ -34,6 +35,7 @@ export function CollectionRowMenu({
   triggerHidden?: boolean;
   /** Where focus goes once the menu closes; see Base UI's `finalFocus`. */
   finalFocus?: () => boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const { t } = useT("layout");
   const row = useCollectionRowMenuState();
@@ -67,6 +69,7 @@ export function CollectionRowMenu({
             <DropdownMenuTrigger
               render={
                 <button
+                  ref={triggerRef}
                   type="button"
                   aria-label={name}
                   data-collection-row-menu=""
