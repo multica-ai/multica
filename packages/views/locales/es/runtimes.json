@@ -675,5 +675,12 @@
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
     "duration_days": "{{days}} d {{hours}} h"
+  },
+  "disk": {
+    "low": "Poco espacio en disco",
+    "critical": "Disco casi lleno",
+    "free": "{{size}} libres",
+    "low_hint": "No toma nuevas ejecuciones hasta que se libere espacio; las ejecuciones en cola esperan.",
+    "critical_hint": "No toma nuevas ejecuciones y detiene las que más espacio ocupan."
   }
 }

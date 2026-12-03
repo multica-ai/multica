@@ -675,5 +675,12 @@
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
     "duration_days": "{{days}} j {{hours}} h"
+  },
+  "disk": {
+    "low": "Espace disque faible",
+    "critical": "Disque presque plein",
+    "free": "{{size}} libres",
+    "low_hint": "Aucune nouvelle exécution n'est récupérée tant que de l'espace n'est pas libéré ; les exécutions en file attendent.",
+    "critical_hint": "Aucune nouvelle exécution n'est récupérée, et les exécutions qui occupent le plus d'espace sont arrêtées."
   }
 }

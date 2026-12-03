@@ -2043,6 +2043,37 @@ func (q *Queries) SelectStaleOnlineRuntimes(ctx context.Context, staleSeconds fl
 	return items, nil
 }
 
+const setAgentRuntimeDiskStatus = `-- name: SetAgentRuntimeDiskStatus :one
+UPDATE agent_runtime AS r
+SET metadata = r.metadata || jsonb_build_object('disk', $1::jsonb)
+FROM (
+    SELECT p.metadata->'disk'->>'level' AS level FROM agent_runtime AS p WHERE p.id = $2
+) AS previous
+WHERE r.id = $2 AND r.metadata->'disk' IS DISTINCT FROM $1::jsonb
+RETURNING r.workspace_id, COALESCE(previous.level, '')::text AS previous_level
+`
+
+type SetAgentRuntimeDiskStatusParams struct {
+	Disk []byte      `json:"disk"`
+	ID   pgtype.UUID `json:"id"`
+}
+
+type SetAgentRuntimeDiskStatusRow struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	PreviousLevel string      `json:"previous_level"`
+}
+
+// Records the daemon's disk pressure report under metadata.disk, like
+// offline_reason: registration overwrites metadata wholesale and the daemon's
+// next heartbeat writes it again. Writes only when the report changed, and
+// returns the level it replaced so the caller can announce level changes.
+func (q *Queries) SetAgentRuntimeDiskStatus(ctx context.Context, arg SetAgentRuntimeDiskStatusParams) (SetAgentRuntimeDiskStatusRow, error) {
+	row := q.db.QueryRow(ctx, setAgentRuntimeDiskStatus, arg.Disk, arg.ID)
+	var i SetAgentRuntimeDiskStatusRow
+	err := row.Scan(&i.WorkspaceID, &i.PreviousLevel)
+	return i, err
+}
+
 const setAgentRuntimeOffline = `-- name: SetAgentRuntimeOffline :exec
 UPDATE agent_runtime
 SET status = 'offline', updated_at = now()

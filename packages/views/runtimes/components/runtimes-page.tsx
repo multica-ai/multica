@@ -107,6 +107,7 @@ import {
   type RuntimeMachine,
 } from "./runtime-machines";
 import {
+  DiskPressureBadge,
   HealthIcon,
   ProviderIconStack,
   machineIcon,
@@ -928,6 +929,18 @@ function RuntimeStatusCell({
         );
       }
       const online = machine.health === "online";
+      // The status column is narrow: while the daemon is short on disk the
+      // badge replaces the visible "Online" label, which stays for screen
+      // readers.
+      if (online && machine.diskPressure) {
+        return (
+          <>
+            <HealthIcon health={machine.health} />
+            <span className="sr-only">{healthLabel(machine.health)}</span>
+            <DiskPressureBadge pressure={machine.diskPressure} />
+          </>
+        );
+      }
       return (
         <>
           <HealthIcon health={machine.health} />
