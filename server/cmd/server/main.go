@@ -733,6 +733,7 @@ func main() {
 	// create a second wrapper around the same primary pool.
 	h.ReadSelector = dbreader.New(h.Queries, replica, readRecorder)
 	h.PRRefresh.SetReadSelector(h.ReadSelector)
+	h.TaskService.ReadSelector = h.ReadSelector
 
 	// Reconciled race recoveries in the batched scheduler reuse the same
 	// daemon:register refresh the sync transition path publishes. Wired before
