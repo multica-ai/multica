@@ -45,6 +45,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `APP_ENV` | 비어 있음(프로덕션으로 처리) | `development`, `dev`, `local`, `test`에서만 개발 기본값(기본 `JWT_SECRET`, 고정 인증 코드)을 허용하며, 비어 있거나 그 외의 값(`production`, `prod`, `staging` 포함)은 모두 프로덕션으로 처리 |
 | `AUTH_TOKEN_TTL` | `720h`(30일) | 브라우저 JWT와 cookie 유효 기간. Go duration 또는 양의 정수 초 허용. 세션은 유효 기간의 절반이 지나면 슬라이딩 갱신되어, 계속 사용하는 동안에는 만료되지 않습니다. `60s` 미만은 `60s`로 조정됩니다 |
 | `LOG_LEVEL` | 앱 기본값 | 로그 수준 |
+| `LOG_COLOR` | 미설정 | 로그 ANSI 색상 강제: `true` 또는 `false`. 미설정 시 stderr가 대화형 터미널일 때만 색상을 적용합니다. 컨테이너가 TTY를 할당해 수집된 로그에 이스케이프 시퀀스가 남는 경우 `false`로 설정하십시오 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 종료 신호를 받은 뒤 graceful shutdown을 시작하기 전 대기 시간 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 오프라인 런타임이 진행 중인 실행을 실패시키지 않고 재연결할 수 있는 유예 시간. `150s` 미만은 `150s`로 조정됨 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
