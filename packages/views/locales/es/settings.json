@@ -1679,6 +1679,7 @@
     "member_limit_full_description_billing": "La suscripción del espacio de trabajo necesita atención. Restablécela en Facturación para añadir miembros, o elimina antes a un miembro.",
     "open_billing": "Abrir Facturación",
     "guest_free_tag": "Gratis · sin asiento",
+    "guest_paid_tag": "Pro y Business",
     "guest_projects_label": "Proyectos a los que puede acceder",
     "guest_projects_add": "Añadir proyecto…",
     "guest_projects_remove": "Quitar {{project}}",

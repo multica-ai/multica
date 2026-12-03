@@ -108,7 +108,7 @@
       "launch_discount_badge": "-{{percent}} %",
       "launch_discount_first_year": "-{{percent}} % la première année pour un abonnement annuel souscrit avant le {{date}}",
       "launch_discount_yearly": "-{{percent}} % pour un abonnement annuel souscrit avant le {{date}}",
-      "price_at_checkout": "Les membres humains actifs sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
+      "price_at_checkout": "Les membres humains actifs et les invitations en attente sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
@@ -117,9 +117,8 @@
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
-        "business_apps": "Comptes d'applications d'équipe et règles d'approbation",
-        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
-        "business_reports": "Rapports d'utilisation et de coût par membre"
+        "business_apps": "Comptes d'applications d'équipe",
+        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois"
       }
     },
     "management": {
@@ -250,7 +249,9 @@
     },
     "confirm": {
       "title": "Continuer vers Stripe Checkout ?",
-      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Sièges : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "description_members": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "pending": "Les invitations en attente occupent aussi un siège payant ({{pending}} actuellement).",
       "held_invite": "Un siège payant supplémentaire est inclus pour l'invitation à {{email}}. Une fois le paiement effectué, envoyez-la depuis Facturation."
     },
     "held_invite": {
@@ -302,6 +303,7 @@
       "free": "Free",
       "upgrade": "Mettre à niveau",
       "ended_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour mettre à niveau.",
+      "ended_member_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour voir le forfait.",
       "ending": "se termine",
       "ending_label": "L'essai Business se termine. Ouvrir la facturation."
     },
@@ -371,7 +373,9 @@
     "trial_title_without_name_other": "Cet espace de travail peut essayer Business gratuitement pendant {{count}} jours",
     "trial_body": "Aucune carte requise. Projets privés, accès par membre et comptes d’applications d’équipe sont disponibles dès le premier jour.",
     "unchanged_title": "Rien ne change aujourd’hui",
-    "unchanged_body": "Pendant les premières semaines, les limites sont seulement comptées, jamais appliquées. Si cet espace de travail dépasse une limite de Free, vous serez prévenu avant toute restriction.",
+    "unchanged_body": "Pour l’instant, les limites sont seulement comptées, jamais appliquées.",
+    "enforced_title": "Les limites de Free s’appliquent",
+    "enforced_body": "Au-delà d’une limite de Free appliquée, plus rien ne peut être ajouté jusqu’à la mise à niveau de l’espace de travail.",
     "discount_title_first_year": "Offre de lancement : -{{percent}} % la première année",
     "discount_title_yearly": "Offre de lancement : -{{percent}} %",
     "discount_body": "Souscrivez Pro ou Business en annuel avant le {{date}}.",

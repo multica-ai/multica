@@ -1679,6 +1679,7 @@
     "member_limit_full_description_billing": "A assinatura do espaço de trabalho precisa de atenção. Restaure-a em Faturamento para adicionar membros ou remova um membro primeiro.",
     "open_billing": "Abrir Faturamento",
     "guest_free_tag": "Grátis · sem assento",
+    "guest_paid_tag": "Pro e Business",
     "guest_projects_label": "Projetos que pode acessar",
     "guest_projects_add": "Adicionar projeto...",
     "guest_projects_remove": "Remover {{project}}",

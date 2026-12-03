@@ -1679,6 +1679,7 @@
     "member_limit_full_description_billing": "The workspace's subscription needs attention. Restore it in Billing to add members, or remove a member first.",
     "open_billing": "Open Billing",
     "guest_free_tag": "Free · no seat",
+    "guest_paid_tag": "Pro and Business",
     "guest_projects_label": "Projects they can access",
     "guest_projects_add": "Add project...",
     "guest_projects_remove": "Remove {{project}}",
