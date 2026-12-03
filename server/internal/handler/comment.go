@@ -2709,11 +2709,8 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 		}
 	case commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 		var err error
-		// Squad is set on these two sources only when the routing already
-		// proved a leader role to continue: the thread root's prior task for
-		// the conversation path, the replied-to comment's own authoring task
-		// for the thread-parent path. Gating on the source as well would keep
-		// the thread-parent path demoted for no reason (MUL-7006).
+		// Routing resolves the leader role from the conversation owner or
+		// the replied-to comment's authoring task.
 		if trigger.Squad != nil {
 			_, err = h.TaskService.EnqueueTaskForSquadLeader(ctx, issue, trigger.Agent.ID, trigger.Squad.ID, triggerCommentID, service.OriginNamed)
 		} else {
@@ -3048,6 +3045,9 @@ func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue 
 				return commentAgentTrigger{}, true, false
 			}
 			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, agentID, pgtype.UUID{}, memberID, opts)
+			if ok {
+				trigger.Squad = h.assignedSquadLedBy(ctx, issue, agentID)
+			}
 			return trigger, true, ok
 		case "squad":
 			squadID, err := util.ParseUUID(mention.ID)
@@ -3128,10 +3128,8 @@ func (h *Handler) routeAssigneeFallback(ctx context.Context, issue db.Issue, aut
 }
 
 // assignedSquadLedBy returns the squad the issue is assigned to when agentID
-// leads it, else nil. An explicit @agent mention of that leader then runs in
-// the leader role, as the implicit squad-assignee wake does; a plain mention
-// task carries no is_leader_task / squad_id, so the leader could not record
-// `multica squad activity` for the turn (#8875).
+// leads it, else nil. Direct mentions of that leader and replies continuing
+// those mentions need the leader role to record `multica squad activity`.
 func (h *Handler) assignedSquadLedBy(ctx context.Context, issue db.Issue, agentID pgtype.UUID) *db.Squad {
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" {
 		return nil
