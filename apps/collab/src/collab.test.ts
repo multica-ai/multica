@@ -8,7 +8,7 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protoc
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
-import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES } from "./documents";
+import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES, MAX_ISSUE_DESCRIPTION_CHARS, tooLarge } from "./documents";
 import { applyTextEdits } from "./edits";
 import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASON } from "./server";
 import { signTicket, verifyTicket, type Actor } from "./ticket";
@@ -262,6 +262,24 @@ describe("collaboration server", () => {
     expect(markdown(a.document)).toBe("Short");
     expect(fake.content).toBe("Short");
     expect(fake.stores).toEqual([]);
+  });
+
+  it("measures docs in bytes and issue descriptions in characters", () => {
+    const max = MAX_ISSUE_DESCRIPTION_CHARS;
+    const doc = { type: "doc" as const, persisted: "" };
+    expect(tooLarge(doc, "界".repeat(max + 1))).toBe(false);
+    expect(tooLarge(doc, "x".repeat(MAX_CONTENT_BYTES + 1))).toBe(true);
+
+    const issue = { type: "issue" as const, persisted: "" };
+    expect(tooLarge(issue, "x".repeat(max))).toBe(false);
+    expect(tooLarge(issue, "x".repeat(max + 1))).toBe(true);
+    // An emoji is one character, two UTF-16 units.
+    expect(tooLarge(issue, "🙂".repeat(max))).toBe(false);
+    expect(tooLarge(issue, "🙂".repeat(max + 1))).toBe(true);
+    // A description stored before the limit may shrink or stay, not grow.
+    const stored = { type: "issue" as const, persisted: "x".repeat(max + 10) };
+    expect(tooLarge(stored, "y".repeat(max + 10))).toBe(false);
+    expect(tooLarge(stored, "y".repeat(max + 11))).toBe(true);
   });
 
   it("stops a replace-all that would grow past the limit before building the text", () => {
@@ -722,6 +740,31 @@ describe("issue descriptions", () => {
     expect(markdown(again.document)).toBe("First (agent)\n\nSecond");
     expect(again.document.getMap("meta").get("epoch")).toBe(epoch);
     expect(fakeIssue.content).toBe("First (agent)\n\nSecond");
+  });
+
+  it("refuses a write or edit that takes a description past its character limit", async () => {
+    resetIssue("Short");
+    const a = await connect(ada, { name: ISSUE_NAME });
+    // CJK text: well under the doc byte limit, over the description's characters.
+    const write = await internal(
+      "write",
+      { actor: agent, content: "界".repeat(MAX_ISSUE_DESCRIPTION_CHARS + 1) },
+      ISSUE_NAME,
+    );
+    expect(write.status).toBe(413);
+    expect(write.body.status).toBe("too_large");
+    const edit = await internal(
+      "edit",
+      { actor: agent, edits: [{ old_text: "Short", new_text: "x".repeat(MAX_ISSUE_DESCRIPTION_CHARS + 1) }] },
+      ISSUE_NAME,
+    );
+    expect(edit.status).toBe(413);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(markdown(a.document)).toBe("Short");
+    expect(fakeIssue.stores).toEqual([]);
+
+    const fits = await internal("write", { actor: agent, content: "界".repeat(MAX_ISSUE_DESCRIPTION_CHARS) }, ISSUE_NAME);
+    expect(fits.status).toBe(200);
   });
 
   it("reports an issue that no longer exists as gone", async () => {
