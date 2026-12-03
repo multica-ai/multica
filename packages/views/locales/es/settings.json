@@ -1108,6 +1108,7 @@
     "delete_button": "Eliminar espacio de trabajo",
     "deleting": "Eliminando...",
     "toast_delete_failed": "Error al eliminar el espacio de trabajo",
+    "toast_delete_subscription_active": "Cancela la suscripción de este espacio de trabajo en Facturación antes de eliminarlo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Salir del espacio de trabajo",
     "change_prefix": "Cambiar prefijo...",
