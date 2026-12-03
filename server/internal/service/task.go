@@ -5089,6 +5089,12 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// for assignment-triggered tasks it is NULL and the fallback is top-level.
 	// Chat tasks have no IssueID and are handled separately below.
 	if task.IssueID.Valid {
+		// An explicit delivery intent can be committed before the comment
+		// transaction (for example when the request timed out on the issue lock).
+		// Finish the run first, then replay that exact intent in its own short
+		// transaction. This keeps completion from holding a task row while it
+		// waits for the issue/comment lock and avoids the old lock inversion.
+		s.retryPendingTaskCommentDeliveries(ctx, task)
 		suppressNoActionComment, err := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
 		if err != nil {
 			slog.Warn("checking squad leader no_action evaluation failed",
@@ -5183,6 +5189,86 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	s.broadcastTaskEvent(ctx, protocol.EventTaskCompleted, task)
 
 	return &task, true, nil
+}
+
+type pendingTaskCommentPayload struct {
+	Content  string  `json:"content"`
+	Type     string  `json:"type"`
+	ParentID *string `json:"parent_id"`
+}
+
+// retryPendingTaskCommentDeliveries replays only comment intents that belong
+// to this task. The intent row is locked before the issue row, matching the
+// HTTP comment delivery path. A failed replay remains pending for a later
+// receipt check and never falls back to a second comment.
+func (s *TaskService) retryPendingTaskCommentDeliveries(ctx context.Context, task db.AgentTaskQueue) {
+	intents, err := s.Queries.ListPendingTaskCommentDeliveries(ctx, task.ID)
+	if err != nil {
+		slog.Warn("could not list pending task comment deliveries", "task_id", util.UUIDToString(task.ID), "error", err)
+		return
+	}
+	for _, intent := range intents {
+		var payload pendingTaskCommentPayload
+		if err := json.Unmarshal(intent.Payload, &payload); err != nil || payload.Content == "" {
+			slog.Warn("pending task comment delivery has invalid payload", "task_id", util.UUIDToString(task.ID), "key", intent.IdempotencyKey)
+			continue
+		}
+		var parentID pgtype.UUID
+		if payload.ParentID != nil && *payload.ParentID != "" {
+			parsed, parseErr := util.ParseUUID(*payload.ParentID)
+			if parseErr != nil {
+				slog.Warn("pending task comment delivery has invalid parent", "task_id", util.UUIDToString(task.ID), "key", intent.IdempotencyKey, "error", parseErr)
+				continue
+			}
+			parentID = parsed
+		}
+		if payload.Type == "" {
+			payload.Type = "comment"
+		}
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			slog.Warn("pending task comment delivery transaction failed", "task_id", util.UUIDToString(task.ID), "key", intent.IdempotencyKey, "error", err)
+			continue
+		}
+		qtx := s.Queries.WithTx(tx)
+		locked, err := qtx.LockTaskDeliveryIntent(ctx, db.LockTaskDeliveryIntentParams{
+			WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey,
+		})
+		if err == nil && locked.State == "pending" {
+			created, createErr := qtx.CreateComment(ctx, db.CreateCommentParams{
+				ID: dbid.NewV7(), IssueID: intent.IssueID, WorkspaceID: intent.WorkspaceID,
+				AuthorType: "agent", AuthorID: task.AgentID, Content: payload.Content,
+				Type: payload.Type, ParentID: parentID, SourceTaskID: task.ID,
+			})
+			if createErr == nil {
+				err = qtx.DeliverTaskDeliveryIntent(ctx, db.DeliverTaskDeliveryIntentParams{
+					WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey,
+					ResultID: created.ID,
+				})
+				if err == nil {
+					err = tx.Commit(ctx)
+					if err == nil {
+						comment := created.Comment()
+						s.Bus.Publish(events.Event{
+							Type: protocol.EventCommentCreated, WorkspaceID: util.UUIDToString(intent.WorkspaceID),
+							ActorType: "agent", ActorID: util.UUIDToString(task.AgentID),
+							Payload: map[string]any{"comment": commentEventFields(comment)},
+						})
+					}
+				}
+			}
+			if createErr != nil {
+				err = createErr
+			}
+		}
+		_ = tx.Rollback(ctx)
+		if err != nil {
+			_ = s.Queries.NoteTaskDeliveryFailure(ctx, db.NoteTaskDeliveryFailureParams{
+				WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey,
+				LastError: pgtype.Text{String: "completion replay failed", Valid: true},
+			})
+		}
+	}
 }
 
 // chatNoResponseFallback is the non-empty English body stored on a no_response

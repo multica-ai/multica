@@ -72,6 +72,54 @@ func (q *Queries) HasTaskCommentDelivery(ctx context.Context, arg HasTaskComment
 	return exists, err
 }
 
+const listPendingTaskCommentDeliveries = `-- name: ListPendingTaskCommentDeliveries :many
+SELECT workspace_id, idempotency_key, task_id, issue_id, kind, fingerprint, payload, state, result_id, attempts, last_error
+FROM task_delivery_intent
+WHERE task_id = $1 AND kind = 'comment' AND state = 'pending'
+ORDER BY idempotency_key
+`
+
+func (q *Queries) ListPendingTaskCommentDeliveries(ctx context.Context, taskID pgtype.UUID) ([]TaskDeliveryIntent, error) {
+	rows, err := q.db.Query(ctx, listPendingTaskCommentDeliveries, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskDeliveryIntent{}
+	for rows.Next() {
+		var i TaskDeliveryIntent
+		if err := rows.Scan(&i.WorkspaceID, &i.IdempotencyKey, &i.TaskID, &i.IssueID, &i.Kind, &i.Fingerprint, &i.Payload, &i.State, &i.ResultID, &i.Attempts, &i.LastError); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	return items, rows.Err()
+}
+
+const listTaskDeliveryIntents = `-- name: ListTaskDeliveryIntents :many
+SELECT workspace_id, idempotency_key, task_id, issue_id, kind, fingerprint, payload, state, result_id, attempts, last_error
+FROM task_delivery_intent
+WHERE task_id = $1
+ORDER BY idempotency_key
+`
+
+func (q *Queries) ListTaskDeliveryIntents(ctx context.Context, taskID pgtype.UUID) ([]TaskDeliveryIntent, error) {
+	rows, err := q.db.Query(ctx, listTaskDeliveryIntents, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskDeliveryIntent{}
+	for rows.Next() {
+		var i TaskDeliveryIntent
+		if err := rows.Scan(&i.WorkspaceID, &i.IdempotencyKey, &i.TaskID, &i.IssueID, &i.Kind, &i.Fingerprint, &i.Payload, &i.State, &i.ResultID, &i.Attempts, &i.LastError); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	return items, rows.Err()
+}
+
 const lockTaskDeliveryIntent = `-- name: LockTaskDeliveryIntent :one
 SELECT state, result_id FROM task_delivery_intent
 WHERE workspace_id = $1 AND idempotency_key = $2

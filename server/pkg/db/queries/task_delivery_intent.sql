@@ -21,6 +21,18 @@ WHERE workspace_id = $1 AND idempotency_key = $2;
 -- name: HasTaskCommentDelivery :one
 SELECT EXISTS (SELECT 1 FROM task_delivery_intent WHERE task_id = $1 AND issue_id = $2 AND kind = 'comment');
 
+-- name: ListTaskDeliveryIntents :many
+SELECT workspace_id, idempotency_key, task_id, issue_id, kind, fingerprint, payload, state, result_id, attempts, last_error
+FROM task_delivery_intent
+WHERE task_id = $1
+ORDER BY idempotency_key;
+
+-- name: ListPendingTaskCommentDeliveries :many
+SELECT workspace_id, idempotency_key, task_id, issue_id, kind, fingerprint, payload, state, result_id, attempts, last_error
+FROM task_delivery_intent
+WHERE task_id = $1 AND kind = 'comment' AND state = 'pending'
+ORDER BY idempotency_key;
+
 -- name: DeliverTaskDeliveryIntent :exec
 UPDATE task_delivery_intent SET state = 'delivered', result_id = $3, last_error = NULL
 WHERE workspace_id = $1 AND idempotency_key = $2;
