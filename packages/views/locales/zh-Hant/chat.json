@@ -45,6 +45,8 @@
     "project_context": "專案上下文",
     "change_project_context": "更改專案上下文",
     "remove_project_context": "移除專案上下文",
+    "draft_attachments": "草稿附件",
+    "remove_attachment": "移除 {{filename}}",
     "no_projects": "還沒有專案",
     "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級"
   },
@@ -244,6 +246,8 @@
     "waiting": "等待回覆",
     "pin": "置頂",
     "unpin": "取消置頂",
+    "pin_project": "固定到頂部",
+    "unpin_project": "取消固定",
     "pinned": "已置頂",
     "archive": "歸檔",
     "unarchive": "取消歸檔",

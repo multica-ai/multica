@@ -33,6 +33,7 @@ export type ValidateLocalDirectoryResult = {
 
 interface DesktopLocalDirectoryAPI {
   pickDirectory?: (defaultPath?: string) => Promise<PickDirectoryResult>;
+  createDirectory?: (parentPath: string, name: string) => Promise<PickDirectoryResult>;
   validateLocalDirectory?: (
     path: string,
   ) => Promise<ValidateLocalDirectoryResult>;
@@ -67,4 +68,13 @@ export async function validateLocalDirectory(
   const api = readDesktopAPI();
   if (!api?.validateLocalDirectory) return { ok: false, reason: "unsupported" };
   return api.validateLocalDirectory(path);
+}
+
+export async function createLocalDirectory(
+  parentPath: string,
+  name: string,
+): Promise<PickDirectoryResult> {
+  const api = readDesktopAPI();
+  if (!api?.createDirectory) return { ok: false, reason: "unsupported" };
+  return api.createDirectory(parentPath, name);
 }

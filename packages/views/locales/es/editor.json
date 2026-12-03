@@ -139,6 +139,7 @@
     "uploading": "Subiendo {{filename}}"
   },
   "upload": {
+    "uploaded": "Subido",
     "failed": "No se ha podido subir {{filename}}: {{reason}}",
     "in_progress": "Subiendo…",
     "interrupted": "Subida interrumpida: el archivo no se guardó. Adjúntalo de nuevo.",

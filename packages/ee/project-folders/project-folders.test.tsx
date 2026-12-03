@@ -130,6 +130,15 @@ it("moves a project between folders from its menu", async () => {
   );
 });
 
+it("only offers existing folders from a project's move menu", async () => {
+  const user = userEvent.setup();
+  renderInMenu(<ProjectMenuItems project={project} />);
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
+  expect(screen.queryByRole("menuitem", { name: "New folder…" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("menuitem", { name: "Sales" })).toBeInTheDocument();
+});
+
 it("lists folders in the menu in the sidebar's manual order", async () => {
   useSidebarTreeStore.setState({ projectOrder: ["p1", "f2", "f1"] });
   const user = userEvent.setup();
@@ -152,6 +161,38 @@ it("creates a folder from the add menu", async () => {
     expect(request).toHaveBeenCalledWith("/api/project-folders", {
       method: "POST",
       body: JSON.stringify({ name: "Partners" }),
+    }),
+  );
+});
+
+it("files a project into the folder created from its move menu", async () => {
+  const user = userEvent.setup();
+  renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <Host />
+    </QueryClientProvider>,
+  );
+  act(() =>
+    useFolderDialogStore
+      .getState()
+      .open({ kind: "create", fileProjectId: "p1" }),
+  );
+  await user.type(
+    await screen.findByRole("textbox", { name: "Folder name" }),
+    "Partners",
+  );
+  await user.click(screen.getByRole("button", { name: "Create folder" }));
+
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("/api/project-folders", {
+      method: "POST",
+      body: JSON.stringify({ name: "Partners" }),
+    }),
+  );
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("/api/project-folders/file", {
+      method: "POST",
+      body: JSON.stringify({ project_id: "p1", folder_id: "f3" }),
     }),
   );
 });

@@ -1,5 +1,5 @@
 import { ipcMain, dialog, BrowserWindow } from "electron";
-import { access, stat } from "fs/promises";
+import { access, mkdir, stat } from "fs/promises";
 import { constants as fsConstants } from "fs";
 import { basename, dirname, isAbsolute, join } from "path";
 
@@ -11,6 +11,8 @@ export interface PickDirectoryResult {
   reason?: "cancelled" | "no_window" | "error";
   error?: string;
 }
+
+export type CreateDirectoryResult = PickDirectoryResult;
 
 export interface ValidateLocalDirectoryResult {
   ok: boolean;
@@ -91,6 +93,31 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+async function createDirectory(parentPath: string, name: string): Promise<CreateDirectoryResult> {
+  const trimmedParent = parentPath.trim();
+  const trimmedName = name.trim();
+  if (!trimmedParent || !isAbsolute(trimmedParent)) {
+    return { ok: false, reason: "error", error: "The parent folder must be an absolute path." };
+  }
+  if (!trimmedName || trimmedName === "." || trimmedName === ".." || basename(trimmedName) !== trimmedName) {
+    return { ok: false, reason: "error", error: "The folder name must be a single folder name." };
+  }
+  const parent = await validateLocalDirectory(trimmedParent);
+  if (!parent.ok) return { ok: false, reason: "error", error: parent.error ?? "The parent folder can't be used." };
+  const path = join(trimmedParent, trimmedName);
+  try {
+    await mkdir(path);
+    return { ok: true, path, basename: trimmedName };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return {
+      ok: false,
+      reason: "error",
+      error: code === "EEXIST" ? "A folder with that name already exists." : errorMessage(err),
+    };
+  }
+}
+
 export function setupLocalDirectory(
   windowGetter: () => BrowserWindow | null,
 ): void {
@@ -124,5 +151,11 @@ export function setupLocalDirectory(
     "local-directory:validate",
     (_event, path: string): Promise<ValidateLocalDirectoryResult> =>
       validateLocalDirectory(path),
+  );
+
+  ipcMain.handle(
+    "local-directory:create",
+    (_event, parentPath: string, name: string): Promise<CreateDirectoryResult> =>
+      createDirectory(parentPath, name),
   );
 }

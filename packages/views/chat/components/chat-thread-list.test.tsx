@@ -34,6 +34,11 @@ vi.mock("@multica/core/agents", () => ({
   useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
 }));
 
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: "user-1" } }),
+}));
+
 vi.mock("@multica/core/api", () => ({
   api: { cancelTaskById: vi.fn() },
 }));
@@ -46,6 +51,7 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("@multica/core/chat/mutations", () => ({
   useDeleteChatSession: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetChatSessionProject: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
   useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
 }));

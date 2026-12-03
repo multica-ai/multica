@@ -19,6 +19,13 @@ let runtimeWorktreeMetadata: "advertised" | "daemon_cannot" | "server_recorded_n
 let pickedIsGitRepo: boolean | undefined = true;
 
 const createProjectMock = vi.fn().mockResolvedValue({ id: "p1", slug: "p1" });
+const createLocalDirectoryMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
+    ok: true,
+    path: "/Users/dev/projects/Game Client",
+    basename: "Game Client",
+  }),
+);
 
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: Object.assign(
@@ -162,6 +169,7 @@ vi.mock("../platform/local-directory", () => ({
   isDesktopShell: () => true,
   pickDirectory: () =>
     Promise.resolve({ ok: true, path: "/Users/dev/work/game-client", basename: "game-client" }),
+  createLocalDirectory: createLocalDirectoryMock,
   validateLocalDirectory: () => Promise.resolve({ ok: true, is_git_repo: pickedIsGitRepo }),
 }));
 vi.mock("../platform/use-local-daemon-status", () => ({
@@ -202,6 +210,7 @@ async function pickLocalDirectory(user: ReturnType<typeof userEvent.setup>) {
 describe("CreateProjectModal — local directory execution mode", () => {
   beforeEach(() => {
     createProjectMock.mockClear();
+    createLocalDirectoryMock.mockClear();
     runtimeCliVersion = "9.9.9";
     runtimeWorktreeMetadata = "advertised";
     serverValidatesWorktree = true;
@@ -294,6 +303,22 @@ describe("CreateProjectModal — local directory execution mode", () => {
     // title. A git repo preselects parallel, so that is the label here.
     expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Change folder/i })).toBeInTheDocument();
+  });
+
+  it("creates a project folder from the project title and selects it", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /Local folder/i }));
+    await user.click(screen.getByRole("button", { name: /Create project folder/i }));
+
+    expect(createLocalDirectoryMock).toHaveBeenCalledWith(
+      "/Users/dev/work/game-client",
+      "Game Client",
+    );
+    await waitFor(() =>
+      expect(screen.getByText("/Users/dev/projects/Game Client")).toBeInTheDocument(),
+    );
   });
 
   it("still offers parallel mode when the machine has not advertised", async () => {

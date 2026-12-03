@@ -47,6 +47,8 @@
     "project_context": "Project context",
     "change_project_context": "Change project context",
     "remove_project_context": "Remove project context",
+    "draft_attachments": "Draft attachments",
+    "remove_attachment": "Remove {{filename}}",
     "no_projects": "No projects yet",
     "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade"
   },
@@ -249,6 +251,8 @@
     "waiting": "Waiting for reply",
     "pin": "Pin",
     "unpin": "Unpin",
+    "pin_project": "Pin to top",
+    "unpin_project": "Unpin from top",
     "pinned": "Pinned",
     "archive": "Archive",
     "unarchive": "Unarchive",

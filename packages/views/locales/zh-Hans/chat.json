@@ -45,6 +45,8 @@
     "project_context": "项目上下文",
     "change_project_context": "更改项目上下文",
     "remove_project_context": "移除项目上下文",
+    "draft_attachments": "草稿附件",
+    "remove_attachment": "移除 {{filename}}",
     "no_projects": "还没有项目",
     "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级"
   },
@@ -244,6 +246,8 @@
     "waiting": "等待回复",
     "pin": "置顶",
     "unpin": "取消置顶",
+    "pin_project": "固定到顶部",
+    "unpin_project": "取消固定",
     "pinned": "已置顶",
     "archive": "归档",
     "unarchive": "取消归档",

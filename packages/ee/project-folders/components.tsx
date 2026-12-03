@@ -48,14 +48,21 @@ function AddMenuItems() {
   );
 }
 
-function FolderMenu({ folder }: { folder: ProjectFolder }) {
+function FolderMenu({
+  folder,
+  showTrigger = false,
+}: {
+  folder: ProjectFolder;
+  showTrigger?: boolean;
+}) {
   const t = useFoldersT();
   const { canFile } = useProjectFoldersState(useWorkspaceId());
   return (
     <CollectionRowMenu
       label={t("folder_actions", { name: folder.name })}
       contentClassName="w-auto min-w-52"
-      triggerHidden
+      triggerHidden={!showTrigger}
+      triggerClassName={showTrigger ? "opacity-100" : undefined}
     >
       {canFile && (
         <>
@@ -122,11 +129,6 @@ function ProjectMenuItems({ project }: { project: Project }) {
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="max-h-72 w-auto min-w-48 max-w-64 overflow-y-auto">
         {items}
-        {folders.length > 0 && !current && <DropdownMenuSeparator />}
-        <DropdownMenuItem onClick={() => openDialog({ kind: "create", fileProjectId: project.id })}>
-          <FolderPlus className="size-3.5" />
-          {t("new_folder_ellipsis")}
-        </DropdownMenuItem>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -193,8 +195,8 @@ function FolderNameDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const createFolder = useCreateFolder(wsId);
   const renameFolder = useRenameFolder(wsId);
-  const { mutate: file } = useFileProject(wsId);
-  const pending = createFolder.isPending || renameFolder.isPending;
+  const fileProject = useFileProject(wsId);
+  const pending = createFolder.isPending || renameFolder.isPending || fileProject.isPending;
 
   const handleSubmit = async () => {
     if (pending) return;
@@ -211,17 +213,24 @@ function FolderNameDialog({
       toast.error(t("toast_failed"));
       return;
     }
+    let folderCreated = false;
     try {
       if (folder) {
         await renameFolder.mutateAsync({ id: folder.id, name: trimmed });
       } else {
         const created = await createFolder.mutateAsync(trimmed);
-        if (fileProjectId) file({ projectId: fileProjectId, folderId: created.id });
+        folderCreated = true;
+        if (fileProjectId) {
+          await fileProject.mutateAsync({ projectId: fileProjectId, folderId: created.id });
+        }
         toast.success(t("toast_created"));
       }
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : t("toast_failed"));
+      // Filing reports its own failure toast; do not stack a duplicate.
+      if (!folderCreated) {
+        toast.error(err instanceof Error && err.message ? err.message : t("toast_failed"));
+      }
     }
   };
 

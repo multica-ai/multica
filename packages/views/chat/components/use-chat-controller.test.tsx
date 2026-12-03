@@ -332,6 +332,31 @@ describe("useChatController project context", () => {
     expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
   });
 
+  it("starts a fresh chat in the same project when the project's new-chat action requests it", () => {
+    const projectSession = makeSession({
+      id: "project-session",
+      agent_id: "agent-a",
+      project_id: project.id,
+    });
+    h.store.activeSessionId = projectSession.id;
+    h.store.selectedProjectId = project.id;
+    h.sessions = [projectSession];
+    h.agents = [agentA];
+    h.projects = [project];
+
+    const { result } = renderHook(() => useChatController());
+    h.store.setActiveSession.mockClear();
+    h.store.setSelectedProjectId.mockClear();
+
+    act(() =>
+      result.current.handleProjectChange(project.id, { forceNewChat: true }),
+    );
+
+    expect(h.setProjectMutate).not.toHaveBeenCalled();
+    expect(h.store.setSelectedProjectId).toHaveBeenCalledWith(project.id);
+    expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
+  });
+
   it("pins the fresh chat to the open session's agent when selectedAgentId is stale", () => {
     // The open session belongs to agent B, but the persisted preference is
     // still agent A. Switching to another project clears the active session,

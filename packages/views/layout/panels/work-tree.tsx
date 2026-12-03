@@ -512,41 +512,24 @@ function ProjectFolderTreeItem({
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
     >
-      <TreeToggleRow
-        ref={rowRef}
-        rowRef={setRowRef}
-        {...listeners}
-        label={folder.name}
-        icon={expanded ? <FolderOpen className="size-4 shrink-0" /> : <Folder className="size-4 shrink-0" />}
-        located={!expanded && holdsOpenItem}
-        expanded={expanded}
-        onExpandedChange={setExpanded}
-        listId={listId}
-        className={cn(isOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
-        onContextMenu={(event: MouseEvent) => {
-          if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
-        }}
-        trailing={
-          folders.canFile && (
-            <span className="relative flex h-5 min-w-5 items-center justify-end">
-              <IconButton
-                label={folders.labels.newProjectIn(folder.name)}
-                size="icon-xs"
-                className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => useModalStore.getState().open("create-project", { folderId: folder.id })}
-              >
-                <Plus />
-              </IconButton>
-            </span>
-          )
-        }
-      />
-      {rowMenu.menu.point && FolderMenu && (
-        <CollectionRowContext.Provider value={rowMenuContext}>
-          <FolderMenu folder={folder} />
-        </CollectionRowContext.Provider>
-      )}
+      <CollectionRowContext.Provider value={rowMenuContext}>
+        <TreeToggleRow
+          ref={rowRef}
+          rowRef={setRowRef}
+          {...listeners}
+          label={folder.name}
+          icon={expanded ? <FolderOpen className="size-4 shrink-0" /> : <Folder className="size-4 shrink-0" />}
+          located={!expanded && holdsOpenItem}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          listId={listId}
+          className={cn(isOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
+          onContextMenu={(event: MouseEvent) => {
+            if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
+          }}
+        />
+        {FolderMenu && <FolderMenu folder={folder} />}
+      </CollectionRowContext.Provider>
       <PanelDisclosure open={expanded}>
         {/* Same connector as an expanded project's issues, so the projects'
             icons sit on the folder's label column: 1px border + 5px + the
@@ -722,65 +705,44 @@ function ProjectTreeItem({
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
     >
-      <TreeRow
-        ref={linkRef}
-        rowRef={setActivatorNodeRef}
-        {...listeners}
-        href={p.projectDetail(project.id)}
-        label={project.title}
-        icon={
-          project.icon && !minimalIcon ? (
-            <ProjectIcon project={project} size="md" />
-          ) : (
-            <FolderKanban className="size-4 shrink-0" />
-          )
-        }
-        active={active}
-        located={located}
-        expanded={expanded}
-        onExpandedChange={setExpanded}
-        listId={listId}
-        toggleLabel={t(($) => $.panels.work.project_issues, { name: project.title })}
-        onPrefetch={prefetch}
-        labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
-        onContextMenu={(event: MouseEvent) => {
-          if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
-        }}
-        trailing={
-          // The button takes the count's place on hover, so the row never reflows.
-          <span className="relative flex h-5 min-w-5 items-center justify-end">
-            {showCount && (
-              <PanelCount
-                value={project.issue_count - project.done_count}
-                className="transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
-              />
-            )}
-            <IconButton
-              label={t(($) => $.panels.work.new_issue_in_project, { name: project.title })}
-              size="icon-xs"
-              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => openCreateIssueWithPreference({ project_id: project.id })}
-            >
+      <CollectionRowContext.Provider value={rowMenuContext}>
+        <TreeRow
+          ref={linkRef}
+          rowRef={setActivatorNodeRef}
+          {...listeners}
+          href={p.projectDetail(project.id)}
+          label={project.title}
+          icon={
+            project.icon && !minimalIcon ? (
+              <ProjectIcon project={project} size="md" />
+            ) : (
+              <FolderKanban className="size-4 shrink-0" />
+            )
+          }
+          active={active}
+          located={located}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          listId={listId}
+          toggleLabel={t(($) => $.panels.work.project_issues, { name: project.title })}
+          onPrefetch={prefetch}
+          labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
+          onContextMenu={(event: MouseEvent) => {
+            if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
+          }}
+          trailing={showCount ? <PanelCount value={project.issue_count - project.done_count} /> : undefined}
+        />
+        <ProjectMenu
+          project={project}
+          triggerClassName="opacity-100"
+          leading={
+            <DropdownMenuItem onClick={() => openCreateIssueWithPreference({ project_id: project.id })}>
               <Plus />
-            </IconButton>
-          </span>
-        }
-      />
-      {rowMenu.menu.point && (
-        <CollectionRowContext.Provider value={rowMenuContext}>
-          <ProjectMenu
-            project={project}
-            triggerHidden
-            leading={
-              <DropdownMenuItem onClick={() => openCreateIssueWithPreference({ project_id: project.id })}>
-                <Plus />
-                {t(($) => $.panels.work.new_issue_here)}
-              </DropdownMenuItem>
-            }
-          />
-        </CollectionRowContext.Provider>
-      )}
+              {t(($) => $.panels.work.new_issue_here)}
+            </DropdownMenuItem>
+          }
+        />
+      </CollectionRowContext.Provider>
       <PanelDisclosure open={expanded}>
         <SidebarIssueList
           id={listId}

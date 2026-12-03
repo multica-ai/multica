@@ -155,6 +155,7 @@
     "uploading": "Uploading {{filename}}"
   },
   "upload": {
+    "uploaded": "Uploaded",
     "failed": "Couldn't upload {{filename}}: {{reason}}",
     "in_progress": "Uploading...",
     "interrupted": "Upload interrupted — the file wasn’t saved. Attach it again.",

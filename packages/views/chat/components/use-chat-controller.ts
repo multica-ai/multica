@@ -798,8 +798,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
   );
 
   const handleProjectChange = useCallback(
-    (projectId: string | null) => {
-      if (projectId === activeProjectId) return;
+    (projectId: string | null, options?: { forceNewChat?: boolean }) => {
+      if (projectId === activeProjectId && !options?.forceNewChat) return;
       uiLogger.info("selectProjectContext", {
         from: activeProjectId,
         to: projectId,

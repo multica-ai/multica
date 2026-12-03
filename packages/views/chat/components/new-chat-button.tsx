@@ -34,6 +34,9 @@ export function AgentPicker({
   tooltip,
   side = "bottom",
   align = "start",
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  nativeButton = true,
 }: {
   agents: Agent[];
   userId: string | undefined;
@@ -44,9 +47,14 @@ export function AgentPicker({
   tooltip?: React.ReactNode;
   side?: "top" | "bottom";
   align?: "start" | "center" | "end";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  nativeButton?: boolean;
 }) {
   const { t } = useT("chat");
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = controlledOnOpenChange ?? setInternalOpen;
   const [filter, setFilter] = useState("");
   const { mine, others } = useMemo(() => {
     const mine: Agent[] = [];
@@ -81,6 +89,7 @@ export function AgentPicker({
       onSearchChange={setFilter}
       triggerRender={triggerRender}
       trigger={trigger}
+      nativeButton={nativeButton}
       tooltip={tooltip}
     >
       {filteredMine.length === 0 && filteredOthers.length === 0 ? (

@@ -155,6 +155,7 @@
     "uploading": "Envoi de {{filename}}"
   },
   "upload": {
+    "uploaded": "Envoyé",
     "failed": "Impossible d'envoyer {{filename}} : {{reason}}",
     "in_progress": "Envoi…",
     "interrupted": "Envoi interrompu — le fichier n'a pas été enregistré. Joignez-le de nouveau.",

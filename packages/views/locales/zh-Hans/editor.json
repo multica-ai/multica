@@ -151,6 +151,7 @@
     "uploading": "正在上传 {{filename}}"
   },
   "upload": {
+    "uploaded": "已上传",
     "failed": "{{filename}} 上传失败：{{reason}}",
     "in_progress": "上传中...",
     "interrupted": "上传已中断——文件未保存。请重新添加。",

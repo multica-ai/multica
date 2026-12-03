@@ -45,6 +45,8 @@
     "project_context": "プロジェクトコンテキスト",
     "change_project_context": "プロジェクトコンテキストを変更",
     "remove_project_context": "プロジェクトコンテキストを削除",
+    "draft_attachments": "下書きの添付ファイル",
+    "remove_attachment": "{{filename}}を削除",
     "no_projects": "プロジェクトがまだありません",
     "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です"
   },
@@ -244,6 +246,8 @@
     "waiting": "返信待ち",
     "pin": "ピン留め",
     "unpin": "ピン留めを解除",
+    "pin_project": "上部に固定",
+    "unpin_project": "固定を解除",
     "pinned": "ピン留め済み",
     "archive": "アーカイブ",
     "unarchive": "アーカイブ解除",
