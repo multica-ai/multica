@@ -38,6 +38,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `DATABASE_REPLICA_URL` | vazio | String de conexão opcional de réplica somente leitura do PostgreSQL; novas conexões são validadas como somente leitura, enquanto fluxos de negócio precisam optar explicitamente no código por leituras com consistência eventual |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Número máximo de conexões com a réplica por processo da API |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Número mínimo de conexões com a réplica mantidas por cada processo da API |
+| `DATABASE_REPLICA_WATERMARK_MODE` | `shadow` | Como as listas recarregadas após uma escrita (Inbox, tabela de issues, histórico de tarefas, sessões de chat) usam a réplica. `shadow` continua lendo do primário e só registra nas métricas se a réplica poderia ter respondido; `enforce` lê da réplica quando ela já contém todas as escritas que o cliente viu |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Orçamento de retentativas no nível do contêiner compartilhado entre migração e inicialização da API; defina `0` para uma tentativa fail-fast por fase |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout de fallback para cada tentativa de conexão na inicialização; `connect_timeout` nativo do pgx, `PGCONNECT_TIMEOUT` ou configurações de serviço têm precedência |
 | `PORT` | `8080` | Porta de escuta da API |
@@ -52,7 +53,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 
 Ao configurar uma espera de desligamento no Kubernetes, `terminationGracePeriodSeconds` deve exceder o tempo de espera somado ao tempo que o desligamento real precisa.
 
-Os limites de conexão do primário e da réplica são independentes. Calcule a soma deles entre todos os processos da API em relação ao limite máximo de conexões do cluster PostgreSQL. Conexões com a réplica são recicladas após cinco minutos por padrão para renovar a validação de somente leitura após promoções. Falhas de conexão com a réplica recaem de forma transparente para o primário e abrem um circuito passivo curto; nenhuma sonda de banco em segundo plano é adicionada. Leituras na réplica não têm limite de defasagem imposto pela aplicação, portanto monitore o atraso na camada do banco e mantenha leituras sensíveis à consistência no primário.
+Os limites de conexão do primário e da réplica são independentes. Calcule a soma deles entre todos os processos da API em relação ao limite máximo de conexões do cluster PostgreSQL. Conexões com a réplica são recicladas após cinco minutos por padrão para renovar a validação de somente leitura após promoções. Falhas de conexão com a réplica recaem de forma transparente para o primário e abrem um circuito passivo curto. Cada processo da API mede o atraso da réplica a cada 100 ms. Leituras do painel e da busca não têm limite de defasagem imposto pela aplicação; as listas cobertas por `DATABASE_REPLICA_WATERMARK_MODE` nunca retornam dados mais antigos que uma escrita que o cliente solicitante já viu, e clientes que não a informam, como versões antigas do app desktop e a CLI, sempre leem do primário. Monitore o atraso na camada do banco e mantenha leituras sensíveis à consistência no primário.
 
 ### Criptografia de segredos e proteção do processo [#secret-encryption]
 

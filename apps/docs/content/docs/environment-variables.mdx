@@ -38,6 +38,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, while businesses must explicitly opt into eventual-consistency reads in code |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Maximum replica connections per API process |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Minimum replica connections each API process keeps |
+| `DATABASE_REPLICA_WATERMARK_MODE` | `shadow` | How lists that are refetched after writes (inbox, issue table, task history, chat sessions) use the replica. `shadow` keeps them on the primary and only records in metrics whether the replica could have served them; `enforce` serves them from the replica once it holds every write the client has seen |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Container-level retry budget shared by migration and API startup; set to `0` for one fail-fast attempt per phase |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Fallback timeout for each startup connection attempt; native pgx `connect_timeout`, `PGCONNECT_TIMEOUT`, or service settings take precedence |
 | `PORT` | `8080` | API listen port |
@@ -52,7 +53,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 
 When setting a shutdown hold on Kubernetes, `terminationGracePeriodSeconds` must exceed the hold plus the time the actual shutdown needs.
 
-The primary and replica connection limits are independent. Budget their sum across every API process against the PostgreSQL cluster's connection ceiling. Replica connections are recycled after five minutes by default to refresh read-only validation after promotion. Replica connection failures transparently fall back to primary and open a short passive circuit; no background database probe is added. Replica reads have no application-enforced staleness bound, so monitor lag in the database layer and keep consistency-sensitive reads on primary.
+The primary and replica connection limits are independent. Budget their sum across every API process against the PostgreSQL cluster's connection ceiling. Replica connections are recycled after five minutes by default to refresh read-only validation after promotion. Replica connection failures transparently fall back to primary and open a short passive circuit. Each API process samples the replica's lag every 100 ms. Dashboard and search reads have no application-enforced staleness bound; the lists covered by `DATABASE_REPLICA_WATERMARK_MODE` never return data older than a write the requesting client has seen, and clients that do not report one, such as older desktop builds and the CLI, always read primary. Monitor lag in the database layer and keep consistency-sensitive reads on primary.
 
 ### Secret encryption and process hardening [#secret-encryption]
 
