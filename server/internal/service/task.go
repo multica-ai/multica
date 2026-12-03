@@ -5614,7 +5614,14 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			if gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived); gerr != nil {
+			gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived)
+			// A daemon interruption can resume a member's direct comment run
+			// across the same dependency gate that admitted the original mention.
+			resumeNamedComment := failureReason == string(taskfailure.ReasonRuntimeRecovery) &&
+				t.OriginatorSource.String == string(attribution.SourceDirectHuman) &&
+				t.TriggerEvidenceKind.String == string(attribution.EvidenceComment) &&
+				t.TriggerCommentID.Valid && t.TriggerEvidenceRefID == t.TriggerCommentID
+			if gerr != nil && !(errors.Is(gerr, ErrIssueHasBlockers) && resumeNamedComment) {
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
