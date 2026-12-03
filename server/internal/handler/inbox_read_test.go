@@ -30,40 +30,67 @@ func (p *beginCountingPool) Begin(ctx context.Context) (pgx.Tx, error) {
 	return p.Pool.Begin(ctx)
 }
 
-func listInboxWithReplica(t *testing.T, replica dbreader.ReplicaPool, workspaceID string) []InboxItemResponse {
-	t.Helper()
-	h := *testHandler
-	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
-	var items []InboxItemResponse
-	testutil.Call(t, inboxWorkspaceHandler(h.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", workspaceID)).
-		Want(http.StatusOK).
-		JSON(&items)
-	return items
+// replicaInboxReads are the inbox reads that run on the read replica when one
+// is configured.
+var replicaInboxReads = []struct {
+	name, path string
+	archived   bool
+	handler    func(*Handler, http.ResponseWriter, *http.Request)
+}{
+	{name: "list", path: "/api/inbox", handler: (*Handler).ListInbox},
+	{name: "archived page", path: "/api/inbox/archived/page", archived: true, handler: (*Handler).ListArchivedInboxPage},
 }
 
-func TestListInboxReadsFromConfiguredReplica(t *testing.T) {
-	workspaceID := limitInboxWorkspace(t, "Inbox replica list")
-	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
-	replica := &beginCountingPool{Pool: testPool}
-
-	items := listInboxWithReplica(t, replica, workspaceID)
-	if len(items) != 2 || replica.begins.Load() != 1 {
-		t.Fatalf("items = %d, replica transactions = %d; want 2 rows read in one replica transaction", len(items), replica.begins.Load())
+// eachReplicaInboxRead runs check for every replica inbox read, each against a
+// fresh workspace with two notifications that read returns, and passes it a
+// call that serves the read with the given replica and counts its rows.
+func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(replica dbreader.ReplicaPool) int)) {
+	for _, endpoint := range replicaInboxReads {
+		t.Run(endpoint.name, func(t *testing.T) {
+			workspaceID := limitInboxWorkspace(t, "Inbox replica "+endpoint.name)
+			seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+			if endpoint.archived {
+				dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE workspace_id = $1`, workspaceID)
+			}
+			check(t, func(replica dbreader.ReplicaPool) int {
+				t.Helper()
+				h := *testHandler
+				h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+				serve := func(w http.ResponseWriter, r *http.Request) { endpoint.handler(&h, w, r) }
+				res := testutil.Call(t, inboxWorkspaceHandler(serve), inboxRequest(http.MethodGet, endpoint.path, workspaceID)).Want(http.StatusOK)
+				if endpoint.archived {
+					var page archivedInboxPageResponse
+					res.JSON(&page)
+					return len(page.Items)
+				}
+				var items []InboxItemResponse
+				res.JSON(&items)
+				return len(items)
+			})
+		})
 	}
 }
 
-func TestListInboxFallsBackToPrimaryWhenReplicaIsUnreachable(t *testing.T) {
-	workspaceID := limitInboxWorkspace(t, "Inbox replica fallback")
-	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+func TestInboxReadsFromConfiguredReplica(t *testing.T) {
+	eachReplicaInboxRead(t, func(t *testing.T, read func(dbreader.ReplicaPool) int) {
+		replica := &beginCountingPool{Pool: testPool}
+		if rows := read(replica); rows != 2 || replica.begins.Load() != 1 {
+			t.Fatalf("rows = %d, replica transactions = %d; want 2 rows read in one replica transaction", rows, replica.begins.Load())
+		}
+	})
+}
+
+func TestInboxReadsFallBackToPrimaryWhenReplicaIsUnreachable(t *testing.T) {
 	replica, err := pgxpool.New(context.Background(), "postgres://multica:multica@127.0.0.1:1/multica?sslmode=disable&connect_timeout=1")
 	if err != nil {
 		t.Fatalf("create unreachable pool: %v", err)
 	}
 	defer replica.Close()
-
-	if items := listInboxWithReplica(t, replica, workspaceID); len(items) != 2 {
-		t.Fatalf("items = %d, want the 2 rows from primary", len(items))
-	}
+	eachReplicaInboxRead(t, func(t *testing.T, read func(dbreader.ReplicaPool) int) {
+		if rows := read(replica); rows != 2 {
+			t.Fatalf("rows = %d, want the 2 rows from primary", rows)
+		}
+	})
 }
 
 // stalledReplicaPool hands out no connection until the caller gives up, as a
@@ -75,13 +102,12 @@ func (stalledReplicaPool) Begin(ctx context.Context) (pgx.Tx, error) {
 	return nil, ctx.Err()
 }
 
-func TestListInboxFallsBackToPrimaryWhenReplicaConnectionTimesOut(t *testing.T) {
-	workspaceID := limitInboxWorkspace(t, "Inbox replica acquire timeout")
-	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
-
-	if items := listInboxWithReplica(t, stalledReplicaPool{Pool: testPool}, workspaceID); len(items) != 2 {
-		t.Fatalf("items = %d, want the 2 rows from primary", len(items))
-	}
+func TestInboxReadsFallBackToPrimaryWhenReplicaConnectionTimesOut(t *testing.T) {
+	eachReplicaInboxRead(t, func(t *testing.T, read func(dbreader.ReplicaPool) int) {
+		if rows := read(stalledReplicaPool{Pool: testPool}); rows != 2 {
+			t.Fatalf("rows = %d, want the 2 rows from primary", rows)
+		}
+	})
 }
 
 func TestInboxReadPostgresTimeoutAndLocalSettings(t *testing.T) {
