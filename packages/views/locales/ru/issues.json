@@ -654,7 +654,15 @@
     "new_comments_one": "{{count}} новый комментарий",
     "new_comments_few": "{{count}} новых комментария",
     "new_comments_many": "{{count}} новых комментариев",
-    "new_comments_other": "{{count}} новых комментария"
+    "new_comments_other": "{{count}} новых комментария",
+    "quiet_runs_one": "запускался {{count}} раз без комментариев",
+    "quiet_runs_few": "запускался {{count}} раза без комментариев",
+    "quiet_runs_many": "запускался {{count}} раз без комментариев",
+    "quiet_runs_other": "запускался {{count}} раза без комментариев",
+    "quiet_runs_mixed_one": "{{count}} запуск без комментариев",
+    "quiet_runs_mixed_few": "{{count}} запуска без комментариев",
+    "quiet_runs_mixed_many": "{{count}} запусков без комментариев",
+    "quiet_runs_mixed_other": "{{count}} запуска без комментариев"
   },
   "activity": {
     "created": "создал(а) эту задачу",
