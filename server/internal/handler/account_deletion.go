@@ -347,7 +347,7 @@ func (h *Handler) SendAccountDeletionCode(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to send verification code")
 		return
 	}
-	slog.Info("account deletion code sent", append(logger.RequestAttrs(r), "user_id", userID)...)
+	slog.Info("account deletion code sent", logger.RequestAttrs(r)...)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
 }
 
@@ -465,7 +465,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(auth.AccountDeletedBody))
 		return
 	case err != nil:
-		slog.Error("account deletion failed", append(logger.RequestAttrs(r), "error", err, "user_id", userID)...)
+		slog.Error("account deletion failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to delete account")
 		return
 	}
@@ -474,7 +474,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// has gone away.
 	afterCtx := context.WithoutCancel(r.Context())
 	h.afterAccountDeletionCommit(afterCtx, userID, commit)
-	slog.Info("account deleted", append(logger.RequestAttrs(r), "user_id", userID, "deletion_id", uuidToString(commit.deletion.ID))...)
+	slog.Info("account deleted", append(logger.RequestAttrs(r), "deletion_id", uuidToString(commit.deletion.ID))...)
 
 	if err := h.EmailService.SendAccountDeletedEmail(service.AccountDeletedEmail{
 		To:                email,
