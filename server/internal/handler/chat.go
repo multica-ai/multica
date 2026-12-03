@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
-	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -194,11 +193,9 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	// common response slice via small per-branch loops.
 	var resp []ChatSessionResponse
 	if status == "all" {
-		rows, err := replicaRead(r.Context(), h, dbreader.BusinessChatSessions, func(ctx context.Context, q *db.Queries) ([]db.ListAllChatSessionsByCreatorRow, error) {
-			return q.ListAllChatSessionsByCreator(ctx, db.ListAllChatSessionsByCreatorParams{
-				WorkspaceID: parseUUID(workspaceID),
-				CreatorID:   parseUUID(userID),
-			})
+		rows, err := h.Queries.ListAllChatSessionsByCreator(r.Context(), db.ListAllChatSessionsByCreatorParams{
+			WorkspaceID: parseUUID(workspaceID),
+			CreatorID:   parseUUID(userID),
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list chat sessions")

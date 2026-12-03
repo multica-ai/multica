@@ -9,11 +9,17 @@ import (
 
 // Read routing for handler reads that tolerate replica lag. A call site opts in
 // only when the result is display data whose staleness by the replication lag
-// is harmless, and never for a read that feeds a write. Access checks stay on
-// primary, except inside the issue table snapshot, where rows and their checks
-// must come from one point in time (beginIssueTableSnapshot). Handlers built as
-// struct literals (tests) have no selector and stay on their own primary
-// handles.
+// is harmless, never for an access check or a read that feeds a write.
+//
+// Nor for a read the client refetches because of a write. Web and desktop
+// cache responses until a mutation or realtime event invalidates them, so the
+// refetch lands moments after the commit that caused it; a replica that has
+// not replayed that commit yet answers with the old state, and the client keeps
+// it until the next event. Lists such as the inbox, the issue table and task
+// history are refetched this way and stay on primary.
+//
+// Handlers built as struct literals (tests) have no selector and stay on their
+// own primary handles.
 
 // replicaRead runs one sqlc read on the replica when one is configured; see
 // dbreader.Read for fallback. The primary route uses h.Queries, so a handler

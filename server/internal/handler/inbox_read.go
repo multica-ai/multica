@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inboxread"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -24,18 +23,13 @@ func (h *Handler) inboxReadGuard() *inboxread.Guard {
 	return defaultInboxReadGuard
 }
 
-// runInboxRead runs one inbox read under the guard's budget, on the read
-// replica when one is configured. A fallback to primary takes a fresh permit.
-func runInboxRead[T any](ctx context.Context, h *Handler, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
-	return replicaReadTx(ctx, h, dbreader.BusinessInbox, func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
-		var result T
-		err := h.inboxReadGuard().Run(ctx, operation, starter, func(ctx context.Context, tx pgx.Tx) error {
-			var queryErr error
-			result, queryErr = query(ctx, h.Queries.WithTx(tx))
-			return queryErr
-		})
-		return result, err
+func runInboxRead[T any](ctx context.Context, h *Handler, operation string, query func(context.Context, *db.Queries) (T, error)) (result T, err error) {
+	err = h.inboxReadGuard().Run(ctx, operation, h.TxStarter, func(ctx context.Context, tx pgx.Tx) error {
+		var queryErr error
+		result, queryErr = query(ctx, h.Queries.WithTx(tx))
+		return queryErr
 	})
+	return result, err
 }
 
 func writeInboxReadError(w http.ResponseWriter, err error, message string) {

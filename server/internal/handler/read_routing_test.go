@@ -115,93 +115,68 @@ func TestDashboardRollupsReadFromReplica(t *testing.T) {
 	}
 }
 
-func TestDisplayReadsUseReplica(t *testing.T) {
+func TestIssueSearchReadsFromReplica(t *testing.T) {
+	replica := useCountingReplica(t)
+
+	testutil.Call(t, testHandler.SearchIssues, newRequest(http.MethodGet, "/api/issues/search?q=replica-routing-needle", nil)).Want(http.StatusOK)
+	replica.want(t, 0, 1)
+}
+
+// The client refetches these lists right after a write (its own mutation or a
+// realtime event). A replica that has not replayed that write would answer with
+// the old state and the client would keep it, so they must not reach the
+// replica even when one is configured.
+func TestWriteTriggeredReadsStayOnPrimary(t *testing.T) {
 	replica := useCountingReplica(t)
 
 	agentID := createHandlerTestAgent(t, "ReplicaRouting", []byte("[]"))
 	issueID := dbfx.Issue(t, "replica routing issue")
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
+	dbfx.Task(t, agentID, testutil.Cols{
 		"runtime_id": handlerTestRuntimeID(t),
 		"status":     "completed",
 		"issue_id":   issueID,
 	})
 
-	t.Run("agent tasks with usage", func(t *testing.T) {
-		replica.reset()
-		req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil), "id", agentID)
-		var tasks []AgentTaskResponse
-		testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
-		if len(tasks) != 1 || tasks[0].ID != taskID {
-			t.Fatalf("tasks = %+v, want only %s", tasks, taskID)
-		}
-		// ListAgentTasks and ListAgentTaskUsage.
-		replica.want(t, 2, 0)
-	})
-
-	t.Run("issue task runs", func(t *testing.T) {
-		replica.reset()
-		req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
-		var tasks []AgentTaskResponse
-		testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK).JSON(&tasks)
-		if len(tasks) != 1 || tasks[0].ID != taskID {
-			t.Fatalf("tasks = %+v, want only %s", tasks, taskID)
-		}
-		// ListTasksByIssue and ListIssueTaskUsage.
-		replica.want(t, 2, 0)
-	})
-
-	t.Run("active issue task runs stay on primary", func(t *testing.T) {
-		replica.reset()
-		req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs?active=true", nil), "id", issueID)
-		testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK)
-		replica.want(t, 0, 0)
-	})
-
-	t.Run("agent task snapshot", func(t *testing.T) {
-		replica.reset()
-		testutil.Call(t, testHandler.ListWorkspaceAgentTaskSnapshot, newRequest(http.MethodGet, "/api/agent-task-snapshot", nil)).Want(http.StatusOK)
-		replica.want(t, 1, 0)
-	})
-
-	t.Run("all chat sessions", func(t *testing.T) {
-		replica.reset()
-		req := withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/chat/sessions?status=all", nil))
-		testutil.Call(t, testHandler.ListChatSessions, req).Want(http.StatusOK)
-		replica.want(t, 1, 0)
-	})
-
-	t.Run("issue search", func(t *testing.T) {
-		replica.reset()
-		testutil.Call(t, testHandler.SearchIssues, newRequest(http.MethodGet, "/api/issues/search?q=replica-routing-needle", nil)).Want(http.StatusOK)
-		replica.want(t, 0, 1)
-	})
-
-	t.Run("issue table rows", func(t *testing.T) {
-		replica.reset()
-		testutil.Call(t, testHandler.ListIssueTableRows, issueTableRowsTestRequest()).Want(http.StatusOK)
-		replica.want(t, 0, 1)
-	})
-
-	for _, endpoint := range []struct {
-		path    string
-		handler http.HandlerFunc
+	for _, call := range []struct {
+		name string
+		run  func(t *testing.T)
 	}{
-		{"/api/inbox", testHandler.ListInbox},
-		{"/api/inbox/unread-summary", testHandler.UnreadInboxSummary},
-		{"/api/inbox/snoozed", testHandler.ListSnoozedInbox},
-		{"/api/inbox/archived/page", testHandler.ListArchivedInboxPage},
+		{"issue table rows", func(t *testing.T) {
+			testutil.Call(t, testHandler.ListIssueTableRows, issueTableRowsTestRequest()).Want(http.StatusOK)
+		}},
+		{"agent tasks with usage", func(t *testing.T) {
+			req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil), "id", agentID)
+			testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK)
+		}},
+		{"issue task runs", func(t *testing.T) {
+			req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
+			testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK)
+		}},
+		{"agent task snapshot", func(t *testing.T) {
+			testutil.Call(t, testHandler.ListWorkspaceAgentTaskSnapshot, newRequest(http.MethodGet, "/api/agent-task-snapshot", nil)).Want(http.StatusOK)
+		}},
+		{"all chat sessions", func(t *testing.T) {
+			req := withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/chat/sessions?status=all", nil))
+			testutil.Call(t, testHandler.ListChatSessions, req).Want(http.StatusOK)
+		}},
+		{"inbox", func(t *testing.T) {
+			testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID)).Want(http.StatusOK)
+		}},
+		{"inbox unread summary", func(t *testing.T) {
+			testutil.Call(t, inboxWorkspaceHandler(testHandler.UnreadInboxSummary), inboxRequest(http.MethodGet, "/api/inbox/unread-summary", testWorkspaceID)).Want(http.StatusOK)
+		}},
 	} {
-		t.Run(endpoint.path, func(t *testing.T) {
+		t.Run(call.name, func(t *testing.T) {
 			replica.reset()
-			testutil.Call(t, inboxWorkspaceHandler(endpoint.handler), inboxRequest(http.MethodGet, endpoint.path, testWorkspaceID)).Want(http.StatusOK)
-			replica.want(t, 0, 1)
+			call.run(t)
+			replica.want(t, 0, 0)
 		})
 	}
 }
 
-// A replica that refuses connections must not fail transaction reads: the
-// begin falls back to primary through each read's own wrapping of the error.
-func TestReplicaTransactionReadsFallBackWhenReplicaIsDown(t *testing.T) {
+// A replica that refuses connections must not fail issue search: the search
+// transaction's begin falls back to primary.
+func TestIssueSearchFallsBackWhenReplicaIsDown(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -210,26 +185,7 @@ func TestReplicaTransactionReadsFallBackWhenReplicaIsDown(t *testing.T) {
 		t.Fatalf("create unreachable pool: %v", err)
 	}
 	t.Cleanup(down.Close)
+	useReplica(t, down)
 
-	for _, call := range []struct {
-		name string
-		run  func(t *testing.T)
-	}{
-		{"issue search", func(t *testing.T) {
-			testutil.Call(t, testHandler.SearchIssues, newRequest(http.MethodGet, "/api/issues/search?q=replica-down-needle", nil)).Want(http.StatusOK)
-		}},
-		{"inbox", func(t *testing.T) {
-			testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID)).Want(http.StatusOK)
-		}},
-		{"issue table rows", func(t *testing.T) {
-			testutil.Call(t, testHandler.ListIssueTableRows, issueTableRowsTestRequest()).Want(http.StatusOK)
-		}},
-	} {
-		t.Run(call.name, func(t *testing.T) {
-			// A fresh selector per read, so each one meets the down replica
-			// instead of a circuit an earlier read already opened.
-			useReplica(t, down)
-			call.run(t)
-		})
-	}
+	testutil.Call(t, testHandler.SearchIssues, newRequest(http.MethodGet, "/api/issues/search?q=replica-down-needle", nil)).Want(http.StatusOK)
 }
