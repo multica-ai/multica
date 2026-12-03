@@ -152,3 +152,38 @@ func TestUploadFileRecordCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyedCommentUploadRecoversAfterRecordFailure(t *testing.T) {
+	issueID := dbfx.Issue(t, "delivery target")
+	commentKey := newCommentIdempotencyKey(t)
+	filename := uuid.NewString() + ".txt"
+	dbfx.Cleanup(t, `DELETE FROM attachment WHERE workspace_id=$1 AND filename=$2`, testWorkspaceID, filename)
+	h := *testHandler
+	store := &mockStorage{}
+	h.Storage = store
+	request := func() *http.Request {
+		r := uploadCancellationRequest(t, t.Context(), filename)
+		r.Header.Set(commentIdempotencyKeyHeader, commentKey+"-file")
+		return r
+	}
+
+	h.TxStarter = uploadRecordErrorStarter{h.TxStarter, func() error { return context.DeadlineExceeded }}
+	testutil.Call(t, h.UploadFile, request()).Want(http.StatusServiceUnavailable)
+	h.TxStarter = testHandler.TxStarter
+	var file, replay AttachmentResponse
+	testutil.Call(t, h.UploadFile, request()).Want(http.StatusOK).JSON(&file)
+	testutil.Call(t, h.UploadFile, request()).Want(http.StatusOK).JSON(&replay)
+	if file.ID == "" || replay.ID != file.ID || len(store.files) != 1 {
+		t.Fatalf("retry created an extra object or attachment: first=%s replay=%s objects=%d", file.ID, replay.ID, len(store.files))
+	}
+	var comment CommentResponse
+	body := map[string]any{"content": "Delivery", "attachment_ids": []string{file.ID}}
+	testutil.Call(t, h.CreateComment, idempotentCommentRequest(issueID, commentKey, body)).Want(http.StatusCreated).JSON(&comment)
+	testutil.Call(t, h.CreateComment, idempotentCommentRequest(issueID, commentKey, body)).Want(http.StatusOK)
+	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE workspace_id=$1 AND filename=$2`, testWorkspaceID, filename); n != 1 {
+		t.Fatalf("expected one attachment record, got %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id=$1 AND comment_id=$2`, file.ID, comment.ID); n != 1 {
+		t.Fatal("recovered attachment was not linked to the comment")
+	}
+}

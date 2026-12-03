@@ -761,6 +761,7 @@ func init() {
 
 	// issue status
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
+	issueStatusCmd.Flags().Int64("expected-revision", 0, "Only change status if the issue still has this revision (from issue get)")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
 	issueStatusCmd.Flags().String("output", "table", "Output format: table or json")
 
@@ -2445,6 +2446,13 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"status": status}
+	if cmd.Flags().Changed("expected-revision") {
+		revision, err := cmd.Flags().GetInt64("expected-revision")
+		if err != nil || revision < 1 {
+			return fmt.Errorf("--expected-revision must be a positive issue revision")
+		}
+		body["expected_revision"] = revision
+	}
 	if duplicateOf != "" {
 		original, err := resolveIssueRef(ctx, client, duplicateOf)
 		if err != nil {
@@ -3062,20 +3070,26 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending)
 	}
 	if idempotencyKey != "" && len(pending) > 0 {
-		// Ask before uploading: on a rerun whose comment already landed, the
-		// POST would replay and the fresh uploads would be bound to nothing.
-		// Any answer other than a replay (no receipt yet, an older server
-		// without this route, a network error) falls through to the keyed
-		// POST, which is still safe.
-		if saved, ok := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey); ok {
+		// Do not make new uploads until the receipt check has answered. In
+		// particular, a deleted comment must not acquire new attachments.
+		saved, err := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey)
+		if err != nil {
+			return fmt.Errorf("check comment receipt before uploading: %w", err)
+		}
+		if saved != nil {
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
 	var attachmentIDs []string
 	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
-	for _, att := range pending {
+	for index, att := range pending {
 		// Comment attachments are linked by the comment request; upload them unbound first.
-		result, uploadErr := client.UploadIssueAttachment(ctx, att.data, att.path, "")
+		uploadKey := ""
+		if idempotencyKey != "" {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", issueID, idempotencyKey, index)))
+			uploadKey = hex.EncodeToString(sum[:])
+		}
+		result, uploadErr := client.UploadCommentAttachment(ctx, att.data, att.path, uploadKey)
 		if uploadErr != nil {
 			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
 		}
@@ -3143,17 +3157,24 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 
 // lookupIdempotentComment reports the comment already saved under key, if the
 // server has one and supports the lookup.
-func lookupIdempotentComment(ctx context.Context, client *cli.APIClient, issueID, parentID, key string) (map[string]any, bool) {
+func lookupIdempotentComment(ctx context.Context, client *cli.APIClient, issueID, parentID, key string) (map[string]any, error) {
 	path := "/api/issues/" + url.PathEscape(issueID) + "/comments/idempotent"
 	if parentID != "" {
 		path += "?parent_id=" + url.QueryEscape(parentID)
 	}
 	var saved map[string]any
 	headers, err := client.GetJSONWithRequestHeaders(ctx, path, map[string]string{"Idempotency-Key": key}, &saved)
-	if err != nil || headers.Get("Idempotent-Replayed") != "true" {
-		return nil, false
+	if err != nil {
+		var httpErr *cli.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
 	}
-	return saved, true
+	if headers.Get("Idempotent-Replayed") != "true" || saved == nil {
+		return nil, fmt.Errorf("invalid comment receipt response")
+	}
+	return saved, nil
 }
 
 // commentAddDeliveryUncertain reports whether err leaves it unknown whether

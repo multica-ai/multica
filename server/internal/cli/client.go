@@ -546,6 +546,16 @@ func (c *APIClient) UploadFile(ctx context.Context, fileData []byte, filename st
 // issue exists, its `markdown_url` goes into the description, and the create
 // call binds it via `attachment_ids`.
 func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, filename string, issueID string) (AttachmentResponse, error) {
+	return c.uploadIssueAttachment(ctx, fileData, filename, issueID, "")
+}
+
+// UploadCommentAttachment stages a file for a keyed comment. On retry the
+// server can return the same attachment before the comment itself is posted.
+func (c *APIClient) UploadCommentAttachment(ctx context.Context, fileData []byte, filename, uploadKey string) (AttachmentResponse, error) {
+	return c.uploadIssueAttachment(ctx, fileData, filename, "", uploadKey)
+}
+
+func (c *APIClient) uploadIssueAttachment(ctx context.Context, fileData []byte, filename, issueID, uploadKey string) (AttachmentResponse, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -572,6 +582,9 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 		return AttachmentResponse{}, err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if uploadKey != "" {
+		req.Header.Set("Idempotency-Key", uploadKey)
+	}
 	c.setHeaders(req)
 
 	// Honor a longer context deadline for large files: callers widen the
