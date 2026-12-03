@@ -17,6 +17,7 @@ import type {
 } from "../types";
 import { findIssueLocation, removeIssueFromBuckets } from "./cache-helpers";
 import { issueKeys } from "./queries";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./table-refresh";
 import { useRecentIssuesStore } from "./stores/recent-issues-store";
 
 export type DeletedIssueCacheMetadata = {
@@ -204,12 +205,12 @@ export function cleanupDeletedIssueCaches(
   qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   // Project Gantt cache lives outside `myAll`, so it needs an explicit
   // refresh when an issue is removed — the deleted row may have been a
   // scheduled bar visible right now.
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+  refreshSidebarIssueQueries(qc, wsId);
   invalidateDeletedIssueDependentCaches(qc, wsId);
 
   // Recent Issues store persists to localStorage and survives reloads, so a

@@ -8,6 +8,7 @@ import { activeSyncCauses, getRealtimeObserver, holdSyncCauses, runWithSyncCause
 import { WSClient } from "../api/ws-client";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
+import { ISSUE_TABLE_REFRESH_WINDOW_MS } from "../issues/table-refresh";
 import { useRealtimeSync, type RealtimeSyncStores } from "../realtime/use-realtime-sync";
 import type { WSMessage } from "../types/events";
 import { workspaceKeys } from "../workspace/queries";
@@ -216,7 +217,9 @@ describe("dev recorder: realtime events", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(replayDevEvent(getDevRecording().events[0]!.id)).toBeNull();
-    await vi.advanceTimersByTimeAsync(0);
+    // The replay lands inside the event's table refresh window, so its
+    // refetch runs when that window closes.
+    await vi.advanceTimersByTimeAsync(ISSUE_TABLE_REFRESH_WINDOW_MS);
     const state = qc.getQueryState(key);
     unsubscribe();
     expect(state).toMatchObject({ status: "success", error: null });
