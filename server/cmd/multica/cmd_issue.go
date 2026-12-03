@@ -762,6 +762,8 @@ func init() {
 	// issue status
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
 	issueStatusCmd.Flags().Int64("expected-revision", 0, "Only change status if the issue still has this revision (from issue get)")
+	issueStatusCmd.Flags().String("idempotency-key", "", "Record a task status delivery under this stable retry key")
+	issueStatusCmd.Flags().String("expected-status", "", "Original issue status for a keyed task status delivery (from issue get)")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
 	issueStatusCmd.Flags().String("output", "table", "Output format: table or json")
 
@@ -2446,6 +2448,19 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"status": status}
+	deliveryKey, _ := cmd.Flags().GetString("idempotency-key")
+	baselineStatus, _ := cmd.Flags().GetString("expected-status")
+	if cmd.Flags().Changed("idempotency-key") || cmd.Flags().Changed("expected-status") {
+		deliveryKey = strings.TrimSpace(deliveryKey)
+		if deliveryKey == "" || len(deliveryKey) > 255 || baselineStatus == "" || !cmd.Flags().Changed("expected-revision") || duplicateOf != "" {
+			return fmt.Errorf("keyed status delivery requires --idempotency-key, --expected-status and --expected-revision, without --duplicate-of")
+		}
+		if err := validateIssueStatus(baselineStatus); err != nil {
+			return err
+		}
+		body["delivery_key"] = deliveryKey
+		body["expected_status"] = baselineStatus
+	}
 	if cmd.Flags().Changed("expected-revision") {
 		revision, err := cmd.Flags().GetInt64("expected-revision")
 		if err != nil || revision < 1 {
@@ -2464,8 +2479,22 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 		body["suppress_run"] = true
 	}
 	var result map[string]any
-	if err := client.PutJSON(ctx, "/api/issues/"+issueRef.ID, body, &result); err != nil {
+	headers, err := client.PutJSONWithResponseHeaders(ctx, "/api/issues/"+issueRef.ID, body, &result)
+	if err != nil {
 		return fmt.Errorf("update status: %w", err)
+	}
+	if deliveryKey != "" {
+		if headers.Get("Task-Delivery-State") != "delivered" {
+			return fmt.Errorf("status request returned without a delivery receipt; read back the issue before retrying")
+		}
+		result["task_delivery_state"] = "delivered"
+		if headers.Get("Idempotent-Replayed") == "true" {
+			fmt.Fprintf(os.Stderr, "Issue %s: status delivery was already recorded.\n", issueDisplayKey(result))
+			if output, _ := cmd.Flags().GetString("output"); output == "json" {
+				return cli.PrintJSON(os.Stdout, result)
+			}
+			return nil
+		}
 	}
 
 	if duplicateOf != "" {
@@ -3089,7 +3118,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", issueID, idempotencyKey, index)))
 			uploadKey = hex.EncodeToString(sum[:])
 		}
-		result, uploadErr := client.UploadCommentAttachment(ctx, att.data, att.path, uploadKey)
+		result, uploadErr := client.UploadCommentAttachment(ctx, att.data, att.path, uploadKey, issueID)
 		if uploadErr != nil {
 			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
 		}

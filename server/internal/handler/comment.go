@@ -1913,7 +1913,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		qtx := h.Queries.WithTx(tx)
 		// The receipt is claimed before anything else is locked, so a
 		// same-key retry waits here holding nothing.
-		err = lockCommentDelivery(r.Context(), qtx, intent)
+		err = lockTaskDelivery(r.Context(), qtx, intent)
 		if err == nil {
 			err = idem.claim(r.Context(), qtx, createParams.ID)
 		}
@@ -1948,7 +1948,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if err == nil {
-			err = deliverCommentIntent(r.Context(), qtx, intent, created.ID)
+			err = deliverTaskIntent(r.Context(), qtx, intent, created.ID)
 		}
 		if err == nil {
 			err = tx.Commit(r.Context())
@@ -1956,7 +1956,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		_ = tx.Rollback(r.Context())
 	} else {
 		created, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateCommentRow, error) {
-			if err := lockCommentDelivery(r.Context(), q, intent); err != nil {
+			if err := lockTaskDelivery(r.Context(), q, intent); err != nil {
 				return db.CreateCommentRow{}, err
 			}
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
@@ -1966,7 +1966,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return comment, deliverCommentIntent(r.Context(), q, intent, comment.ID)
+			return comment, deliverTaskIntent(r.Context(), q, intent, comment.ID)
 		})
 	}
 	if errors.Is(err, errTaskDeliveryAlreadyDelivered) {

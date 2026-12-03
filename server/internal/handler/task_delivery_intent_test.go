@@ -85,3 +85,40 @@ func TestTaskCommentDeliveryRecoversFromPostgresLockTimeout(t *testing.T) {
 		t.Fatalf("replay resurrected %d comments", n)
 	}
 }
+
+func TestTaskStatusDeliveryPreservesHumanChanges(t *testing.T) {
+	issueID := dbfx.Issue(t, "task status delivery", testutil.Cols{"status": "in_progress"})
+	runtimeID := dbfx.Runtime(t, "task status runtime")
+	agentID := dbfx.Agent(t, "task status agent", runtimeID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running", "originator_user_id": testUserID, "accountable_user_id": testUserID})
+	var revision int64
+	dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id=$1`, issueID).Scan(&revision)
+	key := newCommentIdempotencyKey(t)
+	body := map[string]any{"status": "done", "expected_status": "in_progress", "expected_revision": revision, "delivery_key": key}
+
+	updateIssueForTest(t, issueID, map[string]any{"title": "Human edit"}).Want(http.StatusOK)
+	for range 2 {
+		response := agentUpdateIssue(t, issueID, agentID, taskID, body).Want(http.StatusConflict)
+		if got := response.Header().Get("Task-Delivery-State"); got != "needs_review" {
+			t.Fatalf("status receipt = %q, want needs_review", got)
+		}
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id=$1 AND status='in_progress' AND title='Human edit' AND revision=$2`, issueID, revision+1); n != 1 {
+		t.Fatal("keyed status delivery overwrote a newer issue revision")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_delivery_intent WHERE workspace_id=$1 AND idempotency_key=$2 AND state='needs_review'`, testWorkspaceID, key); n != 1 {
+		t.Fatal("expected one durable needs_review status receipt")
+	}
+	key = newCommentIdempotencyKey(t)
+	body["expected_revision"] = revision + 1
+	body["delivery_key"] = key
+	agentUpdateIssue(t, issueID, agentID, taskID, body).Want(http.StatusOK)
+	updateIssueForTest(t, issueID, map[string]any{"status": "in_review"}).Want(http.StatusOK)
+	replay := agentUpdateIssue(t, issueID, agentID, taskID, body).Want(http.StatusOK)
+	if got := replay.Header().Get(commentIdempotencyReplayedHeader); got != "true" {
+		t.Fatalf("status delivery replay header = %q", got)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id=$1 AND status='in_review'`, issueID); n != 1 {
+		t.Fatal("replay overwrote a newer human status")
+	}
+}

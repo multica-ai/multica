@@ -13,6 +13,7 @@ import (
 )
 
 var errTaskDeliveryAlreadyDelivered = errors.New("task delivery already delivered")
+var errTaskDeliveryNeedsReview = errors.New("task delivery needs review")
 
 func (h *Handler) registerTaskDelivery(w http.ResponseWriter, r *http.Request, issue db.Issue, taskID pgtype.UUID, key, kind string, payload any) (db.TaskDeliveryIntent, bool) {
 	body, err := json.Marshal(payload)
@@ -36,7 +37,7 @@ func (h *Handler) registerTaskDelivery(w http.ResponseWriter, r *http.Request, i
 	return intent, true
 }
 
-func lockCommentDelivery(ctx context.Context, q *db.Queries, intent *db.TaskDeliveryIntent) error {
+func lockTaskDelivery(ctx context.Context, q *db.Queries, intent *db.TaskDeliveryIntent) error {
 	if intent == nil {
 		return nil
 	}
@@ -50,14 +51,32 @@ func lockCommentDelivery(ctx context.Context, q *db.Queries, intent *db.TaskDeli
 		intent.ResultID = row.ResultID
 		return errTaskDeliveryAlreadyDelivered
 	}
+	if row.State == "needs_review" {
+		return errTaskDeliveryNeedsReview
+	}
 	return nil
 }
 
-func deliverCommentIntent(ctx context.Context, q *db.Queries, intent *db.TaskDeliveryIntent, commentID pgtype.UUID) error {
+func (h *Handler) writeTerminalStatusDelivery(w http.ResponseWriter, r *http.Request, state string, issue db.Issue) bool {
+	switch state {
+	case "needs_review":
+		w.Header().Set("Task-Delivery-State", state)
+		writeError(w, http.StatusConflict, "issue baseline changed; status delivery needs review")
+	case "delivered":
+		w.Header().Set("Task-Delivery-State", state)
+		w.Header().Set(commentIdempotencyReplayedHeader, "true")
+		h.writeIssueForCaller(w, r, issue)
+	default:
+		return false
+	}
+	return true
+}
+
+func deliverTaskIntent(ctx context.Context, q *db.Queries, intent *db.TaskDeliveryIntent, resultID pgtype.UUID) error {
 	if intent == nil {
 		return nil
 	}
 	return q.DeliverTaskDeliveryIntent(ctx, db.DeliverTaskDeliveryIntentParams{
-		WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey, ResultID: commentID,
+		WorkspaceID: intent.WorkspaceID, IdempotencyKey: intent.IdempotencyKey, ResultID: resultID,
 	})
 }

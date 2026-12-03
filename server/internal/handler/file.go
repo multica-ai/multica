@@ -497,6 +497,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			ContentType:  contentType,
 			SizeBytes:    int64(len(data)),
 		}
+		var intent *db.TaskDeliveryIntent
 		if uploadKey != "" {
 			// Equal retries address the same row and object. Include the bytes
 			// and filename so concurrently written objects cannot differ.
@@ -505,7 +506,27 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			id = uuid.NewSHA1(uuid.NameSpaceOID, append(identity, digest[:]...))
 			params.ID = pgtype.UUID{Bytes: id, Valid: true}
 			key = "workspaces/" + workspaceID + "/" + id.String() + path.Ext(header.Filename)
-			if h.replayStagedAttachment(w, r, params, false) {
+			if target := r.Header.Get("Task-Delivery-Issue"); target != "" && r.Header.Get("X-Actor-Source") == "task_token" {
+				issue, ok := h.loadIssueForUser(w, r, target)
+				if !ok {
+					return
+				}
+				if issue.WorkspaceID != params.WorkspaceID {
+					writeError(w, http.StatusNotFound, "issue not found in upload workspace")
+					return
+				}
+				registered, ok := h.registerTaskDelivery(w, r, issue, parseUUID(r.Header.Get("X-Task-ID")), uploadKey, "attachment", struct {
+					ID pgtype.UUID `json:"attachment_id"`
+				}{params.ID})
+				if !ok {
+					return
+				}
+				if registered.State == "delivered" {
+					h.replayStagedAttachment(w, r, params, true)
+					return
+				}
+				intent = &registered
+			} else if h.replayStagedAttachment(w, r, params, false) {
 				return
 			}
 		}
@@ -667,7 +688,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			att, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateAttachmentRow, error) {
-				return q.CreateAttachment(r.Context(), params)
+				if err := lockTaskDelivery(r.Context(), q, intent); err != nil {
+					return db.CreateAttachmentRow{}, err
+				}
+				attachment, err := q.CreateAttachment(r.Context(), params)
+				if err != nil {
+					return db.CreateAttachmentRow{}, err
+				}
+				return attachment, deliverTaskIntent(r.Context(), q, intent, attachment.ID)
 			})
 		}
 		if err != nil {
@@ -677,6 +705,10 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if uploadKey != "" {
+				if errors.Is(err, errTaskDeliveryAlreadyDelivered) {
+					h.replayStagedAttachment(w, r, params, true)
+					return
+				}
 				var pgErr *pgconn.PgError
 				// A concurrent request can win the insert after our lookup.
 				if errors.As(err, &pgErr) && pgErr.Code == "23505" && h.replayStagedAttachment(w, r, params, true) {

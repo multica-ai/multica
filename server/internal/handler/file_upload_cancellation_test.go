@@ -155,20 +155,33 @@ func TestUploadFileRecordCancellation(t *testing.T) {
 
 func TestKeyedCommentUploadRecoversAfterRecordFailure(t *testing.T) {
 	issueID := dbfx.Issue(t, "delivery target")
+	runtimeID := dbfx.Runtime(t, "attachment retry runtime")
+	agentID := dbfx.Agent(t, "attachment retry agent", runtimeID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running"})
 	commentKey := newCommentIdempotencyKey(t)
 	filename := uuid.NewString() + ".txt"
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE workspace_id=$1 AND filename=$2`, testWorkspaceID, filename)
 	h := *testHandler
 	store := &mockStorage{}
 	h.Storage = store
+	withTask := func(r *http.Request) *http.Request {
+		r.Header.Set("X-Actor-Source", "task_token")
+		r.Header.Set("X-Agent-ID", agentID)
+		r.Header.Set("X-Task-ID", taskID)
+		return r
+	}
 	request := func() *http.Request {
-		r := uploadCancellationRequest(t, t.Context(), filename)
+		r := withTask(uploadCancellationRequest(t, t.Context(), filename))
 		r.Header.Set(commentIdempotencyKeyHeader, commentKey+"-file")
+		r.Header.Set("Task-Delivery-Issue", issueID)
 		return r
 	}
 
 	h.TxStarter = uploadRecordErrorStarter{h.TxStarter, func() error { return context.DeadlineExceeded }}
 	testutil.Call(t, h.UploadFile, request()).Want(http.StatusServiceUnavailable)
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_delivery_intent WHERE workspace_id=$1 AND idempotency_key=$2 AND state='pending'`, testWorkspaceID, commentKey+"-file"); n != 1 {
+		t.Fatal("failed upload did not leave a pending receipt")
+	}
 	h.TxStarter = testHandler.TxStarter
 	var file, replay AttachmentResponse
 	testutil.Call(t, h.UploadFile, request()).Want(http.StatusOK).JSON(&file)
@@ -178,8 +191,11 @@ func TestKeyedCommentUploadRecoversAfterRecordFailure(t *testing.T) {
 	}
 	var comment CommentResponse
 	body := map[string]any{"content": "Delivery", "attachment_ids": []string{file.ID}}
-	testutil.Call(t, h.CreateComment, idempotentCommentRequest(issueID, commentKey, body)).Want(http.StatusCreated).JSON(&comment)
-	testutil.Call(t, h.CreateComment, idempotentCommentRequest(issueID, commentKey, body)).Want(http.StatusOK)
+	testutil.Call(t, h.CreateComment, withTask(idempotentCommentRequest(issueID, commentKey, body))).Want(http.StatusCreated).JSON(&comment)
+	testutil.Call(t, h.CreateComment, withTask(idempotentCommentRequest(issueID, commentKey, body))).Want(http.StatusOK)
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_delivery_intent WHERE workspace_id=$1 AND idempotency_key=$2 AND state='delivered' AND result_id=$3`, testWorkspaceID, commentKey+"-file", file.ID); n != 1 {
+		t.Fatal("recovered upload did not leave a delivered receipt")
+	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE workspace_id=$1 AND filename=$2`, testWorkspaceID, filename); n != 1 {
 		t.Fatalf("expected one attachment record, got %d", n)
 	}

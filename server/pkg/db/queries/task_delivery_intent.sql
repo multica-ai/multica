@@ -25,3 +25,7 @@ WHERE workspace_id = $1 AND idempotency_key = $2;
 -- name: NoteTaskDeliveryFailure :exec
 UPDATE task_delivery_intent SET last_error = $3
 WHERE workspace_id = $1 AND idempotency_key = $2 AND state = 'pending';
+
+-- name: ReviewTaskDeliveryIntent :exec
+UPDATE task_delivery_intent SET state = 'needs_review', last_error = 'issue baseline changed'
+WHERE workspace_id = $1 AND idempotency_key = $2;

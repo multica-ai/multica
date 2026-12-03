@@ -143,3 +143,18 @@ func (q *Queries) RegisterTaskDeliveryIntent(ctx context.Context, arg RegisterTa
 	)
 	return i, err
 }
+
+const reviewTaskDeliveryIntent = `-- name: ReviewTaskDeliveryIntent :exec
+UPDATE task_delivery_intent SET state = 'needs_review', last_error = 'issue baseline changed'
+WHERE workspace_id = $1 AND idempotency_key = $2
+`
+
+type ReviewTaskDeliveryIntentParams struct {
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	IdempotencyKey string      `json:"idempotency_key"`
+}
+
+func (q *Queries) ReviewTaskDeliveryIntent(ctx context.Context, arg ReviewTaskDeliveryIntentParams) error {
+	_, err := q.db.Exec(ctx, reviewTaskDeliveryIntent, arg.WorkspaceID, arg.IdempotencyKey)
+	return err
+}
