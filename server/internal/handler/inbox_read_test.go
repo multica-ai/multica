@@ -13,9 +13,76 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inboxread"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
+
+// beginCountingPool stands in for a replica on the test database and counts
+// the transactions begun on it.
+type beginCountingPool struct {
+	*pgxpool.Pool
+	begins atomic.Int32
+}
+
+func (p *beginCountingPool) Begin(ctx context.Context) (pgx.Tx, error) {
+	p.begins.Add(1)
+	return p.Pool.Begin(ctx)
+}
+
+func listInboxWithReplica(t *testing.T, replica dbreader.ReplicaPool, workspaceID string) []InboxItemResponse {
+	t.Helper()
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	var items []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(h.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", workspaceID)).
+		Want(http.StatusOK).
+		JSON(&items)
+	return items
+}
+
+func TestListInboxReadsFromConfiguredReplica(t *testing.T) {
+	workspaceID := limitInboxWorkspace(t, "Inbox replica list")
+	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+	replica := &beginCountingPool{Pool: testPool}
+
+	items := listInboxWithReplica(t, replica, workspaceID)
+	if len(items) != 2 || replica.begins.Load() != 1 {
+		t.Fatalf("items = %d, replica transactions = %d; want 2 rows read in one replica transaction", len(items), replica.begins.Load())
+	}
+}
+
+func TestListInboxFallsBackToPrimaryWhenReplicaIsUnreachable(t *testing.T) {
+	workspaceID := limitInboxWorkspace(t, "Inbox replica fallback")
+	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+	replica, err := pgxpool.New(context.Background(), "postgres://multica:multica@127.0.0.1:1/multica?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatalf("create unreachable pool: %v", err)
+	}
+	defer replica.Close()
+
+	if items := listInboxWithReplica(t, replica, workspaceID); len(items) != 2 {
+		t.Fatalf("items = %d, want the 2 rows from primary", len(items))
+	}
+}
+
+// stalledReplicaPool hands out no connection until the caller gives up, as a
+// saturated or slow-to-dial replica pool does.
+type stalledReplicaPool struct{ *pgxpool.Pool }
+
+func (stalledReplicaPool) Begin(ctx context.Context) (pgx.Tx, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestListInboxFallsBackToPrimaryWhenReplicaConnectionTimesOut(t *testing.T) {
+	workspaceID := limitInboxWorkspace(t, "Inbox replica acquire timeout")
+	seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+
+	if items := listInboxWithReplica(t, stalledReplicaPool{Pool: testPool}, workspaceID); len(items) != 2 {
+		t.Fatalf("items = %d, want the 2 rows from primary", len(items))
+	}
+}
 
 func TestInboxReadPostgresTimeoutAndLocalSettings(t *testing.T) {
 	conn, err := testPool.Acquire(context.Background())
