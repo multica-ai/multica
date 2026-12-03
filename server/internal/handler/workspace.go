@@ -1005,20 +1005,18 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 // workspaceDeleteLockTimeout bounds every lock wait inside the workspace
 // teardown transaction.
 //
-// The teardown waits on three kinds of lock: the workspace row (FOR UPDATE),
-// every chat_session row in the workspace (FOR UPDATE), and the global
-// advisory lock 4246 that serialises it against the task_usage_hourly rollup.
-// The advisory lock is the dangerous one — it is global and batch-held. A
-// rollup tick may hold it for as long as its 25 min scheduler RunTimeout, the
-// backfill commands (cmd/backfill_task_usage_hourly, cmd/backfill_codex_usage_cache)
-// hold it for an entire run, and before migration 272 a tick whose query was
-// cancelled leaked it for the remaining life of its pooled connection.
+// The teardown waits on row locks only: the workspace row, its chat sessions,
+// its task owners (agents, issues, runtimes) and their tasks. Those are held by
+// request-scoped writes and normally free within milliseconds. It deliberately
+// takes nothing from the task_usage_hourly rollup, whose global advisory lock
+// 4246 and recomputed rows stay held for a whole tick (see
+// DeleteUnlockedWorkspaceUsageRollups).
 //
-// Waiting on that lock without a cap is what the user sees as "delete does
-// nothing": the request never returns, and no layer above it times out — the
+// Waiting without a cap is what the user sees as "delete does nothing": the
+// request never returns, and no layer above it times out — the
 // browser/Electron fetch in packages/core/api/client.ts has no deadline and
 // the delete dialog stays in its "Deleting…" state forever (MUL-5983). A
-// bounded wait turns the same contention into a retryable error.
+// bounded wait turns contention into a retryable error.
 //
 // 10 s is far above the millisecond-scale waits an uncontended teardown sees,
 // and short enough to fail while the user is still watching the dialog.
@@ -1479,18 +1477,8 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteChatPinnedAgentsByWorkspace(ctx, requester.WorkspaceID) },
 		},
 		{
-			// This is the first stage that touches usage rollups. Keep the
-			// global rollup lock out of relationship preparation so unrelated
-			// workspaces skip the shortest possible rollup window. This wait
-			// is bounded by workspaceDeleteLockTimeout — 4246 is held by
-			// batch jobs, so an unbounded wait here is what hangs the delete.
-			name: "lock task usage rollup",
-			run:  func() error { return qtx.LockTaskUsageRollupForWorkspaceDelete(ctx) },
-		},
-		{
-			// Bounded batches, after the rollup lock because it deletes
-			// task_usage. Replaces both the task-keyed arms of the old leaf
-			// data statement and the separate whole-workspace task delete.
+			// Bounded batches. Replaces both the task-keyed arms of the old
+			// leaf data statement and the separate whole-workspace task delete.
 			name: "delete tasks",
 			run:  func() error { return deleteWorkspaceTasks(ctx, qtx, requester.WorkspaceID) },
 		},
@@ -1638,9 +1626,19 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteWorkspaceAdministration(ctx, requester.WorkspaceID) },
 		},
 		{
+			// Never waits on the usage rollup, which holds its rows for a whole
+			// tick; see DeleteUnlockedWorkspaceUsageRollups. Last among the
+			// deletes so a tick recomputing this workspace waits on these row
+			// locks for as short a time as possible.
+			name: "delete usage rollups",
+			run:  func() error { return qtx.DeleteUnlockedWorkspaceUsageRollups(ctx, requester.WorkspaceID) },
+		},
+		{
 			// The durable intent to delete everything under the workspace's
 			// storage prefix. It commits with the rows above, so the objects
-			// are purged even if this process dies before the pass below.
+			// are purged even if this process dies before the pass below. Its
+			// final pass also removes the usage rollup rows the step above
+			// skipped or an overlapping rollup tick wrote back.
 			name: "record object purge",
 			run:  func() error { return qtx.RecordWorkspaceObjectPurge(ctx, requester.WorkspaceID) },
 		},

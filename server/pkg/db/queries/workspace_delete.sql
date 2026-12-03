@@ -7,14 +7,31 @@
 -- dirty triggers skip their per-row work while this flag is on.
 SELECT set_config('multica.workspace_teardown', 'on', true);
 
--- name: LockTaskUsageRollupForWorkspaceDelete :exec
--- Advisory lock 4246 is the hourly rollup family's key: the rollup function
--- takes it per transaction (migration 272) and the backfill commands take it
--- per session. An in-flight rollup finishes first, then no new rollup can
--- write the workspace's aggregates until this delete commits. The caller
--- bounds this wait with SET LOCAL lock_timeout — batch jobs hold 4246 for
--- minutes, and an unbounded wait here hangs the delete request (MUL-5983).
-SELECT pg_advisory_xact_lock(4246);
+-- name: DeleteUnlockedWorkspaceUsageRollups :exec
+-- Removes the workspace's hourly usage rollup rows without waiting on the
+-- rollup. A rollup tick holds global advisory lock 4246 and the rows it is
+-- recomputing for as long as the tick runs, which can be minutes, so the
+-- teardown takes neither: rows a tick holds right now are skipped. Those rows,
+-- and any a tick that overlapped this delete writes back after it commits, are
+-- removed by the final workspace object purge pass
+-- (DeleteWorkspaceUsageRollupLeftovers).
+--
+-- ctid is stable here: every row the subqueries return is locked FOR UPDATE by
+-- this transaction until it commits.
+WITH deleted_dirty AS (
+    DELETE FROM task_usage_hourly_dirty
+    WHERE ctid = ANY(ARRAY(
+        SELECT dirty.ctid FROM task_usage_hourly_dirty dirty
+        WHERE dirty.workspace_id = $1
+        FOR UPDATE SKIP LOCKED
+    ))
+)
+DELETE FROM task_usage_hourly
+WHERE ctid = ANY(ARRAY(
+    SELECT hourly.ctid FROM task_usage_hourly hourly
+    WHERE hourly.workspace_id = $1
+    FOR UPDATE SKIP LOCKED
+));
 
 -- name: LockWorkspaceTaskOwnerAgents :exec
 -- The three LockWorkspaceTaskOwner* statements are a write fence, not a lookup —
@@ -328,12 +345,6 @@ deleted_orphan_task_supplement_capabilities AS (
 ),
 deleted_orphan_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE workspace_id = $1
-),
-deleted_hourly_dirty AS (
-    DELETE FROM task_usage_hourly_dirty WHERE workspace_id = $1
-),
-deleted_hourly AS (
-    DELETE FROM task_usage_hourly WHERE workspace_id = $1
 ),
 deleted_attachments AS (
     DELETE FROM attachment WHERE workspace_id = $1
