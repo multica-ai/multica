@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -35,7 +36,6 @@ const (
 	// whose base is more than this many description revisions old gets a
 	// revision conflict instead of a merge.
 	issueDescriptionRevisionsKept   = 50
-	issueDescriptionMaxBytes        = 2 << 20
 	issueDescriptionSeenMentionsMax = 1000
 )
 
@@ -240,6 +240,41 @@ func writeIssueDescriptionEditFailed(w http.ResponseWriter, failure *collab.Edit
 	})
 }
 
+// writeFieldTooLong reports a text field over its limit. The status is 413
+// because that is what tells the collaboration service a live document cannot
+// be stored (StoreCollabIssue).
+func writeFieldTooLong(w http.ResponseWriter, err *fieldlimit.TooLongError) {
+	body := map[string]any{"error": err.Error(), "code": "field_too_long", "field": err.Field, "max_chars": err.Max}
+	if err.Actual > 0 {
+		body["actual_chars"] = err.Actual
+	}
+	writeJSON(w, http.StatusRequestEntityTooLarge, body)
+}
+
+// writeIfFieldTooLong writes the response when err is a field over its limit.
+func writeIfFieldTooLong(w http.ResponseWriter, err error) bool {
+	var tooLong *fieldlimit.TooLongError
+	if !errors.As(err, &tooLong) {
+		return false
+	}
+	writeFieldTooLong(w, tooLong)
+	return true
+}
+
+// applyIssueDescriptionEdits applies edits to a stored description and holds
+// the result to the description limit. The byte bound only stops a
+// replace_all from building a huge string before it can be measured.
+func applyIssueDescriptionEdits(current string, edits []collab.TextEdit) (string, *collab.EditFailure, error) {
+	content, failure := collab.ApplyTextEdits(current, edits, len(current)+fieldlimit.IssueDescriptionMaxBytes)
+	if failure != nil {
+		if failure.Reason == "too_large" {
+			return "", nil, &fieldlimit.TooLongError{Field: "description", Max: fieldlimit.IssueDescriptionMaxChars}
+		}
+		return "", failure, nil
+	}
+	return content, nil, fieldlimit.CheckIssueDescription(content, current)
+}
+
 // writeIssueCollabFailure renders every non-ok result of a write through the
 // live session. It reports false for StatusOK.
 func writeIssueCollabFailure(w http.ResponseWriter, result collab.Result) bool {
@@ -257,7 +292,7 @@ func writeIssueCollabFailure(w http.ResponseWriter, result collab.Result) bool {
 	case collab.StatusGone:
 		writeError(w, http.StatusNotFound, "issue not found")
 	case collab.StatusTooLarge:
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
+		writeFieldTooLong(w, &fieldlimit.TooLongError{Field: "description", Max: fieldlimit.IssueDescriptionMaxChars})
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update issue")
 	}
@@ -442,13 +477,12 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	content, failure := collab.ApplyTextEdits(current.Description.String, req.Edits, issueDescriptionMaxBytes)
-	if failure != nil && failure.Reason != "too_large" {
+	content, failure, err := applyIssueDescriptionEdits(current.Description.String, req.Edits)
+	if failure != nil {
 		writeIssueDescriptionEditFailed(w, failure, current.DescriptionRevision, current.Description.String)
 		return
 	}
-	if failure != nil || len(content) > issueDescriptionMaxBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
+	if writeIfFieldTooLong(w, err) {
 		return
 	}
 	if content == current.Description.String {
@@ -547,10 +581,6 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)
-	if len(req.Content) > issueDescriptionMaxBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
-		return
-	}
 	ystate, err := base64.StdEncoding.DecodeString(req.YState)
 	if err != nil || len(ystate) == 0 {
 		writeError(w, http.StatusBadRequest, "ystate must be base64")
@@ -628,6 +658,10 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 		stored := current.Description.String
 		content = mergeIssueChannelMediaDescription(stored, req.Content, &stored, attachments)
 		changed = content != stored
+		// 413 makes the service end the live session instead of retrying.
+		if changed && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(content, stored)) {
+			return
+		}
 	}
 	if changed {
 		updated, err = qtx.UpdateIssue(ctx, descriptionOnlyParams(current, content, sourceTask))
