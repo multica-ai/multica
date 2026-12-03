@@ -76,19 +76,27 @@ export function revealTimelineList(
 
 /** Reveal a nested anchor before aligning it against measured reply content. */
 export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, offset, onMounted, onComplete, onUserCancel,
+  container, virtualizer, index, offset, align = "center", onMounted, onComplete, onUserCancel, ...anchor
 }: {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
   index: number;
-  commentId: string;
-  /** Comment top relative to the viewport; omitted to center comments that fit. */
+  /** Comment top relative to the viewport; overrides `align`. */
   offset?: number;
+  /**
+   * "center" centers comments that fit; "top" puts the comment's top just
+   * below its thread's sticky bar.
+   */
+  align?: "center" | "top";
   onMounted?: () => void;
   onComplete?: () => void;
   /** Called if the user scrolls or interacts before the landing settles. */
   onUserCancel?: () => void;
-}) {
+} & (
+  | { commentId: string }
+  /** Anchors without a `comment-` id, such as a run's slot. Called every frame. */
+  | { findAnchor: () => HTMLElement | null }
+)) {
   let rafId = 0;
   let mountFrames = 0;
   let frames = 0;
@@ -121,8 +129,11 @@ export function scrollToTimelineComment({
     const headerHeight = stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0;
     // Keep a tall comment's beginning visible below its enclosing sticky bar.
     // Centering its full height would put its header above the viewport.
-    const centeredOffset = Math.max(16 + headerHeight, (container.clientHeight - e.height) / 2);
-    const viewportOffset = reveal || offset === undefined ? centeredOffset : offset;
+    const topOffset = 16 + headerHeight;
+    const centeredOffset = Math.max(topOffset, (container.clientHeight - e.height) / 2);
+    const viewportOffset = reveal ? centeredOffset
+      : offset !== undefined ? offset
+      : align === "top" ? topOffset : centeredOffset;
     const target = Math.max(0, container.scrollTop + e.top - c.top - viewportOffset);
     const row = virtualizer ? el.closest<HTMLElement>("[data-item-index]") : null;
     if (row) {
@@ -136,7 +147,9 @@ export function scrollToTimelineComment({
     container.scrollTop = target;
     return target;
   };
-  const findAnchor = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
+  const findAnchor = "findAnchor" in anchor
+    ? anchor.findAnchor
+    : () => container.querySelector<HTMLElement>(`[id="comment-${anchor.commentId}"]`);
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();

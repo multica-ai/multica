@@ -631,6 +631,8 @@ beforeEach(() => {
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
+  // A page's offset is kept per issue across mounts; every test opens issue-1.
+  resetIssueDetailScrollPositions();
 });
 
 // Mock modals
@@ -735,6 +737,7 @@ const mockTimeline: TimelineEntry[] = [
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
+import { resetIssueDetailScrollPositions } from "../hooks/use-issue-detail-scroll-restore";
 import { READING_COLUMN } from "../../layout/reading-column";
 import {
   IssueSurfaceSelectionProvider,
@@ -2221,8 +2224,66 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
-    expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
     await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
+    expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 0, align: "start" }));
+  });
+
+  // #12011: same landing as a reply jump when the run's slot starts as a
+  // placeholder in a virtualized thread.
+  it("lands on a run's block in a virtualized thread once its placeholder mounts", async () => {
+    const observed = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(node: Element) { observed.set(node, this.callback); }
+      unobserve() {} disconnect() {}
+    });
+    const root = { ...mockTimeline[0]!, id: "long-root", parent_id: null, content: "Long thread root" };
+    const replies = Array.from({ length: 30 }, (_, index) => ({
+      ...root, id: `long-reply-${index}`, parent_id: root.id, content: `Long reply ${index}`,
+      created_at: new Date(Date.UTC(2026, 0, 16, 1, index)).toISOString(),
+    }));
+    const task: AgentTask = {
+      id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc", agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+      status: "running", priority: 0, created_at: "2026-01-16T02:00:00Z",
+      started_at: "2026-01-16T02:00:00Z", dispatched_at: null, completed_at: null, result: null, error: null,
+      trigger_comment_id: "long-reply-29", delivered_comment_ids: ["long-reply-29"],
+    };
+    mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    const slot = `[data-run-slot-id="${task.id}"]`;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const container = this.closest<HTMLElement>("[data-tab-scroll-root]");
+      if (this === container) return new DOMRect(0, 0, 400, 200);
+      const scrollTop = container?.scrollTop ?? 0;
+      if (this.hasAttribute("data-item-index") && this.querySelector(slot)) {
+        return new DOMRect(0, 1000 - scrollTop, 400, 6000);
+      }
+      if (this.matches(slot) && this.hasAttribute("data-virtual-thread-row")) {
+        const top = this.dataset.virtualThreadMounted === "false" ? 3000 : 5000;
+        return new DOMRect(0, top - scrollTop, 400, 100);
+      }
+      return new DOMRect(0, 0, 0, 0);
+    });
+    try {
+      const { container: page } = renderIssueDetail();
+      await waitFor(() => expect(page.querySelector(slot)).not.toBeNull());
+      const container = page.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const placeholder = page.querySelector<HTMLElement>(slot)!;
+      expect(placeholder.dataset.virtualThreadMounted).toBe("false");
+
+      fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+      await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 100)); });
+      act(() => observed.get(placeholder)?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      expect(placeholder.dataset.virtualThreadMounted).toBe("true");
+
+      await waitFor(() => expect(hasHighlightedCommentBackground(placeholder)).toBe(true));
+      await waitFor(() => expect(container.scrollTop).toBe(4984));
+      expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: 3984 });
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   describe("a run's failure notice (MUL-7692)", () => {
@@ -3906,6 +3967,63 @@ describe("IssueDetail (shared)", () => {
         expect(document.getElementById("comment-reply-2")?.className).toContain(highlightTint);
       });
       expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "comment-1")).toBe(false);
+    });
+
+    // #12011: in a virtualized thread the reply's anchor starts as a
+    // placeholder, and the replies above it grow once mounted. The jump must
+    // wait for the real reply, then point the list's own size corrections at
+    // it, not at the thread's root.
+    it("lands on a reply in a virtualized thread once its placeholder mounts", async () => {
+      const observed = new Map<Element, IntersectionObserverCallback>();
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe(node: Element) { observed.set(node, this.callback); }
+        unobserve() {} disconnect() {}
+      });
+      const root = { ...mockTimeline[0]!, id: "long-root", parent_id: null, content: "Long thread root" };
+      const replies = Array.from({ length: 30 }, (_, index) => ({
+        ...root, id: `long-reply-${index}`, parent_id: root.id, content: `Long reply ${index}`,
+        created_at: new Date(Date.UTC(2026, 0, 16, 1, index)).toISOString(),
+      }));
+      mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      const targetId = "comment-long-reply-29";
+      const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const container = this.closest<HTMLElement>("[data-tab-scroll-root]");
+        if (this === container) return new DOMRect(0, 0, 400, 200);
+        const scrollTop = container?.scrollTop ?? 0;
+        if (this.hasAttribute("data-item-index") && this.querySelector(`[id="${targetId}"]`)) {
+          return new DOMRect(0, 1000 - scrollTop, 400, 6000);
+        }
+        if (this.id === targetId) {
+          // The rows above the reply are taller than their placeholders.
+          const top = this.dataset.virtualThreadMounted === "false" ? 3000 : 5000;
+          return new DOMRect(0, top - scrollTop, 400, 100);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+      try {
+        renderIssueDetail();
+        const nav = await screen.findByRole("navigation", { name: "Quick navigation" });
+        const container = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+        const target = document.getElementById(targetId)!;
+        expect(target.dataset.virtualThreadMounted).toBe("false");
+
+        fireEvent.click(within(nav).getByRole("button", { name: /: Long reply 29$/ }));
+        // Several frames pass with only the placeholder on the page.
+        await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 100)); });
+        act(() => observed.get(target)?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+        expect(target.dataset.virtualThreadMounted).toBe("true");
+
+        await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-long-reply-29"))).toBe(true));
+        // 5000 - 16 top gap: the mounted reply, not where its placeholder sat.
+        await waitFor(() => expect(container.scrollTop).toBe(4984));
+        // 5000 - 1000 - 16: the reply's place inside the thread's row.
+        expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: 3984 });
+      } finally {
+        rect.mockRestore();
+        vi.unstubAllGlobals();
+      }
     });
   });
 
