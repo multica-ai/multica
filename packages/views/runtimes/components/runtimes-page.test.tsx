@@ -32,6 +32,8 @@ vi.mock("@multica/core/auth", () => ({
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     runtimeDetail: (id: string) => `/runtimes/${id}`,
+    runtimeSettings: (machineId: string, id: string) =>
+      `/runtimes/${machineId}/runtime/${id}`,
   }),
   useRequiredWorkspaceSlug: () => "workspace-test",
 }));
@@ -137,6 +139,28 @@ function renderPage({
 }
 
 describe("RuntimesPage", () => {
+  it("links each runtime's settings from the machine row menu", async () => {
+    renderPage({
+      runtimes: [
+        makeRuntime(),
+        makeRuntime({ id: "rt-codex", name: "Codex (dev-machine.local)", provider: "codex" }),
+      ],
+    });
+    // Only the machine row has a menu; the unconnected Qoder row keeps its Connect button.
+    const triggers = screen.getAllByRole("button", { name: "Row actions" });
+    expect(triggers).toHaveLength(1);
+    await userEvent.setup().click(triggers[0]!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("Runtime settings")).toBeInTheDocument();
+    const settings = within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.hasAttribute("href"));
+    expect(settings.map((item) => [item.textContent, item.getAttribute("href")])).toEqual([
+      ["Claude", "/runtimes/local:daemon-1/runtime/rt-claude"],
+      ["Codex", "/runtimes/local:daemon-1/runtime/rt-codex"],
+    ]);
+  });
+
   it("lists machines and cloud services in one table", () => {
     renderPage();
 
