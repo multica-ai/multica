@@ -2221,8 +2221,8 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
-    expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
     await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
+    expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: expect.any(Number) }));
   });
 
   describe("a run's failure notice (MUL-7692)", () => {
@@ -3733,6 +3733,96 @@ describe("IssueDetail (shared)", () => {
 
   describe("quick-jump rail replies", () => {
     const highlightTint = "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
+
+    it.each(["reply", "run", "cancelled reply"] as const)("handles a cold virtualized %s jump", async (kind) => {
+      const issueId = `cold-jump-${kind.replace(" ", "-")}`;
+      const root = { ...mockTimeline[0]!, resolved_at: "2026-01-18T00:00:00Z" };
+      const replies = Array.from({ length: 32 }, (_, index) => ({
+        ...root, resolved_at: null, id: `${issueId}-reply-${index}`, parent_id: root.id,
+        content: `Cold reply ${index}`, created_at: new Date(Date.UTC(2026, 0, 17, 0, index)).toISOString(),
+      }));
+      const reply = replies[30]!;
+      const task: AgentTask = {
+        id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc", agent_id: "agent-1", runtime_id: "runtime-1", issue_id: issueId,
+        status: "running", priority: 0, created_at: reply.created_at,
+        started_at: reply.created_at, dispatched_at: null, completed_at: null, result: null, error: null,
+        trigger_comment_id: reply.id, delivered_comment_ids: [reply.id],
+      };
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, id: issueId });
+      mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+      mockApiObj.listTasksByIssue.mockResolvedValue(kind === "run" ? [task] : []);
+      useResolvedExpandStore.getState().setExpanded(issueId, root.id, true);
+
+      const anchorId = `comment-${kind === "run" ? task.id : reply.id}`;
+      let mountAnchor: (() => void) | undefined;
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(node: Element) {
+          if (node.id === anchorId) {
+            mountAnchor = () => this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+          }
+        }
+        disconnect() {}
+      });
+      const rowTop = 100;
+      const headerHeight = 36;
+      let anchorTop = 9_800;
+      const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const scroller = this.closest<HTMLElement>("[data-tab-scroll-root]");
+        if (this === scroller) return new DOMRect(0, 0, 700, 200);
+        if (this.id === anchorId && scroller) return new DOMRect(0, anchorTop - scroller.scrollTop, 700, 320);
+        if (this.hasAttribute("data-item-index") && scroller) return new DOMRect(0, rowTop - scroller.scrollTop, 700, 10_500);
+        return new DOMRect();
+      });
+      const waitForFrames = () => act(async () => {
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      try {
+        const { container } = renderIssueDetail(issueId);
+        await waitFor(() => expect(mountAnchor).toBeDefined());
+        const anchor = document.getElementById(anchorId)!;
+        const scroller = anchor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+        const stickyBar = container.querySelector("[data-thread-sticky-bar]")!;
+        Object.defineProperty(stickyBar, "offsetHeight", { value: headerHeight });
+        expect(anchor).toHaveAttribute("data-virtual-thread-mounted", "false");
+
+        if (kind === "run") {
+          fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+          fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+        } else {
+          const rail = screen.getByRole("navigation", { name: "Quick navigation" });
+          act(() => within(rail).getByRole("button", { name: "Started working on this (resolved)" }).focus());
+          fireEvent.click(within(rail.parentElement!).getByRole("button", { name: "Show 32 replies" }), { detail: 0 });
+          fireEvent.click(within(rail).getByRole("button", { name: /: Cold reply 30$/ }));
+        }
+        await waitFor(() => expect(scroller.scrollTop).toBe(anchorTop - headerHeight - 16));
+        // Keep the placeholder around long enough that matching its position
+        // for a couple of frames cannot count as a successful landing.
+        await waitForFrames();
+        if (kind === "cancelled reply") {
+          fireEvent.wheel(scroller, { deltaY: -120 });
+          scroller.scrollTop = 40;
+          await waitForFrames();
+          expect(scroller.scrollTop).toBe(40);
+          return;
+        }
+        act(() => mountAnchor!());
+        // A preceding reply resizes as the target mounts. Virtuoso replays
+        // its last requested offset from the thread root on that size change.
+        anchorTop += 240;
+        scroller.scrollTop = rowTop + scrollToIndexSpy.mock.lastCall![0].offset;
+        await waitFor(() => expect(anchor.getBoundingClientRect().top).toBe(headerHeight + 16));
+        await waitForFrames();
+        expect(anchor).toHaveAttribute("data-virtual-thread-mounted", "true");
+        expect(anchor.getBoundingClientRect().top).toBe(headerHeight + 16);
+        expect(hasHighlightedCommentBackground(anchor)).toBe(true);
+      } finally {
+        rect.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
 
     it("unfolds a resolved thread and lands on the reply picked from the rail", async () => {
       mockApiObj.listTimeline.mockResolvedValue([
