@@ -9,8 +9,11 @@ func TestContentFilterDoesNotStartAnotherSession(t *testing.T) {
 	t.Parallel()
 	for _, message := range []string{
 		"stream disconnected before completion: Incomplete response returned, reason: content_filter",
-		`API Error: 400 {"error":{"code":"content_filter"}}`,
+		`API Error: 400 {"error":{"type":"invalid_request_error","code":"content_filter"}}`,
 	} {
+		if reason, poisoned := classifyPoisonedError(message); poisoned {
+			t.Errorf("filtered turn classified as a poisoned session: %s", reason)
+		}
 		if freshSessionMayHelp(message) {
 			t.Errorf("content filtering must not cause an automatic fresh-session retry: %q", message)
 		}

@@ -13,10 +13,15 @@ func TestClassifyProviderContentFilter(t *testing.T) {
 		`{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}`,
 		`{"finish_reason": "content_filter"}`,
 		"reason = 'content_filter'",
+		"stream disconnected before completion (reason: content_filter)",
+		`{"message":"Incomplete response returned, reason: content_filter"}`,
 		`API Error: 403 {"error":{"code":"content_filter"}}`,
 		`{"code":"content_filter","message":"token limit diagnostics"}`,
 	} {
 		t.Run(message, func(t *testing.T) {
+			if got := NormalizeDaemonReason(ReasonAgentProviderNetwork.String(), message); got != want {
+				t.Errorf("legacy network label normalized to %q, want %q", got, want)
+			}
 			if got := Classify(message); got != want {
 				t.Errorf("Classify(%q) = %q, want %q", message, got, want)
 			}
@@ -32,8 +37,12 @@ func TestClassifyProviderContentFilter(t *testing.T) {
 		"reason: content_filter_disabled",
 		"reason: content_filter.go",
 		"error_code: content_filter",
+		"code='content_filter service unavailable'",
 	} {
 		t.Run("negative/"+message, func(t *testing.T) {
+			if got := NormalizeDaemonReason(ReasonAgentProviderNetwork.String(), message); got != ReasonAgentProviderNetwork {
+				t.Errorf("legacy network label normalized to %q", got)
+			}
 			if got := Classify(message); got == want {
 				t.Errorf("Classify(%q) should not classify an unrelated token as content filtering", message)
 			}
@@ -55,6 +64,16 @@ func TestNormalizeLegacyContentFilterReason(t *testing.T) {
 		if got := NormalizeDaemonReason(reason.String(), message); got != reason {
 			t.Errorf("NormalizeDaemonReason(%q) overwrote a more specific reason with %q", reason, got)
 		}
+	}
+	const longerValue = `stream disconnected before completion: {"reason":"content_filter service unavailable"}`
+	if got := Classify(longerValue); got != ReasonAgentProviderServerError {
+		t.Errorf("service unavailable with a longer quoted value classified as %q", got)
+	}
+	if got := Classify(`stream disconnected before completion: {"reason":"content_filter configuration"}`); got != ReasonAgentProviderNetwork {
+		t.Errorf("network disconnect with a longer quoted value classified as %q", got)
+	}
+	if got := NormalizeDaemonReason(ReasonAgentProviderNetwork.String(), longerValue); got != ReasonAgentProviderNetwork {
+		t.Errorf("legacy network disconnect with a longer quoted value normalized to %q", got)
 	}
 	if got := NormalizeDaemonReason(ReasonAgentProviderNetwork.String(), "stream disconnected before completion"); got != ReasonAgentProviderNetwork {
 		t.Errorf("real network failure changed to %q", got)

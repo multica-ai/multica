@@ -60,7 +60,7 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // filtering outcome. Codex reports a filtered Responses API stream as
 // "stream disconnected before completion: Incomplete response returned,
 // reason: content_filter" (GH #11978).
-var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*["']?content_filter(?:$|[\s"'},;\]])`)
+var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
@@ -803,6 +803,9 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
+		return ReasonAgentProviderContentFilter
 	}
 	if legacyContentFilterReasons[reason] && isProviderContentFilter(strings.ToLower(rawError)) {
 		return ReasonAgentProviderContentFilter
