@@ -218,6 +218,8 @@ func init() {
 	docSearchCmd.Flags().String("output", "table", "Output format: table or json")
 	docGetCmd.Flags().String("output", "json", "Output format: json or content")
 	for _, cmd := range []*cobra.Command{docCreateCmd, docUpdateCmd} {
+		cmd.Flags().StringArray("attachment", nil, "Local file path to attach; repeat for multiple files. Local Markdown links are rewritten in place; other files are appended")
+		cmd.Flags().Bool("allow-external-file", false, "Allow attachment paths outside the working directory")
 		cmd.Flags().String("title", "", "Document title")
 		cmd.Flags().String("message", "", "Change summary for history")
 		cmd.Flags().String("content", "", "Markdown content")
@@ -503,12 +505,16 @@ func runDocCreate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	pending, err := collectDocAttachments(cmd)
+	if err != nil {
+		return err
+	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
+	ctx, cancel := docWriteContext(len(pending) > 0)
 	defer cancel()
 
 	body := map[string]any{"title": title, "content": content}
@@ -521,6 +527,18 @@ func runDocCreate(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		body["folder_id"] = folder
+	}
+	uploaded, err := uploadDocAttachments(ctx, client, "", pending)
+	if err != nil {
+		return fmt.Errorf("upload attachment (no doc created): %w", err)
+	}
+	if len(uploaded) > 0 {
+		body["content"] = docAttachmentContent(content, pending, uploaded)
+		ids := make([]string, len(uploaded))
+		for i, att := range uploaded {
+			ids[i] = att.ID
+		}
+		body["attachment_ids"] = ids
 	}
 	var doc map[string]any
 	if err := client.PostJSON(ctx, "/api/docs", body, &doc); err != nil {
@@ -539,6 +557,10 @@ func runDocUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	pending, err := collectDocAttachments(cmd)
+	if err != nil {
+		return err
+	}
 	body := map[string]any{"base_revision": base}
 	if hasContent {
 		body["content"] = content
@@ -547,7 +569,7 @@ func runDocUpdate(cmd *cobra.Command, args []string) error {
 		title, _ := cmd.Flags().GetString("title")
 		body["title"] = title
 	}
-	if !hasContent && !cmd.Flags().Changed("title") {
+	if !hasContent && !cmd.Flags().Changed("title") && len(pending) == 0 {
 		return fmt.Errorf("nothing to update: pass --title and/or --content, --content-file, --content-stdin")
 	}
 	if v, _ := cmd.Flags().GetString("message"); v != "" {
@@ -558,15 +580,40 @@ func runDocUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
+	ctx, cancel := docWriteContext(len(pending) > 0)
 	defer cancel()
 
 	id, err := resolveDocRef(ctx, client, args[0], false)
 	if err != nil {
 		return err
 	}
+	if len(pending) > 0 && !hasContent {
+		var current struct {
+			Content  string `json:"content"`
+			Revision int64  `json:"revision"`
+		}
+		if err := client.GetJSON(ctx, "/api/docs/"+id+"?flush=true", &current); err != nil {
+			return fmt.Errorf("read doc before attaching files: %w", err)
+		}
+		if current.Revision != base {
+			return fmt.Errorf("doc revision changed from %d to %d; read the doc again before attaching files", base, current.Revision)
+		}
+		content = current.Content
+	}
+	uploaded, err := uploadDocAttachments(ctx, client, id, pending)
+	if err != nil {
+		printDocAttachmentRecovery(id, uploaded)
+		return err
+	}
+	if len(uploaded) > 0 {
+		body["content"] = docAttachmentContent(content, pending, uploaded)
+	}
 	var doc map[string]any
 	if err := client.PatchJSON(ctx, "/api/docs/"+id, body, &doc); err != nil {
+		printDocAttachmentRecovery(id, uploaded)
+		if len(uploaded) > 0 {
+			return fmt.Errorf("doc content update failed; files remain attached to doc %s: %w", id, docWriteError("update doc", base, err))
+		}
 		return docWriteError("update doc", base, err)
 	}
 	delete(doc, "content")

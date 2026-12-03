@@ -6,6 +6,7 @@ func (r CreateAttachmentRow) Attachment() Attachment {
 	return Attachment{
 		ID:            r.ID,
 		WorkspaceID:   r.WorkspaceID,
+		DocID:         r.DocID,
 		IssueID:       r.IssueID,
 		CommentID:     r.CommentID,
 		UploaderType:  r.UploaderType,

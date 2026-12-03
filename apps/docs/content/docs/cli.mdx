@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 Creating one from a terminal as a member requires `--agent-id`; an agent creating one inside its own run wakes itself by default.
 
+## Knowledge base docs [#docs]
+
+Use repeatable `--attachment` flags on `doc create` and `doc update`. Local image/file links in the Markdown are replaced with uploaded references; files without an existing link are appended. Paths stay inside the working directory unless you pass `--allow-external-file`.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+Files belong to the doc and stay available across edits and version restores. Deleting an unrelated issue or chat does not remove them; deleting the doc removes its files. `doc attachment upload` prints a Markdown reference to use in `doc edit`.
+
+An update still requires `--base-revision`. If the content update fails after upload, the files remain attached to the doc and the CLI prints reusable references. Read the doc again and redo the edit; do not resend the same body with a newer revision.
+
 ## Chat wakeups [#chat-wakeups]
 
 Only an agent inside a chat run can use `chat wakeup`; the current conversation is implicit. These commands do not accept a session ID and cannot be used from an ordinary member terminal or an issue run. See [Follow up later](/chat#follow-up-later) for the user controls.
@@ -419,6 +433,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | Command | Purpose |
 | --- | --- |
+| `doc` | Create and update knowledge base docs; upload document-owned files |
 | `issue` | Create, update, assign, and search issues; manage comments, subscribers, labels, properties, wakeups, the timeline, and runs |
 | `project` | Manage projects, their resources, and the workflow they use |
 | `inbox` | Read and manage your notifications: list, mark read, archive, snooze |

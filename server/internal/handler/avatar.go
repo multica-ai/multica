@@ -216,7 +216,7 @@ func (h *Handler) acceptAvatarURL(w http.ResponseWriter, r *http.Request, raw, c
 		return value, true
 	}
 	if !h.avatarKeyIsPublishable(r.Context(), key) {
-		writeError(w, http.StatusForbidden, "avatar_url must reference a standalone image upload, not a file attached to an issue, comment, or chat")
+		writeError(w, http.StatusForbidden, "avatar_url must reference a standalone image upload, not a file attached to an issue, comment, chat, or doc")
 		return "", false
 	}
 	return value, true
@@ -259,9 +259,9 @@ func (h *Handler) avatarKeyIsPublishable(ctx context.Context, key string) bool {
 }
 
 // attachmentIsBound reports whether an upload is attached to workspace content.
-// A bound row is somebody's issue/comment/chat file — never an avatar.
+// A bound row is somebody's issue/comment/chat/doc file — never an avatar.
 func attachmentIsBound(att db.Attachment) bool {
-	return att.IssueID.Valid ||
+	return att.DocID.Valid || att.IssueID.Valid ||
 		att.CommentID.Valid ||
 		att.ChatSessionID.Valid ||
 		att.ChatMessageID.Valid ||

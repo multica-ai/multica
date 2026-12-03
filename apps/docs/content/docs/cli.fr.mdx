@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 Créer un réveil depuis un terminal en tant que membre demande `--agent-id` ; un agent qui en crée un pendant sa propre exécution se réveille lui-même par défaut.
 
+## Documents de la base de connaissances [#docs]
+
+Répétez `--attachment` avec `doc create` et `doc update`. Les liens locaux vers des images ou fichiers sont remplacés dans le Markdown ; les fichiers sans lien existant sont ajoutés à la fin. Les chemins restent dans le répertoire de travail sauf avec `--allow-external-file`.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+Les fichiers appartiennent au document et restent disponibles après modification ou restauration d’une version. Supprimer une issue ou un chat indépendant ne les supprime pas ; supprimer le document supprime ses fichiers. `doc attachment upload` affiche une référence Markdown utilisable dans `doc edit`.
+
+Une modification exige toujours `--base-revision`. Si l’écriture du contenu échoue après le téléversement, les fichiers restent liés au document et le CLI affiche leurs références réutilisables. Relisez le document puis refaites la modification ; ne renvoyez pas le même contenu avec une révision plus récente.
+
 ## Réveils de chat [#chat-wakeups]
 
 `chat wakeup` est réservé à un agent pendant une exécution de chat et vise la conversation en cours. Ces commandes ne prennent pas d’ID de session et ne fonctionnent ni depuis le terminal habituel d’un membre, ni pendant l’exécution d’une tâche. Les commandes côté utilisateur sont décrites dans [Recevoir un suivi plus tard](/chat#follow-up-later).
@@ -410,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | Commande | Rôle |
 | --- | --- |
+| `doc` | Créer et modifier des documents ; téléverser leurs fichiers |
 | `issue` | Créer, mettre à jour, assigner et rechercher des tâches ; gérer les commentaires, les abonnés, les étiquettes, les propriétés, les réveils, la chronologie et les exécutions |
 | `project` | Gérer les projets, leurs ressources et le workflow qu'ils utilisent |
 | `inbox` | Lire et gérer vos notifications : lister, marquer comme lues, archiver, reporter |

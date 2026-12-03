@@ -236,6 +236,20 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 在终端里以成员身份创建时需要 `--agent-id`；智能体在自己的运行中创建时默认唤醒它自己。
 
+## 知识库文档 [#docs]
+
+`doc create` 和 `doc update` 可以重复指定 `--attachment`。Markdown 中的本地图片或文件链接会替换为上传后的引用；没有现有链接的文件会追加到末尾。路径默认必须位于当前工作目录内，只有指定 `--allow-external-file` 才可使用目录外的文件。
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./notes.txt
+```
+
+文件归文档所有，编辑或恢复版本后仍会保留。删除无关的 issue 或聊天不会删除这些文件；删除文档时才会删除其文件。`doc attachment upload` 会输出可用于 `doc edit` 的 Markdown 引用。
+
+更新仍需指定 `--base-revision`。如果上传后正文更新失败，文件仍属于该文档，CLI 会输出可复用的引用。重新读取文档并重新应用编辑，不要仅换成较新的修订号后重发相同正文。
+
 ## 聊天唤醒 [#chat-wakeups]
 
 `chat wakeup` 仅供聊天运行中的智能体使用，目标就是当前对话。不接受会话 ID，也不能从普通成员终端或任务运行中使用。用户入口见[稍后跟进](/chat#follow-up-later)。
@@ -410,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 
 | 命令 | 用途 |
 | --- | --- |
+| `doc` | 创建和更新知识库文档，上传归文档所有的文件 |
 | `issue` | 创建、更新、分配和搜索任务；管理评论、订阅、标签、属性、唤醒、时间线与执行记录 |
 | `project` | 管理项目、项目资源和项目使用的工作流 |
 | `inbox` | 读取和管理自己的通知：列出、标为已读、归档、稍后提醒 |
