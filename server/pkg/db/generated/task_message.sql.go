@@ -149,12 +149,15 @@ type CreateTaskMessagesRow struct {
 // this several times a second, and that durability wait — not CPU or I/O on
 // the rows — was most of its cost. The trade is that a database crash can
 // lose the most recent batches the server already acknowledged. That is
-// acceptable here, and nothing that decides a task's outcome reads these
-// rows: the transcript is a live log whose loss mode already exists (the
-// daemon does not retry this endpoint, so a failed request drops its batch),
-// subscribers received the rows through realtime events either way, and crash
-// recovery still keeps each batch all-or-nothing and the table consistent.
-// Any later synchronous commit on the server flushes these with it.
+// acceptable here: the transcript is a live log whose loss mode already
+// exists (the daemon does not retry this endpoint, so a failed request drops
+// its batch), subscribers received the rows through realtime events either
+// way, and crash recovery still keeps each batch all-or-nothing and the table
+// consistent. Any later synchronous commit on the server flushes these with
+// it. The one decision that reads these rows is chat cancellation, which
+// treats a task with no rows as having produced nothing and restores the
+// user's input as a draft; a turn whose only output was lost in a crash
+// settles that way too, the same as when the daemon's report never arrives.
 //
 // The rows arrive as parallel arrays rather than as one jsonb document, even
 // though a jsonb document is the tidier Go side. content and output routinely
