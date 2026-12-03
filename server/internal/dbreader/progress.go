@@ -24,10 +24,15 @@ const (
 
 // Each Aurora reader reports how far its page cache trailed the writer
 // (replica_lag_in_msec) as of last_update_timestamp, so it had applied every
-// commit up to their difference. The writer's own row carries
+// commit up to their difference. The row of the instance this connection is
+// on has a NULL last_update_timestamp (Aurora PostgreSQL 13.9 and later): its
+// lag is current, so it is taken as of now(). The writer's own row carries
 // MASTER_SESSION_ID. The earliest reader counts because a reader endpoint may
-// route a connection to any of them.
-const auroraCaughtUpSQL = `SELECT min(last_update_timestamp::timestamptz - replica_lag_in_msec * interval '1 millisecond') FROM aurora_replica_status() WHERE session_id <> 'MASTER_SESSION_ID'`
+// route a connection to any of them, and a reader without a lag leaves the
+// position unknown.
+const auroraCaughtUpSQL = `SELECT CASE WHEN count(*) > 0 AND count(replica_lag_in_msec) = count(*) ` +
+	`THEN min(COALESCE(last_update_timestamp::timestamptz, now()) - replica_lag_in_msec * interval '1 millisecond') END ` +
+	`FROM aurora_replica_status() WHERE session_id <> 'MASTER_SESSION_ID'`
 
 // A PostgreSQL streaming standby reports the commit time of the last
 // transaction it replayed. With an idle primary that trails the true position,
