@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -973,6 +974,11 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	util.EnsureHiddenConsole()
 
 	profile := resolveProfile(cmd)
+	launchdHandoff := runtime.GOOS == "darwin" && os.Getenv(daemonLaunchdHandoffEnv) == "1"
+	if launchdHandoff {
+		// The LaunchAgent opted this process in. Its tasks must not inherit it.
+		_ = os.Unsetenv(daemonLaunchdHandoffEnv)
+	}
 
 	// Keep an entry this process may itself have been launched from fresh:
 	// rewriting is idempotent, and it heals a stale executable path after a
@@ -1206,6 +1212,10 @@ func runDaemonForeground(cmd *cobra.Command) error {
 
 	// Check if the daemon needs to restart after a CLI update.
 	if restartBin := d.RestartBinary(); restartBin != "" {
+		if launchdHandoff {
+			logger.Info("handing off to LaunchAgent for the updated binary", "path", restartBin)
+			return errDaemonLaunchdHandoff
+		}
 		logger.Info("restarting daemon with updated binary", "path", restartBin)
 
 		// The successor will open daemon.log through its own rotating writer,
@@ -1227,8 +1237,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// would leave the runtime offline until the next reboot. Exit with
 		// the dedicated handoff status instead; the generated unit carries
 		// RestartForceExitStatus for it, so systemd restarts the new binary.
-		// Any other supervisor (launchd's process-group kill, no supervisor
-		// at all) keeps the portable spawn handoff below.
+		// Other launches keep the portable spawn handoff below.
 		if daemonUnderOwnSystemdUnit(profile) {
 			logger.Info("handing off to systemd for the updated binary",
 				"path", restartBin, "exit_code", daemonSystemdHandoffExitStatus)

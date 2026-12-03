@@ -85,6 +85,14 @@ const (
 // systemdUnitContent renders this constant into the unit.
 const daemonSystemdHandoffExitStatus = 42
 
+const (
+	daemonLaunchdHandoffExitStatus = 42
+	daemonLaunchdHandoffEnv        = "MULTICA_DAEMON_LAUNCHD_HANDOFF"
+	launchAgentSupervisorName      = "multica-daemon-launchd"
+)
+
+var errDaemonLaunchdHandoff = errors.New("restart daemon through LaunchAgent")
+
 // autostartState is the platform-agnostic view of one profile's boot
 // autostart entry: whether it is registered, under which mechanism, where the
 // registration lives, what command it launches, and whether Multica itself
@@ -580,10 +588,45 @@ func launchAgentLabel(profile string) string {
 	return "ai.multica.daemon." + autostartProfileSlug(profile)
 }
 
-// launchAgentPlistContent renders the LaunchAgent. RunAtLoad starts it at
-// login; there is deliberately no KeepAlive — `multica daemon stop` and
-// logout must stay authoritative, and launchd would otherwise fight them by
-// restarting the daemon forever.
+// The LaunchAgent starts a system shell so the replacement is spawned from
+// an executable that survives Homebrew cleanup. Only an update handoff opens
+// a retry window. A clean stop, including after a handoff, ends the job.
+const launchAgentSupervisor = `
+handoff_status=$1
+handoff_env=$2
+shift 2
+child=
+trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child"; fi; exit 0' TERM INT
+
+remaining=0
+while :; do
+    started=$(/bin/date +%s)
+    /usr/bin/env "$handoff_env=1" "$@" &
+    child=$!
+    wait "$child"
+    status=$?
+    child=
+
+    [ "$status" -ne 0 ] || exit 0
+    elapsed=$(( $(/bin/date +%s) - started ))
+    if [ "$status" -eq "$handoff_status" ] && { [ "$remaining" -eq 0 ] || [ "$elapsed" -ge 30 ]; }; then
+        remaining=3
+        continue
+    fi
+    if [ "$remaining" -eq 0 ] || [ "$elapsed" -ge 30 ]; then
+        exit "$status"
+    fi
+
+    remaining=$((remaining - 1))
+    diagnostic="Updated daemon ($*) exited with status $status. Retries remaining: $remaining."
+    printf '%s\n' "$diagnostic" >&2
+    /usr/bin/logger -t "$0" "$diagnostic"
+    [ "$remaining" -gt 0 ] || exit "$status"
+    /bin/sleep 2
+done
+`
+
+// launchAgentPlistContent renders a login job with an update-only retry policy.
 func launchAgentPlistContent(spec autostartSpec, label string) string {
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -594,7 +637,9 @@ func launchAgentPlistContent(spec autostartSpec, label string) string {
 	writePlistEntry(&b, autostartPlistMarkerKey, autostartPlistMarkerValue)
 	writePlistEntry(&b, "Label", label)
 	b.WriteString("\t<key>ProgramArguments</key>\n\t<array>\n")
-	for _, arg := range append([]string{spec.Exe}, spec.Args...) {
+	supervisor := []string{"/bin/sh", "-c", launchAgentSupervisor, launchAgentSupervisorName,
+		fmt.Sprint(daemonLaunchdHandoffExitStatus), daemonLaunchdHandoffEnv, spec.Exe}
+	for _, arg := range append(supervisor, spec.Args...) {
 		fmt.Fprintf(&b, "\t\t<string>%s</string>\n", xmlEscape(arg))
 	}
 	b.WriteString("\t</array>\n")
@@ -638,6 +683,14 @@ func autostartCommandDisplay(spec autostartSpec) string {
 // path a later refresh has not rewritten yet — rather than a freshly
 // resolved guess. The plist's only <array> is ProgramArguments.
 func launchAgentStoredCommand(content []byte) string {
+	args := launchAgentProgramArguments(content)
+	if len(args) >= 7 && args[0] == "/bin/sh" && args[1] == "-c" && args[3] == launchAgentSupervisorName {
+		args = args[6:]
+	}
+	return strings.Join(args, " ")
+}
+
+func launchAgentProgramArguments(content []byte) []string {
 	var doc struct {
 		Dict struct {
 			Arrays []struct {
@@ -646,9 +699,9 @@ func launchAgentStoredCommand(content []byte) string {
 		} `xml:"dict"`
 	}
 	if err := xml.Unmarshal(content, &doc); err != nil || len(doc.Dict.Arrays) == 0 {
-		return ""
+		return nil
 	}
-	return strings.Join(doc.Dict.Arrays[0].Strings, " ")
+	return doc.Dict.Arrays[0].Strings
 }
 
 // launchAgentManaged reports whether a plist at our path carries the

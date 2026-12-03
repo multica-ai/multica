@@ -3,13 +3,82 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestLaunchAgentUpdateHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		hasSuccessor bool
+		wantExit     int
+		wantFailures int
+	}{
+		{name: "recovers after first successor exits", hasSuccessor: true, wantFailures: 1},
+		{name: "stops retrying a missing successor", wantExit: 127, wantFailures: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			link := filepath.Join(root, "stable multica")
+			old := filepath.Join(root, "old")
+			successor := filepath.Join(root, "new")
+			marker := filepath.Join(root, "started")
+			// Simulate Homebrew replacing the stable link and deleting the old keg.
+			oldScript := `#!/bin/sh
+[ "$MULTICA_DAEMON_LAUNCHD_HANDOFF" = 1 ] || exit 10
+ln -sf "$SUCCESSOR" "$LINK" && rm "$OLD" || exit 11
+exit "$HANDOFF_STATUS"
+`
+			if err := os.WriteFile(old, []byte(oldScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(old, link); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hasSuccessor {
+				successorScript := `#!/bin/sh
+[ "$*" = "daemon start --foreground --profile launchd-test" ] || exit 12
+if [ ! -f "$MARKER" ]; then
+    touch "$MARKER"
+    exit 1
+fi
+printf 'successor came online and stopped cleanly\n'
+`
+				if err := os.WriteFile(successor, []byte(successorScript), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spec := autostartSpec{Exe: link, Args: autostartArgs("launchd-test")}
+			argv := launchAgentProgramArguments([]byte(launchAgentPlistContent(spec, "launchd-test")))
+			if len(argv) == 0 {
+				t.Fatal("LaunchAgent has no program arguments")
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin", "LINK="+link, "OLD="+old,
+				"SUCCESSOR="+successor, "MARKER="+marker, "HANDOFF_STATUS="+argv[4])
+			out, err := cmd.CombinedOutput()
+			if got := cmd.ProcessState.ExitCode(); got != tc.wantExit {
+				t.Fatalf("LaunchAgent exited %d, want %d (%v)\n%s", got, tc.wantExit, err, out)
+			}
+			if got := strings.Count(string(out), "Retries remaining:"); got != tc.wantFailures {
+				t.Fatalf("got %d failed attempts, want %d\n%s", got, tc.wantFailures, out)
+			}
+			if tc.hasSuccessor && !strings.Contains(string(out), "successor came online and stopped cleanly") {
+				t.Fatalf("successor did not finish cleanly:\n%s", out)
+			}
+		})
+	}
+}
 
 // TestLaunchAgentRoundTrip exercises the real LaunchAgent file mechanism
 // under a throwaway HOME. It calls the platform functions directly (not the
