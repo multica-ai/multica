@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // dispatchAllBatchFixtureTasks claims every queued fixture task so all three
@@ -138,9 +141,9 @@ func TestClaimTasksForRuntimesWithRecovery_LimitedToRecoveryRuntimes(t *testing.
 
 // Redelivery refreshes dispatched_at, so before GH #12028 a task whose
 // responses kept getting lost never aged into the dispatch timeout. Past the
-// delivery window, neither recovery path redelivers it and the sweeper fails it
-// with a visible reason; a live prepare lease (a daemon still preparing it) and
-// a pre-migration row with no first_dispatched_at are left alone.
+// delivery window neither recovery path redelivers it, and the sweeper fails
+// it with a visible reason once its latest delivery has also had the regular
+// dispatch timeout without a live prepare lease.
 func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	ctx := context.Background()
 	pool := newTaskClaimRacePool(t)
@@ -149,28 +152,24 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
 	dispatched := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
-	expired, leased, legacy := dispatched[0], dispatched[1], dispatched[2]
+	expired, recent, leased := dispatched[0], dispatched[1], dispatched[2]
 
-	window := DispatchDeliveryWindow + time.Minute
-	age := func(task db.AgentTaskQueue, sql string) {
+	const dispatchTimeout = 5 * time.Minute
+	age := func(task db.AgentTaskQueue, lastDelivery, lease time.Duration) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, sql, task.ID, window.Seconds()); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE agent_task_queue
+			SET dispatched_at = now() - make_interval(secs => $2),
+			    prepare_lease_expires_at = now() + make_interval(secs => $3),
+			    first_dispatched_at = now() - make_interval(secs => $4)
+			WHERE id = $1`,
+			task.ID, lastDelivery.Seconds(), lease.Seconds(), (DispatchDeliveryWindow + time.Minute).Seconds()); err != nil {
 			t.Fatalf("age task: %v", err)
 		}
 	}
-	// Last redelivered 2 minutes ago (past the 90s recovery window, lease
-	// expired) but first dispatched before the delivery window.
-	age(expired, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
-		prepare_lease_expires_at = now() - interval '1 minute',
-		first_dispatched_at = now() - make_interval(secs => $2) WHERE id = $1`)
-	age(leased, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
-		prepare_lease_expires_at = now() + interval '1 minute',
-		first_dispatched_at = now() - make_interval(secs => $2) WHERE id = $1`)
-	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
-		prepare_lease_expires_at = now() - interval '1 minute',
-		first_dispatched_at = NULL WHERE id = $1`, legacy.ID); err != nil {
-		t.Fatalf("age legacy task: %v", err)
-	}
+	// All three were first dispatched before the delivery window.
+	age(expired, dispatchTimeout+time.Minute, -time.Minute) // last delivery long ago, lease lapsed
+	age(recent, 70*time.Second, -time.Second)               // delivered 70s ago, lease just lapsed
+	age(leased, dispatchTimeout+time.Minute, time.Minute)   // a daemon is still preparing it
 
 	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
@@ -179,26 +178,171 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recovery claim: %v", err)
 	}
-	// Only the pre-migration row is still redeliverable (immediate recovery,
-	// then nothing left for the stale reclaim).
-	if want := taskIDStrings([]db.AgentTaskQueue{legacy}); !slices.Equal(taskIDStrings(got), want) {
-		t.Fatalf("recovered %v, want only the pre-migration row %v", taskIDStrings(got), want)
+	if len(got) != 0 {
+		t.Fatalf("redelivered %v past the delivery window, want none", taskIDStrings(got))
 	}
 
 	failed, err := svc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
 		DeliveryWindowSecs:        DispatchDeliveryWindow.Seconds(),
+		DispatchTimeoutSecs:       dispatchTimeout.Seconds(),
 		RuntimeStaleSecs:          RuntimeClaimFreshnessSeconds,
 		RuntimeReconnectGraceSecs: 600,
 	})
 	if err != nil {
 		t.Fatalf("fail undelivered: %v", err)
 	}
-	if len(failed) != 1 || failed[0].ID != expired.ID {
-		t.Fatalf("failed %v, want only the expired task %s", taskIDStrings(failed), util.UUIDToString(expired.ID))
+	// The sweep is not workspace-scoped: judge only this fixture's rows.
+	mine := map[pgtype.UUID]db.AgentTaskQueue{}
+	for _, task := range failed {
+		if task.ID == expired.ID || task.ID == recent.ID || task.ID == leased.ID {
+			mine[task.ID] = task
+		}
 	}
-	if failed[0].Status != "failed" || failed[0].FailureReason.String != "timeout" ||
-		failed[0].Error.String != "task could not be delivered to its runtime" {
-		t.Fatalf("failed row = status %q reason %q error %q", failed[0].Status, failed[0].FailureReason.String, failed[0].Error.String)
+	row, ok := mine[expired.ID]
+	if len(mine) != 1 || !ok {
+		t.Fatalf("failed fixture rows %v, want only the expired task %s", taskIDStrings(failed), util.UUIDToString(expired.ID))
+	}
+	if row.Status != "failed" || row.FailureReason.String != "timeout" ||
+		row.Error.String != "task could not be delivered to its runtime" {
+		t.Fatalf("failed row = status %q reason %q error %q", row.Status, row.FailureReason.String, row.Error.String)
+	}
+}
+
+// A claim generation returned to the queue starts a fresh delivery window, and
+// a dispatch written without first_dispatched_at (an older server's claim during
+// a rolling deploy) keeps the pre-column behavior instead of inheriting a
+// previous generation's time.
+func TestFirstDispatchedAt_ResetOnRequeueAndOldClaim(t *testing.T) {
+	ctx := context.Background()
+	pool := newTaskClaimRacePool(t)
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+
+	rt1, rt2 := batchClaimFixture(t, ctx, pool)
+	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
+	dispatched := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
+	task := dispatched[0]
+
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET first_dispatched_at = now() - make_interval(secs => $2) WHERE id = $1`,
+		task.ID, (DispatchDeliveryWindow + time.Minute).Seconds()); err != nil {
+		t.Fatalf("age first dispatch: %v", err)
+	}
+	task, err := svc.Queries.GetAgentTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	requeued, err := svc.RequeueTaskAfterClaimFailure(ctx, task)
+	if err != nil {
+		t.Fatalf("requeue: %v", err)
+	}
+	if requeued.FirstDispatchedAt.Valid {
+		t.Fatalf("requeued task kept first_dispatched_at %v", requeued.FirstDispatchedAt.Time)
+	}
+
+	// The claim statement an older server runs: it never writes the column.
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue
+		SET status = 'dispatched', dispatched_at = now() - interval '2 minutes',
+		    prepare_lease_expires_at = now() - interval '1 minute'
+		WHERE id = $1`, task.ID); err != nil {
+		t.Fatalf("old-server claim: %v", err)
+	}
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+		RuntimeIDs:  ids,
+		HeldTaskIDs: []pgtype.UUID{dispatched[1].ID, dispatched[2].ID},
+	})
+	if err != nil {
+		t.Fatalf("recovery claim: %v", err)
+	}
+	if want := taskIDStrings([]db.AgentTaskQueue{task}); !slices.Equal(taskIDStrings(got), want) {
+		t.Fatalf("recovered %v, want the old-server dispatch %v to stay redeliverable", taskIDStrings(got), want)
+	}
+}
+
+// A recovery claim reports what the daemon holds; the time-based reclaim in the
+// same claim must not hand one of those back just because its prepare lease
+// lapsed, or the daemon would get a second generation of a task it is running.
+func TestClaimTasksForRuntimesWithRecovery_StaleReclaimSkipsHeldTasks(t *testing.T) {
+	ctx := context.Background()
+	pool := newTaskClaimRacePool(t)
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+
+	rt1, rt2 := batchClaimFixture(t, ctx, pool)
+	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
+	dispatched := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
+		prepare_lease_expires_at = now() - interval '1 second' WHERE id = ANY($1)`,
+		[]pgtype.UUID{dispatched[0].ID, dispatched[1].ID, dispatched[2].ID}); err != nil {
+		t.Fatalf("age tasks: %v", err)
+	}
+
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+		RuntimeIDs:  ids,
+		HeldTaskIDs: []pgtype.UUID{dispatched[0].ID, dispatched[1].ID, dispatched[2].ID},
+	})
+	if err != nil {
+		t.Fatalf("recovery claim: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("recovery claim returned held tasks %v", taskIDStrings(got))
+	}
+	// Without the report the same rows are ordinary stale-reclaim candidates.
+	got, _, err = svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	if err != nil {
+		t.Fatalf("plain claim: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("plain claim reclaimed %d tasks, want 3", len(got))
+	}
+}
+
+// A handler still finalizing a claim generation that has since been redelivered
+// must not mint a token for it: its response is stale.
+func TestFinalizeTaskClaim_RejectsSupersededGeneration(t *testing.T) {
+	ctx := context.Background()
+	pool := newTaskClaimRacePool(t)
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+
+	rt1, rt2 := batchClaimFixture(t, ctx, pool)
+	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
+	dispatched := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
+	stale := dispatched[0]
+
+	redelivered, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+		RuntimeIDs:  ids,
+		HeldTaskIDs: []pgtype.UUID{dispatched[1].ID, dispatched[2].ID},
+	})
+	if err != nil || len(redelivered) != 1 || redelivered[0].ID != stale.ID {
+		t.Fatalf("redelivery = %v, err %v; want %s", taskIDStrings(redelivered), err, util.UUIDToString(stale.ID))
+	}
+
+	var workspaceID, ownerID pgtype.UUID
+	if err := pool.QueryRow(ctx, `SELECT workspace_id, owner_id FROM agent WHERE id = $1`, stale.AgentID).Scan(&workspaceID, &ownerID); err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	token := func(hash string) db.CreateTaskTokenParams {
+		return db.CreateTaskTokenParams{
+			ID:          dbid.NewV7(),
+			TokenHash:   hash,
+			TaskID:      stale.ID,
+			AgentID:     stale.AgentID,
+			WorkspaceID: workspaceID,
+			UserID:      ownerID,
+			ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		}
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM task_token WHERE task_id = $1`, stale.ID) })
+
+	if _, err := svc.FinalizeTaskClaim(ctx, stale, token(fmt.Sprintf("stale-%d", time.Now().UnixNano())), nil, false, nil, nil); !errors.Is(err, ErrClaimGenerationSuperseded) {
+		t.Fatalf("finalize of the superseded generation: err = %v, want ErrClaimGenerationSuperseded", err)
+	}
+	var tokens int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM task_token WHERE task_id = $1`, stale.ID).Scan(&tokens); err != nil {
+		t.Fatalf("count tokens: %v", err)
+	}
+	if tokens != 0 {
+		t.Fatalf("superseded finalize left %d task tokens, want 0", tokens)
+	}
+	if _, err := svc.FinalizeTaskClaim(ctx, redelivered[0], token(fmt.Sprintf("current-%d", time.Now().UnixNano())), nil, false, nil, nil); err != nil {
+		t.Fatalf("finalize of the current generation: %v", err)
 	}
 }
 

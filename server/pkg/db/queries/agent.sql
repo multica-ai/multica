@@ -983,6 +983,19 @@ WHERE id = @task_id
   AND started_at IS NULL
   AND dispatched_at = @dispatched_at;
 
+-- name: LockTaskClaimGeneration :one
+-- Claim finalization holds this row lock while it mints the task token, so a
+-- late handler for a superseded claim generation (the task was redelivered,
+-- requeued, or started since) cannot deliver a token for it. FOR SHARE blocks
+-- a concurrent redelivery's UPDATE until the finalize commits.
+SELECT id FROM agent_task_queue
+WHERE id = @task_id
+  AND runtime_id = @runtime_id
+  AND status = 'dispatched'
+  AND started_at IS NULL
+  AND dispatched_at = @dispatched_at
+FOR SHARE;
+
 -- name: RequeueAgentTaskAfterClaimFailure :one
 -- Claim finalization (task token + optional comment receipt) failed before any
 -- response bytes were written. Return only that exact claim generation to the
@@ -1001,6 +1014,7 @@ UPDATE agent_task_queue AS task
 SET status = 'queued',
     runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
+    first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     delivered_comment_ids = '{}'
 FROM enqueue_agent
@@ -1071,7 +1085,9 @@ RETURNING *;
 -- it hosts without one query per runtime. Same eligibility as the singular
 -- query (dispatched, never started, past the recovery window, expired/absent
 -- prepare lease, inside the delivery window) and the same dispatched_at
--- refresh; only the runtime filter
+-- refresh. @exclude_task_ids (NULL = none) skips tasks the requesting daemon
+-- reported holding, so a recovery claim never hands one back through this
+-- path after its lease lapsed; only the runtime filter
 -- (= ANY) and the LIMIT (max_tasks instead of 1) differ.
 -- MATERIALIZED pins the candidate set so nested-loop rescans cannot exceed
 -- max_tasks.
@@ -1080,6 +1096,7 @@ WITH candidates AS MATERIALIZED (
     WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
       AND atq.status = 'dispatched'
       AND atq.started_at IS NULL
+      AND NOT (atq.id = ANY(COALESCE(@exclude_task_ids::uuid[], '{}'::uuid[])))
       AND atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
       AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
       AND (atq.first_dispatched_at IS NULL
@@ -1175,10 +1192,10 @@ RETURNING *;
 -- Fails a dispatched task that has not reached its daemon within the delivery
 -- window since it was first dispatched (GH #12028). Reclaim stops redelivering
 -- such a task, so without this it would sit dispatched with no visible reason.
--- A live prepare lease means a daemon holds the task and is still preparing it,
--- so those rows are left alone; the runtime clause matches the dispatched
--- branch of FailStaleTasks so a briefly disconnected runtime keeps its
--- reconnect grace. Rows with NULL first_dispatched_at (dispatched before the
+-- The latest delivery keeps the same budget as the dispatched branch of
+-- FailStaleTasks (dispatch timeout, live prepare lease, runtime reconnect
+-- grace), so a task delivered near the end of the window can still start; this
+-- query only differs in the reason it records, and the sweeper runs it first. Rows with NULL first_dispatched_at (dispatched before the
 -- column existed) are left to FailStaleTasks.
 UPDATE agent_task_queue
 SET status = 'failed', completed_at = now(),
@@ -1188,6 +1205,7 @@ SET status = 'failed', completed_at = now(),
 WHERE status = 'dispatched'
   AND started_at IS NULL
   AND first_dispatched_at < now() - make_interval(secs => @delivery_window_secs::double precision)
+  AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
   AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
   AND (
     runtime_id IS NULL

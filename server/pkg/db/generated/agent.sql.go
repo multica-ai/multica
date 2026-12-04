@@ -4175,6 +4175,7 @@ SET status = 'failed', completed_at = now(),
 WHERE status = 'dispatched'
   AND started_at IS NULL
   AND first_dispatched_at < now() - make_interval(secs => $1::double precision)
+  AND dispatched_at < now() - make_interval(secs => $2::double precision)
   AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
   AND (
     runtime_id IS NULL
@@ -4189,10 +4190,10 @@ WHERE status = 'dispatched'
           (
             r.status = 'online'
             AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => $2::double precision)
+                now() - make_interval(secs => $3::double precision)
           )
           OR COALESCE(r.last_seen_at, r.updated_at) <
-             now() - make_interval(secs => $3::double precision)
+             now() - make_interval(secs => $4::double precision)
         )
     )
   )
@@ -4201,6 +4202,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 
 type FailUndeliveredDispatchedTasksParams struct {
 	DeliveryWindowSecs        float64 `json:"delivery_window_secs"`
+	DispatchTimeoutSecs       float64 `json:"dispatch_timeout_secs"`
 	RuntimeStaleSecs          float64 `json:"runtime_stale_secs"`
 	RuntimeReconnectGraceSecs float64 `json:"runtime_reconnect_grace_secs"`
 }
@@ -4208,13 +4210,18 @@ type FailUndeliveredDispatchedTasksParams struct {
 // Fails a dispatched task that has not reached its daemon within the delivery
 // window since it was first dispatched (GH #12028). Reclaim stops redelivering
 // such a task, so without this it would sit dispatched with no visible reason.
-// A live prepare lease means a daemon holds the task and is still preparing it,
-// so those rows are left alone; the runtime clause matches the dispatched
-// branch of FailStaleTasks so a briefly disconnected runtime keeps its
-// reconnect grace. Rows with NULL first_dispatched_at (dispatched before the
+// The latest delivery keeps the same budget as the dispatched branch of
+// FailStaleTasks (dispatch timeout, live prepare lease, runtime reconnect
+// grace), so a task delivered near the end of the window can still start; this
+// query only differs in the reason it records, and the sweeper runs it first. Rows with NULL first_dispatched_at (dispatched before the
 // column existed) are left to FailStaleTasks.
 func (q *Queries) FailUndeliveredDispatchedTasks(ctx context.Context, arg FailUndeliveredDispatchedTasksParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, failUndeliveredDispatchedTasks, arg.DeliveryWindowSecs, arg.RuntimeStaleSecs, arg.RuntimeReconnectGraceSecs)
+	rows, err := q.db.Query(ctx, failUndeliveredDispatchedTasks,
+		arg.DeliveryWindowSecs,
+		arg.DispatchTimeoutSecs,
+		arg.RuntimeStaleSecs,
+		arg.RuntimeReconnectGraceSecs,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -7760,6 +7767,33 @@ func (q *Queries) LockAgentTaskStartClaim(ctx context.Context, arg LockAgentTask
 	return i, err
 }
 
+const lockTaskClaimGeneration = `-- name: LockTaskClaimGeneration :one
+SELECT id FROM agent_task_queue
+WHERE id = $1
+  AND runtime_id = $2
+  AND status = 'dispatched'
+  AND started_at IS NULL
+  AND dispatched_at = $3
+FOR SHARE
+`
+
+type LockTaskClaimGenerationParams struct {
+	TaskID       pgtype.UUID        `json:"task_id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+}
+
+// Claim finalization holds this row lock while it mints the task token, so a
+// late handler for a superseded claim generation (the task was redelivered,
+// requeued, or started since) cannot deliver a token for it. FOR SHARE blocks
+// a concurrent redelivery's UPDATE until the finalize commits.
+func (q *Queries) LockTaskClaimGeneration(ctx context.Context, arg LockTaskClaimGenerationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockTaskClaimGeneration, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const markAgentTaskWaitingLocalDirectory = `-- name: MarkAgentTaskWaitingLocalDirectory :one
 UPDATE agent_task_queue
 SET status = 'waiting_local_directory',
@@ -8954,10 +8988,11 @@ WITH candidates AS MATERIALIZED (
     WHERE atq.runtime_id = ANY($2::uuid[])
       AND atq.status = 'dispatched'
       AND atq.started_at IS NULL
-      AND atq.dispatched_at < now() - make_interval(secs => $3::double precision)
+      AND NOT (atq.id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+      AND atq.dispatched_at < now() - make_interval(secs => $4::double precision)
       AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
       AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => $4::double precision))
+           OR atq.first_dispatched_at >= now() - make_interval(secs => $5::double precision))
       AND EXISTS (
           -- Keep the dispatched-reclaim owner fence intentionally stricter
           -- than the queued claim carve-out below.
@@ -8980,10 +9015,10 @@ WITH candidates AS MATERIALIZED (
             )
             AND r.status = 'online'
             AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => $5::double precision)
+                now() - make_interval(secs => $6::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT $6::int
+    LIMIT $7::int
     FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_task_queue
@@ -8996,6 +9031,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 type ReclaimStaleDispatchedTasksForRuntimesParams struct {
 	PrepareLeaseSecs   float64       `json:"prepare_lease_secs"`
 	RuntimeIds         []pgtype.UUID `json:"runtime_ids"`
+	ExcludeTaskIds     []pgtype.UUID `json:"exclude_task_ids"`
 	ClaimRecoverySecs  float64       `json:"claim_recovery_secs"`
 	DeliveryWindowSecs float64       `json:"delivery_window_secs"`
 	RuntimeStaleSecs   float64       `json:"runtime_stale_secs"`
@@ -9008,7 +9044,9 @@ type ReclaimStaleDispatchedTasksForRuntimesParams struct {
 // it hosts without one query per runtime. Same eligibility as the singular
 // query (dispatched, never started, past the recovery window, expired/absent
 // prepare lease, inside the delivery window) and the same dispatched_at
-// refresh; only the runtime filter
+// refresh. @exclude_task_ids (NULL = none) skips tasks the requesting daemon
+// reported holding, so a recovery claim never hands one back through this
+// path after its lease lapsed; only the runtime filter
 // (= ANY) and the LIMIT (max_tasks instead of 1) differ.
 // MATERIALIZED pins the candidate set so nested-loop rescans cannot exceed
 // max_tasks.
@@ -9016,6 +9054,7 @@ func (q *Queries) ReclaimStaleDispatchedTasksForRuntimes(ctx context.Context, ar
 	rows, err := q.db.Query(ctx, reclaimStaleDispatchedTasksForRuntimes,
 		arg.PrepareLeaseSecs,
 		arg.RuntimeIds,
+		arg.ExcludeTaskIds,
 		arg.ClaimRecoverySecs,
 		arg.DeliveryWindowSecs,
 		arg.RuntimeStaleSecs,
@@ -9517,6 +9556,7 @@ UPDATE agent_task_queue AS task
 SET status = 'queued',
     runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
+    first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     delivered_comment_ids = '{}'
 FROM enqueue_agent

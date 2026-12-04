@@ -5,9 +5,10 @@
 -- getting lost was therefore redelivered forever and never reached the
 -- dispatch timeout.
 --
--- Written only by ClaimAgentTask (queued -> dispatched); redelivery leaves it
--- alone. Reclaim stops redelivering once it is older than the delivery window,
--- and the sweeper fails such a task with a reason the user can see.
+-- Set by ClaimAgentTask (queued -> dispatched) and cleared when a claim is
+-- returned to the queue; redelivery leaves it alone. Reclaim stops
+-- redelivering once it is older than the delivery window, and the sweeper fails
+-- such a task with a reason the user can see.
 --
 -- Nullable, no default: metadata-only ADD COLUMN, no table rewrite. NULL on rows
 -- dispatched before this migration means "unknown", and every reader treats it

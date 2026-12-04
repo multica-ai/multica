@@ -4233,6 +4233,11 @@ func (e *ClaimDeliveryAuthzError) Error() string {
 // identity fields from the locked rows before the token is inserted. It
 // returns a *ClaimDeliveryAuthzError to reject delivery (every other error
 // rolls the claim back like any other finalize failure).
+// ErrClaimGenerationSuperseded is returned by FinalizeTaskClaim when the task
+// was redelivered, requeued, or started after this claim generation was taken,
+// so this handler's response is stale and must not carry a token.
+var ErrClaimGenerationSuperseded = errors.New("task claim generation superseded")
+
 func (s *TaskService) FinalizeTaskClaim(
 	ctx context.Context,
 	task db.AgentTaskQueue,
@@ -4252,6 +4257,18 @@ func (s *TaskService) FinalizeTaskClaim(
 			if err := authorize(qtx, &token); err != nil {
 				return fmt.Errorf("authorize claim delivery: %w", err)
 			}
+		}
+		// Taken after authorize so the agent row is still locked before the
+		// task row, the order the comment-receipt CAS below already uses.
+		if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
+			TaskID:       task.ID,
+			RuntimeID:    task.RuntimeID,
+			DispatchedAt: task.DispatchedAt,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrClaimGenerationSuperseded
+			}
+			return fmt.Errorf("lock task claim generation: %w", err)
 		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)
@@ -4471,6 +4488,13 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		s.NotifyTaskEnqueued(ctx, task)
 	}
 
+	// A recovering daemon told us what it holds; step 2 must not hand any of
+	// it back either, even when its prepare lease has lapsed.
+	var heldTaskIDs []pgtype.UUID
+	if recovery != nil {
+		heldTaskIDs = recovery.HeldTaskIDs
+	}
+
 	// 2a. Redeliver what the daemon reports it never received. Not gated by
 	// ReclaimCheck: the daemon only asks after a claim whose response it may
 	// have lost, so this UPDATE runs once per such event, not per poll. Its
@@ -4523,6 +4547,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		reclaimCheckAfter = time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		reclaimed, err = s.Queries.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
 			RuntimeIds:         uniqueIDs,
+			ExcludeTaskIds:     heldTaskIDs,
 			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
