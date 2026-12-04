@@ -30,6 +30,7 @@ export interface ConnectionContext {
   epoch?: string;
   /** When the last ticket this connection showed expires, in ms. */
   expiresAt: number;
+  ticketIssuedAt: number;
   /** Set once the connection is asked for a fresh ticket: when it is closed
    *  unless one arrives. */
   dueBy?: number;
@@ -230,6 +231,7 @@ export function createCollabServer(
         connectionId,
         epoch,
         expiresAt: verified.expiresAt * 1000,
+        ticketIssuedAt: verified.issuedAt,
       };
     },
 
@@ -256,7 +258,16 @@ export function createCollabServer(
         throw reauthenticate("ticket is for another connection");
       }
       if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
-      if (verified.readOnly) connection.readOnly = true;
+      // Follow the newest verified ticket in both directions. When two
+      // tickets share a timestamp, keep the stricter permission.
+      if (
+        verified.issuedAt < context.ticketIssuedAt ||
+        (verified.issuedAt === context.ticketIssuedAt && connection.readOnly && !verified.readOnly)
+      ) {
+        return;
+      }
+      connection.readOnly = verified.readOnly;
+      context.ticketIssuedAt = verified.issuedAt;
       context.expiresAt = verified.expiresAt * 1000;
       context.dueBy = undefined;
     },

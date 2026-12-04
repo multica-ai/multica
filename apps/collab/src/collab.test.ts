@@ -871,6 +871,39 @@ describe("access after joining", () => {
     provider.startSync();
     await waitFor(() => provider.isSynced);
   });
+
+  it("updates the same connection when a renewed ticket changes edit access", async () => {
+    resetDoc("Hello");
+    let issuedAt = Date.now();
+    let readOnly = true;
+    const provider = new HocuspocusProvider({
+      url: accessUrl,
+      name: NAME,
+      document: new Y.Doc(),
+      token: () => signTicket(
+        { document: NAME, workspaceId: "ws", actor: ada, readOnly, issuedAt, expiresAt: Math.floor(Date.now() / 1000) + 60 },
+        SECRET,
+      ),
+    });
+    providers.push(provider);
+    await waitFor(() => provider.isSynced);
+    const connection = () => access.server.hocuspocus.documents.get(NAME)?.getConnections()[0];
+    const joined = connection();
+    expect(joined?.readOnly).toBe(true);
+
+    readOnly = false;
+    issuedAt += 1;
+    await provider.sendToken();
+    await waitFor(() => connection()?.readOnly === false);
+    expect(connection()).toBe(joined);
+
+    readOnly = true;
+    issuedAt += 1;
+    await provider.sendToken();
+    await waitFor(() => connection()?.readOnly === true);
+    expect(connection()).toBe(joined);
+    expect(provider.isSynced).toBe(true);
+  });
 });
 
 describe("capacity", () => {
