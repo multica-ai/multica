@@ -10,9 +10,11 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -1111,16 +1113,25 @@ func formatGitHubPRReviewComment(sig ghPRReviewSignal, prURL string, circuitBrea
 	if circuitBreakerPaused {
 		banner = prReviewPauseBanner
 	}
-	const truncatedMarker = "\n\n_(truncated)_"
-	maxBodyBytes := maxCommentContentBytes - len(banner)
-	if len(bodyOut) > maxBodyBytes {
-		budget := maxBodyBytes - len(truncatedMarker)
-		if budget < 0 {
-			budget = 0
-		}
-		bodyOut = truncateUTF8Bytes(bodyOut, budget) + truncatedMarker
+	return fitGitHubPRReviewComment(bodyOut, banner)
+}
+
+const prReviewTruncatedMarker = "\n\n_(truncated)_"
+
+// fitGitHubPRReviewComment keeps a system-written review comment inside
+// fieldlimit.CommentContentMaxChars. That character cap replaced the old
+// 64 KiB byte limit. The pause banner stays whole at the end.
+func fitGitHubPRReviewComment(body, banner string) string {
+	bannerChars := utf8.RuneCountInString(banner)
+	bodyBudget := fieldlimit.CommentContentMaxChars - bannerChars
+	if len(body) <= bodyBudget || utf8.RuneCountInString(body) <= bodyBudget {
+		return body + banner
 	}
-	return bodyOut + banner
+	keep := bodyBudget - utf8.RuneCountInString(prReviewTruncatedMarker)
+	if keep < 0 {
+		keep = 0
+	}
+	return truncateUTF8Runes(body, keep) + prReviewTruncatedMarker + banner
 }
 
 func markdownCodeFence(body string) string {
@@ -1162,12 +1173,16 @@ func trimDiffHunk(hunk string, maxLines int) string {
 	return strings.Join(lines, "\n")
 }
 
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
+func truncateUTF8Runes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
 	}
-	for maxBytes > 0 && (s[maxBytes]&0xC0) == 0x80 {
-		maxBytes--
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
 	}
-	return s[:maxBytes]
+	return s
 }

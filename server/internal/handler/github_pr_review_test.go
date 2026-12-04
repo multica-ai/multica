@@ -14,8 +14,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -1205,11 +1207,14 @@ func TestFormatGitHubPRReviewComment_TruncationAndDynamicFence(t *testing.T) {
 		filePath:   "apps/docs/guide.mdx",
 		endLine:    15,
 		diffHunk:   "@@ -1,3 +1,5 @@\n+```go\n+fmt.Println(\"hi\")\n+```",
-		body:       strings.Repeat("x", maxCommentContentBytes+4096),
+		body:       strings.Repeat("x", fieldlimit.CommentContentMaxChars+4096),
 	}
 	out := formatGitHubPRReviewComment(sig, "https://github.com/Acme/Docs/pull/42", true)
-	if len(out) > maxCommentContentBytes {
-		t.Fatalf("formatted comment exceeded maxCommentContentBytes: len=%d max=%d", len(out), maxCommentContentBytes)
+	if n := utf8.RuneCountInString(out); n > fieldlimit.CommentContentMaxChars {
+		t.Fatalf("formatted comment exceeded CommentContentMaxChars: len=%d max=%d", n, fieldlimit.CommentContentMaxChars)
+	}
+	if err := fieldlimit.CheckCommentContent(out, ""); err != nil {
+		t.Fatalf("formatted comment rejected by comment limit: %v", err)
 	}
 	if !strings.Contains(out, "````diff\n") || !strings.Contains(out, "\n````\n") {
 		t.Fatalf("expected 4-backtick dynamic diff fence around triple-backtick hunk, got prefix:\n%s", out[:min(len(out), 400)])
@@ -1219,5 +1224,20 @@ func TestFormatGitHubPRReviewComment_TruncationAndDynamicFence(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, prReviewPauseBanner) {
 		t.Fatalf("expected oversized paused review comment to preserve full pause banner at end")
+	}
+
+	wide := formatGitHubPRReviewComment(ghPRReviewSignal{
+		eventType:  ghEventPullRequestReviewComment,
+		repoOwner:  "Acme",
+		repoName:   "Docs",
+		prNumber:   42,
+		actorLogin: "reviewer",
+		body:       strings.Repeat("界", fieldlimit.CommentContentMaxChars+10),
+	}, "https://github.com/Acme/Docs/pull/42", false)
+	if err := fieldlimit.CheckCommentContent(wide, ""); err != nil {
+		t.Fatalf("CJK review comment rejected by comment limit: %v", err)
+	}
+	if !utf8.ValidString(wide) || !strings.Contains(wide, prReviewTruncatedMarker) {
+		t.Fatalf("CJK review comment must stay valid UTF-8 and mark the cut")
 	}
 }
