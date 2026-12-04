@@ -1181,3 +1181,69 @@ func assertAccountDeletionParked(t *testing.T, userID, ws string) db.AccountDele
 	}
 	return row
 }
+
+// The cleanup settles who is in a confirmed workspace right before deleting
+// anything in it, against joins under way: a join through a share link, or
+// any other member insert, that commits while the cleanup is deciding is
+// seen, and the workspace is handed over instead of deleted with the work.
+func TestAccountDeletionCleanupWaitsForAJoinBeforeDeleting(t *testing.T) {
+	for _, viaLink := range []bool{true, false} {
+		name := "member insert"
+		if viaLink {
+			name = "share link"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			userID, _ := newDeletionTestUser(t, "")
+			ws := dbfx.Workspace(t, "Joined late", "account-deletion-joined-late-"+uuid.NewString()[:8])
+			dbfx.Member(t, ws, userID, "owner")
+			dbfx.Cleanup(t, `DELETE FROM workspace_share_link WHERE workspace_id = $1`, ws)
+			link := dbfx.Insert(t, "workspace_share_link", testutil.Cols{
+				"workspace_id": ws, "code": "acct-del-" + uuid.NewString(), "created_by": userID, "role": "member",
+			})
+			joiner := dbfx.User(t, "Joiner", "account-deletion-late-joiner-"+uuid.NewString()[:8]+"@example.test")
+			dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner)
+			deletion := commitTestDeletion(t, userID, accountDeletionReport{PlannedWorkspaceDeletes: []string{ws}})
+
+			join, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer join.Rollback(ctx)
+			if viaLink {
+				if _, err := testHandler.Queries.WithTx(join).ClaimShareLinkByID(ctx, parseUUID(link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := join.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, joiner); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
+			}()
+			time.Sleep(300 * time.Millisecond)
+			if err := join.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("cleanup did not finish")
+			}
+
+			if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 1 {
+				t.Fatal("the workspace was deleted with the joiner in it")
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, ws, joiner); n != 1 {
+				t.Fatal("the joiner should take the workspace over")
+			}
+			row, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+			if row.Status != "completed" {
+				t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+			}
+		})
+	}
+}

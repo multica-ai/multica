@@ -700,37 +700,14 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 
 	// Close the ways into the workspaces to delete, so nobody joins one
 	// between this commit and the cleanup (which can be days when a
-	// subscription holds it). A join already under way holds its share link
-	// or invitation, so these wait for it; the count after them then sees
-	// its member, and the deletion goes back to the person.
+	// subscription holds it). A join already under way that has someone
+	// in by now sends the deletion back to the person.
 	for _, id := range report.PlannedWorkspaceDeletes {
-		wsID := parseUUID(id)
-		if err := qtx.DeactivateWorkspaceShareLinks(ctx, wsID); err != nil {
-			return out, err
-		}
-		into, err := qtx.ListPendingInvitationsIntoWorkspace(ctx, wsID)
+		members, revoked, err := h.closeWorkspaceToJoins(ctx, qtx, parseUUID(id), false)
 		if err != nil {
 			return out, err
 		}
-		for _, inv := range into {
-			rows, err := qtx.RevokeInvitation(ctx, inv.ID)
-			if err != nil {
-				return out, err
-			}
-			if rows == 0 {
-				continue
-			}
-			if h.seatCapacityEnabled() {
-				if err := enqueueCapacityRelease(ctx, qtx, uuid.UUID(inv.WorkspaceID.Bytes), uuid.UUID(inv.ID.Bytes)); err != nil {
-					return out, err
-				}
-			}
-			out.revokedInvitations = append(out.revokedInvitations, revokedInvitation{ID: inv.ID, WorkspaceID: inv.WorkspaceID, InviteeUserID: inv.InviteeUserID})
-		}
-		members, err := qtx.CountWorkspaceMembers(ctx, wsID)
-		if err != nil {
-			return out, err
-		}
+		out.revokedInvitations = append(out.revokedInvitations, revoked...)
 		if members > 1 {
 			return out, errAccountDeletionPlanChanged
 		}
@@ -808,15 +785,67 @@ func (h *Handler) afterAccountDeletionCommit(ctx context.Context, userID string,
 		"user_id":       userID,
 		"workspace_ids": commit.workspaceIDs,
 	})
-	for _, inv := range commit.revokedInvitations {
+	h.publishRevokedInvitations(ctx, userID, commit.revokedInvitations)
+}
+
+// publishRevokedInvitations runs what follows the commit of revoked
+// invitations: seat capacity settles and the invitation:revoked events.
+func (h *Handler) publishRevokedInvitations(ctx context.Context, actorID string, invitations []revokedInvitation) {
+	for _, inv := range invitations {
 		if h.seatCapacityEnabled() {
 			h.compensateCapacityIntent(ctx, uuid.UUID(inv.ID.Bytes))
 		}
-		h.publish(protocol.EventInvitationRevoked, uuidToString(inv.WorkspaceID), "member", userID, map[string]any{
+		h.publish(protocol.EventInvitationRevoked, uuidToString(inv.WorkspaceID), "member", actorID, map[string]any{
 			"invitation_id":   uuidToString(inv.ID),
 			"invitee_user_id": uuidToPtr(inv.InviteeUserID),
 		})
 	}
+}
+
+// closeWorkspaceToJoins deactivates a workspace's share links and revokes the
+// invitations still open into it, then counts its members, in the caller's
+// transaction. Those are the only ways in (JoinByShareLink, AcceptInvitation),
+// and each join holds its link or invitation row from claiming it to
+// committing its member, so these writes wait for every join under way and
+// the count includes it; no join can start after them. With lockWorkspace the
+// workspace row is locked FOR UPDATE before counting, which also waits for
+// any other member insert (it takes a key-share lock on the row through the
+// member foreign key). The row is locked after the links and invitations, the
+// order the joins take them in.
+func (h *Handler) closeWorkspaceToJoins(ctx context.Context, qtx *db.Queries, wsID pgtype.UUID, lockWorkspace bool) (int64, []revokedInvitation, error) {
+	if err := qtx.DeactivateWorkspaceShareLinks(ctx, wsID); err != nil {
+		return 0, nil, err
+	}
+	into, err := qtx.ListPendingInvitationsIntoWorkspace(ctx, wsID)
+	if err != nil {
+		return 0, nil, err
+	}
+	var revoked []revokedInvitation
+	for _, inv := range into {
+		rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if rows == 0 {
+			continue
+		}
+		if h.seatCapacityEnabled() {
+			if err := enqueueCapacityRelease(ctx, qtx, uuid.UUID(inv.WorkspaceID.Bytes), uuid.UUID(inv.ID.Bytes)); err != nil {
+				return 0, nil, err
+			}
+		}
+		revoked = append(revoked, revokedInvitation{ID: inv.ID, WorkspaceID: inv.WorkspaceID, InviteeUserID: inv.InviteeUserID})
+	}
+	if lockWorkspace {
+		if _, err := qtx.LockWorkspaceForDelete(ctx, wsID); err != nil {
+			return 0, nil, err
+		}
+	}
+	members, err := qtx.CountWorkspaceMembers(ctx, wsID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return members, revoked, nil
 }
 
 // accountDeletionRequestedVia records which client asked, for the audit row.

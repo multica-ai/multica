@@ -212,10 +212,19 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 	for _, ws := range workspaces {
 		wsID := uuidToString(ws.WorkspaceID)
 		// The deletion closed the ways in when it committed, so a confirmed
-		// workspace should still be the account's alone. If someone is in
-		// it anyway, their work is not deleted with it: it is handed over
-		// like any other workspace.
-		if planned[wsID] && ws.MemberCount <= 1 {
+		// workspace should still be the account's alone. That is settled
+		// again right before anything in it is deleted, against joins under
+		// way; if someone is in it, their work is not deleted with it: it is
+		// handed over like any other workspace.
+		alone := false
+		if planned[wsID] {
+			members, err := h.closeConfirmedWorkspace(ctx, userID, ws.WorkspaceID)
+			if err != nil {
+				return fmt.Errorf("close workspace %s: %w", wsID, err)
+			}
+			alone = members <= 1
+		}
+		if alone {
 			// The same rule as deleting a workspace, checked again right
 			// before its data goes: it may have been subscribed to since
 			// the deletion committed.
@@ -249,6 +258,27 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 		report.WorkspacesLeft = append(report.WorkspacesLeft, wsID)
 	}
 	return nil
+}
+
+// closeConfirmedWorkspace closes a workspace confirmed for deletion to joins
+// again and counts its members once every join under way has finished; see
+// closeWorkspaceToJoins. Nothing can join it after this, so the count holds
+// through the deletion that follows.
+func (h *Handler) closeConfirmedWorkspace(ctx context.Context, userID, wsID pgtype.UUID) (int64, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	members, revoked, err := h.closeWorkspaceToJoins(ctx, h.Queries.WithTx(tx), wsID, true)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	h.publishRevokedInvitations(ctx, uuidToString(userID), revoked)
+	return members, nil
 }
 
 // errNoOwnerSuccessor means nobody but guests, or nobody at all, is left to
