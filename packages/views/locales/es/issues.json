@@ -720,6 +720,8 @@
     "edit_action": "Editar",
     "update_failed": "No se ha podido actualizar el comentario",
     "send_failed": "No se ha podido enviar el comentario",
+    "too_long": "Un comentario puede tener hasta {{max}} caracteres; este tiene {{actual}}. Adjunta el texto más largo como archivo.",
+    "too_large": "Este comentario es demasiado largo para enviarlo. Adjunta el texto más largo como archivo.",
     "posted_partial_trigger_one": "Comentario publicado, pero no se activó {{count}} mención",
     "posted_partial_trigger_other": "Comentario publicado, pero no se activaron {{count}} menciones",
     "posted_partial_trigger_named": "Comentario publicado, pero {{name}} no se activó ({{reason}})",
