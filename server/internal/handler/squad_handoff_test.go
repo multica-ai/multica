@@ -444,3 +444,70 @@ func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
 		}
 	})
 }
+
+// Suppressing the only runnable mention is the author's choice: no outcome,
+// so the comment must not fall back to the leader (with or without another,
+// refused mention next to it).
+func TestSuppressedMentionDoesNotFallBackToLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for name, extra := range map[string]string{
+		"only the suppressed mention": "",
+		"with a refused mention":      " " + handoffMention("agent", "Ghost", "00000000-0000-0000-0000"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+				"content":            handoffMention("agent", "Reviewer", f.memberB) + extra + " please review",
+				"suppress_agent_ids": []string{f.memberB},
+			}), "id", f.issueID)
+			req.Header.Set("X-Agent-ID", f.memberA)
+			req.Header.Set("X-Task-ID", f.memberATask)
+			testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated)
+			if f.queuedTasks(t, f.memberB) != 0 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("a suppressed mention must not start the member or the leader")
+			}
+		})
+	}
+}
+
+// A refused hand-off that falls back to a running leader honors steer: the
+// comment joins that turn instead of queuing a follow-up run.
+func TestRefusedMentionFallbackSteersRunningLeader(t *testing.T) {
+	f := newAgentSteerFixture(t)
+	squadID := dbfx.Squad(t, "Refused mention steer squad", f.agentID)
+	dbfx.SquadMember(t, squadID, "agent", f.callerAgent)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, is_leader_task = true WHERE id = $1`, f.taskID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, trigger_comment_id = $3 WHERE id = $1`, f.callerTask, squadID, f.triggerID)
+	created := postAgentComment(t, f.issueID, f.callerAgent, f.callerTask, map[string]any{
+		"content":   handoffMention("agent", "Ghost", "00000000-0000-0000-0000") + " done, please take it from here",
+		"parent_id": f.triggerID, "steer": true,
+	})
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1 AND comment_id = $2`, f.taskID, created.ID); n != 1 {
+		t.Fatalf("leader steering bindings = %d, want 1; outcomes %+v", n, created.TriggerOutcomes)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND status = 'queued'`, f.agentID); n != 0 {
+		t.Fatalf("queued leader follow-ups = %d, want 0", n)
+	}
+}
+
+// The composer preview shows the leader for a hand-off whose mentions are
+// already refused while resolving, as the submit will start it.
+func TestPreviewShowsLeaderForRefusedMentions(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+	req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments/trigger-preview", map[string]any{
+		"content": handoffMention("agent", "Ghost", "00000000-0000-0000-0000") + " please review",
+	}), "id", f.issueID)
+	req.Header.Set("X-Agent-ID", f.memberA)
+	req.Header.Set("X-Task-ID", f.memberATask)
+	var preview CommentTriggerPreviewResponse
+	testutil.Call(t, testHandler.PreviewCommentTriggers, req).Want(http.StatusOK).JSON(&preview)
+	if len(preview.Agents) != 1 || preview.Agents[0].ID != f.leaderID || len(preview.Blocked) != 1 {
+		t.Fatalf("preview = %+v, want the leader and one blocked mention", preview)
+	}
+}

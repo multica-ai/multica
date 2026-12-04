@@ -1678,6 +1678,11 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 		opts.AuthoringTaskID = h.commentSourceTaskID(r)
 	}
 	triggers, targets := h.computeCommentAgentTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
+	// Mirrors the submit path's fallback for mentions already refused here.
+	// A refusal that only enqueue can find (project access) is not previewed.
+	if len(triggers) == 0 && mentionTargetsAllRefused(targets) {
+		triggers = h.agentCommentFallbackTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
+	}
 	resp := CommentTriggerPreviewResponse{
 		Agents:  make([]CommentTriggerAgentResponse, 0, len(triggers)),
 		Blocked: commentBlockedTargetOutcomes(targets),
@@ -2117,7 +2122,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	// no one. Route it the way the same comment without those mentions would
 	// go; the mention outcomes stay as they were. An agent already tried for a
 	// mention is not tried again.
-	if len(targets) > 0 && !commentMentionsStarted(outcomes, enqueued) {
+	if commentMentionsAllRefused(targets, outcomes, enqueued) {
 		var fallback []commentAgentTrigger
 		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
 			ExcludeTriggerCommentID: comment.ID,
@@ -2129,7 +2134,12 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 				fallback = append(fallback, trigger)
 			}
 		}
-		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, filterSuppressedCommentAgentTriggers(fallback, suppressAgentIDs)) {
+		fallback = filterSuppressedCommentAgentTriggers(fallback, suppressAgentIDs)
+		fallback, fallbackSteered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, fallback, steer)
+		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, fallback) {
+			enqueued[agentID] = result
+		}
+		for agentID, result := range fallbackSteered {
 			enqueued[agentID] = result
 		}
 	}
@@ -2946,26 +2956,49 @@ func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Iss
 	if !opts.ThreadCommentID.Valid {
 		opts.ThreadCommentID = opts.ExcludeTriggerCommentID
 	}
+	if !opts.ThreadCommentID.Valid && parentComment != nil {
+		opts.ThreadCommentID = parentComment.ID
+	}
 	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
 	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
 	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, memberHandoff, opts)
 }
 
-// commentMentionsStarted reports whether an explicit-mention comment reached
-// anyone: a run queued, coalesced, deferred to an active run, or steered into
-// a running turn, for a named target or for a guard redirect to the leader.
-func commentMentionsStarted(outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
+// mentionTargetsAllRefused reports whether every explicit mention was refused
+// while resolving it. A deferred target (a self-suppressed leader whose active
+// run will pick the comment up) still covers the comment.
+func mentionTargetsAllRefused(targets []commentMentionTarget) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if t.ExecAgentID != "" || t.Status != DispatchBlocked {
+			return false
+		}
+	}
+	return true
+}
+
+// commentMentionsAllRefused reports whether every explicit mention of a
+// submitted comment ended with a refusal and nothing else ran: no run queued,
+// coalesced, deferred or steered, for a named target or for a guard redirect
+// to the leader. A target the author suppressed has no outcome; it is a
+// choice, not a refusal, so it keeps the comment from falling back.
+func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
+	if len(targets) == 0 || len(outcomes) != len(targets) {
+		return false
+	}
 	for _, res := range enqueued {
 		if res.status != DispatchBlocked {
-			return true
+			return false
 		}
 	}
 	for _, o := range outcomes {
 		if o.Status != DispatchBlocked {
-			return true
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // replayAcceptedAgentFallback keeps a replayed agent comment with the agent
