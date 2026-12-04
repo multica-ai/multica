@@ -50,12 +50,13 @@ function CurrentIssueChipContent({ identifier }: { identifier: string }) {
  * AppLink owns the click semantics: plain click navigates in place, modifier
  * and middle clicks open tabs. There is deliberately no per-surface or
  * per-preference override. The one exception is Shift+Click inside a peek
- * host (an issue list surface, the issue page, the inbox detail): it opens
+ * host (an issue list surface, the issue page, the inbox detail, the chat
+ * page): it opens
  * the mentioned issue in the floating side peek, the same gesture board cards
  * and list rows use. Outside a host, Shift+Click keeps AppLink's behavior.
  *
  * Hovering opens IssueHoverCard, which shows the detail the chip has no room
- * for. No `delay` is passed, so it opens on Base UI's default dwell. The same
+ * for; inside a peek host it also offers Preview, the same as Shift+Click. No `delay` is passed, so it opens on Base UI's default dwell. The same
  * `fallbackLabel` the chip degrades to names the card when the detail fetch
  * fails.
  *
