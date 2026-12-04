@@ -453,7 +453,12 @@
     "empty_grouping": "Nenhuma tarefa correspondente",
     "no_value": "Sem valor",
     "ordered_by": "Quadro ordenado por {{field}}",
-    "manual_reorder_hint": "Mude para a ordenação Manual para reorganizar tarefas dentro de uma coluna."
+    "manual_reorder_hint": "Mude para a ordenação Manual para reorganizar tarefas dentro de uma coluna.",
+    "sub_issue_count_one": "{{count}} subtarefa",
+    "sub_issue_count_other": "{{count}} subtarefas",
+    "filter_to_status": "Filtrar por este status",
+    "outside_workflow": "Fora do fluxo de trabalho deste quadro",
+    "workflow_columns_note": "As colunas vêm do fluxo de trabalho do quadro; visualizações fora de um projeto usam Padrão."
   },
   "peek": {
     "panel_label": "Prévia da tarefa",
