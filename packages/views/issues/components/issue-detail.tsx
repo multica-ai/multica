@@ -2455,16 +2455,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
   );
-  // A pinned root that is resolved shows as a folded bar; open it so the jump
-  // lands on the comment itself.
+  // A pinned root that is resolved shows as a folded bar, and one the reader
+  // collapsed shows only its header; open it so the jump lands on the comment
+  // itself. A reply's folds are opened by jumpToReply.
   const jumpToPinnedComment = useCallback(
     (commentId: string) => {
-      if (items.some((it) => it.kind === "resolved-bar" && it.id === commentId)) {
-        toggleResolvedExpand(commentId, true);
+      if (!replyToRoot.has(commentId)) {
+        const item = items.find((it) => it.id === commentId);
+        if (item?.kind === "resolved-bar" || (item?.kind === "run" && item.entry?.resolved_at && !expandedResolved.has(commentId))) {
+          toggleResolvedExpand(commentId, true);
+        }
+        const collapse = useCommentCollapseStore.getState();
+        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
       }
       jumpToMinimapTarget(commentId);
     },
-    [items, toggleResolvedExpand, jumpToMinimapTarget],
+    [id, items, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
   );
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
