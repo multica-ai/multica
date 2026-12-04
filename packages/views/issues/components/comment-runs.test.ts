@@ -38,6 +38,39 @@ describe("groupCommentRuns", () => {
     expect(view.timeline.find((entry) => entry.id === answer.id)?.parent_id).toBe(supplement.id);
   });
 
+  it("keeps the latest input in the owning thread when another thread steers the run", () => {
+    const root = comment("root");
+    const sameThread = comment("same-thread", { parent_id: root.id, created_at: "2026-09-07T00:01:00Z",
+      supplement_task_id: "run", supplement_status: "delivered" });
+    const other = comment("other");
+    const crossThread = comment("cross-thread", { parent_id: other.id, created_at: "2026-09-07T00:02:00Z",
+      supplement_task_id: "run", supplement_status: "delivered" });
+    const run = task("run", { trigger_comment_id: root.id, delivered_comment_ids: [root.id] });
+    const before = buildCommentRunView([run], [root, sameThread, other]);
+    const timeline = [root, sameThread, other, crossThread];
+    for (const previous of [before.runs, undefined]) {
+      const after = buildCommentRunView([run], timeline, previous);
+      expect(after.runs.get(root.id)?.[0]?.anchorCommentId).toBe(sameThread.id);
+      expect(after.runs.has(other.id)).toBe(false);
+      expect([...after.runs.values()].flat()).toHaveLength(1);
+    }
+    const later = comment("later", { parent_id: sameThread.id, created_at: "2026-09-07T00:03:00Z" });
+    const updated = { ...run, supplement_comment_ids: [sameThread.id, crossThread.id, later.id] };
+    expect(buildCommentRunView([updated], [...timeline, later]).runs.get(root.id)?.[0]?.anchorCommentId).toBe(later.id);
+    const answer = comment("answer", { actor_type: "agent", source_task_id: run.id, created_at: "2026-09-07T00:04:00Z" });
+    const completed = buildCommentRunView([{ ...updated, status: "completed" }], [...timeline, later, answer]);
+    expect(completed.timeline.find((entry) => entry.id === answer.id)?.parent_id).toBe(later.id);
+  });
+
+  it("keeps historical cross-thread batches on their trigger even with same-thread supplements", () => {
+    const first = comment("first");
+    const second = comment("second");
+    const supplement = comment("supplement", { parent_id: second.id, created_at: "2026-09-07T00:01:00Z" });
+    const run = task("run", { trigger_comment_id: second.id, delivered_comment_ids: [first.id, second.id],
+      supplement_comment_ids: [supplement.id] });
+    expect(buildCommentRunView([run], [first, second, supplement]).runs.get(second.id)?.[0]?.anchorCommentId).toBe(second.id);
+  });
+
   it.each(["queued", "dispatched", "running", "completed"] as const)("waits for a missing trigger before placing a %s run and its reply", (status) => {
     const run = task("run", { status, trigger_comment_id: "trigger",
       delivered_comment_ids: status === "queued" || status === "dispatched" ? [] : ["trigger"] });
