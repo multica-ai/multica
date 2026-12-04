@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -1599,4 +1600,121 @@ func TestDescriptionHandoffExplicitMemberOverride(t *testing.T) {
 	if kind != "member" || id != testUserID || taskCountFor(t, issueID, targetAgent) != 0 {
 		t.Fatalf("explicit member overridden: assignee=%s/%s", kind, id)
 	}
+}
+
+func TestDirectWorkflowHandoffAfterMention(t *testing.T) {
+	for _, scenario := range []string{"queued", "dispatched", "suppress run"} {
+		t.Run(scenario, func(t *testing.T) {
+			testDirectWorkflowHandoffAfterMention(t, scenario)
+		})
+	}
+}
+
+func testDirectWorkflowHandoffAfterMention(t *testing.T, scenario string) {
+	t.Helper()
+	seedTestCatalog(t)
+	runtimeID := dbfx.Runtime(t, "Workflow mention runtime")
+	handlerID := dbfx.Agent(t, "Workflow reviewer", runtimeID)
+	moverRuntimeID := dbfx.Runtime(t, "Workflow mover runtime")
+	moverID := dbfx.Agent(t, "Workflow mover", moverRuntimeID)
+	projectID := createWorkflowTestProject(t, "Workflow mention project")
+	const instructions = "Verify the deliverable before closing the issue."
+	setColumnHandoff(t, projectID, "in_review", handToAgent(handlerID, instructions)).Want(http.StatusOK)
+	issueID := dbfx.Issue(t, "Mention before handoff", testutil.Cols{
+		"project_id": projectID, "status": "in_progress", "assignee_type": "agent", "assignee_id": moverID,
+	})
+	sourceID := dbfx.Task(t, moverID, testutil.Cols{
+		"issue_id": issueID, "runtime_id": moverRuntimeID, "status": "running", "started_at": time.Now(),
+		"workflow_step": "in_progress", "originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+
+	var comment CommentResponse
+	mention := withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content": fmt.Sprintf("[@Workflow reviewer](mention://agent/%s) Please review.", handlerID),
+	}), "id", issueID)
+	mention.Header.Set("X-Actor-Source", "task_token")
+	mention.Header.Set("X-Agent-ID", moverID)
+	mention.Header.Set("X-Task-ID", sourceID)
+	testutil.Call(t, testHandler.CreateComment, mention).Want(http.StatusCreated).JSON(&comment)
+
+	var queuedID string
+	dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND trigger_comment_id = $3 AND status = 'queued'`,
+		issueID, handlerID, comment.ID).Scan(&queuedID)
+
+	start := func(claim *AgentTaskResponse) {
+		req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+claim.ID+"/start", map[string]any{
+			"runtime_id": runtimeID, "dispatched_at": *claim.DispatchedAt,
+		})
+		testutil.Call(t, testHandler.StartTask, withURLParam(req, "taskId", claim.ID)).Want(http.StatusOK)
+	}
+
+	var prior *AgentTaskResponse
+	if scenario == "dispatched" {
+		prior = claimWorkerReplyRun(t, runtimeID)
+		if prior == nil || prior.ID != queuedID || prior.DispatchedAt == nil {
+			t.Fatalf("initial claim = %+v, want mention run %s", prior, queuedID)
+		}
+	}
+
+	var updated IssueResponse
+	agentUpdateIssue(t, issueID, moverID, sourceID, map[string]any{
+		"status": "in_review", "suppress_run": scenario == "suppress run",
+	}).Want(http.StatusOK).JSON(&updated)
+	switch scenario {
+	case "queued":
+		if updated.RunOutcome == nil || updated.RunOutcome.Status != DispatchCoalesced {
+			t.Fatalf("handoff should reuse the queued mention run, got %+v", updated.RunOutcome)
+		}
+		// A late admission for an earlier visit to the same step must not
+		// replace the newer handoff's revision on the existing run.
+		current, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier := current
+		earlier.Revision--
+		_, err = testHandler.TaskService.EnqueueTaskForIssueWithHandoff(t.Context(), earlier, "", parseUUID(testUserID), true)
+		if !errors.Is(err, service.ErrDuplicatePendingTask) {
+			t.Fatalf("older handoff admission = %v, want coalesced", err)
+		}
+		var revision int64
+		dbfx.QueryRow(t, `SELECT (context->>'workflow_handoff_revision')::bigint FROM agent_task_queue WHERE id = $1`, queuedID).Scan(&revision)
+		if revision != current.Revision {
+			t.Fatalf("handoff revision = %d after older write, want %d", revision, current.Revision)
+		}
+	case "dispatched":
+		if updated.RunOutcome == nil || updated.RunOutcome.Status != DispatchQueued {
+			t.Fatalf("handoff should enqueue a new run, got %+v", updated.RunOutcome)
+		}
+		if got := taskWorkflowStep(t, queuedID); got != "in_progress" {
+			t.Fatalf("already dispatched run was rebound to %q", got)
+		}
+		if next := claimWorkerReplyRun(t, runtimeID); next != nil {
+			t.Fatalf("handoff was claimable before the dispatched run finished: %+v", next)
+		}
+		start(prior)
+		completeWorkerReplyRun(t, queuedID)
+	case "suppress run":
+		if updated.RunOutcome == nil || updated.RunOutcome.ReasonCode != ReasonRunSuppressed {
+			t.Fatalf("handoff should honor suppress_run, got %+v", updated.RunOutcome)
+		}
+		if got := taskWorkflowStep(t, queuedID); got != "in_progress" {
+			t.Fatalf("suppressed handoff rebound the mention run to %q", got)
+		}
+		return
+	}
+
+	claim := claimWorkerReplyRun(t, runtimeID)
+	if claim == nil || claim.ProjectWorkflow == nil || claim.DispatchedAt == nil {
+		t.Fatalf("missing handoff claim or workflow brief: %+v", claim)
+	}
+	if (claim.ID == queuedID) != (scenario == "queued") {
+		t.Fatalf("wrong task claimed: %s (original mention run %s)", claim.ID, queuedID)
+	}
+	if !strings.Contains(claim.ProjectWorkflow.Brief, instructions) {
+		t.Fatalf("claim did not receive the entered step's instructions:\n%s", claim.ProjectWorkflow.Brief)
+	}
+	start(claim)
+	agentUpdateIssue(t, issueID, handlerID, claim.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
 }

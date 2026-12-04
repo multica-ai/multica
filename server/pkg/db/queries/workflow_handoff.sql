@@ -30,3 +30,30 @@ WHERE issue_id = @issue_id
     OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id)
   )
 ORDER BY created_at DESC, id DESC;
+
+-- name: FindQueuedDirectWorkflowHandoffRun :one
+-- Match claim order. Wakeups and squad runs retain their own workflow binding.
+SELECT id FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND agent_id = @agent_id
+  AND status = 'queued'
+  AND squad_id IS NULL
+  AND context->>'wakeup_id' IS NULL
+  AND (COALESCE(sqlc.narg(head_sha)::text, '') = '' OR context->>'head_sha' = sqlc.narg(head_sha)::text)
+ORDER BY priority DESC, created_at ASC, id ASC
+LIMIT 1;
+
+-- name: RebindQueuedDirectWorkflowHandoffRun :one
+-- If claim wins the row lock and dispatches the run, the update does nothing.
+UPDATE agent_task_queue
+SET workflow_step = @workflow_step,
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('workflow_handoff_revision', sqlc.arg(issue_revision)::bigint)
+WHERE id = @id AND status = 'queued'
+RETURNING *;
+
+-- name: FindDirectWorkflowHandoffRun :one
+-- An already admitted newer handoff also supersedes a late write.
+SELECT id FROM agent_task_queue
+WHERE issue_id = @issue_id AND agent_id = @agent_id AND squad_id IS NULL
+  AND (context->>'workflow_handoff_revision')::bigint >= sqlc.arg(issue_revision)::bigint
+LIMIT 1;
