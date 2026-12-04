@@ -315,7 +315,7 @@ export function createEnDict(): LandingDict {
         improvements: [
           "Searching a full Issue key returns just that Issue at once, and tables and sidebars refresh less often.",
           "The Inbox, Issue lists, comments, chat, run history, and agent status are lighter on the server.",
-          "Issue descriptions and Autopilot prompts are limited to 65,536 characters, and longer existing text can still be shortened. Self-hosted servers running the collab service should update it before the API.",
+          "Issue descriptions, comments, and Autopilot prompts are limited to 65,536 characters, and longer existing text can still be shortened. Self-hosted servers running the collab service should update it before the API.",
           "Empty Docs pages and folders let you start a doc right there, and a failed load can be retried.",
           "Agents follow squad handoff modes, project progress, and mention rules more closely, and CLI help lists doc and environment commands.",
         ],

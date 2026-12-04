@@ -299,7 +299,7 @@ export function createZhDict(): LandingDict {
         improvements: [
           "搜索完整的 Issue 编号会直接返回这个 Issue，表格和侧栏的刷新也更少。",
           "收件箱、Issue 列表、评论、聊天、运行记录和智能体状态对服务器的压力更小。",
-          "Issue 描述和自动化 Prompt 限 65,536 字符，已超长的内容仍可逐步缩短。运行 collab 服务的自托管部署，请先更新 collab 服务再更新 API。",
+          "Issue 描述、评论和自动化 Prompt 限 65,536 字符，超长旧内容仍可缩短。运行 collab 服务的自托管部署，请先更新 collab 服务再更新 API。",
           "知识库为空的页面和文件夹可直接新建文档，加载失败时可重试。",
           "智能体更好地遵循小队交接模式、项目进度和提及规则，CLI 帮助列出文档与环境命令。",
         ],
