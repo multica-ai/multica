@@ -452,7 +452,9 @@
     "previous": "上一個任務",
     "next": "下一個任務",
     "open_full_page": "開啟完整頁面",
-    "close": "關閉預覽"
+    "close": "關閉預覽",
+    "open": "預覽",
+    "click_key": "點選"
   },
   "detail": {
     "metadata_close": "關閉後設資料",
