@@ -904,6 +904,63 @@ describe("access after joining", () => {
     expect((await revalidate({ workspace_id: "ws", not_before: "soon" })).status).toBe(400);
   });
 
+  it("closes the connections a revocation for good names at once, without a grace period", async () => {
+    resetDoc("Hello");
+    const a = await join(ada, 60, () => ticket(ada));
+    const b = await join(bob, 60, () => ticket(bob));
+    const res = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+      method: "POST",
+      headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: "ws", actor: { type: "member", id: ada.id }, close: true }),
+    });
+    expect(await res.json()).toEqual({ asked: 1 });
+    // Closed without being asked for a ticket, well inside the grace period.
+    await waitFor(() => a.reasons.includes(REAUTHENTICATE_REASON), 200);
+    expect(a.calls()).toBe(1);
+    expect(b.reasons).toEqual([]);
+    expect(connections()).toBe(1);
+
+    const bad = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+      method: "POST",
+      headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: "ws", close: "yes" }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("closes a connection revoked for good while its document was still loading", async () => {
+    resetDoc("Hello");
+    let release!: () => void;
+    loadGate = { requested: 0, release: new Promise<void>((resolve) => (release = resolve)) };
+    const gate = loadGate;
+    try {
+      const reasons: string[] = [];
+      const doc = new Y.Doc();
+      const provider = new HocuspocusProvider({
+        url: accessUrl,
+        name: NAME,
+        document: doc,
+        token: () => ticket(ada),
+        onClose: ({ event }) => reasons.push(event.reason),
+      });
+      providers.push(provider);
+      // The ticket is accepted and the join waits on the document.
+      await waitFor(() => gate.requested === 1);
+      const res = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+        method: "POST",
+        headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace_id: "ws", actor: { type: "member", id: ada.id }, close: true }),
+      });
+      // Not open yet, so nothing to close now.
+      expect(await res.json()).toEqual({ asked: 0 });
+      release();
+      await waitFor(() => reasons.includes(REAUTHENTICATE_REASON));
+      expect(connections()).toBe(0);
+    } finally {
+      loadGate = null;
+    }
+  });
+
   it("turns away a ticket minted before a revocation, and lets a fresh one in", async () => {
     resetDoc("Hello");
     const now = Date.now();

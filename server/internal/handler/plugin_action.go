@@ -550,6 +550,8 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
+		// Stays on primary: a plugin may fetch the transcript once, on
+		// task.completed, and archive whatever it gets.
 		messages, err = h.Queries.ListTaskMessages(r.Context(), parsed)
 	}
 	if err != nil {
