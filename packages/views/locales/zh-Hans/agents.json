@@ -1,4 +1,15 @@
 {
+  "batch_execution": {
+    "model": "更换模型",
+    "machine": "更换机器",
+    "no_targets": "没有可用的同类型在线机器。",
+    "load_failed": "无法加载机器列表，请关闭窗口后重试。",
+    "mixed": "请选择运行时类型相同的智能体。尚未绑定运行时的智能体需要单独设置。",
+    "denied": "你没有权限编辑此智能体。",
+    "archived": "请先恢复此智能体，再编辑。",
+    "selected": "已选智能体数：{{count}}",
+    "result": "成功 {{succeeded}} 个，失败 {{failed}} 个"
+  },
   "page": {
     "title": "智能体",
     "new_agent": "新建智能体",
