@@ -7,6 +7,7 @@ import {
   rollbackIssueChange,
   type IssueFlatCache,
 } from "./cache-coordinator";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { issueChangedDims } from "./surface/membership";
 import { issueKeys, type IssueSortParam } from "./queries";
 import { inboxKeys } from "../inbox/queries";
@@ -729,7 +730,7 @@ describe("invalidateUpdatedAtSortedIssueLists", () => {
 });
 
 describe("invalidateLastActivitySortedIssueLists", () => {
-  it("invalidates bucketed, flat, and server Table activity sorts only", () => {
+  it("invalidates bucketed, flat, and server Table activity sorts only", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData<ListIssuesCache>(wsLastActivityKey, bucketed([makeIssue(1)]));
     qc.setQueryData<IssueFlatCache>(flatLastActivityKey, {
@@ -741,6 +742,7 @@ describe("invalidateLastActivitySortedIssueLists", () => {
     qc.setQueryData<ListIssuesCache>(wsKey, bucketed([makeIssue(1)]));
 
     invalidateLastActivitySortedIssueLists(qc, WS_ID);
+    await flushCoalescedRefresh(qc, WS_ID);
 
     for (const key of [
       wsLastActivityKey,
