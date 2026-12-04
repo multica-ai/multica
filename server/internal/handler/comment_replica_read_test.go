@@ -14,8 +14,9 @@ import (
 
 // The comment list endpoint's roots-only scan and its default full list read
 // the replica when one is configured, and so does the thread completion of a
-// capped full list. Both still answer from primary when the replica is
-// unreachable.
+// capped full list. Each still answers from primary when the replica is
+// unreachable. A thread read stays on primary: comment edits take their
+// expected revision from it.
 func TestIssueCommentListsReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -45,24 +46,34 @@ func TestIssueCommentListsReadFromReplica(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		replica dbreader.ReplicaPool
+		// Roles each list read is routed to, in order: one replica attempt,
+		// plus the fallback when the replica is unreachable.
+		roles []string
 	}{
-		{name: "replica", replica: recording},
-		{name: "unreachable replica", replica: unreachable},
+		{name: "replica", replica: recording, roles: []string{"replica"}},
+		{name: "unreachable replica", replica: unreachable, roles: []string{"replica", "primary"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A fresh selector per read, so a connection failure in one mode
+			// cannot open the circuit for the next and skip its replica
+			// attempt.
 			h := *testHandler
-			h.ReadSelector = dbreader.New(h.Queries, tc.replica, nil)
+			routes := &readRouteRecorder{}
+			fresh := func() *Handler {
+				h.ReadSelector = dbreader.New(h.Queries, tc.replica, routes)
+				return &h
+			}
 
 			var roots []CommentResponse
 			req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+scanIssueID+"/comments?roots_only=true", nil), "id", scanIssueID)
-			testutil.Call(t, h.ListComments, req).Want(http.StatusOK).JSON(&roots)
+			testutil.Call(t, fresh().ListComments, req).Want(http.StatusOK).JSON(&roots)
 			if len(roots) != 1 || roots[0].ID != scanRootID || roots[0].ReplyCount == nil || *roots[0].ReplyCount != 1 {
 				t.Fatalf("roots = %+v, want only root %s with one reply", roots, scanRootID)
 			}
 
 			var comments []CommentResponse
 			req = withURLParam(newRequest(http.MethodGet, "/api/issues/"+cappedIssueID+"/comments", nil), "id", cappedIssueID)
-			resp := testutil.Call(t, h.ListComments, req).Want(http.StatusOK)
+			resp := testutil.Call(t, fresh().ListComments, req).Want(http.StatusOK)
 			resp.JSON(&comments)
 			if got := resp.Header().Get(HeaderCommentsTruncated); got != "true" {
 				t.Fatalf("%s = %q, want true for a list over the cap", HeaderCommentsTruncated, got)
@@ -72,6 +83,23 @@ func TestIssueCommentListsReadFromReplica(t *testing.T) {
 				t.Fatalf("capped list is missing the old root %s or its fresh reply %s", oldRootID, freshReplyID)
 			}
 			assertNoOrphanCommentRows(t, comments)
+
+			var thread []CommentResponse
+			req = withURLParam(newRequest(http.MethodGet, "/api/issues/"+scanIssueID+"/comments?thread="+scanRootID, nil), "id", scanIssueID)
+			testutil.Call(t, fresh().ListComments, req).Want(http.StatusOK).JSON(&thread)
+			if len(thread) != 2 || thread[0].ID != scanRootID {
+				t.Fatalf("thread = %+v, want root %s and its reply", thread, scanRootID)
+			}
+
+			var want []string
+			for _, business := range []string{"issue_comment_roots", "issue_comment_list"} {
+				for _, role := range tc.roles {
+					want = append(want, business+"/"+role)
+				}
+			}
+			if !slices.Equal(routes.routes, want) {
+				t.Fatalf("routes = %v, want %v", routes.routes, want)
+			}
 		})
 	}
 
@@ -85,5 +113,8 @@ func TestIssueCommentListsReadFromReplica(t *testing.T) {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
 		}
+	}
+	if slices.Contains(ran, "ListThreadCommentsForIssuePaged") {
+		t.Errorf("the thread read ran on the replica; it must read primary")
 	}
 }
