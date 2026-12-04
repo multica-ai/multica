@@ -460,8 +460,6 @@ multica config show
 | `ANALYTICS_DISABLED` | `false` | `true` で PostHog への送信を無効化 |
 | `POSTHOG_API_KEY` | 空 | 未設定の場合は分析送信が無効。自前の PostHog プロジェクトを使う場合に設定 |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog アドレス |
-| `POSTHOG_PERSONAL_API_KEY` | 空 | `person:write` スコープを持つ PostHog の個人 API キー。`POSTHOG_PROJECT_ID` と一緒に設定すると、アカウント削除時に PostHog 上のユーザーとイベントも削除 |
-| `POSTHOG_PROJECT_ID` | 空 | 上記の削除対象となる PostHog プロジェクトの ID |
 | `METRICS_ADDR` | 空 | Prometheus metrics のリッスンアドレス。空なら起動しません |
 | `REALTIME_METRICS_TOKEN` | 空 | `/health/realtime` を保護する bearer token |
 

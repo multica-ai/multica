@@ -1173,7 +1173,7 @@ func assertAccountDeletionParked(t *testing.T, userID, ws string) db.AccountDele
 	if row.Status != "running" || row.Step != accountDeletionStepWorkspaces || len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
 		t.Fatalf("deletion = status %s step %s report %+v, want it parked on %s", row.Status, row.Step, report, ws)
 	}
-	if report.PostHog == "" || report.Cloud == "" {
+	if report.Cloud == "" {
 		t.Fatalf("report = %+v, want the steps after the workspaces done", report)
 	}
 	if time.Until(row.NextAttemptAt.Time) < 23*time.Hour {
