@@ -173,3 +173,15 @@ it("keeps text typed inside the pause in the backup when the latest copy is load
     "Edit typed after the conflict",
   );
 });
+
+it("keeps an unflushed body and locks the title while reading", async () => {
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  fireEvent.change(body, { target: { value: "Unflushed note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Body")).toBe(body);
+  expect(body).toHaveValue("Unflushed note");
+  expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+});

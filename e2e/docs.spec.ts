@@ -1,4 +1,4 @@
-import { test, expect, type FileChooser, type Page } from "@playwright/test";
+import { test, expect, type FileChooser, type Page, type WebSocketRoute } from "@playwright/test";
 // The spec passes with or without collab, and each covers a different save path:
 // - `make up` (API + collab + Web): docs edit live, the header says "Live",
 //   and collab stores the body. Reads pass `flush` so they see what was typed
@@ -196,6 +196,7 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.getByRole("menuitem", {name: "New folder", exact: true}).click();
   await page.getByRole("dialog").getByRole("textbox", {name: "Title", exact: true}).fill("Product");
   await page.getByRole("dialog").getByRole("button", {name: "New", exact: true}).click();
+  await page.getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "New doc", exact: true}).click();
   await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
@@ -212,6 +213,7 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
   await expect(page).toHaveURL(new RegExp(`/${slug}/docs$`));
   await expect(api.getDoc(id)).rejects.toThrow(/404/);
+  await page.getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "Delete", exact: true}).click();
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
@@ -490,4 +492,133 @@ test("comment on selected text, reply, find it again after reload, resolve and r
   await editor.getByText("Confirm the rollback owner.").click();
   await expect(panel.getByRole("group", { name: selected! }).getByText("Yes, with CONCURRENTLY.", { exact: true })).toHaveCount(0);
   await expect(panel.getByRole("group", { name: selected! })).toContainText("1 reply");
+});
+
+test("reading protects the open draft and keeps its text discussions", async ({ page }, info) => {
+  const doc = await api.createDoc(
+    "Observing guide",
+    "# Site\n\nChoose an open horizon.\n\n## Equipment\n\nPack the **field notebook**.\n\n## Log\n\nRecord the cloud cover.",
+  );
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await docMode(page);
+  const body = page.locator(".ProseMirror").first();
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  await expect(body).toBeEditable();
+  await body.getByText("Record the cloud cover.").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Bring a pencil.");
+  const text = await body.innerText();
+  const read = page.getByRole("button", { name: "Read", exact: true });
+  await read.focus();
+  await read.press("Enter");
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await expect(title).not.toBeEditable();
+  await expect(body).toHaveAttribute("spellcheck", "false");
+  await title.focus();
+  await page.keyboard.type("123");
+  await expect(title).toHaveValue("Observing guide");
+  await body.getByText("Record the cloud cover.", { exact: false }).click();
+  await page.keyboard.type("/123");
+  await page.keyboard.press("Backspace");
+  await expect(page.getByRole("listbox", { name: "Insert block" })).toHaveCount(0);
+  await expect(page.locator("[data-block-handle]")).toHaveCount(0);
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "extra text");
+    data.items.add(new File(["field log"], "observations.txt", { type: "text/plain" }));
+    return data;
+  });
+  await body.dispatchEvent("paste", { clipboardData: transfer });
+  await body.dispatchEvent("drop", { dataTransfer: transfer });
+  await transfer.dispose();
+  expect(await body.innerText()).toBe(text);
+  await expect(page.getByRole("navigation", { name: "Outline" }).getByRole("button")).toHaveText([
+    "Site",
+    "Equipment",
+    "Log",
+  ]);
+
+  await body.getByText("field notebook").dblclick({ position: { x: 9, y: 6 } });
+  const quote = (await page.evaluate(() => window.getSelection()?.toString().trim()))!;
+  expect(quote).toBe("field");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const composer = panel.locator('.ProseMirror[contenteditable="true"]').first();
+  await expect(composer).toBeFocused();
+  await page.keyboard.type("Use a waterproof notebook.");
+  await panel.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(panel.getByRole("group", { name: quote })).toContainText(
+    "Use a waterproof notebook.",
+  );
+  await page.screenshot({ path: info.outputPath("read-comment.png"), animations: "disabled" });
+  await page.getByRole("button", { name: "Close comments" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(body).toBeEditable();
+  expect(await body.innerText()).toBe(text);
+  await expect(title).toBeEditable();
+  await page.screenshot({ path: info.outputPath("edit.png"), animations: "disabled" });
+  await read.click();
+  await body.getByText("field notebook").click({ position: { x: 9, y: 6 } });
+  await expect(panel.getByRole("group", { name: quote })).toContainText(
+    "Use a waterproof notebook.",
+  );
+});
+
+test("a live reader follows a second member's edits and can resume editing", async ({
+  page,
+  browser,
+}) => {
+  const doc = await api.createDoc("Night log", "First observation.");
+  const path = `/${slug}/docs/${doc.id}`;
+  let socket: WebSocketRoute | undefined;
+  let disconnected = false;
+  await page.routeWebSocket(
+    (url) => url.pathname.endsWith("/collab"),
+    (route) => {
+      if (disconnected) {
+        route.close();
+      } else {
+        route.connectToServer();
+        socket = route;
+      }
+    },
+  );
+  await page.goto(path);
+  test.skip((await docMode(page)) !== "live", "Requires the live collaboration service.");
+  await page.getByRole("button", { name: "Read", exact: true }).click();
+  const reader = page.locator(".ProseMirror").first();
+  await expect(reader).toHaveAttribute("contenteditable", "false");
+
+  const colleague = new TestApiClient();
+  const email = `observer-${doc.id}@multica.ai`;
+  await colleague.login(email, "Sam Rivera");
+  await api.addMemberByEmail(email);
+  await colleague.markUserOnboarded();
+  const context = await browser.newContext();
+  try {
+    await context.addInitScript((token) => {
+      localStorage.setItem("multica_token", token!);
+      localStorage.setItem("multica:chat:isOpen", "false");
+    }, colleague.getToken());
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await expect(peer.getByRole("status").getByText("Live", { exact: true })).toBeVisible();
+    const writer = peer.locator(".ProseMirror").first();
+    await writer.fill("Clear skies at dusk.");
+    await expect(reader).toContainText("Clear skies at dusk.");
+    expect(socket).toBeDefined();
+    disconnected = true;
+    socket!.close();
+    await expect(page.getByRole("status").getByText("Reconnecting...")).toBeVisible();
+    await writer.fill("Moonrise over the ridge.");
+    await expect(reader).toContainText("Clear skies at dusk.");
+    disconnected = false;
+    await expect(reader).toContainText("Moonrise over the ridge.", { timeout: 15_000 });
+    await expect(reader).toHaveAttribute("contenteditable", "false");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await reader.fill("Clouds after sunset.");
+    await expect(writer).toContainText("Clouds after sunset.");
+  } finally {
+    await context.close();
+  }
 });

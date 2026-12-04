@@ -17,7 +17,10 @@ const CONTEXT = 64;
 /** The anchor for the current selection inside `root`, or null. */
 export function captureDocAnchor(root: HTMLElement, selection: Selection | null): DocAnchor | null {
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-  const range = selection.getRangeAt(0);
+  return captureDocRange(root, selection.getRangeAt(0));
+}
+
+export function captureDocRange(root: HTMLElement, range: Range): DocAnchor | null {
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
   const { text, nodes } = indexCommentText(root, true);
   const selected = nodes.filter(({ node }) => range.intersectsNode(node));

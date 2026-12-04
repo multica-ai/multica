@@ -5,7 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  BookOpen,
   History,
+  Pencil,
   Link as LinkIcon,
   MessageSquare,
   MoreHorizontal,
@@ -64,6 +66,7 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
+import { DocReadCommentAction } from "./doc-read-comment-action";
 import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
@@ -149,6 +152,7 @@ function DocTitleInput({
   placeholder,
   ariaLabel,
   autoFocus,
+  readOnly,
   onChange,
   onBlur,
 }: {
@@ -156,6 +160,7 @@ function DocTitleInput({
   placeholder: string;
   ariaLabel: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   onBlur?: () => void;
 }) {
@@ -170,6 +175,8 @@ function DocTitleInput({
     >
       <textarea
         aria-label={ariaLabel}
+        readOnly={readOnly}
+        spellCheck={readOnly ? false : undefined}
         rows={1}
         value={value}
         autoFocus={autoFocus}
@@ -282,6 +289,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
+  const [reading, setReading] = useState(false);
   const { draft, status, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   // The live editor appears once its Tiptap instance exists; until then the
@@ -380,6 +388,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
     setCommentsOpen(true);
     highlights.reveal(id);
   };
+  const startComment = useCallback((anchor: DocAnchor) => {
+    setNewAnchor(anchor);
+    setActiveThread(null);
+    setCommentsOpen(true);
+  }, []);
   const commentAction = useMemo(
     () => ({
       label: t(($) => $.comments.add),
@@ -387,13 +400,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
         if (!anchor) return false;
-        setNewAnchor(anchor);
-        setActiveThread(null);
-        setCommentsOpen(true);
+        startComment(anchor);
         return true;
       },
     }),
-    [t],
+    [t, startComment],
   );
   // A click inside highlighted text opens its discussion; a click anywhere
   // else in the text lets go of the open one.
@@ -450,6 +461,14 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               ) : null}
             </span>
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setReading((value) => !value)}
+            >
+              {reading ? <Pencil /> : <BookOpen />}
+              {reading ? t(($) => $.editor.edit) : t(($) => $.editor.read)}
+            </Button>
             <TooltipHint label={t(($) => $.comments.title)} side="bottom">
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
@@ -553,6 +572,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               <DocTitleInput
                 ariaLabel={t(($) => $.editor.title_label)}
                 value={titleValue}
+                readOnly={reading}
                 // A doc just created from the tree is blank: start in its title.
                 autoFocus={!doc.title && !doc.content}
                 placeholder={t(($) => $.untitled)}
@@ -613,6 +633,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           key={live.generation}
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
+                          documentReadingMode={reading}
                           selectionAction={commentAction}
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
@@ -627,6 +648,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 ) : (
                 <ContentEditor
                   ref={soloEditor}
+                  documentReadingMode={reading}
                   selectionAction={commentAction}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
@@ -640,6 +662,9 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 />
                 )}
               </motion.div>
+              {reading && (
+                <DocReadCommentAction bodyRef={bodyRef} onComment={startComment} />
+              )}
             </div>
           </div>
           {/* The discussions panel takes the right side; the outline yields. */}

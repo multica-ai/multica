@@ -40,6 +40,8 @@
     "empty_folder": "空資料夾"
   },
   "editor": {
+    "read": "閱讀",
+    "edit": "編輯",
     "placeholder": "開始寫，或輸入 / 叫出命令...",
     "title_label": "標題",
     "saving": "儲存中...",

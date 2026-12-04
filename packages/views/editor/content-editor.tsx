@@ -5,15 +5,9 @@
  *
  * Architecture decisions (April 2026 refactor):
  *
- * 1. EDITING ONLY. Read-only display is handled by `ReadonlyContent` (a
- *    react-markdown renderer), not this component. There used to be an
- *    `editable` prop here that toggled between modes, but every readonly
- *    callsite migrated to ReadonlyContent and the prop only invited
- *    misuse — Tiptap's `useEditor` reads `editable` at mount, so toggling
- *    the prop later silently failed (mounted-as-readonly editors stayed
- *    unfocusable forever). To express "currently disabled", wrap this
- *    component in a layout that sets `pointer-events-none` / `aria-disabled`
- *    — don't reach into the editor.
+ * 1. Use ReadonlyContent for static Markdown. An open workspace doc can
+ *    pause input on its mounted editor: its unsaved draft, live binding,
+ *    undo stack and text anchors all belong to that editing session.
  *
  * 2. ONE MARKDOWN PIPELINE via @tiptap/markdown. Content is loaded with
  *    `contentType: 'markdown'` and saved with `editor.getMarkdown()`.
@@ -35,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,6 +38,7 @@ import {
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import type { EditorProps } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import { DocumentReadingMode } from "./document-reading-mode";
 import { cn } from "@multica/ui/lib/utils";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import { useWorkspaceSlug } from "@multica/core/paths";
@@ -239,6 +235,8 @@ interface ContentEditorBaseProps {
    * delete. For long-form documents; pair it with `slashCommandMode="blocks"`.
    */
   showBlockHandles?: boolean;
+  /** Pause input while reading an open workspace doc, keeping its session. */
+  documentReadingMode?: boolean;
   /**
    * Quick actions and Issue target-agent skills for the "command" `/` menu,
    * plus the resolver that turns a quick-action pick into draft text. Read
@@ -440,6 +438,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       enableSlashCommands = false,
       slashCommandMode = "skill",
       showBlockHandles = false,
+      documentReadingMode,
       quickActionMenu,
       attachments,
       flushPendingOnUnmount = false,
@@ -738,11 +737,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         attributes: {
           class: cn("flex-1 rich-text-editor text-body outline-none", className),
           "data-mc": "content",
+          ...(documentReadingMode ? { spellcheck: "false", tabindex: "0" } : {}),
           ...(ariaLabel ? { role: "textbox", "aria-label": ariaLabel, "aria-multiline": "true" } : {}),
         },
       }),
       // The handlers read everything else through refs.
-      [className, ariaLabel],
+      [className, ariaLabel, documentReadingMode],
     );
 
     const editor = useEditor({
@@ -814,6 +814,20 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       },
       editorProps,
     });
+
+    const [readingEditor, setReadingEditor] = useState<Editor | null>(null);
+    useLayoutEffect(() => {
+      if (!editor || documentReadingMode === undefined) return;
+      if (documentReadingMode && editor.options.editable) {
+        editor.setEditable(false, false);
+        // Close any active suggestion without emitting an update or saving.
+        editor.view.dispatch(editor.state.tr);
+        setReadingEditor(editor);
+      } else if (!documentReadingMode && readingEditor === editor) {
+        editor.setEditable(true, false);
+        setReadingEditor(null);
+      }
+    }, [editor, documentReadingMode, readingEditor]);
 
     // Catalog queries can settle after the last keystroke. Refresh the active
     // popup without changing the document, selection or editor instance.
@@ -1149,13 +1163,17 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         <div
           ref={wrapperRef}
           className="relative flex min-w-0 flex-1 min-h-full flex-col"
-          onMouseDown={handleContainerMouseDown}
+          onMouseDown={documentReadingMode ? undefined : handleContainerMouseDown}
+          onCopyCapture={documentReadingMode ? (event) => event.stopPropagation() : undefined}
+          onDropCapture={documentReadingMode ? (event) => event.preventDefault() : undefined}
         >
-          <EditorContent className="flex flex-1 flex-col" editor={editor} />
-          {showBlockHandles && editor && (
+          <DocumentReadingMode.Provider value={readingEditor !== null}>
+            <EditorContent className="flex flex-1 flex-col" editor={editor} />
+          </DocumentReadingMode.Provider>
+          {showBlockHandles && !documentReadingMode && (
             <BlockHandle editor={editor} containerRef={wrapperRef} />
           )}
-          {showBubbleMenu && (
+          {showBubbleMenu && !documentReadingMode && (
             <EditorBubbleMenu editor={editor} currentIssueId={currentIssueId} selectionAction={selectionAction} />
           )}
           <LinkHoverCard {...hover} />

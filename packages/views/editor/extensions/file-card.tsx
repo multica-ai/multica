@@ -15,6 +15,7 @@
  */
 
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
+import { useNodeViewEditable } from "../document-reading-mode";
 import type { NodeViewProps } from "@tiptap/react";
 import { Attachment } from "../attachment";
 import { FileCardSchema } from "../schema/file-card";
@@ -25,7 +26,7 @@ export function FileCardView({ node, editor, deleteNode }: NodeViewProps) {
   const href = (node.attrs.href as string) || "";
   const filename = (node.attrs.filename as string) || "";
   const uploading = node.attrs.uploading as boolean;
-  const editable = editor?.isEditable ?? false;
+  const editable = useNodeViewEditable(editor);
 
   return (
     <NodeViewWrapper as="div" className="file-card-node" data-type="fileCard">
