@@ -502,6 +502,20 @@ describe("useChatController project context", () => {
     expect(h.store.setActiveSession).toHaveBeenCalledWith(projectSession.id);
   });
 
+  it("pulls focus into the compose box when a history chat is picked", () => {
+    const session = makeSession({ id: "picked", agent_id: "agent-a" });
+    h.store.activeSessionId = null;
+    h.sessions = [session];
+    h.agents = [agentA];
+
+    const { result } = renderHook(() => useChatController());
+    const before = result.current.focusInputRequest;
+
+    act(() => result.current.handleSelectSession(session));
+
+    expect(result.current.focusInputRequest).toBe(before + 1);
+  });
+
   it("ignores picking the agent that is already active", () => {
     h.store.activeSessionId = null;
     h.store.selectedAgentId = agentA.id;
@@ -633,6 +647,17 @@ describe("useChatController.advanceSelectionAfterArchive", () => {
     expect(outcome).toEqual({ moved: true, targetSessionId: null, direction: null });
     expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
     expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
+  });
+
+  it("leaves focus alone when archiving advances to another chat", () => {
+    const result = setup("sA", [sA, sB, sC], [agentA, agentB]);
+    const before = result.current.focusInputRequest;
+    act(() => {
+      result.current.advanceSelectionAfterArchive(sA);
+    });
+
+    expect(h.store.setActiveSession).toHaveBeenCalledWith("sB");
+    expect(result.current.focusInputRequest).toBe(before);
   });
 
   it("is a no-op when the archived chat is not the open one", () => {

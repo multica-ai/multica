@@ -167,7 +167,8 @@ interface ChatInputProps {
    *  project submenu. */
   projectContextUnsupported?: boolean;
   /** Monotonic nonce bumped by the owner whenever the compose box should grab
-   *  keyboard focus — currently on "new chat" so the user can type right away.
+   *  keyboard focus — on a new chat or a chat picked from the history, so the
+   *  user can type right away.
    *  0 (the initial value) is inert, so a plain deep-link open never steals
    *  focus; only an explicit bump does. */
   focusRequest?: number;
@@ -441,7 +442,7 @@ export function ChatInput({
   }, [draftKey, uploadGate.uploading, commitDraft]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
-  // started) so the user can type immediately. The editor's `focus()` latches
+  // started or a history chat picked) so the user can type immediately. The editor's `focus()` latches
   // through to `onCreate` when it isn't mounted yet, so this works even on the
   // first render of a freshly-mounted compose box. `0` is inert on purpose.
   useEffect(() => {
