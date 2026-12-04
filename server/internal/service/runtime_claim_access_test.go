@@ -249,12 +249,15 @@ func TestClaimTaskRejectsMismatchedAgentRuntime(t *testing.T) {
 	fixture := newRuntimeClaimAccessFixture(t, "public", false, false, "queued")
 	svc := NewTaskService(db.New(fixture.pool), fixture.pool, nil, events.New())
 
-	claimed, err := svc.claimTask(ctx, fixture.agentID, fixture.runtimeID, claimScope{claimPath: claimPathRuntime})
+	claimed, attempt, err := svc.claimTask(ctx, fixture.agentID, fixture.runtimeID, claimScope{claimPath: claimPathRuntime})
 	if err != nil {
 		t.Fatalf("claim task: %v", err)
 	}
 	if claimed != nil {
 		t.Fatalf("claimed mismatched task %s", util.UUIDToString(claimed.ID))
+	}
+	if attempt.Outcome != claimOutcomeRuntimeMismatch {
+		t.Fatalf("claim attempt outcome = %q, want %q", attempt.Outcome, claimOutcomeRuntimeMismatch)
 	}
 
 	var status string
@@ -317,10 +320,10 @@ func TestRuntimeSwitchKeepsPendingTasksClaimable(t *testing.T) {
 	}
 
 	svc := NewTaskService(q, fixture.pool, nil, events.New())
-	if claimed, err := svc.claimTask(ctx, fixture.agentID, oldRuntimeID, claimScope{claimPath: claimPathRuntime}); err != nil || claimed != nil {
+	if claimed, _, err := svc.claimTask(ctx, fixture.agentID, oldRuntimeID, claimScope{claimPath: claimPathRuntime}); err != nil || claimed != nil {
 		t.Fatalf("old runtime claim = %+v, %v; want nothing", claimed, err)
 	}
-	claimed, err := svc.claimTask(ctx, fixture.agentID, newRuntimeID, claimScope{claimPath: claimPathRuntime})
+	claimed, _, err := svc.claimTask(ctx, fixture.agentID, newRuntimeID, claimScope{claimPath: claimPathRuntime})
 	if err != nil {
 		t.Fatalf("new runtime claim: %v", err)
 	}
