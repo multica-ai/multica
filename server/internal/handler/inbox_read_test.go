@@ -35,15 +35,20 @@ func (p *beginCountingPool) Begin(ctx context.Context) (pgx.Tx, error) {
 var replicaInboxReads = []struct {
 	name, path string
 	archived   bool
-	handler    func(*Handler, http.ResponseWriter, *http.Request)
+	// summary marks the cross-workspace unread summary, which answers with a
+	// count per workspace instead of the rows.
+	summary bool
+	handler func(*Handler, http.ResponseWriter, *http.Request)
 }{
 	{name: "list", path: "/api/inbox", handler: (*Handler).ListInbox},
 	{name: "archived page", path: "/api/inbox/archived/page", archived: true, handler: (*Handler).ListArchivedInboxPage},
+	{name: "unread summary", path: "/api/inbox/unread-summary", summary: true, handler: (*Handler).UnreadInboxSummary},
 }
 
 // eachReplicaInboxRead runs check for every replica inbox read, each against a
 // fresh workspace with two notifications that read returns, and passes it a
-// call that serves the read with the given replica and counts its rows.
+// call that serves the read with the given replica and counts the workspace's
+// rows.
 func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(replica dbreader.ReplicaPool) int)) {
 	for _, endpoint := range replicaInboxReads {
 		t.Run(endpoint.name, func(t *testing.T) {
@@ -58,6 +63,16 @@ func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(repli
 				h.ReadSelector = dbreader.New(h.Queries, replica, nil)
 				serve := func(w http.ResponseWriter, r *http.Request) { endpoint.handler(&h, w, r) }
 				res := testutil.Call(t, inboxWorkspaceHandler(serve), inboxRequest(http.MethodGet, endpoint.path, workspaceID)).Want(http.StatusOK)
+				if endpoint.summary {
+					var summary []InboxWorkspaceUnreadResponse
+					res.JSON(&summary)
+					for _, row := range summary {
+						if row.WorkspaceID == workspaceID {
+							return int(row.Count)
+						}
+					}
+					return 0
+				}
 				if endpoint.archived {
 					var page archivedInboxPageResponse
 					res.JSON(&page)
