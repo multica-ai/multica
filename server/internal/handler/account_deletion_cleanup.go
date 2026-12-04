@@ -73,10 +73,7 @@ type accountDeletionReport struct {
 func (h *Handler) RunAccountDeletionCleanup(ctx context.Context, only pgtype.UUID) int {
 	claimed := 0
 	for claimed < accountDeletionMaxPerRun {
-		row, err := h.Queries.ClaimAccountDeletion(ctx, db.ClaimAccountDeletionParams{
-			LeaseSeconds: accountDeletionLease.Seconds(),
-			OnlyID:       only,
-		})
+		row, err := h.claimAccountDeletion(ctx, only)
 		if isNotFound(err) {
 			return claimed
 		}
@@ -91,6 +88,16 @@ func (h *Handler) RunAccountDeletionCleanup(ctx context.Context, only pgtype.UUI
 		}
 	}
 	return claimed
+}
+
+func (h *Handler) claimAccountDeletion(ctx context.Context, only pgtype.UUID) (db.AccountDeletion, error) {
+	if only.Valid {
+		return h.Queries.ClaimAccountDeletionByID(ctx, db.ClaimAccountDeletionByIDParams{
+			LeaseSeconds: accountDeletionLease.Seconds(),
+			ID:           only,
+		})
+	}
+	return h.Queries.ClaimAccountDeletion(ctx, accountDeletionLease.Seconds())
 }
 
 func (h *Handler) processAccountDeletion(ctx context.Context, row db.AccountDeletion) {
