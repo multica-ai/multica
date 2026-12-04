@@ -127,6 +127,8 @@ Archive a property you no longer use: it disappears from pickers and filters, th
 
 An issue is the persistent record of a piece of work; a [run](/tasks) is one concrete run by an agent. One issue can produce several runs over time — a first implementation, follow-up changes, another check. A completed run only means that run ended, and an agent answering a question does not mean the issue's work has been delivered; whether the issue is finished is determined by the issue's status.
 
+Two or more consecutive completed top-level runs that leave no comment (and no `result.comment` output) fold into one line in the issue timeline, along with any agent or system activity between them. Click the folded line to expand the run cards in place, or follow a deep link or the header's run chip to open it automatically. Single quiet runs, failed or cancelled runs, active runs, runs inside comment threads, comments, and member activity stay visible and end the fold.
+
 ## Deliverables
 
 Files that members and agents upload in comments are collected in the **Deliverables** section of the issue sidebar. It lists the latest 3 images and 4 other files; **View all** opens every deliverable grouped by the comment that posted it, with filters for images, documents, videos, and other files. `G` in the file viewer opens the same page. Attachments on the issue description are inputs, so they do not count.
