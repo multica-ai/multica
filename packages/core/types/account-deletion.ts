@@ -15,10 +15,16 @@ export interface AccountDeletionWorkspace {
  *   transfer ownership or delete the workspace first.
  * - `billing_payer`: pays for a workspace subscription; cancel it or change
  *   the payer first.
- * - `billing_check_failed`: the payer check could not run; try again later.
+ * - `subscription_active`: a workspace that would be deleted with the account
+ *   has a subscription that renews; cancel it first.
+ * - `billing_check_failed`: a billing check could not run; try again later.
  * Unknown kinds from a newer server still block.
  */
-export type AccountDeletionBlockerKind = "sole_owner" | "billing_payer" | "billing_check_failed";
+export type AccountDeletionBlockerKind =
+  | "sole_owner"
+  | "billing_payer"
+  | "subscription_active"
+  | "billing_check_failed";
 
 export interface AccountDeletionBlocker {
   kind: AccountDeletionBlockerKind | (string & {});

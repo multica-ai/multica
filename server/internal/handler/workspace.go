@@ -1432,15 +1432,35 @@ type cloudSubscriptionDeleteGate struct {
 // When the summary cannot be read, deletion is refused as retryable rather than
 // risk deleting a workspace that is still being billed.
 func (h *Handler) refuseDeleteWithLiveSubscription(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
-	if h.CloudClient == nil || !h.CloudClient.Enabled() ||
-		!featureflags.BillingWorkspaceSubscriptionsEnabled(r.Context(), h.FeatureFlags) {
-		return false
+	live, err := h.workspaceSubscriptionBlocksDelete(r.Context(), workspaceID, requestUserID(r), cloudRequestID(r))
+	if err != nil {
+		slog.Warn("workspace delete could not read the subscription summary",
+			append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+		writeError(w, http.StatusServiceUnavailable, "could not check this workspace's subscription, please try again")
+		return true
 	}
-	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
+	if live {
+		writeErrorCode(w, http.StatusConflict, workspaceDeleteSubscriptionActiveCode,
+			"cancel this workspace's subscription before deleting the workspace")
+		return true
+	}
+	return false
+}
+
+// workspaceSubscriptionBlocksDelete reports whether the workspace has a paid
+// subscription that is not set to cancel, the rule refuseDeleteWithLiveSubscription
+// applies. Account deletion (MUL-10578) applies it to the workspaces it would
+// delete. An error means the summary could not be read; callers refuse.
+func (h *Handler) workspaceSubscriptionBlocksDelete(ctx context.Context, workspaceID, userID, requestID string) (bool, error) {
+	if h.CloudClient == nil || !h.CloudClient.Enabled() ||
+		!featureflags.BillingWorkspaceSubscriptionsEnabled(ctx, h.FeatureFlags) {
+		return false, nil
+	}
+	resp, err := h.CloudClient.Do(ctx, cloudclient.Request{
 		Method:    http.MethodGet,
 		Path:      "/api/v1/subscriptions/" + workspaceID + "/summary",
-		UserID:    requestUserID(r),
-		RequestID: cloudRequestID(r),
+		UserID:    userID,
+		RequestID: requestID,
 		Op:        "billing",
 	})
 	var gate cloudSubscriptionDeleteGate
@@ -1455,17 +1475,9 @@ func (h *Handler) refuseDeleteWithLiveSubscription(w http.ResponseWriter, r *htt
 		}
 	}
 	if err != nil {
-		slog.Warn("workspace delete could not read the subscription summary",
-			append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
-		writeError(w, http.StatusServiceUnavailable, "could not check this workspace's subscription, please try again")
-		return true
+		return false, err
 	}
-	if !*gate.AvailableActions.Checkout && !*gate.CancelAtPeriodEnd {
-		writeErrorCode(w, http.StatusConflict, workspaceDeleteSubscriptionActiveCode,
-			"cancel this workspace's subscription before deleting the workspace")
-		return true
-	}
-	return false
+	return !*gate.AvailableActions.Checkout && !*gate.CancelAtPeriodEnd, nil
 }
 
 // lockWorkspaceTaskOwners locks every row through which a task can belong to this

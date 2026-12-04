@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
@@ -849,4 +850,54 @@ func (staticCloudProxy) Enabled() bool { return true }
 
 func (p staticCloudProxy) Do(context.Context, cloudclient.Request) (*cloudclient.Response, error) {
 	return &cloudclient.Response{StatusCode: p.status, Body: []byte(p.body)}, nil
+}
+
+// pathCloudProxy answers Cloud requests by path prefix.
+type pathCloudProxy map[string]string
+
+func (pathCloudProxy) Enabled() bool { return true }
+
+func (p pathCloudProxy) Do(_ context.Context, req cloudclient.Request) (*cloudclient.Response, error) {
+	for prefix, body := range p {
+		if strings.HasPrefix(req.Path, prefix) {
+			return &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(body)}, nil
+		}
+	}
+	return &cloudclient.Response{StatusCode: http.StatusNotFound}, nil
+}
+
+// A workspace deleted with the account follows the rule for deleting a
+// workspace: a subscription that still renews has to be cancelled first.
+func TestAccountDeletionRefusesWorkspaceWithRenewingSubscription(t *testing.T) {
+	h := *testHandler
+	withFeatureFlag(t, &h, featureflags.BillingWorkspaceSubscriptions, true)
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Paid solo", "account-deletion-paid-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+
+	for _, tc := range []struct {
+		name, summary string
+		want          []string
+	}{
+		{"renewing", `{"cancel_at_period_end":false,"available_actions":{"checkout":false}}`, []string{accountDeletionBlockerSubscriptionActive}},
+		{"set to cancel", `{"cancel_at_period_end":true,"available_actions":{"checkout":false}}`, nil},
+		{"unreadable", `{}`, []string{accountDeletionBlockerBillingCheckFailed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.CloudClient = pathCloudProxy{
+				"/api/v1/subscriptions/": tc.summary,
+				"/api/v1/users/":         `{"payer_workspace_ids":[]}`,
+			}
+			var preflight AccountDeletionPreflightResponse
+			testutil.Call(t, h.GetAccountDeletionPreflight, deletionRequest(userID, http.MethodGet, "/api/me/deletion/preflight", nil)).
+				Want(http.StatusOK).JSON(&preflight)
+			var got []string
+			for _, b := range preflight.Blockers {
+				got = append(got, b.Kind)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("blockers = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

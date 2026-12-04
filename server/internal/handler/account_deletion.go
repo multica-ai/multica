@@ -46,6 +46,9 @@ const (
 	accountDeletionBlockerSoleOwner          = "sole_owner"
 	accountDeletionBlockerBillingPayer       = "billing_payer"
 	accountDeletionBlockerBillingCheckFailed = "billing_check_failed"
+	// A workspace that would be deleted with the account still has a
+	// subscription that renews; the same rule DeleteWorkspace applies.
+	accountDeletionBlockerSubscriptionActive = "subscription_active"
 
 	accountDeletionSessionOnlyMessage = "account deletion requires a signed-in session"
 )
@@ -61,7 +64,9 @@ type AccountDeletionWorkspaceResponse struct {
 type AccountDeletionBlockerResponse struct {
 	// sole_owner: the account is the only owner of a workspace that has other
 	// members. billing_payer: the account pays for a workspace subscription.
-	// billing_check_failed: the payer check could not run; retry later.
+	// subscription_active: a workspace deleted with the account has a
+	// subscription that renews. billing_check_failed: a billing check could
+	// not run; retry later.
 	Kind      string                            `json:"kind"`
 	Workspace *AccountDeletionWorkspaceResponse `json:"workspace"`
 }
@@ -142,6 +147,19 @@ func (h *Handler) planAccountDeletion(ctx context.Context, q *db.Queries, userID
 			plan.WorkspacesToLeave = append(plan.WorkspacesToLeave, ws)
 		default:
 			plan.WorkspacesToLeave = append(plan.WorkspacesToLeave, ws)
+		}
+	}
+
+	for _, ws := range plan.WorkspacesToDelete {
+		live, err := h.workspaceSubscriptionBlocksDelete(ctx, ws.ID, uuidToString(userID), "")
+		if err != nil {
+			slog.Warn("account deletion: subscription check failed", "user_id", uuidToString(userID), "workspace_id", ws.ID, "error", err)
+			plan.Blockers = append(plan.Blockers, AccountDeletionBlockerResponse{Kind: accountDeletionBlockerBillingCheckFailed})
+			return plan, nil
+		}
+		if live {
+			wsCopy := ws
+			plan.Blockers = append(plan.Blockers, AccountDeletionBlockerResponse{Kind: accountDeletionBlockerSubscriptionActive, Workspace: &wsCopy})
 		}
 	}
 
