@@ -208,8 +208,16 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 			Want(http.StatusBadRequest)
 	}
 
-	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": code})).
-		Want(http.StatusOK)
+	// Without the solo workspace in the confirmed list nothing happens: the
+	// answer is the preflight to review again.
+	changed := testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]any{"email": email, "code": code})).
+		Want(http.StatusConflict).Map()
+	if changed["code"] != "account_deletion_changed" || changed["preflight"] == nil {
+		t.Fatalf("unconfirmed delete = %v, want account_deletion_changed with the preflight", changed)
+	}
+	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]any{
+		"email": email, "code": code, "workspace_ids_to_delete": []string{solo},
+	})).Want(http.StatusOK)
 
 	// The commit: tombstone, credentials gone, audit row.
 	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
@@ -486,7 +494,8 @@ func TestAccountDeletionDeletesPlannedWorkspaceEvenAfterSomeoneJoins(t *testing.
 }
 
 // When only guests are left to take a workspace over, the rest of the
-// deletion still completes and the workspace is reported for an operator.
+// deletion still runs and the workspace is reported for an operator; the
+// deletion stays open and looks at it again later.
 func TestAccountDeletionReportsWorkspaceNobodyCanTakeOver(t *testing.T) {
 	ctx := context.Background()
 	userID, _ := newDeletionTestUser(t, "")
@@ -501,17 +510,8 @@ func TestAccountDeletionReportsWorkspaceNobodyCanTakeOver(t *testing.T) {
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 
 	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
-	row, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
-	if row.Status != "completed" {
-		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
-	}
-	var report accountDeletionReport
-	if err := json.Unmarshal(row.Report, &report); err != nil {
-		t.Fatal(err)
-	}
-	if len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
-		t.Fatalf("report = %+v, want the guest-only workspace unresolved", report)
-	}
+	row := assertAccountDeletionParked(t, userID, ws)
+	_ = row
 	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1`, userID); n != 0 {
 		t.Fatal("personal data should still be removed")
 	}
@@ -957,19 +957,18 @@ func TestAccountDeletionChecksSubscriptionOfWorkspaceLeftToTheAccount(t *testing
 	}
 }
 
-// A workspace the account is left alone in after the deletion committed is
-// checked before the cleanup deletes it: with a renewing subscription it is
-// kept and reported; when the check cannot run, the deletion retries.
+// A confirmed workspace is checked again right before the cleanup deletes
+// it: with a renewing subscription it is kept and reported; when the check
+// cannot run, the deletion retries.
 func TestAccountDeletionCleanupChecksSubscriptionBeforeDeletingAWorkspace(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, summary string
-		wantStatus    string
 		wantKept      bool
 	}{
-		{"renewing", `{"cancel_at_period_end":false,"available_actions":{"checkout":false}}`, "completed", true},
-		{"unreadable", `{}`, "running", true},
-		{"none in effect", `{"cancel_at_period_end":false,"available_actions":{"checkout":true}}`, "completed", false},
+		{"renewing", `{"cancel_at_period_end":false,"available_actions":{"checkout":false}}`, true},
+		{"unreadable", `{}`, true},
+		{"none in effect", `{"cancel_at_period_end":false,"available_actions":{"checkout":true}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := *testHandler
@@ -977,30 +976,120 @@ func TestAccountDeletionCleanupChecksSubscriptionBeforeDeletingAWorkspace(t *tes
 			h.CloudClient = pathCloudProxy{"/api/v1/subscriptions/": tc.summary, "/api/v1/users/": `{}`}
 
 			userID, _ := newDeletionTestUser(t, "")
-			ws := dbfx.Workspace(t, "Left alone", "account-deletion-alone-"+uuid.NewString()[:8])
+			ws := dbfx.Workspace(t, "Confirmed", "account-deletion-confirmed-"+uuid.NewString()[:8])
 			dbfx.Member(t, ws, userID, "owner")
 			dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
 			dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1`, ws)
-			deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+			deletion := commitTestDeletion(t, userID, accountDeletionReport{PlannedWorkspaceDeletes: []string{ws}})
 
 			h.RunAccountDeletionCleanup(ctx, deletion.ID)
-			row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
-			if row.Status != tc.wantStatus {
-				t.Fatalf("deletion = status %s step %s error %q, want %s", row.Status, row.Step, row.LastError.String, tc.wantStatus)
-			}
 			kept := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws) == 1
 			if kept != tc.wantKept {
 				t.Fatalf("workspace kept = %v, want %v", kept, tc.wantKept)
 			}
-			if tc.name == "renewing" {
-				var report accountDeletionReport
-				if err := json.Unmarshal(row.Report, &report); err != nil {
-					t.Fatal(err)
+			row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+			switch tc.name {
+			case "renewing":
+				assertAccountDeletionParked(t, userID, ws)
+			case "unreadable":
+				if row.Status != "running" || row.Step != accountDeletionStepWorkspaces || !strings.Contains(row.LastError.String, "subscription") {
+					t.Fatalf("deletion = status %s step %s error %q, want a retry of the workspaces step", row.Status, row.Step, row.LastError.String)
 				}
-				if len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
-					t.Fatalf("report = %+v, want the workspace left for an operator", report)
+			default:
+				if row.Status != "completed" {
+					t.Fatalf("deletion = status %s error %q, want completed", row.Status, row.LastError.String)
 				}
 			}
 		})
 	}
+}
+
+// A workspace the person did not confirm for deletion is never deleted, even
+// when everybody else left it after the deletion committed: with nobody to
+// take it over, it is reported for an operator.
+func TestAccountDeletionCleanupNeverDeletesAnUnconfirmedWorkspace(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Left alone", "account-deletion-left-alone-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1`, ws)
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 1 {
+		t.Fatal("an unconfirmed workspace was deleted")
+	}
+	assertAccountDeletionParked(t, userID, ws)
+}
+
+// When a co-owner leaves before the final confirmation, the workspace the
+// account is now alone in is not deleted on the strength of the earlier
+// confirmation: the request answers with the new list to confirm.
+func TestAccountDeletionAsksAgainWhenMoreWorkspacesWouldBeDeleted(t *testing.T) {
+	outbox := captureAccountEmails(t)
+	ctx := context.Background()
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Team", "account-deletion-team-late-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	coOwner := dbfx.User(t, "Co-owner", "account-deletion-team-co-"+uuid.NewString()[:8]+"@example.test")
+	coOwnerMember := dbfx.Member(t, ws, coOwner, "owner")
+
+	var preflight AccountDeletionPreflightResponse
+	testutil.Call(t, testHandler.GetAccountDeletionPreflight, deletionRequest(userID, http.MethodGet, "/api/me/deletion/preflight", nil)).
+		Want(http.StatusOK).JSON(&preflight)
+	if len(preflight.WorkspacesToDelete) != 0 {
+		t.Fatalf("preflight = %+v, want nothing to delete", preflight)
+	}
+	testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusOK)
+	code := outbox.last(t).Code
+	dbfx.Exec(t, `DELETE FROM member WHERE id = $1`, coOwnerMember)
+
+	resp := testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]any{
+		"email": email, "code": code, "workspace_ids_to_delete": []string{},
+	})).Want(http.StatusConflict).Map()
+	fresh, _ := resp["preflight"].(map[string]any)
+	toDelete, _ := fresh["workspaces_to_delete"].([]any)
+	if resp["code"] != "account_deletion_changed" || len(toDelete) != 1 || toDelete[0].(map[string]any)["id"] != ws {
+		t.Fatalf("delete response = %v, want account_deletion_changed listing the workspace", resp)
+	}
+	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
+	if err != nil || user.DeletedAt.Valid {
+		t.Fatalf("account should still be live: %+v, %v", user, err)
+	}
+
+	// Confirming the new list goes ahead, with the same code.
+	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]any{
+		"email": email, "code": code, "workspace_ids_to_delete": []string{ws},
+	})).Want(http.StatusOK)
+	dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
+	waitAccountDeletionCompleted(t, userID)
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 0 {
+		t.Fatal("the confirmed workspace should be deleted")
+	}
+}
+
+// assertAccountDeletionParked checks that a deletion finished everything but
+// the workspace ws, reported it for an operator, and stays open to look at it
+// again later.
+func assertAccountDeletionParked(t *testing.T, userID, ws string) db.AccountDeletion {
+	t.Helper()
+	row, err := testHandler.Queries.GetAccountDeletionByUser(context.Background(), parseUUID(userID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report accountDeletionReport
+	if err := json.Unmarshal(row.Report, &report); err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "running" || row.Step != accountDeletionStepWorkspaces || len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
+		t.Fatalf("deletion = status %s step %s report %+v, want it parked on %s", row.Status, row.Step, report, ws)
+	}
+	if report.PostHog == "" || report.Cloud == "" {
+		t.Fatalf("report = %+v, want the steps after the workspaces done", report)
+	}
+	if time.Until(row.NextAttemptAt.Time) < 23*time.Hour {
+		t.Fatalf("next attempt at %v, want about a day out", row.NextAttemptAt.Time)
+	}
+	return row
 }

@@ -1641,12 +1641,17 @@ export class ApiClient {
   }
 
   /**
-   * Permanently deletes the account. On success every credential of the
-   * account is already refused, so the caller clears local state and returns
-   * to sign-in. Rejects with 400 `email_mismatch` / `invalid_code`, 409
-   * `account_deletion_blocked` or 429 after too many wrong codes.
+   * Permanently deletes the account. `workspace_ids_to_delete` are the
+   * workspaces the user confirmed will be deleted with it (the preflight's
+   * `workspaces_to_delete`); nothing outside them is deleted. On success
+   * every credential of the account is already refused, so the caller clears
+   * local state and returns to sign-in. Rejects with 400 `email_mismatch` /
+   * `invalid_code`, 409 `account_deletion_blocked` (see
+   * `parseAccountDeletionBlockers`) or `account_deletion_changed` when more
+   * workspaces would now be deleted (see `parseAccountDeletionChanged` for the
+   * new preflight to confirm), or 429 after too many wrong codes.
    */
-  async deleteAccount(data: { email: string; code: string }): Promise<void> {
+  async deleteAccount(data: { email: string; code: string; workspace_ids_to_delete: string[] }): Promise<void> {
     await this.fetch<unknown>("/api/me/deletion", {
       method: "POST",
       body: JSON.stringify(data),

@@ -50,6 +50,18 @@ UPDATE account_deletion SET
 WHERE id = sqlc.arg(id)
   AND status = 'running';
 
+-- name: ParkAccountDeletion :exec
+-- Everything but some workspaces is done: keeps the deletion open, back at
+-- the given step after the wait, with the claim released.
+UPDATE account_deletion SET
+    step = sqlc.arg(step),
+    report = sqlc.arg(report),
+    last_error = sqlc.arg(last_error),
+    next_attempt_at = now() + make_interval(secs => sqlc.arg(retry_seconds)::double precision),
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND status = 'running';
+
 -- name: CompleteAccountDeletion :exec
 UPDATE account_deletion SET
     status = 'completed',

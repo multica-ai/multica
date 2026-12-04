@@ -46,4 +46,5 @@ export type AccountDeletionErrorCode =
   | "email_mismatch"
   | "invalid_code"
   | "account_deletion_blocked"
+  | "account_deletion_changed"
   | "account_deleted";

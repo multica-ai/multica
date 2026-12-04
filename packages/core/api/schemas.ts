@@ -3382,6 +3382,24 @@ const AccountDeletionBlockedBodySchema = z
   })
   .loose();
 
+const AccountDeletionChangedBodySchema = z
+  .object({
+    code: z.literal("account_deletion_changed"),
+    preflight: AccountDeletionPreflightSchema,
+  })
+  .loose();
+
+/**
+ * The current preflight a 409 `account_deletion_changed` from `POST
+ * /api/me/deletion` carries: more workspaces would now be deleted than the
+ * user confirmed, so they review this one and confirm again. Null for any
+ * other error body.
+ */
+export function parseAccountDeletionChanged(body: unknown): AccountDeletionPreflight | null {
+  const result = AccountDeletionChangedBodySchema.safeParse(body);
+  return result.success ? (result.data.preflight as AccountDeletionPreflight) : null;
+}
+
 /**
  * The blockers a 409 from `POST /api/me/deletion/code` or `POST
  * /api/me/deletion` carries (the server re-checks them at both steps), or

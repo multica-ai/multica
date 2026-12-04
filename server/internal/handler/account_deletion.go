@@ -91,6 +91,12 @@ type AccountDeletionCodeRequest struct {
 type AccountDeletionRequest struct {
 	Email string `json:"email"`
 	Code  string `json:"code"`
+	// WorkspaceIDsToDelete are the workspaces the person confirmed will be
+	// deleted with the account (the preflight's workspaces_to_delete). The
+	// deletion never deletes a workspace outside this list: if one more
+	// would be deleted now, it answers account_deletion_changed with the new
+	// preflight for the person to confirm again.
+	WorkspaceIDsToDelete []string `json:"workspace_ids_to_delete"`
 }
 
 // accountDeletionPlan is the preflight evaluated for one account.
@@ -270,6 +276,16 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// writeAccountDeletionChanged answers a deletion whose workspaces to delete
+// grew beyond what the person confirmed, with the current preflight.
+func writeAccountDeletionChanged(w http.ResponseWriter, plan accountDeletionPlan, email string) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":     "more workspaces would now be deleted with your account; review them and confirm again",
+		"code":      "account_deletion_changed",
+		"preflight": plan.response(email),
+	})
+}
+
 func writeAccountDeletionBlocked(w http.ResponseWriter, plan accountDeletionPlan, email string) {
 	writeJSON(w, http.StatusConflict, map[string]any{
 		"error":    "account deletion is blocked",
@@ -396,7 +412,8 @@ type accountDeletionCommit struct {
 var (
 	errAccountDeletionCodeUsed = errors.New("verification code already used")
 	// errAccountDeletionPlanChanged means the transaction found a workspace
-	// to delete that the billing checks before it did not cover.
+	// to delete that the checks before it did not cover: billing, and
+	// whether the person confirmed it.
 	errAccountDeletionPlanChanged = errors.New("workspaces to delete changed")
 	errAccountAlreadyDeleted      = errors.New("account already deleted")
 )
@@ -421,6 +438,15 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	if code == "" {
 		writeError(w, http.StatusBadRequest, "code is required")
 		return
+	}
+	confirmedDeletes := make(map[string]bool, len(req.WorkspaceIDsToDelete))
+	for _, raw := range req.WorkspaceIDsToDelete {
+		id, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid workspace id in workspace_ids_to_delete")
+			return
+		}
+		confirmedDeletes[id.String()] = true
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
 	if !ok {
@@ -472,10 +498,12 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The billing checks are network calls, so they run before the
-	// transaction, which re-reads the workspaces under lock. If the list of
-	// workspaces to delete changed in between (a co-owner left), the
-	// transaction refuses and the checks run again on the new list.
+	// Nothing is deleted that the person did not confirm: a workspace to
+	// delete outside their list (a co-owner left since they saw it) sends
+	// them back to review the new list. The billing checks are network
+	// calls, so they run before the transaction, which re-reads the
+	// workspaces under lock; if its list differs from the one just checked,
+	// it refuses, and the checks run again.
 	var commit accountDeletionCommit
 	for attempt := 0; ; attempt++ {
 		plan, err := h.planAccountDeletion(r.Context(), h.Queries, user.ID)
@@ -490,11 +518,23 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		checked := make(map[string]bool, len(plan.WorkspacesToDelete))
 		for _, ws := range plan.WorkspacesToDelete {
+			if !confirmedDeletes[ws.ID] {
+				writeAccountDeletionChanged(w, plan, user.Email)
+				return
+			}
 			checked[ws.ID] = true
 		}
 		commit, err = h.commitAccountDeletion(r.Context(), user.ID, email, dbCode.ID, accountDeletionRequestedVia(r), checked)
 		if errors.Is(err, errAccountDeletionPlanChanged) && attempt < accountDeletionPlanAttempts-1 {
+			// Re-planning either finds the new workspace outside the
+			// confirmed list and asks again, or checks it.
 			continue
+		}
+		if errors.Is(err, errAccountDeletionPlanChanged) {
+			if fresh, planErr := h.planAccountDeletion(r.Context(), h.Queries, user.ID); planErr == nil {
+				writeAccountDeletionChanged(w, fresh, user.Email)
+				return
+			}
 		}
 		if !h.writeAccountDeletionCommitError(w, r, err, user.Email) {
 			return
@@ -633,9 +673,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 			}
 		}
 		if members <= 1 {
-			// Only workspaces whose subscription was checked are deleted;
-			// one that became the account's alone since then is checked
-			// first, on a new attempt.
+			// Only workspaces the person confirmed and whose subscription
+			// was just checked are deleted; one that became the account's
+			// alone since then goes back through those checks.
 			if !checkedDeletes[uuidToString(ws.WorkspaceID)] {
 				return out, errAccountDeletionPlanChanged
 			}

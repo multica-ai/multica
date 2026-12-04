@@ -41,6 +41,9 @@ const (
 	// at error level, which is what pages.
 	accountDeletionAlertAttempts = 5
 	accountDeletionMaxBackoff    = time.Hour
+	// accountDeletionUnresolvedRecheck is how often a deletion with
+	// workspaces left for an operator looks at them again.
+	accountDeletionUnresolvedRecheck = 24 * time.Hour
 )
 
 // accountDeletionReport is the account_deletion.report JSON: what each step
@@ -108,6 +111,23 @@ func (h *Handler) processAccountDeletion(ctx context.Context, row db.AccountDele
 		}
 		step = next
 		raw, _ := json.Marshal(report)
+		if step == accountDeletionStepDone && len(report.WorkspacesUnresolved) > 0 {
+			// Everything else is done. The deletion stays open and comes
+			// back to the workspaces once a day, so one whose subscription
+			// has ended or that gained a successor is finished then; the
+			// error log repeats until an operator resolves the rest.
+			slog.Error("account deletion: workspaces left for an operator", "deletion_id", uuidToString(row.ID), "user_id", userID, "workspaces", report.WorkspacesUnresolved)
+			if err := h.Queries.ParkAccountDeletion(bookkeeping, db.ParkAccountDeletionParams{
+				ID:           row.ID,
+				Step:         accountDeletionStepWorkspaces,
+				Report:       raw,
+				LastError:    pgtype.Text{String: "workspaces left for an operator", Valid: true},
+				RetrySeconds: accountDeletionUnresolvedRecheck.Seconds(),
+			}); err != nil {
+				slog.Warn("account deletion: park failed", "deletion_id", uuidToString(row.ID), "error", err)
+			}
+			return
+		}
 		if step == accountDeletionStepDone {
 			if err := h.Queries.CompleteAccountDeletion(bookkeeping, db.CompleteAccountDeletionParams{ID: row.ID, Report: raw}); err != nil {
 				slog.Warn("account deletion: complete failed", "deletion_id", uuidToString(row.ID), "error", err)
@@ -172,11 +192,12 @@ func (h *Handler) runAccountDeletionStep(ctx context.Context, deletionID, userID
 	}
 }
 
-// accountDeletionWorkspaces deletes the workspaces the account agreed to
-// delete (nobody else belonged to them when the deletion committed, or nobody
-// does now) and leaves the rest the way LeaveWorkspace does. It reads the
+// accountDeletionWorkspaces deletes the workspaces the person confirmed for
+// deletion and leaves the rest the way LeaveWorkspace does. A workspace not
+// confirmed is never deleted, even if the account is alone in it now: it is
+// handed to a successor, or, with nobody to take it, reported. It reads the
 // memberships that remain on every run, so a rerun picks up where the last
-// one stopped.
+// one stopped, and re-examines the workspaces reported last time.
 func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
 	workspaces, err := h.Queries.ListAccountDeletionWorkspaces(ctx, userID)
 	if err != nil {
@@ -186,20 +207,13 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 	for _, id := range report.PlannedWorkspaceDeletes {
 		planned[id] = true
 	}
-	unresolved := make(map[string]bool, len(report.WorkspacesUnresolved))
-	for _, id := range report.WorkspacesUnresolved {
-		unresolved[id] = true
-	}
+	report.WorkspacesUnresolved = nil
 	for _, ws := range workspaces {
 		wsID := uuidToString(ws.WorkspaceID)
-		if unresolved[wsID] {
-			continue
-		}
-		if planned[wsID] || ws.MemberCount <= 1 {
+		if planned[wsID] {
 			// The same rule as deleting a workspace, checked again right
-			// before its data goes: a workspace that became the account's
-			// alone after the deletion committed was never checked, and a
-			// planned one may have been subscribed to since.
+			// before its data goes: it may have been subscribed to since
+			// the deletion committed.
 			live, err := h.workspaceSubscriptionBlocksDelete(ctx, wsID, uuidToString(userID), "")
 			if err != nil {
 				return fmt.Errorf("check subscription of workspace %s: %w", wsID, err)
@@ -232,7 +246,8 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 	return nil
 }
 
-// errNoOwnerSuccessor means only guests are left to take over a workspace.
+// errNoOwnerSuccessor means nobody but guests, or nobody at all, is left to
+// take over a workspace.
 var errNoOwnerSuccessor = errors.New("no admin or member can take over the workspace")
 
 func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgtype.UUID, ws db.ListAccountDeletionWorkspacesRow, report *accountDeletionReport) error {

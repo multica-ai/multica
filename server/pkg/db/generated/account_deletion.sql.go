@@ -611,6 +611,38 @@ func (q *Queries) ListPendingInvitationsForInvitee(ctx context.Context, arg List
 	return items, nil
 }
 
+const parkAccountDeletion = `-- name: ParkAccountDeletion :exec
+UPDATE account_deletion SET
+    step = $1,
+    report = $2,
+    last_error = $3,
+    next_attempt_at = now() + make_interval(secs => $4::double precision),
+    updated_at = now()
+WHERE id = $5
+  AND status = 'running'
+`
+
+type ParkAccountDeletionParams struct {
+	Step         string      `json:"step"`
+	Report       []byte      `json:"report"`
+	LastError    pgtype.Text `json:"last_error"`
+	RetrySeconds float64     `json:"retry_seconds"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+// Everything but some workspaces is done: keeps the deletion open, back at
+// the given step after the wait, with the claim released.
+func (q *Queries) ParkAccountDeletion(ctx context.Context, arg ParkAccountDeletionParams) error {
+	_, err := q.db.Exec(ctx, parkAccountDeletion,
+		arg.Step,
+		arg.Report,
+		arg.LastError,
+		arg.RetrySeconds,
+		arg.ID,
+	)
+	return err
+}
+
 const removeAccountDeletionPendingObjects = `-- name: RemoveAccountDeletionPendingObjects :exec
 UPDATE account_deletion SET
     pending_object_keys = ARRAY(
