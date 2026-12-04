@@ -22,6 +22,18 @@ const IssueDescriptionMaxBytes = 4 * IssueDescriptionMaxChars
 // that limit.
 const AutopilotPromptMaxChars = IssueDescriptionMaxChars
 
+// CommentContentMaxChars caps a comment body. It is the description limit and
+// also GitHub's comment limit, counted the same way.
+const CommentContentMaxChars = IssueDescriptionMaxChars
+
+// CommentContentMaxBytes is the most storage a comment within
+// CommentContentMaxChars can take: four bytes per code point.
+const CommentContentMaxBytes = 4 * CommentContentMaxChars
+
+// commentTruncatedMarker ends a system-written comment that was cut down to
+// CommentContentMaxChars.
+const commentTruncatedMarker = "\n\n… (truncated)"
+
 // TooLongError reports a field over its limit. Actual is 0 when the size of
 // the rejected value is not known, e.g. when an edit was refused before it
 // was applied.
@@ -51,6 +63,31 @@ func CheckIssueDescription(next, current string) error {
 // whose API field is also named description.
 func CheckAutopilotPrompt(next, current string) error {
 	return checkGrandfathered("description", AutopilotPromptMaxChars, next, current)
+}
+
+// CheckCommentContent is CheckIssueDescription for a comment body. Pass "" as
+// current for a new comment.
+func CheckCommentContent(next, current string) error {
+	return checkGrandfathered("content", CommentContentMaxChars, next, current)
+}
+
+// TruncateCommentContent cuts a comment the system writes on its own, such as
+// an agent's reported error, down to CommentContentMaxChars and marks the cut.
+// Those comments are notices nobody can resubmit, so they are shortened rather
+// than refused.
+func TruncateCommentContent(content string) string {
+	if len(content) <= CommentContentMaxChars || utf8.RuneCountInString(content) <= CommentContentMaxChars {
+		return content
+	}
+	keep := CommentContentMaxChars - utf8.RuneCountInString(commentTruncatedMarker)
+	n := 0
+	for i := range content {
+		if n == keep {
+			return content[:i] + commentTruncatedMarker
+		}
+		n++
+	}
+	return content
 }
 
 func checkGrandfathered(field string, max int, next, current string) error {

@@ -716,6 +716,8 @@
     "edit_action": "編輯",
     "update_failed": "更新評論失敗",
     "send_failed": "傳送評論失敗",
+    "too_long": "評論最多 {{max}} 個字元，目前 {{actual}} 個。較長的內容請作為附件上傳。",
+    "too_large": "評論太長，無法傳送。較長的內容請作為附件上傳。",
     "posted_partial_trigger_other": "評論已釋出，但有 {{count}} 個提及未觸發",
     "posted_partial_trigger_named": "評論已釋出，但 {{name}} 未觸發（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} 不會被觸發——{{reason}}",
@@ -767,6 +769,17 @@
       "bar_authors_more_other": "{{names}} 等 {{count}} 人",
       "resolve_failed": "標記已解決失敗",
       "unresolve_failed": "重新開啟失敗"
+    },
+    "pin": {
+      "pin_action": "置頂",
+      "unpin_action": "取消置頂",
+      "limit_action": "最多置頂 {{max}} 則",
+      "pinned_marker": "已置頂",
+      "pinned_by": "由 {{name}} 置頂",
+      "list_label": "置頂留言",
+      "limit_reached": "每個 Issue 最多置頂 {{max}} 則留言，請先取消一則。",
+      "pin_failed": "置頂失敗",
+      "unpin_failed": "取消置頂失敗"
     },
     "recipient_steer": "插話到當前執行",
     "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",

@@ -207,6 +207,7 @@
       "seats_after": "Sièges après l'achat",
       "charge_today": "Montant estimé à payer aujourd'hui",
       "next_invoice": "Prochain renouvellement estimé",
+      "renewal_note": "Le renouvellement ne facture que les sièges occupés à ce moment par les membres et les invitations en attente ; les sièges inoccupés ne sont pas renouvelés.",
       "tax_notice": "Stripe détermine les taxes, les crédits et les détails définitifs de la facture. Les sièges deviennent disponibles après la confirmation de la mise à jour de l'abonnement par Stripe.",
       "confirm_one": "Ajouter {{count}} siège",
       "confirm_other": "Ajouter {{count}} sièges",

@@ -716,6 +716,8 @@
     "edit_action": "编辑",
     "update_failed": "更新评论失败",
     "send_failed": "发送评论失败",
+    "too_long": "评论最多 {{max}} 个字符，当前 {{actual}} 个。较长的内容请作为附件上传。",
+    "too_large": "评论太长，无法发送。较长的内容请作为附件上传。",
     "posted_partial_trigger_other": "评论已发布，但有 {{count}} 个提及未触发",
     "posted_partial_trigger_named": "评论已发布，但 {{name}} 未触发（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} 不会被触发——{{reason}}",
@@ -767,6 +769,17 @@
       "bar_authors_more_other": "{{names}} 等 {{count}} 人",
       "resolve_failed": "标记已解决失败",
       "unresolve_failed": "重新打开失败"
+    },
+    "pin": {
+      "pin_action": "置顶",
+      "unpin_action": "取消置顶",
+      "limit_action": "最多置顶 {{max}} 条",
+      "pinned_marker": "已置顶",
+      "pinned_by": "由 {{name}} 置顶",
+      "list_label": "置顶评论",
+      "limit_reached": "每个 Issue 最多置顶 {{max}} 条评论，请先取消一条。",
+      "pin_failed": "置顶失败",
+      "unpin_failed": "取消置顶失败"
     },
     "recipient_steer": "插话到当前运行",
     "recipient_steer_desc": "{{name}} 会在当前步骤结束后读到，并继续完成原任务。仅支持文字。",

@@ -737,6 +737,8 @@
     "edit_action": "Edit",
     "update_failed": "Failed to update comment",
     "send_failed": "Failed to send comment",
+    "too_long": "Comments can be up to {{max}} characters; this one has {{actual}}. Attach longer text as a file.",
+    "too_large": "This comment is too long to send. Attach longer text as a file.",
     "posted_partial_trigger_one": "Comment posted, but {{count}} mention wasn't triggered",
     "posted_partial_trigger_other": "Comment posted, but {{count}} mentions weren't triggered",
     "posted_partial_trigger_named": "Comment posted, but {{name}} wasn't triggered ({{reason}})",
@@ -793,6 +795,17 @@
       "bar_authors_more_other": "{{names}} and {{count}} others",
       "resolve_failed": "Failed to resolve thread",
       "unresolve_failed": "Failed to unresolve thread"
+    },
+    "pin": {
+      "pin_action": "Pin to top",
+      "unpin_action": "Unpin",
+      "limit_action": "Pin limit reached ({{max}})",
+      "pinned_marker": "Pinned",
+      "pinned_by": "Pinned by {{name}}",
+      "list_label": "Pinned comments",
+      "limit_reached": "An issue can have at most {{max}} pinned comments. Unpin one first.",
+      "pin_failed": "Failed to pin comment",
+      "unpin_failed": "Failed to unpin comment"
     },
     "recipient_steer": "Add to current run",
     "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task. Text only.",

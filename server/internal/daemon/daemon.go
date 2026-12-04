@@ -678,6 +678,15 @@ type Daemon struct {
 	forceRecheckMu       sync.Mutex
 	forceRecheckRuntimes map[string]struct{} // runtime_id -> woken since last claim
 
+	// claimRecoveryMu guards heldTasks and claimRecoveryPending (GH #12028).
+	// heldTasks is every task the poller handed to handleTask that has not
+	// returned yet. claimRecoveryPending is set when a claim may have committed
+	// tasks whose response the daemon never processed; the next claim then
+	// carries the held list so the server redelivers the rest immediately.
+	claimRecoveryMu      sync.Mutex
+	heldTasks            map[string]struct{}
+	claimRecoveryPending bool
+
 	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
 	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
 	// restartMu guards restartBinary. Two goroutines can reach triggerRestart —
@@ -5721,6 +5730,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				taskTarget = "doc:" + t.DocID
 			}
 			d.logger.Info("task received", "task", t.ID, "target", taskTarget)
+			// Held before the next claim can run, so a recovery claim never
+			// asks the server to redeliver a task this process already has.
+			d.holdTask(t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
 			if cache, ok := d.repoCache.(interface{ CancelMaintenance() }); ok {
@@ -5731,6 +5743,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				cache.CancelMaintenance()
 			}
 			go func(t Task, slot int) {
+				defer d.releaseHeldTask(t.ID)
 				defer taskWG.Done()
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)

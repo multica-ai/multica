@@ -716,6 +716,8 @@
     "edit_action": "編集",
     "update_failed": "コメントを更新できませんでした",
     "send_failed": "コメントを送信できませんでした",
+    "too_long": "コメントは最大 {{max}} 文字です（現在 {{actual}} 文字）。長いテキストはファイルとして添付してください。",
+    "too_large": "コメントが長すぎるため送信できません。長いテキストはファイルとして添付してください。",
     "posted_partial_trigger_other": "コメントを投稿しましたが、{{count}} 件のメンションはトリガーされませんでした",
     "posted_partial_trigger_named": "コメントを投稿しましたが、{{name}} はトリガーされませんでした（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} はトリガーされません — {{reason}}",
@@ -767,6 +769,17 @@
       "bar_authors_more_other": "{{names}} 他 {{count}} 名",
       "resolve_failed": "スレッドを解決できませんでした",
       "unresolve_failed": "スレッドの解決を取り消せませんでした"
+    },
+    "pin": {
+      "pin_action": "ピン留め",
+      "unpin_action": "ピン留めを解除",
+      "limit_action": "ピン留めは最大 {{max}} 件",
+      "pinned_marker": "ピン留め中",
+      "pinned_by": "{{name}} がピン留め",
+      "list_label": "ピン留めされたコメント",
+      "limit_reached": "1 つの Issue にピン留めできるコメントは最大 {{max}} 件です。先にいずれかを解除してください。",
+      "pin_failed": "コメントをピン留めできませんでした",
+      "unpin_failed": "ピン留めを解除できませんでした"
     },
     "recipient_steer": "現在の実行に追加",
     "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。テキストのみ。",

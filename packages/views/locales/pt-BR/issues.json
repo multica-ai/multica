@@ -737,6 +737,8 @@
     "edit_action": "Editar",
     "update_failed": "Falha ao atualizar o comentário",
     "send_failed": "Falha ao enviar o comentário",
+    "too_long": "Um comentário pode ter até {{max}} caracteres; este tem {{actual}}. Anexe textos mais longos como arquivo.",
+    "too_large": "Este comentário é longo demais para ser enviado. Anexe textos mais longos como arquivo.",
     "posted_partial_trigger_one": "Comentário publicado, mas {{count}} menção não foi acionada",
     "posted_partial_trigger_other": "Comentário publicado, mas {{count}} menções não foram acionadas",
     "posted_partial_trigger_named": "Comentário publicado, mas {{name}} não foi acionado ({{reason}})",
@@ -793,6 +795,17 @@
       "bar_authors_more_other": "{{names}} e mais {{count}}",
       "resolve_failed": "Falha ao resolver a thread",
       "unresolve_failed": "Falha ao reabrir a thread"
+    },
+    "pin": {
+      "pin_action": "Fixar no topo",
+      "unpin_action": "Desafixar",
+      "limit_action": "Limite de fixados atingido ({{max}})",
+      "pinned_marker": "Fixado",
+      "pinned_by": "Fixado por {{name}}",
+      "list_label": "Comentários fixados",
+      "limit_reached": "Uma issue pode ter no máximo {{max}} comentários fixados. Desafixe um primeiro.",
+      "pin_failed": "Falha ao fixar o comentário",
+      "unpin_failed": "Falha ao desafixar o comentário"
     },
     "recipient_steer": "Adicionar à execução atual",
     "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original. Somente texto.",

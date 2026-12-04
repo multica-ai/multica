@@ -32,6 +32,7 @@ import {
   useUpdateComment,
   useDeleteComment,
   useResolveComment,
+  usePinComment,
   useToggleCommentReaction,
   type ToggleCommentReactionVars,
 } from "@multica/core/issues/mutations";
@@ -43,8 +44,11 @@ import {
 } from "@multica/core/issues/comment-trigger-outcomes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
+import { MAX_PINNED_COMMENTS } from "@multica/core/issues/pinned-comments";
+import { errorCode } from "@multica/core/api";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
 
 type TLCache = TimelineEntry[];
@@ -119,6 +123,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const { mutateAsync: updateComment } = useUpdateComment(issueId);
   const { mutateAsync: deleteCommentAsync } = useDeleteComment(issueId);
   const { mutateAsync: resolveCommentAsync } = useResolveComment(issueId);
+  const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
   // Reconnect recovery: invalidate so the next render refetches the full
@@ -349,11 +354,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
         return false;
       }
     },
@@ -375,11 +376,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_reply_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
         return false;
       }
     },
@@ -430,6 +427,25 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       }
     },
     [resolveCommentAsync, t],
+  );
+
+  const togglePinComment = useCallback(
+    async (commentId: string, pinned: boolean) => {
+      try {
+        await pinCommentAsync({ commentId, pinned });
+      } catch (err) {
+        toast.error(
+          errorCode(err) === "pinned_comment_limit"
+            ? t(($) => $.comment.pin.limit_reached, { max: MAX_PINNED_COMMENTS })
+            : err instanceof Error && err.message
+              ? err.message
+              : pinned
+                ? t(($) => $.comment.pin.pin_failed)
+                : t(($) => $.comment.pin.unpin_failed),
+        );
+      }
+    },
+    [pinCommentAsync, t],
   );
 
   // --- Optimistic UI for comment reactions ---
@@ -523,6 +539,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     editComment,
     deleteComment,
     toggleResolveComment,
+    togglePinComment,
     toggleReaction,
   };
 }
