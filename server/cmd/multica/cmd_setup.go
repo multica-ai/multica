@@ -279,6 +279,23 @@ func runDaemonAfterSetup(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	health := checkDaemonHealthOnPort(ctx, resolveHealthPort(profile))
 
+	// Two daemons on one computer share its runtimes, and each one's startup
+	// recovery fails the other's in-flight tasks. When Desktop already runs
+	// this computer's agents for the same server, sign in only.
+	if !daemonAlive(health) {
+		if cfg, err := cli.LoadCLIConfigForProfile(profile); err == nil {
+			if desktop := desktopProfileForServer(cfg.ServerURL); desktop != "" && desktop != profile {
+				dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer dcancel()
+				if desktopDaemonServing(checkDaemonHealthOnPort(dctx, healthPortForProfile(desktop)), desktop) {
+					fmt.Fprintln(os.Stderr, "\nMultica Desktop is already running this computer's agents, so no second daemon was started.")
+					fmt.Fprintln(os.Stderr, "The CLI is signed in and ready to use.")
+					return nil
+				}
+			}
+		}
+	}
+
 	return dispatchDaemonAfterSetup(
 		cmd,
 		args,
@@ -288,6 +305,23 @@ func runDaemonAfterSetup(cmd *cobra.Command, args []string) error {
 		},
 		runDaemonRestart,
 	)
+}
+
+// desktopProfileForServer names the profile Multica Desktop keeps for a server.
+// Keep in sync with deriveProfileName in apps/desktop/src/main/daemon-profile.ts.
+func desktopProfileForServer(serverURL string) string {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return "desktop-" + strings.ToLower(strings.ReplaceAll(u.Host, ":", "-"))
+}
+
+// desktopDaemonServing reports whether a health response comes from a live
+// daemon that identifies itself as the given Desktop profile.
+func desktopDaemonServing(health map[string]any, profile string) bool {
+	got, ok := health["profile"].(string)
+	return ok && got == profile && daemonAlive(health)
 }
 
 type setupDaemonRunner func(*cobra.Command, []string) error

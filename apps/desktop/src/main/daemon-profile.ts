@@ -23,7 +23,9 @@ export function assertResolvedProfile(profile: string): void {
 }
 
 // Desktop owns a dedicated CLI profile named after the target API host, so it
-// never reads or writes the user's hand-configured profiles. Profile dir:
+// never reads or writes the user's hand-configured profiles. `multica setup`
+// derives the same name to find this daemon (desktopProfileForServer in
+// server/cmd/multica/cmd_setup.go); keep the two in sync. Profile dir:
 //   ~/.multica/profiles/desktop-<host>/
 export function deriveProfileName(targetUrl: string): string {
   try {

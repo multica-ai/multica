@@ -765,3 +765,38 @@ func TestSetupUnreadableProfileIsNotOverwritten(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopProfileForServer(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"https://api.multica.ai", "desktop-api.multica.ai"},
+		{"http://localhost:18342", "desktop-localhost-18342"},
+		{"https://API.Internal.co/", "desktop-api.internal.co"},
+		{"", ""},
+		{"not a url", ""},
+	} {
+		if got := desktopProfileForServer(tc.in); got != tc.want {
+			t.Errorf("desktopProfileForServer(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDesktopDaemonServing(t *testing.T) {
+	const profile = "desktop-api.multica.ai"
+	for _, tc := range []struct {
+		name   string
+		health map[string]any
+		want   bool
+	}{
+		{"desktop daemon running", map[string]any{"status": "running", "profile": profile}, true},
+		{"desktop daemon starting", map[string]any{"status": "starting", "profile": profile}, true},
+		{"nothing on the port", map[string]any{"status": "stopped"}, false},
+		{"another profile answers", map[string]any{"status": "running", "profile": "desktop-localhost-8080"}, false},
+		{"daemon too old to say", map[string]any{"status": "running"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := desktopDaemonServing(tc.health, profile); got != tc.want {
+				t.Fatalf("desktopDaemonServing = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
