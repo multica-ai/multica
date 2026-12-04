@@ -44,7 +44,6 @@ import {
 } from "@multica/core/chat/queries";
 import { useUpdateChatSession } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import { useModalStore } from "@multica/core/modals";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
@@ -72,7 +71,7 @@ import { useChatController } from "./use-chat-controller";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
-import { IssueLinkProvider } from "../../issues/issue-link-context";
+import { IssuePeekHost } from "../../issues/components/issue-peek";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -84,11 +83,6 @@ export function ChatWindow() {
   const isExpanded = useChatStore((s) => s.isExpanded);
   const setOpen = useChatStore((s) => s.setOpen);
   const dismissChatFromBar = useChatStore((s) => s.dismissChatFromBar);
-  const openModal = useModalStore((state) => state.open);
-  const openIssue = useCallback(
-    (issueId: string) => openModal("issue-detail", { issueId }),
-    [openModal],
-  );
   // Conversation state and behavior are shared with the Chat tab. `isOpen`
   // gates everything that assumes the user is looking: this window stays
   // MOUNTED when closed (it is only hidden, see isVisible below).
@@ -265,8 +259,7 @@ export function ChatWindow() {
   const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
 
   return (
-    <IssueLinkProvider value={{ onOpenIssue: openIssue }}>
-      <motion.div
+    <motion.div
       data-mc="chat-window"
       ref={windowRef}
       inert={!isOpen}
@@ -288,6 +281,7 @@ export function ChatWindow() {
         y: visibilityTransition,
       }}
     >
+      <IssuePeekHost key={activeSessionId ?? "new"} linkIssues>
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
       {/* Header — ⊕ new + session dropdown | window tools */}
       <div className="flex items-center justify-between border-b px-4 py-2.5 gap-2">
@@ -486,8 +480,8 @@ export function ChatWindow() {
         focusRequest={focusRequest}
         annotations={annotations}
       />
+      </IssuePeekHost>
       </motion.div>
-    </IssueLinkProvider>
   );
 }
 

@@ -12,6 +12,7 @@ import {
   useIssuePeekActions,
   type IssuePeekColumns,
 } from "../surface/peek-context";
+import { useIssueLinkContext } from "../issue-link-context";
 import { IssuePeekHost } from "./issue-peek";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
@@ -111,6 +112,16 @@ function FakeCard({ id }: { id: string }) {
   );
 }
 
+function FakeIssueLink({ id }: { id: string }) {
+  const issueLink = useIssueLinkContext();
+  if (!issueLink) return null;
+  return (
+    <button type="button" onClick={() => issueLink.onOpenIssue(id)}>
+      {`link ${id}`}
+    </button>
+  );
+}
+
 let qc: QueryClient;
 
 function renderHost(columns: IssuePeekColumns = COLUMNS) {
@@ -125,6 +136,18 @@ function renderHost(columns: IssuePeekColumns = COLUMNS) {
   );
   const result = renderWithI18n(ui(columns));
   return { ...result, setColumns: (cols: IssuePeekColumns) => result.rerender(ui(cols)) };
+}
+
+function renderLinkedHost() {
+  return renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <NavigationProvider value={navigation}>
+        <IssuePeekHost linkIssues>
+          <FakeIssueLink id="i-2" />
+        </IssuePeekHost>
+      </NavigationProvider>
+    </QueryClientProvider>,
+  );
 }
 
 const panel = () => screen.queryByRole("complementary", { name: "Issue preview" });
@@ -152,6 +175,18 @@ describe("IssuePeekHost", () => {
     expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
     expect(screen.getByText("card i-2")).toHaveAttribute("data-peeked");
     expect(screen.getByText("card i-1")).not.toHaveAttribute("data-peeked");
+  });
+
+  it("opens issue links in the side peek, without a dialog or backdrop", () => {
+    renderLinkedHost();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "link i-2" }));
+
+    expect(panel()).not.toBeNull();
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-variant", "peek");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
   });
 
   it("switches to another card, and closes when the peeked card is toggled again", async () => {

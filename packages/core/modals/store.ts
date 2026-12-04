@@ -19,7 +19,6 @@ type ModalType =
   | "issue-delete-confirm"
   | "issue-run-confirm"
   | "issue-workflow-handoff"
-  | "issue-detail"
   | "keyboard-shortcuts"
   | null;
 

@@ -3,8 +3,6 @@
     "back": "Назад",
     "close": "Закрыть",
     "cancel": "Отмена",
-    "resize": "Изменить размер окна задачи",
-    "issue_detail_title": "Сведения о задаче",
     "expand_tooltip": "Развернуть",
     "collapse_tooltip": "Свернуть"
   },

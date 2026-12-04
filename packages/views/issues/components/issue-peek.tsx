@@ -32,6 +32,7 @@ import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
+import { IssueLinkProvider } from "../issue-link-context";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -75,7 +76,14 @@ const ARROW_STEPS: Record<string, Step> = {
  * Besides a focused card's own Space (see DraggableBoardCard), Space peeks the
  * issue under the pointer, so mouse users need not Tab to it first.
  */
-export function IssuePeekHost({ children }: { children: ReactNode }) {
+export function IssuePeekHost({
+  children,
+  linkIssues = false,
+}: {
+  children: ReactNode;
+  /** Route issue links in `children` to this host's peek instead of their default navigation. */
+  linkIssues?: boolean;
+}) {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
 
@@ -133,6 +141,7 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
       return null;
     });
   }, []);
+  const issueLink = useMemo(() => ({ onOpenIssue: actions.open }), [actions]);
 
   // Tracked from pointer events rather than queried with `:hover`, so the
   // card under a stationary pointer is known without a layout read.
@@ -154,7 +163,7 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [actions]);
 
-  return (
+  const host = (
     <IssuePeekActionsContext.Provider value={actions}>
       <IssuePeekIdContext.Provider value={openId}>
         <IssuePeekPositionContext.Provider value={position}>
@@ -185,6 +194,11 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
         </IssuePeekPositionContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
+  );
+  return linkIssues ? (
+    <IssueLinkProvider value={issueLink}>{host}</IssueLinkProvider>
+  ) : (
+    host
   );
 }
 
