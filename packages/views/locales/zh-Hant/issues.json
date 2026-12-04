@@ -716,6 +716,8 @@
     "edit_action": "編輯",
     "update_failed": "更新評論失敗",
     "send_failed": "傳送評論失敗",
+    "too_long": "評論最多 {{max}} 個字元，目前 {{actual}} 個。較長的內容請作為附件上傳。",
+    "too_large": "評論太長，無法傳送。較長的內容請作為附件上傳。",
     "posted_partial_trigger_other": "評論已釋出，但有 {{count}} 個提及未觸發",
     "posted_partial_trigger_named": "評論已釋出，但 {{name}} 未觸發（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} 不會被觸發——{{reason}}",

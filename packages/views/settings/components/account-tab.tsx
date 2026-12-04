@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { toast } from "sonner";
@@ -8,6 +9,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useT } from "../../i18n";
+import { DeleteAccountDialog } from "./delete-account-dialog";
 import {
   SettingsCard,
   SettingsRow,
@@ -49,6 +51,9 @@ export function AccountTab() {
     // the current user object in the auth store.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed on user identity
   }, [user?.id]);
+
+  // `session` remounts the dialog on every opening so no input survives a close.
+  const [deleteDialog, setDeleteDialog] = useState({ open: false, session: 0 });
 
   const descriptionTooLong = profileDescription.length > MAX_PROFILE_DESCRIPTION_LEN;
 
@@ -186,6 +191,30 @@ export function AccountTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <SettingsSection title={t(($) => $.workspace.danger_zone)}>
+        <SettingsCard>
+          <SettingsRow
+            anchor="delete-account"
+            label={<span className="text-destructive">{t(($) => $.account.delete.title)}</span>}
+            description={t(($) => $.account.delete.description)}
+          >
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => setDeleteDialog((d) => ({ open: true, session: d.session + 1 }))}
+            >
+              {t(($) => $.account.delete.button)}
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <DeleteAccountDialog
+        key={deleteDialog.session}
+        open={deleteDialog.open}
+        onOpenChange={(open) => setDeleteDialog((d) => ({ ...d, open }))}
+      />
     </SettingsTab>
   );
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -3241,10 +3242,17 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
-		PageLimit: int32(limit + 1),
-	})
+	// Run history is a display read the client refetches after task events, so
+	// it reads the replica when one is configured; the access checks above and
+	// the redaction below still read primary. A lagging replica can show a run's
+	// previous state until the next task event refetches it.
+	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
+				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+				PageLimit: int32(limit + 1),
+			})
+		})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return

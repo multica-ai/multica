@@ -125,6 +125,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+댓글은 최대 65,536자이며, 모든 언어를 같은 방식으로 셉니다. `issue comment add`는 이보다 긴 내용을 보내기 전에 거부합니다. 긴 로그나 내보내기 결과는 파일로 저장해 `--attachment <path>`로 첨부하세요.
+
 특정 실행의 메시지를 확인하거나 실행을 중지 또는 재시도합니다.
 
 ```bash

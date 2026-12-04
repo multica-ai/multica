@@ -127,6 +127,8 @@ Arquive uma propriedade que não usa mais: ela desaparece de seletores e filtros
 
 Uma tarefa é o registro persistente de uma unidade de trabalho; uma [execução](/tasks) é uma rodada concreta realizada por um agente. Uma mesma tarefa pode gerar várias execuções ao longo do tempo — uma primeira implementação, ajustes posteriores, mais uma verificação. Uma execução concluída significa apenas que aquela rodada terminou, e um agente responder a uma pergunta não significa que o trabalho da tarefa foi entregue; o que determina se a tarefa terminou é o status dela.
 
+Duas ou mais execuções consecutivas de nível superior concluídas sem comentário (e sem saída em `result.comment`) são recolhidas em uma única linha na linha do tempo da tarefa, junto com a atividade de agente ou sistema entre elas. Clique na linha recolhida para expandir os cartões de execução no local; links diretos ou o indicador de execução no cabeçalho que apontam para uma execução recolhida também a expandem automaticamente. Uma execução silenciosa isolada, execuções com falha, canceladas ou ativas, execuções dentro de threads de comentários, comentários e atividades de membros permanecem visíveis e encerram o recolhimento.
+
 ## Entregáveis
 
 Arquivos enviados por membros e agentes em comentários são reunidos na seção **Entregáveis** da barra lateral da tarefa. Ela lista as 3 imagens mais recentes e 4 outros arquivos; **Ver todos** abre todos os entregáveis agrupados pelo comentário que os enviou, com filtros para imagens, documentos, vídeos e outros arquivos. Pressionar `G` no visualizador de arquivos abre a mesma página. Anexos na descrição da tarefa são entradas de contexto, portanto não entram nessa conta.

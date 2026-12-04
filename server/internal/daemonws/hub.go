@@ -1102,9 +1102,11 @@ func (c *client) sendRPCResponse(requestID string, status int, body json.RawMess
 	}
 	if !c.trySend(frame) {
 		// Send buffer full or connection closing — drop the response; the
-		// daemon's per-request timeout fires and it falls back to HTTP.
-		slog.Debug("daemon websocket rpc response dropped",
-			"daemon_id", c.identity.DaemonID, "request_id", requestID)
+		// daemon's per-request timeout fires and it falls back to HTTP. A
+		// dropped tasks.claim response strands whatever it committed until
+		// the daemon's next claim recovers it, so make the drop visible.
+		slog.Warn("daemon websocket rpc response dropped",
+			"daemon_id", c.identity.DaemonID, "request_id", requestID, "status", status)
 	}
 }
 

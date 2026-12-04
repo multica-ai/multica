@@ -737,6 +737,8 @@
     "edit_action": "Modifier",
     "update_failed": "Échec de la mise à jour du commentaire",
     "send_failed": "Échec de l'envoi du commentaire",
+    "too_long": "Un commentaire peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Joignez un texte plus long sous forme de fichier.",
+    "too_large": "Ce commentaire est trop long pour être envoyé. Joignez un texte plus long sous forme de fichier.",
     "posted_partial_trigger_one": "Commentaire publié, mais {{count}} mention n'a pas été déclenchée",
     "posted_partial_trigger_other": "Commentaire publié, mais {{count}} mentions n'ont pas été déclenchées",
     "posted_partial_trigger_named": "Commentaire publié, mais {{name}} n'a pas été déclenché ({{reason}})",
