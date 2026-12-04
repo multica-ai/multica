@@ -233,6 +233,42 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 		}
 	})
 
+	// GH #12094: a hand-off whose only named agent cannot be started must not
+	// leave the issue with nobody working on it.
+	for _, tc := range []struct{ name, target string }{
+		{"malformed id", "00000000-0000-0000-0000"},
+		{"unknown agent", "00000000-0000-4000-8000-000000000001"},
+	} {
+		t.Run("blocked mention goes back to the leader: "+tc.name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			f.postAsMemberA(t, handoffMention("agent", "Reviewer", tc.target)+" please review the PR")
+			if f.queuedTasks(t, f.leaderID) != 1 {
+				t.Fatal("a hand-off whose every mention is blocked must reach the leader")
+			}
+			got := f.handoffs(t)
+			if len(got) != 1 || got[0]["kind"] != "leader" || got[0]["to_id"] != f.leaderID {
+				t.Fatalf("handoff records = %+v", got)
+			}
+		})
+	}
+
+	t.Run("blocked mention next to a runnable one wakes only that one", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		f.postAsMemberA(t, handoffMention("agent", "Ghost", "00000000-0000-0000-0000")+" "+
+			handoffMention("agent", "Reviewer", f.memberB)+" please review the PR")
+		if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("a runnable mention must keep the hand-off with the named member")
+		}
+	})
+
+	t.Run("leader mode sends a blocked mention to the leader", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
+		f.postAsMemberA(t, handoffMention("agent", "Reviewer", "00000000-0000-0000-0000")+" please review the PR")
+		if f.queuedTasks(t, f.leaderID) != 1 {
+			t.Fatal("a member reply whose every mention is blocked must reach the leader")
+		}
+	})
+
 	t.Run("leader mode keeps today's routing", func(t *testing.T) {
 		f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
 		f.postAsMemberA(t, handoffMention("member", "Owner", testUserID)+" which option should ship?")
