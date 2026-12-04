@@ -1,0 +1,45 @@
+---
+title: Supprimer votre compte
+description: Supprimer définitivement votre compte Multica, et ce que deviennent vos espaces de travail et vos contenus.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Vous pouvez supprimer vous-même votre compte sur le web et dans l'application de bureau. La suppression prend effet dès que vous la confirmez. Il n'y a pas de délai de grâce : ni vous ni le support Multica ne pouvez restaurer le compte ou ce qui a été supprimé avec lui.
+
+## Ce que deviennent vos données
+
+- **Les espaces de travail dont vous êtes le seul membre** sont supprimés avec votre compte, ainsi que tout leur contenu. L'écran de suppression les liste par nom.
+- **Vos autres espaces de travail** : vous les quittez. Les tâches, commentaires, documents et autres contenus que vous y avez écrits restent, attribués à "Utilisateur supprimé".
+- **Vos données personnelles** sont supprimées : votre profil, vos discussions privées, vos autorisations personnelles pour les applications connectées, vos jetons d'accès personnels, ainsi que les identifiants CLI et de runtime liés à votre compte.
+- **Tous vos appareils** sont déconnectés.
+
+## Ce qu'il faut régler d'abord
+
+L'écran de suppression liste tout ce qui empêche la suppression, avec un lien vers l'endroit où le régler. **Continuer** reste indisponible tant qu'il en reste :
+
+| Blocage | Que faire |
+|---|---|
+| Vous êtes le seul `owner` d'un espace de travail qui compte d'autres membres | Nommez un autre membre `owner` dans **Paramètres → Membres** de cet espace de travail, ou supprimez l'espace de travail depuis la **Zone de danger** de **Paramètres → Général**. Voir [Membres et rôles](/members-roles). |
+| Vous payez l'abonnement d'un espace de travail | Résiliez l'abonnement ou changez de payeur dans **Paramètres → Facturation** de cet espace de travail. Si vous ne pouvez plus ouvrir cet espace de travail, écrivez à support@multica.ai en indiquant l'ID affiché sur l'écran de suppression. |
+| Un espace de travail qui serait supprimé avec votre compte a un abonnement qui se renouvelle encore | Résiliez l'abonnement dans **Paramètres → Facturation** de cet espace de travail. |
+| La facturation n'a pas pu être vérifiée | Réessayez plus tard. |
+
+## Supprimer votre compte
+
+1. Ouvrez **Paramètres → Profil** et cliquez sur **Supprimer le compte** dans la **Zone de danger**.
+2. Vérifiez ce qui est listé, puis cliquez sur **Continuer**.
+3. Saisissez l'e-mail de votre compte, cliquez sur **Envoyer le code**, puis saisissez le code à 6 chiffres reçu à cette adresse. Vous pouvez demander un nouveau code une fois par minute.
+4. Cliquez sur **Supprimer définitivement le compte**.
+
+Si les espaces de travail à supprimer changent avant votre confirmation, par exemple parce que l'autre membre d'un espace de travail l'a quitté, l'écran de suppression affiche la nouvelle liste. Vérifiez-la et cliquez à nouveau sur **Continuer** ; le code saisi reste valable.
+
+Une fois la suppression terminée, vous revenez à la page de connexion et une confirmation est envoyée à votre adresse e-mail.
+
+<Callout type="info">
+Vous seul pouvez supprimer votre compte. Les `owner` et `admin` d'un espace de travail peuvent vous en retirer, mais pas supprimer votre compte.
+</Callout>
+
+## Vous réinscrire
+
+Vous pouvez vous réinscrire avec la même adresse e-mail. Vous obtenez un nouveau compte vide ; rien de l'ancien compte n'est récupéré.
