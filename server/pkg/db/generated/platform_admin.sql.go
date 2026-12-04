@@ -39,7 +39,8 @@ SELECT u.id, u.name, u.email, EXISTS (
     WHERE m.user_id = u.id AND m.role IN ('owner', 'admin', 'member', 'guest')
 ) AS has_workspace
 FROM "user" u
-WHERE ($1::uuid IS NULL OR u.id > $1::uuid)
+WHERE u.deleted_at IS NULL
+  AND ($1::uuid IS NULL OR u.id > $1::uuid)
   AND (strpos(lower(u.name), lower($2::text)) > 0
     OR strpos(lower(u.email), lower($2::text)) > 0
     OR $2::text = '')

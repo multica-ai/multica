@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -99,5 +100,55 @@ func TestPlatformFlagOverridePrecedesEnvironment(t *testing.T) {
 	decision := flags.Decision(context.WithValue(ctx, platformSettingsContextKey{}, override), featureflags.PluginsV1, true)
 	if decision.Enabled || decision.Source != "platform" {
 		t.Fatalf("explicit false did not override the environment: %+v", decision)
+	}
+}
+
+func TestPlatformDeletedAccountsAreNotListedOrAssignmentTargets(t *testing.T) {
+	suffix := uuid.NewString()
+	liveID := dbfx.User(t, "Live account", "platform-live-"+suffix+"@example.test")
+	deletedEmail := "platform-deleted-" + suffix + "@example.test"
+	deletedID := dbfx.User(t, "Deleted account", deletedEmail, testutil.Cols{"deleted_at": testutil.Raw("now()")})
+	h := &Handler{Queries: testHandler.Queries}
+	var directory struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/users?q="+suffix, nil)
+	testutil.Call(t, h.ListPlatformUsers, req).Want(http.StatusOK).JSON(&directory)
+	liveFound := false
+	for _, user := range directory.Items {
+		if user.ID == deletedID {
+			t.Fatal("a deleted account was listed in the platform directory")
+		}
+		liveFound = liveFound || user.ID == liveID
+	}
+	if !liveFound {
+		t.Fatal("the live account was missing from the platform directory")
+	}
+	testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := h.platformAssignmentUser(w, r, deletedEmail); ok {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, httptest.NewRequest(http.MethodPost, "/api/admin/workspaces", nil)).Want(http.StatusNotFound)
+}
+
+func TestPlatformAssignmentRefusesWorkspacePendingDeletion(t *testing.T) {
+	suffix := uuid.NewString()
+	workspaceID := dbfx.Workspace(t, "Pending deletion", "platform-pending-"+suffix,
+		testutil.Cols{"deletion_pending_at": testutil.Raw("now()")})
+	email := "platform-joiner-" + suffix + "@example.test"
+	userID := dbfx.User(t, "Joiner", email)
+	h := &Handler{Queries: testHandler.Queries, TxStarter: testHandler.TxStarter}
+	router := chi.NewRouter()
+	router.Post("/{id}/members", h.AssignPlatformWorkspaceMember)
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/"+workspaceID+"/members",
+		map[string]string{"email": email}), "X-User-ID", testUserID)
+	response := testutil.Call(t, router.ServeHTTP, req).Want(http.StatusConflict).Map()
+	if response["code"] != workspaceDeletionPendingCode {
+		t.Fatalf("assignment = %v, want %s", response, workspaceDeletionPendingCode)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID); n != 0 {
+		t.Fatal("the user was assigned to a workspace pending deletion")
 	}
 }
