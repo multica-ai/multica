@@ -958,11 +958,11 @@ func (h *Handler) requireRuntimeReadAccess(w http.ResponseWriter, r *http.Reques
 // The profile row itself — not just "one exists" — is what the caller needs:
 // the refusal it writes names the profile, so the user can tell which shared
 // definition they would be reaching for if they followed the old advice.
-func (h *Handler) runtimeLiveProfile(ctx context.Context, rt db.AgentRuntime) (db.RuntimeProfile, bool, error) {
+func runtimeLiveProfile(ctx context.Context, q *db.Queries, rt db.AgentRuntime) (db.RuntimeProfile, bool, error) {
 	if !rt.ProfileID.Valid {
 		return db.RuntimeProfile{}, false, nil
 	}
-	profile, err := h.Queries.GetRuntimeProfileForWorkspace(ctx, db.GetRuntimeProfileForWorkspaceParams{
+	profile, err := q.GetRuntimeProfileForWorkspace(ctx, db.GetRuntimeProfileForWorkspaceParams{
 		ID:          rt.ProfileID,
 		WorkspaceID: rt.WorkspaceID,
 	})
@@ -975,27 +975,11 @@ func (h *Handler) runtimeLiveProfile(ctx context.Context, rt db.AgentRuntime) (d
 	return profile, true, nil
 }
 
-// profileInstanceDeleteRefusal explains why this one runtime row cannot be
-// deleted on its own, and — the part that matters — what the user should
-// actually do instead.
-//
-// The previous wording said only "delete its runtime profile instead", which
-// is actively harmful advice for the case that produces this error most often
-// (GH #8456, #6671): a retired machine's leftover row inside a profile that
-// other, healthy machines still use. Following it means reaching for a
-// workspace-wide delete that takes those machines' runtimes with it, and that
-// a bound agent will refuse anyway. So the refusal now leads with the outcome
-// the user wants — an offline row is reclaimed automatically — and states the
-// blast radius of the profile delete rather than recommending it.
-//
-// blockers are the non-archived user agents bound to rt, matching the predicate
-// retention GC applies; known is false when that read failed. They decide two
-// things. Whether the promise of automatic cleanup is one this server can keep
-// at all — GC skips a runtime that still has a bound agent — and, when it is
-// not, which of those blockers the user can actually do anything about. Mika is
-// a user-kind agent that can be neither archived nor moved, so "reassign or
-// archive them" is not a universal instruction here either.
-func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile, blockers profileInstanceBlockers) map[string]any {
+// Report the same GC blockers for strict and confirmed instance refusals.
+// The strict path uses its transaction so the guidance describes the state
+// that actually blocked retirement.
+func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Context, q *db.Queries, rt db.AgentRuntime, profile db.RuntimeProfile) {
+	blockers := profileInstanceRefusalBlockers(ctx, q, rt.ID)
 	known := blockers.known
 	ttlDays := service.OfflineRuntimeTTLDays()
 	keepsLegacyAnchor := !profile.DaemonID.Valid && profile.CreatedBy.Valid && profile.CreatedBy == rt.OwnerID
@@ -1046,9 +1030,10 @@ func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile,
 			parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
 		}
 	default:
+		parts[0] = fmt.Sprintf("Cascade deletion is unavailable for %q from the custom runtime profile %q.", name, profile.DisplayName)
 		parts = append(parts, fmt.Sprintf(
-			"It is offline with no agents bound and nothing still running on it, so Multica removes it automatically after %d days offline — this row will be reclaimed without any action from you.",
-			ttlDays,
+			"A workspace owner or admin can request immediate retirement with multica runtime delete %s. It will also be cleaned up automatically after %d days offline if it stays drained.",
+			uuidToString(rt.ID), ttlDays,
 		))
 	}
 	parts = append(parts, scope)
@@ -1075,7 +1060,7 @@ func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile,
 		resp["active_agent_count"] = len(blockers.agents)
 		resp["undrained_task_count"] = blockers.undrainedTasks
 	}
-	return resp
+	writeJSON(w, http.StatusConflict, resp)
 }
 
 // profileInstanceBlockers is everything retention GC checks before it will
@@ -1097,8 +1082,8 @@ type profileInstanceBlockers struct {
 //
 // Already bounded — a single runtime's bound agents, unlike a profile's, are
 // capped by what one machine can host.
-func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID pgtype.UUID) profileInstanceBlockers {
-	agents, err := h.Queries.ListActiveAgentsByRuntime(ctx, runtimeID)
+func profileInstanceRefusalBlockers(ctx context.Context, q *db.Queries, runtimeID pgtype.UUID) profileInstanceBlockers {
+	agents, err := q.ListActiveAgentsByRuntime(ctx, runtimeID)
 	if err != nil {
 		slog.Warn("profile instance refusal: active agent lookup failed",
 			"runtime_id", uuidToString(runtimeID), "error", err)
@@ -1111,13 +1096,13 @@ func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID 
 	// different machine — an agent moved away leaves its deferred run behind —
 	// so a check scoped to this runtime's own rows reports a row as reclaimable
 	// that the sweeper will pass over every hour.
-	agentIDs, err := h.Queries.ListUserAgentIDsByRuntime(ctx, runtimeID)
+	agentIDs, err := q.ListUserAgentIDsByRuntime(ctx, runtimeID)
 	if err != nil {
 		slog.Warn("profile instance refusal: bound agent id lookup failed",
 			"runtime_id", uuidToString(runtimeID), "error", err)
 		return profileInstanceBlockers{}
 	}
-	tasks, err := h.Queries.CountUndrainedTasksByRuntimeOrAgent(ctx, db.CountUndrainedTasksByRuntimeOrAgentParams{
+	tasks, err := q.CountUndrainedTasksByRuntimeOrAgent(ctx, db.CountUndrainedTasksByRuntimeOrAgentParams{
 		RuntimeIds: []pgtype.UUID{runtimeID},
 		AgentIds:   agentIDs,
 	})
@@ -1408,6 +1393,32 @@ func (h *Handler) publishRuntimeTeardown(ctx context.Context, res service.Runtim
 	h.PublishRuntimeTeardown(ctx, res, wsID, "member", userID, "delete", true)
 }
 
+// The caller already holds the exclusive runtime lock, fencing new bindings
+// and task ownership. Existing writers may hold a dependent row before they
+// need that runtime, so acquire those rows without waiting before teardown.
+func lockProfileInstanceForRetirement(ctx context.Context, q *db.Queries, rt db.AgentRuntime, member db.Member) (db.RuntimeProfile, error) {
+	profile, err := q.LockProfileForInstanceRetirement(ctx, db.LockProfileForInstanceRetirementParams{
+		ProfileID: rt.ProfileID, WorkspaceID: rt.WorkspaceID, UserID: member.UserID,
+	})
+	if err != nil {
+		return profile, err
+	}
+	if err := q.LockRuntimeRetirementAgents(ctx, rt.ID); err != nil {
+		return profile, err
+	}
+	if err := q.LockRuntimeRetirementSessions(ctx, rt.ID); err != nil {
+		return profile, err
+	}
+	pendingElsewhere, err := q.LockRuntimeRetirementTasks(ctx, rt.ID)
+	if err != nil {
+		return profile, err
+	}
+	if pendingElsewhere > 0 {
+		return profile, service.ErrRuntimeNotDrained
+	}
+	return profile, nil
+}
+
 func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
 	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
@@ -1426,40 +1437,46 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := uuidToString(member.UserID)
 
-	profile, hasLiveProfile, err := h.runtimeLiveProfile(r.Context(), rt)
+	profile, hasLiveProfile, err := runtimeLiveProfile(r.Context(), h.Queries, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
 		return
 	}
 	if hasLiveProfile {
-		blockers := h.profileInstanceRefusalBlockers(r.Context(), rt.ID)
-		writeJSON(w, http.StatusConflict, profileInstanceDeleteRefusal(rt, profile, blockers))
-		return
-	}
-	if rt.ProfileID.Valid {
-		slog.Warn("deleting orphaned profile-backed runtime instance",
-			"runtime_id", uuidToString(rt.ID),
-			"profile_id", uuidToString(rt.ProfileID),
-			"workspace_id", wsID,
-			"deleted_by", userID)
-	}
+		if rt.Status != "offline" || r.URL.Query().Get("cascade_preflight") == "true" {
+			writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile)
+			return
+		}
+		if !roleAllowed(member.Role, "owner", "admin") {
+			writeError(w, http.StatusForbidden, "only workspace owners and admins can retire a custom runtime instance")
+			return
+		}
+	} else {
+		if rt.ProfileID.Valid {
+			slog.Warn("deleting orphaned profile-backed runtime instance",
+				"runtime_id", uuidToString(rt.ID),
+				"profile_id", uuidToString(rt.ProfileID),
+				"workspace_id", wsID,
+				"deleted_by", userID)
+		}
 
-	// Check if any active (non-archived) agents are bound to this runtime.
-	// Surface them on the 409 so the dialog can render the cascade plan
-	// directly from this response — saves a second round-trip when the
-	// user clicked Delete from a stale list page.
-	activeAgents, err := h.Queries.ListActiveAgentsByRuntime(r.Context(), rt.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
-		return
-	}
-	// Refuse before any teardown-side effects while active agents are still
-	// bound. The user confirms the plan through
-	// POST /runtimes/:id/unbind-agents-and-delete, which reuses the same
-	// teardown once the confirmed set is verified.
-	if len(activeAgents) > 0 {
-		writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
-		return
+		// Check if any active (non-archived) agents are bound to this runtime.
+		// Surface them on the 409 so the dialog can render the cascade plan
+		// directly from this response — saves a second round-trip when the
+		// user clicked Delete from a stale list page.
+		activeAgents, err := h.Queries.ListActiveAgentsByRuntime(r.Context(), rt.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			return
+		}
+		// Refuse before any teardown-side effects while active agents are still
+		// bound. The user confirms the plan through
+		// POST /runtimes/:id/unbind-agents-and-delete, which reuses the same
+		// teardown once the confirmed set is verified.
+		if len(activeAgents) > 0 {
+			writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
+			return
+		}
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -1473,31 +1490,75 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	// Revalidate under the runtime row lock. Agent/task inserts take a
 	// KEY SHARE lock through their runtime FK, so no active agent can appear
 	// after this check and then be silently unbound by the teardown.
-	if _, err := qtx.LockAgentRuntime(r.Context(), rt.ID); err != nil {
+	locked, err := qtx.LockAgentRuntime(r.Context(), rt.ID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
 		return
 	}
-	if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+	if locked.WorkspaceID != rt.WorkspaceID || locked.ProfileID != rt.ProfileID || locked.OwnerID != rt.OwnerID || locked.Provider != rt.Provider {
+		writeError(w, http.StatusConflict, "runtime registration changed. Refresh and retry")
 		return
 	}
-	activeAgents, err = qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
-		return
-	}
-	if len(activeAgents) > 0 {
-		writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
-		return
+	if hasLiveProfile {
+		profile, err = lockProfileInstanceForRetirement(r.Context(), qtx, locked, member)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "runtime profile or workspace permissions changed. Refresh and retry")
+			} else if errors.Is(err, service.ErrRuntimeNotDrained) {
+				writeError(w, http.StatusConflict, "a system agent on this runtime still has unfinished work on another runtime")
+			} else if isRetryableLockFailure(err) {
+				writeError(w, http.StatusConflict, "retry when runtime work is idle")
+			} else {
+				slog.Error("lock profile instance for retirement", "runtime_id", runtimeID, "error", err)
+				writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			}
+			return
+		}
+		eligible, err := qtx.IsAgentRuntimeEligibleForGC(r.Context(), db.IsAgentRuntimeEligibleForGCParams{
+			ID: locked.ID, SkipRetentionPeriod: true,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime eligibility")
+			return
+		}
+		if !eligible {
+			writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile)
+			return
+		}
+	} else {
+		if locked.ProfileID.Valid {
+			_, nowLive, err := runtimeLiveProfile(r.Context(), qtx, locked)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
+				return
+			}
+			if nowLive {
+				writeError(w, http.StatusConflict, "runtime profile changed. Refresh and retry")
+				return
+			}
+		}
+		if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+			return
+		}
+		activeAgents, err := qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			return
+		}
+		if len(activeAgents) > 0 {
+			writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
+			return
+		}
 	}
 
-	// Same teardown the confirmed path runs: unbind the runtime's agents and
-	// their task history, cancel what was still active, remove only the system
-	// agents. There is no active agent here by definition, but archived ones and
-	// their history can still be bound to this runtime.
-	teardown, err := service.TeardownRuntime(r.Context(), qtx, rt.ID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+	teardown, err := service.TeardownRuntime(r.Context(), qtx, locked.ID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: !hasLiveProfile})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
+			if hasLiveProfile {
+				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile)
+				return
+			}
 			slog.Error("runtime delete aborted: tasks not drained",
 				"runtime_id", uuidToString(rt.ID), "error", err)
 			writeJSON(w, http.StatusConflict, map[string]any{
@@ -1643,14 +1704,13 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 	userID := uuidToString(member.UserID)
 
-	profile, hasLiveProfile, err := h.runtimeLiveProfile(r.Context(), rt)
+	profile, hasLiveProfile, err := runtimeLiveProfile(r.Context(), h.Queries, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
 		return
 	}
 	if hasLiveProfile {
-		blockers := h.profileInstanceRefusalBlockers(r.Context(), rt.ID)
-		writeJSON(w, http.StatusConflict, profileInstanceDeleteRefusal(rt, profile, blockers))
+		writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile)
 		return
 	}
 	if rt.ProfileID.Valid {

@@ -12,7 +12,7 @@ import (
 // OfflineRuntimeTTLSeconds is how long an offline runtime is kept before
 // retention GC deletes it, once no active agent and no non-terminal task
 // remain on it. GC applies this to every runtime row, including the
-// profile-backed ones the interactive delete endpoints refuse — so those
+// profile-backed ones that are ineligible for immediate retirement — so those
 // refusal messages quote this same number to tell the user when the row they
 // cannot delete will disappear on its own. Keeping one constant is what stops
 // that promise from drifting away from the sweeper that has to honour it.
@@ -34,8 +34,8 @@ var (
 )
 
 // RuntimeTeardownOptions controls the only intentional semantic difference
-// between user-confirmed deletion and retention GC. Manual deletion cancels
-// active work; automatic GC must fail closed and leave it untouched.
+// between destructive teardown and retirement of a drained instance.
+// Both retention GC and on-demand profile-instance retirement require drain.
 type RuntimeTeardownOptions struct {
 	CancelNonTerminalTasks bool
 }

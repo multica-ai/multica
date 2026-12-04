@@ -138,6 +138,9 @@ func TestRunRuntimeDeleteCascadeConfirmsActiveAgentSnapshot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/runtimes/rt-1":
+			if r.URL.Query().Get("cascade_preflight") != "true" {
+				t.Errorf("cascade must identify its initial DELETE as a preflight")
+			}
 			deleteCount++
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{

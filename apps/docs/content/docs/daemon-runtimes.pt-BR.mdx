@@ -349,7 +349,7 @@ multica runtime profile unset-path <profile-id>
 
 Editar um perfil afeta apenas execuções assumidas depois da alteração.
 
-- **Desativar uma máquina.** Você não pode excluir uma instância de runtime diretamente enquanto o perfil personalizado dela existir. Pare o daemon na máquina desativada para que ela não possa registrar a instância novamente. Uma instância offline fica elegível para limpeza automática após 7 dias, assim que não tiver agentes ativos nem execuções inacabadas. Se um perfil legado ainda mantiver uma cópia na máquina do criador, edite o perfil e selecione a máquina que deve mantê-lo.
+- **Desativar uma máquina.** Pare o daemon na máquina desativada. Quando a instância estiver offline, sem agentes de usuário ativos nem execuções inacabadas, um proprietário ou administrador do workspace poderá executar `multica runtime delete <runtime-id>` para remover essa instância imediatamente. O perfil e as demais instâncias continuam disponíveis. Se o daemon voltar, poderá registrar a instância novamente. Uma instância offline fica elegível para limpeza automática após 7 dias, assim que não tiver agentes ativos nem execuções inacabadas. Se um perfil legado ainda mantiver uma cópia na máquina do criador, edite o perfil e selecione a máquina que deve mantê-lo.
 - **Desativar o perfil.** Excluir um perfil remove seus runtimes em todas as máquinas registradas. Primeiro mova agentes ativos para runtimes fora do perfil ou arquive agentes que possam ser desativados. Se você não puder gerenciar um agente que está bloqueando a exclusão, peça ao proprietário dele que o mova ou arquive.
 
 ## Runtime remoto Qoder Cloud Agents
