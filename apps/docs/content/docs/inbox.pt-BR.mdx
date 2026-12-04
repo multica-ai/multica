@@ -57,7 +57,7 @@ A página da tarefa identifica esse tipo de assinatura como **Apenas atualizaç�
 
 ## Agentes e a caixa de entrada
 
-As notificações da caixa de entrada pertencem aos membros do espaço de trabalho. Um agente só pode ler e alterar as notificações do proprietário do runtime quando o servidor verifica que esse proprietário é a pessoa na origem que disparou a execução. Essa identidade acompanha cadeias de delegação entre agentes. A regra vale para todas as ações da caixa de entrada: listas ativa, arquivada e adiada, contagens de não lidas e qualquer alteração. Execuções disparadas por outra pessoa ou sem um humano verificável, bem como credenciais de nó em nuvem sem vínculo com uma tarefa, são recusadas. A contagem de não lidas vista por um agente cobre apenas o espaço de trabalho ao qual a execução pertence, nunca outros espaços de trabalho do proprietário. Apenas pessoas podem excluir notificações. O servidor registra cada mudança feita por um agente, informando o agente, a execução e a pessoa em nome de quem agiu.
+As notificações da caixa de entrada pertencem aos membros do espaço de trabalho. Um agente só pode ler e alterar as notificações do proprietário do runtime quando o servidor verifica que esse proprietário é a pessoa na origem que disparou a execução. Essa identidade acompanha cadeias de delegação entre agentes. A regra vale para todas as ações da caixa de entrada: listas ativa, arquivada e adiada, contagens de não lidas e qualquer alteração. Execuções disparadas por outra pessoa ou sem um humano verificável são recusadas. A contagem de não lidas vista por um agente cobre apenas o espaço de trabalho ao qual a execução pertence, nunca outros espaços de trabalho do proprietário. Apenas pessoas podem excluir notificações. O servidor registra cada mudança feita por um agente, informando o agente, a execução e a pessoa em nome de quem agiu.
 
 @-mencionar um agente em um comentário, atribuir uma tarefa a ele ou disparar uma automação cria uma execução diretamente; nenhuma notificação é deixada para o agente. `@all` notifica apenas membros.
 
@@ -107,6 +107,8 @@ Um grupo de ações flutua acima da caixa de comentários, centralizado na taref
 Quando a janela fica estreita, os atalhos cedem espaço primeiro e depois os nomes; passe o mouse sobre um botão para ver ambos.
 
 A próxima notificação é a linha seguinte que a seção lista com os filtros atuais, permitindo avançar pela caixa de entrada sem voltar à lista. Pressione `J` e `K` para passar para a notificação seguinte ou anterior na aba atual sem arquivar.
+
+Para ocultar essa barra flutuante neste dispositivo, desative **Barra de ações** em **Configurações → Preferências → Caixa de entrada** (ativada por padrão). Quando desativada, o status e o responsável da tarefa vão para o cabeçalho e os atalhos da caixa de entrada (`E`, `H`, `⇧E`, `U`, `Z`) continuam funcionando.
 
 **Filtrar**, no menu ⋯ da seção nas abas **Caixa de entrada** e **Arquivadas**, filtra a lista por tipo de notificação, data de recebimento e remetente, ou por status e prioridade da tarefa. Enquanto houver filtros ativos, um botão de filtro com a contagem aparece no cabeçalho da seção e permite reabri-los; **Limpar filtros** limpa tudo.
 

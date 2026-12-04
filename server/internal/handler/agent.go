@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -463,7 +464,7 @@ type AgentTaskResponse struct {
 	ParentTaskID       *string                  `json:"parent_task_id,omitempty"`
 	IsLeaderTask       bool                     `json:"is_leader_task,omitempty"`
 	LeaderRoleResolved bool                     `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
-	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // the docs_v1 flag at claim time. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents are not pointed at an API that answers 403 docs_disabled. Mirror field: internal/daemon/types.go, same JSON name
+	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
 	Agent              *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	Repos              []RepoData               `json:"repos,omitempty"`
@@ -3241,10 +3242,17 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
-		PageLimit: int32(limit + 1),
-	})
+	// Run history is a display read the client refetches after task events, so
+	// it reads the replica when one is configured; the access checks above and
+	// the redaction below still read primary. A lagging replica can show a run's
+	// previous state until the next task event refetches it.
+	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
+				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+				PageLimit: int32(limit + 1),
+			})
+		})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return

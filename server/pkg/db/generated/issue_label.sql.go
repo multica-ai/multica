@@ -226,6 +226,22 @@ func (q *Queries) DeleteAgentLabelAssignmentsBySystemRuntimeAgents(ctx context.C
 	return err
 }
 
+const deleteBuilderAgentLabelAssignments = `-- name: DeleteBuilderAgentLabelAssignments :exec
+DELETE FROM agent_to_label
+WHERE agent_id = (
+    SELECT a.id FROM agent AS a
+    WHERE a.id = $1 AND a.kind = 'system' AND a.system_key LIKE 'agent_builder:%'
+)
+`
+
+// The labels of a builder session's hidden carrier agent, deleted with it.
+// Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+// strips that agent's labels.
+func (q *Queries) DeleteBuilderAgentLabelAssignments(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBuilderAgentLabelAssignments, id)
+	return err
+}
+
 const deleteIssueLabelAssignmentsByLabel = `-- name: DeleteIssueLabelAssignmentsByLabel :exec
 
 DELETE FROM issue_to_label WHERE label_id = $1

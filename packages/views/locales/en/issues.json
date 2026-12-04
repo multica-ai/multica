@@ -631,7 +631,11 @@
     "loading": "Loading...",
     "jump_to_latest": "Jump to latest",
     "new_comments_one": "{{count}} new comment",
-    "new_comments_other": "{{count}} new comments"
+    "new_comments_other": "{{count}} new comments",
+    "quiet_runs_one": "ran once without commenting",
+    "quiet_runs_other": "ran {{count}} times without commenting",
+    "quiet_runs_mixed_one": "{{count}} run without comments",
+    "quiet_runs_mixed_other": "{{count}} runs without comments"
   },
   "activity": {
     "created": "created this issue",
@@ -733,6 +737,8 @@
     "edit_action": "Edit",
     "update_failed": "Failed to update comment",
     "send_failed": "Failed to send comment",
+    "too_long": "Comments can be up to {{max}} characters; this one has {{actual}}. Attach longer text as a file.",
+    "too_large": "This comment is too long to send. Attach longer text as a file.",
     "posted_partial_trigger_one": "Comment posted, but {{count}} mention wasn't triggered",
     "posted_partial_trigger_other": "Comment posted, but {{count}} mentions weren't triggered",
     "posted_partial_trigger_named": "Comment posted, but {{name}} wasn't triggered ({{reason}})",
@@ -2123,8 +2129,8 @@
     "block_title": "Block another task",
     "blocked_by": "Blocked by",
     "blocking": "Blocking",
-    "stage_tag": "Stage",
-    "stage_tag_hint": "Set by the parent issue's stages",
+    "change_stage": "Change stage",
+    "stage_of": "{{identifier}} is in {{stage}}",
     "add_blocker_hint": "This task starts after it ends",
     "add_blocking_hint": "It starts after this task ends",
     "mark_duplicate_hint": "Cancels this task",

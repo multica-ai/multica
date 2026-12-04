@@ -619,7 +619,9 @@
   "timeline": {
     "loading": "加载中...",
     "jump_to_latest": "跳到最新",
-    "new_comments_other": "{{count}} 条新评论"
+    "new_comments_other": "{{count}} 条新评论",
+    "quiet_runs_other": "运行了 {{count}} 次，均未发表评论",
+    "quiet_runs_mixed_other": "{{count}} 次运行均未发表评论"
   },
   "activity": {
     "created": "创建了这个任务",
@@ -714,6 +716,8 @@
     "edit_action": "编辑",
     "update_failed": "更新评论失败",
     "send_failed": "发送评论失败",
+    "too_long": "评论最多 {{max}} 个字符，当前 {{actual}} 个。较长的内容请作为附件上传。",
+    "too_large": "评论太长，无法发送。较长的内容请作为附件上传。",
     "posted_partial_trigger_other": "评论已发布，但有 {{count}} 个提及未触发",
     "posted_partial_trigger_named": "评论已发布，但 {{name}} 未触发（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} 不会被触发——{{reason}}",
@@ -2034,8 +2038,8 @@
     "block_title": "阻塞其他任务",
     "blocked_by": "被阻塞",
     "blocking": "正在阻塞",
-    "stage_tag": "阶段",
-    "stage_tag_hint": "由父任务的阶段决定",
+    "change_stage": "调整阶段",
+    "stage_of": "{{identifier}} 在{{stage}}",
     "add_blocker_hint": "它们结束后，本任务才开工",
     "add_blocking_hint": "本任务结束后，它们才开工",
     "mark_duplicate_hint": "本任务会被取消",

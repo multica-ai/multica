@@ -39,6 +39,7 @@ import type {
   WorkspaceFeatureState,
   WorkspaceFeatures,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   WorkspaceSubscriptionSummary,
@@ -49,6 +50,7 @@ import type {
   CreateWorkspaceAutopilotAddonCheckoutResponse,
   WorkspaceAutopilotAddonCheckout,
   WorkspaceAutopilotAddonPrice,
+  WorkspaceLaunchDiscount,
   CreateWorkspaceSubscriptionCheckoutResponse,
   WorkspacePlanChangePreview,
   ChangeWorkspacePlanResponse,
@@ -123,8 +125,9 @@ import type {
   User,
   WebhookDelivery,
   WorkspaceMcpServer,
+  AccountDeletionBlocker,
+  AccountDeletionPreflight,
 } from "../types";
-import type { CloudRuntimeNode } from "../runtimes/cloud-runtime";
 import type { CreateFeedbackResponse } from "../feedback/types";
 
 export const PluginConfigFieldSchema = z.object({
@@ -2191,42 +2194,6 @@ export const ChildIssueProgressResponseSchema = z.object({
     .default([]),
 }).loose();
 
-export const CloudRuntimeNodeSchema = z.object({
-  id: z.string(),
-  owner_id: z.string(),
-  instance_id: z.string(),
-  region: z.string(),
-  instance_type: z.string(),
-  image_id: z.string(),
-  subnet_id: z.string(),
-  name: z.string(),
-  status: z.string(),
-  tags: z.record(z.string(), z.string()).default({}),
-  metadata: z.record(z.string(), z.unknown()).default({}),
-  created_at: z.string(),
-  updated_at: z.string(),
-}).loose();
-
-export const CloudRuntimeNodeListSchema = z.array(CloudRuntimeNodeSchema);
-
-export const EMPTY_CLOUD_RUNTIME_NODE_LIST: CloudRuntimeNode[] = [];
-
-export const EMPTY_CLOUD_RUNTIME_NODE: CloudRuntimeNode = {
-  id: "",
-  owner_id: "",
-  instance_id: "",
-  region: "",
-  instance_type: "",
-  image_id: "",
-  subnet_id: "",
-  name: "",
-  status: "",
-  tags: {},
-  metadata: {},
-  created_at: "",
-  updated_at: "",
-};
-
 // Workspace dashboard schemas
 //
 // The dashboard hits three independent rollup endpoints. Each returns a flat
@@ -3364,6 +3331,85 @@ export const EMPTY_USER: User = {
   updated_at: "",
 };
 
+// Account deletion (`/api/me/deletion/*`, MUL-10578). Lenient like the rest:
+// unknown blocker kinds pass through as strings and still block. A preflight
+// that fails to parse falls back to "cannot delete" — for an irreversible
+// action the safe degradation is to refuse, not to show an empty checklist
+// that looks like nothing is in the way.
+
+const AccountDeletionWorkspaceSchema = z
+  .object({
+    id: z.string(),
+    name: z.string().default(""),
+    slug: z.string().default(""),
+    role: z.string().default(""),
+    member_count: z.number().default(0),
+  })
+  .loose();
+
+const AccountDeletionBlockerSchema = z
+  .object({
+    kind: z.string(),
+    workspace: AccountDeletionWorkspaceSchema.nullable().default(null),
+  })
+  .loose();
+
+export const AccountDeletionPreflightSchema = z
+  .object({
+    email: z.string().default(""),
+    can_delete: z.boolean(),
+    blockers: z.array(AccountDeletionBlockerSchema).default([]),
+    workspaces_to_delete: z.array(AccountDeletionWorkspaceSchema).default([]),
+    workspaces_to_leave: z.array(AccountDeletionWorkspaceSchema).default([]),
+  })
+  .loose()
+  // A server that reports a blocker never allows the deletion, whatever
+  // can_delete says.
+  .transform((p) => ({ ...p, can_delete: p.can_delete && p.blockers.length === 0 }));
+
+export const EMPTY_ACCOUNT_DELETION_PREFLIGHT: AccountDeletionPreflight = {
+  email: "",
+  can_delete: false,
+  blockers: [],
+  workspaces_to_delete: [],
+  workspaces_to_leave: [],
+};
+
+const AccountDeletionBlockedBodySchema = z
+  .object({
+    code: z.literal("account_deletion_blocked"),
+    blockers: z.array(AccountDeletionBlockerSchema).default([]),
+  })
+  .loose();
+
+const AccountDeletionChangedBodySchema = z
+  .object({
+    code: z.literal("account_deletion_changed"),
+    preflight: AccountDeletionPreflightSchema,
+  })
+  .loose();
+
+/**
+ * The current preflight a 409 `account_deletion_changed` from `POST
+ * /api/me/deletion` carries: more workspaces would now be deleted than the
+ * user confirmed, so they review this one and confirm again. Null for any
+ * other error body.
+ */
+export function parseAccountDeletionChanged(body: unknown): AccountDeletionPreflight | null {
+  const result = AccountDeletionChangedBodySchema.safeParse(body);
+  return result.success ? (result.data.preflight as AccountDeletionPreflight) : null;
+}
+
+/**
+ * The blockers a 409 from `POST /api/me/deletion/code` or `POST
+ * /api/me/deletion` carries (the server re-checks them at both steps), or
+ * null when the error body is not a deletion-blocked response.
+ */
+export function parseAccountDeletionBlockers(body: unknown): AccountDeletionBlocker[] | null {
+  const result = AccountDeletionBlockedBodySchema.safeParse(body);
+  return result.success ? (result.data.blockers as AccountDeletionBlocker[]) : null;
+}
+
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
 // One entry per workspace the user belongs to that has unread items; the
 // sidebar derives the workspace-switcher dot from it. Lenient per the usual
@@ -3473,6 +3519,7 @@ export const InboxItemListSchema = z.array(
       body: z.string().nullish(),
       issue_status: z.string().nullish(),
       issue_priority: z.string().nullish(),
+      issue_title: z.string().nullish(),
       issue_project_id: z.string().nullish(),
       issue_assignee_type: z.string().nullish(),
       issue_assignee_id: z.string().nullish(),
@@ -3832,6 +3879,8 @@ export const WorkspaceSubscriptionSummarySchema = z
       check_plan_change: z.boolean().optional(),
       // Absent on a cloud that predates add-ons; a malformed value offers none.
       purchase_autopilot_runs: z.boolean().optional().catch(undefined),
+      // Absent on a cloud that predates starting a trial; malformed offers none.
+      start_trial: z.boolean().optional().catch(undefined),
     }).loose(),
     // Absent on an older cloud, and a malformed value reads as no add-ons:
     // the limit in the entitlement already includes them.
@@ -3917,6 +3966,7 @@ export const WorkspaceSubscriptionSummarySchema = z
         checkPlanChange: value.available_actions.check_plan_change ?? false,
         purchaseAutopilotRuns:
           value.available_actions.purchase_autopilot_runs ?? false,
+        startTrial: value.available_actions.start_trial ?? false,
       },
       autopilotAddon: value.autopilot_addon
         ? {
@@ -4081,6 +4131,27 @@ const WorkspacePlanLimitsSchema = z
   .catch(null)
   .default(null);
 
+// A discount the client cannot describe is not shown. Checkout still follows
+// Cloud, so a hidden discount is applied anyway, never the reverse.
+const WorkspaceLaunchDiscountSchema = z
+  .object({
+    interval: z.literal("year"),
+    percent_off: z.number().positive().lt(100),
+    duration: z.enum(["once", "repeating", "forever"]),
+    duration_in_months: z.number().int().positive().optional(),
+    ends_at: z.string().min(1).refine((value) => !Number.isNaN(Date.parse(value))),
+  })
+  .loose()
+  .transform(
+    (value): WorkspaceLaunchDiscount => ({
+      interval: value.interval,
+      percentOff: value.percent_off,
+      duration: value.duration,
+      durationInMonths: value.duration_in_months ?? null,
+      endsAt: value.ends_at,
+    }),
+  );
+
 export const WorkspaceSubscriptionPricesSchema = z
   .object({
     pro: WorkspaceSubscriptionPlanPricesSchema,
@@ -4088,6 +4159,7 @@ export const WorkspaceSubscriptionPricesSchema = z
     autopilot_addon: WorkspaceAutopilotAddonPriceSchema.nullable()
       .optional()
       .catch(null),
+    launch_discount: WorkspaceLaunchDiscountSchema.nullable().optional().catch(null),
     plan_limits: WorkspacePlanLimitsSchema,
   })
   .loose()
@@ -4096,6 +4168,7 @@ export const WorkspaceSubscriptionPricesSchema = z
       pro: value.pro,
       business: value.business,
       autopilotAddon: value.autopilot_addon ?? null,
+      launchDiscount: value.launch_discount ?? null,
       planLimits: value.plan_limits,
     }),
   );
@@ -4186,6 +4259,27 @@ export const MemberLimitSchema = z
             action: value.action,
             limit: value.limit,
             members: value.members ?? 0,
+            pendingInvitations: value.pending_invitations ?? 0,
+          },
+  );
+
+// Same reading as MemberLimitSchema, for the guest limit (MUL-10513).
+export const GuestLimitSchema = z
+  .object({
+    action: z.enum(["off", "observe", "enforce"]).catch("off"),
+    limit: z.number().int().nonnegative().nullable().catch(null).default(null),
+    guests: z.number().int().nonnegative().nullable().catch(null).default(null),
+    pending_invitations: z.number().int().nonnegative().nullable().catch(null).default(null),
+  })
+  .loose()
+  .transform(
+    (value): GuestLimit =>
+      value.action === "off" || value.limit === null
+        ? { action: "off", limit: null, guests: null, pendingInvitations: null }
+        : {
+            action: value.action,
+            limit: value.limit,
+            guests: value.guests ?? 0,
             pendingInvitations: value.pending_invitations ?? 0,
           },
   );

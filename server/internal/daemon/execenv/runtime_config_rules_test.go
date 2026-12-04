@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 		}
 		rules.WriteString(file.body)
 	}
-	for _, want := range []string{"# Multica Agent Runtime", "### Workflow", "## Mentions", "## Output", "## Comment Formatting"} {
+	for _, want := range []string{"# Multica Agent Runtime", "## Shell Safety", "### Workflow", "## Mentions", "## Output", "## Comment Formatting"} {
 		if !hasHeading(rules.String(), want) {
 			t.Errorf("platform rule files are missing %q", want)
 		}
@@ -152,8 +153,10 @@ func TestAntigravityRuleFilesGroupByRole(t *testing.T) {
 	if len(reference) != 1 || reference[0].trigger != "model_decision" {
 		t.Fatalf("command catalogue must be one model_decision rule file: %+v", reference)
 	}
-	if strings.Contains(reference[0].body, "## Output") {
-		t.Error("command catalogue file must not carry platform rules")
+	for _, rule := range []string{"## Output", "`git stash`", "Git identity", "`2>&1`"} {
+		if strings.Contains(reference[0].body, rule) {
+			t.Errorf("command catalogue file must not carry platform rules, found %q", rule)
+		}
 	}
 }
 
@@ -358,5 +361,127 @@ func TestAntigravityLeavesRepositoryAgentsMD(t *testing.T) {
 				t.Fatalf("AGENTS.md = %q, want repository content %q", got, userContent)
 			}
 		})
+	}
+}
+
+// symlinkOrSkip links link to target, skipping where the OS forbids symlinks
+// (Windows without developer mode).
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+// A repository can link .agents or .agents/rules to a shared directory. The
+// brief reaches agy through the link, and cleanup removes only the daemon's
+// files: the link and everything else behind it stay.
+func TestAntigravityRuleFilesKeepLinkedDirs(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []string{".agents", filepath.Join(".agents", "rules")} {
+		t.Run(filepath.ToSlash(linked), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			shared := t.TempDir()
+			userFile := filepath.Join(shared, "team.md")
+			if err := os.WriteFile(userFile, []byte("team rule\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, linked)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, shared, filepath.Join(dir, linked))
+
+			ctx := longAntigravityContext()
+			for range 2 { // the second run's pre-write cleanup must keep the link too
+				if _, err := InjectRuntimeConfig(dir, "antigravity", ctx); err != nil {
+					t.Fatalf("InjectRuntimeConfig: %v", err)
+				}
+			}
+			_, segments := buildMetaSkillSegments("antigravity", ctx)
+			if got := readAntigravityRuleFiles(t, dir); strings.TrimRight(got, "\n") != strings.TrimRight(groupedBrief(segments), "\n") {
+				t.Fatal("the brief must reach agy through the link in full")
+			}
+
+			if err := CleanupRuntimeConfig(dir, "antigravity"); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Lstat(filepath.Join(dir, linked))
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("the repository's %s link must survive cleanup, lstat = %v, %v", linked, info, err)
+			}
+			if got, _ := os.ReadFile(userFile); string(got) != "team rule\n" {
+				t.Fatalf("file behind the link changed: %q", got)
+			}
+			var left []string
+			_ = filepath.WalkDir(shared, func(path string, d fs.DirEntry, err error) error {
+				if err == nil && strings.HasPrefix(d.Name(), antigravityRuleFilePrefix) {
+					left = append(left, path)
+				}
+				return nil
+			})
+			if len(left) > 0 {
+				t.Fatalf("cleanup left the daemon's rule files behind the link: %v", left)
+			}
+		})
+	}
+}
+
+// A committed .agents/rules link to another directory of the repository stays
+// unchanged in git, and the rule files written behind it stay out of the
+// agent's commits.
+func TestAntigravityRuleFilesThroughRepositoryLinkStayOutOfCommits(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	agentEnv := map[string]string{}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = os.Environ()
+		for k, v := range agentEnv {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q")
+	git("config", "core.symlinks", "true")
+	shared := filepath.Join(dir, ".windsurf", "rules")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "style.md"), []byte("style\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join("..", ".windsurf", "rules"), antigravityRulesDir(dir))
+	git("add", "-A")
+	git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+
+	if _, err := InjectRuntimeConfig(dir, "antigravity", longAntigravityContext()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, dir, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if status := git("status", "--porcelain"); strings.TrimSpace(status) != "" {
+		t.Fatalf("the agent's git must see an unchanged repository during the run:\n%s", status)
+	}
+
+	if err := CleanupRuntimeConfig(dir, "antigravity"); err != nil {
+		t.Fatal(err)
+	}
+	agentEnv = map[string]string{}
+	if status := git("status", "--porcelain", "--ignored"); strings.TrimSpace(status) != "" {
+		t.Fatalf("cleanup must restore the repository exactly:\n%s", status)
 	}
 }

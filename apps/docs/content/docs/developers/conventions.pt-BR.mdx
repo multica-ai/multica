@@ -37,7 +37,7 @@ O monorepo impõe fronteiras rígidas entre pacotes:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | outros aplicativos |
 | `apps/mobile/` | tipos e funções puras de `@multica/core`, por meio do subcaminho próprio de cada módulo | Páginas React de Web/Desktop, stores e implementações de plataforma, incluindo barrels do core que os reexportam |
 
-O `AGENTS.md` da raiz é a fonte para essas fronteiras e suas exceções restritas; altere ambos juntos. O lint impõe a linha de `packages/core` (`packages/core/eslint.config.mjs`) e os imports do core no mobile (`apps/mobile/eslint.config.js`).
+O `AGENTS.md` da raiz é a fonte para essas fronteiras e suas exceções restritas; altere ambos juntos. O lint impõe a linha de `packages/core` (`packages/core/eslint.config.mjs`), a regra de stores de `packages/views` (`packages/views/eslint.config.mjs`) e os imports do core no mobile (`apps/mobile/eslint.config.js`).
 
 Se alguma lógica aparece em ambos os aplicativos, ela DEVE ser extraída para um pacote compartilhado. Não há exceções para duplicação "pequena". O Mobile mantém uma interface, camada de dados e processo de publicação separados; ele compartilha apenas tipos e funções puras.
 
@@ -122,10 +122,10 @@ As páginas em chinês sob `apps/docs/content/docs/*.zh.mdx` são o padrão de v
 
 `issue` é o nome de produto em inglês para o item que um usuário abre e no qual um agente trabalha. Em todos os outros idiomas, é **a palavra cotidiana para "tarefa"**:
 
-| Entidade | en | zh-Hans | ja | ko | fr | es |
-| --- | --- | --- | --- | --- | --- | --- |
-| a unidade de trabalho acompanhada (`issue`) | Issue | **任务** | **タスク** | **태스크** | **Tâche** | **Tarea** |
-| um registro de execução de agente (`task` na API / BD) | **Run** | **运行** | **実行** | **실행** | **Exécution** | **Ejecución** |
+| Entidade | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a unidade de trabalho acompanhada (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| um registro de execução de agente (`task` na API / BD) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 Ambos os conceitos são visíveis ao usuário e **não** são a mesma coisa — uma tarefa pode conter várias execuções. Nunca deixe um idioma grafar ambos com a mesma palavra. `Task` não é mais um substantivo de produto voltado ao usuário para uma execução de agente; permanece apenas como identificador interno consolidado.
 

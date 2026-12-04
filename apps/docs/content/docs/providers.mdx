@@ -120,6 +120,8 @@ QwenPaw, MiniMax Code, and ZeroClaw are exceptions: they do not accept a model c
 
 For Antigravity, use the model picker to select the exact reasoning variant shown by `agy models`, including any suffix. Multica has no separate **Thinking** setting for Antigravity. If you pass `--effort` in custom arguments, Antigravity checks whether it can be combined with the selected model.
 
+Agent custom arguments can also include `--settings` with inline JSON or a settings-file path for that run. Multica forwards it only when the selected command advertises `--settings` in `--help`; if the probe fails or the flag is absent, it remains filtered. Daemon-wide extra arguments still cannot inject settings, and Multica keeps control of protocol-critical flags.
+
 DeepSeek Harness advertises its model catalog from the runtime itself (`dsh --profile multica --list-models`). Its model ids use the `provider/model` form (for example `deepseek-official/deepseek-chat`), so select the full id from the list.
 
 <Callout type="info">
@@ -131,6 +133,10 @@ Model names are not shared across tools. After switching AI coding tools, the pr
 Tools marked ✓ can continue an existing session in a later run, provided the original session still exists and the run is executed by a runtime that can reach it. MiniMax Code 0.1.2 advertises no session-loading capability over ACP, so Multica starts a fresh MCode session for a later run.
 
 Multica stores the session identifier the tool returns. The next time work continues on the same issue, the runtime tries to resume that session; if it cannot, it starts a new session and keeps going. Pi stores a local session file path, so it depends more on the original computer and file.
+
+For the built-in Pi runtime, Multica-managed session files keep their history when a local-directory resource prepares a new worktree: Multica updates the recorded working directory before resuming the same session. Custom commands and sessions outside the managed store are not relocated.
+
+For Claude Code and the built-in Qoder CLI runtime, when a local-directory run continues on the same branch in a new worktree path, Multica copies the prior non-empty session transcript into the new directory's project store before resuming (for Qoder, `--config-dir` in `custom_args` overrides `QODER_CONFIG_DIR`, falling back to `~/.qoder`). Qoder CN CLI, custom Qoder commands, and empty transcripts do not migrate and start a fresh session instead.
 
 Retry and session-resumption rules are in [Runs](/tasks#manual-retry).
 

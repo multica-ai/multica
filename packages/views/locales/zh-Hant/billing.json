@@ -104,7 +104,10 @@
       "unit_price_month": "每個成員席位每月 {{price}}",
       "unit_price_year_monthly": "每個成員席位每月 {{price}}，按年付費",
       "unit_price_year": "每個成員席位每年 {{price}}",
-      "price_at_checkout": "結帳時會計算活躍的人類成員數。付款前，Stripe 會顯示最終的單席位價格與總額。",
+      "launch_discount_badge": "優惠 {{percent}}%",
+      "launch_discount_first_year": "{{date}}前訂閱年付，首年優惠 {{percent}}%",
+      "launch_discount_yearly": "{{date}}前訂閱年付，優惠 {{percent}}%",
+      "price_at_checkout": "結帳時會計算活躍的人類成員數和待接受的邀請數。付款前，Stripe 會顯示最終的單席位價格與總額。",
       "recommended": "推薦",
       "features": {
         "pro_members": "成員不限",
@@ -113,9 +116,8 @@
         "pro_dashboard": "90 天分析歷史記錄",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有專案和按成員授權",
-        "business_apps": "團隊應用帳號和審批規則",
-        "business_autopilots": "自動化每人每月 3,000 次",
-        "business_reports": "按成員的用量和成本報表"
+        "business_apps": "團隊應用帳號",
+        "business_autopilots": "自動化每人每月 3,000 次"
       }
     },
     "management": {
@@ -202,6 +204,7 @@
       "seats_after": "購買後席位",
       "charge_today": "預計今日費用",
       "next_invoice": "預計下次續費",
+      "renewal_note": "續費時只按當時成員和待接受邀請佔用的席位收費，沒人佔用的席位不會續費。",
       "tax_notice": "稅費、抵扣和最終帳單明細由 Stripe 確定。Stripe 確認訂閱更新後，新席位才可用。",
       "confirm_other": "新增 {{count}} 個席位",
       "pending_title": "席位購買處理中",
@@ -241,7 +244,9 @@
     },
     "confirm": {
       "title": "前往 Stripe Checkout？",
-      "description": "套餐：{{plan}}。付款週期：{{interval}}。當前成員：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
+      "description": "套餐：{{plan}}。付款週期：{{interval}}。席位：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
+      "description_members": "套餐：{{plan}}。付款週期：{{interval}}。當前成員：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
+      "pending": "待接受的邀請也佔付費席位（目前 {{pending}} 個）。",
       "held_invite": "另含 1 個付費席位，留給發給 {{email}} 的邀請。付款完成後，在「帳單與套餐」裡發出這份邀請。"
     },
     "held_invite": {
@@ -291,6 +296,7 @@
       "free": "Free",
       "upgrade": "升級",
       "ended_label": "Business 試用已結束，工作區已切換到 Free。開啟帳單升級。",
+      "ended_member_label": "Business 試用已結束，工作區已切換到 Free。開啟帳單查看套餐。",
       "ending": "即將結束",
       "ending_label": "Business 試用即將結束。開啟帳單。"
     },
@@ -345,6 +351,30 @@
         "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Pro 或 Business。"
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "按成員付費，智慧體、執行環境不限數量",
+    "intro": "Multica Cloud 推出 Free、Pro 和 Business 三個方案。智慧體、執行環境和你手動發起的執行，在所有方案都不限量。",
+    "trial_title_other": "{{workspace}} 可以免費試用 {{count}} 天 Business",
+    "trial_title_without_name_other": "這個工作區可以免費試用 {{count}} 天 Business",
+    "trial_body": "不需要綁卡。私有專案、精細權限、團隊應用帳號都可以先用起來。",
+    "unchanged_title": "現在什麼都不會變",
+    "unchanged_body": "目前所有限制只統計不攔截。",
+    "enforced_title": "Free 的限制已生效",
+    "enforced_body": "超出已生效的 Free 限制後，就不能再新增，直到工作區升級。",
+    "discount_title_first_year": "發布優惠：首年優惠 {{percent}}%",
+    "discount_title_yearly": "發布優惠：優惠 {{percent}}%",
+    "discount_body": "{{date}}前訂閱 Pro 或 Business 年付。",
+    "view_plans": "查看方案",
+    "later": "以後再說",
+    "start": "開始試用 Business",
+    "started_other": "{{count}} 天 Business 試用已開始",
+    "unavailable_title": "這個工作區不能開始試用",
+    "unavailable_body": "它已經試用過，或者已經是付費方案。",
+    "failed": "試用沒有開始，請重試。",
+    "card_title": "免費試用 Business",
+    "card_description_other": "{{count}} 天 Business，不需要綁卡。試用結束後工作區回到 Free。"
   },
   "storage_limit": {
     "title": "{{filename}} 沒有上傳",

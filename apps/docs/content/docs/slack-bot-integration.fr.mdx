@@ -200,7 +200,7 @@ Générez-en une ainsi :
 openssl rand -base64 32
 ```
 
-Redémarrez le serveur API, puis connectez l'application Slack. Conservez cette clé durablement : si elle est renouvelée ou perdue, les jetons existants ne peuvent plus être déchiffrés et le bot doit être reconnecté.
+Redémarrez le serveur API, puis connectez l'application Slack. Conservez cette clé durablement : si elle est perdue ou remplacée directement, les jetons existants ne peuvent plus être déchiffrés et le bot doit être reconnecté. Pour la renouveler sans reconnecter le bot, déployez l'ancienne clé dans `MULTICA_SLACK_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 Les liens d'association de compte utilisent `MULTICA_APP_URL`, ou `FRONTEND_ORIGIN` si elle n'est pas définie ; cette variable doit pointer vers une adresse Multica accessible aux membres.
 

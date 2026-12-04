@@ -619,7 +619,9 @@
   "timeline": {
     "loading": "불러오는 중...",
     "jump_to_latest": "최신으로 이동",
-    "new_comments_other": "새 댓글 {{count}}개"
+    "new_comments_other": "새 댓글 {{count}}개",
+    "quiet_runs_other": "{{count}}회 실행, 댓글 없음",
+    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회"
   },
   "activity": {
     "created": "이 태스크를 만들었습니다",
@@ -714,6 +716,8 @@
     "edit_action": "수정",
     "update_failed": "댓글을 업데이트하지 못했습니다",
     "send_failed": "댓글을 보내지 못했습니다",
+    "too_long": "댓글은 최대 {{max}}자까지 쓸 수 있습니다(현재 {{actual}}자). 긴 텍스트는 파일로 첨부하세요.",
+    "too_large": "댓글이 너무 길어 보낼 수 없습니다. 긴 텍스트는 파일로 첨부하세요.",
     "posted_partial_trigger_other": "댓글이 게시되었지만 {{count}}개의 멘션이 트리거되지 않았습니다",
     "posted_partial_trigger_named": "댓글이 게시되었지만 {{name}}이(가) 트리거되지 않았습니다 ({{reason}})",
     "trigger_blocked_chip_aria": "{{name}}은(는) 트리거되지 않습니다 — {{reason}}",
@@ -2034,8 +2038,8 @@
     "block_title": "다른 작업 막기",
     "blocked_by": "선행 작업",
     "blocking": "막고 있는 작업",
-    "stage_tag": "단계",
-    "stage_tag_hint": "상위 작업의 단계로 정해짐",
+    "change_stage": "단계 변경",
+    "stage_of": "{{identifier}}은(는) {{stage}}입니다",
     "add_blocker_hint": "이 작업은 그 작업이 끝난 뒤 시작됩니다",
     "add_blocking_hint": "그 작업은 이 작업이 끝난 뒤 시작됩니다",
     "mark_duplicate_hint": "이 작업이 취소됩니다",

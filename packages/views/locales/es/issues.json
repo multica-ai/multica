@@ -614,7 +614,11 @@
     "loading": "Cargando...",
     "jump_to_latest": "Ir a lo más reciente",
     "new_comments_one": "{{count}} comentario nuevo",
-    "new_comments_other": "{{count}} comentarios nuevos"
+    "new_comments_other": "{{count}} comentarios nuevos",
+    "quiet_runs_one": "se ejecutó una vez sin comentar",
+    "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
+    "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -716,6 +720,8 @@
     "edit_action": "Editar",
     "update_failed": "No se ha podido actualizar el comentario",
     "send_failed": "No se ha podido enviar el comentario",
+    "too_long": "Un comentario puede tener hasta {{max}} caracteres; este tiene {{actual}}. Adjunta el texto más largo como archivo.",
+    "too_large": "Este comentario es demasiado largo para enviarlo. Adjunta el texto más largo como archivo.",
     "posted_partial_trigger_one": "Comentario publicado, pero no se activó {{count}} mención",
     "posted_partial_trigger_other": "Comentario publicado, pero no se activaron {{count}} menciones",
     "posted_partial_trigger_named": "Comentario publicado, pero {{name}} no se activó ({{reason}})",
@@ -2123,8 +2129,8 @@
     "block_title": "Bloquear otra tarea",
     "blocked_by": "Bloqueada por",
     "blocking": "Bloqueando",
-    "stage_tag": "Etapa",
-    "stage_tag_hint": "Lo fijan las etapas de la tarea principal",
+    "change_stage": "Cambiar etapa",
+    "stage_of": "{{identifier}} está en la {{stage}}",
     "add_blocker_hint": "Esta tarea empieza cuando termine",
     "add_blocking_hint": "Empieza cuando termine esta tarea",
     "mark_duplicate_hint": "Cancela esta tarea",

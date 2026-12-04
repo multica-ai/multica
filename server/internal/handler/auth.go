@@ -72,6 +72,7 @@ var supportedLanguages = map[string]struct{}{
 	"fr":      {},
 	"es":      {},
 	"ru":      {},
+	"pt-BR":   {},
 }
 
 type UserResponse struct {
@@ -206,6 +207,9 @@ func isSixDigitCode(code string) bool {
 }
 
 func (h *Handler) issueJWT(user db.User) (string, error) {
+	if user.DeletedAt.Valid {
+		return "", auth.ErrAccountDeleted
+	}
 	if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
 		return "", auth.ErrTemporarilyDisabledUser
 	}
@@ -415,7 +419,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Rate limit: max 1 code per 60 seconds per email
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), email)
+	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err == nil && time.Since(latest.CreatedAt.Time) < 60*time.Second {
 		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
 		return
@@ -429,7 +435,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate prior unused codes for this email so only the newest code can
 	// be redeemed.
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), email); err != nil {
+	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store verification code")
 		return
 	}
@@ -439,6 +447,7 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		Email:     email,
 		CodeHash:  codeHash,
 		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
+		Purpose:   auth.VerificationPurposeLogin,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store verification code")
@@ -500,7 +509,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	// Atomically claim one attempt on the latest active code before comparing
 	// so concurrent requests cannot exceed the per-code attempt ceiling.
-	dbCode, err := h.Queries.ConsumeVerificationCodeAttempt(r.Context(), email)
+	dbCode, err := h.Queries.ConsumeVerificationCodeAttempt(r.Context(), db.ConsumeVerificationCodeAttemptParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		if isNotFound(err) {
 			// No live code means nothing was guessed, so this does not count
@@ -870,7 +881,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 // This allows cookie-authenticated browser sessions to obtain a bearer token
 // that can be handed off to the CLI via the cli_callback redirect.
 //
-// Machine credentials (mat_ task tokens, mcn_ cloud-node PATs) are refused
+// Machine credentials (mat_ task tokens) are refused
 // here as well as at the router (MUL-8154), so a route refactor cannot turn
 // a scoped agent credential into a long-lived session.
 func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
