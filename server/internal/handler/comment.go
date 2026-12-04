@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -709,7 +710,9 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 	issue := args.Issue
 
 	// Thread-scoped read. Server resolves the anchor → root via recursive
-	// CTE, so we don't have to assume two-layer flat threads here.
+	// CTE, so we don't have to assume two-layer flat threads here. It stays
+	// on primary: `multica issue comment update` takes its expected revision
+	// from this read, and a lagging replica would hand it a stale one.
 	if args.ThreadAnchor != "" {
 		anchor, err := util.ParseUUID(args.ThreadAnchor)
 		if err != nil {
@@ -1027,11 +1030,16 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			}, nil
 		}
 
-		rows, err := h.Queries.ListRootCommentsForIssue(ctx, db.ListRootCommentsForIssueParams{
-			IssueID:     issue.ID,
-			WorkspaceID: issue.WorkspaceID,
-			RowLimit:    commentProbeLimit(),
-		})
+		// A display read, so it may lag primary: the caller has already loaded
+		// and access-checked the issue on primary.
+		rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueCommentRoots, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.ListRootCommentsForIssueRow, error) {
+				return q.ListRootCommentsForIssue(ctx, db.ListRootCommentsForIssueParams{
+					IssueID:     issue.ID,
+					WorkspaceID: issue.WorkspaceID,
+					RowLimit:    commentProbeLimit(),
+				})
+			})
 		if err != nil {
 			return fetchCommentsResult{}, err
 		}
@@ -1081,30 +1089,38 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		}
 		return fetchCommentsResult{Comments: comments, CommentsTruncated: truncated}, nil
 	}
-	comments, err := h.Queries.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-		Limit:       commentProbeLimit(),
-	})
-	if err != nil {
-		return fetchCommentsResult{}, err
-	}
-	// Probe read: an issue holding exactly commentHardCap comments is complete,
-	// and calling that truncated would needlessly suppress the thread fold below.
-	truncated := len(comments) > commentHardCap
-	if truncated {
-		comments = comments[len(comments)-commentHardCap:]
-		// The cap keeps the NEWEST comments (MUL-5492), so a thread can be cut
-		// in half: an old root or sibling outside the window, a fresh reply
-		// inside it. Complete every affected thread within the shared context
-		// budget. If a thread cannot be completed, it is dropped as one unit.
-		//
-		comments, err = h.completeCommentThreads(ctx, issue.ID, issue.WorkspaceID, comments)
-		if err != nil {
-			return fetchCommentsResult{}, err
-		}
-	}
-	return fetchCommentsResult{Comments: comments, CommentsTruncated: truncated}, nil
+	// A display read, so it may lag primary: the caller has already loaded and
+	// access-checked the issue on primary. The window and its thread completion
+	// read the same database, so a capped response is never stitched together
+	// from two.
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueCommentList, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) (fetchCommentsResult, error) {
+			comments, err := q.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
+				IssueID:     issue.ID,
+				WorkspaceID: issue.WorkspaceID,
+				Limit:       commentProbeLimit(),
+			})
+			if err != nil {
+				return fetchCommentsResult{}, err
+			}
+			// Probe read: an issue holding exactly commentHardCap comments is
+			// complete, and calling that truncated would needlessly suppress the
+			// thread fold below.
+			truncated := len(comments) > commentHardCap
+			if truncated {
+				comments = comments[len(comments)-commentHardCap:]
+				// The cap keeps the NEWEST comments (MUL-5492), so a thread can
+				// be cut in half: an old root or sibling outside the window, a
+				// fresh reply inside it. Complete every affected thread within
+				// the shared context budget. If a thread cannot be completed, it
+				// is dropped as one unit.
+				comments, err = completeCommentThreads(ctx, q, issue.ID, issue.WorkspaceID, comments)
+				if err != nil {
+					return fetchCommentsResult{}, err
+				}
+			}
+			return fetchCommentsResult{Comments: comments, CommentsTruncated: truncated}, nil
+		})
 }
 
 // completeCommentThreads restores complete renderable threads around a newest-N
@@ -1145,7 +1161,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 // that the caller already signals as truncated; leaking another tenant's
 // comments, returning an unbounded response, or emitting partial threads are all
 // worse.
-func (h *Handler) completeCommentThreads(ctx context.Context, issueID, workspaceID pgtype.UUID, window []db.Comment) ([]db.Comment, error) {
+func completeCommentThreads(ctx context.Context, q *db.Queries, issueID, workspaceID pgtype.UUID, window []db.Comment) ([]db.Comment, error) {
 	if len(window) == 0 {
 		return window, nil
 	}
@@ -1194,7 +1210,7 @@ func (h *Handler) completeCommentThreads(ctx context.Context, issueID, workspace
 		// Tenant-scoped: a parent in another issue or workspace simply does not
 		// come back, and keepRootConnected then prunes the reply that pointed at
 		// it. The filter is on every level, not just the first.
-		rows, err := h.Queries.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
+		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
 			Ids:         missing,
 			IssueID:     issueID,
 			WorkspaceID: workspaceID,
@@ -1238,8 +1254,9 @@ func (h *Handler) completeCommentThreads(ctx context.Context, issueID, workspace
 	}
 
 	if len(affectedRoots) > 0 {
-		complete, err := h.addMissingCommentDescendants(
+		complete, err := addMissingCommentDescendants(
 			ctx,
+			q,
 			issueID,
 			workspaceID,
 			byID,
@@ -1266,8 +1283,9 @@ func (h *Handler) completeCommentThreads(ctx context.Context, issueID, workspace
 // addMissingCommentDescendants walks every affected thread breadth-first. It
 // returns false when the remaining context budget or depth bound cannot prove
 // all affected threads complete; callers then drop those threads as one unit.
-func (h *Handler) addMissingCommentDescendants(
+func addMissingCommentDescendants(
 	ctx context.Context,
+	q *db.Queries,
 	issueID, workspaceID pgtype.UUID,
 	byID map[string]db.Comment,
 	affectedRoots map[string]struct{},
@@ -1295,7 +1313,7 @@ func (h *Handler) addMissingCommentDescendants(
 			parentIDs[i] = byID[id].ID
 		}
 
-		rows, err := h.Queries.ListChildCommentsForParents(ctx, db.ListChildCommentsForParentsParams{
+		rows, err := q.ListChildCommentsForParents(ctx, db.ListChildCommentsForParentsParams{
 			ParentIds:   parentIDs,
 			IssueID:     issueID,
 			WorkspaceID: workspaceID,

@@ -135,7 +135,7 @@ Telegram 只允许 Bot 下载 20 MB 以内的文件；文件无法获取时（�
 MULTICA_TELEGRAM_SECRET_KEY=<base64 编码的 32 字节密钥>
 ```
 
-可用 `openssl rand -base64 32` 生成。丢失或轮换此密钥后，已有 Bot token 无法解密，需要逐个重新连接。
+可用 `openssl rand -base64 32` 生成。丢失或直接替换此密钥后，已有 Bot token 无法解密，需要逐个重新连接。如需不停机轮换且不中断已有连接，可将旧密钥配置到 `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` 并使用 `server/cmd/rekey_secrets` 重加密已存储记录，详见[环境变量](/environment-variables#external-integrations)。
 
 绑定链接使用 `MULTICA_APP_URL`，未设置时回退到 `FRONTEND_ORIGIN`；生成的地址必须能被成员访问。服务器网络或代理还必须允许 HTTPS 访问 `api.telegram.org`；Go 会读取标准的 `HTTPS_PROXY` 和 `NO_PROXY` 环境变量。
 

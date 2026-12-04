@@ -986,6 +986,7 @@
       "agent_error_provider_capacity_or_rate_limit": "提供方限流或容量不足",
       "agent_error_provider_server_error": "提供方服务端错误",
       "agent_error_provider_network": "提供方网络错误",
+      "agent_error_provider_content_filter": "被提供方内容过滤拦截",
       "agent_error_process_failure": "智能体进程崩溃",
       "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
       "agent_error_agent_timeout": "智能体运行超时",

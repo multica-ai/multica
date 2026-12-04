@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -30,10 +31,18 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	if len(taskIDs) == 0 {
 		return
 	}
-	rows, err := h.Queries.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
-		WorkspaceID: workspaceID,
-		TaskIds:     taskIDs,
-	})
+	// Run-history refetches carry this lookup, so it reads the replica when one
+	// is configured. A lagging replica can omit a just-started run's capability
+	// or its newest steering comments; can_supplement is then false until the
+	// next refetch. Steering writes re-check the run and its capability on
+	// primary, so a stale true cannot add a message to a run that cannot take it.
+	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementMetadataRow, error) {
+			return q.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
+				WorkspaceID: workspaceID,
+				TaskIds:     taskIDs,
+			})
+		})
 	if err != nil {
 		return // metadata is optional and must fail closed
 	}

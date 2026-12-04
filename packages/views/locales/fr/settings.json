@@ -150,6 +150,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "Langue enregistrée sur cet appareil, mais la synchronisation avec votre compte a échoué. Vos autres appareils peuvent afficher la langue précédente."
     },
     "timezone": {
@@ -176,6 +177,11 @@
       "hint": "Les miniatures raccourcissent les longs fils ; cliquez sur une image pour l’afficher en taille réelle."
     },
     "comments_title": "Commentaires et discussion",
+    "inbox_title": "Boîte de réception",
+    "inbox_bar": {
+      "title": "Barre d'actions",
+      "hint": "Affiche le statut, l'assigné, Reporter et Archiver sous une tâche ouverte depuis la boîte de réception. Désactivée, le statut et l'assigné passent dans l'en-tête et les raccourcis restent actifs."
+    },
     "region_title": "Langue et région",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {
@@ -1102,6 +1108,7 @@
     "delete_button": "Supprimer l'espace de travail",
     "deleting": "Suppression...",
     "toast_delete_failed": "Échec de la suppression de l'espace de travail",
+    "toast_delete_subscription_active": "Résiliez l'abonnement de cet espace de travail dans Facturation avant de le supprimer",
     "confirm_cancel": "Annuler",
     "confirm_action": "Quitter l'espace de travail",
     "context_hint": "Transmis à chaque agent de cet espace de travail à chaque exécution.",
@@ -1673,6 +1680,7 @@
     "member_limit_full_description_billing": "L'abonnement de l'espace de travail demande votre attention. Rétablissez-le dans Facturation pour ajouter des membres, ou retirez d'abord un membre.",
     "open_billing": "Ouvrir Facturation",
     "guest_free_tag": "Gratuit · sans siège",
+    "guest_paid_tag": "Pro et Business",
     "guest_projects_label": "Projets accessibles",
     "guest_projects_add": "Ajouter un projet…",
     "guest_projects_remove": "Retirer {{project}}",
@@ -1681,6 +1689,11 @@
     "all_label": "Tous",
     "guests_label": "Invités",
     "guest_count": "Invités : {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} invités",
+    "guest_limit_full_title": "Limite d'invités atteinte",
+    "guest_limit_full_description": "Cet espace de travail a atteint sa limite de {{limit}} invités, invitations d'invités en attente comprises. Ajoutez des sièges ou passez à un forfait supérieur pour en inviter davantage.",
+    "guest_limit_full_description_no_billing": "Cet espace de travail a atteint sa limite de {{limit}} invités, invitations d'invités en attente comprises. Révoquez une invitation d'invité en attente ou retirez un invité pour libérer une place.",
+    "toast_guest_limit_reached": "Cet espace de travail a atteint sa limite d'invités. Ajoutez des sièges ou passez à un forfait supérieur pour ajouter d'autres invités.",
     "list_separator": ", ",
     "takes_seat": "Occupe 1 siège",
     "frees_seat": "Libère un siège",

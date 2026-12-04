@@ -149,6 +149,7 @@
       "japanese": "日本語",
       "french": "Français",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "spanish": "Español",
       "sync_failed": "Idioma guardado en este dispositivo, pero no se ha podido sincronizar con tu cuenta. Otros dispositivos pueden mostrar el idioma anterior."
     },
@@ -176,6 +177,11 @@
       "hint": "Las miniaturas acortan los hilos largos; haz clic en una imagen para verla a tamaño completo."
     },
     "comments_title": "Comentarios",
+    "inbox_title": "Bandeja de entrada",
+    "inbox_bar": {
+      "title": "Barra de acciones",
+      "hint": "Muestra estado, asignado, posponer y archivar bajo una tarea abierta en la bandeja de entrada. Si se desactiva, el estado y el asignado pasan al encabezado y los atajos siguen funcionando."
+    },
     "issue_fields": {
       "field": "Campo",
       "manual": "Creación manual",
@@ -1102,6 +1108,7 @@
     "delete_button": "Eliminar espacio de trabajo",
     "deleting": "Eliminando...",
     "toast_delete_failed": "Error al eliminar el espacio de trabajo",
+    "toast_delete_subscription_active": "Cancela la suscripción de este espacio de trabajo en Facturación antes de eliminarlo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Salir del espacio de trabajo",
     "change_prefix": "Cambiar prefijo...",
@@ -1673,6 +1680,7 @@
     "member_limit_full_description_billing": "La suscripción del espacio de trabajo necesita atención. Restablécela en Facturación para añadir miembros, o elimina antes a un miembro.",
     "open_billing": "Abrir Facturación",
     "guest_free_tag": "Gratis · sin asiento",
+    "guest_paid_tag": "Pro y Business",
     "guest_projects_label": "Proyectos a los que puede acceder",
     "guest_projects_add": "Añadir proyecto…",
     "guest_projects_remove": "Quitar {{project}}",
@@ -1681,6 +1689,11 @@
     "all_label": "Todos",
     "guests_label": "Invitados",
     "guest_count": "Invitados: {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} invitados",
+    "guest_limit_full_title": "Se alcanzó el límite de invitados",
+    "guest_limit_full_description": "Este espacio de trabajo alcanzó su límite de {{limit}} invitados, incluidas las invitaciones de invitado pendientes. Añade puestos o mejora el plan para invitar a más.",
+    "guest_limit_full_description_no_billing": "Este espacio de trabajo alcanzó su límite de {{limit}} invitados, incluidas las invitaciones de invitado pendientes. Revoca una invitación de invitado pendiente o elimina a un invitado para liberar un lugar.",
+    "toast_guest_limit_reached": "Este espacio de trabajo alcanzó su límite de invitados. Añade puestos o mejora el plan para añadir más invitados.",
     "list_separator": ", ",
     "takes_seat": "Ocupa 1 asiento",
     "frees_seat": "Libera un asiento",

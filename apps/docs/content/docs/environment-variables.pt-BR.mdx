@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 Você também precisa escolher um serviço de e-mail; caso contrário, códigos de verificação e convites são gravados apenas no log do servidor.
 
 <Callout type="warning">
-`JWT_SECRET` é obrigatório em produção: com `APP_ENV=production`, o backend recusa iniciar se o valor estiver vazio ou for um placeholder conhecido (gere um com `openssl rand -hex 32`). Não defina `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` é obrigatório fora dos ambientes de desenvolvimento/teste permitidos (`development`, `dev`, `local`, `test`): quando `APP_ENV` está vazio ou definido como `production`, `prod`, `staging` ou qualquer outro valor, o backend recusa iniciar se `JWT_SECRET` estiver vazio ou for um placeholder conhecido (gere um com `openssl rand -hex 32`). Não defina `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API e banco de dados
@@ -42,7 +42,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout de fallback para cada tentativa de conexão na inicialização; `connect_timeout` nativo do pgx, `PGCONNECT_TIMEOUT` ou configurações de serviço têm precedência |
 | `PORT` | `8080` | Porta de escuta da API |
 | `JWT_SECRET` | obrigatório em produção | Segredo para JWTs de login e alguns fluxos de assinatura; produção recusa iniciar com valor vazio ou placeholders conhecidos |
-| `APP_ENV` | vazio | Defina como `production` em produção |
+| `APP_ENV` | vazio (tratado como produção) | Apenas `development`, `dev`, `local` e `test` habilitam fallbacks de desenvolvimento (`JWT_SECRET` padrão e `MULTICA_DEV_VERIFICATION_CODE`); vazio ou qualquer outro valor (incluindo `production`, `prod`, `staging`) é tratado como produção |
 | `AUTH_TOKEN_TTL` | `720h` (30 dias) | Duração de JWTs e cookies do navegador; aceita uma duração no formato Go ou um inteiro positivo em segundos. Sessões são deslizantes: uma sessão em uso contínuo é reemitida em vez de expirar, a partir da metade da sua duração. Valores abaixo de `60s` são ajustados para `60s` |
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
@@ -130,7 +130,7 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `DISABLE_WORKSPACE_CREATION` | `false` | Impede todos os usuários de criarem espaços de trabalho; sem exceção para `owner`/`admin` |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | vazio | Endereços de e-mail completos autorizados a criar espaços de trabalho, separados por vírgula. Quando definida, todos os demais usuários recebem 403. `DISABLE_WORKSPACE_CREATION=true` tem precedência. Não concede acesso a outros espaços de trabalho |
 | `ACCESS_ALLOWED_EMAILS` | vazio | Contas autorizadas a entrar e chamar a API, separadas por vírgula: endereços exatos (`alice@example.com`) ou domínios inteiros (`*@example.com`). Quando definida, todos os demais recebem 403, incluindo contas existentes e usuários convidados. Uma entrada inválida impede o backend de iniciar |
-| `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos para ambientes fora de produção |
+| `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos; tem efeito apenas quando `APP_ENV` é `development`, `dev`, `local` ou `test` |
 
 Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).
 
@@ -194,7 +194,31 @@ Implantações atrás de um proxy reverso devem listar seus intervalos reais de 
 
 Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
 
-## Integrações externas
+## Coedição em tempo real de documentos [#live-doc-co-editing]
+
+Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API. Execute o serviço opcional `collab` para permitir que várias pessoas editem um documento juntas em tempo real.
+
+| Variável | Serviço | Padrão | Descrição |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | vazio | Segredo compartilhado que assina tickets do editor e autentica backend e collab entre si (`openssl rand -hex 32`). Em `docker-compose.selfhost.yml`, defini-lo também aponta o backend para `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | vazio | Adicione `collab` (`COMPOSE_PROFILES=collab`) para iniciar o serviço collab |
+| `COLLAB_INTERNAL_URL` | backend | vazio (o Compose deriva `http://collab:8095` a partir de `COLLAB_SECRET`) | Onde o backend alcança o collab; a coedição em tempo real fica desativada sempre que esta variável ou `COLLAB_SECRET` estiver vazia |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Endereço de escuta dos callbacks de carga e salvamento do collab no backend. Mantenha fora de portas publicadas e proxies reversos; a porta pública responde `403` para esses caminhos |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de coedição que um mesmo IP cliente pode manter abertos em `/collab`; usa `RATE_LIMIT_TRUSTED_PROXIES` atrás de proxy |
+| `MULTICA_API_URL` | collab | obrigatório (o Compose define `http://backend:8096`) | Onde o collab alcança o listener de callbacks do backend |
+| `COLLAB_PORT` | collab | `8095` | Porta de escuta do serviço collab |
+| `MULTICA_CDN_DOMAIN` | collab | vazio | Deve coincidir com o domínio de CDN informado pelo backend (`CLOUDFRONT_DOMAIN` com S3, ou o host de `LOCAL_UPLOAD_BASE_URL` com uploads locais; vazio quando não definido) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Conexões simultâneas que uma pessoa ou agente pode manter entre todos os documentos; acima do limite, novas entradas recaem no salvamento via API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documentos abertos que um espaço de trabalho pode manter em memória ao mesmo tempo; acima do limite, novas entradas recaem no salvamento via API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Fração do limite de heap do Node acima da qual o collab não carrega mais documentos; defina o limite abaixo da memória do contêiner com `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Maior mensagem WebSocket aceita, inclusive antes da autenticação |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Período de inatividade em milissegundos antes de gravar um documento alterado |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Tempo máximo em milissegundos que um documento editado continuamente fica sem salvar |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Repositório da imagem do collab; a tag segue `MULTICA_IMAGE_TAG` |
+
+Execute exatamente uma instância do collab: cada documento aberto vive na memória desse processo. Mantenha o serviço collab e `COLLAB_CALLBACK_ADDR` fora de redes públicas e encaminhe `/collab` ao lado de `/ws` no proxy reverso. Para detalhes de Compose e Helm, veja [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
+## Integrações externas [#external-integrations]
 
 | Integração | Variável | Descrição |
 |---|---|---|

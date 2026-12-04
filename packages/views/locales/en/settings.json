@@ -150,6 +150,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "Language saved on this device, but failed to sync to your account. Other devices may show the previous language."
     },
     "timezone": {
@@ -176,6 +177,11 @@
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
     "comments_title": "Comments & chat",
+    "inbox_title": "Inbox",
+    "inbox_bar": {
+      "title": "Action bar",
+      "hint": "Show status, assignee, snooze and archive under an issue opened in the Inbox. When off, status and assignee move to the header, and shortcuts still work."
+    },
     "region_title": "Language & region",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {
@@ -1102,6 +1108,7 @@
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
+    "toast_delete_subscription_active": "Cancel this workspace's subscription in Billing before deleting it",
     "confirm_cancel": "Cancel",
     "confirm_action": "Leave workspace",
     "context_hint": "Given to every agent in this workspace on every run.",
@@ -1673,6 +1680,7 @@
     "member_limit_full_description_billing": "The workspace's subscription needs attention. Restore it in Billing to add members, or remove a member first.",
     "open_billing": "Open Billing",
     "guest_free_tag": "Free · no seat",
+    "guest_paid_tag": "Pro and Business",
     "guest_projects_label": "Projects they can access",
     "guest_projects_add": "Add project...",
     "guest_projects_remove": "Remove {{project}}",
@@ -1681,6 +1689,11 @@
     "all_label": "All",
     "guests_label": "Guests",
     "guest_count": "Guests: {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} guests",
+    "guest_limit_full_title": "Guest limit reached",
+    "guest_limit_full_description": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Add seats or upgrade to invite more.",
+    "guest_limit_full_description_no_billing": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Revoke a pending guest invitation or remove a guest to free a slot.",
+    "toast_guest_limit_reached": "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
     "list_separator": ", ",
     "takes_seat": "Takes 1 seat",
     "frees_seat": "Frees a seat",

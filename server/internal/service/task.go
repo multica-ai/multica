@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/chattitle"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -50,6 +51,9 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// ReadSelector routes the reads that opt into eventual consistency to the
+	// read replica when one is configured. Nil keeps them on Queries.
+	ReadSelector *dbreader.Selector
 	// PRSnapshotsEnabled reports whether the server can refresh GitHub check snapshots.
 	PRSnapshotsEnabled bool
 	// SourceContextStorage is used only by the bounded 30-day cleanup pass for
@@ -3871,7 +3875,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		getAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
 			outcome = "error_get_agent"
-			return fmt.Errorf("agent not found: %w", err)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("agent not found: %w", err)
+			}
+			return fmt.Errorf("lock agent for task claim: %w", err)
 		}
 		claimRuntimeID := runtimeID
 		if !claimRuntimeID.Valid {
@@ -5951,34 +5958,21 @@ func resumeUnsafeFailureReason(reason string) bool {
 // reads the exact source task instead of GetLastTaskSession and would otherwise
 // bypass the error-text guard.
 func ResumeUnsafeFailure(failureReason, errorText string) bool {
+	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
+	switch taskfailure.InvalidRequestReason(errorText) {
+	case taskfailure.ReasonAPIInvalidRequest:
+		return true
+	case taskfailure.ReasonAgentProviderContentFilter:
+		// Historical rows can carry the generic 400 label. Other unsafe
+		// reasons still apply even when their diagnostics mention a filter.
+		if failureReason == taskfailure.ReasonAPIInvalidRequest.String() {
+			failureReason = taskfailure.ReasonAgentProviderContentFilter.String()
+		}
+	}
 	if resumeUnsafeFailureReason(failureReason) {
 		return true
 	}
-	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
-	lower := strings.ToLower(errorText)
-	if strings.Contains(lower, "400") && strings.Contains(lower, "invalid_request_error") {
-		return true
-	}
-	// Provider credential-resolution failures are deterministic on resume: the
-	// missing api_key / auth_token / auth header is baked into the session's
-	// provider state, so a rerun must start fresh instead of replaying the same
-	// auth error on the recorded (agent, issue) session. taskfailure.Classify
-	// deliberately leaves this error as agent_error.unknown, so this
-	// reason-independent text guard is the load-bearing protection for both new
-	// and already persisted rows. Keep it in sync with the GetLastTaskSession /
-	// GetLastChatTaskSession resume queries.
-	//
-	// The phrase itself lives in taskfailure.AuthMethodUnresolved, shared with
-	// the daemon's in-turn fresh-session retry gate so the two layers cannot
-	// disagree about which errors mean "this session can never be resumed".
-	if taskfailure.AuthMethodUnresolved(errorText) {
-		return true
-	}
-	// Same defense-in-depth for the provider-agnostic empty-message shape:
-	// a daemon too old to carry classifyPoisonedError's new branch reports
-	// agent_error.unknown, and without this the manual-retry path would
-	// happily resume the transcript the provider just refused (GH #6066).
-	return taskfailure.UnresumableHistory(errorText)
+	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
 // retryEligible reports whether a failed task qualifies for an automatic retry
@@ -7442,14 +7436,33 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+	// The scan only nominates signals, so it may lag primary. Each signal is
+	// re-read on primary below, and dispatch re-checks the failed task, issue,
+	// coordinator and task coverage there, so a signal withdrawn, settled or
+	// covered since the replica last caught up is not dispatched.
+	pending, err := dbreader.Read(ctx, s.readSelector(), dbreader.BusinessDelegatedFailureRecovery, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.Comment, error) {
+			return q.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+		})
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
 	}
 	result.Scanned = len(pending)
 
 	errs := make([]error, 0)
-	for _, comment := range pending {
+	for _, candidate := range pending {
+		comment, err := s.Queries.GetComment(ctx, candidate.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reload recovery comment %s: %w", util.UUIDToString(candidate.ID), err))
+			continue
+		}
+		// Deleting the comment withdraws the signal.
+		if comment.DeletedAt.Valid || comment.RecoverySettledAt.Valid {
+			continue
+		}
 		outcome, recoveryErr := s.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{})
 		if recoveryErr != nil {
 			errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
@@ -7463,6 +7476,13 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 		}
 	}
 	return result, errors.Join(errs...)
+}
+
+func (s *TaskService) readSelector() *dbreader.Selector {
+	if s.ReadSelector != nil {
+		return s.ReadSelector
+	}
+	return dbreader.NewPrimaryOnly(s.Queries)
 }
 
 // DispatchDelegatedFailureRecoveryComment is used by completion reconciliation

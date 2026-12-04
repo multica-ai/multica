@@ -99,7 +99,7 @@ Em scripts, use `--to-id <uuid>` para evitar corresponder ao objeto errado com o
 
 Use `--no-start` quando a atribuição servir apenas para registrar a responsabilidade sem criar uma nova execução — por exemplo, quando o mesmo agente já está cuidando da tarefa em outra execução. A mesma flag existe em `issue update` e `issue status`. Se um fluxo que altera apenas a responsabilidade mudar tanto a atribuição quanto o status, passe a flag nos dois comandos; suprimir o disparo na atribuição não suprime uma execução disparada por uma mudança de status posterior.
 
-Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em `backlog` ou o agente não tem runtime — o comando informa o motivo em `stderr`. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
+Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em `backlog` ou o agente não tem runtime — o comando informa o motivo em `stderr`. Ao passar `--no-start`, ele só exibe uma nota em `stderr` se a flag realmente suprimiu uma execução que a alteração teria iniciado (como uma transferência de fluxo de trabalho para um agente), mantendo os demais casos silenciosos. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
 
 ## Próximos passos
 

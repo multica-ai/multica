@@ -614,7 +614,11 @@
     "loading": "Cargando...",
     "jump_to_latest": "Ir a lo más reciente",
     "new_comments_one": "{{count}} comentario nuevo",
-    "new_comments_other": "{{count}} comentarios nuevos"
+    "new_comments_other": "{{count}} comentarios nuevos",
+    "quiet_runs_one": "se ejecutó una vez sin comentar",
+    "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
+    "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -2123,8 +2127,8 @@
     "block_title": "Bloquear otra tarea",
     "blocked_by": "Bloqueada por",
     "blocking": "Bloqueando",
-    "stage_tag": "Etapa",
-    "stage_tag_hint": "Lo fijan las etapas de la tarea principal",
+    "change_stage": "Cambiar etapa",
+    "stage_of": "{{identifier}} está en la {{stage}}",
     "add_blocker_hint": "Esta tarea empieza cuando termine",
     "add_blocking_hint": "Empieza cuando termine esta tarea",
     "mark_duplicate_hint": "Cancela esta tarea",

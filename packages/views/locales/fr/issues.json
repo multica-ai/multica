@@ -631,7 +631,11 @@
     "loading": "Chargement...",
     "jump_to_latest": "Aller au plus récent",
     "new_comments_one": "{{count}} nouveau commentaire",
-    "new_comments_other": "{{count}} nouveaux commentaires"
+    "new_comments_other": "{{count}} nouveaux commentaires",
+    "quiet_runs_one": "s’est exécuté une fois sans commenter",
+    "quiet_runs_other": "s’est exécuté {{count}} fois sans commenter",
+    "quiet_runs_mixed_one": "{{count}} exécution sans commentaire",
+    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire"
   },
   "activity": {
     "created": "a créé cette tâche",
@@ -2123,8 +2127,8 @@
     "block_title": "Bloquer une autre tâche",
     "blocked_by": "Bloquée par",
     "blocking": "Bloque",
-    "stage_tag": "Étape",
-    "stage_tag_hint": "Défini par les étapes de la tâche parente",
+    "change_stage": "Changer d'étape",
+    "stage_of": "{{identifier}} est à l'{{stage}}",
     "add_blocker_hint": "Cette tâche commence quand elle se termine",
     "add_blocking_hint": "Elle commence quand cette tâche se termine",
     "mark_duplicate_hint": "Annule cette tâche",
