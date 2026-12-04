@@ -610,9 +610,11 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		boundWorkspace = wsUUID
 	}
 
+	// Stays on primary: every inbox event refetches the summary at once, so a
+	// replica that has not replayed the new item would cache a stale count
+	// until the next event.
 	value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
-		// May briefly lag a commit, like the inbox list it counts.
-		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
+		return runInboxRead(ctx, h, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
 			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
 		})
 	})

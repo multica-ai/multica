@@ -83,8 +83,7 @@ func (r *readRouteRecorder) RecordReadRoute(business, role, _ string) {
 
 // The issue list page and count, the table facets, and issue search read the
 // replica when one is configured, and still answer from primary when it is
-// unreachable. The list and search blocker projections follow them to the
-// replica. Access reads stay on primary either way.
+// unreachable. Access reads stay on primary either way.
 func TestIssueListFacetsAndSearchReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -118,16 +117,12 @@ func TestIssueListFacetsAndSearchReadFromReplica(t *testing.T) {
 		business string
 		// statement identifies the read's own SQL among those run on the replica.
 		statement string
-		// blockers marks a read whose response carries blocked_by, read
-		// after the page.
-		blockers bool
-		call     func(t *testing.T, h *Handler)
+		call      func(t *testing.T, h *Handler)
 	}{
 		{
 			name:      "issue list",
 			business:  "issue_list",
 			statement: "SELECT COUNT(*) FROM issue i WHERE",
-			blockers:  true,
 			call: func(t *testing.T, h *Handler) {
 				path := "/api/issues?workspace_id=" + testWorkspaceID + "&project_id=" + projectID + "&limit=2"
 				var page struct {
@@ -166,7 +161,6 @@ func TestIssueListFacetsAndSearchReadFromReplica(t *testing.T) {
 			name:      "search",
 			business:  "issue_search",
 			statement: "WITH issue_matches AS",
-			blockers:  true,
 			call: func(t *testing.T, h *Handler) {
 				params := url.Values{"q": {token}, "project_id": {projectID}}
 				var response struct {
@@ -194,18 +188,11 @@ func TestIssueListFacetsAndSearchReadFromReplica(t *testing.T) {
 					t.Errorf("%q did not run on the replica; replica ran %q", read.statement, ran)
 				}
 				for _, sql := range ran {
-					if read.blockers && strings.HasPrefix(sql, "-- name: ListIssueBlockers ") {
-						continue
-					}
 					if strings.HasPrefix(sql, "-- name: ") {
 						t.Errorf("generated query ran on the replica: %.80s", sql)
 					}
 				}
-				want := []string{read.business + "/replica"}
-				if read.blockers {
-					want = append(want, "issue_blockers/replica")
-				}
-				if !slices.Equal(recorder.routes, want) {
+				if want := []string{read.business + "/replica"}; !slices.Equal(recorder.routes, want) {
 					t.Errorf("routes = %v, want %v", recorder.routes, want)
 				}
 			})
@@ -215,13 +202,7 @@ func TestIssueListFacetsAndSearchReadFromReplica(t *testing.T) {
 				h.ReadSelector = dbreader.New(h.Queries, unreachable, recorder)
 				read.call(t, &h)
 
-				// The page's connection failure opens the circuit, so the
-				// blocker read goes straight to primary.
-				want := []string{read.business + "/replica", read.business + "/primary"}
-				if read.blockers {
-					want = append(want, "issue_blockers/primary")
-				}
-				if !slices.Equal(recorder.routes, want) {
+				if want := []string{read.business + "/replica", read.business + "/primary"}; !slices.Equal(recorder.routes, want) {
 					t.Errorf("routes = %v, want %v", recorder.routes, want)
 				}
 			})

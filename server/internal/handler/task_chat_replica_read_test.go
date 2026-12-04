@@ -243,8 +243,9 @@ func TestReplicaSteerableRunIsRecheckedOnPrimary(t *testing.T) {
 }
 
 // A task's full transcript reads the replica when one is configured, through
-// the web, daemon, and plugin readers alike, and still answers from primary
-// when the replica is unreachable.
+// the web and daemon readers, and still answers from primary when the replica
+// is unreachable. The plugin reader stays on primary: a plugin may archive the
+// transcript it fetches once on task.completed.
 func TestTaskTranscriptsReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -262,15 +263,16 @@ func TestTaskTranscriptsReadFromReplica(t *testing.T) {
 		return req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{}))
 	}
 	readers := []struct {
-		name string
-		read func(t *testing.T, h *Handler) int
+		name    string
+		replica bool
+		read    func(t *testing.T, h *Handler) int
 	}{
-		{name: "web", read: func(t *testing.T, h *Handler) int {
+		{name: "web", replica: true, read: func(t *testing.T, h *Handler) int {
 			var messages []protocol.TaskMessagePayload
 			testutil.Call(t, h.ListTaskMessagesByUser, memberRequest()).Want(http.StatusOK).JSON(&messages)
 			return len(messages)
 		}},
-		{name: "daemon", read: func(t *testing.T, h *Handler) int {
+		{name: "daemon", replica: true, read: func(t *testing.T, h *Handler) int {
 			var messages []protocol.TaskMessagePayload
 			testutil.Call(t, h.ListTaskMessages, memberRequest()).Want(http.StatusOK).JSON(&messages)
 			return len(messages)
@@ -311,7 +313,9 @@ func TestTaskTranscriptsReadFromReplica(t *testing.T) {
 				}
 				var want []string
 				for _, role := range tc.roles {
-					want = append(want, "task_messages/"+role)
+					if reader.replica {
+						want = append(want, "task_messages/"+role)
+					}
 				}
 				if !slices.Equal(routes.routes, want) {
 					t.Fatalf("routes = %v, want %v", routes.routes, want)
@@ -321,7 +325,7 @@ func TestTaskTranscriptsReadFromReplica(t *testing.T) {
 	}
 
 	ran := recording.ran()
-	if n := len(slices.DeleteFunc(ran, func(name string) bool { return name != "ListTaskMessages" })); n != len(readers) {
-		t.Errorf("ListTaskMessages ran on the replica %d times, want %d", n, len(readers))
+	if n := len(slices.DeleteFunc(ran, func(name string) bool { return name != "ListTaskMessages" })); n != 2 {
+		t.Errorf("ListTaskMessages ran on the replica %d times, want once each for web and daemon", n)
 	}
 }
