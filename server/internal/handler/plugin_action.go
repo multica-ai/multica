@@ -550,7 +550,7 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
-		messages, err = h.Queries.ListTaskMessages(r.Context(), parsed)
+		messages, err = h.listTaskMessages(r.Context(), parsed)
 	}
 	if err != nil {
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")

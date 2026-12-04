@@ -45,6 +45,7 @@ var (
 	BusinessTaskSupplementMetadata   = Business{label: "task_supplement_metadata"}
 	BusinessIssueCommentRoots        = Business{label: "issue_comment_roots"}
 	BusinessIssueCommentList         = Business{label: "issue_comment_list"}
+	BusinessTaskMessages             = Business{label: "task_messages"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 

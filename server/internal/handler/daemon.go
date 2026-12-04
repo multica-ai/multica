@@ -6486,6 +6486,16 @@ func taskMessageCreatedAts(messages []TaskMessageRequest, serverNow time.Time) [
 	return createdAts
 }
 
+// listTaskMessages reads a task's full transcript. It may briefly lag a
+// commit: callers have already checked access to the task on primary, and the
+// web transcript merges this read with the live task:message stream by seq.
+func (h *Handler) listTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]db.TaskMessage, error) {
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskMessages, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.TaskMessage, error) {
+			return q.ListTaskMessages(ctx, taskID)
+		})
+}
+
 // ListTaskMessages returns the persisted messages for a task (for catch-up after reconnect).
 func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
@@ -6511,7 +6521,7 @@ func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 			Seq:    int32(sinceSeq),
 		})
 	} else {
-		messages, err = h.Queries.ListTaskMessages(r.Context(), parseUUID(taskID))
+		messages, err = h.listTaskMessages(r.Context(), task.ID)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
@@ -7056,7 +7066,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
-		messages, queryErr = h.Queries.ListTaskMessages(r.Context(), taskUUID)
+		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
 	}
 	if queryErr != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
