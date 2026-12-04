@@ -197,7 +197,11 @@ describe("DeleteAccountDialog", () => {
       "/shared/settings?tab=workspace&section=delete",
     );
     expect(screen.getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/solo/settings?tab=billing");
-    expect(screen.getByText("Billing status couldn't be checked.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't check whether you have a paid workspace subscription, and an account with one can't be deleted. If you have one, cancel it or change who pays in that workspace's Settings \u2192 Billing, then check again. If you don't, or the check keeps failing, email support@multica.ai.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("Something is blocking the deletion. Try again later.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 
@@ -206,7 +210,7 @@ describe("DeleteAccountDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
 
     vi.mocked(api.getAccountDeletionPreflight).mockResolvedValue(preflight);
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
   });
 
