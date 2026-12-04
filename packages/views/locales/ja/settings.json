@@ -1645,6 +1645,7 @@
     "toast_member_remove_failed": "メンバーを削除できませんでした",
     "remove_member_title": "{{name}} を削除しますか？",
     "remove_member_description": "{{workspace}} から {{name}} を削除しますか？このワークスペースへのアクセスを失います。",
+    "remove_member_seat_note": "有料の席は {{date}} まで他のメンバーが使えます。それ以降は請求されません。",
     "confirm_cancel": "キャンセル",
     "confirm_action": "確認",
     "change_role": "ロールを変更",

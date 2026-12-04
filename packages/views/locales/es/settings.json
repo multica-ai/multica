@@ -1661,6 +1661,7 @@
     "toast_member_remove_failed": "Error al eliminar el miembro",
     "remove_member_title": "¿Eliminar a {{name}}?",
     "remove_member_description": "¿Eliminar a {{name}} de {{workspace}}? Perderá el acceso a este espacio de trabajo.",
+    "remove_member_seat_note": "Su puesto de pago queda disponible para otra persona hasta el {{date}} y deja de facturarse después.",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Confirmar",
     "change_role": "Cambiar rol",

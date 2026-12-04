@@ -1480,6 +1480,7 @@
     "toast_member_remove_failed": "멤버를 제거하지 못했습니다",
     "remove_member_title": "{{name}} 님을 제거할까요?",
     "remove_member_description": "{{workspace}}에서 {{name}}님을 제거할까요? 이 워크스페이스에 접근할 수 없게 됩니다.",
+    "remove_member_seat_note": "유료 좌석은 {{date}}까지 다른 사람이 사용할 수 있으며, 그 이후에는 청구되지 않습니다.",
     "confirm_cancel": "취소",
     "confirm_action": "확인",
     "change_role": "역할 변경",

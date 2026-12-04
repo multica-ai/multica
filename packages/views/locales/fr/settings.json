@@ -1661,6 +1661,7 @@
     "toast_member_remove_failed": "Échec du retrait du membre",
     "remove_member_title": "Retirer {{name}} ?",
     "remove_member_description": "Retirer {{name}} de {{workspace}} ? Cette personne perdra l'accès à cet espace de travail.",
+    "remove_member_seat_note": "Son siège payant reste disponible pour quelqu’un d’autre jusqu’au {{date}} et n’est plus facturé ensuite.",
     "confirm_cancel": "Annuler",
     "confirm_action": "Confirmer",
     "change_role": "Changer de rôle",

@@ -1645,6 +1645,7 @@
     "toast_member_remove_failed": "移除成員失敗",
     "remove_member_title": "移除 {{name}}？",
     "remove_member_description": "從 {{workspace}} 中移除 {{name}}？該成員將失去對該工作區的訪問權限。",
+    "remove_member_seat_note": "該成員的付費席位在 {{date}} 前仍可給其他人使用，之後不再計費。",
     "confirm_cancel": "取消",
     "confirm_action": "確認",
     "change_role": "更改角色",
