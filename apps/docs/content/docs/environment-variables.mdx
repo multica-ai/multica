@@ -390,7 +390,7 @@ Every built-in tool has a path variable, `MULTICA_<PREFIX>_PATH`. When it is set
 </Accordion>
 </Accordions>
 
-QwenPaw and MiniMax Code have no model variable because Multica never sends them a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
+QwenPaw and MiniMax Code have no model variable because Multica never sends them a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE`, `MULTICA_DSH_PLUGIN_PATH`, and `MULTICA_DSH_PROBE_TIMEOUT`, covered in the next section.
 
 Machine-wide default arguments via `MULTICA_<PREFIX>_ARGS` are currently supported for seven tools — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid, and QwenPaw — through `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS`. For example:
 
@@ -408,6 +408,8 @@ Multica's own bridge is not on a public npm registry yet; choosing a value is co
 The install is bounded on purpose: it runs at most once per daemon lifetime, only when the probe reports the profile genuinely absent, and a failure is logged with the package manager's own output and retried only after a daemon restart. A probe that times out, or answers with a protocol version this daemon does not drive, is reported and never installed over: the daemon does not overwrite a profile that is deliberately there. To diagnose, search the daemon log for `DSH runtime profile`; to undo an install, delete `$DSH_HOME/profiles/multica` (default `~/.dsh/profiles/multica`).
 
 `MULTICA_DSH_PLUGIN_PATH` overrides the directory the install resolves pnpm from. DSH Desktop keeps the pnpm that `dsh plugin` forwards to inside its own runtime-commands directory on both macOS and Windows, and the daemon finds and prepends it automatically, including the versioned layout a newer Desktop uses. You only need this variable for an installation the daemon cannot find, or to make the install use a pnpm of your own. Setting it replaces the search entirely: if the directory does not exist, the install falls back to whatever pnpm is on the daemon's `PATH`, not to the bundled one. Linux has no DSH Desktop, so there the install always uses `PATH`.
+
+`MULTICA_DSH_PROBE_TIMEOUT` sets the budget for one `dsh --profile multica --probe` during runtime registration. It defaults to `15s` and is clamped to `5s`–`40s`: the ceiling keeps one probe inside the daemon's own startup window, and the floor stops a mistyped value from reporting every slow-but-healthy profile as unusable. Raise it on a shared or CPU-limited host where booting the profile's plugin graph cannot answer within the default: a probe that runs out of budget leaves the runtime unregistered until a later attempt succeeds.
 
 ### Cursor background process cleanup
 

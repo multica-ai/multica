@@ -58,6 +58,31 @@ func shortenDshProbeTimeoutForHang(t *testing.T) {
 	dshProbeTimeout = 300 * time.Millisecond
 }
 
+// The budget is a ceiling on a process that boots a whole plugin graph, and a
+// host that cannot boot it that fast has exactly one knob. It is clamped rather
+// than trusted: a typo must not silently become policy in either direction.
+func TestDshProbeTimeoutFromEnv(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{name: "unset keeps the default", value: "", want: 15 * time.Second},
+		{name: "explicit budget", value: "30s", want: 30 * time.Second},
+		{name: "below the floor is clamped up", value: "1s", want: 5 * time.Second},
+		{name: "above the ceiling is clamped down", value: "5m", want: 40 * time.Second},
+		{name: "unparseable keeps the default", value: "soon", want: 15 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(dshProbeTimeoutEnv, tc.value)
+			if got := dshProbeTimeoutFromEnv(); got != tc.want {
+				t.Fatalf("dshProbeTimeoutFromEnv() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // Only a profile that is genuinely absent may be installed or condemned. Every
 // other failure mode is a statement about this instant, and treating them alike
 // is what let a momentary failure during a DSH upgrade demote a working runtime
