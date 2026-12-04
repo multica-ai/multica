@@ -34,7 +34,8 @@ import { installWindowForegroundEvents, windowForeground } from "./window-foregr
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
-import type { RuntimeConfigResult } from "../shared/runtime-config";
+import { setupIsolatedTestDaemon, startIsolatedTestLogin } from "./isolated-test-client";
+import { DEFAULT_RUNTIME_CONFIG, type RuntimeConfigResult } from "../shared/runtime-config";
 import {
   RENDERER_ROUTE_CONTEXT_CHANNEL,
   sanitizeRendererRouteContext,
@@ -730,11 +731,16 @@ function createIssueWindow(context: IssueWindowContext): void {
 // appended to the app name + userData path, so each worktree gets its own
 // lock file. Default (no env var) keeps behavior unchanged — the common
 // single-worktree case still lands at "Multica Canary".
+const isolatedTestClient = is.dev && process.env.MULTICA_DESKTOP_TEST === "1";
 const DEV_APP_NAME = process.env.DESKTOP_APP_SUFFIX
   ? `Multica Canary ${process.env.DESKTOP_APP_SUFFIX}`
   : "Multica Canary";
 
-if (is.dev) {
+if (isolatedTestClient) {
+  const name = process.env.MULTICA_DESKTOP_TEST_API_URL ? "Multica Questions Local" : "Multica Questions Cloud";
+  app.setName(name);
+  app.setPath("userData", join(app.getPath("appData"), name));
+} else if (is.dev) {
   app.setName(DEV_APP_NAME);
   app.setPath("userData", join(app.getPath("appData"), DEV_APP_NAME));
 } else {
@@ -749,13 +755,12 @@ if (is.dev) {
 
 // --- Protocol registration -----------------------------------------------
 
-if (process.defaultApp) {
-  // In dev, register with the path to the electron binary + app path
-  app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [
-    app.getAppPath(),
-  ]);
-} else {
-  app.setAsDefaultProtocolClient(PROTOCOL);
+if (!isolatedTestClient) {
+  if (process.defaultApp) {
+    app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [app.getAppPath()]);
+  } else {
+    app.setAsDefaultProtocolClient(PROTOCOL);
+  }
 }
 
 // --- Single instance lock ------------------------------------------------
@@ -813,7 +818,10 @@ if (!gotTheLock) {
       // electron-vite exposes VITE_* on import.meta.env for the main process;
       // keep dev URL overrides on the same source the renderer used before
       // runtime config moved endpoint resolution into main/preload.
-      env: {
+      env: isolatedTestClient ? {
+        apiUrl: process.env.MULTICA_DESKTOP_TEST_API_URL ?? DEFAULT_RUNTIME_CONFIG.apiUrl,
+        appUrl: process.env.MULTICA_DESKTOP_TEST_APP_URL,
+      } : {
         apiUrl: viteEnv.VITE_API_URL,
         wsUrl: viteEnv.VITE_WS_URL,
         appUrl: viteEnv.VITE_APP_URL,
@@ -821,7 +829,7 @@ if (!gotTheLock) {
     });
 
     electronApp.setAppUserModelId(
-      is.dev ? "ai.multica.desktop.dev" : "ai.multica.desktop",
+      isolatedTestClient ? "ai.multica.desktop.questions" : is.dev ? "ai.multica.desktop.dev" : "ai.multica.desktop",
     );
 
     // macOS: replace the default Electron dock icon with the bundled logo
@@ -848,9 +856,15 @@ if (!gotTheLock) {
     // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
     // the main process. The callback deep link is accepted only if it returns
     // this exact nonce while the login is pending.
-    ipcMain.handle("auth:start-browser-login", () => {
+    ipcMain.handle("auth:start-browser-login", async () => {
       if (!runtimeConfigResult.ok) {
         return { ok: false, reason: "no_runtime_config" } as const;
+      }
+      if (isolatedTestClient) {
+        await startIsolatedTestLogin(runtimeConfigResult.config.appUrl, (token) => {
+          dispatchToMainRenderer("auth:token", token);
+        });
+        return { ok: true } as const;
       }
       const { url } = pendingDesktopAuth.beginLogin(
         runtimeConfigResult.config.appUrl,
@@ -1118,25 +1132,29 @@ if (!gotTheLock) {
       createMainWindow(saved);
     }
 
-    // Register first so the update quit gate can block daemon autoStop.
-    setupAutoUpdater(() => mainWindows.all(), {
-      // Windows only (the updater ignores it elsewhere): stop the bundled
-      // daemon before the installer runs so multica.exe is replaced. #8823
-      daemonGate: {
-        prepare: prepareDaemonForUpdateInstall,
-        resumeAfterAbortedInstall: resumeDaemonAfterAbortedUpdateInstall,
-        confirmInstallWhileBusy: createElectronBusyInstallPrompt((options) => {
-          const parent = mainWindows.mostRecent();
-          return parent && !parent.isDestroyed()
-            ? dialog.showMessageBox(parent, options)
-            : dialog.showMessageBox(options);
-        }, getEffectiveLocale),
-      },
-    });
-    setupDaemonManager(
-      () => mainWindows.mostRecent(),
-      () => mainWindows.all(),
-    );
+    if (isolatedTestClient) {
+      setupIsolatedTestDaemon();
+    } else {
+      // Register first so the update quit gate can block daemon autoStop.
+      setupAutoUpdater(() => mainWindows.all(), {
+        // Windows only (the updater ignores it elsewhere): stop the bundled
+        // daemon before the installer runs so multica.exe is replaced. #8823
+        daemonGate: {
+          prepare: prepareDaemonForUpdateInstall,
+          resumeAfterAbortedInstall: resumeDaemonAfterAbortedUpdateInstall,
+          confirmInstallWhileBusy: createElectronBusyInstallPrompt((options) => {
+            const parent = mainWindows.mostRecent();
+            return parent && !parent.isDestroyed()
+              ? dialog.showMessageBox(parent, options)
+              : dialog.showMessageBox(options);
+          }, getEffectiveLocale),
+        },
+      });
+      setupDaemonManager(
+        () => mainWindows.mostRecent(),
+        () => mainWindows.all(),
+      );
+    }
     setupLocalDirectory(() => mainWindows.mostRecent());
     setupThemeFolder();
     setupVoiceInput();

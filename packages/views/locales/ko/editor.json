@@ -262,5 +262,20 @@
   "plain_text": {
     "notice": "내용이 너무 길어 일반 텍스트로 표시합니다.",
     "download": ".txt로 다운로드"
+  },
+  "question_round": {
+    "title": "질문",
+    "other": "다른 답변",
+    "recommendation": "추천: {{answer}}",
+    "decided": "이미 결정된 항목",
+    "question": "질문",
+    "decided_answer": "결정된 답변",
+    "answered": "답변을 보냈습니다",
+    "superseded": "새 질문으로 대체되었습니다",
+    "send": "답변 보내기",
+    "sending": "답변 보내는 중…",
+    "incomplete": "모든 질문에 답하고 선택한 다른 답변을 입력하세요.",
+    "too_long": "답변을 줄인 후 보내세요.",
+    "send_failed": "답변을 보낼 수 없습니다. 다시 시도하세요."
   }
 }

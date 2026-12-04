@@ -504,3 +504,40 @@ describe("semantic parity beyond Mermaid", () => {
     expect(mermaidRenderMock).not.toHaveBeenCalled();
   });
 });
+
+it("enables questions only on settled assistant messages with a valid, closed round", async () => {
+  const client = makeClient();
+  const content = [
+    "```multica-question",
+    JSON.stringify({
+      version: 1,
+      id: "choose",
+      questions: [{ id: "scope", prompt: "Which scope?", priority: "high", mode: "single", options: [] }],
+    }),
+    "```",
+  ].join("\n");
+  const send = vi.fn().mockResolvedValue(true);
+  seedTimeline(client, content);
+  const list = (messages: ReturnType<typeof assistantMessage>[], pendingTask: { task_id: string } | null) => withClient(
+    <ChatMessageList
+      messages={messages as never}
+      pendingTask={pendingTask as never}
+      availability={undefined}
+      onSendQuestionAnswers={send}
+    />,
+    client,
+  );
+  const { rerender } = render(list([], { task_id: TASK_ID }));
+  await waitFor(() => expect(screen.getByText("multica-question", { exact: true })).toBeInTheDocument());
+  expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
+
+  rerender(list([assistantMessage(content.slice(0, -3))], null));
+  expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
+
+  rerender(list([assistantMessage(content.replace('"high"', '"medium"'))], null));
+  expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
+
+  rerender(list([assistantMessage(content)], null));
+  expect(await screen.findByRole("button", { name: "Send answers" })).toBeEnabled();
+  expect(send).not.toHaveBeenCalled();
+});

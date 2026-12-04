@@ -24,7 +24,7 @@
  * does not pull the editor's Tiptap graph into Chat.
  */
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -42,6 +42,39 @@ import {
 } from "../editor/html-block-preview";
 import { highlightCodeHtml } from "../editor/syntax-highlight";
 import { LazyRichBlock } from "./lazy-rich-block";
+import { QuestionCard } from "./question-card";
+import { QuestionScopeContext, QuestionSourceContext } from "./question-rounds";
+
+export function QuestionFenceBlock({ body, fallback }: { body: string; fallback: ReactNode }) {
+  const scope = useContext(QuestionScopeContext);
+  const sourceId = useContext(QuestionSourceContext);
+  const source = sourceId ? scope?.rounds.get(sourceId) : undefined;
+  if (!scope || !source || source.body !== body) return fallback;
+
+  const draft = scope.drafts.get(source.id);
+  const key = `${source.id}:${source.round.id}`;
+  const status = scope.accepted.has(key) ? "answered" : source.status;
+  const send = scope.send;
+  return (
+    <QuestionCard
+      key={`${source.id}:${body}`}
+      round={source.round}
+      sourceId={source.id}
+      status={status}
+      initialDraft={draft?.body === body ? draft.draft : undefined}
+      saveDraft={(draft) => scope.drafts.set(source.id, { body, draft })}
+      send={send && status === "open" ? async (content) => {
+        if (scope.accepted.has(key)) return true;
+        const result = await send(source.id, source.round.id, content);
+        if (result) {
+          scope.accepted.add(key);
+          scope.drafts.delete(source.id);
+        }
+        return result;
+      } : undefined}
+    />
+  );
+}
 
 /**
  * Languages that may become a rich block. Anything else — including unknown

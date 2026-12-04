@@ -2173,9 +2173,11 @@ export class ApiClient {
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    idempotencyKey?: string,
   ): Promise<Comment> {
     return this.fetch(`/api/issues/${issueId}/comments`, {
       method: "POST",
+      ...(idempotencyKey ? { extraHeaders: { "Idempotency-Key": idempotencyKey } } : {}),
       body: JSON.stringify({
         content,
         type: type ?? "comment",

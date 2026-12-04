@@ -378,6 +378,7 @@ export function ChatWindow() {
             pendingTaskLoading={c.pendingTaskLoading}
             availability={c.availability}
             onQuickAction={(action) => c.handleSend(action.prompt)}
+            onSendQuestionAnswers={c.handleSend}
             onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
             quickActionsDisabled={
               !!pendingTaskId ||

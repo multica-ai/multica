@@ -262,5 +262,20 @@
   "plain_text": {
     "notice": "長すぎるため、プレーンテキストで表示しています。",
     "download": ".txt でダウンロード"
+  },
+  "question_round": {
+    "title": "質問",
+    "other": "その他の回答",
+    "recommendation": "推奨：{{answer}}",
+    "decided": "決定済みの項目",
+    "question": "質問",
+    "decided_answer": "決定済みの回答",
+    "answered": "回答を送信しました",
+    "superseded": "新しい質問に置き換わりました",
+    "send": "回答を送信",
+    "sending": "回答を送信中…",
+    "incomplete": "すべての質問に回答し、選択した「その他の回答」を入力してください。",
+    "too_long": "回答を短くしてから送信してください。",
+    "send_failed": "回答を送信できませんでした。もう一度お試しください。"
   }
 }
