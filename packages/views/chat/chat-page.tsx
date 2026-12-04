@@ -37,6 +37,7 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useFocusRequestAck } from "./components/use-chat-input-focus";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
@@ -83,6 +84,9 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isSurfaceActive,
   });
+  // The composer remounts under this page (narrow list ↔ conversation, the
+  // breakpoint); remember which focus request it already handled.
+  const inputFocus = useFocusRequestAck(c.focusInputRequest);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -516,7 +520,8 @@ export function ChatPage() {
         projectContextUnsupported={c.projectContextUnsupported}
         onProjectChange={changeProjectContext}
         isProjectUpdating={c.isProjectUpdating}
-        focusRequest={c.focusInputRequest}
+        focusRequest={inputFocus.focusRequest}
+        onFocusRequestApplied={inputFocus.onFocusRequestApplied}
         annotations={annotations}
       />
     </div>
