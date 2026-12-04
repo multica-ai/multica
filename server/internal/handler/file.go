@@ -657,8 +657,11 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
 				// The chat was deleted while the file uploaded (its owner, or
 				// their account, deleted it). Nothing can reference the object,
-				// so it goes too.
-				h.deleteS3Objects(r.Context(), []string{link})
+				// so it goes too. A failed delete leaves an object nothing
+				// points at; it is logged at error level so it can be removed.
+				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+				}
 				writeError(w, http.StatusNotFound, "chat session not found")
 				return
 			}

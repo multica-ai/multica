@@ -30,9 +30,10 @@ export interface ConnectionContext {
   epoch?: string;
   /** When the last ticket this connection showed expires, in ms. */
   expiresAt: number;
-  /** Set when a revocation closed this connection for good: anything it
-   *  sends before the socket is gone is dropped. */
-  revoked?: boolean;
+  /** When the ticket this connection last showed was minted, in ms. A
+   *  revocation that closes for good applies to tickets minted before it,
+   *  including the one of a connection still joining when it arrived. */
+  issuedAt: number;
   /** Set once the connection is asked for a fresh ticket: when it is closed
    *  unless one arrives. */
   dueBy?: number;
@@ -167,6 +168,16 @@ export function createCollabServer(
     );
   }
 
+  /** Whether a revocation that closes for good covers this connection. It
+   *  is checked again once a join finishes and on every message, because
+   *  revalidate only reaches connections that are already open. */
+  function closedForGood(context: ConnectionContext, name: string, now = Date.now()): boolean {
+    pruneRevocations(now);
+    return revocations.some(
+      (r) => r.req.close === true && context.issuedAt < r.notBefore && affects(r.req, context.workspaceId, context.actor, name),
+    );
+  }
+
   /** Refuses a join the service has no room for, counting joins admitted
    *  but still waiting for their document. Documents already open or
    *  loading keep taking joins; only loading another one is refused. */
@@ -238,11 +249,16 @@ export function createCollabServer(
         connectionId,
         epoch,
         expiresAt: verified.expiresAt * 1000,
+        issuedAt: verified.issuedAt,
       };
     },
 
-    async connected({ context }) {
+    async connected({ context, connection, documentName }) {
       if (context?.connectionId) joining.delete(context.connectionId);
+      // Revoked for good while its document was loading.
+      if (context && closedForGood(context, documentName)) {
+        connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+      }
     },
 
     // A fresh ticket the client sent when asked (see checkAccess). Thrown
@@ -266,6 +282,7 @@ export function createCollabServer(
       if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
       if (verified.readOnly) connection.readOnly = true;
       context.expiresAt = verified.expiresAt * 1000;
+      context.issuedAt = verified.issuedAt;
       context.dueBy = undefined;
     },
 
@@ -279,8 +296,8 @@ export function createCollabServer(
       }
     },
 
-    async beforeHandleMessage({ context, document }) {
-      if (context?.revoked) throw reauthenticate("access revoked");
+    async beforeHandleMessage({ context, document, documentName }) {
+      if (context && closedForGood(context, documentName)) throw reauthenticate("access revoked");
       if (context.epoch && context.epoch !== documentEpoch(document)) {
         throw Object.assign(new Error("document was rebuilt"), {
           code: RESET_CLOSE_CODE,
@@ -404,7 +421,6 @@ export function createCollabServer(
       const context = connection.context;
       if (!context?.expiresAt || !affects(req, context.workspaceId, context.actor, name)) continue;
       if (req.close) {
-        context.revoked = true;
         connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
       } else {
         requestTicket(connection, dueBy);

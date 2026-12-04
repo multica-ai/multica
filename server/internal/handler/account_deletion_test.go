@@ -384,6 +384,7 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "private"})
 	run := dbfx.Task(t, agent, testutil.Cols{
 		"chat_session_id": chat, "status": "completed", "completed_at": testutil.Raw("now()"),
+		"work_dir": "/Users/deleted-person/multica_workspaces/run", "durable_work_dir": "/Users/deleted-person/project",
 		"result": testutil.Raw(`'{"output":"private reply","work_dir":"/work/private","session_id":"s-1","pr_url":"https://example.test/pr/1","process_cleanup_pending":true}'::jsonb`),
 		"error":  "private failure",
 	})
@@ -425,6 +426,14 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_message WHERE task_id = $1`, run); n != 0 {
 		t.Fatal("the chat run's log should be deleted")
+	}
+	// What run lists return for it carries no path from the chat's machine.
+	task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(run))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := taskToResponse(task, ws); resp.WorkDir != "" || resp.RelativeWorkDir != "" || resp.DurableWorkDir != "" || resp.RelativeDurableWorkDir != "" {
+		t.Fatalf("run response kept work directories: %+v", resp)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_to_label WHERE agent_id = $1`, agent); n != 1 {
 		t.Fatal("a shared agent keeps its labels when a chat with it is deleted")

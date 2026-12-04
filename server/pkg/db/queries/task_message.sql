@@ -169,8 +169,10 @@ RETURNING *;
 -- task lists use to hide a private chat's result and error from everyone but
 -- its creator. Clear them before the session goes. result keeps only the
 -- process-cleanup flags the daemon paths read (task_cleanup.sql); everything
--- else in it (the reply, work directory, session, links) goes. Status, usage
--- and attribution stay. Recorded like an admin clearing a log.
+-- else in it (the reply, work directory, session, links) goes, and so do the
+-- absolute work directories, which can carry the machine's account name and
+-- only served resuming the deleted chat. Status, usage and attribution stay.
+-- Recorded like an admin clearing a log.
 --
 -- This locks the run rows; delete their logs with DeleteTaskMessagesByTasks
 -- in a later statement, so the delete sees any batch CreateTaskMessages
@@ -184,7 +186,9 @@ SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
         FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
         WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
     ),
-    error = NULL
+    error = NULL,
+    work_dir = NULL,
+    durable_work_dir = NULL
 WHERE q.chat_session_id = sqlc.arg(chat_session_id)::uuid
 RETURNING q.id;
 
