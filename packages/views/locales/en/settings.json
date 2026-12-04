@@ -944,7 +944,7 @@
           "billing_payer_unavailable": "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
           "workspace_id": "Workspace ID",
           "subscription_active": "{{workspace}} would be deleted with your account, but its subscription still renews. Cancel the subscription first.",
-          "billing_check_failed": "Couldn't check the workspace subscriptions linked to your account. This is usually temporary, so check again in a moment. If it keeps failing, email support@multica.ai.",
+          "billing_check_failed": "Couldn't check whether you have a paid workspace subscription, and an account with one can't be deleted. If you have one, cancel it or change who pays in that workspace's Settings → Billing, then check again. If you don't, or the check keeps failing, email support@multica.ai.",
           "check_again": "Check again",
           "unknown": "Something is blocking the deletion. Try again later.",
           "open_members": "Members",
