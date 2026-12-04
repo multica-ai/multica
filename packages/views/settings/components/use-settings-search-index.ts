@@ -49,6 +49,8 @@ export function useSettingsSearchIndex(
   return useMemo(() => {
     const visible = new Set(pages.map((page) => page.value));
     const rows: SettingsSearchIndexEntry[] = [
+      { tab: "about", anchor: "version", title: t(($) => $.desktop.updates.current_version) },
+      { tab: "about", anchor: "build", title: t(($) => $.local_app.build) },
       // Personal
       { tab: "profile", anchor: "avatar", title: t(($) => $.account.avatar_label) },
       { tab: "profile", anchor: "name", title: t(($) => $.account.name_label) },

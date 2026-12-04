@@ -1120,24 +1120,28 @@ func TestZcodeModelDiscovery(t *testing.T) {
 	}
 }
 
-// TestZcodeModelDiscoveryDegradesToEmpty covers the failure paths: a missing
-// binary, a server that dies mid-conversation, and a create rejection (an
-// unauthenticated account) all yield the empty catalog without an error, so
-// the UI keeps manual model entry instead of surfacing a discovery failure.
-func TestZcodeModelDiscoveryDegradesToEmpty(t *testing.T) {
-	cases := map[string]struct{ bin, script string }{
-		"missing binary": {filepath.Join(t.TempDir(), "missing-zcode"), ""},
+func TestZcodeModelDiscoveryDistinguishesFailureFromEmpty(t *testing.T) {
+	cases := map[string]struct{ bin, script, wantError string }{
+		"missing binary": {filepath.Join(t.TempDir(), "missing-zcode"), "", "executable not found"},
 		"garbage then exit": {"", `#!/bin/sh
 read -r line
 printf 'not json at all\n'
 exit 0
-`},
+`, "stream ended"},
 		"create rejected": {"", `#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   printf '{"id":%s,"error":{"code":-32603,"message":"not logged in"}}\n' "$id"
 done
-`},
+`, "RPC code -32603"},
+		"missing catalog": {"", `#!/bin/sh
+read -r line
+printf '{"id":1,"result":{"session":{"sessionId":"ses_disc"}}}\n'
+`, "no readable model catalog"},
+		"empty catalog": {"", `#!/bin/sh
+read -r line
+printf '{"id":1,"result":{"settings":{"model":{"available":[]}}}}\n'
+`, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1146,11 +1150,46 @@ done
 				bin = writeFakeZcodeScript(t, tc.script)
 			}
 			catalog, err := discoverZcodeModels(context.Background(), NewCommand(bin, nil))
-			if err != nil {
-				t.Fatalf("discovery failures must degrade, got error: %v", err)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("a valid empty catalog must succeed: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) || strings.Contains(err.Error(), "not logged in") {
+				t.Fatalf("wanted a sanitized discovery error containing %q, got %v", tc.wantError, err)
 			}
 			if len(catalog.Models) != 0 || catalog.Verified() {
 				t.Fatalf("expected an empty unverified catalog, got %+v", catalog)
+			}
+		})
+	}
+}
+
+func TestZcodeFreshDefaultModel(t *testing.T) {
+	reply := zcodeEventFrame(6, "turn.completed", `{"response":"OK","resultType":"success"}`)
+	const option = `{"ref":{"providerId":"test","modelId":"alpha"}}`
+	const current = `{"providerId":"test","modelId":"alpha"}`
+	for _, tc := range []struct{ name, catalog, model, wantError string }{
+		{"no provider", `{"available":[]}`, "", "Configure a model provider"},
+		{"no current", `{"available":[` + option + `]}`, "", "Select an available model"},
+		{"usable current", `{"current":` + current + `,"available":[` + option + `]}`, "", ""},
+		{"explicit selection", `{"available":[` + option + `]}`, "test/alpha", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := strings.Replace(fakeZcodeHappyScript(reply),
+				`"sessionId":"`+fakeZcodeSessionID+`"}}}`,
+				`"sessionId":"`+fakeZcodeSessionID+`"},"settings":{"model":`+tc.catalog+`}}}`, 1)
+			bin := writeFakeZcodeScript(t, script)
+			session, err := newZcodeTestBackend(t, bin).Execute(context.Background(), "hello", ExecOptions{Cwd: t.TempDir(), Model: tc.model})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, result := collectZcodeSession(t, session)
+			if tc.wantError == "" {
+				if result.Status != "completed" || result.Output != "OK" {
+					t.Fatalf("expected first reply, got %+v", result)
+				}
+			} else if result.Status != "failed" || result.SessionID != "" || !strings.Contains(result.Error, tc.wantError) {
+				t.Fatalf("expected setup failure before the first turn, got %+v", result)
 			}
 		})
 	}

@@ -99,6 +99,10 @@ case "$QWEN_MODE" in
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess-error","model":"qwen-test"}'
     printf '%s\n' '{"type":"result","subtype":"error_during_execution","session_id":"sess-error","is_error":true,"error":{"type":"authentication_error","message":"synthetic Qwen authentication failure"}}'
     ;;
+  network-error)
+    printf '%s\n' '{"type":"result","subtype":"error_during_execution","session_id":"sess-error","is_error":true,"error_code":"network_failure","errors":["Was there a typo in the url or port?","synthetic-private-provider-detail"]}'
+    exit 1
+    ;;
   exit)
     echo 'synthetic qwen stderr' >&2
     exit 7
@@ -256,6 +260,7 @@ func TestQwenBackendFailureTimeoutAndCancellation(t *testing.T) {
 		wantResumeRejected bool
 	}{
 		{"result error", map[string]string{"QWEN_MODE": "error"}, newQwenTestContext, ExecOptions{}, "failed", "synthetic Qwen authentication failure", "sess-error", false},
+		{"network result error", map[string]string{"QWEN_MODE": "network-error"}, newQwenTestContext, ExecOptions{}, "failed", "qwen network failure: check the model service URL, port, and outbound access", "sess-error", false},
 		{"process error", map[string]string{"QWEN_MODE": "exit"}, newQwenTestContext, ExecOptions{}, "failed", "synthetic qwen stderr", "", false},
 		{"missing resume", map[string]string{"QWEN_MODE": "resume-missing", "QWEN_STDERR_FIXTURE": resumeFixture}, newQwenTestContext, ExecOptions{ResumeSessionID: "session-redacted"}, "failed", "No saved session found", "", true},
 		{"timeout", map[string]string{"QWEN_MODE": "spin"}, newQwenTestContext, ExecOptions{Timeout: 20 * time.Millisecond}, "timeout", "timed out", "", false},
@@ -274,6 +279,9 @@ func TestQwenBackendFailureTimeoutAndCancellation(t *testing.T) {
 			_, result := awaitQwenResult(t, session)
 			if result.Status != tc.status || !strings.Contains(result.Error, tc.needle) || result.SessionID != tc.wantSession {
 				t.Fatalf("result = %+v, want status=%q error containing %q session=%q", result, tc.status, tc.needle, tc.wantSession)
+			}
+			if strings.Contains(result.Error, "synthetic-private-provider-detail") {
+				t.Fatalf("result surfaced unrecognized provider detail: %+v", result)
 			}
 			if result.ResumeRejected != tc.wantResumeRejected {
 				t.Fatalf("ResumeRejected = %v, want %v (error=%q)", result.ResumeRejected, tc.wantResumeRejected, result.Error)

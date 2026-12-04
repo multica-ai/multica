@@ -6146,12 +6146,15 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	// fires only after execenv.Prepare/Reuse has put env.WorkDir on disk,
 	// so consumers that read status==running can resolve the workdir path
 	// without racing the daemon's os.MkdirAll.
-	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
-	if abort {
-		return
-	}
-	if localRelease != nil {
-		defer localRelease()
+	nativeQwenIssue := task.IssueID != "" && d.nativeQwenBridge(task, provider) != ""
+	if !nativeQwenIssue {
+		localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
+		if abort {
+			return
+		}
+		if localRelease != nil {
+			defer localRelease()
+		}
 	}
 
 	// Hold a process-wide active-root guard for the rest of this task so
@@ -6334,8 +6337,10 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 			// exempt env root, so the directory would accumulate one env
 			// root per task forever — the exact cost the exemption was
 			// meant to trade away for a user's own files.
-			if assignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); assignment != nil && !assignment.UsesWorktree() {
-				meta.LocalDirectory = true
+			if !nativeQwenIssue {
+				if assignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); assignment != nil && !assignment.UsesWorktree() {
+					meta.LocalDirectory = true
+				}
 			}
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
 				taskLog.Warn("write gc meta failed (non-fatal)", "error", err)
@@ -8413,15 +8418,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		returnErr = fmt.Errorf("%w after %s", errTaskPrepareTimeout, prepareTimeout)
 	}()
 
-	// task.Repos is the authoritative repo list for this task — when the
-	// claimed task belongs to a project with github_repo resources the server
-	// has already narrowed it to project repos only. Make sure those URLs are
-	// in the per-workspace allowlist and the local cache, otherwise
-	// `multica repo checkout` would reject project-only URLs that aren't also
-	// bound at the workspace level.
-	d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos)
-	defer d.clearTaskRepoRefs(task.WorkspaceID, task.ID)
-
 	entry, ok := d.agents()[provider]
 	// A custom runtime profile (MUL-3284) overrides the executable path: the
 	// runtime identity is the provider (so ResolveBackend applies its descriptor),
@@ -8468,6 +8464,36 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if !ok {
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
+	qwenBridgeSocket := d.nativeQwenBridge(task, provider)
+	var qwenIssuePrompt string
+	if qwenBridgeSocket != "" {
+		switch {
+		case task.IssueID != "" && task.ChatSessionID == "":
+			var err error
+			qwenIssuePrompt, err = nativeQwenIssuePrompt(task, d.cfg.DaemonID)
+			if err != nil {
+				return TaskResult{}, err
+			}
+			// Prepare a fresh managed run, never the project's in-place folder
+			// or a previous run's directory. The bridge receives only stdin.
+			task.ProjectResources, task.Repos = nil, nil
+			task.PriorSessionID, task.PriorWorkDir = "", ""
+			task.RemoteMCPConnections, task.PluginHookTools, task.ConnectedApps = nil, nil, nil
+			agentCopy := *task.Agent
+			agentCopy.SkillRefs, agentCopy.Skills, agentCopy.McpConfig, agentCopy.CustomEnv = nil, nil, nil, nil
+			task.Agent = &agentCopy
+		case task.ChatSessionID != "" && task.IssueID == "" && task.ChatChannelType == "" &&
+			task.ProjectID == "" && len(task.ProjectResources) == 0 && len(task.Repos) == 0:
+			// Standalone Chat keeps its existing prompt and model selection.
+		default:
+			return TaskResult{}, errors.New("the native Qwen relay supports standalone Chat and text-only Issue runs")
+		}
+	}
+
+	// The claim's repo list includes project-only URLs that may not appear in
+	// the workspace allowlist.
+	d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos)
+	defer d.clearTaskRepoRefs(task.WorkspaceID, task.ID)
 
 	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
 	defer stopPrepareLease()
@@ -9230,7 +9256,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
-		sessionHomeReachable(provider, env, envReused),
+		sessionHomeReachable(provider, env, envReused) && qwenBridgeSocket == "",
 		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
 		transcriptMigrated,
@@ -9288,6 +9314,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	if qwenIssuePrompt != "" {
+		prompt, skillInvocation = qwenIssuePrompt, nil
+	}
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
@@ -9375,6 +9404,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if qwenBridgeSocket != "" {
+		// Only the built-in native adapter needs the supervisor socket.
+		agentEnv["MULTICA_QWEN_BRIDGE"] = qwenBridgeSocket
+	}
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.
@@ -9933,6 +9966,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}, nil
 	case "completed":
 		if result.Output == "" {
+			if qwenIssuePrompt != "" {
+				return TaskResult{Status: "blocked", Comment: "native Qwen returned no Issue reply", WorkDir: env.WorkDir, EnvRoot: env.RootDir}, nil
+			}
 			// The agent completed successfully but produced no text output.
 			// This is valid — the agent may have done all its work via tool
 			// calls (e.g. posting comments via CLI, pushing code). Treat as

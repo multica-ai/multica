@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "О Multica Local",
+    "build": "Номер сборки",
+    "edition": "Редакция",
+    "standalone": "Автономная для macOS",
+    "database": "База данных"
+  },
   "issue_statuses": {
     "title": "Статусы задач",
     "loading": "Загрузка статусов…",

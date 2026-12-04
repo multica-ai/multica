@@ -170,7 +170,13 @@ Pour créer et rattacher des skills, consultez [Skills](/skills).
 - [Installer les outils de codage IA](/install-agent-runtime) — étapes d'installation et de détection.
 - [Daemon et runtimes](/daemon-runtimes) — enregistrement des runtimes et parallélisme.
 
+## Qwen Code
+
+Le sélecteur charge le catalogue du compte courant si le CLI prend en charge `--list-models`. Avec une version antérieure du CLI, laissez le modèle vide pour utiliser le modèle par défaut de Qwen Code ou saisissez un identifiant manuellement.
+
 ## ZCode
+
+Si une nouvelle session ZCode n'a pas de modèle par défaut utilisable, choisissez un modèle disponible dans les paramètres de l'agent. Si aucun modèle n'est proposé, configurez un fournisseur dans ZCode et actualisez la liste.
 
 ZCode utilise son protocole natif NDJSON `app-server` pour créer, reprendre et annuler les sessions, découvrir les modèles, gérer les niveaux de raisonnement et configurer MCP. Les tâches s'exécutent en mode yolo, sans approbation interactive des outils. Les niveaux de raisonnement viennent du catalogue de modèles du runtime ; la création d'un agent conserve le niveau par défaut du modèle sélectionné.
 

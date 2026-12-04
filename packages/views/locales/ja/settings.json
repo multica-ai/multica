@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "Multica Local について",
+    "build": "ビルド番号",
+    "edition": "エディション",
+    "standalone": "macOS スタンドアロン版",
+    "database": "データベース"
+  },
   "issue_statuses": {
     "title": "タスクステータス",
     "loading": "ステータスを読み込み中…",

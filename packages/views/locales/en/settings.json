@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "About Multica Local",
+    "build": "Build number",
+    "edition": "Edition",
+    "standalone": "Standalone for macOS",
+    "database": "Database"
+  },
   "issue_statuses": {
     "title": "Issue statuses",
     "loading": "Loading statuses...",

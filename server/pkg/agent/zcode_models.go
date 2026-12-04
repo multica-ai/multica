@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -24,10 +25,8 @@ const defaultZcodeDiscoveryTimeout = 30 * time.Second
 // i.e. the logged-in account). Discovery therefore spawns a throwaway
 // app-server, creates a `persistence:"deferred"` draft session — deferred
 // drafts never enter the session store (zcodeSessionService.createSession),
-// so discovery leaves no residue — and reads the snapshot, modelled on
-// discoverACPModels' process handling. Any failure degrades to the empty
-// catalog so the UI keeps manual entry in the `providerId/modelId` format
-// (splitZcodeModelSelection).
+// so discovery leaves no residue — and reads the snapshot. Errors report
+// the failed phase without including CLI output or account settings.
 func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, error) {
 	empty := Catalog{Models: []Model{}}
 	if runtimeCmd.Path == "" {
@@ -35,7 +34,7 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 	}
 	lookedUp, err := exec.LookPath(runtimeCmd.Path)
 	if err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: executable not found")
 	}
 	if err := requireNodeForZcodeScript(lookedUp); err != nil {
 		return empty, err
@@ -54,7 +53,7 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 	// both pollute it and pick up its dotenv (design doc §6 R8).
 	tmp, err := os.MkdirTemp("", "multica-zcode-discovery-")
 	if err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not prepare discovery workspace")
 	}
 	defer os.RemoveAll(tmp)
 
@@ -62,21 +61,20 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 	hideAgentWindow(cmd)
 	cmd.Dir = tmp
 	cmd.Env = runtimeEnv
-	// stderr noise from a discovery spawn helps nobody; the daemon re-runs
-	// discovery on demand and the empty-catalog fallback is already silent.
+	// Do not include provider diagnostics in the model-picker response.
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not open app-server input")
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		stdin.Close()
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not open app-server output")
 	}
 	if err := startOwnedProcessTree(cmd, runtimeCmd.logger); err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not start app-server")
 	}
 	// This probe runs on every uncached catalog read, so a leaked app-server
 	// here accumulates; always reap the whole tree (same contract as
@@ -109,11 +107,11 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 		"params": params,
 	})
 	if err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not encode session/create")
 	}
 	frame = append(frame, '\n')
 	if _, err := stdin.Write(frame); err != nil {
-		return empty, nil
+		return empty, fmt.Errorf("ZCode model discovery: could not send session/create")
 	}
 
 	scanner := bufio.NewScanner(stdout)
@@ -154,27 +152,36 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 			continue
 		}
 		if msg.Error != nil {
-			if runtimeCmd.logger != nil {
-				runtimeCmd.logger.Debug("zcode model discovery create rejected",
-					"backend", "zcode", "code", msg.Error.Code, "message", msg.Error.Message)
-			}
-			return empty, nil
+			return empty, fmt.Errorf("ZCode model discovery: session/create rejected (RPC code %d)", msg.Error.Code)
 		}
 		catalog, ok := zcodeCatalogFromSnapshot(msg.Result)
 		if !ok {
-			if runtimeCmd.logger != nil {
-				runtimeCmd.logger.Debug("zcode model discovery found no catalog in create snapshot",
-					"backend", "zcode",
-					"result_keys", strings.Join(acpResultTopLevelKeys(msg.Result), ","))
-			}
-			return empty, nil
+			return empty, fmt.Errorf("ZCode model discovery: session/create returned no readable model catalog")
 		}
 		return catalog, nil
 	}
-	if err := scanner.Err(); err != nil && runtimeCmd.logger != nil {
-		runtimeCmd.logger.Debug("zcode model discovery stream ended", "backend", "zcode", "error", err)
+	if err := runCtx.Err(); err != nil {
+		return empty, fmt.Errorf("ZCode model discovery: waiting for session/create: %w", err)
 	}
-	return empty, nil
+	return empty, fmt.Errorf("ZCode model discovery: app-server stream ended before session/create returned")
+}
+
+// An older snapshot without a model catalog cannot establish that the default
+// is missing. Let the runtime decide in that case, as it does on resume.
+func zcodeFreshDefaultModelError(snapshot json.RawMessage) string {
+	catalog, ok := zcodeCatalogFromSnapshot(snapshot)
+	if !ok {
+		return ""
+	}
+	for _, model := range catalog.Models {
+		if model.Default {
+			return ""
+		}
+	}
+	if len(catalog.Models) == 0 {
+		return "ZCode has no selectable model. Configure a model provider in ZCode and try again."
+	}
+	return "ZCode has no usable default model. Select an available model in the agent settings and try again."
 }
 
 // zcodeResolveThinkingLevel resolves the level an empty thinking_level ("let

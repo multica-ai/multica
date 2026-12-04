@@ -172,7 +172,13 @@ Codex、Hermes 和 OpenClaw 的处理稍有不同：
 - [安装 AI 编程工具](/install-agent-runtime) — 安装与检测步骤。
 - [守护进程与运行时](/daemon-runtimes) — 运行时注册与并发。
 
+## Qwen Code
+
+如果 CLI 支持 `--list-models`，模型选择器会读取当前账号的模型列表。较早版本不支持时，可留空使用 Qwen Code 的默认模型，或手动输入模型 ID。
+
 ## ZCode
+
+如果 ZCode 新会话没有可用的默认模型，请在智能体设置中选择一个可用模型。如果没有可选模型，请在 ZCode 中配置可用的模型服务，再刷新列表。
 
 ZCode 使用原生 NDJSON `app-server` 协议，支持会话创建、续接、取消、模型发现、思考强度和 MCP。任务通过 yolo 模式执行，无需等待交互式工具审批。每个模型的思考档位来自运行时目录，创建智能体时会保留对应默认值。
 

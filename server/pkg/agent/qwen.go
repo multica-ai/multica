@@ -34,6 +34,7 @@ var qwenBlockedArgs = map[string]blockedArgMode{
 	"--output-format":      blockedWithValue,
 	"-m":                   blockedWithValue,
 	"--model":              blockedWithValue,
+	"--list-models":        blockedStandalone,
 	"-r":                   blockedWithValue,
 	"--resume":             blockedWithValue,
 	"-c":                   blockedStandalone,
@@ -244,6 +245,8 @@ type qwenStreamEvent struct {
 	IsError   bool            `json:"is_error,omitempty"`
 	Usage     *qwenUsage      `json:"usage,omitempty"`
 	Error     json.RawMessage `json:"error,omitempty"`
+	ErrorCode string          `json:"error_code,omitempty"`
+	Errors    json.RawMessage `json:"errors,omitempty"`
 }
 
 type qwenMessage struct {
@@ -460,6 +463,19 @@ func qwenErrorText(event qwenStreamEvent) string {
 	}
 	if len(event.Error) > 0 {
 		return string(event.Error)
+	}
+	if event.ErrorCode == "network_failure" {
+		// Newer Qwen builds put diagnostics in errors. Only translate known
+		// hints; provider-supplied strings can contain private URLs or credentials.
+		var hints []string
+		if json.Unmarshal(event.Errors, &hints) == nil {
+			for _, hint := range hints {
+				if hint == "Was there a typo in the url or port?" {
+					return "qwen network failure: check the model service URL, port, and outbound access"
+				}
+			}
+		}
+		return "qwen network failure"
 	}
 	return "qwen returned an error event without details"
 }

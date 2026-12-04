@@ -44,20 +44,6 @@ func TestStaticModelCatalogsAreValid(t *testing.T) {
 	}
 }
 
-func TestListModelsQwenUsesRuntimeDefaultAndManualEntry(t *testing.T) {
-	// Qwen returns its manual-entry catalog without resolving or executing a CLI.
-	got, err := ListModels(context.Background(), "qwen", Command{Path: ""})
-	if err != nil {
-		t.Fatalf("ListModels(qwen) error: %v", err)
-	}
-	if len(got.Models) != 0 {
-		t.Fatalf("ListModels(qwen) = %+v, want no account-specific static catalog", got)
-	}
-	if got.Fallback {
-		t.Error("qwen's empty catalog is deliberate, not a discovery fallback")
-	}
-}
-
 func TestListModelsCopilotFallsBackToStatic(t *testing.T) {
 	// Copilot uses dynamic ACP discovery, but with no `copilot`
 	// binary on PATH (the discovery LookPath fails) it must fall

@@ -315,10 +315,12 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 	case "amp":
 		// Amp selects its own models; manual IDs select native modes.
 		return Catalog{Models: []Model{}}, nil
-	case "qwen", "droid":
-		// Qwen Code and Droid use runtime defaults or manual model IDs. An
-		// empty list keeps the runtime default and manual model entry available
-		// without advertising a Token-Plan-specific model to other accounts.
+	case "qwen":
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverQwenModels(callCtx, runtimeCmd)
+		})
+	case "droid":
+		// Droid uses runtime defaults or manual model IDs.
 		return Catalog{Models: []Model{}}, nil
 	case "qwenpaw":
 		// QwenPaw's model selection is unsupported (session/set_model
@@ -376,10 +378,8 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// inside a running session's snapshot (settings.model.available,
 		// assembled from the logged-in account's provider registry). Discovery
 		// spawns a throwaway app-server, creates a deferred draft session and
-		// reads the snapshot (discoverZcodeModels, modelled on
-		// discoverTraecliModels); any failure degrades to the empty catalog so
-		// the UI keeps manual entry in the composite `providerId/modelId`
-		// format (see splitZcodeModelSelection).
+		// reads the snapshot (discoverZcodeModels). A failed discovery is not
+		// a successful empty catalog.
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverZcodeModels(callCtx, runtimeCmd)
 		})

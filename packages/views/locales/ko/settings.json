@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "Multica Local 정보",
+    "build": "빌드 번호",
+    "edition": "에디션",
+    "standalone": "macOS 독립 실행형",
+    "database": "데이터베이스"
+  },
   "issue_statuses": {
     "title": "태스크 상태",
     "loading": "상태를 불러오는 중…",

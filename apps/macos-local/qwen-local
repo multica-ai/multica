@@ -1,0 +1,3 @@
+#!/bin/sh
+base=${0%/*}
+exec "$base/node" "$base/qwen-client.mjs" "$@"

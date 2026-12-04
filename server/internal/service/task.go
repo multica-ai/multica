@@ -5227,7 +5227,13 @@ func (s *TaskService) writeChatCompletionOutcome(ctx context.Context, qtx *db.Qu
 	// turn a real image/file response — NOT a no_response — and need a row to
 	// hang on. Count + bind run on qtx so message creation and binding are one
 	// atomic outcome.
-	wsUUID, _ := util.ParseUUID(s.ResolveTaskWorkspaceID(ctx, task))
+	// The completion transaction already owns the session. Looking it up on
+	// the pool instead can wait on this same transaction's write lock.
+	session, err := qtx.GetChatSession(ctx, task.ChatSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("load completion chat session: %w", err)
+	}
+	wsUUID := session.WorkspaceID
 	var pendingAttachments int64
 	if wsUUID.Valid {
 		n, err := qtx.CountUnboundChatAttachmentsForTask(ctx, db.CountUnboundChatAttachmentsForTaskParams{

@@ -474,6 +474,11 @@ type AgentTaskResponse struct {
 	CreatedAt          string                   `json:"created_at"`
 	PriorSessionID     string                   `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
 	PriorWorkDir       string                   `json:"prior_work_dir,omitempty"`   // work_dir from a previous task on same issue
+
+	// Native Qwen cannot fetch the Issue over the API. Present in its claim
+	// even when the Issue has no description; not included in run listings.
+	NativeQwenIssueDescription *string `json:"native_qwen_issue_description,omitempty"`
+
 	// ModelOverride snapshots the agent's persistent OpenClaw model override at
 	// claim time. Later config edits affect subsequent claims, not this payload.
 	// Mirrors internal/daemon/types.go with the same JSON name; empty for other

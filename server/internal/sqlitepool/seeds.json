@@ -1,0 +1,2370 @@
+{
+  "instance_telemetry_state": [
+    {
+      "singleton": true
+    }
+  ],
+  "schema_migrations": [
+    {
+      "version": "001_init"
+    },
+    {
+      "version": "002_agent_config"
+    },
+    {
+      "version": "003_task_context"
+    },
+    {
+      "version": "004_agent_runtime_loop"
+    },
+    {
+      "version": "005_daemon_pairing"
+    },
+    {
+      "version": "006_workspace_context"
+    },
+    {
+      "version": "007_drop_issue_repository"
+    },
+    {
+      "version": "008_structured_skills"
+    },
+    {
+      "version": "009_verification_code"
+    },
+    {
+      "version": "010_verification_code_attempts"
+    },
+    {
+      "version": "011_personal_access_tokens"
+    },
+    {
+      "version": "012_inbox_actor"
+    },
+    {
+      "version": "013_runtime_usage"
+    },
+    {
+      "version": "014_workspace_repos"
+    },
+    {
+      "version": "015_issue_subscriber"
+    },
+    {
+      "version": "016_backfill_subscribers"
+    },
+    {
+      "version": "017_comment_parent_id"
+    },
+    {
+      "version": "018_comment_parent_cascade"
+    },
+    {
+      "version": "019_inbox_details"
+    },
+    {
+      "version": "020_issue_number"
+    },
+    {
+      "version": "020_task_session"
+    },
+    {
+      "version": "021_agent_instructions"
+    },
+    {
+      "version": "022_task_lifecycle_guards"
+    },
+    {
+      "version": "023_agent_concurrency_default"
+    },
+    {
+      "version": "024_backfill_empty_issue_prefix"
+    },
+    {
+      "version": "025_comment_workspace_id"
+    },
+    {
+      "version": "026_comment_reactions"
+    },
+    {
+      "version": "026_task_messages"
+    },
+    {
+      "version": "027_issue_reactions"
+    },
+    {
+      "version": "028_task_trigger_comment"
+    },
+    {
+      "version": "029_attachment"
+    },
+    {
+      "version": "029_daemon_token"
+    },
+    {
+      "version": "029_drop_daemon_pairing"
+    },
+    {
+      "version": "030_agent_default_private"
+    },
+    {
+      "version": "031_agent_archive"
+    },
+    {
+      "version": "032_drop_agent_triggers"
+    },
+    {
+      "version": "032_issue_search_index"
+    },
+    {
+      "version": "032_runtime_owner"
+    },
+    {
+      "version": "032_task_usage"
+    },
+    {
+      "version": "033_chat"
+    },
+    {
+      "version": "033_comment_search_index"
+    },
+    {
+      "version": "034_projects"
+    },
+    {
+      "version": "035_project_priority"
+    },
+    {
+      "version": "035_task_queue_issue_id_index"
+    },
+    {
+      "version": "036_search_index_lower"
+    },
+    {
+      "version": "037_fix_pending_task_unique_index"
+    },
+    {
+      "version": "038_pinned_items"
+    },
+    {
+      "version": "039_project_search_index"
+    },
+    {
+      "version": "040_agent_custom_env"
+    },
+    {
+      "version": "040_chat_unread_since"
+    },
+    {
+      "version": "041_agent_custom_args"
+    },
+    {
+      "version": "041_workspace_invitation"
+    },
+    {
+      "version": "042_autopilot"
+    },
+    {
+      "version": "043_audit_reserved_slugs"
+    },
+    {
+      "version": "043_fix_orphaned_autopilot_runs"
+    },
+    {
+      "version": "044_fix_workspace_fallback_slug"
+    },
+    {
+      "version": "045_audit_dashboard_route_slugs"
+    },
+    {
+      "version": "046_agent_mcp_config"
+    },
+    {
+      "version": "046_agent_unique_name"
+    },
+    {
+      "version": "046_drop_runtime_usage"
+    },
+    {
+      "version": "047_audit_extended_reserved_slugs"
+    },
+    {
+      "version": "048_runtime_daemon_uuid"
+    },
+    {
+      "version": "049_audit_legacy_reserved_slugs"
+    },
+    {
+      "version": "050_add_onboarded_at_to_users"
+    },
+    {
+      "version": "050_agent_model"
+    },
+    {
+      "version": "050_issue_first_executed_at"
+    },
+    {
+      "version": "051_add_onboarding_state_to_users"
+    },
+    {
+      "version": "052_add_cloud_waitlist_to_users"
+    },
+    {
+      "version": "053_drop_orphan_onboarding_current_step"
+    },
+    {
+      "version": "054_add_starter_content_state_to_users"
+    },
+    {
+      "version": "055_task_lease_and_retry"
+    },
+    {
+      "version": "056_audit_newly_reserved_slugs"
+    },
+    {
+      "version": "057_feedback"
+    },
+    {
+      "version": "058_drop_autopilot_priority_and_project_id"
+    },
+    {
+      "version": "059_label_timestamps"
+    },
+    {
+      "version": "060_add_user_language"
+    },
+    {
+      "version": "060_agent_description_length"
+    },
+    {
+      "version": "060_chat_session_runtime_id"
+    },
+    {
+      "version": "060_issue_origin_quick_create"
+    },
+    {
+      "version": "061_task_trigger_summary"
+    },
+    {
+      "version": "062_chat_message_failure_reason"
+    },
+    {
+      "version": "063_chat_message_elapsed"
+    },
+    {
+      "version": "064_notification_preference"
+    },
+    {
+      "version": "065_backfill_onboarded_at"
+    },
+    {
+      "version": "065_project_resources"
+    },
+    {
+      "version": "066_force_fresh_session"
+    },
+    {
+      "version": "067_task_queue_claim_candidate_index"
+    },
+    {
+      "version": "068_timeline_keyset_index"
+    },
+    {
+      "version": "069_comment_resolved_at"
+    },
+    {
+      "version": "069_drop_task_last_heartbeat"
+    },
+    {
+      "version": "072_task_usage_updated_at"
+    },
+    {
+      "version": "073_task_usage_daily_rollup"
+    },
+    {
+      "version": "074_task_usage_updated_at_index"
+    },
+    {
+      "version": "075_task_usage_created_at_index"
+    },
+    {
+      "version": "076_task_usage_pgcron_extension"
+    },
+    {
+      "version": "077_task_usage_daily_invalidation"
+    },
+    {
+      "version": "078_task_usage_created_at_legacy_index"
+    },
+    {
+      "version": "079_autopilot_run_skipped_status"
+    },
+    {
+      "version": "079_backfill_api_invalid_request"
+    },
+    {
+      "version": "079_github_integration"
+    },
+    {
+      "version": "080_agent_task_queue_queued_index"
+    },
+    {
+      "version": "081_runtime_timezone"
+    },
+    {
+      "version": "082_rollup_runtime_timezone"
+    },
+    {
+      "version": "083_attachment_chat_columns"
+    },
+    {
+      "version": "083_runtime_visibility"
+    },
+    {
+      "version": "084_squad"
+    },
+    {
+      "version": "084_task_usage_dashboard_rollup"
+    },
+    {
+      "version": "085_squad_archive"
+    },
+    {
+      "version": "086_squad_avatar"
+    },
+    {
+      "version": "087_squad_name_not_unique"
+    },
+    {
+      "version": "088_squad_instructions"
+    },
+    {
+      "version": "089_squad_no_action_activity_index"
+    },
+    {
+      "version": "090_task_is_leader"
+    },
+    {
+      "version": "091_autopilot_webhook_triggers"
+    },
+    {
+      "version": "091_issue_start_date"
+    },
+    {
+      "version": "091_pr_ci_conflict"
+    },
+    {
+      "version": "092_pr_stats"
+    },
+    {
+      "version": "093_webhook_deliveries"
+    },
+    {
+      "version": "094_onboarding_questionnaire_v2"
+    },
+    {
+      "version": "095_agent_thinking_level"
+    },
+    {
+      "version": "095_backfill_starter_content_state"
+    },
+    {
+      "version": "096_autopilot_squad_assignee"
+    },
+    {
+      "version": "096_pending_check_suite"
+    },
+    {
+      "version": "096_user_profile_description"
+    },
+    {
+      "version": "097_autopilot_project_id"
+    },
+    {
+      "version": "098_contact_sales_inquiries"
+    },
+    {
+      "version": "098_user_onboarding_runtime_choice"
+    },
+    {
+      "version": "100_user_timezone"
+    },
+    {
+      "version": "101_task_usage_hourly_schema"
+    },
+    {
+      "version": "102_task_usage_hourly_pipeline"
+    },
+    {
+      "version": "103_drop_legacy_daily_rollups"
+    },
+    {
+      "version": "104_drop_runtime_timezone"
+    },
+    {
+      "version": "105_issue_metadata"
+    },
+    {
+      "version": "106_member_user_workspace_index"
+    },
+    {
+      "version": "107_comment_system_author"
+    },
+    {
+      "version": "108_task_token"
+    },
+    {
+      "version": "109_agent_task_waiting_local_directory"
+    },
+    {
+      "version": "109_drop_agent_skills_local"
+    },
+    {
+      "version": "109_issue_pull_request_close_intent"
+    },
+    {
+      "version": "109_lark_integration"
+    },
+    {
+      "version": "110_autopilot_trigger_event_filters"
+    },
+    {
+      "version": "111_issue_origin_lark_chat"
+    },
+    {
+      "version": "111_workspace_avatar"
+    },
+    {
+      "version": "112_issue_dates_to_date"
+    },
+    {
+      "version": "112_lark_installation_bot_union_id"
+    },
+    {
+      "version": "113_lark_inbound_dedup_per_installation"
+    },
+    {
+      "version": "113_sys_cron_executions"
+    },
+    {
+      "version": "114_agent_task_queue_running_started_at_index"
+    },
+    {
+      "version": "115_agent_runtime_last_seen_at_index"
+    },
+    {
+      "version": "116_lark_installation_region"
+    },
+    {
+      "version": "117_agent_task_queue_initiator_user_id"
+    },
+    {
+      "version": "118_agent_task_queue_initiator_user_id_drop_fk"
+    },
+    {
+      "version": "119_user_created_at_index"
+    },
+    {
+      "version": "120_autopilot_subscriber"
+    },
+    {
+      "version": "120_comment_source_task_id"
+    },
+    {
+      "version": "120_github_pending_installation"
+    },
+    {
+      "version": "120_runtime_profile"
+    },
+    {
+      "version": "121_agent_runtime_provider_partial_unique"
+    },
+    {
+      "version": "122_lark_chat_session_binding_thread_reply"
+    },
+    {
+      "version": "122_task_handoff_note"
+    },
+    {
+      "version": "123_issue_stage"
+    },
+    {
+      "version": "124_autopilot_run_planned_at"
+    },
+    {
+      "version": "124_channel_generalization"
+    },
+    {
+      "version": "124_task_prepare_lease"
+    },
+    {
+      "version": "125_agent_task_queue_dispatched_prepare_index"
+    },
+    {
+      "version": "126_runtime_profile_drop_gemini"
+    },
+    {
+      "version": "127_issue_pull_request_reference_only"
+    },
+    {
+      "version": "127_task_squad_id"
+    },
+    {
+      "version": "127_user_composio_connection"
+    },
+    {
+      "version": "128_agent_task_queue_runtime_mcp_overlay"
+    },
+    {
+      "version": "128_autopilot_collaborator"
+    },
+    {
+      "version": "128_comment_routing_escalation"
+    },
+    {
+      "version": "129_agent_composio_allowlist_and_task_originator"
+    },
+    {
+      "version": "130_agent_invocation_permission"
+    },
+    {
+      "version": "131_issue_origin_slack_chat"
+    },
+    {
+      "version": "132_agent_task_queue_runtime_connected_apps"
+    },
+    {
+      "version": "133_github_installation_multi_workspace"
+    },
+    {
+      "version": "134_runtime_profile_add_qoder"
+    },
+    {
+      "version": "135_comment_workspace_index"
+    },
+    {
+      "version": "136_runtime_profile_add_traecli"
+    },
+    {
+      "version": "137_search_index_pg_trgm_extension"
+    },
+    {
+      "version": "138_issue_title_trgm_index"
+    },
+    {
+      "version": "139_issue_description_trgm_index"
+    },
+    {
+      "version": "140_comment_content_trgm_index"
+    },
+    {
+      "version": "141_project_title_trgm_index"
+    },
+    {
+      "version": "142_project_description_trgm_index"
+    },
+    {
+      "version": "143_agent_task_queue_chat_pending_v2"
+    },
+    {
+      "version": "144_drop_agent_task_queue_chat_pending_v1"
+    },
+    {
+      "version": "145_agent_runtime_custom_name"
+    },
+    {
+      "version": "149_issue_origin_agent_create"
+    },
+    {
+      "version": "150_agent_task_coalesced_comments"
+    },
+    {
+      "version": "151_chat_read_cursor"
+    },
+    {
+      "version": "152_chat_pinned_agent"
+    },
+    {
+      "version": "153_chat_pinned_agent_user_ws_index"
+    },
+    {
+      "version": "154_chat_agent_intro"
+    },
+    {
+      "version": "155_chat_session_pinned"
+    },
+    {
+      "version": "156_chat_session_pinned_index"
+    },
+    {
+      "version": "157_agent_task_delivered_comments"
+    },
+    {
+      "version": "158_agent_task_queue_chat_input_task_id"
+    },
+    {
+      "version": "159_chat_message_message_kind"
+    },
+    {
+      "version": "160_chat_message_input_owner_index"
+    },
+    {
+      "version": "161_agent_skill_enabled"
+    },
+    {
+      "version": "162_resource_labels"
+    },
+    {
+      "version": "163_agent_builder"
+    },
+    {
+      "version": "164_attachment_task_id"
+    },
+    {
+      "version": "165_attachment_task_id_index"
+    },
+    {
+      "version": "166_project_dates"
+    },
+    {
+      "version": "167_resource_label_namespace_index"
+    },
+    {
+      "version": "168_resource_label_type_index"
+    },
+    {
+      "version": "169_agent_label_lookup_index"
+    },
+    {
+      "version": "170_skill_label_lookup_index"
+    },
+    {
+      "version": "171_drop_legacy_label_namespace_index"
+    },
+    {
+      "version": "172_agent_system_identity_index"
+    },
+    {
+      "version": "173_remove_resource_label_foreign_keys"
+    },
+    {
+      "version": "174_legacy_label_index_rollback_prep"
+    },
+    {
+      "version": "175_runtime_profile_add_deveco"
+    },
+    {
+      "version": "176_webhook_delivery_worker"
+    },
+    {
+      "version": "177_autopilot_run_webhook_delivery_index"
+    },
+    {
+      "version": "178_webhook_delivery_queue_index"
+    },
+    {
+      "version": "179_runtime_profile_add_grok"
+    },
+    {
+      "version": "180_task_chat_finalize_deferred"
+    },
+    {
+      "version": "181_task_chat_finalize_deferred_index"
+    },
+    {
+      "version": "182_chat_draft_restore"
+    },
+    {
+      "version": "183_chat_draft_restore_index"
+    },
+    {
+      "version": "184_agent_task_attribution"
+    },
+    {
+      "version": "185_agent_task_accountable_user"
+    },
+    {
+      "version": "186_autopilot_rule_version"
+    },
+    {
+      "version": "187_autopilot_rule_version_index"
+    },
+    {
+      "version": "188_workspace_attribution_fail_closed"
+    },
+    {
+      "version": "189_autopilot_trigger_publisher"
+    },
+    {
+      "version": "190_agent_task_attribution_invariant_check"
+    },
+    {
+      "version": "191_issue_properties"
+    },
+    {
+      "version": "192_issue_properties_gin_index"
+    },
+    {
+      "version": "193_issue_property_drop_workspace_fk"
+    },
+    {
+      "version": "194_issue_property_workspace_name_index"
+    },
+    {
+      "version": "195_issue_property_workspace_index"
+    },
+    {
+      "version": "196_issue_property_icon"
+    },
+    {
+      "version": "197_agent_task_attribution_strict_constraint"
+    },
+    {
+      "version": "198_agent_task_attribution_strict_constraint_validate"
+    },
+    {
+      "version": "199_agent_task_attribution_legacy_exemption_remove"
+    },
+    {
+      "version": "200_inbox_archived_listing_index"
+    },
+    {
+      "version": "201_inbox_active_by_issue_index"
+    },
+    {
+      "version": "202_runtime_profile_add_qwen"
+    },
+    {
+      "version": "203_issue_workspace_assignee_index"
+    },
+    {
+      "version": "204_issue_workspace_parent_index"
+    },
+    {
+      "version": "205_issue_workspace_position_index"
+    },
+    {
+      "version": "206_agent_disabled_runtime_skills"
+    },
+    {
+      "version": "207_client_usage_daily"
+    },
+    {
+      "version": "208_client_usage_daily_unique_index"
+    },
+    {
+      "version": "209_client_usage_daily_primary_key"
+    },
+    {
+      "version": "210_client_usage_daily_query_index"
+    },
+    {
+      "version": "211_client_usage_daily_workspace_index"
+    },
+    {
+      "version": "212_agent_service_tier"
+    },
+    {
+      "version": "213_task_usage_authoritative_cost"
+    },
+    {
+      "version": "214_chat_session_project"
+    },
+    {
+      "version": "215_chat_session_project_index"
+    },
+    {
+      "version": "216_vcs_integration"
+    },
+    {
+      "version": "217_vcs_connection_workspace_index"
+    },
+    {
+      "version": "218_vcs_pull_request_workspace_index"
+    },
+    {
+      "version": "219_vcs_pull_request_connection_index"
+    },
+    {
+      "version": "220_issue_vcs_pull_request_pr_index"
+    },
+    {
+      "version": "221_vcs_commit_status_lookup_index"
+    },
+    {
+      "version": "222_github_pr_api_snapshot"
+    },
+    {
+      "version": "223_github_pr_check_run_pr_ordinal_index"
+    },
+    {
+      "version": "224_agent_task_session_rollout_missing"
+    },
+    {
+      "version": "225_chat_message_channel_media_pending"
+    },
+    {
+      "version": "226_chat_message_channel_ingested"
+    },
+    {
+      "version": "227_channel_media_pending_object"
+    },
+    {
+      "version": "228_channel_media_pending_object_key_index"
+    },
+    {
+      "version": "229_channel_media_pending_object_primary_key"
+    },
+    {
+      "version": "230_channel_media_pending_object_claim_index"
+    },
+    {
+      "version": "231_agent_task_queue_terminal_completed_at_index"
+    },
+    {
+      "version": "232_channel_media_pending_object_due_index"
+    },
+    {
+      "version": "233_agent_task_queue_agent_terminal_latest_index"
+    },
+    {
+      "version": "234_agent_task_queue_retired_session_id"
+    },
+    {
+      "version": "235_chat_message_quick_actions"
+    },
+    {
+      "version": "236_agent_task_quick_actions_disabled"
+    },
+    {
+      "version": "237_quick_action"
+    },
+    {
+      "version": "238_quick_action_workspace_index"
+    },
+    {
+      "version": "239_comment_quick_action"
+    },
+    {
+      "version": "240_agent_task_regenerate_quick_actions"
+    },
+    {
+      "version": "241_comment_parent_lookup_index"
+    },
+    {
+      "version": "242_runtime_profile_add_qoderclicn"
+    },
+    {
+      "version": "243_workspace_teardown_dirty_trigger_guard"
+    },
+    {
+      "version": "244_issue_dependency_issue_index"
+    },
+    {
+      "version": "245_issue_dependency_depends_on_index"
+    },
+    {
+      "version": "246_inbox_item_issue_index"
+    },
+    {
+      "version": "247_comment_parent_index"
+    },
+    {
+      "version": "248_agent_task_trigger_comment_index"
+    },
+    {
+      "version": "249_issue_subscriber_delegated"
+    },
+    {
+      "version": "250_issue_subscriber_opt_out_scope"
+    },
+    {
+      "version": "251_agent_runtime_unbind"
+    },
+    {
+      "version": "252_agent_builder_draft"
+    },
+    {
+      "version": "253_runtime_profile_add_qwenpaw"
+    },
+    {
+      "version": "254_runtime_profile_add_reasonix"
+    },
+    {
+      "version": "255_agent_task_queue_chat_pending_deferred_v3"
+    },
+    {
+      "version": "256_drop_agent_task_queue_chat_pending_v2"
+    },
+    {
+      "version": "257_agent_task_queue_channel_media_pending_unique_v2"
+    },
+    {
+      "version": "258_drop_pending_issue_agent_v1"
+    },
+    {
+      "version": "259_issue_origin_dingtalk_chat"
+    },
+    {
+      "version": "260_issue_origin_dingtalk_chat_validate"
+    },
+    {
+      "version": "261_agent_task_queue_terminal_completed_at_v2"
+    },
+    {
+      "version": "262_drop_agent_task_queue_terminal_completed_at_v1"
+    },
+    {
+      "version": "263_issue_origin_wecom_chat"
+    },
+    {
+      "version": "264_issue_origin_wecom_chat_validate"
+    },
+    {
+      "version": "265_issue_view"
+    },
+    {
+      "version": "266_issue_view_owner_index"
+    },
+    {
+      "version": "267_issue_view_shared_index"
+    },
+    {
+      "version": "268_issue_view_preference"
+    },
+    {
+      "version": "269_issue_view_workspace_variant"
+    },
+    {
+      "version": "270_pinned_item_view"
+    },
+    {
+      "version": "271_channel_chat_pending_fresh"
+    },
+    {
+      "version": "272_rollup_task_usage_hourly_xact_lock"
+    },
+    {
+      "version": "273_agent_task_queue_runtime_id_index"
+    },
+    {
+      "version": "274_task_token_workspace_id_index"
+    },
+    {
+      "version": "275_task_token_agent_id_index"
+    },
+    {
+      "version": "276_chat_draft_restore_task_id_index"
+    },
+    {
+      "version": "277_autopilot_run_task_id_index"
+    },
+    {
+      "version": "278_agent_task_queue_agent_id_keyset_index"
+    },
+    {
+      "version": "279_agent_task_queue_issue_id_keyset_index"
+    },
+    {
+      "version": "281_agent_workspace_id_keyset_index"
+    },
+    {
+      "version": "282_issue_workspace_id_keyset_index"
+    },
+    {
+      "version": "283_agent_runtime_workspace_id_keyset_index"
+    },
+    {
+      "version": "284_task_owner_row_fence"
+    },
+    {
+      "version": "285_plugin_lifecycle_v1"
+    },
+    {
+      "version": "286_plugin_identity_key_index"
+    },
+    {
+      "version": "287_plugin_release_version_index"
+    },
+    {
+      "version": "288_plugin_installation_workspace_plugin_index"
+    },
+    {
+      "version": "289_plugin_contribution_key_index"
+    },
+    {
+      "version": "290_plugin_contribution_ordinal_index"
+    },
+    {
+      "version": "291_plugin_grant_revision_index"
+    },
+    {
+      "version": "292_plugin_binding_revision_index"
+    },
+    {
+      "version": "293_plugin_installation_workspace_index"
+    },
+    {
+      "version": "294_plugin_snapshot_execution_v1"
+    },
+    {
+      "version": "295_plugin_artifact_file_index"
+    },
+    {
+      "version": "296_plugin_snapshot_revision_index"
+    },
+    {
+      "version": "297_plugin_execution_task_index"
+    },
+    {
+      "version": "298_plugin_health_index"
+    },
+    {
+      "version": "299_agent_task_plugin_manifest_index"
+    },
+    {
+      "version": "300_drop_redundant_issue_workspace_number_index"
+    },
+    {
+      "version": "301_drop_redundant_sys_cron_job_plan_index"
+    },
+    {
+      "version": "302_drop_redundant_channel_chat_session_binding_index"
+    },
+    {
+      "version": "303_drop_redundant_lark_chat_session_binding_index"
+    },
+    {
+      "version": "304_dingtalk_group_route"
+    },
+    {
+      "version": "305_dingtalk_group_route_installation_conversation_unique"
+    },
+    {
+      "version": "306_dingtalk_group_route_workspace_index"
+    },
+    {
+      "version": "307_dingtalk_group_route_id_unique"
+    },
+    {
+      "version": "308_agent_task_branch_name"
+    },
+    {
+      "version": "309_agent_runtime_id_index"
+    },
+    {
+      "version": "310_workspace_private_plugin_identity"
+    },
+    {
+      "version": "311_plugin_identity_scoped_key_index"
+    },
+    {
+      "version": "312_drop_global_plugin_identity_key_index"
+    },
+    {
+      "version": "313_runtime_profile_add_dsh"
+    },
+    {
+      "version": "314_workspace_mcp_config"
+    },
+    {
+      "version": "315_workspace_mcp_server"
+    },
+    {
+      "version": "316_workspace_mcp_server_name_unique"
+    },
+    {
+      "version": "317_agent_mcp_server_server_index"
+    },
+    {
+      "version": "318_drop_workspace_mcp_config"
+    },
+    {
+      "version": "319_remote_mcp_plugin_v1"
+    },
+    {
+      "version": "320_plugin_installation_config_revision_index"
+    },
+    {
+      "version": "321_plugin_installation_config_workspace_index"
+    },
+    {
+      "version": "322_plugin_remote_mcp_secret_revision_index"
+    },
+    {
+      "version": "323_plugin_remote_mcp_secret_workspace_index"
+    },
+    {
+      "version": "324_plugin_remote_mcp_one_active_secret_index"
+    },
+    {
+      "version": "325_plugin_remote_mcp_oauth"
+    },
+    {
+      "version": "326_plugin_remote_mcp_oauth_state_expiry_index"
+    },
+    {
+      "version": "327_workspace_share_link"
+    },
+    {
+      "version": "328_workspace_share_link_id_uidx"
+    },
+    {
+      "version": "329_workspace_share_link_primary_key"
+    },
+    {
+      "version": "330_workspace_share_link_active_ws_uidx"
+    },
+    {
+      "version": "331_workspace_share_link_code_uidx"
+    },
+    {
+      "version": "332_issue_status"
+    },
+    {
+      "version": "333_issue_status_pkey_index"
+    },
+    {
+      "version": "334_issue_status_primary_key"
+    },
+    {
+      "version": "335_issue_status_workspace_key_index"
+    },
+    {
+      "version": "336_issue_status_workspace_name_index"
+    },
+    {
+      "version": "337_issue_status_open_check"
+    },
+    {
+      "version": "338_issue_status_validate_format"
+    },
+    {
+      "version": "339_seed_issue_status_catalog"
+    },
+    {
+      "version": "340_issue_effective_status_fn"
+    },
+    {
+      "version": "341_issue_property_actor_types"
+    },
+    {
+      "version": "342_runtime_profile_add_mcode"
+    },
+    {
+      "version": "343_comment_delegated_failure_pending_index"
+    },
+    {
+      "version": "344_plugin_v2_reset"
+    },
+    {
+      "version": "345_plugin_installation_workspace_key_index"
+    },
+    {
+      "version": "346_plugin_storage_scope_key_index"
+    },
+    {
+      "version": "347_plugin_secret_installation_key_index"
+    },
+    {
+      "version": "348_plugin_via_attribution"
+    },
+    {
+      "version": "349_agent_task_queue_chat_terminal_resume_index"
+    },
+    {
+      "version": "350_agent_task_queue_chat_retired_session_index"
+    },
+    {
+      "version": "351_issue_comment_revision"
+    },
+    {
+      "version": "352_autopilot_quota_execution"
+    },
+    {
+      "version": "353_autopilot_quota_period_scope_index"
+    },
+    {
+      "version": "354_autopilot_quota_reservation_id_index"
+    },
+    {
+      "version": "355_autopilot_quota_reservation_key_index"
+    },
+    {
+      "version": "356_autopilot_run_quota_reservation_index"
+    },
+    {
+      "version": "357_webhook_delivery_replay_idempotency_index"
+    },
+    {
+      "version": "358_autopilot_quota_reservation_state_index"
+    },
+    {
+      "version": "359_autopilot_quota_primary_keys"
+    },
+    {
+      "version": "360_issue_last_activity_at"
+    },
+    {
+      "version": "361_issue_last_activity_index"
+    },
+    {
+      "version": "362_plugin_hook_engine"
+    },
+    {
+      "version": "363_plugin_invocation_installation_index"
+    },
+    {
+      "version": "364_plugin_invocation_created_at_index"
+    },
+    {
+      "version": "365_plugin_comment_author_type_validate"
+    },
+    {
+      "version": "366_issue_origin_telegram_chat"
+    },
+    {
+      "version": "367_issue_origin_telegram_chat_validate"
+    },
+    {
+      "version": "368_skill_plugin_ownership"
+    },
+    {
+      "version": "369_plugin_mcp_approvals"
+    },
+    {
+      "version": "370_runtime_profile_add_dim"
+    },
+    {
+      "version": "371_comment_content_search_index_strategy"
+    },
+    {
+      "version": "375_drop_issue_last_activity_index"
+    },
+    {
+      "version": "376_agent_task_durable_work_dir"
+    },
+    {
+      "version": "377_channel_chat_context_generation"
+    },
+    {
+      "version": "378_channel_chat_context_generation_key"
+    },
+    {
+      "version": "379_channel_context_mixed_version_guard"
+    },
+    {
+      "version": "382_remove_dingtalk_group_routing_bindings"
+    },
+    {
+      "version": "383_create_dingtalk_group_presence"
+    },
+    {
+      "version": "384_create_dingtalk_group_presence_identity_index"
+    },
+    {
+      "version": "385_create_dingtalk_group_presence_activity_index"
+    },
+    {
+      "version": "386_backfill_dingtalk_group_presence"
+    },
+    {
+      "version": "387_create_dingtalk_bot_identity"
+    },
+    {
+      "version": "388_create_dingtalk_bot_identity_installation_index"
+    },
+    {
+      "version": "389_backfill_dingtalk_bot_identity"
+    },
+    {
+      "version": "390_agent_task_queue_dispatched_reclaim_v2_index"
+    },
+    {
+      "version": "391_drop_agent_task_queue_dispatched_prepare_index"
+    },
+    {
+      "version": "392_plugin_package_publishing"
+    },
+    {
+      "version": "393_plugin_package_workspace_key_index"
+    },
+    {
+      "version": "394_plugin_package_version_unique_index"
+    },
+    {
+      "version": "395_plugin_package_version_package_index"
+    },
+    {
+      "version": "396_plugin_package_file_path_index"
+    },
+    {
+      "version": "397_plugin_installation_package_version_index"
+    },
+    {
+      "version": "398_issue_workspace_status_position_index"
+    },
+    {
+      "version": "399_plugin_hook_schedule"
+    },
+    {
+      "version": "400_plugin_hook_schedule_installation_key_index"
+    },
+    {
+      "version": "401_plugin_hook_schedule_enabled_index"
+    },
+    {
+      "version": "402_plugin_invocation_schedule_trigger_validate"
+    },
+    {
+      "version": "403_runtime_profile_add_zeroclaw"
+    },
+    {
+      "version": "404_agent_starter_prompts"
+    },
+    {
+      "version": "407_issue_source_context"
+    },
+    {
+      "version": "408_issue_source_context_id_index"
+    },
+    {
+      "version": "409_issue_source_context_issue_index"
+    },
+    {
+      "version": "410_issue_source_context_origin_task_index"
+    },
+    {
+      "version": "411_attachment_source_context_index"
+    },
+    {
+      "version": "412_issue_source_context_object_intent_key_index"
+    },
+    {
+      "version": "413_issue_source_context_object_intent_due_index"
+    },
+    {
+      "version": "414_issue_source_context_object_intent_context_index"
+    },
+    {
+      "version": "415_seat_capacity_outbox"
+    },
+    {
+      "version": "416_seat_capacity_operation_token_index"
+    },
+    {
+      "version": "417_seat_capacity_primary_key"
+    },
+    {
+      "version": "418_seat_capacity_due_index"
+    },
+    {
+      "version": "419_seat_capacity_share_join_index"
+    },
+    {
+      "version": "420_channel_chat_route_generation"
+    },
+    {
+      "version": "421_channel_chat_active_route_index"
+    },
+    {
+      "version": "422_channel_chat_route_history"
+    },
+    {
+      "version": "423_channel_task_delivery_pkey_index"
+    },
+    {
+      "version": "424_channel_task_delivery_primary_key"
+    },
+    {
+      "version": "425_channel_outbound_message"
+    },
+    {
+      "version": "426_channel_outbound_message_id_index"
+    },
+    {
+      "version": "427_channel_task_delivery_backfill"
+    },
+    {
+      "version": "428_channel_task_delivery_binding_index"
+    },
+    {
+      "version": "429_channel_task_delivery_installation_index"
+    },
+    {
+      "version": "430_channel_outbound_message_binding_index"
+    },
+    {
+      "version": "431_chat_explicit_origin_backfill"
+    },
+    {
+      "version": "432_agent_conversation_starters_rename"
+    },
+    {
+      "version": "437_drop_agent_runtime_last_seen_at_index"
+    },
+    {
+      "version": "438_agent_runtime_online_last_seen_index"
+    },
+    {
+      "version": "439_agent_runtime_offline_last_seen_index"
+    },
+    {
+      "version": "440_github_pr_head_sha_index"
+    },
+    {
+      "version": "441_runtime_profile_add_codearts"
+    },
+    {
+      "version": "442_vcs_reference_only_repair"
+    },
+    {
+      "version": "443_issue_project_status_index"
+    },
+    {
+      "version": "444_comment_recovery_settled_at"
+    },
+    {
+      "version": "445_comment_delegated_failure_unsettled_index"
+    },
+    {
+      "version": "446_issue_properties_bigm_index"
+    },
+    {
+      "version": "447_issue_properties_bigm_index_statistics"
+    },
+    {
+      "version": "448_autopilot_quota_rejection_notified_at"
+    },
+    {
+      "version": "449_autopilot_trigger_created_by"
+    },
+    {
+      "version": "450_drop_comment_delegated_failure_pending_index"
+    },
+    {
+      "version": "451_agent_task_comment_thread"
+    },
+    {
+      "version": "452_agent_task_pending_thread_unique"
+    },
+    {
+      "version": "453_drop_pending_issue_agent_unique"
+    },
+    {
+      "version": "454_drop_comment_content_bigm_index"
+    },
+    {
+      "version": "455_drop_comment_content_trgm_index"
+    },
+    {
+      "version": "456_cancel_comment_assignee_fallbacks"
+    },
+    {
+      "version": "457_task_message_output_truncated"
+    },
+    {
+      "version": "458_agent_task_cancellation_actor"
+    },
+    {
+      "version": "459_chat_message_assistant_task_index"
+    },
+    {
+      "version": "460_agent_task_queue_autopilot_run_created_at_index"
+    },
+    {
+      "version": "461_channel_trigger_snapshot"
+    },
+    {
+      "version": "462_delete_reference_only_pr_links"
+    },
+    {
+      "version": "463_drop_issue_description_bigm_index"
+    },
+    {
+      "version": "464_drop_issue_description_trgm_index"
+    },
+    {
+      "version": "465_agent_task_queue_chat_with_session_index"
+    },
+    {
+      "version": "466_activity_log_member_assignee_frequency_index"
+    },
+    {
+      "version": "467_autopilot_trigger_creator_from_autopilot"
+    },
+    {
+      "version": "468_drop_reference_only_column"
+    },
+    {
+      "version": "469_issue_status_lifecycle_categories"
+    },
+    {
+      "version": "470_issue_status_icon"
+    },
+    {
+      "version": "471_comment_deleted_at"
+    },
+    {
+      "version": "472_agent_task_queue_chat_session_index"
+    },
+    {
+      "version": "473_drop_agent_task_queue_chat_with_session_index"
+    },
+    {
+      "version": "474_dingtalk_bot_identity_workspace_index"
+    },
+    {
+      "version": "475_issue_status_key_not_reserved"
+    },
+    {
+      "version": "476_reserve_triage_status_key"
+    },
+    {
+      "version": "477_issue_effective_status_triage"
+    },
+    {
+      "version": "478_issue_status_category_expand"
+    },
+    {
+      "version": "479_instance_telemetry_state"
+    },
+    {
+      "version": "480_instance_telemetry_state_singleton_index"
+    },
+    {
+      "version": "481_instance_telemetry_state_primary_key"
+    },
+    {
+      "version": "482_agent_task_queue_telemetry_started_index"
+    },
+    {
+      "version": "483_issue_triage_state"
+    },
+    {
+      "version": "484_issue_triage_state_index"
+    },
+    {
+      "version": "485_maintenance_job"
+    },
+    {
+      "version": "486_maintenance_job_id_index"
+    },
+    {
+      "version": "487_maintenance_job_idempotency_index"
+    },
+    {
+      "version": "488_maintenance_job_active_index"
+    },
+    {
+      "version": "489_issue_triage_state_validate"
+    },
+    {
+      "version": "490_drop_triage_status_key_reservation"
+    },
+    {
+      "version": "491_issue_status_category_backfill"
+    },
+    {
+      "version": "492_issue_status_category_contract"
+    },
+    {
+      "version": "493_issue_status_category_validate"
+    },
+    {
+      "version": "494_issue_status_category_read_contract"
+    },
+    {
+      "version": "495_issue_to_label_label_id_index"
+    },
+    {
+      "version": "496_chat_session_agent_id_index"
+    },
+    {
+      "version": "497_agent_task_queue_delegated_failure_evidence_index"
+    },
+    {
+      "version": "498_chat_session_runtime_id_index"
+    },
+    {
+      "version": "499_agent_task_issue_snapshot"
+    },
+    {
+      "version": "500_task_message_call_id"
+    },
+    {
+      "version": "501_runtime_profile_runtime_type"
+    },
+    {
+      "version": "502_channel_reply_delivery"
+    },
+    {
+      "version": "503_channel_reply_delivery_turn_index"
+    },
+    {
+      "version": "504_channel_reply_delivery_installation_index"
+    },
+    {
+      "version": "505_channel_reply_delivery_binding_index"
+    },
+    {
+      "version": "506_channel_reply_delivery_attempt_depth"
+    },
+    {
+      "version": "509_issue_wakeup"
+    },
+    {
+      "version": "510_wakeup_id"
+    },
+    {
+      "version": "511_wakeup_issue"
+    },
+    {
+      "version": "512_wakeup_due"
+    },
+    {
+      "version": "513_wakeup_receipt_id"
+    },
+    {
+      "version": "514_wakeup_receipt_key"
+    },
+    {
+      "version": "515_wakeup_receipt_pending"
+    },
+    {
+      "version": "516_wakeup_pending_scope"
+    },
+    {
+      "version": "518_wakeup_event_capture"
+    },
+    {
+      "version": "519_wakeup_event_issue"
+    },
+    {
+      "version": "520_collaboration_wakeup_events"
+    },
+    {
+      "version": "521_wakeup_workspace_summary"
+    },
+    {
+      "version": "522_wakeup_run_lookup"
+    },
+    {
+      "version": "523_wakeup_registration_source"
+    },
+    {
+      "version": "524_wakeup_workspace_history"
+    },
+    {
+      "version": "525_wakeup_active_runs"
+    },
+    {
+      "version": "526_wakeup_terminal_runs"
+    },
+    {
+      "version": "527_wakeup_receipt_expiry"
+    },
+    {
+      "version": "528_wakeup_receipt_coalescing"
+    },
+    {
+      "version": "529_wakeup_pending_event"
+    },
+    {
+      "version": "530_wakeup_bounded_capture"
+    },
+    {
+      "version": "531_wakeup_actor_filter"
+    },
+    {
+      "version": "532_wakeup_actor_capture"
+    },
+    {
+      "version": "533_wakeup_close_in_app"
+    },
+    {
+      "version": "534_drop_comment_agent_delivery"
+    },
+    {
+      "version": "535_github_pr_address_index"
+    },
+    {
+      "version": "536_issue_duplicate_of"
+    },
+    {
+      "version": "537_issue_duplicate_of_index"
+    },
+    {
+      "version": "538_task_supplement"
+    },
+    {
+      "version": "539_task_supplement_request_index"
+    },
+    {
+      "version": "540_task_supplement_capability_index"
+    },
+    {
+      "version": "541_task_supplement_comment_index"
+    },
+    {
+      "version": "542_task_supplement_primary_key"
+    },
+    {
+      "version": "543_task_supplement_teardown_guard"
+    },
+    {
+      "version": "544_task_supplement_application_settlement"
+    },
+    {
+      "version": "545_pr_auto_complete"
+    },
+    {
+      "version": "546_issue_pr_automation_workspace_index"
+    },
+    {
+      "version": "547_issue_pull_request_exclusion_workspace_index"
+    },
+    {
+      "version": "548_task_supplement_comment_task_index"
+    },
+    {
+      "version": "549_task_supplement_comment_task_primary_key"
+    },
+    {
+      "version": "550_comment_suppressed_agents"
+    },
+    {
+      "version": "551_pr_merge_status"
+    },
+    {
+      "version": "552_agent_task_history_page_index"
+    },
+    {
+      "version": "553_wakeup_expiry"
+    },
+    {
+      "version": "554_wakeup_expiry_index"
+    },
+    {
+      "version": "555_wakeup_system_rule"
+    },
+    {
+      "version": "556_wakeup_system_rule_index"
+    },
+    {
+      "version": "557_wakeup_conditions"
+    },
+    {
+      "version": "558_issue_child_event"
+    },
+    {
+      "version": "559_issue_child_event_id"
+    },
+    {
+      "version": "560_issue_child_event_pending"
+    },
+    {
+      "version": "561_search_index_change"
+    },
+    {
+      "version": "562_search_index_change_workspace_index"
+    },
+    {
+      "version": "563_search_index_change_changed_at_index"
+    },
+    {
+      "version": "564_issue_property_list_types"
+    },
+    {
+      "version": "565_channel_typing_cleanup"
+    },
+    {
+      "version": "566_channel_typing_reaction_id_idx"
+    },
+    {
+      "version": "567_channel_typing_reaction_retry_idx"
+    },
+    {
+      "version": "568_channel_typing_reaction_gc_idx"
+    },
+    {
+      "version": "569_channel_typing_limits"
+    },
+    {
+      "version": "570_channel_typing_quota_idx"
+    },
+    {
+      "version": "571_channel_typing_expiry_idx"
+    },
+    {
+      "version": "572_channel_typing_abandoned_idx"
+    },
+    {
+      "version": "573_issue_workflow"
+    },
+    {
+      "version": "574_issue_workflow_pkey_index"
+    },
+    {
+      "version": "575_issue_workflow_primary_key"
+    },
+    {
+      "version": "576_issue_workflow_workspace_name_index"
+    },
+    {
+      "version": "577_project_workflow_id"
+    },
+    {
+      "version": "578_agent_task_workflow_step"
+    },
+    {
+      "version": "579_wakeup_skip_handed_to_agent"
+    },
+    {
+      "version": "581_issue_workflow_is_default"
+    },
+    {
+      "version": "582_issue_workflow_default_index"
+    },
+    {
+      "version": "583_runtime_profile_add_muse"
+    },
+    {
+      "version": "584_quick_action_optional_target"
+    },
+    {
+      "version": "585_issue_workflow_owner"
+    },
+    {
+      "version": "586_cloud_agent_connection"
+    },
+    {
+      "version": "587_cloud_agent_connection_provider_index"
+    },
+    {
+      "version": "588_daemon_token_owner"
+    },
+    {
+      "version": "589_member_delegation_day"
+    },
+    {
+      "version": "590_member_delegation_day_unique_index"
+    },
+    {
+      "version": "591_member_delegation_day_primary_key"
+    },
+    {
+      "version": "592_runtime_shared_with"
+    },
+    {
+      "version": "593_runtime_profile_add_devin"
+    },
+    {
+      "version": "594_agent_task_process_cleanup_index"
+    },
+    {
+      "version": "595_issue_view_preference_sidebar"
+    },
+    {
+      "version": "596_issue_view_preference_sidebar_projects"
+    },
+    {
+      "version": "597_issue_unread"
+    },
+    {
+      "version": "598_issue_unread_unique_index"
+    },
+    {
+      "version": "599_issue_unread_primary_key"
+    },
+    {
+      "version": "600_wecom_install_session"
+    },
+    {
+      "version": "601_wecom_install_session_due_idx"
+    },
+    {
+      "version": "602_wecom_install_session_request_idx"
+    },
+    {
+      "version": "603_wecom_install_session_agent_pending_idx"
+    },
+    {
+      "version": "604_wecom_install_session_begin_rate_idx"
+    },
+    {
+      "version": "605_agent_runtime_max_concurrent_tasks"
+    },
+    {
+      "version": "606_agent_task_queue_runtime_active_index"
+    },
+    {
+      "version": "607_inbox_item_section"
+    },
+    {
+      "version": "608_task_usage_credits"
+    },
+    {
+      "version": "610_runtime_profile_add_zcode"
+    },
+    {
+      "version": "611_user_whats_new_seen_version"
+    },
+    {
+      "version": "612_skill_version"
+    },
+    {
+      "version": "613_skill_version_index"
+    },
+    {
+      "version": "614_project_creator"
+    },
+    {
+      "version": "615_attachment_image_dimensions"
+    },
+    {
+      "version": "616_member_pinned"
+    },
+    {
+      "version": "617_connected_apps"
+    },
+    {
+      "version": "618_workspace_composio_connection_account_idx"
+    },
+    {
+      "version": "619_workspace_composio_connection_status_idx"
+    },
+    {
+      "version": "620_agent_app_agent_toolkit_idx"
+    },
+    {
+      "version": "621_agent_app_workspace_toolkit_idx"
+    },
+    {
+      "version": "622_app_action_rule_scope_idx"
+    },
+    {
+      "version": "623_app_action_request_issue_idx"
+    },
+    {
+      "version": "624_app_action_request_pending_idx"
+    },
+    {
+      "version": "625_app_tool_call_workspace_idx"
+    },
+    {
+      "version": "626_app_action_request_task_idx"
+    },
+    {
+      "version": "627_app_tool_call_issue_idx"
+    },
+    {
+      "version": "628_app_action_request_chat_idx"
+    },
+    {
+      "version": "629_user_star_prompt"
+    },
+    {
+      "version": "630_project_visibility"
+    },
+    {
+      "version": "631_project_member"
+    },
+    {
+      "version": "632_project_member_user_idx"
+    },
+    {
+      "version": "633_issue_environment"
+    },
+    {
+      "version": "634_issue_environment_task_key_idx"
+    },
+    {
+      "version": "635_issue_environment_issue_idx"
+    },
+    {
+      "version": "636_site_counter"
+    },
+    {
+      "version": "637_issue_environment_kind"
+    },
+    {
+      "version": "638_issue_environment_control"
+    },
+    {
+      "version": "639_issue_environment_command_pending_idx"
+    },
+    {
+      "version": "640_issue_environment_command_issue_idx"
+    },
+    {
+      "version": "641_issue_environment_command_logs_idx"
+    },
+    {
+      "version": "642_issue_environment_config_issue_idx"
+    },
+    {
+      "version": "643_issue_requester"
+    },
+    {
+      "version": "644_issue_requester_index"
+    },
+    {
+      "version": "645_issue_member_creator_index"
+    },
+    {
+      "version": "646_theme_store_download"
+    },
+    {
+      "version": "647_project_subscriber"
+    },
+    {
+      "version": "648_project_subscriber_user_idx"
+    },
+    {
+      "version": "649_task_context_receipt"
+    },
+    {
+      "version": "650_task_context_receipt_workspace_idx"
+    },
+    {
+      "version": "651_task_context_receipt_issue_idx"
+    },
+    {
+      "version": "652_runtime_profile_add_droid"
+    },
+    {
+      "version": "653_chat_submission_receipt"
+    },
+    {
+      "version": "654_chat_submission_receipt_key"
+    },
+    {
+      "version": "655_chat_submission_receipt_workspace"
+    },
+    {
+      "version": "656_runtime_profile_add_amp"
+    },
+    {
+      "version": "657_inbox_item_snoozed_until"
+    },
+    {
+      "version": "658_project_archive"
+    },
+    {
+      "version": "659_issue_view_preference_projects_page"
+    },
+    {
+      "version": "660_inbox_item_snoozed_at"
+    },
+    {
+      "version": "661_chat_task_supplement"
+    },
+    {
+      "version": "662_chat_task_supplement_message"
+    },
+    {
+      "version": "663_chat_task_supplement_task"
+    },
+    {
+      "version": "664_chat_task_supplement_workspace"
+    },
+    {
+      "version": "665_weixin_state"
+    },
+    {
+      "version": "666_weixin_login_expiry_idx"
+    },
+    {
+      "version": "667_issue_origin_weixin_chat"
+    },
+    {
+      "version": "668_issue_origin_weixin_chat_validate"
+    },
+    {
+      "version": "669_weixin_login_session_unique_index"
+    },
+    {
+      "version": "670_weixin_login_session_primary_key"
+    },
+    {
+      "version": "671_weixin_account_state_unique_index"
+    },
+    {
+      "version": "672_weixin_account_state_primary_key"
+    },
+    {
+      "version": "673_runtime_rate_limit"
+    },
+    {
+      "version": "674_runtime_profile_daemon"
+    },
+    {
+      "version": "675_chat_wakeup"
+    },
+    {
+      "version": "676_chat_wakeup_due_idx"
+    },
+    {
+      "version": "677_chat_wakeup_session_idx"
+    },
+    {
+      "version": "678_chat_wakeup_requester_idx"
+    },
+    {
+      "version": "679_entitlement_limit_overage"
+    },
+    {
+      "version": "680_entitlement_limit_overage_scope_idx"
+    },
+    {
+      "version": "681_project_folder"
+    },
+    {
+      "version": "682_project_folder_name_idx"
+    },
+    {
+      "version": "683_entitlement_feature_attempt"
+    },
+    {
+      "version": "684_entitlement_feature_attempt_scope_idx"
+    },
+    {
+      "version": "685_docs"
+    },
+    {
+      "version": "686_doc_folder_pkey_index"
+    },
+    {
+      "version": "687_doc_folder_pkey"
+    },
+    {
+      "version": "688_doc_pkey_index"
+    },
+    {
+      "version": "689_doc_pkey"
+    },
+    {
+      "version": "690_doc_version_pkey_index"
+    },
+    {
+      "version": "691_doc_version_pkey"
+    },
+    {
+      "version": "692_doc_folder_workspace_idx"
+    },
+    {
+      "version": "693_doc_workspace_idx"
+    },
+    {
+      "version": "694_doc_version_workspace_idx"
+    },
+    {
+      "version": "695_inbox_item_returned_at"
+    },
+    {
+      "version": "696_inbox_item_active_shown_idx"
+    },
+    {
+      "version": "697_autopilot_run_idempotency_key"
+    },
+    {
+      "version": "698_autopilot_run_idempotency_key_idx"
+    },
+    {
+      "version": "699_member_guest_role"
+    },
+    {
+      "version": "700_member_search_access"
+    },
+    {
+      "version": "701_member_search_access_pkey_index"
+    },
+    {
+      "version": "702_member_search_access_pkey"
+    },
+    {
+      "version": "703_doc_comment"
+    },
+    {
+      "version": "704_doc_comment_pkey_index"
+    },
+    {
+      "version": "705_doc_comment_pkey"
+    },
+    {
+      "version": "706_doc_comment_doc_idx"
+    },
+    {
+      "version": "707_doc_comment_workspace_idx"
+    },
+    {
+      "version": "708_attachment_workspace_size_idx"
+    },
+    {
+      "version": "709_drop_attachment_workspace_index"
+    },
+    {
+      "version": "710_autopilot_quota_limit_notice"
+    },
+    {
+      "version": "711_dashboard_range_view"
+    },
+    {
+      "version": "712_dashboard_range_view_scope_idx"
+    },
+    {
+      "version": "713_doc_collab"
+    },
+    {
+      "version": "714_doc_collab_state_pkey_index"
+    },
+    {
+      "version": "715_doc_collab_state_pkey"
+    },
+    {
+      "version": "716_doc_revision_pkey_index"
+    },
+    {
+      "version": "717_doc_revision_pkey"
+    },
+    {
+      "version": "718_auto_archive_prompt"
+    },
+    {
+      "version": "719_remote_app_connection"
+    },
+    {
+      "version": "720_remote_app_oauth_client_idx"
+    },
+    {
+      "version": "721_remote_app_connection_owner_idx"
+    },
+    {
+      "version": "722_auto_archive_agent_trigger_prompt"
+    },
+    {
+      "version": "723_issue_description_collab"
+    },
+    {
+      "version": "724_issue_description_collab_state_pkey_index"
+    },
+    {
+      "version": "725_issue_description_collab_state_pkey"
+    },
+    {
+      "version": "726_issue_description_revision_pkey_index"
+    },
+    {
+      "version": "727_issue_description_revision_pkey"
+    },
+    {
+      "version": "728_app_account_requests"
+    },
+    {
+      "version": "729_remote_app_connection_workspace_idx"
+    },
+    {
+      "version": "730_drop_remote_app_connection_owner_idx"
+    },
+    {
+      "version": "731_skill_revision"
+    },
+    {
+      "version": "732_comment_idempotency_receipt"
+    },
+    {
+      "version": "733_comment_idempotency_receipt_key"
+    },
+    {
+      "version": "734_comment_idempotency_receipt_created"
+    },
+    {
+      "version": "735_task_usage_hourly_squad_col"
+    },
+    {
+      "version": "736_task_usage_hourly_squad_uq_idx"
+    },
+    {
+      "version": "737_task_usage_hourly_dirty_squad_uq_idx"
+    },
+    {
+      "version": "738_task_usage_hourly_workspace_squad_idx"
+    },
+    {
+      "version": "739_task_usage_hourly_squad_pipeline"
+    },
+    {
+      "version": "740_task_usage_hourly_drop_legacy_key"
+    },
+    {
+      "version": "741_task_usage_hourly_dirty_drop_legacy_key"
+    },
+    {
+      "version": "742_task_usage_hourly_squad_rollback_merge"
+    },
+    {
+      "version": "743_issue_blocker"
+    },
+    {
+      "version": "744_issue_blocker_unique"
+    },
+    {
+      "version": "745_issue_blocker_reverse"
+    },
+    {
+      "version": "746_issue_blocker_rules"
+    },
+    {
+      "version": "747_squad_handoff_mode"
+    },
+    {
+      "version": "748_app_tool_call_quota_period"
+    },
+    {
+      "version": "749_app_tool_call_quota_period_scope_idx"
+    },
+    {
+      "version": "750_app_tool_call_quota_columns"
+    },
+    {
+      "version": "751_app_tool_call_workspace_metered_idx"
+    },
+    {
+      "version": "752_doc_comment_agent_runs"
+    },
+    {
+      "version": "753_agent_task_queue_doc_idx"
+    },
+    {
+      "version": "754_issue_stage_blockers_skip_top_level"
+    },
+    {
+      "version": "755_task_usage_hourly_rollup_hour_key"
+    },
+    {
+      "version": "756_task_transcript_purge"
+    },
+    {
+      "version": "757_verification_code_hash_and_lockout"
+    },
+    {
+      "version": "758_verification_code_lockout_email_idx"
+    },
+    {
+      "version": "759_agent_secret_sealed_columns"
+    },
+    {
+      "version": "760_data_encryption_key"
+    },
+    {
+      "version": "761_agent_tool_details_visibility"
+    }
+  ],
+  "task_usage_hourly_rollup_state": [
+    {
+      "id": 1,
+      "watermark_at": "1970-01-01T00:00:00Z"
+    }
+  ]
+}

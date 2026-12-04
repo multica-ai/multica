@@ -524,6 +524,12 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				}
 				return
 			}
+			if strings.TrimSpace(opts.Model) == "" {
+				if msg := zcodeFreshDefaultModelError(result); msg != "" {
+					resCh <- Result{Status: "failed", Error: msg, DurationMs: time.Since(startTime).Milliseconds()}
+					return
+				}
+			}
 		}
 
 		// Early session pin so a cancelled run still preserves resume pointer.

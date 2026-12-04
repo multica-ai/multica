@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "À propos de Multica Local",
+    "build": "Numéro de build",
+    "edition": "Édition",
+    "standalone": "Autonome pour macOS",
+    "database": "Base de données"
+  },
   "issue_statuses": {
     "title": "États des tâches",
     "loading": "Chargement des états…",

@@ -3429,6 +3429,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		resp.ThreadName = issue.Title
+		if os.Getenv("MULTICA_NATIVE_LOCAL") == "1" && runtime.Provider == "qwen" {
+			resp.NativeQwenIssueDescription = &issue.Description.String
+		}
 		issueNumber = issue.Number
 
 		// Issue-state delta (MUL-7344). Every field below already sits on the

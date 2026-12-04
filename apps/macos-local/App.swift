@@ -18,7 +18,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     let status = NSTextField(labelWithString: "正在启动本地工作区")
     var terminating = false
     let test = CommandLine.arguments.contains("--verify-local")
-    var port: Int { test ? 39263 : 39260 }
+    let qwenUpgrade = (Bundle.main.object(forInfoDictionaryKey: "MulticaQwenUpgrade") as? Bool) == true
+    var qwenRelay: Bool {
+        !qwenUpgrade && Bundle.main.url(forResource: "qwen-relay-pin", withExtension: "json") != nil
+    }
+    var testData: URL {
+        let temporary = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        return URL(fileURLWithPath: temporary).appendingPathComponent("feat_multica_native_verification")
+    }
+    var port: Int { test ? 39263 : qwenRelay ? 39266 : 39260 }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let menu = NSMenu()
@@ -42,7 +50,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         NSApp.windowsMenu = windowMenu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "Multica Local"
+        window.title = qwenRelay ? "Multica Local Qwen" : "Multica Local"
         window.center()
         status.frame = NSRect(x: 32, y: 35, width: 800, height: 24)
         window.contentView?.addSubview(status)
@@ -54,6 +62,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             guard let list = list else { self.status.stringValue = error?.localizedDescription ?? "未能启用本地访问限制"; return }
             let config = WKWebViewConfiguration()
             config.userContentController.add(list)
+            let bundle = Bundle.main
+            if let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+               let metadata = try? JSONEncoder().encode(["version": version, "build": build, "database": "SQLite"]) {
+                let json = String(decoding: metadata, as: UTF8.self)
+                config.userContentController.addUserScript(WKUserScript(
+                    source: "if (location.origin === '\(origin)') window.multicaLocalApp = Object.freeze(\(json));",
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            }
             config.userContentController.addScriptMessageHandler(ProjectFolder(port: self.port),
                 contentWorld: .page, name: ProjectFolder.name)
             if self.test { config.websiteDataStore = .nonPersistent() }
@@ -66,12 +83,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func start(_ origin: String) {
         let res = Bundle.main.resourceURL!
         let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let data = test ? FileManager.default.temporaryDirectory.appendingPathComponent("feat_multica_native_verification") : home.appendingPathComponent("Multica Local")
+        let data = test ? testData : home.appendingPathComponent(qwenRelay ? "Multica Local Qwen" : "Multica Local")
         let stdout = Pipe()
         services.standardInput = parent
         services.standardOutput = stdout
         services.executableURL = res.appendingPathComponent("node")
-        services.arguments = [res.appendingPathComponent("runtime.mjs").path, data.path, String(port), test ? "feat_multica_native_verify" : "multica_local"]
+        let mode = test ? "feat_multica_native_verify"
+            : qwenUpgrade ? "multica_local_qwen_upgrade" : qwenRelay ? "multica_local_qwen" : "multica_local"
+        services.arguments = [res.appendingPathComponent("runtime.mjs").path, data.path, String(port), mode]
         services.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory(), "SHELL": ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"]
         services.terminationHandler = { _ in DispatchQueue.main.async {
             if self.terminating { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -87,12 +106,17 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             guard let s = String(data: bytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   s.hasPrefix(origin + "/login#"), let url = URL(string: s) else { return }
             DispatchQueue.main.async {
+                guard !self.terminating else { return }
                 self.window.contentView = self.web
                 self.web.load(URLRequest(url: url))
             }
         }
     }
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if terminating {
+            decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+            return
+        }
         guard let url = action.request.url, url.scheme == "http", url.host == "127.0.0.1", url.port == port else {
             decisionHandler(.cancel); return
         }
@@ -108,18 +132,23 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard test, view.url?.path.hasSuffix("/issues") == true else { return }
         view.evaluateJavaScript("document.body.innerText") { result, _ in
             if let text = result as? String, !text.isEmpty {
-                try? text.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("feat_multica_native_verification/board.txt"), atomically: true, encoding: .utf8)
+                try? text.write(to: self.testData.appendingPathComponent("board.txt"), atomically: true, encoding: .utf8)
             }
         }
         window.title = "Multica Local - verified board"
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !terminating else { return false }
         if !flag { window?.makeKeyAndOrderFront(nil) }
         return true
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminating { return .terminateLater }
         guard services.isRunning else { return .terminateNow }
         terminating = true
+        window?.orderOut(nil)
+        // Unload the board so its realtime connection does not hold the web server's drain open.
+        web?.load(URLRequest(url: URL(string: "about:blank")!))
         parent.fileHandleForWriting.closeFile()
         return .terminateLater
     }

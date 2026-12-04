@@ -172,7 +172,13 @@ Para criar e vincular skills, veja [Skills](/skills).
 - [Instalar ferramentas de código com IA](/install-agent-runtime) — etapas de instalação e detecção.
 - [Daemon e runtimes](/daemon-runtimes) — registro de runtimes e concorrência.
 
+## Qwen Code
+
+O seletor carrega o catálogo da conta atual quando a CLI oferece `--list-models`. Em versões anteriores, deixe o modelo em branco para usar o padrão do Qwen Code ou digite um ID de modelo manualmente.
+
 ## ZCode
+
+Se uma nova sessão do ZCode não tiver um modelo padrão disponível, selecione um modelo nas configurações do agente. Se não houver modelos selecionáveis, configure um provedor no ZCode e atualize a lista.
 
 O ZCode usa seu protocolo nativo NDJSON `app-server` para criação de sessão, retomada, cancelamento, descoberta de modelos, níveis de raciocínio e MCP. As tarefas são executadas em modo yolo sem aprovação interativa de ferramentas. As escolhas de raciocínio vêm do catálogo de modelos do runtime; criar um agente preserva o nível padrão do modelo selecionado.
 

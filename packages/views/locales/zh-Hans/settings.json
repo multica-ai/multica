@@ -1,4 +1,11 @@
 {
+  "local_app": {
+    "title": "关于 Multica Local",
+    "build": "构建号",
+    "edition": "应用类型",
+    "standalone": "macOS 独立版",
+    "database": "数据库"
+  },
   "issue_statuses": {
     "title": "任务状态",
     "loading": "正在加载状态...",
