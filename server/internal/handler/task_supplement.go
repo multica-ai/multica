@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -329,13 +330,11 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createTaskSupplementRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*maxCommentContentBytes)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeCommentRequest(w, r, &req) {
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)
-	if len(req.Content) > maxCommentContentBytes {
-		writeError(w, http.StatusBadRequest, "content is too long")
+	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, "")) {
 		return
 	}
 	if strings.TrimSpace(req.Content) == "" {

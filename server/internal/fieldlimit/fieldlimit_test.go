@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestCheckIssueDescription(t *testing.T) {
@@ -70,5 +71,50 @@ func TestTooLongErrorMessage(t *testing.T) {
 	got = (&TooLongError{Field: "description", Max: 65536}).Error()
 	if got != "description must be at most 65536 characters; put long content in an attachment" {
 		t.Fatalf("message without size = %q", got)
+	}
+}
+
+func TestCheckCommentContent(t *testing.T) {
+	max := CommentContentMaxChars
+	if max != 65536 {
+		t.Fatalf("CommentContentMaxChars = %d", max)
+	}
+	for _, s := range []string{strings.Repeat("a", max), strings.Repeat("界", max)} {
+		if err := CheckCommentContent(s, ""); err != nil {
+			t.Fatalf("at the limit: %v", err)
+		}
+	}
+	for _, s := range []string{strings.Repeat("a", max+1), strings.Repeat("界", max+1)} {
+		var tooLong *TooLongError
+		if err := CheckCommentContent(s, ""); !errors.As(err, &tooLong) || tooLong.Field != "content" || tooLong.Max != max || tooLong.Actual != max+1 {
+			t.Fatalf("one over: %v", err)
+		}
+	}
+	if err := CheckCommentContent(strings.Repeat("a", max+1), strings.Repeat("b", max+2)); err != nil {
+		t.Fatalf("a stored comment over the limit can shrink: %v", err)
+	}
+	if err := CheckCommentContent(strings.Repeat("a", max+3), strings.Repeat("b", max+2)); err == nil {
+		t.Fatal("a stored comment over the limit cannot grow")
+	}
+}
+
+func TestTruncateCommentContent(t *testing.T) {
+	max := CommentContentMaxChars
+	for _, s := range []string{"", "short", strings.Repeat("界", max)} {
+		if got := TruncateCommentContent(s); got != s {
+			t.Fatalf("content within the limit changed: %d chars", utf8.RuneCountInString(got))
+		}
+	}
+	for _, unit := range []string{"a", "界", "🙂"} {
+		got := TruncateCommentContent(strings.Repeat(unit, max+100))
+		if n := utf8.RuneCountInString(got); n != max {
+			t.Fatalf("%q: truncated to %d chars, want %d", unit, n, max)
+		}
+		if !utf8.ValidString(got) || !strings.HasSuffix(got, commentTruncatedMarker) {
+			t.Fatalf("%q: truncated content must be valid UTF-8 ending in the marker", unit)
+		}
+		if err := CheckCommentContent(got, ""); err != nil {
+			t.Fatalf("%q: truncated content is still over the limit: %v", unit, err)
+		}
 	}
 }
