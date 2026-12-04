@@ -459,6 +459,51 @@ describe("LoginPage", () => {
   });
 
   // -------------------------------------------------------------------------
+  // Single sign-on
+  // -------------------------------------------------------------------------
+
+  it("starts single sign-on next to the email form", async () => {
+    const onLogin = vi.fn();
+    renderWithI18n(
+      <LoginPage onSuccess={onSuccess} sso={{ displayName: "Progbu SSO", onLogin }} />,
+    );
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Continue with Progbu SSO" }));
+    expect(onLogin).toHaveBeenCalledOnce();
+  });
+
+  it("hides the email form when SSO is the only method, with a fallback", async () => {
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        sso={{ displayName: "Progbu SSO", onLogin: vi.fn() }}
+        emailLoginEnabled={false}
+      />,
+    );
+    expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with an email code" }));
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("keeps the email form when email login is off but no SSO is offered", () => {
+    renderWithI18n(<LoginPage onSuccess={onSuccess} emailLoginEnabled={false} />);
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("explains a failed SSO round trip", () => {
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        sso={{ displayName: "Progbu SSO", onLogin: vi.fn() }}
+        ssoError="email_not_verified"
+      />,
+    );
+    expect(
+      screen.getByText("Your identity provider has not verified your email address."),
+    ).toBeInTheDocument();
+  });
+
+  // -------------------------------------------------------------------------
   // CLI callback — existing session
   // -------------------------------------------------------------------------
 

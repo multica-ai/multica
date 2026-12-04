@@ -202,6 +202,9 @@ composio AS (
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+sso_identities AS (
+    DELETE FROM user_identity WHERE user_id = $1
 )
 UPDATE agent_task_queue SET cancelled_by_name = NULL
 WHERE cancelled_by_id = $1

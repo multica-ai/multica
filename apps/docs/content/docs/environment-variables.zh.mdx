@@ -120,6 +120,13 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `GOOGLE_CLIENT_SECRET` | 空 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | 必须与 Google Console 中的回调地址完全一致 |
 
+### 单点登录
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | 空 | 可配置单点登录等实例级设置的账号，逗号分隔。SSO 为唯一登录方式时，这些账号仍可使用邮箱验证码 |
+| `MULTICA_AUTH_SECRET_KEY` | 空 | Base64 编码的 32 字节密钥，用于加密 OIDC 客户端密钥和登录状态。未设置时无法配置单点登录 |
+
 ### 注册范围
 
 | 变量 | 默认值 | 说明 |

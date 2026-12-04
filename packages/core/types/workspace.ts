@@ -95,6 +95,8 @@ export interface User {
   star_prompt_shown_count?: number;
   star_prompt_last_shown_at?: string | null;
   star_prompt_starred_at?: string | null;
+  /** Configures instance-wide settings such as single sign-on. */
+  is_instance_admin?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -143,6 +145,65 @@ export interface ShareLink {
   created_at: string;
   creator_name?: string;
   creator_email?: string;
+}
+
+/** A workspace whose members the viewer can import into another workspace. */
+export interface MemberImportSource {
+  id: string;
+  name: string;
+  slug: string;
+  /** Non-guest members of the source not yet in the target. */
+  candidate_count: number;
+}
+
+/** Imported members keep their role, except that an owner becomes an admin. */
+export type MemberImportRole = "admin" | "member";
+
+export interface MemberImportCandidate {
+  user_id: string;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+  source_role: MemberRole;
+  target_role: MemberImportRole;
+}
+
+export type MemberImportSkipReason =
+  | "not_in_source"
+  | "already_member"
+  | "member_limit_reached"
+  | "failed";
+
+export interface ImportMembersResult {
+  added: MemberWithUser[];
+  skipped: { user_id: string; reason: MemberImportSkipReason }[];
+}
+
+/** Instance-wide single sign-on settings, as instance admins see them. */
+export interface InstanceSSOSettings {
+  enabled: boolean;
+  display_name: string;
+  issuer_url: string;
+  client_id: string;
+  /** The secret itself never leaves the server. */
+  has_client_secret: boolean;
+  scopes: string;
+  oidc_only: boolean;
+  /** The redirect URI to register at the identity provider. */
+  callback_url: string;
+  /** False until MULTICA_AUTH_SECRET_KEY is set; saving is refused then. */
+  secret_key_configured: boolean;
+}
+
+export interface UpdateInstanceSSORequest {
+  enabled: boolean;
+  display_name: string;
+  issuer_url: string;
+  client_id: string;
+  /** Empty keeps the stored secret. */
+  client_secret: string;
+  scopes: string;
+  oidc_only: boolean;
 }
 
 export interface ShareLinkInfo {

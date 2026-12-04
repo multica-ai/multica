@@ -127,6 +127,46 @@ Redémarrez le service API.
 
 Les URL indiquées dans la Google Console et dans `GOOGLE_REDIRECT_URI` doivent correspondre exactement, y compris le protocole, le port et la barre oblique finale. Une fois la configuration terminée, la page de connexion affiche un bouton **Continuer avec Google** ; l'image du frontend n'a pas besoin d'être reconstruite.
 
+## Authentification unique (OIDC)
+
+Multica peut connecter les utilisateurs via un fournisseur d’identité OpenID Connect, par exemple Keycloak, Authentik, Entra ID ou le SSO de votre entreprise. Les administrateurs de l’instance le configurent dans l’application ; aucun redémarrage n’est nécessaire une fois les variables ci-dessous définies.
+
+<Steps>
+<Step>
+
+Définissez les administrateurs de l’instance et la clé qui chiffre le secret client, puis redémarrez le service API :
+
+```dotenv
+MULTICA_INSTANCE_ADMIN_EMAILS=admin@example.com
+MULTICA_AUTH_SECRET_KEY=<sortie de : openssl rand -base64 32>
+```
+
+</Step>
+<Step>
+
+Chez le fournisseur d’identité, créez un client OIDC confidentiel avec le flux authorization code et enregistrez cette URI de redirection :
+
+```text
+https://multica.example.com/auth/oidc/callback
+```
+
+L’hôte est `MULTICA_APP_URL` (ou `FRONTEND_ORIGIN`). La page de paramètres affiche l’URI exacte à copier.
+
+</Step>
+<Step>
+
+Connecté en tant qu’administrateur de l’instance, ouvrez **Paramètres → Authentification unique**, saisissez le nom du bouton, l’URL de l’émetteur, l’ID client et le secret client, puis cliquez sur **Tester la connexion** et **Enregistrer**.
+
+</Step>
+</Steps>
+
+La page de connexion affiche alors **Continuer avec Company SSO** (avec le nom de votre bouton) sur le web et dans Desktop ; la connexion CLI ouvre la même page.
+
+- **Comptes.** La première connexion SSO utilise le compte ayant la même adresse e-mail si le fournisseur indique que l’e-mail est vérifié, et y associe l’identité du fournisseur. Les connexions suivantes retrouvent le compte via cette identité ; un changement d’e-mail chez le fournisseur conserve donc le même compte. Les e-mails non vérifiés sont refusés.
+- **Les nouveaux comptes** suivent les [restrictions d’inscription](#restrictions-dinscription) ci-dessous, invitations comprises.
+- **Authentification unique uniquement** désactive le code par e-mail pour tous sauf les administrateurs de l’instance, qui le conservent en secours si le fournisseur est injoignable. L’application mobile se connecte uniquement avec le code par e-mail ; avec ce réglage, seuls les administrateurs de l’instance peuvent l’utiliser.
+- Le secret client est stocké chiffré et n’est plus jamais affiché. Laissez le champ vide pour le conserver lorsque vous modifiez d’autres réglages.
+
 ## Restrictions d'inscription
 
 Trois variables déterminent ensemble si un nouveau compte peut être créé :

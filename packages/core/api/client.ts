@@ -198,6 +198,11 @@ import type {
   Invitation,
   ShareLink,
   ShareLinkInfo,
+  MemberImportSource,
+  MemberImportCandidate,
+  ImportMembersResult,
+  InstanceSSOSettings,
+  UpdateInstanceSSORequest,
   Autopilot,
   AutopilotTrigger,
   AutopilotRun,
@@ -640,6 +645,12 @@ import {
   EMPTY_SHARE_LINK,
   EMPTY_SHARE_LINK_INFO,
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
+  MemberImportSourceListSchema,
+  MemberImportCandidateListSchema,
+  ImportMembersResponseSchema,
+  EMPTY_IMPORT_MEMBERS_RESPONSE,
+  InstanceSSOSettingsSchema,
+  EMPTY_INSTANCE_SSO_SETTINGS,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
   type IssueView,
@@ -4283,6 +4294,57 @@ export class ApiClient {
   async leaveWorkspace(workspaceId: string): Promise<void> {
     await this.fetch(`/api/workspaces/${workspaceId}/leave`, {
       method: "POST",
+    });
+  }
+
+  // Instance single sign-on (instance admins only)
+  async getInstanceSSO(): Promise<InstanceSSOSettings> {
+    const raw = await this.fetch<unknown>("/api/instance/sso");
+    return parseWithFallback(raw, InstanceSSOSettingsSchema, EMPTY_INSTANCE_SSO_SETTINGS, {
+      endpoint: "GET /api/instance/sso",
+    });
+  }
+
+  async updateInstanceSSO(data: UpdateInstanceSSORequest): Promise<InstanceSSOSettings> {
+    const raw = await this.fetch<unknown>("/api/instance/sso", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, InstanceSSOSettingsSchema, EMPTY_INSTANCE_SSO_SETTINGS, {
+      endpoint: "PUT /api/instance/sso",
+    });
+  }
+
+  async testInstanceSSO(issuerUrl: string): Promise<void> {
+    await this.fetch("/api/instance/sso/test", {
+      method: "POST",
+      body: JSON.stringify({ issuer_url: issuerUrl }),
+    });
+  }
+
+  // Member import (direct add from another workspace the caller manages)
+  async listMemberImportSources(workspaceId: string): Promise<MemberImportSource[]> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/member-import/sources`);
+    return parseWithFallback(raw, MemberImportSourceListSchema, [], {
+      endpoint: "GET /api/workspaces/{id}/member-import/sources",
+    });
+  }
+
+  async listMemberImportCandidates(workspaceId: string, sourceWorkspaceId: string): Promise<MemberImportCandidate[]> {
+    const params = new URLSearchParams({ source_workspace_id: sourceWorkspaceId });
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/member-import/candidates?${params}`);
+    return parseWithFallback(raw, MemberImportCandidateListSchema, [], {
+      endpoint: "GET /api/workspaces/{id}/member-import/candidates",
+    });
+  }
+
+  async importMembers(workspaceId: string, data: { source_workspace_id: string; user_ids: string[] }): Promise<ImportMembersResult> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/member-import`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ImportMembersResponseSchema, EMPTY_IMPORT_MEMBERS_RESPONSE, {
+      endpoint: "POST /api/workspaces/{id}/member-import",
     });
   }
 
