@@ -944,7 +944,7 @@
           "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Envie o ID dele para support@multica.ai para cancelar a assinatura.",
           "workspace_id": "ID do espaço de trabalho",
           "subscription_active": "{{workspace}} seria excluído com sua conta, mas a assinatura dele ainda é renovada. Cancele a assinatura primeiro.",
-          "billing_check_failed": "Não foi possível confirmar que você não paga nenhuma assinatura de espaço de trabalho. Isso costuma ser temporário, então verifique novamente em instantes. Se continuar falhando, envie um e-mail para support@multica.ai.",
+          "billing_check_failed": "Não foi possível verificar as assinaturas de espaços de trabalho vinculadas à sua conta. Isso costuma ser temporário, então verifique novamente em instantes. Se continuar falhando, envie um e-mail para support@multica.ai.",
           "check_again": "Verificar novamente",
           "unknown": "Algo está impedindo a exclusão. Tente novamente mais tarde.",
           "open_members": "Membros",

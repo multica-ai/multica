@@ -934,7 +934,7 @@
           "billing_payer_unavailable": "더 이상 열 수 없는 워크스페이스의 구독을 결제하고 있습니다. 워크스페이스 ID를 support@multica.ai로 보내 구독 취소를 요청하세요.",
           "workspace_id": "워크스페이스 ID",
           "subscription_active": "{{workspace}}은(는) 계정과 함께 삭제되지만 구독이 계속 갱신됩니다. 먼저 구독을 취소하세요.",
-          "billing_check_failed": "결제 중인 워크스페이스 구독이 없는지 확인하지 못했습니다. 보통 일시적인 문제이니 잠시 후 다시 확인하세요. 계속 실패하면 support@multica.ai로 이메일을 보내세요.",
+          "billing_check_failed": "계정과 연결된 워크스페이스 구독을 확인하지 못했습니다. 보통 일시적인 문제이니 잠시 후 다시 확인하세요. 계속 실패하면 support@multica.ai로 이메일을 보내세요.",
           "check_again": "다시 확인",
           "unknown": "다른 이유로 삭제할 수 없습니다. 잠시 후 다시 시도하세요.",
           "open_members": "멤버",
