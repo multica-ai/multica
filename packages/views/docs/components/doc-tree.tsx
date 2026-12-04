@@ -81,6 +81,13 @@ type Item =
   | { kind: "doc"; item: DocSummary }
   | { kind: "folder"; item: DocFolder };
 
+/** A new folder under `parentId`, or a rename of `target`. */
+export type DocNameForm = {
+  kind: "doc" | "folder";
+  parentId: string | null;
+  target?: Item;
+};
+
 type RowMenu = ReturnType<typeof useRowMenu>;
 
 const ROW_ACTION_CLASS = cn(
@@ -200,40 +207,13 @@ export function DeleteDocDialog({
   );
 }
 
-export function DocTree() {
+// A new doc opens straight away, untitled; its page puts the caret in the
+// title, so naming it is just typing.
+export function useNewDoc() {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
-  const wsId = useWorkspaceId();
-  const { pathname, push } = useNavigation();
-  const tree = useQuery(docTreeOptions(wsId));
-  const prefetchDoc = usePrefetchDoc();
-  useWarmDocPage(tree.data?.docs[0]?.id);
+  const { push } = useNavigation();
   const createDoc = useCreateDoc();
-  const createFolder = useCreateDocFolder();
-  const renameFolder = useRenameDocFolder();
-  const updateDoc = useUpdateDoc();
-  const moveDoc = useMoveDoc();
-  const moveFolder = useMoveDocFolder();
-  const [dragged, setDragged] = useState<Item | null>(null);
-  // `undefined`: no drop target; `null`: the top level; otherwise a folder id.
-  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
-  const folders = useMemo(() => tree.data?.folders ?? [], [tree.data]);
-  const [form, setForm] = useState<{
-    kind: "doc" | "folder";
-    parentId: string | null;
-    target?: Item;
-  } | null>(null);
-  const [name, setName] = useState("");
-  const [moving, setMoving] = useState<MoveTarget | null>(null);
-  const [deleting, setDeleting] = useState<Item | null>(null);
-  const canDelete = useCanDeleteDoc();
-  const pending =
-    createDoc.isPending ||
-    createFolder.isPending ||
-    renameFolder.isPending ||
-    updateDoc.isPending;
-  // A new doc opens straight away, untitled; its page puts the caret in the
-  // title, so naming it is just typing.
   const newDoc = async (folderId: string | null) => {
     try {
       const doc = await createDoc.mutateAsync({ title: "", folderId });
@@ -244,6 +224,122 @@ export function DocTree() {
       );
     }
   };
+  return { newDoc, pending: createDoc.isPending };
+}
+
+export function DocNameDialog({
+  form,
+  onClose,
+}: {
+  form: DocNameForm | null;
+  onClose: () => void;
+}) {
+  const { t } = useT("docs");
+  const createFolder = useCreateDocFolder();
+  const renameFolder = useRenameDocFolder();
+  const updateDoc = useUpdateDoc();
+  const [name, setName] = useState("");
+  const [openedFor, setOpenedFor] = useState(form);
+  if (form !== openedFor) {
+    setOpenedFor(form);
+    if (form) setName(form.target?.item.title ?? "");
+  }
+  const pending =
+    createFolder.isPending || renameFolder.isPending || updateDoc.isPending;
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form || !name.trim()) return;
+    try {
+      if (form.target?.kind === "doc")
+        await updateDoc.mutateAsync({
+          id: form.target.item.id,
+          title: name.trim(),
+          baseRevision: form.target.item.revision,
+        });
+      else if (form.target?.kind === "folder")
+        await renameFolder.mutateAsync({
+          id: form.target.item.id,
+          title: name.trim(),
+        });
+      else
+        await createFolder.mutateAsync({
+          title: name.trim(),
+          parentId: form.parentId,
+        });
+      onClose();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t(($) => $.errors.save),
+      );
+    }
+  };
+  return (
+    <Dialog
+      open={!!form}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <DialogContent>
+        <form onSubmit={submit}>
+          <DialogHeader>
+            <DialogTitle>
+              {form?.target
+                ? t(($) => $.actions.rename)
+                : form?.kind === "folder"
+                  ? t(($) => $.actions.new_folder)
+                  : t(($) => $.actions.new_doc)}
+            </DialogTitle>
+          </DialogHeader>
+          <label className="my-4 block text-body">
+            {t(($) => $.editor.title_label)}
+            <Input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={form?.kind === "folder" ? 200 : 300}
+            />
+          </label>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onClose}
+            >
+              {t(($) => $.actions.cancel)}
+            </Button>
+            <Button type="submit" disabled={pending || !name.trim()}>
+              {form?.target
+                ? t(($) => $.actions.rename)
+                : t(($) => $.actions.new)}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DocTree() {
+  const { t } = useT("docs");
+  const p = useWorkspacePaths();
+  const wsId = useWorkspaceId();
+  const { pathname } = useNavigation();
+  const tree = useQuery(docTreeOptions(wsId));
+  const prefetchDoc = usePrefetchDoc();
+  useWarmDocPage(tree.data?.docs[0]?.id);
+  const { newDoc, pending: creatingDoc } = useNewDoc();
+  const moveDoc = useMoveDoc();
+  const moveFolder = useMoveDocFolder();
+  const [dragged, setDragged] = useState<Item | null>(null);
+  // `undefined`: no drop target; `null`: the top level; otherwise a folder id.
+  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
+  const folders = useMemo(() => tree.data?.folders ?? [], [tree.data]);
+  const [form, setForm] = useState<DocNameForm | null>(null);
+  const [moving, setMoving] = useState<MoveTarget | null>(null);
+  const [deleting, setDeleting] = useState<Item | null>(null);
+  const canDelete = useCanDeleteDoc();
   const dragProps = (item: Item) => ({
     draggable: true,
     onDragStart: (event: DragEvent) => {
@@ -305,37 +401,7 @@ export function DocTree() {
     kind: "doc" | "folder",
     parentId: string | null,
     target?: Item,
-  ) => {
-    setName(target?.item.title ?? "");
-    setForm({ kind, parentId, target });
-  };
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!form || !name.trim()) return;
-    try {
-      if (form.target?.kind === "doc")
-        await updateDoc.mutateAsync({
-          id: form.target.item.id,
-          title: name.trim(),
-          baseRevision: form.target.item.revision,
-        });
-      else if (form.target?.kind === "folder")
-        await renameFolder.mutateAsync({
-          id: form.target.item.id,
-          title: name.trim(),
-        });
-      else
-        await createFolder.mutateAsync({
-          title: name.trim(),
-          parentId: form.parentId,
-        });
-      setForm(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t(($) => $.errors.save),
-      );
-    }
-  };
+  ) => setForm({ kind, parentId, target });
   // Right-click opens the same menu at the cursor.
   const menu = (target: Item, rowMenu: RowMenu) => (
     <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
@@ -396,6 +462,9 @@ export function DocTree() {
       </DropdownMenuContent>
     </DropdownMenu>
   );
+  const isEmptyFolder = (id: string) =>
+    !folders.some((f) => f.parentId === id) &&
+    !tree.data?.docs.some((d) => d.folderId === id);
   // Nested rows hang off a connector on the folder icon's centre line
   // (`ml-5`), with their icons on the folder's label column: 1px border + 5px
   // + the row's 12px padding reaches the folder row's 12px + 16px icon + 10px
@@ -422,7 +491,7 @@ export function DocTree() {
                   aria-label={t(($) => $.tree.new_doc_in, { title: folder.title })}
                   title={t(($) => $.actions.new_doc)}
                   className={ROW_ACTION_CLASS}
-                  disabled={createDoc.isPending}
+                  disabled={creatingDoc}
                   onClick={() => void newDoc(folder.id)}
                 >
                   <Plus className="size-3.5" />
@@ -431,7 +500,13 @@ export function DocTree() {
               </>
             )}
           >
-            {branch(folder.id, new Set([...ancestors, folder.id]))}
+            {isEmptyFolder(folder.id) ? (
+              <p className={cn(PANEL_ROW_CLASS, "text-caption text-faint-foreground")}>
+                {t(($) => $.tree.empty_folder)}
+              </p>
+            ) : (
+              branch(folder.id, new Set([...ancestors, folder.id]))
+            )}
           </DocFolderItem>
         ))}
       {tree.data?.docs
@@ -514,50 +589,7 @@ export function DocTree() {
           )}
         </div>
       </PanelBody>
-      <Dialog
-        open={!!form}
-        onOpenChange={(open) => {
-          if (!open && !pending) setForm(null);
-        }}
-      >
-        <DialogContent>
-          <form onSubmit={submit}>
-            <DialogHeader>
-              <DialogTitle>
-                {form?.target
-                  ? t(($) => $.actions.rename)
-                  : form?.kind === "folder"
-                    ? t(($) => $.actions.new_folder)
-                    : t(($) => $.actions.new_doc)}
-              </DialogTitle>
-            </DialogHeader>
-            <label className="my-4 block text-body">
-              {t(($) => $.editor.title_label)}
-              <Input
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={form?.kind === "folder" ? 200 : 300}
-              />
-            </label>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setForm(null)}
-              >
-                {t(($) => $.actions.cancel)}
-              </Button>
-              <Button type="submit" disabled={pending || !name.trim()}>
-                {form?.target
-                  ? t(($) => $.actions.rename)
-                  : t(($) => $.actions.new)}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <DocNameDialog form={form} onClose={() => setForm(null)} />
       <MoveDialog
         target={moving}
         onOpenChange={(open) => {

@@ -6,6 +6,7 @@ import { configStore } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import type {
   AutopilotQuotaUsage,
+  Invitation,
   MemberLimit,
   StorageUsage,
   AppCallUsage,
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   previewPlanChange: vi.fn(),
   changePlan: vi.fn(),
   checkPlanChange: vi.fn(),
+  startTrial: vi.fn(),
   changePlanPending: false,
   refetch: vi.fn(),
   refetchSummary: vi.fn(),
@@ -42,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   refetchStorage: vi.fn(),
   appCallUsage: { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] } as AppCallUsage,
   members: [] as { user_id: string; name: string }[],
+  invitations: [] as Invitation[],
   prices: null as WorkspaceSubscriptionPrices | null,
   pricesLoading: false,
   pricesFetching: false,
@@ -96,6 +99,7 @@ const mocks = vi.hoisted(() => ({
       changePlan: false,
       checkPlanChange: false,
       purchaseAutopilotRuns: false,
+      startTrial: false,
     },
     autopilotAddon: null,
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
@@ -155,6 +159,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
   useReconcileWorkspaceSubscriptionSeats: () => ({
     mutateAsync: mocks.checkPlanChange,
+    isPending: false,
+  }),
+  useStartWorkspaceTrial: () => ({
+    mutateAsync: mocks.startTrial,
     isPending: false,
   }),
 }));
@@ -332,6 +340,7 @@ describe("BillingTab", () => {
         changePlan: false,
         checkPlanChange: false,
         purchaseAutopilotRuns: false,
+        startTrial: false,
       },
       autopilotAddon: null,
       planChange: null,
@@ -354,6 +363,7 @@ describe("BillingTab", () => {
     mocks.storageUsage = { action: "off", usedBytes: null, limitBytes: null, reached: null };
     mocks.appCallUsage = { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] };
     mocks.members = [];
+    mocks.invitations = [];
     mocks.useQuery.mockImplementation((options: unknown) => {
       const queryKey = (options as { queryKey?: readonly unknown[] }).queryKey;
       if (queryKey?.[0] === "workspace-storage-usage") {
@@ -364,6 +374,9 @@ describe("BillingTab", () => {
       }
       if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "members") {
         return { data: mocks.members, isPending: false, isError: false };
+      }
+      if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "invitations") {
+        return { data: mocks.invitations, isPending: false, isError: false };
       }
       if (queryKey?.[queryKey.length - 1] === "limit") {
         return { data: mocks.memberLimit, isPending: false, isError: false };
@@ -465,6 +478,19 @@ describe("BillingTab", () => {
 
   it("renders nothing and issues no query when the feature flag is absent", () => {
     configStore.getState().setFeatureFlags({});
+    // Nothing that rides on the subscription read either: no trial offer, no
+    // discount.
+    mocks.summary.availableActions.startTrial = true;
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      },
+    };
 
     const { container } = renderWithI18n(<BillingTab />);
 
@@ -516,6 +542,51 @@ describe("BillingTab", () => {
     expect(
       screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the launch discount on the yearly plans only while it lasts", async () => {
+    const user = userEvent.setup();
+    const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: endsAt.toISOString(),
+      },
+    };
+    const note = `20% off the first year when you subscribe before ${new Intl.DateTimeFormat("en", {
+      dateStyle: "long",
+    }).format(endsAt)}`;
+    const { unmount } = renderWithI18n(<BillingTab />);
+
+    const yearly = screen.getByRole("button", { name: /Yearly/ });
+    expect(yearly).toHaveTextContent("20% off");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    await user.click(yearly);
+    expect(screen.getAllByText(note)).toHaveLength(2);
+    unmount();
+
+    // A cached price list that outlives the window shows nothing.
+    mocks.prices = {
+      ...mocks.prices,
+      launchDiscount: { ...mocks.prices.launchDiscount!, endsAt: new Date(Date.now() - 1000).toISOString() },
+    };
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByRole("button", { name: "Yearly" })).not.toHaveTextContent("off");
+  });
+
+  it("offers a workspace that predates trials to start one", async () => {
+    const user = userEvent.setup();
+    mocks.summary.availableActions.startTrial = true;
+    mocks.startTrial.mockResolvedValue({});
+    renderWithI18n(<BillingTab />);
+
+    expect(screen.getByText("Try Business free")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start Business trial" }));
+    expect(mocks.startTrial).toHaveBeenCalledTimes(1);
   });
 
   it("formats Stripe minor units for decimal, zero-decimal, and special currencies", () => {
@@ -626,6 +697,36 @@ describe("BillingTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Estimated monthly total/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
+  });
+
+  it("counts pending member invitations in the seats Checkout will charge", async () => {
+    const user = userEvent.setup();
+    const invitation = (role: Invitation["role"], expiresInMs: number, id: string): Invitation => ({
+      id,
+      workspace_id: "workspace-1",
+      inviter_id: "user-1",
+      invitee_email: `${id}@example.com`,
+      invitee_user_id: null,
+      role,
+      status: "pending",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      expires_at: new Date(Date.now() + expiresInMs).toISOString(),
+    });
+    mocks.invitations = [
+      invitation("member", 60_000, "a"),
+      invitation("admin", 60_000, "b"),
+      invitation("guest", 60_000, "c"),
+      invitation("member", -60_000, "d"),
+    ];
+    renderWithI18n(<BillingTab />);
+
+    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Seats: 5.");
+    expect(dialog).toHaveTextContent("Pending invitations take a paid seat too (2 now).");
+    expect(dialog).not.toHaveTextContent("Current human members");
   });
 
   it("creates Checkout with a client idempotency key and opens Stripe externally", async () => {
@@ -1383,6 +1484,11 @@ describe("BillingTab", () => {
     expect(screen.getByText("$2.50")).toBeInTheDocument();
     expect(screen.getByText("$60.00")).toBeInTheDocument();
     expect(
+      screen.getByText(
+        "The renewal bills only the seats members and pending invitations hold then; seats nobody holds are not renewed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("button", { name: "Add 1 seat" }),
     ).toBeInTheDocument();
 
@@ -1891,6 +1997,7 @@ describe("BillingTab", () => {
     Object.assign(mocks.summary.availableActions, {
       checkout: false,
       purchaseAutopilotRuns: false,
+      startTrial: false,
     });
 
     renderWithI18n(<BillingTab />);

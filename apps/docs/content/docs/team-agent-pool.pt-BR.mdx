@@ -1,0 +1,90 @@
+---
+title: Compartilhar um pool de agentes com a equipe
+description: Como vários desenvolvedores compartilham um único pool de agentes de código com IA, controlam quem pode executar cada agente, repassam trabalho entre pessoas e agentes e acompanham o que cada agente está fazendo.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Este guia é voltado para equipes com vários desenvolvedores que querem compartilhar agentes de código com IA em vez de cada pessoa rodar o seu em um terminal isolado. Ele conecta recursos documentados em páginas separadas: [funções](/members-roles), [Acesso](/agents#permissions-and-access) de agentes, [compartilhamento de runtimes](/daemon-runtimes#private-and-public-runtimes), [squads](/squads) e [fluxos de trabalho](/workflows).
+
+Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tarefas. Qualquer tarefa pode ser atribuída a uma pessoa, a um agente ou a um squad; os agentes publicam o progresso em comentários, movem a tarefa para `in_review` quando concluem a entrega, e cada execução fica registrada na tarefa.
+
+## O que cada peça faz
+
+| O que sua equipe precisa | O que usar | Onde configurar |
+|---|---|---|
+| Ver todo o trabalho, humano e de agentes, em um só lugar | Um espaço de trabalho com visualizações de lista, quadro, tabela, Gantt e raias | [Tarefas](/issues) |
+| Decidir quem pertence ao espaço de trabalho e o que pode gerenciar | Funções: `owner`, `admin`, `member` e convidados com acesso restrito a projetos | [Membros e funções](/members-roles) |
+| Decidir quem pode executar um determinado agente | O Acesso do agente: **Somente eu**, **Todo o espaço de trabalho** ou **Pessoas específicas** | [Agentes](/agents#permissions-and-access) |
+| Compartilhar os computadores em que os agentes executam | Runtimes privados, públicos ou compartilhados com membros específicos | [Compartilhamento de runtimes](/daemon-runtimes#private-and-public-runtimes) |
+| Enviar o trabalho ao agente certo sem precisar escolher toda vez | Um squad, cujo agente líder roteia cada tarefa | [Squads](/squads) |
+| Passar trabalho de um agente para um revisor e vice-versa | Status de revisão, comentários e passagens de fluxo de trabalho | [Fluxos de trabalho](/workflows) |
+| Reutilizar os métodos da equipe entre agentes | Skills anexadas aos agentes | [Skills](/skills) |
+| Executar trabalho recorrente sem que ninguém precise iniciar manualmente | Automações por agendamento ou webhook | [Automações](/autopilots) |
+| Acompanhar custos e falhas | Relatórios de uso e erros por agente | [Análises](/analytics) |
+
+## Exemplo: uma equipe de engenharia com 10 pessoas
+
+As etapas abaixo configuram uma equipe de dez desenvolvedores compartilhando três agentes. Ajuste os nomes e quantidades à realidade da sua equipe.
+
+1. **Crie o espaço de trabalho e convide as pessoas.** Um `owner` ou `admin` convida os desenvolvedores como `member` e um ou dois líderes técnicos como `admin`. Um prestador de serviço que deva acompanhar apenas um projeto entra como [convidado](/members-roles#guests) com esse projeto compartilhado.
+2. **Conecte os computadores.** Cada desenvolvedor que quiser agentes na própria máquina abre o [Multica Desktop](/desktop-app), que registra o computador como um runtime. Para agentes dos quais toda a equipe depende, conecte uma máquina compartilhada, como uma VM na nuvem, usando `multica setup`, e peça ao proprietário do runtime para torná-lo público ou compartilhá-lo com membros específicos. Compartilhar um runtime permite que outras pessoas executem agentes ali; não compartilha o login da ferramenta de código com IA.
+3. **Crie os agentes compartilhados.** Por exemplo, um agente **Frontend** no Claude Code, um agente **Backend** no Codex e um agente **Reviewer** em outra ferramenta, todos no runtime compartilhado. Forneça instruções e as [skills](/skills) da equipe. Defina o Acesso como **Todo o espaço de trabalho** para agentes que qualquer pessoa possa usar e como **Pessoas específicas** para um agente que guarda credenciais sensíveis.
+4. **Adicione um squad.** Coloque os três agentes em um squad com um agente líder. As pessoas atribuem a tarefa ao squad, e o líder escolhe quem trabalha nela.
+5. **Configure a revisão.** Em um projeto, escolha um [fluxo de trabalho](/workflows) como **Entrega**: Desenvolvimento fica com um agente de engenharia, Revisão com o agente Reviewer e QA com um membro humano.
+6. **Comece a atribuir.** Os desenvolvedores registram tarefas e as atribuem a um agente, ao squad ou a um colega. Os agentes trabalham no runtime compartilhado e deixam os resultados em cada tarefa.
+
+Experimentos pessoais não atrapalham ninguém: um agente que um desenvolvedor mantém como **Somente eu** no próprio notebook não aparece nos seletores de nenhuma outra pessoa.
+
+## Como controlamos quais membros podem usar cada agente?
+
+Todo agente tem um proprietário e uma configuração de Acesso. O Acesso define quem pode executá-lo, ou seja, atribuir tarefas, mencionar com `@` ou conversar com ele no chat:
+
+| Acesso | Quem pode executar |
+|---|---|
+| **Somente eu** (padrão) | Apenas o proprietário do agente. |
+| **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
+| **Pessoas específicas** | O proprietário do agente e os membros selecionados. |
+
+Algumas regras importantes para equipes:
+
+- Usuários `owner` e `admin` do espaço de trabalho podem ver e gerenciar todos os agentes, mas não podem usar sua função para executar um agente ao qual não receberam acesso. Somente o proprietário do agente pode alterar o Acesso.
+- Convidados não podem executar nem mencionar agentes com `@`.
+- O seletor de responsável e o menu de menção com `@` listam apenas os agentes que a pessoa pode executar.
+- Um squad não amplia o acesso: para atribuir ou mencionar um squad com `@`, a pessoa precisa ter permissão para executar o líder dele.
+- Remover um membro limpa as permissões que ele possuía nas listas de Acesso de outros agentes.
+- Credenciais nas variáveis de ambiente de um agente só podem ser desbloqueadas por `owner` e `admin` do espaço de trabalho, e toda leitura é auditada. Consulte [Variáveis de ambiente e credenciais](/agents-create#environment-variables-and-credentials).
+- Para permitir que a equipe execute um agente compartilhado sem expor argumentos de comandos ou conteúdos de arquivos nos logs de execução, ative **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução** do agente, para que somente o proprietário do agente e `owner` e `admin` do espaço de trabalho vejam as entradas e saídas de ferramentas. Consulte [Permissões e acesso](/agents#permissions-and-access).
+
+Projetos privados adicionam uma segunda camada de proteção. Um projeto privado só é visível para quem está em sua lista de membros, e uma execução de agente só consegue acessá-lo quando tanto a pessoa que iniciou a execução quanto o proprietário do agente estão nessa lista. Consulte [Projetos privados](/projects#private-projects).
+
+## Como pessoas e agentes repassam trabalho entre si?
+
+Atribuições e comentários conduzem a passagem de trabalho, e a tarefa preserva o contexto entre as etapas:
+
+1. **O agente escreve o código.** Atribua a tarefa a um agente. Ele muda o status para `in_progress` ao começar, comenta durante o andamento e altera para `in_review` quando entrega, normalmente com um pull request.
+2. **Um colega revisa.** O revisor lê o registro de execução e o PR vinculado na tarefa. Com a [integração com o GitHub](/github-integration), a tarefa mostra o estado do PR, resultados de CI e conflitos.
+3. **Um agente corrige os comentários da revisão.** O revisor responde na tarefa e menciona o agente com `@` — ou outro agente — indicando o que ajustar. O agente mencionado assume a mesma tarefa com toda a discussão. Se ele ainda estiver trabalhando, a resposta pode [entrar na execução atual](/mentioning-agents#steer-a-running-agent).
+4. **O trabalho é encerrado.** Por padrão, agentes param em `in_review`; o status `done` fica a cargo de uma pessoa ou da integração com o GitHub, que por padrão move a tarefa para `done` assim que todos os PRs vinculados são mesclados.
+
+Para tornar as etapas fixas em vez de improvisadas, use um [fluxo de trabalho](/workflows). Cada status pode entregar a tarefa a um agente ou a um membro, com instruções para aquela etapa, além de **Ao concluir, mover para** e **Se rejeitado, devolver para**. Mover uma tarefa para Revisão passa então a entregá-la ao agente revisor, e uma rejeição a devolve para Desenvolvimento.
+
+## Como todos veem em que cada agente está trabalhando?
+
+- A visualização **Trabalhando** na barra lateral lista as tarefas em que algum agente está executando neste momento em todo o espaço de trabalho.
+- A lista de agentes mostra a disponibilidade de cada agente, vinda do runtime, e a carga de trabalho: trabalhando, na fila ou ocioso.
+- Cada tarefa mantém o registro de execução de todas as execuções: chamadas de ferramentas, comandos e erros, com marcações de horário. Consulte [Execuções](/tasks).
+- A [caixa de entrada](/inbox) avisa as pessoas quando uma tarefa é atribuída a elas, quando um agente as menciona com `@` ou comenta em uma tarefa que elas acompanham, e quando uma execução falha, sem listar cada etapa interna.
+- [Análises](/analytics) mostra custo, tokens, tempo de execução e execuções com falha do espaço de trabalho, com ranking por agente e motivos das falhas.
+
+<Callout type="info">
+Um membro comum não vê os agentes **Somente eu** de outras pessoas. O uso desses agentes aparece em Análises sob **Outros agentes**, sem exibir nomes.
+</Callout>
+
+## Relacionados
+
+- [Multica vs Linear e Jira](/compare/linear-jira) — quando uma equipe deve manter seu rastreador atual e quando migrar o trabalho de agentes para o Multica.
+- [Membros e funções](/members-roles) — convites, convidados e alterações de função.
+- [Agentes](/agents) — configuração de agentes e regras completas de Acesso.
+- [Squads](/squads) — como o líder roteia o trabalho e quando ele é acordado.
+- [Fluxos de trabalho](/workflows) — defina etapas fixas e passagens de responsabilidade para um projeto.

@@ -8,7 +8,7 @@
  * edges, and the column widths on the `<table>` itself.
  *
  * The table keeps the browser's automatic layout while its columns fit (see
- * `overflowWidths` for when they do not). A viewer's first drag pins every
+ * `fitTables` for when they do not). A viewer's first drag pins every
  * column at the width it renders at and switches to fixed layout, so only the
  * dragged column moves. Those widths are the viewer's own (see
  * `writeColumnWidths`) and never touch the content.
@@ -29,7 +29,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { ExtraProps } from "react-markdown";
 import { Maximize2, RotateCcw } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -88,41 +88,44 @@ function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
   return Array.from(table.rows[0]?.cells ?? []);
 }
 
-// Each column's min-content and max-content width, read with the table's own
-// sizing lifted and restored within the same task, so the browser paints only
-// the restored layout. Only the <table> and its <col>s are touched: in the
+type ContentSize = "min-content" | "max-content";
+
+// Lays the table out at `size` with its own sizing lifted, and returns what
+// puts the sizing back. Only the <table> and its <col>s are touched: in the
 // editor, a style written to a cell would reach ProseMirror as an edit.
-function measureColumns(
-  table: HTMLTableElement,
-  available?: number,
-): { min: number[]; max: number[] } {
+function liftSizing(table: HTMLTableElement, size: ContentSize): () => void {
   const { style } = table;
   const saved = { layout: style.tableLayout, width: style.width, minWidth: style.minWidth };
   const fixed = table.hasAttribute("data-column-widths");
   const cols = Array.from(table.querySelectorAll<HTMLElement>("colgroup > col"));
   const colWidths = cols.map((col) => col.style.width);
-  const read = () => headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width));
 
   if (fixed) table.removeAttribute("data-column-widths");
   for (const col of cols) col.style.width = "";
   style.tableLayout = "auto";
   style.minWidth = "0";
-  style.width = "min-content";
-  const min = read();
-  let max: number[] = [];
-  if (available === undefined || sum(min) > available) {
-    style.width = "max-content";
-    max = read();
-  }
+  style.width = size;
+  return () => {
+    style.tableLayout = saved.layout;
+    style.width = saved.width;
+    style.minWidth = saved.minWidth;
+    cols.forEach((col, i) => {
+      col.style.width = colWidths[i] ?? "";
+    });
+    if (fixed) table.setAttribute("data-column-widths", "");
+  };
+}
 
-  style.tableLayout = saved.layout;
-  style.width = saved.width;
-  style.minWidth = saved.minWidth;
-  cols.forEach((col, i) => {
-    col.style.width = colWidths[i] ?? "";
-  });
-  if (fixed) table.setAttribute("data-column-widths", "");
-  return { min, max };
+// Each table's column widths at `size`. Every table is lifted before any is
+// read and restored once all are read, within the same task: one forced layout
+// however many tables, and the browser paints only the restored layout.
+function measureColumns(tables: HTMLTableElement[], size: ContentSize): number[][] {
+  const restores = tables.map((table) => liftSizing(table, size));
+  const widths = tables.map((table) =>
+    headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width)),
+  );
+  for (const restore of restores) restore();
+  return widths;
 }
 
 // The browser's automatic layout reads well while the columns' minimums fit.
@@ -132,10 +135,122 @@ function measureColumns(
 // cannot claim the table, and the table scrolls.
 const PREFERRED_MAX_COLUMN_WIDTH = 320;
 
-function overflowWidths(table: HTMLTableElement, available: number): number[] | null {
-  const { min, max } = measureColumns(table, available);
-  if (min.length === 0 || sum(min) <= available) return null;
-  return min.map((least, i) => Math.max(least, Math.min(max[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)));
+interface TableFit {
+  wrapper: HTMLElement;
+  table: HTMLTableElement;
+  apply: (widths: number[] | null) => void;
+  /** The cells' font and padding the widths below were measured with. */
+  basis: string | null;
+  min: number[] | null;
+  max: number[] | null;
+  fittedAt: number;
+}
+
+// Besides the content, what a column's content width depends on: the cells'
+// font and padding, which the appearance settings change.
+function measureBasis(table: HTMLTableElement): string {
+  return [table.rows[0]?.cells[0], table.rows[1]?.cells[0]]
+    .map((cell) => {
+      if (!cell) return "";
+      const style = getComputedStyle(cell);
+      return [style.fontFamily, style.fontSize, style.fontWeight, style.paddingLeft, style.paddingRight].join(" ");
+    })
+    .join("|");
+}
+
+// A column's min- and max-content widths come from its content, not from the
+// space around the table, so they are kept between fits (max only once the
+// columns overflow) and a change of width only compares numbers. A width
+// change reaches every table in a document in the same frame, so the tables
+// are fitted together: every width and basis is read first, and the tables
+// that need measuring are measured in one pass.
+function fitTables(fits: Iterable<TableFit>) {
+  const due: [TableFit, number][] = [];
+  for (const fit of fits) {
+    const available = fit.wrapper.clientWidth;
+    // A hidden table has no layout to measure; it fits once it shows.
+    if (available === 0) continue;
+    const basis = measureBasis(fit.table);
+    if (basis !== fit.basis) {
+      fit.basis = basis;
+      fit.min = fit.max = null;
+    } else if (available === fit.fittedAt) {
+      continue;
+    }
+    due.push([fit, available]);
+  }
+  const measure = (pending: [TableFit, number][], size: ContentSize, keep: (fit: TableFit, widths: number[]) => void) => {
+    if (pending.length === 0) return;
+    measureColumns(
+      pending.map(([fit]) => fit.table),
+      size,
+    ).forEach((widths, i) => keep(pending[i]![0], widths));
+  };
+  // Rows the editor has yet to hand over leave nothing to keep.
+  measure(
+    due.filter(([fit]) => !fit.min?.length),
+    "min-content",
+    (fit, widths) => (fit.min = widths),
+  );
+  const overflows = ([fit, available]: [TableFit, number]) => !!fit.min?.length && sum(fit.min) > available;
+  measure(
+    due.filter((entry) => overflows(entry) && !entry[0].max),
+    "max-content",
+    (fit, widths) => (fit.max = widths),
+  );
+  for (const entry of due) {
+    const [fit, available] = entry;
+    fit.fittedAt = available;
+    const { min, max } = fit;
+    fit.apply(
+      overflows(entry) && min && max
+        ? min.map((least, i) => Math.max(least, Math.min(max[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)))
+        : null,
+    );
+  }
+}
+
+// One observer for every table, so a width change is fitted in one callback.
+// A table is fitted first when the observer reports it, not while it mounts:
+// a document's tables mount one after another, and a fit read in between
+// laid the whole document out once per table. The observer reports every new
+// table in one callback, after layout and before paint, and that first fit is
+// rendered at once, so no table paints before it is fitted.
+const tableFits = new Map<Element, TableFit>();
+let fitObserver: ResizeObserver | null = null;
+let awaitedFonts: Promise<unknown> | null = null;
+
+function watchFit(fit: TableFit): () => void {
+  tableFits.set(fit.wrapper, fit);
+  if (typeof ResizeObserver !== "undefined") {
+    fitObserver ??= new ResizeObserver((entries) => {
+      const fits = entries.flatMap((entry) => tableFits.get(entry.target) ?? []);
+      if (fits.some((watched) => watched.fittedAt < 0)) flushSync(() => fitTables(fits));
+      else fitTables(fits);
+    });
+    fitObserver.observe(fit.wrapper);
+  } else {
+    fitTables([fit]);
+  }
+  // Content widths change when a web font replaces its fallback. Once the
+  // fonts have loaded, `ready` resolves at once and a second measure of every
+  // table would only repeat the first.
+  const fonts = typeof document === "undefined" ? undefined : document.fonts;
+  if (fonts && fonts.status !== "loaded" && awaitedFonts !== fonts.ready) {
+    const ready = (awaitedFonts = fonts.ready);
+    void ready.then(() => {
+      for (const watched of tableFits.values()) watched.basis = null;
+      fitTables(tableFits.values());
+    });
+  }
+  return () => {
+    tableFits.delete(fit.wrapper);
+    fitObserver?.unobserve(fit.wrapper);
+    if (tableFits.size === 0) {
+      fitObserver?.disconnect();
+      fitObserver = null;
+    }
+  };
 }
 
 interface ColumnEdges {
@@ -232,31 +347,16 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const wrapper = wrapperRef.current;
     const table = tableRef.current;
     if (!wrapper || !table || widths) return;
-    let measuredAt = -1;
-    let active = true;
-    const fit = () => {
-      const available = wrapper.clientWidth;
-      if (!active || available === measuredAt) return;
-      measuredAt = available;
-      const next = overflowWidths(table, available);
-      setAutoWidths((prev) => (sameWidths(prev, next) ? prev : next));
+    const fit: TableFit = {
+      wrapper,
+      table,
+      apply: (next) => setAutoWidths((prev) => (sameWidths(prev, next) ? prev : next)),
+      basis: null,
+      min: null,
+      max: null,
+      fittedAt: -1,
     };
-    fit();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
-    observer?.observe(wrapper);
-    // Content widths change when a web font replaces its fallback. Once the
-    // fonts have loaded, `ready` resolves at once and a second measure of every
-    // table would only repeat the first.
-    if (document.fonts && document.fonts.status !== "loaded") {
-      void document.fonts.ready.then(() => {
-        measuredAt = -1;
-        fit();
-      });
-    }
-    return () => {
-      active = false;
-      observer?.disconnect();
-    };
+    return watchFit(fit);
   }, [widths, model]);
 
   const userWidths = widths?.length === columnCount ? widths : null;
@@ -271,7 +371,14 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const next = measureEdges(wrapper, table);
     setEdges((prev) => (sameEdges(prev, next) ? prev : next));
   }, []);
-  useLayoutEffect(syncEdges, [syncEdges, columnWidths, model]);
+  // A mounting table leaves its first read to its observer below, which
+  // reports once the document is laid out; read here, every table mounting
+  // with a document would lay it out again.
+  const edgesObserved = useRef(false);
+  useLayoutEffect(() => {
+    if (edgesObserved.current || typeof ResizeObserver === "undefined") syncEdges();
+    edgesObserved.current = true;
+  }, [syncEdges, columnWidths, model]);
   useEffect(() => {
     const table = tableRef.current;
     if (!table || typeof ResizeObserver === "undefined") return;
@@ -369,7 +476,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
         const index = columnOf(handle);
         if (!table || index < 0) return;
         const base = baseWidths();
-        const widest = measureColumns(table).max[index] ?? 0;
+        const widest = measureColumns([table], "max-content")[0]?.[index] ?? 0;
         if (widest > 0) {
           commit(base.map((w, i) => (i === index ? clampWidth(widest, MAX_AUTO_FIT_WIDTH) : w)));
         }

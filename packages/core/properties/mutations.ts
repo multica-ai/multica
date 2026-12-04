@@ -8,6 +8,7 @@ import {
   onIssuePropertiesChanged,
   patchIssueProperties,
 } from "../issues/ws-updaters";
+import { flushIssueProjectionRefresh } from "../issues/projection-refresh";
 import { findIssueLocation } from "../issues/cache-helpers";
 import type { IssueFlatCache } from "../issues/cache-coordinator";
 import type {
@@ -134,6 +135,7 @@ export function useSetIssueProperty() {
     },
     onSuccess: (data, { issueId }) => {
       onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {}, data.issue_revision);
+      flushIssueProjectionRefresh(qc, wsId);
     },
     onSettled: (_data, _err, { issueId }) => {
       settleIssuePropertyCaches(qc, wsId, issueId);
@@ -165,6 +167,7 @@ export function useUnsetIssueProperty() {
     },
     onSuccess: (data, { issueId }) => {
       onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {}, data.issue_revision);
+      flushIssueProjectionRefresh(qc, wsId);
     },
     onSettled: (_data, _err, { issueId }) => {
       settleIssuePropertyCaches(qc, wsId, issueId);

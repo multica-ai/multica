@@ -1262,3 +1262,53 @@ describe("IssueSurface — guest create affordances (MUL-9420)", () => {
     expect(screen.queryByRole("button", { name: "list.add_issue_tooltip" })).toBeNull();
   });
 });
+
+describe("IssueSurface — date presets", () => {
+  const rowRequests: IssueTableRowsRequest[] = [];
+
+  beforeEach(() => {
+    mockWsId.current = "ws-1";
+    rowRequests.length = 0;
+    const listIssues = vi.fn(() => Promise.resolve({ issues: [], total: 0 }));
+    const tableMethods = statusTableMethodsFromLegacy(listIssues);
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues,
+      ...tableMethods,
+      listIssueTableRows: vi.fn((request: IssueTableRowsRequest) => {
+        rowRequests.push(request);
+        return tableMethods.listIssueTableRows(request);
+      }),
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getChildIssueProgress: vi.fn(() => never()),
+    } as unknown as ApiClient);
+    pruneIssueSurfaceViewStates([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    pruneIssueSurfaceViewStates([]);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("lists a saved Today against the viewer's current day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 2, 9, 30));
+    const store = getIssueSurfaceViewStore("project:p1");
+    act(() => store.getState().setDateFilter({ field: "created_at", preset: "today" }));
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}>{projectSurface("p1")}</QueryClientProvider>);
+
+    await waitFor(() => expect(rowRequests.length).toBeGreaterThan(0));
+    expect(rowRequests.every((request) => request.query.filters.date !== undefined)).toBe(true);
+    expect(rowRequests[0]!.query.filters.date).toEqual({
+      field: "created_at",
+      start: new Date(2026, 11, 2).toISOString(),
+      end: new Date(2026, 11, 3).toISOString(),
+    });
+    qc.clear();
+  });
+});

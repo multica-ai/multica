@@ -3,11 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { configStore } from "@multica/core/config";
-import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
+import {
+  BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  WORKSPACE_GUESTS_FLAG,
+} from "@multica/core/feature-flags";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
 const mockRevokeInvitation = vi.hoisted(() => vi.fn());
+const mockUpdateMember = vi.hoisted(() => vi.fn());
 // The URL the settings router holds; `setSearch` stands in for navigation.
 const url = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -30,6 +34,9 @@ const data = vi.hoisted(() => ({
   shareLinks: [] as Array<Record<string, unknown>>,
   summary: null as Record<string, unknown> | null,
   memberLimit: null as Record<string, unknown> | null,
+  guestLimit: null as Record<string, unknown> | null,
+  features: null as Record<string, unknown> | null,
+  projects: [] as Array<Record<string, unknown>>,
   invitationsLoaded: true,
 }));
 const mockInvalidateQueries = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -38,6 +45,8 @@ vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(opts: T) => opts,
   useQuery: (opts: { queryKey: unknown[] }) => {
     const key = JSON.stringify(opts.queryKey);
+    if (key.includes('"guest-limit"')) return { data: data.guestLimit };
+    if (key.includes("workspace-features")) return { data: data.features ?? data.summary };
     if (key.includes('"limit"')) return { data: data.memberLimit };
     if (key.includes("invitations")) {
       return data.invitationsLoaded
@@ -46,7 +55,7 @@ vi.mock("@tanstack/react-query", () => ({
     }
     if (key.includes("share-links")) return { data: data.shareLinks };
     if (key.includes("members")) return { data: data.members, isSuccess: true };
-    if (key.includes("projects")) return { data: [] };
+    if (key.includes("projects")) return { data: data.projects };
     return { data: data.summary };
   },
   useQueryClient: () => ({
@@ -68,7 +77,11 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: { createMember: mockCreateMember, revokeInvitation: mockRevokeInvitation },
+  api: {
+    createMember: mockCreateMember,
+    revokeInvitation: mockRevokeInvitation,
+    updateMember: mockUpdateMember,
+  },
 }));
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "user-1" } };
@@ -120,6 +133,7 @@ beforeEach(() => {
   // leak into the next.
   mockCreateMember.mockReset();
   mockRevokeInvitation.mockReset();
+  mockUpdateMember.mockReset();
   url.set("tab=members");
   data.members = [
     member("user-1", "Ada Lovelace", "owner"),
@@ -143,6 +157,9 @@ beforeEach(() => {
   data.shareLinks = [];
   data.summary = null;
   data.memberLimit = null;
+  data.guestLimit = null;
+  data.features = null;
+  data.projects = [];
   data.invitationsLoaded = true;
   localStorage.clear();
   configStore.getState().setFeatureFlags({});
@@ -261,6 +278,25 @@ describe("MembersTab", () => {
     expect(screen.getByRole("link", { name: "Manage seats" })).toHaveAttribute(
       "href",
       "/acme/settings?tab=billing",
+    );
+  });
+
+  it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {
+    configStore
+      .getState()
+      .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    data.summary = {
+      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      seatCapacity: { used: 3, reserved: 1, purchased: 5 },
+    };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
     );
   });
 
@@ -468,6 +504,175 @@ describe("MembersTab", () => {
       );
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: LIMIT_KEY });
       expect(screen.getByRole("dialog", { name: "Invite member" })).toBeInTheDocument();
+    });
+  });
+
+  describe("guest limit", () => {
+    const GUEST_LIMIT_KEY = ["workspaces", "ws-1", "members", "guest-limit"];
+    const enableGuests = (billing = true) =>
+      configStore.getState().setFeatureFlags({
+        [WORKSPACE_GUESTS_FLAG]: true,
+        ...(billing ? { [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true } : {}),
+      });
+    const openGuestInvite = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole("button", { name: "Invite member" }));
+      const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+      await user.type(within(dialog).getByRole("textbox", { name: "Email" }), "guest@partner.dev");
+      await user.click(within(dialog).getByRole("radio", { name: /^Guest/ }));
+      await user.click(within(dialog).getByRole("button", { name: "Add project..." }));
+      await user.click(await screen.findByRole("menuitem", { name: /Launch/ }));
+      return dialog;
+    };
+
+    beforeEach(() => {
+      data.projects = [{ id: "p-1", title: "Launch", icon: null, archived_at: null }];
+    });
+
+    it("marks guests as a paid option instead of a free one when the plan has none", async () => {
+      enableGuests();
+      data.features = { features: { guests: "locked" }, limits: { dashboardHistoryDays: null } };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Invite member" }));
+      const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+      const guest = within(dialog).getByRole("radio", { name: /^Guest/ });
+      expect(guest).toHaveAccessibleName(expect.stringContaining("Pro and Business"));
+      expect(within(dialog).queryByText("Free · no seat")).toBeNull();
+    });
+
+    it("refuses a guest invitation once an enforced limit is full and points to Billing", async () => {
+      enableGuests();
+      data.guestLimit = { action: "enforce", limit: 10, guests: 8, pendingInvitations: 2 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openGuestInvite(user);
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).toHaveTextContent("Guest limit reached");
+      expect(alert).toHaveTextContent("This workspace has reached its limit of 10 guests");
+      expect(within(dialog).getByText("10 / 10 guests")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Invite guest" })).toBeDisabled();
+
+      await user.click(within(alert).getByRole("button", { name: "Open Billing" }));
+      expect(new URLSearchParams(url.get()).get("tab")).toBe("billing");
+      expect(mockCreateMember).not.toHaveBeenCalled();
+    });
+
+    it("leaves member invitations alone when only the guest limit is full", async () => {
+      enableGuests();
+      data.guestLimit = { action: "enforce", limit: 10, guests: 10, pendingInvitations: 0 };
+      mockCreateMember.mockResolvedValue({});
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Invite member" }));
+      const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+      await user.type(within(dialog).getByRole("textbox", { name: "Email" }), "new@acme.dev");
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      expect(within(dialog).queryByText(/guests$/)).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Invite" }));
+      await waitFor(() => expect(mockCreateMember).toHaveBeenCalled());
+    });
+
+    it("shows the usage and lets a guest in while the limit has room", async () => {
+      enableGuests();
+      data.guestLimit = { action: "enforce", limit: 10, guests: 7, pendingInvitations: 1 };
+      mockCreateMember.mockResolvedValue({});
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByText("8 / 10 guests")).toBeInTheDocument();
+      const dialog = await openGuestInvite(user);
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      expect(within(dialog).getByText("8 / 10 guests")).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Invite guest" }));
+
+      await waitFor(() =>
+        expect(mockCreateMember).toHaveBeenCalledWith("ws-1", {
+          email: "guest@partner.dev",
+          role: "guest",
+          project_ids: ["p-1"],
+        }),
+      );
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
+    });
+
+    it("only explains how to free a slot when Billing is off", async () => {
+      enableGuests(false);
+      data.guestLimit = { action: "enforce", limit: 10, guests: 10, pendingInvitations: 0 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openGuestInvite(user);
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Revoke a pending guest invitation or remove a guest to free a slot.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Open Billing" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Invite guest" })).toBeDisabled();
+    });
+
+    it("stays out of the way while the limit is only observed", async () => {
+      enableGuests();
+      data.guestLimit = { action: "observe", limit: 10, guests: 12, pendingInvitations: 0 };
+      mockCreateMember.mockResolvedValue({});
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openGuestInvite(user);
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      expect(within(dialog).queryByText(/guests$/)).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Invite guest" }));
+      await waitFor(() => expect(mockCreateMember).toHaveBeenCalled());
+    });
+
+    it("refetches the limit when the server refuses a guest past it", async () => {
+      enableGuests();
+      mockCreateMember.mockRejectedValue(
+        new ApiError("full", 403, "Forbidden", { code: "guest_limit_reached" }),
+      );
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openGuestInvite(user);
+      await user.click(within(dialog).getByRole("button", { name: "Invite guest" }));
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+        ),
+      );
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
+      expect(screen.getByRole("dialog", { name: "Invite member" })).toBeInTheDocument();
+    });
+
+    it("explains a make-guest the limit refuses", async () => {
+      enableGuests();
+      mockUpdateMember.mockRejectedValue(
+        new ApiError("full", 403, "Forbidden", { code: "guest_limit_reached" }),
+      );
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+      await user.click(await screen.findByRole("menuitem", { name: /Guest/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Make Alan Turing a guest?" });
+      await user.click(within(dialog).getByRole("button", { name: "Add project..." }));
+      await user.click(await screen.findByRole("menuitem", { name: /Launch/ }));
+      await user.click(within(dialog).getByRole("button", { name: "Make guest" }));
+
+      await waitFor(() =>
+        expect(mockUpdateMember).toHaveBeenCalledWith("ws-1", "m-user-3", {
+          role: "guest",
+          project_ids: ["p-1"],
+        }),
+      );
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+        ),
+      );
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
     });
   });
 

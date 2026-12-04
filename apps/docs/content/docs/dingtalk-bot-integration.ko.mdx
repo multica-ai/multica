@@ -114,7 +114,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 openssl rand -base64 32
 ```
 
-API 서비스를 재시작한 뒤 DingTalk에 연결하세요. 이 키는 계속 보관해야 합니다. 키를 바꾸거나 잃으면 기존 토큰을 복호화할 수 없어 다시 연결해야 합니다.
+API 서비스를 재시작한 뒤 DingTalk에 연결하세요. 이 키는 계속 보관해야 합니다. 키를 잃거나 바로 교체하면 기존 토큰을 복호화할 수 없어 다시 연결해야 합니다. 기존 연결을 끊지 않고 키를 순환하려면 이전 키를 `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS`에 설정한 뒤 `server/cmd/rekey_secrets`로 저장된 레코드를 다시 암호화하세요. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
 
 계정 연결 링크는 `MULTICA_APP_URL`을 사용하고, 설정하지 않으면 `FRONTEND_ORIGIN`으로 대체합니다. 멤버가 접근할 수 있는 Multica 주소여야 합니다.
 

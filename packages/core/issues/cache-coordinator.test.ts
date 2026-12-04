@@ -7,6 +7,7 @@ import {
   rollbackIssueChange,
   type IssueFlatCache,
 } from "./cache-coordinator";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { issueChangedDims } from "./surface/membership";
 import { issueKeys, type IssueSortParam } from "./queries";
 import { inboxKeys } from "../inbox/queries";
@@ -103,9 +104,6 @@ const flatLastActivityKey = issueKeys.flat(
   {},
   lastActivitySort,
 );
-const assigneeGroupsLastActivityKey = issueKeys.assigneeGroups(WS_ID, {
-  ...lastActivitySort,
-});
 const tableLastActivityKey = issueKeys.tableRows(
   WS_ID,
   {
@@ -118,17 +116,6 @@ const tableLastActivityKey = issueKeys.tableRows(
   false,
   null,
 );
-// Assignee-grouped boards fold the sort into their filter bag
-// (issueAssigneeGroupsOptions does `{ ...filter, ...sort }`).
-const assigneeGroupsUpdatedKey = issueKeys.assigneeGroups(WS_ID, {
-  ...updatedSort,
-});
-const assigneeGroupsPositionKey = issueKeys.assigneeGroups(WS_ID, {
-  sort_by: "position",
-});
-const myAssigneeGroupsUpdatedKey = issueKeys.myAssigneeGroups(WS_ID, "all", {
-  ...updatedSort,
-});
 
 function makeIssue(idx: number, overrides: Partial<Issue> = {}): Issue {
   return {
@@ -522,6 +509,49 @@ describe("applyIssueChange", () => {
     ).toBe("low");
   });
 
+  it("title change patches and rolls back both Inbox projections", () => {
+    const active = {
+      id: "inbox-active",
+      workspace_id: WS_ID,
+      recipient_type: "member" as const,
+      recipient_id: "me",
+      actor_type: "member" as const,
+      actor_id: "bob",
+      type: "new_comment" as const,
+      severity: "info" as const,
+      issue_id: "issue-1",
+      title: "Before rename",
+      issue_title: "Before rename",
+      body: null,
+      issue_status: "todo" as const,
+      read: false,
+      archived: false,
+      created_at: "2025-01-01T00:00:00Z",
+      details: null,
+    } satisfies InboxItem;
+    const archived = { ...active, id: "inbox-archived", archived: true } satisfies InboxItem;
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [active]);
+    qc.setQueryData<InboxItem[]>(inboxKeys.archived(WS_ID), [archived]);
+
+    const patch = { title: "After rename" };
+    const result = applyIssueChange(qc, WS_ID, "issue-1", patch, {
+      changed: issueChangedDims(patch, issue()),
+      baseIssue: issue(),
+    });
+
+    for (const key of [inboxKeys.list(WS_ID), inboxKeys.archived(WS_ID)]) {
+      const row = qc.getQueryData<InboxItem[]>(key)?.[0];
+      expect(row?.issue_title).toBe("After rename");
+      // The stored snapshot is left as the server wrote it.
+      expect(row?.title).toBe("Before rename");
+    }
+
+    rollbackIssueChange(qc, WS_ID, "issue-1", result);
+    for (const key of [inboxKeys.list(WS_ID), inboxKeys.archived(WS_ID)]) {
+      expect(qc.getQueryData<InboxItem[]>(key)?.[0]?.issue_title).toBe("Before rename");
+    }
+  });
+
   it("off-window leave: decrements the old status bucket total without a refetch", () => {
     // The card is beyond My-Assigned's loaded window; reassigning it to bob
     // means the list's todo total counted it and must lose one.
@@ -696,21 +726,6 @@ describe("applyIssueChange", () => {
     expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, "issue-1"))).toEqual(issue());
     expect(qc.getQueryData<InboxItem[]>(inboxKey)).toEqual([]);
   });
-
-  it("skips grouped caches living under the same key prefixes", () => {
-    // myAssigneeGroups lives under the myAll prefix but has no byStatus shape.
-    const groupedKey = issueKeys.myAssigneeGroups(WS_ID, "assigned", {});
-    const grouped = { groups: [] };
-    qc.setQueryData(groupedKey, grouped);
-
-    const patch = { status: "in_progress" as const };
-    const result = applyIssueChange(qc, WS_ID, "issue-1", patch, {
-      changed: issueChangedDims(patch),
-    });
-
-    expect(qc.getQueryData(groupedKey)).toBe(grouped);
-    expect(result.staleKeys.map(hashKey)).not.toContain(hashKey(groupedKey));
-  });
 });
 
 describe("invalidateUpdatedAtSortedIssueLists", () => {
@@ -748,24 +763,6 @@ describe("invalidateUpdatedAtSortedIssueLists", () => {
     expect(qc.getQueryState(flatKey)?.isInvalidated).toBe(false);
   });
 
-  it("invalidates updated_at-sorted assignee-grouped boards (workspace + My Issues)", () => {
-    // Grouped boards carry the sort inside their filter bag, not a standalone
-    // sort key — they must still re-sort under "Updated date".
-    qc.setQueryData(assigneeGroupsUpdatedKey, { groups: [] });
-    qc.setQueryData(myAssigneeGroupsUpdatedKey, { groups: [] });
-    qc.setQueryData(assigneeGroupsPositionKey, { groups: [] });
-
-    invalidateUpdatedAtSortedIssueLists(qc, WS_ID);
-
-    expect(qc.getQueryState(assigneeGroupsUpdatedKey)?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(myAssigneeGroupsUpdatedKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(qc.getQueryState(assigneeGroupsPositionKey)?.isInvalidated).toBe(
-      false,
-    );
-  });
-
   it("is a no-op when no updated_at-sorted list is loaded", () => {
     qc.setQueryData<ListIssuesCache>(wsKey, bucketed([makeIssue(1)]));
 
@@ -776,24 +773,23 @@ describe("invalidateUpdatedAtSortedIssueLists", () => {
 });
 
 describe("invalidateLastActivitySortedIssueLists", () => {
-  it("invalidates bucketed, flat, grouped, and server Table activity sorts only", () => {
+  it("invalidates bucketed, flat, and server Table activity sorts only", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData<ListIssuesCache>(wsLastActivityKey, bucketed([makeIssue(1)]));
     qc.setQueryData<IssueFlatCache>(flatLastActivityKey, {
       pages: [{ issues: [makeIssue(1)], total: 1 }],
       pageParams: [0],
     });
-    qc.setQueryData(assigneeGroupsLastActivityKey, { groups: [] });
     qc.setQueryData(tableLastActivityKey, { rows: [] });
     qc.setQueryData<ListIssuesCache>(wsUpdatedKey, bucketed([makeIssue(1)]));
     qc.setQueryData<ListIssuesCache>(wsKey, bucketed([makeIssue(1)]));
 
     invalidateLastActivitySortedIssueLists(qc, WS_ID);
+    await flushCoalescedRefresh(qc, WS_ID);
 
     for (const key of [
       wsLastActivityKey,
       flatLastActivityKey,
-      assigneeGroupsLastActivityKey,
       tableLastActivityKey,
     ]) {
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
