@@ -454,17 +454,27 @@ export function ChatInput({
   // so this works even on the first render of a freshly-mounted compose box.
   // `0` is inert on purpose.
   //
-  // Wait while an in-flight upload keeps the previous chat's draft loaded
-  // (`loadedDraftKey` lags `draftKey`): focusing now would file what the user
-  // types under the chat they just left. A disabled composer (archived chat,
-  // revoked access, ...) can't send, so the request is dropped there. Each
+  // A request belongs to the chat that was selected when it arrived. Leaving
+  // that chat before it lands (archive auto-advance, a `?session=` link)
+  // drops it, and so does a disabled composer (archived chat, revoked access,
+  // ...), which can't send. Otherwise wait while an in-flight upload keeps the
+  // previous chat's draft loaded (`loadedDraftKey` lags `draftKey`): focusing
+  // now would file what the user types under the chat they just left. Each
   // request is handled once, then reported to the owner.
   const appliedFocusRequestRef = useRef(0);
+  const pendingFocusRef = useRef<{ request: number; target: string } | null>(null);
   useEffect(() => {
     if (!focusRequest || appliedFocusRequestRef.current === focusRequest) return;
-    if (loadedDraftKey !== draftKey) return;
+    let pending = pendingFocusRef.current;
+    if (pending?.request !== focusRequest) {
+      pending = { request: focusRequest, target: draftKey };
+      pendingFocusRef.current = pending;
+    }
+    const stale = pending.target !== draftKey || disabled;
+    if (!stale && loadedDraftKey !== draftKey) return;
     appliedFocusRequestRef.current = focusRequest;
-    if (!disabled) editorRef.current?.focus();
+    pendingFocusRef.current = null;
+    if (!stale) editorRef.current?.focus();
     onFocusRequestApplied?.(focusRequest);
   }, [focusRequest, loadedDraftKey, draftKey, disabled, onFocusRequestApplied]);
 
