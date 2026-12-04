@@ -51,13 +51,17 @@ func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue
 			IssueID: issue.ID, AgentID: params.AgentID, HeadSha: params.HeadSha,
 		})
 		if err == nil {
-			task, err = q.RebindQueuedDirectWorkflowHandoffRun(ctx, db.RebindQueuedDirectWorkflowHandoffRunParams{
+			id, err = q.RebindQueuedDirectWorkflowHandoffRun(ctx, db.RebindQueuedDirectWorkflowHandoffRunParams{
 				ID: id, WorkflowStep: step, IssueRevision: issue.Revision,
 				ActorID: actorUserID,
 			})
 		}
 		switch {
 		case err == nil:
+			task, err = q.GetAgentTask(ctx, id)
+			if err != nil {
+				return err
+			}
 			reused = true
 		case errors.Is(err, pgx.ErrNoRows):
 			// Keep any dispatched run's binding. A deferred handoff can wait

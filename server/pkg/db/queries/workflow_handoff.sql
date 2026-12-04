@@ -59,7 +59,7 @@ SET workflow_step = @workflow_step,
         'workflow_handoff_actor_id', sqlc.narg(actor_id)::uuid
     )
 WHERE id = @id AND status = 'queued'
-RETURNING *;
+RETURNING id;
 
 -- name: FindDirectWorkflowHandoffRun :one
 -- An already admitted newer handoff also supersedes a late write.
