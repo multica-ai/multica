@@ -193,6 +193,15 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		case initializer != nil:
 			if initErr := initializer.initialize(proc.inputWriter, opts.HandshakeTimeout, opts.EnableTaskSupplement); initErr != nil {
+				// If the process already closed stdout or emitted its terminal
+				// result while we waited for initialize, stdin is already closed
+				// by us. Writing the prompt now would only produce "file already
+				// closed" and clobber the real exit/result error.
+				if proc.isStdinClosed() {
+					initializer.end()
+					writeDone <- nil
+					return
+				}
 				b.cfg.Logger.Warn("Claude initialization unavailable; continuing with text input", "error", initErr)
 				initializer.end()
 			} else {
@@ -203,12 +212,20 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				}
 			}
 		}
+		if proc.isStdinClosed() {
+			writeDone <- nil
+			return
+		}
 		blocks := []string{prompt}
 		if opts.SkillInvocation != nil {
 			blocks = opts.SkillInvocation.claudeTextBlocks(commands)
 		}
 		err := writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)
 		if err != nil {
+			if proc.isStdinClosed() && errors.Is(err, os.ErrClosed) {
+				writeDone <- nil
+				return
+			}
 			turn.closeInput()
 			if supplements != nil {
 				cancel()
@@ -277,8 +294,10 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		}
 		// Internal protocol failures cancel the process to unblock its pipes.
-		// Preserve the actual failure instead of reporting a user cancellation.
-		if supplements != nil && writeErr != nil && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		// Preserve the actual failure instead of reporting a user cancellation,
+		// but never overwrite an already-received terminal result (success or
+		// provider error) with a late stdin write error.
+		if supplements != nil && writeErr != nil && !sawResult && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			terminalReasonError = fmt.Sprintf("claude input/control protocol failed: %v", writeErr)
 		}
 
@@ -600,13 +619,20 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "control_request":
 		supplements := t.supplements
 		t.mu.Unlock()
+		// Requests arriving after closeInputAfterControls() already closed
+		// stdin cannot be answered; writing would fail with os.ErrClosed and
+		// clobber the turn's terminal result.
+		t.controlMu.Lock()
+		if t.closeRequested && t.pendingControls == 0 {
+			t.controlMu.Unlock()
+			return
+		}
+		t.pendingControls++
+		t.controlMu.Unlock()
 		var reply func(io.Writer) error
 		if supplements != nil {
 			reply, _ = supplements.prepareHook(msg)
 		}
-		t.controlMu.Lock()
-		t.pendingControls++
-		t.controlMu.Unlock()
 		t.controlWrites.Add(1)
 		go func(msg claudeSDKMessage, reply func(io.Writer) error) {
 			defer t.controlWrites.Done()
@@ -616,6 +642,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				return
 			}
 			if err := reply(t.proc.inputWriter); err != nil {
+				if t.proc.isStdinClosed() && errors.Is(err, os.ErrClosed) {
+					return
+				}
 				select {
 				case t.controlErrors <- err:
 				default:

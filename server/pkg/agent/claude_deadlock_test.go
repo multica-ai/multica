@@ -67,6 +67,15 @@ func TestMain(m *testing.M) {
 	case "pending_control_result":
 		runFakeClaudePendingControlResult()
 		os.Exit(0)
+	case "early_result_before_init":
+		runFakeClaudeEarlyResultBeforeInit()
+		os.Exit(0)
+	case "early_exit_before_init":
+		runFakeClaudeEarlyExitBeforeInit()
+		os.Exit(0)
+	case "post_result_control_request":
+		runFakeClaudePostResultControlRequest()
+		os.Exit(0)
 	case "supplement":
 		runFakeClaudeSupplement()
 		os.Exit(0)

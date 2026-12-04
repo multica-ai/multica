@@ -522,3 +522,130 @@ func TestClaudeResultDrainsPendingControlReplies(t *testing.T) {
 		})
 	}
 }
+
+// runFakeClaudeEarlyResultBeforeInit simulates Claude emitting a terminal error
+// result immediately on startup without answering the initialize handshake
+// (e.g. --resume failing before initialize completes).
+func runFakeClaudeEarlyResultBeforeInit() {
+	reader := bufio.NewReader(os.Stdin)
+	_, _ = reader.ReadBytes('\n') // consume initialize request
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-early-err"}`)
+	fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"sess-early-err","result":"provider rejected resumed session"}`)
+	// Wait for stdin EOF so the daemon's closeInputAfterControls() runs before exit.
+	_, _ = io.Copy(io.Discard, reader)
+	os.Exit(1)
+}
+
+// runFakeClaudeEarlyExitBeforeInit simulates Claude exiting cleanly/abnormally
+// before answering initialize, without emitting a result frame.
+func runFakeClaudeEarlyExitBeforeInit() {
+	reader := bufio.NewReader(os.Stdin)
+	_, _ = reader.ReadBytes('\n') // consume initialize request
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-early-exit"}`)
+	fmt.Fprintln(os.Stderr, "simulated early startup exit")
+	os.Exit(3)
+}
+
+// runFakeClaudePostResultControlRequest simulates Claude emitting a terminal
+// result with no pending controls (so the daemon closes stdin) and then
+// emitting a trailing hook control_request before exiting.
+func runFakeClaudePostResultControlRequest() {
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		os.Exit(21)
+	}
+	fmt.Println(`{"type":"control_response","response":{"subtype":"success","request_id":"multica-supplement-initialize"}}`)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		os.Exit(22)
+	}
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-post-ctrl"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-post-ctrl","result":"completed answer"}`)
+	// Wait until stdin is actually closed by the daemon's closeInputAfterControls().
+	_, _ = io.Copy(io.Discard, reader)
+	hook := claudeSupplementHook("Stop", "")
+	hook.RequestID = "late-post-result-hook"
+	_ = json.NewEncoder(os.Stdout).Encode(hook)
+	// Give the daemon's reader goroutine time to process the late control_request.
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestClaudeEarlyResultBeforeInitPreservesProviderError(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
+		"CLAUDE_FAKE_MODE": "early_result_before_init", "IS_SANDBOX": "1",
+	}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" {
+		t.Fatalf("status = %q, want failed: %+v", result.Status, result)
+	}
+	if !strings.Contains(result.Error, "provider rejected resumed session") {
+		t.Fatalf("error = %q, want original provider error (not file already closed)", result.Error)
+	}
+	if strings.Contains(result.Error, "file already closed") {
+		t.Fatalf("error = %q, must not mask provider error with file already closed", result.Error)
+	}
+}
+
+func TestClaudeEarlyExitBeforeInitPreservesExitError(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
+		"CLAUDE_FAKE_MODE": "early_exit_before_init", "IS_SANDBOX": "1",
+	}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" {
+		t.Fatalf("status = %q, want failed: %+v", result.Status, result)
+	}
+	if !strings.Contains(result.Error, "exit status 3") || !strings.Contains(result.Error, "simulated early startup exit") {
+		t.Fatalf("error = %q, want exit status 3 and stderr", result.Error)
+	}
+	if strings.Contains(result.Error, "file already closed") {
+		t.Fatalf("error = %q, must not mask exit error with file already closed", result.Error)
+	}
+}
+
+func TestClaudePostResultControlRequestDoesNotFailCompletedTurn(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
+		"CLAUDE_FAKE_MODE": "post_result_control_request", "IS_SANDBOX": "1",
+	}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "completed" || result.Output != "completed answer" {
+		t.Fatalf("result = %+v, want completed with output", result)
+	}
+	if result.Error != "" {
+		t.Fatalf("unexpected error after completed result: %q", result.Error)
+	}
+}

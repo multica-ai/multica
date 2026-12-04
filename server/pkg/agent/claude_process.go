@@ -30,6 +30,7 @@ type claudeProcess struct {
 	cmd                      *exec.Cmd
 	stdin                    io.WriteCloser
 	stdinOnce                sync.Once
+	stdinClosed              atomic.Bool
 	inputWriter              *claudeInputWriter
 	stdout                   io.ReadCloser
 	stderrBuf                *stderrTail
@@ -89,7 +90,14 @@ func (p *claudeProcess) getErrors() (scanErr, exitErr error) {
 }
 
 func (p *claudeProcess) closeStdin() {
-	p.stdinOnce.Do(func() { _ = p.stdin.Close() })
+	p.stdinOnce.Do(func() {
+		p.stdinClosed.Store(true)
+		_ = p.stdin.Close()
+	})
+}
+
+func (p *claudeProcess) isStdinClosed() bool {
+	return p.stdinClosed.Load()
 }
 
 // clearTaskEnv drops the finished turn's credentials from a pooled process's
