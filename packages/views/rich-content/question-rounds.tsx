@@ -10,6 +10,7 @@ import {
 } from "@multica/core/markdown/question-round";
 import { rendersAsPlainText } from "./markdown-limit";
 import { computeClosedFences } from "./streaming-fence";
+import { readGrillingRound } from "./grilling-round";
 
 type RoundMessage = {
   id: string;
@@ -24,8 +25,38 @@ type RoundSource = {
   id: string;
   body: string;
   round: QuestionRound;
+  sourceContent: string;
+  displayContent?: string;
   status: "open" | "answered" | "superseded";
 };
+
+function readRound(content: string): Pick<RoundSource, "body" | "round" | "displayContent"> | undefined {
+  if (content.includes(QUESTION_FENCE) || /askuserquestion/i.test(content)) {
+    const fences = [...computeClosedFences(content).values()].flatMap(
+      ({ question }) => question ? [question] : [],
+    );
+    const explicit = fences.filter(({ language }) => language === QUESTION_FENCE);
+    // Keep the explicit protocol authoritative when a message also illustrates
+    // another question format. Each source message still has one send target.
+    const candidates = explicit.length ? explicit : fences;
+    if (candidates.length > 0) {
+      if (candidates.length !== 1) return undefined;
+      const { body, language } = candidates[0]!;
+      const round = parseQuestionRound(body, language);
+      return round ? { body, round } : undefined;
+    }
+  }
+
+  const detected = readGrillingRound(content);
+  if (!detected) return undefined;
+  const { round, startOffset, endOffset } = detected;
+  const body = JSON.stringify(round);
+  // Render through the existing fenced block dispatcher while preserving all
+  // Markdown outside the recognized round and leaving the source message intact.
+  const displayContent = content.slice(0, startOffset) +
+    `~~~${QUESTION_FENCE}\n${body}\n~~~` + content.slice(endOffset);
+  return { body, round, displayContent };
+}
 
 export function indexQuestionRounds(messages: Iterable<RoundMessage>, isIssue = false) {
   const rounds = new Map<string, RoundSource>();
@@ -36,20 +67,13 @@ export function indexQuestionRounds(messages: Iterable<RoundMessage>, isIssue = 
     if (replyTo !== undefined && content.startsWith("Multica question answers ·")) {
       replies.add(`${replyTo ?? ""}:${content.split("\n", 1)[0]}`);
     }
-    if (!roundAuthor || !content.includes(QUESTION_FENCE) || rendersAsPlainText(content)) continue;
-
-    const bodies = [...computeClosedFences(content).values()].flatMap(
-      ({ questionBody }) => questionBody === undefined ? [] : [questionBody],
-    );
-    // ponytail: one round per message keeps both reply routing and replacement unambiguous.
-    const body = bodies.length === 1 ? bodies[0] : undefined;
-    if (body === undefined) continue;
-    const round = parseQuestionRound(body);
-    if (!round) continue;
+    if (!roundAuthor || rendersAsPlainText(content)) continue;
+    const detected = readRound(content);
+    if (!detected) continue;
 
     const previous = latestByAuthor.get(roundAuthor);
     if (previous) previous.status = "superseded";
-    const source: RoundSource = { id, body, round, status: "open" };
+    const source: RoundSource = { id, ...detected, sourceContent: content, status: "open" };
     rounds.set(id, source);
     latestByAuthor.set(roundAuthor, source);
   }

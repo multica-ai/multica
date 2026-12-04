@@ -277,7 +277,7 @@
     "answered": "Answers sent",
     "superseded": "Round replaced",
     "send": "Send answers",
-    "sending": "Sending answers…",
+    "sending": "Sending answers...",
     "incomplete": "Answer all questions and fill in each selected Other answer.",
     "too_long": "Shorten your answers before sending.",
     "send_failed": "Couldn't send answers. Try again."

@@ -14,7 +14,7 @@ const questions = [
   { id: "review", prompt: "How should review be requested?", priority: "critical", mode: "single", options: [{ id: "member", label: "Ask the reviewer" }] },
 ];
 
-const round = (id: string) => [
+const multicaRound = (id: string) => [
   "```multica-question",
   JSON.stringify({ version: 1, id, questions, decided: [
     { id: "format", prompt: "Which transport?", priority: "medium", answer: "Existing message API" },
@@ -23,21 +23,57 @@ const round = (id: string) => [
   "```",
 ].join("\n");
 
-async function answer(card: Locator) {
-  await card.getByRole("radio", { name: "MVP", exact: true }).check();
+const askUserQuestionRound = () => [
+  "```AskUserQuestion",
+  JSON.stringify({ questions: questions.map(({ prompt, mode, options, recommendation }) => ({
+    question: prompt,
+    multiSelect: mode === "multiple",
+    options: options.length
+      ? options.map(({ label }) => ({ label: label === recommendation ? `${label} (Recommended)` : label }))
+      : [{ label: "Use the default profile" }],
+  })) }),
+  "```",
+].join("\n");
+
+const grillingRound = (numbered: boolean) => questions.map(({ prompt, mode, options, recommendation }, index) => {
+  const heading = numbered ? `## ${index + 1}. ${prompt} · Alta` : `❓ **Q${index + 1}** - **Decision**: ${prompt}`;
+  const choices = options.length ? options : [{ label: "Use the default profile" }];
+  const list = choices.map(({ label }, optionIndex) => {
+    const prefix = mode === "multiple" ? "[ ] " : numbered ? `${String.fromCharCode(65 + optionIndex)} — ` : "";
+    return `- ${prefix}${label}`;
+  }).join("\n");
+  const marker = numbered ? "**Recomendação**: " : "➡️ ";
+  return `${heading}\n\n${list}\n\n${marker}${recommendation ?? choices[0]!.label}`;
+}).join("\n\n---\n\n");
+
+const formats = [
+  { name: "multica-question", round: multicaRound, roundId: "issue-round", chatRoundId: "chat-round" },
+  { name: "AskUserQuestion", round: askUserQuestionRound, roundId: "ask-user-question", chatRoundId: "ask-user-question" },
+  { name: "grill-me", round: () => grillingRound(false), roundId: "grilling", chatRoundId: "grilling" },
+  { name: "numbered priority Markdown", round: () => grillingRound(true), roundId: "grilling", chatRoundId: "grilling", lettered: true },
+];
+
+async function answer(card: Locator, lettered = false) {
+  const choose = (label: string) => card.getByRole("radio", { name: lettered ? `A — ${label}` : label, exact: true }).check();
+  await choose("MVP");
   await card.getByRole("checkbox", { name: "Issues", exact: true }).check();
   await card.getByRole("checkbox", { name: "Chat", exact: true }).check();
   const constraint = card.getByRole("group", { name: "3. What is the local constraint?", exact: true });
   await constraint.getByRole("radio", { name: "Other answer" }).check();
   await constraint.getByRole("textbox").fill("Keep the official app running");
-  await card.getByRole("radio", { name: "System" }).check();
+  await choose("System");
   await card.getByRole("checkbox", { name: "Screenshot" }).check();
-  await card.getByRole("radio", { name: "Ask the reviewer" }).check();
+  await choose("Ask the reviewer");
 }
 
-test("sends a six-question round as one member reply and continues the agent", async ({ page, request }, testInfo) => {
+let api: Awaited<ReturnType<typeof createTestApi>>;
+
+test.beforeAll(async () => {
+  api = await createTestApi();
+});
+
+for (const { name, round, roundId, chatRoundId, lettered } of formats) test(`${name} sends six answers as one member message and continues the agent`, async ({ page, request }, testInfo) => {
   test.setTimeout(120_000);
-  const api = await createTestApi();
   const workspace = (await api.getWorkspaces())[0]!;
   const issue = await api.createIssue("Interactive questions verification");
   const db = new pg.Client(process.env.DATABASE_URL);
@@ -90,17 +126,21 @@ test("sends a six-question round as one member reply and continues the agent", a
     const oldCard = page.locator(`[data-comment-content="${oldId}"]`).getByRole("form", { name: "Questions" });
     const card = page.locator(`[data-comment-content="${sourceId}"]`).getByRole("form", { name: "Questions" });
     await expect(oldCard.getByText("Round replaced")).toBeVisible({ timeout: 30_000 });
-    await expect(oldCard.getByRole("radio", { name: "MVP", exact: true })).toBeDisabled();
+    await expect(oldCard.getByRole("radio", { name: lettered ? "A — MVP" : "MVP", exact: true })).toBeDisabled();
     await expect(card.getByRole("group")).toHaveCount(6);
     await expect(card.getByText("Recommendation: MVP")).toBeVisible();
-    await expect(card.getByText("Existing message API")).toBeVisible();
+    if (name === "multica-question") await expect(card.getByText("Existing message API")).toBeVisible();
     const send = card.getByRole("button", { name: "Send answers" });
     await send.click();
     await expect(card.getByRole("alert")).toContainText("Answer all questions");
 
-    await answer(card);
+    await answer(card, lettered);
     await card.screenshot({ path: testInfo.outputPath("issue-round.png"), animations: "disabled" });
     const commentPath = `/api/issues/${issue.id}/comments`;
+    let issuePosts = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && req.url().endsWith(commentPath)) issuePosts++;
+    });
     await page.route((url) => url.pathname === commentPath, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await route.fulfill({ status: 503, json: { error: "Fixture failure" } });
@@ -116,11 +156,14 @@ test("sends a six-question round as one member reply and continues the agent", a
     expect(response.status()).toBe(201);
     const reply = await response.json();
     expect(reply).toMatchObject({ author_type: "member", author_id: userId, parent_id: sourceId });
-    expect(reply.content).toContain(`round \`issue-round\` · source \`${sourceId}\``);
+    expect(reply.content).toContain(`round \`${roundId}\` · source \`${sourceId}\``);
     expect(reply.content).toContain("[other] Keep the official app running");
-    expect(reply.content).toContain("[chat] Chat");
-    for (const question of questions) expect(reply.content).toContain(`[${question.id}]`);
+    expect(reply.content).toContain(name === "multica-question" ? "[chat] Chat" : "[option-2] Chat");
+    for (const [index, question] of questions.entries()) {
+      expect(reply.content).toContain(`[${name === "multica-question" ? question.id : `q${index + 1}`}] ${question.prompt}`);
+    }
     await expect(card.getByText("Answers sent")).toBeVisible();
+    expect(issuePosts).toBe(2); // One failed request and one successful retry.
     const replies = await db.query("SELECT id FROM comment WHERE parent_id = $1 AND author_type = 'member'", [sourceId]);
     expect(replies.rows).toEqual([{ id: reply.id }]);
 
@@ -146,7 +189,7 @@ test("sends a six-question round as one member reply and continues the agent", a
     const assistantRows = page.locator('[data-mc="chat-message"][data-role="assistant"]');
     const chatCard = assistantRows.getByRole("form", { name: "Questions" });
     await expect(chatCard.getByRole("group")).toHaveCount(6, { timeout: 30_000 });
-    await answer(chatCard);
+    await answer(chatCard, lettered);
     await chatCard.screenshot({ path: testInfo.outputPath("chat-round.png"), animations: "disabled" });
     const chatSent = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(chatPath));
     await chatCard.getByRole("button", { name: "Send answers" }).click();
@@ -155,6 +198,7 @@ test("sends a six-question round as one member reply and continues the agent", a
     const sent = await chatResponse.json();
     const chatRun = (await claim()).task;
     expect(chatRun).toMatchObject({ id: sent.task_id, agent_id: agentId, chat_message: expect.stringContaining("[other] Keep the official app running") });
+    expect(chatRun.chat_message).toContain(`round \`${chatRoundId}\` · source \``);
     const messages = await db.query(
       `SELECT m.id, m.role, t.originator_user_id FROM chat_message m
        JOIN agent_task_queue t ON t.id = m.task_id WHERE m.chat_session_id = $1 AND m.content LIKE 'Multica question answers%'`,

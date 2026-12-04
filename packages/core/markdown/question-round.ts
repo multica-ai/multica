@@ -1,6 +1,15 @@
 import { z } from "zod";
 
 export const QUESTION_FENCE = "multica-question";
+export const ASK_USER_QUESTION_FENCE = "AskUserQuestion";
+
+export type QuestionFenceLanguage = typeof QUESTION_FENCE | typeof ASK_USER_QUESTION_FENCE;
+
+export function questionFenceLanguage(language: string | null | undefined): QuestionFenceLanguage | undefined {
+  if (language === QUESTION_FENCE) return QUESTION_FENCE;
+  if (language?.toLowerCase() === ASK_USER_QUESTION_FENCE.toLowerCase()) return ASK_USER_QUESTION_FENCE;
+  return undefined;
+}
 export const OTHER_ANSWER = "other";
 export const MAX_OTHER_ANSWER_LENGTH = 500;
 
@@ -39,11 +48,58 @@ const roundSchema = z.object({
 export type QuestionRound = z.infer<typeof roundSchema>;
 export type QuestionDraft = ReadonlyMap<string, { selected: string[]; other: string }>;
 
-export function parseQuestionRound(body: string): QuestionRound | undefined {
+export function validateQuestionRound(data: unknown): QuestionRound | undefined {
+  const parsed = roundSchema.safeParse(data);
+  return parsed.success ? parsed.data : undefined;
+}
+
+const askUserQuestionSchema = z.object({
+  questions: z.array(z.object({
+    question: text,
+    options: z.array(z.object({
+      label: text,
+      description: z.string().trim().max(500).optional(),
+    })).min(1).max(12),
+    multiSelect: z.boolean().default(false),
+  })).min(1).max(24),
+});
+
+const recommendedSuffix = /\s*\((?:recommended|recomendad[oa])\)$/i;
+
+function parseAskUserQuestion(data: unknown): QuestionRound | undefined {
+  const parsed = askUserQuestionSchema.safeParse(data);
+  if (!parsed.success) return undefined;
+
+  return validateQuestionRound({
+    version: 1,
+    id: "ask-user-question",
+    questions: parsed.data.questions.map(({ question, options, multiSelect }, index) => {
+      const recommended = options.find(({ label }) => recommendedSuffix.test(label));
+      return {
+        id: `q${index + 1}`,
+        prompt: question,
+        priority: "high",
+        mode: multiSelect ? "multiple" : "single",
+        recommendation: recommended?.label.replace(recommendedSuffix, ""),
+        options: options.map(({ label, description }, index) => {
+          const choice = label.replace(recommendedSuffix, "");
+          return {
+            id: `option-${index + 1}`,
+            label: description ? `${choice} — ${description}` : choice,
+          };
+        }),
+      };
+    }),
+  });
+}
+
+export function parseQuestionRound(
+  body: string,
+  language: QuestionFenceLanguage = QUESTION_FENCE,
+): QuestionRound | undefined {
   try {
     const data: unknown = JSON.parse(body);
-    const parsed = roundSchema.safeParse(data);
-    return parsed.success ? parsed.data : undefined;
+    return language === ASK_USER_QUESTION_FENCE ? parseAskUserQuestion(data) : validateQuestionRound(data);
   } catch {
     return undefined;
   }

@@ -1,4 +1,4 @@
-import { QUESTION_FENCE } from "@multica/core/markdown/question-round";
+import { questionFenceLanguage, type QuestionFenceLanguage } from "@multica/core/markdown/question-round";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent, Code } from "mdast";
 import { parseFenceTitle } from "../editor/utils/fence-title";
@@ -79,7 +79,7 @@ function endsWithClosingFence(raw: string): boolean {
 
 export interface ClosedFence {
   title: string | null;
-  questionBody?: string;
+  question?: { body: string; language: QuestionFenceLanguage };
 }
 
 /**
@@ -110,9 +110,10 @@ export function computeClosedFences(source: string): Map<number, ClosedFence> {
     const end = node.position?.end.offset;
     if (start == null || end == null) continue;
     if (endsWithClosingFence(source.slice(start, end))) {
+      const language = questionFenceLanguage(node.lang);
       closed.set(start, {
         title: parseFenceTitle(node.meta),
-        ...(node.lang === QUESTION_FENCE ? { questionBody: node.value } : {}),
+        ...(language ? { question: { body: node.value, language } } : {}),
       });
     }
   }

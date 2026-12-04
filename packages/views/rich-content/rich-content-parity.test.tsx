@@ -505,17 +505,35 @@ describe("semantic parity beyond Mermaid", () => {
   });
 });
 
-it("enables questions only on settled assistant messages with a valid, closed round", async () => {
+it.each([
+  {
+    format: "multica-question",
+    content: [
+      "```multica-question",
+      '{"version":1,"id":"choose","questions":[{"id":"scope","prompt":"Which scope?","priority":"high","mode":"single","options":[{"id":"mvp","label":"MVP"}]}]}',
+      "```",
+    ].join("\n"),
+    streamingText: "multica-question",
+    invalidate: (text: string) => text.replace('"high"', '"medium"'),
+  },
+  {
+    format: "AskUserQuestion",
+    content: [
+      "```AskUserQuestion",
+      '{"questions":[{"question":"Which scope?","options":[{"label":"MVP"}],"multiSelect":false}]}',
+      "```",
+    ].join("\n"),
+    streamingText: "AskUserQuestion",
+    invalidate: (text: string) => text.slice(0, -3),
+  },
+  {
+    format: "grill-me",
+    content: "❓ **Q1** - **Scope**: Which scope?\n\n➡️ MVP",
+    streamingText: /Which scope\?/,
+    invalidate: (text: string) => text.replace("➡️ MVP", ""),
+  },
+])("enables $format only on settled assistant messages with a valid round", async ({ content, streamingText, invalidate }) => {
   const client = makeClient();
-  const content = [
-    "```multica-question",
-    JSON.stringify({
-      version: 1,
-      id: "choose",
-      questions: [{ id: "scope", prompt: "Which scope?", priority: "high", mode: "single", options: [] }],
-    }),
-    "```",
-  ].join("\n");
   const send = vi.fn().mockResolvedValue(true);
   seedTimeline(client, content);
   const list = (messages: ReturnType<typeof assistantMessage>[], pendingTask: { task_id: string } | null) => withClient(
@@ -528,16 +546,14 @@ it("enables questions only on settled assistant messages with a valid, closed ro
     client,
   );
   const { rerender } = render(list([], { task_id: TASK_ID }));
-  await waitFor(() => expect(screen.getByText("multica-question", { exact: true })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(streamingText, { exact: true })).toBeInTheDocument());
   expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
 
-  rerender(list([assistantMessage(content.slice(0, -3))], null));
-  expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
-
-  rerender(list([assistantMessage(content.replace('"high"', '"medium"'))], null));
+  rerender(list([assistantMessage(invalidate(content))], null));
   expect(screen.queryByRole("form", { name: "Questions" })).not.toBeInTheDocument();
 
   rerender(list([assistantMessage(content)], null));
   expect(await screen.findByRole("button", { name: "Send answers" })).toBeEnabled();
+  expect(screen.getByRole("radio", { name: "MVP" })).toBeEnabled();
   expect(send).not.toHaveBeenCalled();
 });

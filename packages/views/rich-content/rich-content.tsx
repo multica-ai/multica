@@ -82,7 +82,7 @@ import {
   isRichFenceLanguage,
   shouldUpgradeFence,
 } from "./rich-code-block";
-import { QuestionSourceContext } from "./question-rounds";
+import { QuestionScopeContext, QuestionSourceContext } from "./question-rounds";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
@@ -457,9 +457,9 @@ function RichPre({ children }: RichPreProps) {
       {children}
     </CodeBlockShell>
   );
-  return fence?.questionBody === undefined
-    ? fallback
-    : <QuestionFenceBlock body={fence.questionBody} fallback={fallback} />;
+  return fence?.question
+    ? <QuestionFenceBlock body={fence.question.body} fallback={fallback} />
+    : fallback;
 }
 
 // The components map is module-level and static: it never depends on density,
@@ -669,11 +669,14 @@ function MarkdownContent(props: RichContentProps) {
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
   const settled = phase === "settled";
+  const questionScope = useContext(QuestionScopeContext);
+  const questionSource = settled && questionSourceId ? questionScope?.rounds.get(questionSourceId) : undefined;
+  const displayContent = questionSource?.sourceContent === content ? questionSource.displayContent ?? content : content;
   const { processed, closedFences, element } = useMemo(
-    () => (settled ? cachedRenderMarkdown : renderMarkdown)(content, cdnDomain),
-    [content, cdnDomain, settled],
+    () => (settled ? cachedRenderMarkdown : renderMarkdown)(displayContent, cdnDomain),
+    [displayContent, cdnDomain, settled],
   );
-  const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
+  const tableSource = useMemo(() => ({ source: displayContent, rendered: processed }), [displayContent, processed]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
