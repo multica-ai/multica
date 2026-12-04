@@ -125,6 +125,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+Un commentaire contient au plus 65 536 caractères, comptés de la même façon quelle que soit la langue. `issue comment add` refuse un contenu plus long avant de l’envoyer ; enregistrez un long journal ou un export dans un fichier et joignez-le avec `--attachment <path>`.
+
 Consulter, arrêter ou relancer une exécution :
 
 ```bash

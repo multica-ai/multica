@@ -45,6 +45,7 @@ import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
 
 type TLCache = TimelineEntry[];
@@ -349,11 +350,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
         return false;
       }
     },
@@ -375,11 +372,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_reply_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
         return false;
       }
     },
