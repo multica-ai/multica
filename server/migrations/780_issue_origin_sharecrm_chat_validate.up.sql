@@ -1,4 +1,4 @@
--- Validate the check migration 764 left behind.
+-- Validate the check migration 779 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -9,8 +9,9 @@
 -- 754_issue_origin_sharecrm_chat,
 -- 756_issue_origin_sharecrm_chat,
 -- 757_issue_origin_sharecrm_chat,
--- 762_issue_origin_sharecrm_chat, or
--- 763_issue_origin_sharecrm_chat)
+-- 762_issue_origin_sharecrm_chat,
+-- 763_issue_origin_sharecrm_chat, or
+-- 764_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -18,13 +19,14 @@
 -- 755_issue_origin_sharecrm_chat_validate,
 -- 757_issue_origin_sharecrm_chat_validate,
 -- 758_issue_origin_sharecrm_chat_validate,
--- 763_issue_origin_sharecrm_chat_validate, or
--- 764_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 764 did not invalidate it and this statement
+-- 763_issue_origin_sharecrm_chat_validate,
+-- 764_issue_origin_sharecrm_chat_validate, or
+-- 765_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 779 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 764 still NOT VALID (upstream 667/668 never
+-- A database that reaches 779 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 764's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 779's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -34,8 +36,11 @@
 -- 757_verification_code_hash_and_lockout,
 -- 758_verification_code_lockout_email_idx, 759_agent_secret_sealed_columns,
 -- 760_data_encryption_key, 761_agent_tool_details_visibility,
--- 762_issue_blocker_stage_covers_manual, and
--- 763_workspace_object_purge are
+-- 762_issue_blocker_stage_covers_manual, 763_workspace_object_purge,
+-- 764_account_deletion, 765_account_deletion_user_idx,
+-- 766_account_deletion_due_idx, 767_agent_task_queue_cancelled_by_idx,
+-- 768_workspace_deletion_pending, 769_agent_task_first_dispatched_at,
+-- and 770_task_token_user_idx through 778_chat_pinned_agent_user_idx are
 -- unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.

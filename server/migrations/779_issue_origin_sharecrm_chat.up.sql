@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -25,6 +25,7 @@
 --   757_issue_origin_sharecrm_chat / 758_issue_origin_sharecrm_chat_validate
 --   762_issue_origin_sharecrm_chat / 763_issue_origin_sharecrm_chat_validate
 --   763_issue_origin_sharecrm_chat / 764_issue_origin_sharecrm_chat_validate
+--   764_issue_origin_sharecrm_chat / 765_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -61,7 +62,17 @@
 -- effective_issue_blocker so a manual sibling edge already ordered by stage
 -- is the stage relation (762_issue_blocker_stage_covers_manual). 763 creates
 -- workspace_object_purge so a deleted workspace's stored objects can be
--- removed after the delete commits (763_workspace_object_purge). Those
+-- removed after the delete commits (763_workspace_object_purge). 764
+-- creates account_deletion and records user.deleted_at
+-- (764_account_deletion). 765 builds uq_account_deletion_user. 766 builds
+-- idx_account_deletion_due. 767 builds idx_agent_task_queue_cancelled_by.
+-- 768 sets workspace.deletion_pending_at. 769 records
+-- agent_task_queue.first_dispatched_at. 770-778 build the per-user indexes
+-- account deletion uses: idx_task_token_user, idx_daemon_token_owner,
+-- idx_cloud_agent_connection_owner, idx_issue_unread_user,
+-- idx_pinned_item_user, idx_notification_preference_user,
+-- idx_member_search_access_user, idx_plugin_storage_user_scope, and
+-- idx_chat_pinned_agent_user. Those
 -- filenames are not the previous ShareCRM pairs
 -- 732_issue_origin_sharecrm_chat /
 -- 733_issue_origin_sharecrm_chat_validate,
@@ -76,15 +87,17 @@
 -- 757_issue_origin_sharecrm_chat /
 -- 758_issue_origin_sharecrm_chat_validate,
 -- 762_issue_origin_sharecrm_chat /
--- 763_issue_origin_sharecrm_chat_validate, or
+-- 763_issue_origin_sharecrm_chat_validate,
 -- 763_issue_origin_sharecrm_chat /
--- 764_issue_origin_sharecrm_chat_validate.
+-- 764_issue_origin_sharecrm_chat_validate, or
+-- 764_issue_origin_sharecrm_chat /
+-- 765_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
--- this file, and it still runs 732-763: the ledger key is the whole
+-- this file, and it still runs 732-778: the ledger key is the whole
 -- filename, not the numeric prefix.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 765 validates.
+-- catalog swap. Migration 780 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the
