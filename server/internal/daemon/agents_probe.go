@@ -155,16 +155,8 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}
 		}
 		if defaultCmd == "dsh" && cmd == defaultCmd {
-			// DeepSeek Harness Desktop bundles its CLI inside the macOS app
-			// instead of installing `dsh` onto PATH, and the login-shell
-			// fallback above cannot rescue it: no rc file knows that path.
-			// The candidate is a Node script rather than a native binary, so
-			// it only counts while it is executable — an entry discovered
-			// without the executable bit would be advertised as a healthy
-			// runtime and then fail on every spawn.
-			//
-			// The Multica runtime profile gate in the caller still applies:
-			// a bundled CLI without the `multica` profile is not a runtime.
+			// The bundled launchers may be absent from PATH. The caller
+			// still verifies the Multica runtime profile.
 			for _, p := range dshDesktopAppBundlePaths() {
 				if executableCandidate(p) {
 					return AgentEntry{
@@ -383,9 +375,8 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 // through exec.LookPath, which is what normally enforces this.
 //
 // "Executable" is not the same fact on both platforms, and the difference is
-// not cosmetic. On Unix it is the executable bit — the macOS candidate is a
-// Node script that runs through its shebang, and one that lost its bit would be
-// advertised as a healthy runtime and then fail on every spawn.
+// not cosmetic. Unix launchers started through a shebang need the executable
+// bit, so finding the file alone is insufficient.
 //
 // Windows has no such bit: Go synthesizes a regular file's mode from the
 // read-only attribute and never sets 0111 on one, so the Unix test would reject

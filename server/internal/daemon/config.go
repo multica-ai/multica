@@ -1015,15 +1015,9 @@ var codexDesktopAppBundlePaths = func() []string {
 	return paths
 }
 
-// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that
-// DeepSeek Harness Desktop manages. The app never installs `dsh` onto PATH, so
-// a GUI-launched daemon misses it on exec.LookPath and the login-shell fallback
-// cannot rescue it either — a user's rc files have no reason to know that path.
-//
-// Only DEFAULT locations are covered, and nothing here reads an install receipt
-// or the registry, so an install put somewhere else still needs
-// MULTICA_DSH_PATH. This is a convenience for the common case, never a contract
-// — which is why a miss falls through to "dsh not found" rather than to a guess.
+// dshDesktopAppBundlePaths finds the CLI launchers shipped by the official
+// DeepSeek Harness and community DSH Desktop apps when the launchers are absent
+// from PATH. Installations outside the default locations can use MULTICA_DSH_PATH.
 var dshDesktopAppBundlePaths = func() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1039,21 +1033,20 @@ var dshDesktopAppBundlePaths = func() []string {
 // The alternative leaves the Windows branch testable only on Windows, which in
 // this package has meant untested.
 //
-// Generated shims come first on BOTH platforms, and that order is the point: a
-// shim runs the Desktop app's own Electron binary as node, by absolute path, so
-// it needs nothing on PATH. The macOS app-bundle script below is the same CLI
-// entered through `#!/usr/bin/env node`, so it only works on a machine that
-// happens to have node installed — a last resort, not a first choice.
+// Prefer the community app's generated shims. On macOS, the official launcher
+// also uses its bundled Electron runtime, so it ranks ahead of the community
+// app's bundle script, which needs Node on PATH.
 func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
 	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
 	if goos == "darwin" {
-		// The CLI entry point inside the app bundle, tried last. System-wide
-		// /Applications before the per-user ~/Applications, matching
-		// codexDesktopAppBundlePaths.
-		const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-		paths = append(paths, filepath.Join("/Applications", bundle))
-		if home != "" {
-			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		for _, bundle := range []string{
+			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+			"DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js",
+		} {
+			paths = append(paths, filepath.Join("/Applications", bundle))
+			if home != "" {
+				paths = append(paths, filepath.Join(home, "Applications", bundle))
+			}
 		}
 	}
 	return paths
