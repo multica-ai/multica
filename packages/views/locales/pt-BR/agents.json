@@ -153,12 +153,16 @@
     "copy_link": "Copiar link",
     "copy_id": "Copiar ID do agente",
     "link_copied_toast": "Link copiado",
-    "id_copied_toast": "ID do agente copiado"
+    "id_copied_toast": "ID do agente copiado",
+    "command_cwd": "Diretório de trabalho: {{dir}}",
+    "command_timeout": "Tempo limite: {{seconds}}s"
   },
   "inspector": {
     "section_profile": "Perfil",
     "section_execution": "Execução",
     "qoder_execution_note": "Modelo, ferramentas e skills são definidos no agente no Qoder Cloud Agents.",
+    "command_working_dir": "Diretório de trabalho",
+    "command_variables_hint": "Variáveis: {{vars}}",
     "section_access": "Acesso",
     "section_properties": "Propriedades",
     "prop_runtime": "Runtime",
@@ -1025,6 +1029,8 @@
       "agent_error_runtime_version_unsupported": "Versão da CLI do agente não compatível",
       "agent_error_runtime_missing_executable": "CLI do agente não instalada",
       "agent_error_unknown": "Erro de execução do agente",
+      "command_check_failed": "Verificação falhou",
+      "command_tool_error": "Erro de execução do comando",
       "agent_fallback_message": "O agente não conseguiu gerar uma resposta válida",
       "codex_resume_oversized": "Sessão grande demais para retomar",
       "idle_watchdog": "Agente interrompido por inatividade",

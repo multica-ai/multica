@@ -47,6 +47,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
+| `MULTICA_COMMAND_DISABLED` | `false` | Defina como `true` (ou `1`) no servidor de API para desativar Command Agents sem LLM em toda a implantação: bloqueia o registro de runtimes `command`, a criação ou revinculação de Command Agents e o enfileiramento ou captura de suas execuções |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho; defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
 
@@ -299,6 +300,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Define se o daemon verifica e aplica atualizações da CLI automaticamente |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalo de verificação de atualizações |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Define se o daemon reinicia ao detectar um binário `multica` substituído em disco fora de banda (`brew upgrade`, novo download, build local). Independente de `MULTICA_DAEMON_AUTO_UPDATE` |
+| `MULTICA_COMMAND_DISABLED` | `false` | Defina como `true` (ou `1`) para desativar o runtime interno `command` sem LLM neste host, para que ele não registre nem execute Command Agents. Também configurável via `multica config set disable_command true` ou `--no-command` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Diretório raiz para os diretórios de trabalho das execuções |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Somente Linux/macOS. Diretório pai para diretórios temporários privados por execução; deve ser um diretório absoluto existente e gravável, e um valor inválido faz o início da execução falhar em vez de recair em `/tmp`. Escolha um caminho curto — ferramentas filhas podem criar sockets AF_UNIX ali, e `sun_path` é limitado a 108 bytes no Linux e 104 no macOS |
 
@@ -447,6 +449,7 @@ Chaves suportadas:
 | `disable_auto_update` | segue o ambiente | `true` desativa a atualização automática; `false` limpa a substituição local e volta para a variável de ambiente ou padrão |
 | `auto_update_check_interval` | `6h` | Intervalo de verificação de atualizações |
 | `disable_auto_reload` | segue o ambiente | `true` impede o daemon de acompanhar um binário substituído em disco; `false` limpa a substituição local. Resolvida separadamente de `disable_auto_update` |
+| `disable_command` | segue o ambiente | `true` desativa o runtime interno `command` sem LLM neste host; `false` limpa a substituição local e volta para `MULTICA_COMMAND_DISABLED` ou o padrão (`false`) |
 | `daemon_log_max_size_mb` | `20` | Tamanho em MB em que `daemon.log` rotaciona; veja [Logs do daemon](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Número máximo de arquivos de log rotacionados mantidos |
 | `daemon_log_max_age_days` | `30` | Dias durante os quais os arquivos de log rotacionados são mantidos |
