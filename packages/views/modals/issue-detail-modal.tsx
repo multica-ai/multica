@@ -50,7 +50,7 @@ function IssueModalResizeHandle({
     <button
       type="button"
       aria-label={t(($) => $.common.resize)}
-      className="absolute right-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-l-md text-muted-foreground/50 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute right-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-l-md text-faint-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onPointerDown={onResizeStart}
       onKeyDown={onResizeKeyDown}
     >
