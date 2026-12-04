@@ -103,6 +103,8 @@ func TestDingTalkQuotedRichTextMissingMediaKeepsNodeOrder(t *testing.T) {
 		{name: "empty", want: "[quoted content unavailable]"},
 		{name: "literal unavailable text remains prose", content: botCallbackRepliedContent{Text: "provider preview", RichText: richTextItems{{Text: "[Image unavailable]"}, {Type: "picture"}}}, want: "[Image unavailable]\n[Image unavailable]"},
 		{name: "unavailable first image", content: botCallbackRepliedContent{RichText: richTextItems{{Type: "picture"}}}, want: "[Image unavailable]"},
+		{name: "text after unavailable image", content: botCallbackRepliedContent{RichText: richTextItems{{Type: "picture"}, {Text: "after"}}}, want: "[Image unavailable]\nafter"},
+		{name: "unavailable image between text", content: botCallbackRepliedContent{RichText: richTextItems{{Text: "before"}, {Type: "picture"}, {Text: "after"}}}, want: "before\n[Image unavailable]\nafter"},
 		{
 			name: "unavailable middle image",
 			content: botCallbackRepliedContent{RichText: richTextItems{

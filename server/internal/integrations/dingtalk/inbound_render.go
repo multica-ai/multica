@@ -14,9 +14,19 @@ import (
 type dingtalkBody struct {
 	text  strings.Builder
 	media []dingtalkMediaResource
+	// endLine is set after an unavailable marker: text that follows starts on
+	// a new line.
+	endLine bool
 }
 
 func (b *dingtalkBody) writeText(s string) {
+	if s == "" {
+		return
+	}
+	if b.endLine && !strings.HasPrefix(s, "\n") {
+		b.text.WriteByte('\n')
+	}
+	b.endLine = false
 	b.text.WriteString(s)
 }
 
@@ -33,6 +43,7 @@ func (b *dingtalkBody) writeMarker(kind channel.MsgType, ref, name string) {
 	res.InlineIndex = strings.Count(b.text.String(), res.placeholder())
 	b.text.WriteString(res.placeholder() + "\n")
 	b.media = append(b.media, res)
+	b.endLine = false
 }
 
 // writeUnavailable writes a marker for media that has no download reference.
@@ -42,6 +53,7 @@ func (b *dingtalkBody) writeUnavailable(marker string) {
 		b.text.WriteByte('\n')
 	}
 	b.text.WriteString(marker)
+	b.endLine = true
 }
 
 // result returns the trimmed text. Trimming removes only whitespace, so no
@@ -50,11 +62,22 @@ func (b *dingtalkBody) result() (string, []dingtalkMediaResource) {
 	return strings.TrimSpace(b.text.String()), b.media
 }
 
-func appendMediaPlaceholder(b *strings.Builder, placeholder string) {
-	if b.Len() > 0 {
-		b.WriteByte('\n')
+// renderDingTalkRichText lays out the sender's own rich-text items in send
+// order. A picture without a downloadCode gets an unavailable marker and no
+// resource.
+func renderDingTalkRichText(items []richTextItem) (string, []dingtalkMediaResource) {
+	var body dingtalkBody
+	for _, item := range items {
+		// One item may carry both a text run and a picture: text first.
+		body.writeText(item.Text)
+		switch {
+		case item.DownloadCode != "":
+			body.writeMarker(channel.MsgTypeImage, item.DownloadCode, "")
+		case item.Type == "picture":
+			body.writeUnavailable("[Image unavailable]")
+		}
 	}
-	b.WriteString(placeholder + "\n")
+	return body.result()
 }
 
 // shiftDingTalkMedia re-indexes media for a body that now has prefix in front

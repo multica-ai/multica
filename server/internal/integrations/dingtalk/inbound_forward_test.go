@@ -2,6 +2,8 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -345,5 +347,43 @@ func TestInboundFromCallback_TypedMarkersDoNotShiftResources(t *testing.T) {
 	want := "> **\\[File\\] fan:**\n>\n> typed [File] and [Image]\n> <quoted-image>\n\n<own-file>"
 	if got := assertMarkerPositions(t, msg); got != want {
 		t.Fatalf("resources address %q, want %q", got, want)
+	}
+}
+
+func TestInboundFromCallback_ForwardedRichTextUnavailablePicture(t *testing.T) {
+	for _, tc := range []struct {
+		items, text, command string
+		media                []string
+	}{
+		{
+			items:   `{"pictureDownloadCode":"pdl-1"}`,
+			text:    "> **Forwarded message:**\n>\n> [Image unavailable]",
+			command: "Forwarded message: [Image unavailable]",
+		},
+		{
+			items:   `{"text":"look"},{"pictureDownloadCode":"pdl-1"},{"type":"picture","downloadCode":"dl-1"}`,
+			text:    "> **Forwarded message:**\n>\n> look\n> [Image unavailable]\n> [Image]",
+			command: "Forwarded message: look\n[Image unavailable]\n[Image]",
+			media:   []string{"dl-1@0"},
+		},
+	} {
+		cb := textCallback(convTypeP2P, false)
+		cb.Msgtype = "richText"
+		cb.Text = botCallbackText{}
+		cb.IsForwardMsg = true
+		cb.Content = json.RawMessage(`{"richText":[` + tc.items + `]}`)
+		msg, ok := inboundFromCallback(cb, "appkey-A")
+		if !ok || msg.Text != tc.text || msg.CommandText != tc.command || !msg.HasSelectedContext {
+			t.Fatalf("forwarded rich text = %q / %q, want %q / %q", msg.Text, msg.CommandText, tc.text, tc.command)
+		}
+		assertNotACommand(t, msg)
+		raw, _ := decodeDingTalkRaw(msg)
+		var media []string
+		for _, res := range raw.Media {
+			media = append(media, fmt.Sprintf("%s@%d", res.Ref, res.InlineIndex))
+		}
+		if !reflect.DeepEqual(media, tc.media) {
+			t.Fatalf("media = %v, want %v", media, tc.media)
+		}
 	}
 }

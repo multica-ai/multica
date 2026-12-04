@@ -403,34 +403,16 @@ func inboundFromCallbackWithBotName(data *botCallbackData, appID, botName string
 			break
 		}
 		normalizeDingTalkRichTextBotMention(data, rc.RichText, botName)
-		var (
-			text                   strings.Builder
-			commandText            strings.Builder
-			inlinePlaceholderCount int
-		)
+		var commandText strings.Builder
 		for _, item := range rc.RichText {
-			// A single item may in principle carry BOTH a text run and a picture
-			// code; handle each independently (not a switch) so neither is
-			// silently dropped. Text first, then image, matching send order.
-			// Unsupported nodes carry an explicit placeholder from decoding.
-			if item.Text != "" {
-				text.WriteString(item.Text)
-				commandText.WriteString(item.Text)
-				inlinePlaceholderCount += strings.Count(item.Text, dingtalkImagePlaceholder)
-			}
-			if item.DownloadCode == "" {
-				continue // text only, or a picture item with no usable code
-			}
-			appendMediaPlaceholder(&text, dingtalkImagePlaceholder)
-			rawEvent.Media = append(rawEvent.Media, dingtalkMediaResource{Ref: item.DownloadCode, InlineIndex: inlinePlaceholderCount})
-			inlinePlaceholderCount++
+			commandText.WriteString(item.Text)
 		}
+		msg.Text, rawEvent.Media = renderDingTalkRichText(rc.RichText)
 		if len(rawEvent.Media) == 0 {
 			msg.Type = channel.MsgTypeText
 		} else {
 			msg.Type = channel.MsgTypeImage
 		}
-		msg.Text = strings.TrimSpace(text.String())
 		msg.CommandText = strings.TrimSpace(commandText.String())
 		// Freeze what the sender actually posted before the adapter consumes a
 		// /clear or /new directive for engine routing. Outbound command notices
@@ -702,14 +684,7 @@ func normalizeDingTalkRichTextControlLayout(msg *channel.InboundMessage, items [
 		msg.ForceFresh = true
 	}
 	items[firstText].Text = firstControl.Body
-	var visible strings.Builder
-	for _, item := range items {
-		visible.WriteString(item.Text)
-		if item.DownloadCode != "" {
-			appendMediaPlaceholder(&visible, dingtalkImagePlaceholder)
-		}
-	}
-	msg.Text = strings.TrimSpace(visible.String())
+	msg.Text, _ = renderDingTalkRichText(items)
 }
 
 // dingTalkReadableQuotedText defines a conservative projection policy, not an
