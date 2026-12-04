@@ -22,6 +22,12 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   },
 }));
 
+let reducedMotion = false;
+vi.mock("@multica/core/appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/appearance")>()),
+  useReducedMotion: () => reducedMotion,
+}));
+
 const logout = vi.fn();
 vi.mock("../../auth", () => ({ useLogout: () => logout }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -79,6 +85,8 @@ const submitButton = () => screen.getByRole("button", { name: "Permanently delet
 async function continueFromReview(user: UserEvent) {
   await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The verify step fades in once the review has faded out.
+  await screen.findByLabelText(/to confirm/);
 }
 
 async function confirmIdentity(user: UserEvent, typedEmail = "a@example.com") {
@@ -91,6 +99,7 @@ async function confirmIdentity(user: UserEvent, typedEmail = "a@example.com") {
 describe("DeleteAccountDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    reducedMotion = false;
     vi.mocked(api.getAccountDeletionPreflight).mockResolvedValue(preflight);
     vi.mocked(api.sendAccountDeletionCode).mockResolvedValue(undefined);
     vi.mocked(api.deleteAccount).mockResolvedValue(undefined);
@@ -122,6 +131,18 @@ describe("DeleteAccountDialog", () => {
       workspace_ids_to_delete: ["ws-1"],
     });
     expect(toast.success).toHaveBeenCalledWith("Your account has been deleted");
+  });
+
+  it("switches steps in the same frame with reduced motion", async () => {
+    reducedMotion = true;
+    const user = userEvent.setup();
+    renderDialog();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(screen.getByLabelText(/to confirm/)).toBeInTheDocument();
+    expect(screen.queryByText("Solo Lab")).not.toBeInTheDocument();
   });
 
   it("asks for the account email before sending a code or deleting", async () => {

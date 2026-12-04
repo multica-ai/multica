@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import {
   accountDeletionPreflightOptions,
@@ -9,6 +10,7 @@ import {
   useDeleteAccount,
   useSendAccountDeletionCode,
 } from "@multica/core/account-deletion";
+import { useReducedMotion } from "@multica/core/appearance";
 import { paths } from "@multica/core/paths";
 import type {
   AccountDeletionBlocker,
@@ -29,6 +31,8 @@ import { Input } from "@multica/ui/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui/input-otp";
 import { Label } from "@multica/ui/components/ui/label";
 import { AlertTriangle, Loader2 } from "@multica/ui/icons";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import { useLogout } from "../../auth";
 import { useLocale, useT } from "../../i18n";
 import { AppLink } from "../../navigation";
@@ -36,6 +40,7 @@ import { WorkspaceAvatar } from "../../workspace/workspace-avatar";
 
 const CODE_LENGTH = 6;
 const RESEND_SECONDS = 60;
+const VERIFY_FORM_ID = "delete-account-verify";
 
 type Step = "review" | "verify";
 
@@ -55,7 +60,8 @@ function normalizeEmail(value: string) {
  *
  * Success signs out through the shared logout flow. That follow-up hangs on the
  * request promise rather than per-call `mutate` callbacks, so it still runs if
- * this dialog is gone by the time the server answers.
+ * this dialog is gone by the time the server answers. While the request is in
+ * flight the dialog cannot be dismissed.
  *
  * Mount a fresh instance per opening (`key`) so no input survives a close.
  */
@@ -66,15 +72,44 @@ export function DeleteAccountDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const deleteAccount = useDeleteAccount();
+  const deleting = deleteAccount.isPending;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // The deletion cannot be called back once sent; keep its outcome on screen.
+        if (!next && deleting) return;
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="sm:max-w-lg" showCloseButton={!deleting}>
+        {/* Mounted with the popup, so the preflight is read only while it is
+            open and stays on screen through the exit animation. */}
+        <DeleteAccountFlow deleteAccount={deleteAccount} onClose={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteAccountFlow({
+  deleteAccount,
+  onClose,
+}: {
+  deleteAccount: ReturnType<typeof useDeleteAccount>;
+  onClose: () => void;
+}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const logout = useLogout();
-  const preflightQuery = useQuery({ ...accountDeletionPreflightOptions(), enabled: open });
+  const preflightQuery = useQuery(accountDeletionPreflightOptions());
   const sendCode = useSendAccountDeletionCode();
-  const deleteAccount = useDeleteAccount();
   const deleting = deleteAccount.isPending;
 
   const [step, setStep] = useState<Step>("review");
+  // The step whose content is on screen: the footer switches with it, not
+  // while the previous step is still fading out.
+  const [shownStep, setShownStep] = useState<Step>("review");
   const [listChanged, setListChanged] = useState(false);
   const [confirmedIds, setConfirmedIds] = useState<string[]>([]);
   const [email, setEmail] = useState("");
@@ -94,8 +129,6 @@ export function DeleteAccountDialog({
   const preflight = preflightQuery.data;
   const emailMatches = !!preflight?.email && normalizeEmail(email) === normalizeEmail(preflight.email);
   const canSubmit = emailMatches && code.length === CODE_LENGTH && !deleting;
-
-  const close = () => onOpenChange(false);
 
   const continueToVerify = () => {
     if (!preflight?.can_delete) return;
@@ -181,46 +214,26 @@ export function DeleteAccountDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        // The deletion cannot be called back once sent; keep its outcome on screen.
-        if (!next && deleting) return;
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="sm:max-w-lg" showCloseButton={!deleting}>
-        <DialogHeader>
-          <DialogTitle>{t(($) => $.account.delete.dialog.title)}</DialogTitle>
-          <DialogDescription>{t(($) => $.account.delete.dialog.description)}</DialogDescription>
-        </DialogHeader>
+    <>
+      <DialogHeader>
+        <DialogTitle>{t(($) => $.account.delete.dialog.title)}</DialogTitle>
+        <DialogDescription>{t(($) => $.account.delete.dialog.description)}</DialogDescription>
+      </DialogHeader>
 
+      <StepBody step={step} onShown={setShownStep}>
         {step === "review" ? (
-          <>
-            <ReviewBody
-              preflight={preflight}
-              isPending={preflightQuery.isPending}
-              isError={preflightQuery.isError}
-              isFetching={preflightQuery.isFetching}
-              onRetry={() => void preflightQuery.refetch()}
-              listChanged={listChanged}
-              onNavigate={close}
-            />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={close}>
-                {t(($) => $.account.delete.dialog.cancel)}
-              </Button>
-              <Button
-                type="button"
-                onClick={continueToVerify}
-                disabled={!preflight?.can_delete || preflightQuery.isFetching}
-              >
-                {t(($) => $.account.delete.dialog.continue)}
-              </Button>
-            </DialogFooter>
-          </>
+          <ReviewBody
+            preflight={preflight}
+            isPending={preflightQuery.isPending}
+            isError={preflightQuery.isError}
+            isFetching={preflightQuery.isFetching}
+            onRetry={() => void preflightQuery.refetch()}
+            listChanged={listChanged}
+            onNavigate={onClose}
+          />
         ) : (
           <form
+            id={VERIFY_FORM_ID}
             className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
@@ -303,35 +316,137 @@ export function DeleteAccountDialog({
             </div>
 
             {formError ? <p className="text-caption text-destructive">{formError}</p> : null}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setFormError(null);
-                  setStep("review");
-                }}
-                disabled={deleting}
-              >
-                {t(($) => $.account.delete.dialog.back)}
-              </Button>
-              <Button
-                type="submit"
-                variant="destructive"
-                disabled={!canSubmit}
-                aria-busy={deleting || undefined}
-              >
-                {deleting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                {deleting
-                  ? t(($) => $.account.delete.dialog.deleting)
-                  : t(($) => $.account.delete.dialog.submit)}
-              </Button>
-            </DialogFooter>
           </form>
         )}
-      </DialogContent>
-    </Dialog>
+      </StepBody>
+
+      <DialogFooter>
+        {/* Keyed so a step's buttons replace the other step's instead of
+            morphing their colors into each other. */}
+        {shownStep === "review" ? (
+          <>
+            <Button key="cancel" type="button" variant="outline" onClick={onClose}>
+              {t(($) => $.account.delete.dialog.cancel)}
+            </Button>
+            <Button
+              key="continue"
+              type="button"
+              onClick={continueToVerify}
+              disabled={!preflight?.can_delete || preflightQuery.isFetching}
+            >
+              {t(($) => $.account.delete.dialog.continue)}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              key="back"
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setFormError(null);
+                setStep("review");
+              }}
+              disabled={deleting}
+            >
+              {t(($) => $.account.delete.dialog.back)}
+            </Button>
+            <Button
+              key="submit"
+              type="submit"
+              form={VERIFY_FORM_ID}
+              variant="destructive"
+              disabled={!canSubmit}
+              aria-busy={deleting || undefined}
+            >
+              {deleting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+              {deleting
+                ? t(($) => $.account.delete.dialog.deleting)
+                : t(($) => $.account.delete.dialog.submit)}
+            </Button>
+          </>
+        )}
+      </DialogFooter>
+    </>
+  );
+}
+
+/**
+ * The dialog body. Switching steps fades the old one out and the new one in,
+ * and the body eases to each new height (a step switch, the preflight
+ * arriving, an inline error), so the centered dialog never jumps. It clips
+ * only while the height moves, keeping focus rings whole at rest.
+ */
+function StepBody({
+  step,
+  onShown,
+  children,
+}: {
+  step: Step;
+  onShown: (step: Step) => void;
+  children: ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | "auto">("auto");
+  const [resizing, setResizing] = useState(false);
+
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    const observer = new ResizeObserver(() => setHeight(inner.offsetHeight));
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [reduceMotion]);
+
+  useLayoutEffect(() => {
+    if (reduceMotion) onShown(step);
+  }, [reduceMotion, step, onShown]);
+
+  if (reduceMotion) return <div data-delete-account-body>{children}</div>;
+  return (
+    <motion.div
+      data-delete-account-body
+      initial={false}
+      animate={{ height }}
+      transition={{ duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
+      onAnimationStart={() => setResizing(true)}
+      onAnimationComplete={() => setResizing(false)}
+      className={cn(resizing && "overflow-hidden")}
+    >
+      <div ref={innerRef}>
+        <AnimatePresence mode="wait" initial={false}>
+          <StepPane key={step} step={step} onShown={onShown}>
+            {children}
+          </StepPane>
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+}
+
+function StepPane({
+  step,
+  onShown,
+  children,
+}: {
+  step: Step;
+  onShown: (step: Step) => void;
+  children: ReactNode;
+}) {
+  // The step on its way out takes no clicks and no focus.
+  const isPresent = useIsPresent();
+  // Mounts once the previous step has faded out.
+  useLayoutEffect(() => onShown(step), [onShown, step]);
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ opacity: 0, transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
