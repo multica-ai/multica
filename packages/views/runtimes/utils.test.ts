@@ -1117,11 +1117,14 @@ describe("estimateCost", () => {
       cache_read_tokens: 1_000_000,
       cache_write_tokens: 1_000_000,
     };
+    const m4 = { input: 0.80, output: 3.10, cacheRead: 0.05, cacheWrite: 0.80 };
     const m3 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.30 };
     const m31Flash = { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 };
     const m27 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.375 };
     const m27Highspeed = { input: 0.60, output: 2.40, cacheRead: 0.06, cacheWrite: 0.375 };
     for (const [model, want] of [
+      ["MiniMax-M4", m4],
+      ["minimax/MiniMax-M4[1m]", m4],
       ["minimax-m3", m3],
       ["MiniMax-M3", m3],
       ["codebuddy/minimax-m3", m3],
@@ -1142,6 +1145,7 @@ describe("estimateCost", () => {
 
   it("leaves unknown MiniMax variants unpriced", () => {
     for (const model of [
+      "MiniMax-M4-Preview", "MiniMax-M40",
       "minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview",
       "minimax-m3.1", "MiniMax-M3.1-Flash-Preview",
     ]) {

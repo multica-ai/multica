@@ -254,6 +254,20 @@ func TestPriceForModelAliasGrok(t *testing.T) {
 	}
 }
 
+func TestPriceForModelAliasMinimaxM4(t *testing.T) {
+	want := ModelPrice{Provider: "minimax", Model: "m4", InputPerM: 0.80, CacheReadPerM: 0.05, CacheWritePerM: 0.80, OutputPerM: 3.10}
+	for _, model := range []string{"MiniMax-M4", "minimax/MiniMax-M4[1m]"} {
+		if got, ok := PriceForModelAlias(model); !ok || got != want {
+			t.Errorf("PriceForModelAlias(%q) = %+v, %t; want %+v", model, got, ok, want)
+		}
+	}
+	for _, model := range []string{"MiniMax-M4-Preview", "MiniMax-M40"} {
+		if _, ok := PriceForModelAlias(model); ok {
+			t.Errorf("unexpected price for %q", model)
+		}
+	}
+}
+
 // TestPriceForModelAliasMinimaxM3 pins the standard-tier fallback estimate.
 // Aggregate usage cannot identify per-request long-context tiers. Cache writes
 // mirror input for newly cached tokens; existing M2.7 rates remain unchanged.
