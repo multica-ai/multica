@@ -83,8 +83,8 @@ describe("surface bridge", () => {
   it("refuses paths the URL parser would normalize into a different route", async () => {
     const { port, posted } = connectedBridge();
     const rewritten = [
-      "/issues/..\\..\\..\\tokens",
-      "/issues/..\\..\\..\\workspaces\\w1\\members\\m1",
+      "/issues/..\\..\\..\\elsewhere",
+      "/issues/..\\..\\elsewhere\\nested",
       "/issues/%2e%2e",
       "/issues/..",
       "/issues/i1?workspace_id=w2",
