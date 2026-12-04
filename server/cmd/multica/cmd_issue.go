@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -379,6 +380,7 @@ var issueCommentAddCmd = &cobra.Command{
 	Use:   "add <issue-id>",
 	Short: "Add a comment to an issue",
 	Long: "Add a comment to an issue.\n\n" +
+		"A comment holds at most 65,536 characters; put longer text, such as a log, in a file and pass it with --attachment.\n\n" +
 		"A plain comment reaches a busy agent only after its current run ends. To add the message to a run " +
 		"that is in progress instead, pass --steer <run-id> (repeatable; from `multica issue runs <issue-id> --active`) " +
 		"or --steer-active for every running agent on the issue you may steer. You may steer an agent's run " +
@@ -397,10 +399,10 @@ var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
 	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
-		"Pass the revision returned by `multica issue comment list <issue-id> --output json`; " +
-		"the update is rejected if another editor changed the comment first. On that rejection, " +
-		"read the latest body and merge your change into it before retrying. Do not just resend " +
-		"with the newer revision: that overwrites the other edit.\n\n" +
+		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
+		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
+		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
+		"change into it before retrying. Do not just resend with the newer revision: that overwrites the other edit.\n\n" +
 		"Changing the content is a new trigger, not a silent fix: the server cancels runs this " +
 		"comment triggered that are still in flight and re-enqueues every agent the new body " +
 		"mentions. Attachments are left as they are.",
@@ -833,7 +835,7 @@ func init() {
 	issueCommentUpdateCmd.Flags().Bool("content-stdin", false, "Read new comment content from stdin (preserves multi-line content verbatim)")
 	issueCommentUpdateCmd.Flags().String("content-file", "", "Read new comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --content-file to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
-	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list --output json (required; prevents overwriting a concurrent edit)")
+	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list <issue-id> --thread <comment-id> --full --output json (required; prevents overwriting a concurrent edit)")
 	issueCommentUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue comment resolve/unresolve
@@ -3008,6 +3010,10 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	if !hasContent {
 		return fmt.Errorf("--content, --content-stdin, or --content-file is required")
 	}
+	var tooLong *fieldlimit.TooLongError
+	if errors.As(fieldlimit.CheckCommentContent(content, ""), &tooLong) {
+		return fmt.Errorf("comment content is %d characters, over the %d-character limit; save the long part to a file and pass it with --attachment <path>", tooLong.Actual, tooLong.Max)
+	}
 	attachments, err := issueAttachmentPaths(cmd)
 	if err != nil {
 		return err
@@ -3219,7 +3225,7 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 	expectedRevision, _ := cmd.Flags().GetInt64("expected-revision")
 	if !cmd.Flags().Changed("expected-revision") || expectedRevision < 1 {
-		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --output json`")
+		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --thread <comment-id> --full --output json`")
 	}
 
 	content, hasContent, err := resolveTextFlag(cmd, "content")

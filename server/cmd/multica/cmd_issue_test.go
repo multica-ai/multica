@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/handler"
 )
 
@@ -6799,5 +6800,27 @@ func TestRunIssuePullRequestsLinkExplainsUnsyncedPR(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "not in this workspace yet") {
 		t.Fatalf("err = %v, want the not-synced explanation", err)
+	}
+}
+
+func TestRunIssueCommentAddRefusesOverLimitContentLocally(t *testing.T) {
+	t.Chdir(t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("over-limit content reached the server: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	// Counted in characters, as the server counts them.
+	if err := os.WriteFile("long.md", []byte(strings.Repeat("界", fieldlimit.CommentContentMaxChars+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newIssueCommentAddTestCmd()
+	_ = cmd.Flags().Set("content-file", "long.md")
+	err := runIssueCommentAdd(cmd, []string{"MUL-1"})
+	if err == nil || !strings.Contains(err.Error(), "65537 characters") || !strings.Contains(err.Error(), "--attachment") {
+		t.Fatalf("err = %v, want a local refusal pointing to --attachment", err)
 	}
 }

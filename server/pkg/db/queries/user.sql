@@ -43,6 +43,9 @@ UPDATE "user" SET
     END,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: MarkUserOnboarded :one
@@ -61,6 +64,9 @@ UPDATE "user" SET
     onboarding_questionnaire = COALESCE(sqlc.narg('questionnaire'), onboarding_questionnaire),
     updated_at = now()
 WHERE id = sqlc.arg('id')
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: AdvanceWhatsNewSeenVersion :one
@@ -110,4 +116,40 @@ UPDATE "user" SET
     cloud_waitlist_reason = $3,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: GetUserDeletedAt :one
+-- Account state for the auth check: NULL while the account is live.
+SELECT deleted_at FROM "user"
+WHERE id = $1;
+
+-- name: LockUserForDeletion :one
+-- Serializes concurrent deletion requests for one account.
+SELECT * FROM "user"
+WHERE id = $1
+FOR UPDATE;
+
+-- name: TombstoneUser :one
+-- Turns a live account into a tombstone: the id stays so authored content
+-- keeps a valid author, every personal field is cleared, and the email is
+-- replaced so the address can sign up again as a new account.
+UPDATE "user" SET
+    deleted_at = now(),
+    name = '',
+    email = 'deleted-' || id::text || '@deleted.invalid',
+    avatar_url = NULL,
+    profile_description = '',
+    onboarding_questionnaire = '{}'::jsonb,
+    cloud_waitlist_email = NULL,
+    cloud_waitlist_reason = NULL,
+    language = NULL,
+    timezone = NULL,
+    starter_content_state = NULL,
+    whats_new_seen_version = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND deleted_at IS NULL
 RETURNING *;

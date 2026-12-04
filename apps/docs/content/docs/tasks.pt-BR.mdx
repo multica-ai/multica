@@ -170,7 +170,7 @@ Os valores abaixo são os padrões do servidor.
 | --- | --- | --- |
 | `deferred` | Agendada para disparar mais tarde | Entra em `queued` no horário programado e então segue as regras abaixo |
 | `queued` | Aguardando um runtime assumi-la | Aguarda enquanto o runtime continuar enviando heartbeats e, em todos os casos, por pelo menos um prazo de tolerância de reconexão após entrar na fila; só falha quando ambas as janelas expirarem e não é repetida automaticamente |
-| `dispatched` | Assumida; a ferramenta está iniciando | Considerada falha após mais de **5 minutos** neste estado |
+| `dispatched` | Assumida; sendo entregue ao runtime, que inicia a ferramenta | Um dispatch que o runtime não recebeu é reenviado; os reenvios param **10 minutos** após o primeiro dispatch. A execução falha depois de mais de **5 minutos** sem iniciar desde o dispatch mais recente, se nenhum daemon ainda a estiver preparando; se os reenvios já tinham parado, ela é registrada como não entregue. Para a nova tentativa automática, as duas contam como tempo limite de execução julgado pela plataforma |
 | `waiting_local_directory` | Aguardando o diretório local e capacidade de execução | Não tem tempo limite próprio; retoma a inicialização assim que o diretório e um slot de execução do daemon ficarem livres |
 | `running` | A ferramenta de código com IA está em execução | Sem limite fixo de duração; a disponibilidade segue o heartbeat do runtime — um a cada 15 segundos; um runtime que perde o heartbeat é marcado como offline em no máximo cerca de 3 minutos. Suas execuções só falham quando o heartbeat ficar ausente por mais tempo que o prazo de tolerância de reconexão (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 horas por padrão); uma reinicialização do daemon as recupera diretamente |
 
