@@ -5028,21 +5028,30 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
-    // The run completes without a comment before the landing's first frame.
-    const done = quiet("live", 50);
-    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), done]);
-    act(() => client.setQueryData(issueKeys.tasks("issue-1"), [quiet("check-1", 10), quiet("check-2", 40), done]));
-    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
-    expect(container.querySelector('[data-run-slot-id="live"]')).toBeNull();
-    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 50)); });
+    const goToRun = await screen.findByRole("button", { name: /Go to run/ });
+    // Keep the landing frame queued while React Query delivers the task update.
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const initialLandings = scrollIntoViewIndexSpy.mock.calls.length;
+      fireEvent.click(goToRun);
+      const landings = scrollIntoViewIndexSpy.mock.calls.length;
+      expect(landings).toBeGreaterThan(initialLandings);
 
-    const landings = scrollIntoViewIndexSpy.mock.calls.length;
-    fireEvent.click(fold);
-    await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
-    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 100)); });
-    expect(scrollIntoViewIndexSpy.mock.calls.length).toBe(landings);
-    expect(hasHighlightedCommentBackground(container.querySelector('[data-run-slot-id="live"]'))).toBe(false);
+      const completedTasks = [quiet("check-1", 10), quiet("check-2", 40), quiet("live", 50)];
+      mockApiObj.listTasksByIssue.mockResolvedValue(completedTasks);
+      act(() => client.setQueryData(issueKeys.tasks("issue-1"), completedTasks));
+      const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+      expect(container.querySelector('[data-run-slot-id="live"]')).toBeNull();
+      act(() => { vi.advanceTimersToNextFrame(); });
+
+      fireEvent.click(fold);
+      await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(scrollIntoViewIndexSpy.mock.calls.length).toBe(landings);
+      expect(hasHighlightedCommentBackground(container.querySelector('[data-run-slot-id="live"]'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
 });
