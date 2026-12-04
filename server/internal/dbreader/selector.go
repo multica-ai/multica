@@ -46,6 +46,7 @@ var (
 	BusinessIssueCommentRoots        = Business{label: "issue_comment_roots"}
 	BusinessIssueCommentList         = Business{label: "issue_comment_list"}
 	BusinessTaskMessages             = Business{label: "task_messages"}
+	BusinessInboxUnreadSummary       = Business{label: "inbox_unread_summary"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
