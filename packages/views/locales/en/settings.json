@@ -1661,6 +1661,7 @@
     "toast_member_remove_failed": "Failed to remove member",
     "remove_member_title": "Remove {{name}}?",
     "remove_member_description": "Remove {{name}} from {{workspace}}? They will lose access to this workspace.",
+    "remove_member_seat_note": "Their paid seat stays available to someone else until {{date}} and is no longer billed after that.",
     "confirm_cancel": "Cancel",
     "confirm_action": "Confirm",
     "change_role": "Change role",

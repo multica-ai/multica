@@ -1693,6 +1693,7 @@
     "toast_member_remove_failed": "Не удалось удалить участника",
     "remove_member_title": "Удалить {{name}}?",
     "remove_member_description": "Удалить {{name}} из {{workspace}}? Они потеряют доступ к этому рабочему пространству.",
+    "remove_member_seat_note": "Оплаченное место остаётся доступным для другого участника до {{date}}, после этого оно больше не оплачивается.",
     "confirm_cancel": "Отмена",
     "confirm_action": "Подтвердить",
     "change_role": "Изменить роль",

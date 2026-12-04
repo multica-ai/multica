@@ -1661,6 +1661,7 @@
     "toast_member_remove_failed": "Falha ao remover o membro",
     "remove_member_title": "Remover {{name}}?",
     "remove_member_description": "Remover {{name}} de {{workspace}}? Essa pessoa perderá o acesso a este espaço de trabalho.",
+    "remove_member_seat_note": "O assento pago fica disponível para outra pessoa até {{date}} e deixa de ser cobrado depois disso.",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Confirmar",
     "change_role": "Alterar função",
