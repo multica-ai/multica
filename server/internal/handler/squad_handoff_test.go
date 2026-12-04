@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -252,6 +254,28 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 		})
 	}
 
+	t.Run("mention refused at enqueue goes back to the leader", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		outsider := createPlainMember(t, fmt.Sprintf("handoff-outsider-%s@multica.test", f.issueID[:8]))
+		projectID := dbfx.Project(t, "Handoff private project", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+		addProjectMemberRow(t, projectID, testUserID)
+		dbfx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, f.issueID, projectID)
+		// Invokable, but its owner cannot see the project, so no run may start.
+		outsiderAgent := dbfx.Agent(t, "Handoff outsider agent", dbfx.Runtime(t, "Handoff outsider runtime", testutil.Cols{"owner_id": outsider}), testutil.Cols{
+			"owner_id": outsider, "visibility": "workspace", "permission_mode": "public_to",
+		})
+		dbfx.Insert(t, "agent_invocation_target", testutil.Cols{
+			"agent_id": outsiderAgent, "target_type": "workspace", "target_id": testWorkspaceID,
+		})
+		f.postAsMemberA(t, handoffMention("agent", "Outsider", outsiderAgent)+" please review the PR")
+		if f.queuedTasks(t, outsiderAgent) != 0 || f.queuedTasks(t, f.leaderID) != 1 {
+			t.Fatal("a hand-off refused at enqueue must reach the leader")
+		}
+		if got := f.handoffs(t); len(got) != 1 || got[0]["kind"] != "leader" {
+			t.Fatalf("handoff records = %+v", got)
+		}
+	})
+
 	t.Run("blocked mention next to a runnable one wakes only that one", func(t *testing.T) {
 		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
 		f.postAsMemberA(t, handoffMention("agent", "Ghost", "00000000-0000-0000-0000")+" "+
@@ -369,4 +393,54 @@ func TestListSquadBriefs(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a member who cannot edit the squad: got %d", w.Code)
 	}
+}
+
+// A comment the leader accepted because its named member was archived stays
+// with the leader when it is replayed after that member is restored.
+func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	setup := func(t *testing.T) (squadHandoffFixture, db.Issue, string, db.AgentTaskQueue) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.memberB)
+		f.postAsMemberA(t, handoffMention("agent", "Reviewer", f.memberB)+" please review the PR")
+		var commentID, leaderTaskID string
+		dbfx.QueryRow(t, `SELECT id FROM comment WHERE issue_id = $1 AND author_id = $2 ORDER BY created_at DESC LIMIT 1`, f.issueID, f.memberA).Scan(&commentID)
+		dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'`, f.issueID, f.leaderID).Scan(&leaderTaskID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, leaderTaskID)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.memberB)
+		issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(leaderTaskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, issue, commentID, task
+	}
+
+	t.Run("completion replay", func(t *testing.T) {
+		f, _, commentID, _ := setup(t)
+		completedID := seedCompletedTaskOnIssueBefore(t, f.leaderID, f.issueID, f.leaderRuntime)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET coalesced_comment_ids = ARRAY[$2::uuid] WHERE id = $1`, completedID, commentID)
+		completed, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(completedID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testHandler.reconcileCommentsOnCompletion(ctx, &completed)
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the accepted comment must be replayed to the leader only")
+		}
+	})
+
+	t.Run("cancelled batch retrigger", func(t *testing.T) {
+		f, issue, _, cancelled := setup(t)
+		testHandler.retriggerCancelledTaskSurvivors(ctx, issue, []db.AgentTaskQueue{cancelled}, pgtype.UUID{})
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the accepted comment must be retriggered for the leader only")
+		}
+	})
 }

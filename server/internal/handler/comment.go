@@ -2110,11 +2110,33 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	for agentID, result := range steered {
 		enqueued[agentID] = result
 	}
+	outcomes := commentTriggerOutcomes(targets, enqueued)
+	// An agent has nobody watching the blocked-mention response, so a hand-off
+	// whose every named target was refused — at resolution (a mistyped id, an
+	// archived agent) or at enqueue (no project access) — would otherwise wake
+	// no one. Route it the way the same comment without those mentions would
+	// go; the mention outcomes stay as they were. An agent already tried for a
+	// mention is not tried again.
+	if len(targets) > 0 && !commentMentionsStarted(outcomes, enqueued) {
+		var fallback []commentAgentTrigger
+		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+			ExcludeTriggerCommentID: comment.ID,
+			AuthoringTaskID:         comment.SourceTaskID,
+			OriginatorUserID:        originatorUserID,
+			handoffPlan:             handoffPlan,
+		}) {
+			if _, tried := enqueued[uuidToString(trigger.Agent.ID)]; !tried {
+				fallback = append(fallback, trigger)
+			}
+		}
+		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, filterSuppressedCommentAgentTriggers(fallback, suppressAgentIDs)) {
+			enqueued[agentID] = result
+		}
+	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
 		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
 	}
-	outcomes := commentTriggerOutcomes(targets, enqueued)
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
 	return outcomes
 }
@@ -2832,14 +2854,6 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 		if handoffAuthor != nil {
 			triggers, targets = h.applyDirectSquadHandoff(ctx, issue, handoffAuthor, triggers, targets, opts)
 		}
-		// An agent has nobody watching the blocked-mention response, so a
-		// hand-off whose every named target was refused (a mistyped id, an
-		// archived or unusable agent) would otherwise wake no one. Route it the
-		// way the same comment without those mentions would go, keeping the
-		// blocked outcomes for the author's receipt.
-		if actorType != "member" && len(triggers) == 0 && allMentionTargetsBlocked(targets) {
-			return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts), targets
-		}
 		return triggers, targets
 	}
 	// A member who @mentions people (a member or @all) and no agent/squad is
@@ -2921,19 +2935,53 @@ func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue,
 	return nil
 }
 
-// allMentionTargetsBlocked reports whether every explicit mention was refused.
-// A deferred target (a self-suppressed leader whose active run will pick the
-// comment up) still covers the comment.
-func allMentionTargetsBlocked(targets []commentMentionTarget) bool {
-	if len(targets) == 0 {
-		return false
+// agentCommentFallbackTriggers is routeAgentCommentFallback for a comment
+// whose explicit mentions all failed to start: the route the same comment
+// would take without them. Nil for a member author, whose mentions are a
+// deliberate choice they see the outcome of.
+func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) []commentAgentTrigger {
+	if actorType == "member" || isNoteComment(content) {
+		return nil
 	}
-	for _, t := range targets {
-		if t.ExecAgentID != "" || t.Status != DispatchBlocked {
-			return false
+	if !opts.ThreadCommentID.Valid {
+		opts.ThreadCommentID = opts.ExcludeTriggerCommentID
+	}
+	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
+	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
+	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, memberHandoff, opts)
+}
+
+// commentMentionsStarted reports whether an explicit-mention comment reached
+// anyone: a run queued, coalesced, deferred to an active run, or steered into
+// a running turn, for a named target or for a guard redirect to the leader.
+func commentMentionsStarted(outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
+	for _, res := range enqueued {
+		if res.status != DispatchBlocked {
+			return true
 		}
 	}
-	return true
+	for _, o := range outcomes {
+		if o.Status != DispatchBlocked {
+			return true
+		}
+	}
+	return false
+}
+
+// replayAcceptedAgentFallback keeps a replayed agent comment with the agent
+// that accepted it through the implicit squad-leader route, when the comment's
+// explicit mentions now resolve elsewhere (a refused target was restored).
+// The route re-checks that the agent may still be invoked.
+func (h *Handler) replayAcceptedAgentFallback(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions, agentID string) []commentAgentTrigger {
+	if actorType == "member" || !hasAgentOrSquadMention(util.ParseMentions(content)) {
+		return nil
+	}
+	for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, content, parentComment, actorType, actorID, opts) {
+		if uuidToString(trigger.Agent.ID) == agentID && trigger.NonLeaderAgentReply {
+			return []commentAgentTrigger{trigger}
+		}
+	}
+	return nil
 }
 
 func hasAgentOrSquadMention(mentions []util.Mention) bool {
@@ -4342,6 +4390,15 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 		for _, trigger := range triggers {
 			if _, ok := targets[uuidToString(trigger.Agent.ID)]; ok {
 				scoped = append(scoped, trigger)
+			}
+		}
+		if len(scoped) == 0 {
+			for agentID := range targets {
+				scoped = append(scoped, h.replayAcceptedAgentFallback(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+					ExcludeTriggerCommentID: comment.ID,
+					AuthoringTaskID:         comment.SourceTaskID,
+					OriginatorUserID:        originatorUserID,
+				}, agentID)...)
 			}
 		}
 		if len(scoped) > 0 {
