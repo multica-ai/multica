@@ -47,6 +47,7 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssuePeekHost } from "../issues/components/issue-peek";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -415,54 +416,58 @@ export function ChatPage() {
           {null}
         </PageHeader>
       ) : null}
-      {c.showSkeleton ? (
-        <ChatMessageSkeleton />
-      ) : c.hasMessages ? (
-        <ChatMessageList
-          key={c.activeSessionId}
-          revealKey={c.activeSessionId}
-          enterTransition={activeTransition}
-          messages={c.messages}
-          pendingTask={c.pendingTask}
-          availability={c.availability}
-          firstItemIndex={c.firstItemIndex}
-          hasOlderMessages={c.hasOlderMessages}
-          isFetchingOlderMessages={c.isFetchingOlderMessages}
-          onLoadOlderMessages={() => void c.fetchOlderMessages()}
-          onQuickAction={(action) => c.handleSend(action.prompt)}
-          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-          quickActionsDisabled={
-            !!c.pendingTaskId ||
-            c.isSessionArchived ||
-            c.isAgentArchived ||
-            c.isAgentAccessRevoked ||
-            !c.isAgentRuntimeBound ||
-            c.noAgent
-          }
-          onRegenerateQuickActions={(message) =>
-            c.activeSessionId
-              ? regenerateQuickActions.mutateAsync({
-                  sessionId: c.activeSessionId,
-                  messageId: message.id,
-                })
-              : undefined
-          }
-          quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-          annotations={annotations}
-          wakeups={wakeups}
-        />
-      ) : (
-        <div
-          key={c.activeSessionId ?? "new"}
-          className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-        >
-          <EmptyState
-            agent={c.activeAgent}
-            hasSessions={c.sessions.length > 0}
-            onPickPrompt={c.sendConversationStarter}
+      {/* Shift+Click on an issue mention peeks it over the messages, leaving
+          the composer usable. A new session starts without a peek. */}
+      <IssuePeekHost key={c.activeSessionId ?? "new"}>
+        {c.showSkeleton ? (
+          <ChatMessageSkeleton />
+        ) : c.hasMessages ? (
+          <ChatMessageList
+            key={c.activeSessionId}
+            revealKey={c.activeSessionId}
+            enterTransition={activeTransition}
+            messages={c.messages}
+            pendingTask={c.pendingTask}
+            availability={c.availability}
+            firstItemIndex={c.firstItemIndex}
+            hasOlderMessages={c.hasOlderMessages}
+            isFetchingOlderMessages={c.isFetchingOlderMessages}
+            onLoadOlderMessages={() => void c.fetchOlderMessages()}
+            onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+            quickActionsDisabled={
+              !!c.pendingTaskId ||
+              c.isSessionArchived ||
+              c.isAgentArchived ||
+              c.isAgentAccessRevoked ||
+              !c.isAgentRuntimeBound ||
+              c.noAgent
+            }
+            onRegenerateQuickActions={(message) =>
+              c.activeSessionId
+                ? regenerateQuickActions.mutateAsync({
+                    sessionId: c.activeSessionId,
+                    messageId: message.id,
+                  })
+                : undefined
+            }
+            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+            annotations={annotations}
+            wakeups={wakeups}
           />
-        </div>
-      )}
+        ) : (
+          <div
+            key={c.activeSessionId ?? "new"}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+          >
+            <EmptyState
+              agent={c.activeAgent}
+              hasSessions={c.sessions.length > 0}
+              onPickPrompt={c.sendConversationStarter}
+            />
+          </div>
+        )}
+      </IssuePeekHost>
 
       <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
         {statusBanner}
