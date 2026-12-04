@@ -50,10 +50,6 @@ type accountDeletionReport struct {
 	// then, which the account agreed to delete, and the avatar to remove.
 	PlannedWorkspaceDeletes []string `json:"planned_workspace_deletes,omitempty"`
 	PendingAvatarURL        string   `json:"pending_avatar_url,omitempty"`
-	// Stored objects whose rows are already deleted, recorded in the same
-	// transaction (AppendAccountDeletionPendingObjects) and cleared only
-	// once storage confirms the delete.
-	PendingObjectKeys []string `json:"pending_object_keys,omitempty"`
 
 	WorkspacesDeleted []string `json:"workspaces_deleted,omitempty"`
 	WorkspacesLeft    []string `json:"workspaces_left,omitempty"`
@@ -167,7 +163,7 @@ func (h *Handler) runAccountDeletionStep(ctx context.Context, deletionID, userID
 	case accountDeletionStepPersonalData:
 		return accountDeletionStepObjects, h.accountDeletionPersonalData(ctx, deletionID, userID, report)
 	case accountDeletionStepObjects:
-		return accountDeletionStepExternal, h.accountDeletionObjects(ctx, userID, report)
+		return accountDeletionStepExternal, h.accountDeletionObjects(ctx, deletionID, userID, report)
 	case accountDeletionStepExternal:
 		return accountDeletionStepDone, h.accountDeletionExternal(ctx, userID, report)
 	default:
@@ -359,6 +355,16 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtyp
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	// Lock the session before reading its files: an upload binding a file to
+	// it either committed already and is read below, or waits on this lock
+	// and is refused once the session is gone (UploadFile then deletes the
+	// object it stored).
+	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
+		if isNotFound(err) {
+			return nil
+		}
+		return err
+	}
 	attachmentURLs, err := qtx.DeleteChatAttachmentsBySession(ctx, pgtype.UUID{Bytes: session.ID.Bytes, Valid: true})
 	if err != nil {
 		return err
@@ -379,7 +385,6 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtyp
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	report.PendingObjectKeys = append(report.PendingObjectKeys, keys...)
 	workspaceID := uuidToString(session.WorkspaceID)
 	if h.TaskService != nil {
 		h.TaskService.BroadcastCancelledTasks(ctx, workspaceID, deleted.Cancelled, deleted.ReactionTargets)
@@ -426,18 +431,26 @@ func (h *Handler) deleteStoredObjects(ctx context.Context, keys []string) error 
 // outside any workspace). Other workspace files are content: they stay with
 // their workspace or went with it. Nothing is dropped from the report until
 // storage has confirmed the delete.
-func (h *Handler) accountDeletionObjects(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
-	if h.Storage == nil {
-		report.PendingAvatarURL = ""
-		report.PendingObjectKeys = nil
-		return nil
+func (h *Handler) accountDeletionObjects(ctx context.Context, deletionID, userID pgtype.UUID, report *accountDeletionReport) error {
+	// Read from the row, not the report this run holds: they were written in
+	// the transactions that deleted their rows, which may have committed
+	// even where this run saw an error.
+	pending, err := h.Queries.GetAccountDeletionPendingObjects(ctx, deletionID)
+	if err != nil {
+		return err
 	}
-	if len(report.PendingObjectKeys) > 0 {
-		if err := h.deleteStoredObjects(ctx, report.PendingObjectKeys); err != nil {
+	if len(pending) > 0 {
+		if err := h.deleteStoredObjects(ctx, pending); err != nil {
 			return fmt.Errorf("chat files: %w", err)
 		}
-		report.ObjectsDeleted += len(report.PendingObjectKeys)
-		report.PendingObjectKeys = nil
+		if err := h.Queries.RemoveAccountDeletionPendingObjects(ctx, db.RemoveAccountDeletionPendingObjectsParams{ID: deletionID, Keys: pending}); err != nil {
+			return err
+		}
+		report.ObjectsDeleted += len(pending)
+	}
+	if h.Storage == nil {
+		report.PendingAvatarURL = ""
+		return nil
 	}
 	if report.PendingAvatarURL != "" {
 		if err := h.deleteAccountAvatar(ctx, userID, report.PendingAvatarURL); err != nil {

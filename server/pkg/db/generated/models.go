@@ -12,18 +12,19 @@ import (
 )
 
 type AccountDeletion struct {
-	ID            pgtype.UUID        `json:"id"`
-	UserID        pgtype.UUID        `json:"user_id"`
-	Status        string             `json:"status"`
-	Step          string             `json:"step"`
-	Report        []byte             `json:"report"`
-	RequestedVia  string             `json:"requested_via"`
-	Attempts      int32              `json:"attempts"`
-	LastError     pgtype.Text        `json:"last_error"`
-	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	ID                pgtype.UUID        `json:"id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	Status            string             `json:"status"`
+	Step              string             `json:"step"`
+	Report            []byte             `json:"report"`
+	PendingObjectKeys []string           `json:"pending_object_keys"`
+	RequestedVia      string             `json:"requested_via"`
+	Attempts          int32              `json:"attempts"`
+	LastError         pgtype.Text        `json:"last_error"`
+	NextAttemptAt     pgtype.Timestamptz `json:"next_attempt_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt       pgtype.Timestamptz `json:"completed_at"`
 }
 
 type ActivityLog struct {

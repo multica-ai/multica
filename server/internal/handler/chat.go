@@ -857,13 +857,20 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	}
 
 	// The session's runs outlive it with chat_session_id cleared, and that
-	// column is what keeps a private chat's reply and error out of everyone
-	// else's task lists. Clear their content and logs while it still links.
-	if err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+	// column is what keeps a private chat's result and error out of everyone
+	// else's task lists. Clear their content and logs while it still links;
+	// the logs in a second statement, after the run rows are locked.
+	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
 		ChatSessionID: session.ID,
 		PurgedBy:      session.CreatorID,
-	}); err != nil {
+	})
+	if err != nil {
 		return out, chatDeleteStepError{"failed to clear chat run content", err}
+	}
+	if len(purgedRuns) > 0 {
+		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
+			return out, chatDeleteStepError{"failed to clear chat run content", err}
+		}
 	}
 
 	// channel_chat_session_binding used to carry a chat_session FK with

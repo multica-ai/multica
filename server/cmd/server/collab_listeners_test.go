@@ -67,8 +67,8 @@ func TestCollabListenersRevalidateOnRevocation(t *testing.T) {
 	}
 }
 
-// A deleted account's live editors are asked for fresh tickets in every
-// workspace it belonged to as soon as the deletion commits.
+// A deleted account's live editors are closed in every workspace it belonged
+// to as soon as the deletion commits.
 func TestCollabListenersRevalidateDeletedAccountEverywhere(t *testing.T) {
 	bus := events.New()
 	got := make(fakeRevalidator, 8)
@@ -81,8 +81,8 @@ func TestCollabListenersRevalidateDeletedAccountEverywhere(t *testing.T) {
 	for range 2 {
 		select {
 		case req := <-got:
-			if req.Actor == nil || req.Actor.ID != "u-deleted" || req.NotBefore == 0 {
-				t.Fatalf("revalidation = %+v, want the deleted account's tickets refused", req)
+			if req.Actor == nil || req.Actor.ID != "u-deleted" || req.NotBefore == 0 || !req.Close {
+				t.Fatalf("revalidation = %+v, want the deleted account's connections closed and tickets refused", req)
 			}
 			seen[req.WorkspaceID] = true
 		case <-time.After(2 * time.Second):

@@ -217,10 +217,20 @@ WHERE id = sqlc.arg(id)
 -- same transaction, so a failed or interrupted object delete is retried from
 -- here rather than lost with the rows.
 UPDATE account_deletion SET
-    report = jsonb_set(
-        report,
-        '{pending_object_keys}',
-        COALESCE(report->'pending_object_keys', '[]'::jsonb) || to_jsonb(sqlc.arg(keys)::text[])
+    pending_object_keys = pending_object_keys || sqlc.arg(keys)::text[],
+    updated_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: GetAccountDeletionPendingObjects :one
+SELECT pending_object_keys FROM account_deletion
+WHERE id = $1;
+
+-- name: RemoveAccountDeletionPendingObjects :exec
+-- Drops keys storage has confirmed deleted. Keys appended meanwhile stay.
+UPDATE account_deletion SET
+    pending_object_keys = ARRAY(
+        SELECT k FROM unnest(pending_object_keys) AS k
+        WHERE k <> ALL (sqlc.arg(keys)::text[])
     ),
     updated_at = now()
 WHERE id = sqlc.arg(id);

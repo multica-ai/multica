@@ -654,6 +654,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
+			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+				// The chat was deleted while the file uploaded (its owner, or
+				// their account, deleted it). Nothing can reference the object,
+				// so it goes too.
+				h.deleteS3Objects(r.Context(), []string{link})
+				writeError(w, http.StatusNotFound, "chat session not found")
+				return
+			}
 			slog.Error("failed to create attachment record", "error", err)
 			// S3 upload succeeded but DB record failed — still return the link
 			// so the file is usable. Log the error for investigation.

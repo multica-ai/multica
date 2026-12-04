@@ -86,14 +86,22 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.IssueDocumentName(issue.ID)})
 	})
 
-	// A deleted account is refused by the API at once, but its editors keep
-	// their tickets until asked for fresh ones. Ask in every workspace it
-	// belonged to, without waiting for the cleanup to remove the memberships.
+	// A deleted account's editors are closed at once in every workspace it
+	// belonged to: no ticket can keep them, so the usual grace period would
+	// only let them keep editing, and the memberships go later, with the
+	// cleanup.
 	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		if e.ActorID == "" {
+			return
+		}
 		payload, _ := e.Payload.(map[string]any)
 		workspaceIDs, _ := payload["workspace_ids"].([]string)
 		for _, workspaceID := range workspaceIDs {
-			member(workspaceID, e.ActorID)
+			revalidate(collab.RevalidateRequest{
+				WorkspaceID: workspaceID,
+				Actor:       &collab.Actor{Type: "member", ID: e.ActorID},
+				Close:       true,
+			})
 		}
 	})
 

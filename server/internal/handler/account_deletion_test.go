@@ -384,7 +384,7 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "private"})
 	run := dbfx.Task(t, agent, testutil.Cols{
 		"chat_session_id": chat, "status": "completed", "completed_at": testutil.Raw("now()"),
-		"result": testutil.Raw(`'{"output":"private reply","comment_id":"c-1"}'::jsonb`),
+		"result": testutil.Raw(`'{"output":"private reply","work_dir":"/work/private","session_id":"s-1","pr_url":"https://example.test/pr/1","process_cleanup_pending":true}'::jsonb`),
 		"error":  "private failure",
 	})
 	dbfx.Insert(t, "task_message", testutil.Cols{"task_id": run, "seq": 1, "type": "text", "content": "private transcript"})
@@ -416,11 +416,12 @@ func TestAccountDeletionCleanupPromotesSuccessorAndDeletesChats(t *testing.T) {
 
 	// The chat's run stays for workload and usage, without its content: once
 	// chat_session_id is cleared nothing else would keep it private.
-	var output, errText, purged bool
-	dbfx.QueryRow(t, `SELECT result ? 'output', error IS NOT NULL, transcript_purged_at IS NOT NULL FROM agent_task_queue WHERE id = $1`, run).
-		Scan(&output, &errText, &purged)
-	if output || errText || !purged {
-		t.Fatalf("chat run kept content: output=%v error=%v purged=%v", output, errText, purged)
+	var result string
+	var errText, purged bool
+	dbfx.QueryRow(t, `SELECT COALESCE(result::text, ''), error IS NOT NULL, transcript_purged_at IS NOT NULL FROM agent_task_queue WHERE id = $1`, run).
+		Scan(&result, &errText, &purged)
+	if result != `{"process_cleanup_pending": true}` || errText || !purged {
+		t.Fatalf("chat run kept content: result=%s error=%v purged=%v", result, errText, purged)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_message WHERE task_id = $1`, run); n != 0 {
 		t.Fatal("the chat run's log should be deleted")
@@ -648,12 +649,21 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	if row.Status == "completed" || row.Step != accountDeletionStepObjects {
 		t.Fatalf("deletion = status %s step %s, want running at the objects step", row.Status, row.Step)
 	}
-	var report accountDeletionReport
-	if err := json.Unmarshal(row.Report, &report); err != nil {
+	pending, err := h.Queries.GetAccountDeletionPendingObjects(ctx, deletion.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.PendingObjectKeys) != 1 || report.PendingObjectKeys[0] != fileKey {
-		t.Fatalf("pending objects = %v, want the chat file", report.PendingObjectKeys)
+	if len(pending) != 1 || pending[0] != fileKey {
+		t.Fatalf("pending objects = %v, want the chat file", pending)
+	}
+
+	// A run that saw an error from a commit that did land rewrites the report
+	// from what it held before; the pending objects are not in the report, so
+	// they survive.
+	if err := h.Queries.RetryAccountDeletion(ctx, db.RetryAccountDeletionParams{
+		ID: deletion.ID, LastError: pgtype.Text{String: "commit acknowledgement lost", Valid: true}, Report: []byte(`{}`), RetrySeconds: 0,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	dbfx.Exec(t, `UPDATE account_deletion SET next_attempt_at = now() WHERE id = $1`, uuidToString(deletion.ID))
@@ -666,6 +676,136 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	defer store.mu.Unlock()
 	if strings.Join(store.deleted, ",") != fileKey {
 		t.Fatalf("deleted objects = %v, want the chat file", store.deleted)
+	}
+	if pending, _ := h.Queries.GetAccountDeletionPendingObjects(ctx, deletion.ID); len(pending) != 0 {
+		t.Fatalf("pending objects after a confirmed delete = %v", pending)
+	}
+}
+
+// A file whose upload commits while the cleanup is deleting its chat is
+// deleted too: the cleanup locks the chat before reading its files, so the
+// upload either lands first and is read, or is refused.
+func TestAccountDeletionCollectsChatFileUploadedDuringCleanup(t *testing.T) {
+	ctx := context.Background()
+	store := &flakyObjectStorage{}
+	h := *testHandler
+	h.Storage = store
+
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Racing upload", "account-deletion-race-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "member")
+	owner := dbfx.User(t, "Owner", "account-deletion-race-owner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, owner, "owner")
+	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": owner})
+	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+	// The upload's insert is in flight: it holds the chat row's key-share
+	// lock until it commits.
+	upload, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upload.Rollback(ctx)
+	attID := uuid.Must(uuid.NewV7()).String()
+	fileKey := "workspaces/" + ws + "/" + attID + ".png"
+	dbfx.Cleanup(t, `DELETE FROM attachment WHERE id = $1`, attID)
+	if _, err := upload.Exec(ctx, `INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, chat_session_id, filename, url, content_type, size_bytes)
+		VALUES ($1, $2, 'member', $3, $4, 'late.png', $5, 'image/png', 10)`, attID, ws, userID, chat, "https://cdn.example.com/"+fileKey); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.RunAccountDeletionCleanup(ctx, deletion.ID)
+	}()
+	// Let the cleanup reach the chat lock, then let the upload commit.
+	time.Sleep(300 * time.Millisecond)
+	if err := upload.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("cleanup did not finish")
+	}
+
+	row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if !strings.Contains(strings.Join(store.deleted, ","), fileKey) {
+		t.Fatalf("deleted objects = %v, want the file uploaded during the cleanup", store.deleted)
+	}
+}
+
+// A log batch that is being written when a chat is deleted either lands
+// before the purge deletes the logs, or finds the run purged: none of it
+// survives the purge.
+func TestChatRunLogBatchCannotOutliveThePurge(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Log race", "account-deletion-log-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": userID})
+	chatID := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
+	run := dbfx.Task(t, agent, testutil.Cols{"chat_session_id": chatID, "status": "completed", "completed_at": testutil.Raw("now()")})
+	dbfx.Cleanup(t, `DELETE FROM task_message WHERE task_id = $1`, run)
+	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(chatID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	batch := func(q *db.Queries, seq int32) (int, error) {
+		rows, err := q.CreateTaskMessages(ctx, db.CreateTaskMessagesParams{
+			TaskID: parseUUID(run), Ids: []pgtype.UUID{parseUUID(uuid.NewString())}, Seqs: []int32{seq},
+			Types: []string{"text"}, Tools: []string{""}, CallIds: []string{""}, Contents: []string{"private"},
+			Inputs: []string{""}, Outputs: []string{""}, CreatedAts: []string{""}, OutputTruncations: []string{""},
+		})
+		return len(rows), err
+	}
+
+	// A batch that started before the purge holds the run until it commits.
+	inflight, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inflight.Rollback(ctx)
+	if n, err := batch(testHandler.Queries.WithTx(inflight), 1); err != nil || n != 1 {
+		t.Fatalf("in-flight batch = %d, %v", n, err)
+	}
+
+	purged := make(chan error, 1)
+	go func() {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			purged <- err
+			return
+		}
+		defer tx.Rollback(ctx)
+		if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
+			purged <- err
+			return
+		}
+		purged <- tx.Commit(ctx)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := inflight.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-purged; err != nil {
+		t.Fatal(err)
+	}
+
+	// A batch that arrives after the purge writes nothing.
+	if n, err := batch(testHandler.Queries, 2); err != nil || n != 0 {
+		t.Fatalf("late batch = %d, %v; want nothing written", n, err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_message WHERE task_id = $1`, run); n != 0 {
+		t.Fatalf("log rows left = %d", n)
 	}
 }
 

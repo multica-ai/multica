@@ -35,11 +35,7 @@ func (q *Queries) AdvanceAccountDeletion(ctx context.Context, arg AdvanceAccount
 
 const appendAccountDeletionPendingObjects = `-- name: AppendAccountDeletionPendingObjects :exec
 UPDATE account_deletion SET
-    report = jsonb_set(
-        report,
-        '{pending_object_keys}',
-        COALESCE(report->'pending_object_keys', '[]'::jsonb) || to_jsonb($1::text[])
-    ),
+    pending_object_keys = pending_object_keys || $1::text[],
     updated_at = now()
 WHERE id = $2
 `
@@ -71,7 +67,7 @@ WHERE id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, user_id, status, step, report, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
+RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
 `
 
 type ClaimAccountDeletionParams struct {
@@ -91,6 +87,7 @@ func (q *Queries) ClaimAccountDeletion(ctx context.Context, arg ClaimAccountDele
 		&i.Status,
 		&i.Step,
 		&i.Report,
+		&i.PendingObjectKeys,
 		&i.RequestedVia,
 		&i.Attempts,
 		&i.LastError,
@@ -140,7 +137,7 @@ const createAccountDeletion = `-- name: CreateAccountDeletion :one
 
 INSERT INTO account_deletion (user_id, requested_via, report)
 VALUES ($1, $2, $3)
-RETURNING id, user_id, status, step, report, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
+RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
 `
 
 type CreateAccountDeletionParams struct {
@@ -161,6 +158,7 @@ func (q *Queries) CreateAccountDeletion(ctx context.Context, arg CreateAccountDe
 		&i.Status,
 		&i.Step,
 		&i.Report,
+		&i.PendingObjectKeys,
 		&i.RequestedVia,
 		&i.Attempts,
 		&i.LastError,
@@ -368,7 +366,7 @@ func (q *Queries) DeleteTaskTokensByUser(ctx context.Context, userID pgtype.UUID
 }
 
 const getAccountDeletionByUser = `-- name: GetAccountDeletionByUser :one
-SELECT id, user_id, status, step, report, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at FROM account_deletion
+SELECT id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at FROM account_deletion
 WHERE user_id = $1
 `
 
@@ -381,6 +379,7 @@ func (q *Queries) GetAccountDeletionByUser(ctx context.Context, userID pgtype.UU
 		&i.Status,
 		&i.Step,
 		&i.Report,
+		&i.PendingObjectKeys,
 		&i.RequestedVia,
 		&i.Attempts,
 		&i.LastError,
@@ -390,6 +389,18 @@ func (q *Queries) GetAccountDeletionByUser(ctx context.Context, userID pgtype.UU
 		&i.CompletedAt,
 	)
 	return i, err
+}
+
+const getAccountDeletionPendingObjects = `-- name: GetAccountDeletionPendingObjects :one
+SELECT pending_object_keys FROM account_deletion
+WHERE id = $1
+`
+
+func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtype.UUID) ([]string, error) {
+	row := q.db.QueryRow(ctx, getAccountDeletionPendingObjects, id)
+	var pending_object_keys []string
+	err := row.Scan(&pending_object_keys)
+	return pending_object_keys, err
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
@@ -598,6 +609,27 @@ func (q *Queries) ListPendingInvitationsForInvitee(ctx context.Context, arg List
 		return nil, err
 	}
 	return items, nil
+}
+
+const removeAccountDeletionPendingObjects = `-- name: RemoveAccountDeletionPendingObjects :exec
+UPDATE account_deletion SET
+    pending_object_keys = ARRAY(
+        SELECT k FROM unnest(pending_object_keys) AS k
+        WHERE k <> ALL ($1::text[])
+    ),
+    updated_at = now()
+WHERE id = $2
+`
+
+type RemoveAccountDeletionPendingObjectsParams struct {
+	Keys []string    `json:"keys"`
+	ID   pgtype.UUID `json:"id"`
+}
+
+// Drops keys storage has confirmed deleted. Keys appended meanwhile stay.
+func (q *Queries) RemoveAccountDeletionPendingObjects(ctx context.Context, arg RemoveAccountDeletionPendingObjectsParams) error {
+	_, err := q.db.Exec(ctx, removeAccountDeletionPendingObjects, arg.Keys, arg.ID)
+	return err
 }
 
 const retryAccountDeletion = `-- name: RetryAccountDeletion :exec
