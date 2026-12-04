@@ -69,6 +69,12 @@ import {
   invalidateLastActivitySortedIssueLists,
   invalidateUpdatedAtSortedIssueLists,
 } from "../issues/cache-coordinator";
+import { refreshIssueQueries } from "../issues/projection-refresh";
+import {
+  discardCoalescedRefreshes,
+  markForCoalescedRefresh,
+  onCoalescedRefreshFocusChange,
+} from "./coalesced-refresh";
 import { onInboxNew, onInboxInvalidate, onInboxIssueStatusChanged, onInboxIssueDeleted, onInboxSummaryInvalidate } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
@@ -807,26 +813,6 @@ function workingAgentQueryFilters(wsId: string): QueryFilters[] {
   ];
 }
 
-async function refreshWorkingAgentQueries(
-  qc: QueryClient,
-  wsId: string,
-  causes: SyncCauses,
-  { reuseInFlight = false }: { reuseInFlight?: boolean } = {},
-): Promise<void> {
-  const filters = workingAgentQueryFilters(wsId);
-  // A lifecycle event during the FIRST fetch must not dedupe onto a response
-  // captured before that event. With staleTime=Infinity it could otherwise
-  // leave a completed run visible until another event happens to arrive.
-  // `reuseInFlight` is for the refresh when a hidden page is shown again:
-  // cancelInFlight already dropped every request older than the events it
-  // held, so a request in flight now is TanStack's own focus refetch of the
-  // same data, and joining it saves a duplicate request.
-  if (!reuseInFlight) await Promise.all(filters.map((filter) => qc.cancelQueries(filter)));
-  await runWithSyncCauses(causes, () =>
-    Promise.all(filters.map((filter) => qc.invalidateQueries(filter, { cancelRefetch: !reuseInFlight }))),
-  );
-}
-
 /**
  * Drop requests in flight for a hidden page that has missed a change: they
  * started before it, so their responses must not stand in for the refresh the
@@ -1191,73 +1177,15 @@ export function useRealtimeSync(
       },
     };
 
-    const workingAgentTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const workingAgentInFlight = new Set<string>();
-    const workingAgentDirty = new Set<string>();
-    const workingAgentCauses = new Map<string, SyncCauses>();
-    let disposed = false;
-    const flushWorkingAgentRefresh = async (wsId: string, options?: { reuseInFlight?: boolean }) => {
-      workingAgentDirty.delete(wsId);
-      workingAgentInFlight.add(wsId);
-      const causes = workingAgentCauses.get(wsId) ?? [];
-      workingAgentCauses.delete(wsId);
-      try {
-        await refreshWorkingAgentQueries(qc, wsId, causes, options);
-      } finally {
-        workingAgentInFlight.delete(wsId);
-        // Serialize slow requests: cancelling our own refresh every second
-        // would starve it under a continuous stream. Events received while
-        // it runs still get one trailing refresh, including the final stop.
-        if (!disposed && workingAgentDirty.has(wsId)) scheduleWorkingAgentRefresh(wsId);
-      }
-    };
+    // Every open tab is its own client and receives every task event of its
+    // workspace, and the presence snapshot stays mounted for the whole
+    // workspace session. Working-agent membership therefore goes through the
+    // coalesced refresh: at most one round per second, none while hidden.
     const scheduleWorkingAgentRefresh = (wsId: string) => {
-      // Flush one second after the FIRST event in a batch. Later events do
-      // not postpone it, so continuous activity cannot starve the projection.
-      // Capture the workspace now: navigation must not redirect a queued
-      // refresh into a different workspace's cache.
-      workingAgentDirty.add(wsId);
-      workingAgentCauses.set(wsId, holdSyncCauses(workingAgentCauses.get(wsId)));
-      // Every open tab is its own client and receives every task event of its
-      // workspace, and the presence snapshot stays mounted for the whole
-      // workspace session, so each batch cost one round of these requests per
-      // open tab. A hidden page shows none of them: keep the batch dirty and
-      // let the focus listener below flush it once when the page is shown.
-      // The batch does not mark them stale, so an `online` event does not
-      // refetch them while hidden either; the flush on show joins any
-      // window-focus refetch already in flight.
-      // This runs before the in-flight check: a refresh still waiting on a
-      // slow request started before this event, so it is cancelled too. That
-      // ends the refresh, leaving the batch to the flush on show rather than
-      // to whenever the slow request returns. A visible page keeps the
-      // serialized trailing refresh below.
-      if (!focusManager.isFocused()) {
-        void cancelInFlight(qc, workingAgentQueryFilters(wsId));
-        return;
-      }
-      if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) return;
-      workingAgentTimers.set(wsId, setTimeout(() => {
-        workingAgentTimers.delete(wsId);
-        void flushWorkingAgentRefresh(wsId);
-      }, 1_000));
+      markForCoalescedRefresh(qc, wsId, workingAgentQueryFilters(wsId));
     };
-    const unsubWorkingAgentFocus = focusManager.subscribe((focused) => {
-      if (disposed) return;
-      if (!focused) {
-        // A batch still waiting on its timer is held like an event that
-        // arrives while hidden. Otherwise a page shown again before the timer
-        // fires would fetch twice: TanStack's focus refetch, then the timer.
-        for (const [wsId, timer] of [...workingAgentTimers]) {
-          clearTimeout(timer);
-          workingAgentTimers.delete(wsId);
-          void cancelInFlight(qc, workingAgentQueryFilters(wsId));
-        }
-        return;
-      }
-      for (const wsId of [...workingAgentDirty]) {
-        if (workingAgentTimers.has(wsId) || workingAgentInFlight.has(wsId)) continue;
-        void flushWorkingAgentRefresh(wsId, { reuseInFlight: true });
-      }
+    const unsubCoalescedRefreshFocus = focusManager.subscribe((focused) => {
+      onCoalescedRefreshFocusChange(qc, focused);
     });
 
     // A project's last_activity_at is the newest activity among its issues,
@@ -1377,7 +1305,7 @@ export function useRealtimeSync(
       const { issue } = payload;
       if (payload.status_changed || payload.parent_changed || payload.stage_changed || payload.blockers_changed) {
         const wsId = getCurrentWsId();
-        if (wsId) qc.invalidateQueries({queryKey: issueKeys.all(wsId)});
+        if (wsId) refreshIssueQueries(qc, wsId);
       }
       if (!issue?.id) return;
       const subtreeFilter = {
@@ -1423,7 +1351,7 @@ export function useRealtimeSync(
       if (wsId) {
         onIssueCreated(qc, wsId, issue);
         // A new issue created waiting on others shows up under their `blocking`.
-        if ((issue.parent_issue_id && issue.stage != null) || issue.blocked_by?.some((b) => b.via === "manual")) qc.invalidateQueries({queryKey:issueKeys.all(wsId)});
+        if ((issue.parent_issue_id && issue.stage != null) || issue.blocked_by?.some((b) => b.via === "manual")) refreshIssueQueries(qc, wsId);
       }
     });
 
@@ -1434,7 +1362,7 @@ export function useRealtimeSync(
       const wsId = getCurrentWsId();
       if (wsId) {
         onIssueDeleted(qc, wsId, issue_id);
-        qc.invalidateQueries({queryKey:issueKeys.all(wsId)});
+        refreshIssueQueries(qc, wsId);
         void onInboxIssueDeleted(qc, wsId, issue_id);
       }
     });
@@ -2304,14 +2232,10 @@ export function useRealtimeSync(
       if (aggregateRefreshTimer) clearTimeout(aggregateRefreshTimer);
       timers.forEach(clearTimeout);
       timers.clear();
-      disposed = true;
-      unsubWorkingAgentFocus();
-      workingAgentTimers.forEach(clearTimeout);
-      workingAgentTimers.clear();
+      unsubCoalescedRefreshFocus();
+      discardCoalescedRefreshes(qc);
       projectActivityTimers.forEach(clearTimeout);
       projectActivityTimers.clear();
-      workingAgentDirty.clear();
-      workingAgentCauses.clear();
     };
   }, [client, qc, authStore, onToast]);
 

@@ -3,11 +3,13 @@ package dbreader
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -25,26 +27,104 @@ func (r *recorderStub) RecordReadRoute(business, role, reason string) {
 	r.labels = append(r.labels, business)
 }
 
+// fakePool stands in for a connection pool. Nothing runs on it: tests compare
+// the handle a read was given.
+type fakePool struct{ db.DBTX }
+
+func (*fakePool) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("fakePool does not begin transactions")
+}
+
 func testSelector() (*Selector, *db.Queries, *db.Queries, *recorderStub) {
 	primary := &db.Queries{}
-	replica := &db.Queries{}
 	recorder := &recorderStub{}
 	selector := newSelector(
 		primary,
-		replica,
+		&fakePool{},
 		recorder,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
-	return selector, primary, replica, recorder
+	return selector, primary, selector.replica, recorder
 }
 
-func TestNewKeepsProvidedQueryHandles(t *testing.T) {
+func TestNewKeepsPrimaryHandleAndWrapsReplicaPool(t *testing.T) {
 	primary := &db.Queries{}
-	replica := &db.Queries{}
+	replica := &fakePool{}
 	selector := New(primary, replica, nil)
 
-	if selector.primary != primary || selector.replica != replica {
-		t.Fatal("New replaced the provided query handles")
+	if selector.primary != primary {
+		t.Fatal("New replaced the provided primary handle")
+	}
+	if selector.replica == nil || selector.replicaTx != TxStarter(replica) || selector.replicaDB != db.DBTX(replica) {
+		t.Fatalf("replica = %#v, replicaTx = %#v, replicaDB = %#v; want all on the replica pool", selector.replica, selector.replicaTx, selector.replicaDB)
+	}
+}
+
+func TestReadTxBeginsOnReplicaAndFallsBackToCallerPrimary(t *testing.T) {
+	selector, _, _, recorder := testSelector()
+	primary := &fakePool{}
+	var calls []TxStarter
+	got, err := ReadTx(context.Background(), selector, testBusiness, EventualConsistency, primary,
+		func(_ context.Context, starter TxStarter) (string, error) {
+			calls = append(calls, starter)
+			if starter == selector.replicaTx {
+				return "", &pgconn.PgError{Code: "08006", Message: "connection failure"}
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" {
+		t.Fatalf("ReadTx = %q, %v; want primary result", got, err)
+	}
+	if len(calls) != 2 || calls[0] != selector.replicaTx || calls[1] != TxStarter(primary) {
+		t.Fatalf("calls = %#v, want replica pool then the caller's primary", calls)
+	}
+	if len(recorder.routes) != 2 || recorder.routes[0].role != RoleReplica || recorder.routes[1].reason != ReasonConnectionFailed {
+		t.Fatalf("routes = %#v, want replica then connection-failed primary", recorder.routes)
+	}
+}
+
+func TestReadTxWithoutReplicaUsesCallerPrimary(t *testing.T) {
+	primary := &fakePool{}
+	got, err := ReadTx(context.Background(), NewPrimaryOnly(&db.Queries{}), testBusiness, EventualConsistency, primary,
+		func(_ context.Context, starter TxStarter) (TxStarter, error) {
+			return starter, nil
+		})
+	if err != nil || got != TxStarter(primary) {
+		t.Fatalf("ReadTx = %#v, %v; want the caller's primary", got, err)
+	}
+}
+
+func TestReadRawRunsOnReplicaAndFallsBackToCallerPrimary(t *testing.T) {
+	selector, _, _, recorder := testSelector()
+	primary := &fakePool{}
+	var calls []db.DBTX
+	got, err := ReadRaw(context.Background(), selector, testBusiness, EventualConsistency, primary,
+		func(_ context.Context, q db.DBTX) (string, error) {
+			calls = append(calls, q)
+			if q == selector.replicaDB {
+				return "", &pgconn.PgError{Code: "08006", Message: "connection failure"}
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" {
+		t.Fatalf("ReadRaw = %q, %v; want primary result", got, err)
+	}
+	if len(calls) != 2 || calls[0] != selector.replicaDB || calls[1] != db.DBTX(primary) {
+		t.Fatalf("calls = %#v, want replica pool then the caller's primary", calls)
+	}
+	if len(recorder.routes) != 2 || recorder.routes[0].role != RoleReplica || recorder.routes[1].reason != ReasonConnectionFailed {
+		t.Fatalf("routes = %#v, want replica then connection-failed primary", recorder.routes)
+	}
+}
+
+func TestReadRawWithoutReplicaUsesCallerPrimary(t *testing.T) {
+	primary := &fakePool{}
+	got, err := ReadRaw(context.Background(), NewPrimaryOnly(&db.Queries{}), testBusiness, EventualConsistency, primary,
+		func(_ context.Context, q db.DBTX) (db.DBTX, error) {
+			return q, nil
+		})
+	if err != nil || got != db.DBTX(primary) {
+		t.Fatalf("ReadRaw = %#v, %v; want the caller's primary", got, err)
 	}
 }
 
@@ -340,6 +420,36 @@ func TestReadDoesNotHideApplicationOrCancellationErrors(t *testing.T) {
 				t.Fatalf("err=%v calls=%d routes=%#v", err, calls, recorder.routes)
 			}
 		})
+	}
+}
+
+func TestNotStartedReadFallsBackAndOpensCircuit(t *testing.T) {
+	selector, primary, replica, recorder := testSelector()
+	notStarted := fmt.Errorf("begin: %w: %w", ErrNotStarted, context.DeadlineExceeded)
+	var calls []*db.Queries
+	got, err := Read(context.Background(), selector, testBusiness, EventualConsistency,
+		func(_ context.Context, queries *db.Queries) (string, error) {
+			calls = append(calls, queries)
+			if queries == replica {
+				return "", notStarted
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" || len(calls) != 2 || calls[1] != primary {
+		t.Fatalf("Read = %q, %v, calls=%#v; want replica then primary", got, err, calls)
+	}
+	if last := recorder.routes[len(recorder.routes)-1]; last.role != RolePrimary || last.reason != ReasonNotStarted {
+		t.Fatalf("routes = %#v, want a not-started primary retry", recorder.routes)
+	}
+	if allowed, _, _ := selector.circuit.allow(selector.now()); allowed {
+		t.Fatal("a read that never started on the replica left the circuit closed")
+	}
+
+	// The caller giving up is not a replica fault, whatever the callback wraps.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if shouldFallback(ctx, notStarted) {
+		t.Fatal("a canceled caller fell back to primary")
 	}
 }
 

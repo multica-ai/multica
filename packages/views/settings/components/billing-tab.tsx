@@ -2627,6 +2627,9 @@ function BillingTabContent() {
                   </span>
                 </div>
                 <p className="text-caption leading-5 text-muted-foreground">
+                  {t(($) => $.workspace.seat_purchase.renewal_note)}
+                </p>
+                <p className="text-caption leading-5 text-muted-foreground">
                   {t(($) => $.workspace.seat_purchase.tax_notice)}
                 </p>
               </div>

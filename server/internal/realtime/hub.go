@@ -608,6 +608,10 @@ func (h *Hub) Broadcast(message []byte) {
 // fanoutUser delivers a message to all clients in the user scope, optionally
 // excluding clients in excludeWorkspace and deduping against eventID.
 func (h *Hub) fanoutUser(userID string, message []byte, excludeWorkspace, eventID string) {
+	if isAccountDeletedFrame(userID, message) {
+		h.DisconnectUser(userID, message)
+		return
+	}
 	key := sk(ScopeUser, userID)
 	h.mu.RLock()
 	clients := h.rooms[key]
@@ -709,6 +713,9 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
+		if msg := accountDeletedMessage(ctx, uid); msg != "" {
+			return "", msg
+		}
 		if auth.IsTemporarilyDisabledUserID(uid) {
 			return "", wsAccountDisabledMessage
 		}
@@ -738,6 +745,9 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		return "", `{"error":"invalid claims"}`
 	}
 	email, _ := claims["email"].(string)
+	if msg := accountDeletedMessage(ctx, uid); msg != "" {
+		return "", msg
+	}
 	if auth.IsTemporarilyDisabledUser(uid, email) {
 		return "", wsAccountDisabledMessage
 	}
@@ -751,6 +761,21 @@ const (
 	wsAccountDisabledMessage   = `{"error":"account disabled"}`
 	wsAccessCheckFailedMessage = `{"error":"failed to verify account access"}`
 )
+
+// accountDeletedMessage refuses a WebSocket caller whose account has been
+// deleted (MUL-10578).
+func accountDeletedMessage(ctx context.Context, userID string) string {
+	err := auth.CheckAccountNotDeleted(ctx, userID)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, auth.ErrAccountDeleted):
+		return auth.AccountDeletedBody
+	default:
+		slog.Error("realtime: account state check failed", "user_id", userID, "error", err)
+		return wsAccessCheckFailedMessage
+	}
+}
 
 // accessDeniedMessage applies ACCESS_ALLOWED_EMAILS to a WebSocket caller.
 func accessDeniedMessage(ctx context.Context, userID, email string) string {

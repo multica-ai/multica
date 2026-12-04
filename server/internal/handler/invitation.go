@@ -645,6 +645,11 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
 			return
 		}
+		if isNotFound(err) {
+			// The workspace is being deleted with its owner's account.
+			writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create membership")
 		return
 	}
