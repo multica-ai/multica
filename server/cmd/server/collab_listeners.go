@@ -29,6 +29,9 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		if req.WorkspaceID == "" {
 			return
 		}
+		// Tickets minted before the change no longer prove access; the
+		// service turns them away even if one arrives after this request.
+		req.NotBefore = time.Now().UnixMilli()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), collabRevalidateTimeout)
 			defer cancel()
@@ -81,6 +84,25 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 			return
 		}
 		revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.IssueDocumentName(issue.ID)})
+	})
+
+	// A deleted account's editors are closed at once in every workspace it
+	// belonged to: no ticket can keep them, so the usual grace period would
+	// only let them keep editing, and the memberships go later, with the
+	// cleanup.
+	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		if e.ActorID == "" {
+			return
+		}
+		payload, _ := e.Payload.(map[string]any)
+		workspaceIDs, _ := payload["workspace_ids"].([]string)
+		for _, workspaceID := range workspaceIDs {
+			revalidate(collab.RevalidateRequest{
+				WorkspaceID: workspaceID,
+				Actor:       &collab.Actor{Type: "member", ID: e.ActorID},
+				Close:       true,
+			})
+		}
 	})
 
 	bus.Subscribe(protocol.EventWorkspaceDeleted, func(e events.Event) {

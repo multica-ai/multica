@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -220,6 +223,17 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 	// person's membership TODAY. Re-checking here means revoking someone's
 	// access takes effect on a token already in flight.
 	if memberUserID.Valid {
+		// Plugin bearer tokens skip the API auth middleware, so the
+		// ACCESS_ALLOWED_EMAILS gate it applies is repeated here.
+		if err := auth.CheckUserAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
+			if errors.Is(err, auth.ErrAccessNotAllowed) {
+				publicapiv1.WriteProblem(w, r, http.StatusForbidden, auth.AccessNotAllowedCode, auth.AccessNotAllowedError)
+			} else {
+				slog.Error("plugin callback: access allowlist check failed", "user_id", uuidToString(memberUserID), "error", err)
+				publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "access_check_failed", "failed to verify account access")
+			}
+			return service.PluginActionCaller{}, pluginActor{}, false
+		}
 		member, err := h.getWorkspaceMember(r.Context(), uuidToString(memberUserID), uuidToString(caller.WorkspaceID))
 		if err != nil {
 			publicapiv1.WriteProblem(w, r, http.StatusForbidden, "actor_membership_revoked", "the user this callback acts for is no longer a member")
@@ -440,6 +454,11 @@ func (h *Handler) PatchPluginIssue(w http.ResponseWriter, r *http.Request) {
 			writePublicIssueRevisionConflict(w, r)
 			return
 		}
+		var tooLong *fieldlimit.TooLongError
+		if errors.As(err, &tooLong) {
+			publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", tooLong.Error())
+			return
+		}
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to update the issue")
 		return
 	}
@@ -531,9 +550,18 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
+		// Stays on primary: a plugin may fetch the transcript once, on
+		// task.completed, and archive whatever it gets.
 		messages, err = h.Queries.ListTaskMessages(r.Context(), parsed)
 	}
 	if err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")
+		return
+	}
+	// A plugin is code, not one of the people an agent's tool details are
+	// restricted to, even when it acts for one of them.
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil && !isNotFound(err) {
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")
 		return
 	}
@@ -548,7 +576,7 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		if !includeThinking && m.Type == "thinking" {
 			continue
 		}
-		resp = append(resp, taskMessageToPayload(m, taskID, issueID))
+		resp = append(resp, audience.payloadFor("", taskMessageToPayload(m, taskID, issueID)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": resp})
 }
@@ -686,7 +714,12 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req publicapiv1.CreateCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, commentBodyMaxBytes)).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			publicapiv1.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "invalid_request", "request body too large; put long content in an attachment")
+			return
+		}
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
@@ -695,8 +728,8 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is required")
 		return
 	}
-	if len(content) > maxCommentContentBytes {
-		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is too long")
+	if err := fieldlimit.CheckCommentContent(content, ""); err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 

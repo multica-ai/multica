@@ -75,6 +75,21 @@ it("folder row actions are siblings of the disclosure and never fold the folder"
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
 
+it("marks an expanded folder with nothing in it as empty", () => {
+  qc.setQueryData(docKeys.tree("ws"), {
+    folders: [{ id: "specs", title: "Specs", parentId: null }, { id: "drafts", title: "Drafts", parentId: null }],
+    docs: [doc("inside", "Inside", "specs")],
+  });
+  render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs } }}><DocTree /></I18nProvider></QueryClientProvider>);
+
+  expect(screen.getAllByText("Empty folder")).toHaveLength(1);
+  const drafts = screen.getByRole("button", { name: "Drafts" }).closest("li");
+  expect(drafts?.textContent).toContain("Empty folder");
+
+  fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
+  expect(screen.queryByText("Empty folder")).toBeNull();
+});
+
 it.each([
   ["Open", "link", ["Rename", "Move to...", "Delete"]],
   ["Specs", "button", ["New doc", "New folder", "Rename", "Move to..."]],

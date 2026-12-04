@@ -2,7 +2,10 @@ import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import type { DaemonConfigStatus, DaemonSetupTarget } from "../runtimes/commands";
 
+export type AppConfigLoadStatus = "idle" | "loading" | "ready" | "error";
+
 interface ConfigState {
+  configStatus: AppConfigLoadStatus;
   cdnDomain: string;
   attachmentPublicUrl: string;
   // True when cdnDomain serves private content via time-bounded signed URLs
@@ -11,6 +14,9 @@ interface ConfigState {
   cdnSigned: boolean;
   allowSignup: boolean;
   googleClientId: string;
+  // Explicit self-host opt-in for RFC 1918 IPv4 CLI callback hosts. Defaults
+  // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
+  allowPrivateCliCallback: boolean;
   // Label of the instance single sign-on button; empty when SSO is off.
   ssoDisplayName: string;
   // False when SSO is the only sign-in method.
@@ -56,11 +62,13 @@ interface ConfigState {
   // servers and off when the operator turned it off: no Browse entry, no
   // store requests.
   themeStoreEnabled: boolean;
+  setConfigStatus: (status: AppConfigLoadStatus) => void;
   setCdnConfig: (config: { cdnDomain: string; cdnSigned?: boolean }) => void;
   setAttachmentPublicUrl: (url?: string) => void;
   setAuthConfig: (config: {
     allowSignup: boolean;
     googleClientId?: string;
+    allowPrivateCliCallback?: boolean;
     ssoDisplayName?: string;
     emailLoginEnabled?: boolean;
     workspaceCreationDisabled?: boolean;
@@ -83,11 +91,13 @@ interface ConfigState {
 }
 
 export const configStore = createStore<ConfigState>((set) => ({
+  configStatus: "idle",
   cdnDomain: "",
   attachmentPublicUrl: "",
   cdnSigned: false,
   allowSignup: true,
   googleClientId: "",
+  allowPrivateCliCallback: false,
   ssoDisplayName: "",
   emailLoginEnabled: true,
   daemonServerUrl: "",
@@ -104,11 +114,13 @@ export const configStore = createStore<ConfigState>((set) => ({
   issueCreatePropertiesSupported: false,
   commentDeleteKeepRepliesSupported: false,
   themeStoreEnabled: false,
+  setConfigStatus: (configStatus) => set({ configStatus }),
   setCdnConfig: ({ cdnDomain, cdnSigned = false }) => set({ cdnDomain, cdnSigned }),
   setAttachmentPublicUrl: (url = "") => set({ attachmentPublicUrl: url }),
   setAuthConfig: ({
     allowSignup,
     googleClientId = "",
+    allowPrivateCliCallback = false,
     ssoDisplayName = "",
     emailLoginEnabled = true,
     workspaceCreationDisabled = false,
@@ -117,6 +129,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     set({
       allowSignup,
       googleClientId,
+      allowPrivateCliCallback,
       ssoDisplayName,
       emailLoginEnabled,
       workspaceCreationDisabled,

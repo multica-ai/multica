@@ -29,6 +29,10 @@ type AppConfig struct {
 	// toggle signup or wire Google OAuth.
 	AllowSignup    bool   `json:"allow_signup"`
 	GoogleClientID string `json:"google_client_id,omitempty"`
+	// AllowPrivateCliCallback mirrors ALLOW_PRIVATE_CLI_CALLBACK so self-hosted
+	// deployments on a private LAN can explicitly opt in to RFC 1918 IPv4 CLI
+	// callbacks. Omitted when false so loopback-only remains the safe default.
+	AllowPrivateCliCallback bool `json:"allow_private_cli_callback,omitempty"`
 	// SSO is the instance's single sign-on button; omitted when none is
 	// usable. EmailLoginEnabled is false when SSO is the only sign-in method
 	// (instance admins still get the email code; the form says so).
@@ -150,6 +154,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		IssueBatchOpsSupported:             true,
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",
 		GoogleClientID:                     os.Getenv("GOOGLE_CLIENT_ID"),
+		AllowPrivateCliCallback:            os.Getenv("ALLOW_PRIVATE_CLI_CALLBACK") == "true",
 		WorkspaceCreationDisabled:          os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
 	}
 	config.EmailLoginEnabled = true

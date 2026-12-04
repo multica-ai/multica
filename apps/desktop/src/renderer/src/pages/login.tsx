@@ -3,26 +3,13 @@ import { useConfigStore } from "@multica/core/config";
 import { DragStrip } from "@multica/views/platform";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 
-function requireRuntimeAppUrl(): string {
-  const runtimeConfig = window.desktopAPI.runtimeConfig;
-  if (!runtimeConfig.ok) {
-    throw new Error(
-      "Invariant violated: DesktopLoginPage rendered before App accepted runtime config",
-    );
-  }
-  return runtimeConfig.config.appUrl;
-}
-
 export function DesktopLoginPage() {
-  const webUrl = requireRuntimeAppUrl();
   const ssoDisplayName = useConfigStore((state) => state.ssoDisplayName);
   const emailLoginEnabled = useConfigStore((state) => state.emailLoginEnabled);
   const openBrowserLogin = () => {
-    // Open web login page in the default browser with platform=desktop flag.
-    // The web callback will redirect back via multica:// deep link with the token.
-    window.desktopAPI.openExternal(
-      `${webUrl}/login?platform=desktop`,
-    );
+    // Ask main to mint a one-time nonce and open the web login page in the
+    // default browser. The deep-link callback is accepted only with that nonce.
+    void window.desktopAPI.startBrowserLogin();
   };
 
   return (

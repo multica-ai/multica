@@ -239,6 +239,23 @@ func TestBrowserLoginInstructionsSSHRemoteHint(t *testing.T) {
 	}
 }
 
+func TestBrowserLoginInstructionsLANCallbackHint(t *testing.T) {
+	const loginURL = "https://multica.ai/login"
+
+	got := browserLoginInstructions(loginURL, "192.168.1.25", 43689, false)
+	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "multica login --token"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("LAN callback instructions missing %q:\n%s", want, got)
+		}
+	}
+
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		if got := browserLoginInstructions(loginURL, host, 43689, false); strings.Contains(got, "ALLOW_PRIVATE_CLI_CALLBACK") {
+			t.Fatalf("loopback callback %q should not include the LAN hint:\n%s", host, got)
+		}
+	}
+}
+
 func TestCallbackHostFlagValueReadsParentSetupFlag(t *testing.T) {
 	var got string
 	setup := &cobra.Command{Use: "setup"}
@@ -574,11 +591,7 @@ func TestNormalizeAPIBaseURL(t *testing.T) {
 }
 
 // TestValidateLoginTokenPrefix pins the accepted PAT prefix set for
-// `multica login --token`. The original implementation hardcoded `mul_`
-// only, which rejected legitimate Multica Cloud Node PATs (`mcn_`) at
-// the CLI even though the server's middleware would have accepted them.
-// If a future change drops `mcn_` from the list (or accidentally
-// broadens the set to anything-goes), this test fails.
+// `multica login --token`: only user PATs (`mul_`).
 func TestValidateLoginTokenPrefix(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -586,7 +599,7 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "mul_ PAT", token: "mul_abc123", wantErr: false},
-		{name: "mcn_ Cloud Node PAT", token: "mcn_abc123", wantErr: false},
+		{name: "retired cloud node prefix mcn_", token: "mcn_abc123", wantErr: true},
 		{name: "empty token", token: "", wantErr: true},
 		{name: "no prefix", token: "abc123", wantErr: true},
 		{name: "wrong prefix mdt_", token: "mdt_abc123", wantErr: true},
@@ -615,7 +628,7 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown prefix")
 	}
-	for _, p := range []string{"mul_", "mcn_"} {
+	for _, p := range []string{"mul_"} {
 		if !strings.Contains(err.Error(), p) {
 			t.Errorf("error %q does not mention prefix %q", err.Error(), p)
 		}

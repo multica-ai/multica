@@ -53,7 +53,7 @@ const (
 )
 
 // oidcReturnKeys are the login page parameters a login round trip preserves.
-var oidcReturnKeys = []string{"next", "platform", "cli_callback", "cli_state"}
+var oidcReturnKeys = []string{"next", "platform", "desktop_nonce", "cli_callback", "cli_state"}
 
 type oidcLoginState struct {
 	State    string `json:"s"`
@@ -380,6 +380,9 @@ func (h *Handler) resolveOIDCUser(ctx context.Context, issuer string, claims sso
 		}
 		if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
 			return db.User{}, false, auth.ErrTemporarilyDisabledUser
+		}
+		if !auth.IsEmailAccessAllowed(user.Email) {
+			return db.User{}, false, ErrEmailNotAllowed
 		}
 		_ = h.Queries.TouchUserIdentity(ctx, db.TouchUserIdentityParams{ID: identity.ID, Email: claims.Email})
 		return h.applySSOProfile(ctx, user, claims), false, nil

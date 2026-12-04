@@ -104,7 +104,10 @@
       "unit_price_month": "사용자 좌석당 월 {{price}}",
       "unit_price_year_monthly": "사용자 좌석당 월 {{price}}, 연간 결제",
       "unit_price_year": "사용자 좌석당 연 {{price}}",
-      "price_at_checkout": "결제 시 활성 사용자 멤버 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
+      "launch_discount_badge": "{{percent}}% 할인",
+      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{percent}}% 할인",
+      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{percent}}% 할인",
+      "price_at_checkout": "결제 시 활성 사용자 멤버와 대기 중인 초대 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
       "recommended": "추천",
       "features": {
         "pro_members": "멤버 수 무제한",
@@ -113,9 +116,8 @@
         "pro_dashboard": "90일 분석 기록",
         "business_everything": "Pro의 모든 기능",
         "business_access": "비공개 프로젝트와 멤버별 접근 권한",
-        "business_apps": "팀 앱 계정과 승인 규칙",
-        "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
-        "business_reports": "멤버별 사용량 및 비용 보고서"
+        "business_apps": "팀 앱 계정",
+        "business_autopilots": "멤버당 매월 자동화 실행 3,000회"
       }
     },
     "management": {
@@ -202,6 +204,7 @@
       "seats_after": "구매 후 좌석",
       "charge_today": "오늘 예상 결제액",
       "next_invoice": "다음 갱신 예상액",
+      "renewal_note": "갱신 시에는 그 시점에 멤버와 대기 중인 초대가 차지한 좌석만 청구되며, 비어 있는 좌석은 갱신되지 않습니다.",
       "tax_notice": "세금, 크레딧 및 최종 청구 세부 정보는 Stripe가 결정합니다. Stripe가 구독 업데이트를 확인한 후 새 좌석을 사용할 수 있습니다.",
       "confirm_other": "좌석 {{count}}개 추가",
       "pending_title": "좌석 구매 처리 중",
@@ -241,7 +244,9 @@
     },
     "confirm": {
       "title": "Stripe Checkout으로 이동할까요?",
-      "description": "요금제: {{plan}}. 결제 주기: {{interval}}. 현재 사용자 멤버: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "description": "요금제: {{plan}}. 결제 주기: {{interval}}. 좌석: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "description_members": "요금제: {{plan}}. 결제 주기: {{interval}}. 현재 사용자 멤버: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
+      "pending": "대기 중인 초대도 유료 좌석을 차지합니다(현재 {{pending}}개).",
       "held_invite": "{{email}}에게 보낼 초대를 위한 유료 좌석 1개가 추가됩니다. 결제가 완료되면 결제 및 요금제에서 초대를 보내세요."
     },
     "held_invite": {
@@ -291,6 +296,7 @@
       "free": "Free",
       "upgrade": "업그레이드",
       "ended_label": "Business 체험이 끝나 이 워크스페이스는 Free로 전환되었습니다. 결제 화면을 열어 업그레이드하세요.",
+      "ended_member_label": "Business 체험이 끝나 이 워크스페이스는 Free로 전환되었습니다. 결제 화면을 열어 요금제를 확인하세요.",
       "ending": "곧 종료",
       "ending_label": "Business 체험이 곧 끝납니다. 결제 화면을 엽니다."
     },
@@ -345,6 +351,30 @@
         "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Pro 또는 Business가 필요합니다."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "멤버 기준 요금, 에이전트와 런타임은 무제한",
+    "intro": "Multica Cloud에 Free, Pro, Business 세 가지 요금제가 생겼습니다. 에이전트, 런타임, 직접 시작한 실행은 모든 요금제에서 무제한입니다.",
+    "trial_title_other": "{{workspace}}에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
+    "trial_title_without_name_other": "이 워크스페이스에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
+    "trial_body": "카드가 필요 없습니다. 비공개 프로젝트, 멤버 단위 접근 권한, 팀 앱 계정을 바로 쓸 수 있습니다.",
+    "unchanged_title": "지금은 아무것도 바뀌지 않습니다",
+    "unchanged_body": "지금은 한도를 집계만 하고 제한하지 않습니다.",
+    "enforced_title": "Free 한도가 적용됩니다",
+    "enforced_body": "적용 중인 Free 한도를 넘으면 워크스페이스를 업그레이드할 때까지 더 추가할 수 없습니다.",
+    "discount_title_first_year": "출시 혜택: 첫해 {{percent}}% 할인",
+    "discount_title_yearly": "출시 혜택: {{percent}}% 할인",
+    "discount_body": "{{date}} 전에 Pro 또는 Business를 연간 결제로 구독하세요.",
+    "view_plans": "요금제 보기",
+    "later": "나중에",
+    "start": "Business 체험 시작",
+    "started_other": "{{count}}일 Business 체험이 시작되었습니다",
+    "unavailable_title": "이 워크스페이스는 체험을 시작할 수 없습니다",
+    "unavailable_body": "이미 체험했거나 유료 요금제를 사용 중입니다.",
+    "failed": "체험을 시작하지 못했습니다. 다시 시도해 주세요.",
+    "card_title": "Business 무료 체험",
+    "card_description_other": "카드 없이 {{count}}일 동안 Business를 쓸 수 있습니다. 체험이 끝나면 워크스페이스는 Free로 돌아갑니다."
   },
   "storage_limit": {
     "title": "{{filename}}을(를) 업로드하지 못했습니다",
