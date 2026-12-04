@@ -208,6 +208,76 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	}
 }
 
+// A task past the delivery window still gets the runtime reconnect grace: it
+// fails while its runtime is healthy (it had every chance to be delivered) or
+// has been silent past the grace, and waits while a recently seen runtime may
+// still reconnect and start it.
+func TestUndeliveredDispatchedTasks_RuntimeLiveness(t *testing.T) {
+	const (
+		dispatchTimeout = 5 * time.Minute
+		reconnectGrace  = 10 * time.Minute
+	)
+	staleButInGrace := time.Duration(RuntimeClaimFreshnessSeconds)*time.Second + time.Minute
+	cases := []struct {
+		name     string
+		status   string
+		lastSeen time.Duration
+		wantFail bool
+	}{
+		{"online with fresh heartbeat", "online", 0, true},
+		{"online with stale heartbeat inside grace", "online", staleButInGrace, false},
+		{"offline inside grace", "offline", 2 * time.Minute, false},
+		{"offline past grace", "offline", reconnectGrace + time.Minute, true},
+		{"online status but silent past grace", "online", reconnectGrace + time.Minute, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTaskClaimRacePool(t)
+			svc := NewTaskService(db.New(pool), pool, nil, events.New())
+
+			rt1, rt2 := batchClaimFixture(t, ctx, pool)
+			ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
+			task := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)[0]
+
+			if _, err := pool.Exec(ctx, `UPDATE agent_task_queue
+				SET dispatched_at = now() - make_interval(secs => $2),
+				    prepare_lease_expires_at = NULL,
+				    first_dispatched_at = now() - make_interval(secs => $3)
+				WHERE id = $1`,
+				task.ID, (dispatchTimeout + time.Minute).Seconds(), (DispatchDeliveryWindow + time.Minute).Seconds()); err != nil {
+				t.Fatalf("age task: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE agent_runtime
+				SET status = $2, last_seen_at = now() - make_interval(secs => $3)
+				WHERE id = $1`,
+				task.RuntimeID, tc.status, tc.lastSeen.Seconds()); err != nil {
+				t.Fatalf("set runtime liveness: %v", err)
+			}
+
+			failed, err := svc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
+				DeliveryWindowSecs:        DispatchDeliveryWindow.Seconds(),
+				DispatchTimeoutSecs:       dispatchTimeout.Seconds(),
+				RuntimeStaleSecs:          RuntimeClaimFreshnessSeconds,
+				RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
+			})
+			if err != nil {
+				t.Fatalf("fail undelivered: %v", err)
+			}
+			// The sweep is not workspace-scoped: judge only this fixture's row.
+			gotFail := false
+			for _, f := range failed {
+				if f.ID == task.ID {
+					gotFail = true
+				}
+			}
+			if gotFail != tc.wantFail {
+				t.Fatalf("task failed = %v, want %v", gotFail, tc.wantFail)
+			}
+		})
+	}
+}
+
 // A claim generation returned to the queue starts a fresh delivery window, and
 // a dispatch written without first_dispatched_at (an older server's claim during
 // a rolling deploy) keeps the pre-column behavior instead of inheriting a

@@ -3997,39 +3997,27 @@ WHERE (
     status = 'dispatched'
     AND dispatched_at < now() - make_interval(secs => $1::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
-    AND (
-      runtime_id IS NULL
-      OR NOT EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-      )
-      OR EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-          AND (
-            (
-              r.status = 'online'
-              AND COALESCE(r.last_seen_at, r.updated_at) >=
-                  now() - make_interval(secs => $2::double precision)
-            )
-            OR COALESCE(r.last_seen_at, r.updated_at) <
-               now() - make_interval(secs => $3::double precision)
-          )
-      )
-    )
+    AND COALESCE((
+      SELECT (
+          r.status = 'online'
+          AND COALESCE(r.last_seen_at, r.updated_at) >=
+              now() - make_interval(secs => $2::double precision)
+        )
+        OR COALESCE(r.last_seen_at, r.updated_at) <
+           now() - make_interval(secs => $3::double precision)
+      FROM agent_runtime r
+      WHERE r.id = agent_task_queue.runtime_id
+    ), true)
   )
    OR (
     status = 'running'
     AND started_at < now() - make_interval(secs => $4::double precision)
-    AND (
-      runtime_id IS NULL
-      OR NOT EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => $3::double precision)
-      )
-    )
+    AND NOT COALESCE((
+      SELECT COALESCE(r.last_seen_at, r.updated_at) >=
+             now() - make_interval(secs => $3::double precision)
+      FROM agent_runtime r
+      WHERE r.id = agent_task_queue.runtime_id
+    ), false)
   )
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -4067,6 +4055,13 @@ type FailStaleTasksParams struct {
 // runtime_id IS NULL: a running row with no runtime is by definition not
 // proving liveness, so the wall clock is allowed to fire — same shape as
 // the legacy pure-wall-clock behavior for that (rare / historical) case.
+//
+// Runtime liveness is read with correlated scalar subqueries, one primary-key
+// lookup per timed-out task. Written as EXISTS / NOT EXISTS under OR, a generic
+// plan may turn them into hashed SubPlans, each built from a Seq Scan of every
+// agent_runtime row on the platform. No row (NULL runtime_id or a deleted
+// runtime) counts as not alive. last_seen_at falls back to the NOT NULL
+// updated_at, so the subquery result is never NULL when the row exists.
 //
 // waiting_local_directory rows are intentionally excluded: the daemon owns
 // the wait (with its own ctx-driven timeout) and a legitimate queue ahead
@@ -4177,26 +4172,20 @@ WHERE status = 'dispatched'
   AND first_dispatched_at < now() - make_interval(secs => $1::double precision)
   AND dispatched_at < now() - make_interval(secs => $2::double precision)
   AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
-  AND (
-    runtime_id IS NULL
-    OR NOT EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-    )
-    OR EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-        AND (
-          (
-            r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => $3::double precision)
-          )
-          OR COALESCE(r.last_seen_at, r.updated_at) <
-             now() - make_interval(secs => $4::double precision)
-        )
-    )
-  )
+  -- Missing runtime (NULL id or row gone) yields no row, so the task fails.
+  -- A scalar subquery, unlike EXISTS, cannot become a hashed SubPlan, so
+  -- generic plans also look the runtime up by primary key.
+  AND COALESCE((
+    SELECT (
+        r.status = 'online'
+        AND COALESCE(r.last_seen_at, r.updated_at) >=
+            now() - make_interval(secs => $3::double precision)
+      )
+      OR COALESCE(r.last_seen_at, r.updated_at) <
+         now() - make_interval(secs => $4::double precision)
+    FROM agent_runtime r
+    WHERE r.id = agent_task_queue.runtime_id
+  ), true)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 

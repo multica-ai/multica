@@ -1207,26 +1207,20 @@ WHERE status = 'dispatched'
   AND first_dispatched_at < now() - make_interval(secs => @delivery_window_secs::double precision)
   AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
   AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
-  AND (
-    runtime_id IS NULL
-    OR NOT EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-    )
-    OR EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-        AND (
-          (
-            r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
-          )
-          OR COALESCE(r.last_seen_at, r.updated_at) <
-             now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
-        )
-    )
-  )
+  -- Missing runtime (NULL id or row gone) yields no row, so the task fails.
+  -- A scalar subquery, unlike EXISTS, cannot become a hashed SubPlan, so
+  -- generic plans also look the runtime up by primary key.
+  AND COALESCE((
+    SELECT (
+        r.status = 'online'
+        AND COALESCE(r.last_seen_at, r.updated_at) >=
+            now() - make_interval(secs => @runtime_stale_secs::double precision)
+      )
+      OR COALESCE(r.last_seen_at, r.updated_at) <
+         now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
+    FROM agent_runtime r
+    WHERE r.id = agent_task_queue.runtime_id
+  ), true)
 RETURNING *;
 
 -- name: ExtendAgentTaskPrepareLease :one
@@ -1533,6 +1527,13 @@ RETURNING *;
 -- proving liveness, so the wall clock is allowed to fire — same shape as
 -- the legacy pure-wall-clock behavior for that (rare / historical) case.
 --
+-- Runtime liveness is read with correlated scalar subqueries, one primary-key
+-- lookup per timed-out task. Written as EXISTS / NOT EXISTS under OR, a generic
+-- plan may turn them into hashed SubPlans, each built from a Seq Scan of every
+-- agent_runtime row on the platform. No row (NULL runtime_id or a deleted
+-- runtime) counts as not alive. last_seen_at falls back to the NOT NULL
+-- updated_at, so the subquery result is never NULL when the row exists.
+--
 -- waiting_local_directory rows are intentionally excluded: the daemon owns
 -- the wait (with its own ctx-driven timeout) and a legitimate queue ahead
 -- of this task can exceed the dispatch / running timeouts without being
@@ -1546,39 +1547,27 @@ WHERE (
     status = 'dispatched'
     AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
-    AND (
-      runtime_id IS NULL
-      OR NOT EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-      )
-      OR EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-          AND (
-            (
-              r.status = 'online'
-              AND COALESCE(r.last_seen_at, r.updated_at) >=
-                  now() - make_interval(secs => @runtime_stale_secs::double precision)
-            )
-            OR COALESCE(r.last_seen_at, r.updated_at) <
-               now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
-          )
-      )
-    )
+    AND COALESCE((
+      SELECT (
+          r.status = 'online'
+          AND COALESCE(r.last_seen_at, r.updated_at) >=
+              now() - make_interval(secs => @runtime_stale_secs::double precision)
+        )
+        OR COALESCE(r.last_seen_at, r.updated_at) <
+           now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
+      FROM agent_runtime r
+      WHERE r.id = agent_task_queue.runtime_id
+    ), true)
   )
    OR (
     status = 'running'
     AND started_at < now() - make_interval(secs => @running_timeout_secs::double precision)
-    AND (
-      runtime_id IS NULL
-      OR NOT EXISTS (
-        SELECT 1 FROM agent_runtime r
-        WHERE r.id = agent_task_queue.runtime_id
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
-      )
-    )
+    AND NOT COALESCE((
+      SELECT COALESCE(r.last_seen_at, r.updated_at) >=
+             now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
+      FROM agent_runtime r
+      WHERE r.id = agent_task_queue.runtime_id
+    ), false)
   )
 RETURNING *;
 
