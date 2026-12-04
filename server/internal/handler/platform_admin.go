@@ -113,7 +113,7 @@ func (h *Handler) platformAssignmentUser(w http.ResponseWriter, r *http.Request,
 		return db.User{}, false
 	}
 	user, err := h.Queries.GetUserByEmail(r.Context(), email)
-	if isNotFound(err) {
+	if isNotFound(err) || (err == nil && user.DeletedAt.Valid) {
 		writeError(w, http.StatusNotFound, "no user with this email has signed up")
 		return db.User{}, false
 	}
@@ -218,6 +218,10 @@ func (h *Handler) AssignPlatformWorkspaceMember(w http.ResponseWriter, r *http.R
 	member, err := q.CreateMember(ctx, db.CreateMemberParams{WorkspaceID: workspaceID, UserID: user.ID, Role: "member"})
 	if isUniqueViolation(err) {
 		writeError(w, http.StatusConflict, "membership changed; reload before retrying")
+		return
+	}
+	if isNotFound(err) {
+		writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
 		return
 	}
 	if err != nil {

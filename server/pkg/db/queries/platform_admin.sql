@@ -25,7 +25,8 @@ SELECT u.id, u.name, u.email, EXISTS (
     WHERE m.user_id = u.id AND m.role IN ('owner', 'admin', 'member', 'guest')
 ) AS has_workspace
 FROM "user" u
-WHERE (sqlc.narg(after_id)::uuid IS NULL OR u.id > sqlc.narg(after_id)::uuid)
+WHERE u.deleted_at IS NULL
+  AND (sqlc.narg(after_id)::uuid IS NULL OR u.id > sqlc.narg(after_id)::uuid)
   AND (strpos(lower(u.name), lower(sqlc.arg(search)::text)) > 0
     OR strpos(lower(u.email), lower(sqlc.arg(search)::text)) > 0
     OR sqlc.arg(search)::text = '')
