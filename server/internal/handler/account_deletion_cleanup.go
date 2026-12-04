@@ -54,7 +54,8 @@ type accountDeletionReport struct {
 	WorkspacesDeleted []string `json:"workspaces_deleted,omitempty"`
 	WorkspacesLeft    []string `json:"workspaces_left,omitempty"`
 	// Workspaces the account still belongs to because nobody can take
-	// them over (only guests are left). They need an operator.
+	// them over (only guests are left), or because they would be deleted
+	// while a subscription still renews. They need an operator.
 	WorkspacesUnresolved []string `json:"workspaces_unresolved,omitempty"`
 	OwnersPromoted       []string `json:"owners_promoted,omitempty"`
 	ChatSessionsDeleted  int      `json:"chat_sessions_deleted,omitempty"`
@@ -191,14 +192,27 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 	}
 	for _, ws := range workspaces {
 		wsID := uuidToString(ws.WorkspaceID)
+		if unresolved[wsID] {
+			continue
+		}
 		if planned[wsID] || ws.MemberCount <= 1 {
+			// The same rule as deleting a workspace, checked again right
+			// before its data goes: a workspace that became the account's
+			// alone after the deletion committed was never checked, and a
+			// planned one may have been subscribed to since.
+			live, err := h.workspaceSubscriptionBlocksDelete(ctx, wsID, uuidToString(userID), "")
+			if err != nil {
+				return fmt.Errorf("check subscription of workspace %s: %w", wsID, err)
+			}
+			if live {
+				slog.Error("account deletion: workspace still has a renewing subscription; left for an operator", "workspace_id", wsID, "user_id", uuidToString(userID))
+				report.WorkspacesUnresolved = append(report.WorkspacesUnresolved, wsID)
+				continue
+			}
 			if err := h.deleteWorkspaceData(ctx, ws.WorkspaceID, uuidToString(userID)); err != nil {
 				return fmt.Errorf("delete workspace %s: %w", wsID, err)
 			}
 			report.WorkspacesDeleted = append(report.WorkspacesDeleted, wsID)
-			continue
-		}
-		if unresolved[wsID] {
 			continue
 		}
 		err := h.accountDeletionLeaveWorkspace(ctx, userID, ws, report)

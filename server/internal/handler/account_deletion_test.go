@@ -901,3 +901,106 @@ func TestAccountDeletionRefusesWorkspaceWithRenewingSubscription(t *testing.T) {
 		})
 	}
 }
+
+// A workspace that became the account's alone after the checks before the
+// transaction ran (a co-owner left) is not deleted unchecked: the
+// transaction refuses, and DeleteAccount runs the checks again.
+func TestAccountDeletionCommitRefusesWorkspaceItDidNotCheck(t *testing.T) {
+	ctx := context.Background()
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Became solo", "account-deletion-solo-late-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	codeID := dbfx.Insert(t, "verification_code", testutil.Cols{
+		"email": email, "code_hash": "x", "purpose": auth.VerificationPurposeAccountDeletion,
+		"expires_at": testutil.Raw("now() + interval '10 minutes'"),
+	})
+
+	_, err := testHandler.commitAccountDeletion(ctx, parseUUID(userID), email, parseUUID(codeID), "web", map[string]bool{})
+	if !errors.Is(err, errAccountDeletionPlanChanged) {
+		t.Fatalf("commit = %v, want errAccountDeletionPlanChanged", err)
+	}
+	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
+	if err != nil || user.DeletedAt.Valid {
+		t.Fatalf("account should still be live: %+v, %v", user, err)
+	}
+}
+
+// When the co-owner leaves after the code was sent, the workspace the account
+// is now alone in is checked like any other before the deletion commits.
+func TestAccountDeletionChecksSubscriptionOfWorkspaceLeftToTheAccount(t *testing.T) {
+	outbox := captureAccountEmails(t)
+	h := *testHandler
+	withFeatureFlag(t, &h, featureflags.BillingWorkspaceSubscriptions, true)
+	h.CloudClient = pathCloudProxy{
+		"/api/v1/subscriptions/": `{"cancel_at_period_end":false,"available_actions":{"checkout":false}}`,
+		"/api/v1/users/":         `{"payer_workspace_ids":[]}`,
+	}
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Paid team", "account-deletion-paid-team-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	coOwner := dbfx.User(t, "Co-owner", "account-deletion-paid-co-"+uuid.NewString()[:8]+"@example.test")
+	coOwnerMember := dbfx.Member(t, ws, coOwner, "owner")
+
+	testutil.Call(t, h.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email})).
+		Want(http.StatusOK)
+	code := outbox.last(t).Code
+	dbfx.Exec(t, `DELETE FROM member WHERE id = $1`, coOwnerMember)
+
+	resp := testutil.Call(t, h.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]string{"email": email, "code": code})).
+		Want(http.StatusConflict).Map()
+	blockers, _ := resp["blockers"].([]any)
+	if len(blockers) != 1 || blockers[0].(map[string]any)["kind"] != accountDeletionBlockerSubscriptionActive {
+		t.Fatalf("delete response = %v, want a subscription_active blocker", resp)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 1 {
+		t.Fatal("the workspace should still exist")
+	}
+}
+
+// A workspace the account is left alone in after the deletion committed is
+// checked before the cleanup deletes it: with a renewing subscription it is
+// kept and reported; when the check cannot run, the deletion retries.
+func TestAccountDeletionCleanupChecksSubscriptionBeforeDeletingAWorkspace(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, summary string
+		wantStatus    string
+		wantKept      bool
+	}{
+		{"renewing", `{"cancel_at_period_end":false,"available_actions":{"checkout":false}}`, "completed", true},
+		{"unreadable", `{}`, "running", true},
+		{"none in effect", `{"cancel_at_period_end":false,"available_actions":{"checkout":true}}`, "completed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := *testHandler
+			withFeatureFlag(t, &h, featureflags.BillingWorkspaceSubscriptions, true)
+			h.CloudClient = pathCloudProxy{"/api/v1/subscriptions/": tc.summary, "/api/v1/users/": `{}`}
+
+			userID, _ := newDeletionTestUser(t, "")
+			ws := dbfx.Workspace(t, "Left alone", "account-deletion-alone-"+uuid.NewString()[:8])
+			dbfx.Member(t, ws, userID, "owner")
+			dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
+			dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1`, ws)
+			deletion := commitTestDeletion(t, userID, accountDeletionReport{})
+
+			h.RunAccountDeletionCleanup(ctx, deletion.ID)
+			row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+			if row.Status != tc.wantStatus {
+				t.Fatalf("deletion = status %s step %s error %q, want %s", row.Status, row.Step, row.LastError.String, tc.wantStatus)
+			}
+			kept := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws) == 1
+			if kept != tc.wantKept {
+				t.Fatalf("workspace kept = %v, want %v", kept, tc.wantKept)
+			}
+			if tc.name == "renewing" {
+				var report accountDeletionReport
+				if err := json.Unmarshal(row.Report, &report); err != nil {
+					t.Fatal(err)
+				}
+				if len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
+					t.Fatalf("report = %+v, want the workspace left for an operator", report)
+				}
+			}
+		})
+	}
+}

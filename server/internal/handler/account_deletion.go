@@ -42,6 +42,9 @@ import (
 const (
 	accountDeletionCodeTTL      = 10 * time.Minute
 	accountDeletionCodeInterval = 60 * time.Second
+	// accountDeletionPlanAttempts bounds how often a deletion re-runs its
+	// checks because its workspaces changed under it.
+	accountDeletionPlanAttempts = 3
 
 	accountDeletionBlockerSoleOwner          = "sole_owner"
 	accountDeletionBlockerBillingPayer       = "billing_payer"
@@ -392,7 +395,10 @@ type accountDeletionCommit struct {
 
 var (
 	errAccountDeletionCodeUsed = errors.New("verification code already used")
-	errAccountAlreadyDeleted   = errors.New("account already deleted")
+	// errAccountDeletionPlanChanged means the transaction found a workspace
+	// to delete that the billing checks before it did not cover.
+	errAccountDeletionPlanChanged = errors.New("workspaces to delete changed")
+	errAccountAlreadyDeleted      = errors.New("account already deleted")
 )
 
 // accountDeletionBlockedError carries the blockers found under lock.
@@ -466,37 +472,34 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The billing check is a network call, so it runs before the
-	// transaction; the workspace checks run again under lock inside it.
-	plan, err := h.planAccountDeletion(r.Context(), h.Queries, user.ID)
-	if err != nil {
-		slog.Warn("account deletion: preflight failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to delete account")
-		return
-	}
-	if len(plan.Blockers) > 0 {
-		writeAccountDeletionBlocked(w, plan, user.Email)
-		return
-	}
-
-	commit, err := h.commitAccountDeletion(r.Context(), user.ID, email, dbCode.ID, accountDeletionRequestedVia(r))
-	var blocked accountDeletionBlockedError
-	switch {
-	case errors.As(err, &blocked):
-		writeAccountDeletionBlocked(w, blocked.plan, user.Email)
-		return
-	case errors.Is(err, errAccountDeletionCodeUsed):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired code", "code": "invalid_code"})
-		return
-	case errors.Is(err, errAccountAlreadyDeleted):
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(auth.AccountDeletedBody))
-		return
-	case err != nil:
-		slog.Error("account deletion failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to delete account")
-		return
+	// The billing checks are network calls, so they run before the
+	// transaction, which re-reads the workspaces under lock. If the list of
+	// workspaces to delete changed in between (a co-owner left), the
+	// transaction refuses and the checks run again on the new list.
+	var commit accountDeletionCommit
+	for attempt := 0; ; attempt++ {
+		plan, err := h.planAccountDeletion(r.Context(), h.Queries, user.ID)
+		if err != nil {
+			slog.Warn("account deletion: preflight failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to delete account")
+			return
+		}
+		if len(plan.Blockers) > 0 {
+			writeAccountDeletionBlocked(w, plan, user.Email)
+			return
+		}
+		checked := make(map[string]bool, len(plan.WorkspacesToDelete))
+		for _, ws := range plan.WorkspacesToDelete {
+			checked[ws.ID] = true
+		}
+		commit, err = h.commitAccountDeletion(r.Context(), user.ID, email, dbCode.ID, accountDeletionRequestedVia(r), checked)
+		if errors.Is(err, errAccountDeletionPlanChanged) && attempt < accountDeletionPlanAttempts-1 {
+			continue
+		}
+		if !h.writeAccountDeletionCommitError(w, r, err, user.Email) {
+			return
+		}
+		break
 	}
 
 	// The deletion has committed: what follows must run even if the client
@@ -527,6 +530,33 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// writeAccountDeletionCommitError writes the response for a failed commit and
+// returns false, or returns true when err is nil.
+func (h *Handler) writeAccountDeletionCommitError(w http.ResponseWriter, r *http.Request, err error, email string) bool {
+	var blocked accountDeletionBlockedError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &blocked):
+		writeAccountDeletionBlocked(w, blocked.plan, email)
+	case errors.Is(err, errAccountDeletionPlanChanged):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "your workspaces changed while deleting the account, please try again",
+			"code":  "account_deletion_changed",
+		})
+	case errors.Is(err, errAccountDeletionCodeUsed):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired code", "code": "invalid_code"})
+	case errors.Is(err, errAccountAlreadyDeleted):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(auth.AccountDeletedBody))
+	default:
+		slog.Error("account deletion failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete account")
+	}
+	return false
+}
+
 // commitAccountDeletion is the point of no return: the tombstone, the
 // credential revocation and the account_deletion row commit together.
 //
@@ -534,7 +564,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 // owned workspace's owner rows. Accepting an invitation locks the invitation
 // before its member insert takes a key-share lock on the account row, so
 // taking the invitations first keeps the two from deadlocking.
-func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID, email string, codeID pgtype.UUID, requestedVia string) (accountDeletionCommit, error) {
+func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID, email string, codeID pgtype.UUID, requestedVia string, checkedDeletes map[string]bool) (accountDeletionCommit, error) {
 	var out accountDeletionCommit
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -603,6 +633,12 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 			}
 		}
 		if members <= 1 {
+			// Only workspaces whose subscription was checked are deleted;
+			// one that became the account's alone since then is checked
+			// first, on a new attempt.
+			if !checkedDeletes[uuidToString(ws.WorkspaceID)] {
+				return out, errAccountDeletionPlanChanged
+			}
 			// Decided now, with the account's consent: the cleanup deletes
 			// these even if someone joins through an old invitation or
 			// share link before it gets there.
