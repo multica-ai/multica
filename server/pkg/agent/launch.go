@@ -171,29 +171,77 @@ func (c Command) withProbeDirectory() (Command, func(), error) {
 	return c, func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// miseVersionProbeEnv checks Unix mise shim entrypoints before dispatching
-// them. A lazy shim can install its tool even with auto-install disabled, so
-// ask mise to look up an installed tool without invoking the shim. Once it is
-// found, keep the original entrypoint so mise still dispatches by name.
-func (c Command) miseVersionProbeEnv(ctx context.Context) ([]string, error) {
+// miseVersionProbe checks Unix mise shim entrypoints before dispatching them.
+// A lazy shim can install its tool even with auto-install disabled, so ask mise
+// to look up an installed tool without invoking the shim. Once it is found,
+// keep the original entrypoint so mise still dispatches by name.
+//
+// When mise cannot resolve one, the shim may still run something without
+// installing, in mise's own order: a same-named executable later on PATH
+// (not_found_system_fallback, on by default), then the latest installed
+// version of a tool no config mentions (shims.fallback_to_installed, off by
+// default). The first is probed directly. The second is probed through the
+// shim, which cannot reach the lazy install for an unconfigured tool. The
+// returned command is what to probe; env applies only to probe subprocesses.
+func (c Command) miseVersionProbe(ctx context.Context) (Command, []string, error) {
 	name := filepath.Base(c.Path)
 	if runtime.GOOS == "windows" || strings.EqualFold(name, "mise") {
-		return nil, nil
+		return c, nil, nil
 	}
 	target, err := filepath.EvalSymlinks(c.Path)
 	if err != nil || !strings.EqualFold(filepath.Base(target), "mise") {
-		return nil, nil
+		return c, nil, nil
 	}
 
 	// Offline mode also suppresses mise's on-launch tool updates.
 	env := []string{"MISE_OFFLINE=true", "MISE_AUTO_INSTALL=false", "MISE_NOT_FOUND_AUTO_INSTALL=false"}
 	manager := Command{Path: target, probeDir: c.probeDir, logger: c.logger}
-	cmd := manager.exec(ctx, "which", "--", name)
-	cmd.Env = append(cmd.Environ(), env...)
-	if err := runOwned(cmd, c.logger); err != nil {
-		return nil, fmt.Errorf("mise could not resolve an installed %s: %w", name, err)
+	mise := func(args ...string) (string, error) {
+		cmd := manager.exec(ctx, args...)
+		cmd.Env = append(cmd.Environ(), env...)
+		out, err := outputOwned(cmd, c.logger)
+		return strings.TrimSpace(string(out)), err
 	}
-	return env, nil
+	_, whichErr := mise("which", "--", name)
+	if whichErr == nil {
+		return c, env, nil
+	}
+	if ctx.Err() == nil {
+		if v, err := mise("settings", "get", "not_found_system_fallback"); err != nil || v != "false" {
+			if fallback := systemFallbackExecutable(name, c.Path, target); fallback != "" {
+				c.Path = fallback
+				return c, nil, nil
+			}
+		}
+		if v, err := mise("settings", "get", "shims.fallback_to_installed"); err == nil && v == "true" {
+			return c, env, nil
+		}
+	}
+	return c, nil, fmt.Errorf("mise could not resolve an installed %s: %w", name, whichErr)
+}
+
+// systemFallbackExecutable returns the first executable named name on PATH that
+// is neither the shim itself nor another link to the mise binary — what a mise
+// shim runs through not_found_system_fallback.
+func systemFallbackExecutable(name, shim, miseBin string) string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(candidate); err != nil || resolved == miseBin {
+			continue
+		}
+		if same, err := os.Stat(shim); err == nil && os.SameFile(info, same) {
+			continue
+		}
+		return candidate
+	}
+	return ""
 }
 
 // newRuntimeCmd applies the process-lifecycle defaults every runtime process in
