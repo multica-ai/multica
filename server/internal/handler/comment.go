@@ -4173,6 +4173,9 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 	}
 	targetsByComment := make(map[string]map[string]pgtype.UUID)
 	for _, task := range cancelled {
+		if err := h.TaskService.RestoreDirectWorkflowHandoff(ctx, issue, task); err != nil {
+			slog.Warn("restore workflow handoff after comment change failed", "issue_id", uuidToString(issue.ID), "task_id", uuidToString(task.ID), "error", err)
+		}
 		if !task.AgentID.Valid {
 			continue
 		}

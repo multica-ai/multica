@@ -15,6 +15,7 @@ const findDirectWorkflowHandoffRun = `-- name: FindDirectWorkflowHandoffRun :one
 SELECT id FROM agent_task_queue
 WHERE issue_id = $1 AND agent_id = $2 AND squad_id IS NULL
   AND (context->>'workflow_handoff_revision')::bigint >= $3::bigint
+  AND NOT (status = 'cancelled' AND COALESCE(context ? 'comment_change_cancelled_task_id', FALSE))
 LIMIT 1
 `
 
@@ -56,6 +57,17 @@ func (q *Queries) FindQueuedDirectWorkflowHandoffRun(ctx context.Context, arg Fi
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getIssueWorkflowEntryRevision = `-- name: GetIssueWorkflowEntryRevision :one
+SELECT COALESCE((SELECT revision FROM issue_workflow_entry WHERE issue_id = $1), 0)::bigint
+`
+
+func (q *Queries) GetIssueWorkflowEntryRevision(ctx context.Context, issueID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, getIssueWorkflowEntryRevision, issueID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const getWorkflowSquadHandoffTask = `-- name: GetWorkflowSquadHandoffTask :one
@@ -144,6 +156,30 @@ func (q *Queries) ListAssigneeRunsForHandoff(ctx context.Context, arg ListAssign
 	return items, nil
 }
 
+const lockIssueForWorkflowHandoff = `-- name: LockIssueForWorkflowHandoff :one
+SELECT status, assignee_type, assignee_id, project_id FROM issue WHERE id = $1 FOR SHARE
+`
+
+type LockIssueForWorkflowHandoffRow struct {
+	Status       string      `json:"status"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+}
+
+// Prevent step changes until this handoff has been admitted.
+func (q *Queries) LockIssueForWorkflowHandoff(ctx context.Context, id pgtype.UUID) (LockIssueForWorkflowHandoffRow, error) {
+	row := q.db.QueryRow(ctx, lockIssueForWorkflowHandoff, id)
+	var i LockIssueForWorkflowHandoffRow
+	err := row.Scan(
+		&i.Status,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.ProjectID,
+	)
+	return i, err
+}
+
 const lockWorkflowSquadHandoff = `-- name: LockWorkflowSquadHandoff :one
 SELECT now()::timestamptz AS locked_at
 FROM (SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':workflow_squad_handoff', 0))) AS handoff_lock
@@ -163,20 +199,29 @@ func (q *Queries) LockWorkflowSquadHandoff(ctx context.Context, issueID pgtype.U
 const rebindQueuedDirectWorkflowHandoffRun = `-- name: RebindQueuedDirectWorkflowHandoffRun :one
 UPDATE agent_task_queue
 SET workflow_step = $1,
-    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('workflow_handoff_revision', $2::bigint)
-WHERE id = $3 AND status = 'queued'
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'workflow_handoff_revision', $2::bigint,
+        'workflow_handoff_actor_id', $3::uuid
+    )
+WHERE id = $4 AND status = 'queued'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by
 `
 
 type RebindQueuedDirectWorkflowHandoffRunParams struct {
 	WorkflowStep  pgtype.Text `json:"workflow_step"`
 	IssueRevision int64       `json:"issue_revision"`
+	ActorID       pgtype.UUID `json:"actor_id"`
 	ID            pgtype.UUID `json:"id"`
 }
 
 // If claim wins the row lock and dispatches the run, the update does nothing.
 func (q *Queries) RebindQueuedDirectWorkflowHandoffRun(ctx context.Context, arg RebindQueuedDirectWorkflowHandoffRunParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, rebindQueuedDirectWorkflowHandoffRun, arg.WorkflowStep, arg.IssueRevision, arg.ID)
+	row := q.db.QueryRow(ctx, rebindQueuedDirectWorkflowHandoffRun,
+		arg.WorkflowStep,
+		arg.IssueRevision,
+		arg.ActorID,
+		arg.ID,
+	)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,

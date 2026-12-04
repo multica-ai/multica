@@ -1527,6 +1527,11 @@ type IssueWorkflow struct {
 	OwnerID          pgtype.UUID        `json:"owner_id"`
 }
 
+type IssueWorkflowEntry struct {
+	IssueID  pgtype.UUID `json:"issue_id"`
+	Revision int64       `json:"revision"`
+}
+
 type LarkBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

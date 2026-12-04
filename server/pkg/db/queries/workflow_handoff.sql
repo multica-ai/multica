@@ -31,6 +31,13 @@ WHERE issue_id = @issue_id
   )
 ORDER BY created_at DESC, id DESC;
 
+-- name: LockIssueForWorkflowHandoff :one
+-- Prevent step changes until this handoff has been admitted.
+SELECT status, assignee_type, assignee_id, project_id FROM issue WHERE id = $1 FOR SHARE;
+
+-- name: GetIssueWorkflowEntryRevision :one
+SELECT COALESCE((SELECT revision FROM issue_workflow_entry WHERE issue_id = $1), 0)::bigint;
+
 -- name: FindQueuedDirectWorkflowHandoffRun :one
 -- Match claim order. Wakeups and squad runs retain their own workflow binding.
 SELECT id FROM agent_task_queue
@@ -47,7 +54,10 @@ LIMIT 1;
 -- If claim wins the row lock and dispatches the run, the update does nothing.
 UPDATE agent_task_queue
 SET workflow_step = @workflow_step,
-    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('workflow_handoff_revision', sqlc.arg(issue_revision)::bigint)
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'workflow_handoff_revision', sqlc.arg(issue_revision)::bigint,
+        'workflow_handoff_actor_id', sqlc.narg(actor_id)::uuid
+    )
 WHERE id = @id AND status = 'queued'
 RETURNING *;
 
@@ -56,4 +66,5 @@ RETURNING *;
 SELECT id FROM agent_task_queue
 WHERE issue_id = @issue_id AND agent_id = @agent_id AND squad_id IS NULL
   AND (context->>'workflow_handoff_revision')::bigint >= sqlc.arg(issue_revision)::bigint
+  AND NOT (status = 'cancelled' AND COALESCE(context ? 'comment_change_cancelled_task_id', FALSE))
 LIMIT 1;

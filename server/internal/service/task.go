@@ -1441,7 +1441,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		HeadSha: headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
 	}
 	if workflowHandoff {
-		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
+		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams, actorUserID)
 		if err != nil {
 			return db.AgentTaskQueue{}, err
 		}

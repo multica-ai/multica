@@ -1603,7 +1603,7 @@ func TestDescriptionHandoffExplicitMemberOverride(t *testing.T) {
 }
 
 func TestDirectWorkflowHandoffAfterMention(t *testing.T) {
-	for _, scenario := range []string{"queued", "dispatched", "suppress run"} {
+	for _, scenario := range []string{"queued", "dispatched", "suppress run", "delete comment", "edit comment", "suppressed reentry", "unrelated edit"} {
 		t.Run(scenario, func(t *testing.T) {
 			testDirectWorkflowHandoffAfterMention(t, scenario)
 		})
@@ -1657,11 +1657,54 @@ func testDirectWorkflowHandoffAfterMention(t *testing.T, scenario string) {
 		}
 	}
 
+	if scenario == "suppressed reentry" || scenario == "unrelated edit" {
+		// Hold the original admission until after a subsequent HTTP write.
+		// This uses the actual status write and its returned revision.
+		current, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := db.UpdateIssueParams{ID: current.ID, Status: pgtype.Text{String: "in_review", Valid: true},
+			ProjectID: current.ProjectID, AssigneeType: pgtype.Text{String: "agent", Valid: true}, AssigneeID: parseUUID(handlerID)}
+		entered, _, err := testHandler.updateIssueWithStatusGuard(t.Context(), current.WorkspaceID, "in_review", params, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scenario == "suppressed reentry" {
+			updateIssueForTest(t, issueID, map[string]any{"status": "in_progress", "suppress_run": true}).Want(http.StatusOK)
+			updateIssueForTest(t, issueID, map[string]any{"status": "in_review", "suppress_run": true}).Want(http.StatusOK)
+		} else {
+			updateIssueForTest(t, issueID, map[string]any{"title": "Renamed during handoff"}).Want(http.StatusOK)
+		}
+		_, err = testHandler.TaskService.EnqueueTaskForIssueWithHandoff(t.Context(), entered, "", parseUUID(testUserID), true)
+		if !errors.Is(err, service.ErrDuplicatePendingTask) {
+			t.Fatalf("late handoff = %v, want coalesced", err)
+		}
+		want := "in_review"
+		if scenario == "suppressed reentry" {
+			want = "in_progress"
+		}
+		if step := taskWorkflowStep(t, queuedID); step != want {
+			t.Fatalf("queued binding after %s = %q, want %q", scenario, step, want)
+		}
+		return
+	}
+
 	var updated IssueResponse
 	agentUpdateIssue(t, issueID, moverID, sourceID, map[string]any{
 		"status": "in_review", "suppress_run": scenario == "suppress run",
 	}).Want(http.StatusOK).JSON(&updated)
 	switch scenario {
+	case "delete comment", "edit comment":
+		method, endpoint, body, status := http.MethodDelete, testHandler.DeleteComment, map[string]any(nil), http.StatusNoContent
+		if scenario == "edit comment" {
+			method, endpoint, body, status = http.MethodPut, testHandler.UpdateComment, map[string]any{"content": "The review mention has been withdrawn."}, http.StatusOK
+		}
+		req := withURLParam(newRequest(method, "/api/comments/"+comment.ID, body), "commentId", comment.ID)
+		req.Header.Set("X-Actor-Source", "task_token")
+		req.Header.Set("X-Agent-ID", moverID)
+		req.Header.Set("X-Task-ID", sourceID)
+		testutil.Call(t, endpoint, req).Want(status)
 	case "queued":
 		if updated.RunOutcome == nil || updated.RunOutcome.Status != DispatchCoalesced {
 			t.Fatalf("handoff should reuse the queued mention run, got %+v", updated.RunOutcome)
@@ -1671,6 +1714,11 @@ func testDirectWorkflowHandoffAfterMention(t *testing.T, scenario string) {
 		current, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Replaying the same admission must not create a second run.
+		_, err = testHandler.TaskService.EnqueueTaskForIssueWithHandoff(t.Context(), current, "", parseUUID(testUserID), true)
+		if !errors.Is(err, service.ErrDuplicatePendingTask) || taskCountFor(t, issueID, handlerID) != 1 {
+			t.Fatalf("same handoff replay = %v, want one existing run", err)
 		}
 		earlier := current
 		earlier.Revision--
@@ -1714,6 +1762,13 @@ func testDirectWorkflowHandoffAfterMention(t *testing.T, scenario string) {
 	}
 	if !strings.Contains(claim.ProjectWorkflow.Brief, instructions) {
 		t.Fatalf("claim did not receive the entered step's instructions:\n%s", claim.ProjectWorkflow.Brief)
+	}
+	if scenario == "delete comment" || scenario == "edit comment" {
+		for _, delivered := range claim.DeliveredCommentIDs {
+			if delivered == comment.ID {
+				t.Fatal("replacement run received the withdrawn trigger comment")
+			}
+		}
 	}
 	start(claim)
 	agentUpdateIssue(t, issueID, handlerID, claim.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
