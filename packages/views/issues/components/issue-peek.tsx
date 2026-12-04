@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronDown, ChevronUp, Maximize2, X } from "@multica/ui/icons";
+import { ChevronDown, ChevronUp, Maximize2, PanelRight, X } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
@@ -29,9 +29,9 @@ import { isImeComposing } from "@multica/core/utils";
 import { AppLink } from "../../navigation";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { WindowTitleBarProvider } from "../../platform/window-title-bar";
-import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ActionShortcutKeycaps, ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
-import { IssueDetail } from "./issue-detail";
+import { IssueDetail, type IssueDetailSidebarControls } from "./issue-detail";
 import { IssueLinkProvider } from "../issue-link-context";
 import {
   IssuePeekActionsContext,
@@ -52,6 +52,7 @@ import {
 const NEXT_KEY = createShortcutChord("J");
 const PREV_KEY = createShortcutChord("K");
 const CLOSE_KEY = createShortcutChord("Escape");
+const PEEK_LAYOUT_ID = "multica_issue_peek_layout";
 
 type Step = "prevId" | "nextId" | "leftId" | "rightId";
 // Vim keys work wherever focus is not in a text field; the arrows mirror them
@@ -86,6 +87,8 @@ export function IssuePeekHost({
 }) {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
+  const [hasRoomForSidebar, setHasRoomForSidebar] = useState(true);
+  const hostRef = useRef<HTMLDivElement>(null);
 
   const actions = useMemo<IssuePeekActions>(
     () => ({
@@ -143,6 +146,18 @@ export function IssuePeekHost({
   }, []);
   const issueLink = useMemo(() => ({ onOpenIssue: actions.open }), [actions]);
 
+  // A peek inside a narrow host (the floating chat window) cannot fit the
+  // properties sidebar beside its content, so do not offer a toggle there.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const update = () => setHasRoomForSidebar(host.clientWidth >= 640);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
   // Tracked from pointer events rather than queried with `:hover`, so the
   // card under a stationary pointer is known without a layout read.
   const hoveredCardRef = useRef<string | null>(null);
@@ -169,6 +184,7 @@ export function IssuePeekHost({
         <IssuePeekPositionContext.Provider value={position}>
           <IssuePeekColumnsContext.Provider value={columns}>
           <div
+            ref={hostRef}
             data-peek-open={openId ? "" : undefined}
             className="group/peek relative flex min-h-0 flex-1 flex-col [--issue-peek-width:520px]"
             onPointerOver={(event) => {
@@ -186,7 +202,12 @@ export function IssuePeekHost({
                 opening and closing the panel does. */}
             <AnimatePresence initial={false}>
               {openId && (
-                <IssuePeekPanel key="issue-peek" issueId={openId} onDelete={handleDelete} />
+                <IssuePeekPanel
+                  key="issue-peek"
+                  issueId={openId}
+                  onDelete={handleDelete}
+                  allowSidebar={hasRoomForSidebar}
+                />
               )}
             </AnimatePresence>
           </div>
@@ -208,9 +229,11 @@ export function IssuePeekHost({
 const IssuePeekPanel = memo(function IssuePeekPanel({
   issueId,
   onDelete,
+  allowSidebar,
 }: {
   issueId: string;
   onDelete: (issueId: string) => void;
+  allowSidebar: boolean;
 }) {
   const { t } = useT("issues");
   const panelRef = useRef<HTMLElement>(null);
@@ -227,6 +250,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       data-issue-peek=""
       className={cn(
         "absolute right-2 top-2 z-30 flex w-[min(var(--issue-peek-width),calc(100%-1rem))] flex-col overflow-hidden",
+        // The optional properties sidebar needs room beside the content.
+        "has-[[data-sidebar-open]]:[--issue-peek-width:780px]",
         "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
         // Stops above the chat launcher, which owns the dashboard's
         // bottom-right corner — the panel's composer would sit under it.
@@ -273,8 +298,12 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             issueId={issueId}
             variant="peek"
             defaultSidebarOpen={false}
+            layoutId={PEEK_LAYOUT_ID}
+            sidebarEnabled={allowSidebar}
             leadingAction={<IssuePeekNav />}
-            trailingActions={<IssuePeekTrailingActions issueId={issueId} />}
+            trailingActions={(controls) => (
+              <IssuePeekTrailingActions issueId={issueId} sidebar={controls} />
+            )}
             onDelete={handleDelete}
           />
         </ErrorBoundary>
@@ -492,11 +521,40 @@ function IssuePeekNav() {
   );
 }
 
-function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
+function IssuePeekTrailingActions({
+  issueId,
+  sidebar,
+}: {
+  issueId: string;
+  sidebar?: IssueDetailSidebarControls;
+}) {
   const { t } = useT("issues");
   const actions = useIssuePeekActions()!;
   const paths = useWorkspacePaths();
   const issueRef = useIssueRouteRef(useWorkspaceId(), issueId);
+  const sidebarToggle = sidebar?.available ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant={sidebar.open ? "secondary" : "ghost"}
+            size="icon-sm"
+            className={sidebar.open ? "" : "text-muted-foreground"}
+            aria-label={t(($) => $.detail.sidebar_tooltip)}
+            onClick={sidebar.toggle}
+          />
+        }
+      >
+        <PanelRight />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {t(($) => $.detail.sidebar_tooltip)}
+        <span className="ml-1.5 inline-flex">
+          <ActionShortcutKeycaps action="toggleRightSidebar" />
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  ) : null;
 
   return (
     <>
@@ -514,6 +572,7 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
         </TooltipTrigger>
         <TooltipContent side="bottom">{t(($) => $.peek.open_full_page)}</TooltipContent>
       </Tooltip>
+      {sidebarToggle}
       <Tooltip>
         <TooltipTrigger
           render={

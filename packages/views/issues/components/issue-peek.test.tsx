@@ -47,15 +47,25 @@ vi.mock("./issue-detail", () => ({
     issueId: string;
     variant: string;
     leadingAction: ReactNode;
-    trailingActions: ReactNode;
+    trailingActions:
+      | ReactNode
+      | ((controls: {
+          open: boolean;
+          available: boolean;
+          toggle: () => void;
+        }) => ReactNode);
     onDelete: () => void;
   }) => {
     if (issueId === "boom") throw new Error("Could not render this issue");
+    const resolvedTrailingActions =
+      typeof trailingActions === "function"
+        ? trailingActions({ open: false, available: true, toggle: () => {} })
+        : trailingActions;
     return (
     <div data-testid="detail" data-variant={variant}>
       {issueId}
       {leadingAction}
-      {trailingActions}
+      {resolvedTrailingActions}
       <button type="button" onClick={onDelete}>
         delete
       </button>
@@ -175,6 +185,17 @@ describe("IssuePeekHost", () => {
     expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
     expect(screen.getByText("card i-2")).toHaveAttribute("data-peeked");
     expect(screen.getByText("card i-1")).not.toHaveAttribute("data-peeked");
+  });
+
+  it("puts the right-sidebar toggle before the close button in the peek header", () => {
+    renderHost();
+    openCard("i-1");
+
+    const sidebar = screen.getByRole("button", { name: "Toggle right sidebar" });
+    const close = screen.getByRole("button", { name: "Close preview" });
+    expect(
+      sidebar.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("opens issue links in the side peek, without a dialog or backdrop", () => {

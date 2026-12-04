@@ -1135,6 +1135,8 @@ interface IssueDetailProps {
   inbox?: IssueDetailInboxHost;
   defaultSidebarOpen?: boolean;
   layoutId?: string;
+  /** The peek host has room for the side-by-side properties sidebar. */
+  sidebarEnabled?: boolean;
   /** When set, the issue detail will auto-scroll to this comment and briefly highlight it. */
   highlightCommentId?: string;
   /**
@@ -1165,12 +1167,18 @@ interface IssueDetailProps {
   leadingAction?: ReactNode;
   /**
    * `"peek"` renders the detail inside the board's side peek (`IssuePeekHost`):
-   * a single column with the core properties as pills under the title, no
-   * properties sidebar, and `trailingActions` where the sidebar toggle sits.
+   * a single column with the core properties as pills under the title. On
+   * desktop the properties sidebar is available behind `trailingActions`,
+   * which receives the sidebar controls so the host can render its toggle.
    */
   variant?: "page" | "peek";
-  /** Host controls at the end of the header (open full page, close). */
-  trailingActions?: ReactNode;
+  /**
+   * Host controls at the end of the header (open full page, close). A peek host
+   * can pass a function to place the sidebar toggle next to its own actions.
+   */
+  trailingActions?:
+    | ReactNode
+    | ((controls: IssueDetailSidebarControls) => ReactNode);
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
    * (MUL-8588). The inbox turns this off for the issue it has open: it reads
@@ -1190,6 +1198,12 @@ interface IssueDetailProps {
    * address back.
    */
   onDeliverableLinkDone?: () => void;
+}
+
+export interface IssueDetailSidebarControls {
+  open: boolean;
+  available: boolean;
+  toggle: () => void;
 }
 
 /**
@@ -1416,7 +1430,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, sidebarEnabled = true, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
@@ -2261,13 +2275,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   });
   const attachScrollContainer = useCallback(
     (el: HTMLDivElement | null) => {
-      // The peek has no sidebar, so it must not claim the toggle shortcut.
-      rightSidebarShortcutTargetRef.current = isPeek ? null : el;
+      // A compact peek has no sidebar; the desktop peek does.
+      rightSidebarShortcutTargetRef.current = isPeek && (!sidebarEnabled || isMobile) ? null : el;
       setScrollContainerEl(el);
       setScrollContainerWidth(el?.clientWidth ?? 0);
       restoreScrollRef(el);
     },
-    [isPeek, restoreScrollRef],
+    [isMobile, isPeek, restoreScrollRef, sidebarEnabled],
   );
   useEffect(() => {
     const container = scrollContainerEl;
@@ -3224,13 +3238,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         : null,
     [resolvedIssueId, resolvedIssueIdentifier],
   );
+  const resolvedTrailingActions =
+    typeof trailingActions === "function"
+      ? trailingActions({
+          open: !!issue && sidebarOpen,
+          available: !!issue && !isMobile && sidebarEnabled,
+          toggle: handleToggleSidebar,
+        })
+      : trailingActions;
 
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
         showBackLink={!onDelete}
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={resolvedTrailingActions}
         onRetry={issueReadState.retry}
         isRetrying={issueReadState.isRetrying}
       />
@@ -3243,7 +3265,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <IssueDetailSkeleton
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={resolvedTrailingActions}
         sidebar={!isPeek && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
@@ -3252,7 +3274,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   if (!issue) {
-    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={resolvedTrailingActions} />;
   }
 
   const requesterName =
@@ -3829,6 +3851,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       data-status={issue.status}
       data-priority={issue.priority}
       data-view={isPeek ? "peek" : "page"}
+      data-sidebar-open={isPeek && sidebarEnabled && !isMobile && sidebarOpen ? "" : undefined}
       className="relative flex h-full min-w-0 flex-1 flex-col"
     >
         {/* In-page find bar — floats over the top-right of the content column
@@ -3939,7 +3962,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               }
             />}
             {isPeek ? (
-              trailingActions
+              resolvedTrailingActions
             ) : (
               <IconButton
                 label={t(($) => $.detail.sidebar_tooltip)}
@@ -4749,9 +4772,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     </PreviewSequenceProvider>
   );
 
-  // The peek has no room for the properties sidebar: its core properties are
-  // the pills under the title, and the rest is one click away on the page.
-  if (isPeek) {
+  // A compact peek has no room for the side-by-side properties sidebar: its
+  // core properties are the pills under the title.
+  if (isPeek && (!sidebarEnabled || isMobile)) {
     return withPreview(<div className="flex flex-1 min-h-0">{detailContent}</div>);
   }
 
