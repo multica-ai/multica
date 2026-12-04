@@ -397,6 +397,13 @@ func (h *Handler) SendAccountDeletionCode(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
 }
 
+const (
+	// workspaceDeletionPendingCode answers a join to a workspace an account
+	// deletion is deleting (workspace.deletion_pending_at).
+	workspaceDeletionPendingCode    = "workspace_deletion_pending"
+	workspaceDeletionPendingMessage = "this workspace is being deleted"
+)
+
 // revokedInvitation is an invitation the deletion revoked, for the events
 // that follow its commit.
 type revokedInvitation struct {
@@ -811,7 +818,9 @@ func (h *Handler) publishRevokedInvitations(ctx context.Context, actorID string,
 // workspace row is locked FOR UPDATE before counting, which also waits for
 // any other member insert (it takes a key-share lock on the row through the
 // member foreign key). The row is locked after the links and invitations, the
-// order the joins take them in.
+// order the joins take them in. If the account is then alone in it, the
+// workspace is also marked pending deletion, which CreateMember respects, so
+// the count holds until the deletion is done.
 func (h *Handler) closeWorkspaceToJoins(ctx context.Context, qtx *db.Queries, wsID pgtype.UUID, lockWorkspace bool) (int64, []revokedInvitation, error) {
 	if err := qtx.DeactivateWorkspaceShareLinks(ctx, wsID); err != nil {
 		return 0, nil, err
@@ -844,6 +853,11 @@ func (h *Handler) closeWorkspaceToJoins(ctx context.Context, qtx *db.Queries, ws
 	members, err := qtx.CountWorkspaceMembers(ctx, wsID)
 	if err != nil {
 		return 0, nil, err
+	}
+	if lockWorkspace && members <= 1 {
+		if err := qtx.MarkWorkspaceDeletionPending(ctx, wsID); err != nil {
+			return 0, nil, err
+		}
 	}
 	return members, revoked, nil
 }

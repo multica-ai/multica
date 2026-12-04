@@ -646,6 +646,18 @@ func (q *Queries) ListPendingInvitationsIntoWorkspace(ctx context.Context, works
 	return items, nil
 }
 
+const markWorkspaceDeletionPending = `-- name: MarkWorkspaceDeletionPending :exec
+UPDATE workspace SET deletion_pending_at = COALESCE(deletion_pending_at, now())
+WHERE id = $1
+`
+
+// Run under the workspace row lock, once the members are counted: from here
+// on CreateMember adds nobody to it.
+func (q *Queries) MarkWorkspaceDeletionPending(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, markWorkspaceDeletionPending, id)
+	return err
+}
+
 const parkAccountDeletion = `-- name: ParkAccountDeletion :exec
 UPDATE account_deletion SET
     step = $1,

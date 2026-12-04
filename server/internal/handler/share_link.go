@@ -431,6 +431,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
 			return
 		}
+		if isNotFound(err) {
+			// The workspace is being deleted with its owner's account.
+			h.compensateCapacityIntent(r.Context(), capacityToken)
+			writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create membership")
 		return
 	}

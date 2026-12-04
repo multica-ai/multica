@@ -254,3 +254,9 @@ SELECT id, workspace_id, invitee_user_id FROM workspace_invitation
 WHERE workspace_id = $1
   AND status = 'pending'
 ORDER BY created_at ASC;
+
+-- name: MarkWorkspaceDeletionPending :exec
+-- Run under the workspace row lock, once the members are counted: from here
+-- on CreateMember adds nobody to it.
+UPDATE workspace SET deletion_pending_at = COALESCE(deletion_pending_at, now())
+WHERE id = $1;

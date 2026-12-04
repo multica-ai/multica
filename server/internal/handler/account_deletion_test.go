@@ -1247,3 +1247,122 @@ func TestAccountDeletionCleanupWaitsForAJoinBeforeDeleting(t *testing.T) {
 		})
 	}
 }
+
+// hookCloudProxy answers the subscription summary after running onSummary,
+// to act in the window between the cleanup settling a workspace's members and
+// deleting it.
+type hookCloudProxy struct {
+	summary   string
+	onSummary func()
+}
+
+func (hookCloudProxy) Enabled() bool { return true }
+
+func (p hookCloudProxy) Do(_ context.Context, req cloudclient.Request) (*cloudclient.Response, error) {
+	if strings.HasPrefix(req.Path, "/api/v1/subscriptions/") {
+		if p.onSummary != nil {
+			p.onSummary()
+		}
+		return &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(p.summary)}, nil
+	}
+	return &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{}`)}, nil
+}
+
+// Once the cleanup has settled that the account is alone in a confirmed
+// workspace, nobody can be added to it until it is deleted, however long the
+// steps in between take: here a member insert runs while the subscription is
+// being checked and adds nobody.
+func TestAccountDeletionKeepsAConfirmedWorkspaceClosedUntilDeleted(t *testing.T) {
+	ctx := context.Background()
+	h := *testHandler
+	withFeatureFlag(t, &h, featureflags.BillingWorkspaceSubscriptions, true)
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Settled", "account-deletion-settled-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
+	joiner := dbfx.User(t, "Joiner", "account-deletion-settled-joiner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner)
+	deletion := commitTestDeletion(t, userID, accountDeletionReport{PlannedWorkspaceDeletes: []string{ws}})
+
+	var insertErr error
+	h.CloudClient = hookCloudProxy{
+		summary: `{"cancel_at_period_end":false,"available_actions":{"checkout":true}}`,
+		onSummary: func() {
+			_, insertErr = testHandler.Queries.CreateMember(ctx, db.CreateMemberParams{
+				WorkspaceID: parseUUID(ws), UserID: parseUUID(joiner), Role: "member",
+			})
+		},
+	}
+	h.RunAccountDeletionCleanup(ctx, deletion.ID)
+
+	if !isNotFound(insertErr) {
+		t.Fatalf("member insert during the deletion = %v, want nobody added", insertErr)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 0 {
+		t.Fatal("the confirmed workspace should be deleted")
+	}
+	row, _ := h.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
+	if row.Status != "completed" {
+		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
+	}
+}
+
+// A member insert that waits on the workspace row while the cleanup settles
+// its members re-reads the row once the cleanup commits, finds it pending
+// deletion, and adds nobody.
+func TestMemberInsertWaitingOnTheSettlementAddsNobody(t *testing.T) {
+	ctx := context.Background()
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Settling", "account-deletion-settling-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	joiner := dbfx.User(t, "Joiner", "account-deletion-settling-joiner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner)
+
+	settle, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer settle.Rollback(ctx)
+	members, _, err := testHandler.closeWorkspaceToJoins(ctx, testHandler.Queries.WithTx(settle), parseUUID(ws), true)
+	if err != nil || members != 1 {
+		t.Fatalf("settle = %d, %v", members, err)
+	}
+
+	inserted := make(chan error, 1)
+	go func() {
+		_, err := testHandler.Queries.CreateMember(ctx, db.CreateMemberParams{
+			WorkspaceID: parseUUID(ws), UserID: parseUUID(joiner), Role: "member",
+		})
+		inserted <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := settle.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-inserted; !isNotFound(err) {
+		t.Fatalf("waiting member insert = %v, want nobody added", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner); n != 0 {
+		t.Fatal("the joiner was added to a workspace pending deletion")
+	}
+}
+
+// Joining a workspace pending deletion through a share link is refused with
+// a code clients can show.
+func TestJoinByShareLinkRefusesAWorkspacePendingDeletion(t *testing.T) {
+	ws := dbfx.Workspace(t, "Pending", "account-deletion-pending-"+uuid.NewString()[:8], testutil.Cols{"deletion_pending_at": testutil.Raw("now()")})
+	owner := dbfx.User(t, "Owner", "account-deletion-pending-owner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Member(t, ws, owner, "owner")
+	code := "acct-del-" + uuid.NewString()
+	dbfx.Cleanup(t, `DELETE FROM workspace_share_link WHERE workspace_id = $1`, ws)
+	dbfx.Insert(t, "workspace_share_link", testutil.Cols{"workspace_id": ws, "code": code, "created_by": owner, "role": "member"})
+	joiner := dbfx.User(t, "Joiner", "account-deletion-pending-joiner-"+uuid.NewString()[:8]+"@example.test")
+
+	resp := joinWorkspaceByLink(t, code, joiner).Want(http.StatusConflict).Map()
+	if resp["code"] != workspaceDeletionPendingCode {
+		t.Fatalf("join = %v, want %s", resp, workspaceDeletionPendingCode)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner); n != 0 {
+		t.Fatal("the joiner was added")
+	}
+}

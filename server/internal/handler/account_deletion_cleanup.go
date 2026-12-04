@@ -261,9 +261,11 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 }
 
 // closeConfirmedWorkspace closes a workspace confirmed for deletion to joins
-// again and counts its members once every join under way has finished; see
-// closeWorkspaceToJoins. Nothing can join it after this, so the count holds
-// through the deletion that follows.
+// again and counts its members once every join under way has finished, and,
+// when the account is alone in it, marks it pending deletion; see
+// closeWorkspaceToJoins. CreateMember adds nobody to it after that, so the
+// count holds through the deletion that follows, however long the
+// subscription check or a parked retry takes.
 func (h *Handler) closeConfirmedWorkspace(ctx context.Context, userID, wsID pgtype.UUID) (int64, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
