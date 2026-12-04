@@ -90,8 +90,9 @@ type AgentResponse struct {
 	// prompt, filled from the server binary. Empty for ordinary agents.
 	SystemInstructions string          `json:"system_instructions,omitempty"`
 	AvatarURL          *string         `json:"avatar_url"`
-	RuntimeMode        string          `json:"runtime_mode"`
-	RuntimeConfig      any             `json:"runtime_config"`
+	RuntimeMode        string                          `json:"runtime_mode"`
+	FallbackRuntimes   []service.FallbackRuntimeConfig `json:"fallback_runtimes"`
+	RuntimeConfig      any                             `json:"runtime_config"`
 	CustomArgs         []string        `json:"custom_args"`
 	McpConfig          json.RawMessage `json:"mcp_config"`
 	// custom_env is intentionally NOT serialized on agent resources. The
@@ -219,6 +220,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		SystemInstructions:       systemInstructionsFor(a),
 		AvatarURL:                h.resolveAvatarURLPtr(textToPtr(a.AvatarUrl)),
 		RuntimeMode:              a.RuntimeMode,
+		FallbackRuntimes:         service.ParseFallbackRuntimes(a.FallbackRuntimes),
 		RuntimeConfig:            rc,
 		CustomArgs:               customArgs,
 		McpConfig:                mcpConfig,
@@ -411,6 +413,11 @@ type AgentTaskResponse struct {
 	ID                   string                 `json:"id"`
 	AgentID              string                 `json:"agent_id"`
 	RuntimeID            string                 `json:"runtime_id"`
+	Model                *string                `json:"model,omitempty"`
+	ThinkingLevel        *string                `json:"thinking_level,omitempty"`
+	ServiceTier          *string                `json:"service_tier,omitempty"`
+	FallbackIndex        int32                  `json:"fallback_index,omitempty"`
+	FallbackReason       string                 `json:"fallback_reason,omitempty"`
 	IssueID              string                 `json:"issue_id"`
 	WorkspaceID          string                 `json:"workspace_id"`
 	WorkspaceSlug        string                 `json:"workspace_slug,omitempty"`
@@ -947,6 +954,11 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		ID:                     uuidToString(t.ID),
 		AgentID:                uuidToString(t.AgentID),
 		RuntimeID:              uuidToString(t.RuntimeID),
+		Model:                  textToPtr(t.Model),
+		ThinkingLevel:          textToPtr(t.ThinkingLevel),
+		ServiceTier:            textToPtr(t.ServiceTier),
+		FallbackIndex:          t.FallbackIndex,
+		FallbackReason:         t.FallbackReason.String,
 		IssueID:                uuidToString(t.IssueID),
 		WorkspaceID:            workspaceID,
 		Status:                 t.Status,
@@ -1460,8 +1472,9 @@ type CreateAgentRequest struct {
 	Instructions         string                     `json:"instructions"`
 	ConversationStarters []AgentConversationStarter `json:"conversation_starters"`
 	AvatarURL            *string                    `json:"avatar_url"`
-	RuntimeID            string                     `json:"runtime_id"`
-	RuntimeConfig        any                        `json:"runtime_config"`
+	RuntimeID            string                          `json:"runtime_id"`
+	FallbackRuntimes     []service.FallbackRuntimeConfig `json:"fallback_runtimes"`
+	RuntimeConfig        any                             `json:"runtime_config"`
 	CustomEnv            map[string]string          `json:"custom_env"`
 	CustomArgs           []string                   `json:"custom_args"`
 	McpConfig            json.RawMessage            `json:"mcp_config"`
@@ -1674,6 +1687,16 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fbJSON, fbStatus, fbErr := h.validateAndNormalizeFallbackRuntimes(
+		r, wsUUID, member, parseUUID(ownerID),
+		uuidToString(runtime.ID), req.Model, req.ThinkingLevel, req.ServiceTier,
+		req.FallbackRuntimes,
+	)
+	if fbStatus != 0 {
+		writeError(w, fbStatus, fbErr)
+		return
+	}
+
 	// Probe workspace agent count BEFORE the insert so the funnel has a
 	// clean "first agent ever in this workspace" signal — Step 4 of
 	// onboarding always lands in this branch. A non-fatal read: if the
@@ -1817,6 +1840,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		ServiceTier:              pgtype.Text{String: req.ServiceTier, Valid: req.ServiceTier != ""},
 		ConversationStarters:     sp,
 		ComposioToolkitAllowlist: allowlist,
+		FallbackRuntimes:         fbJSON,
 	})
 	if err != nil {
 		// Unique constraint on (workspace_id, name) — return a clear conflict error
@@ -1894,8 +1918,9 @@ type UpdateAgentRequest struct {
 	Instructions         *string                     `json:"instructions"`
 	ConversationStarters *[]AgentConversationStarter `json:"conversation_starters"`
 	AvatarURL            *string                     `json:"avatar_url"`
-	RuntimeID            *string                     `json:"runtime_id"`
-	RuntimeConfig        any                         `json:"runtime_config"`
+	RuntimeID            *string                          `json:"runtime_id"`
+	FallbackRuntimes     *[]service.FallbackRuntimeConfig `json:"fallback_runtimes"`
+	RuntimeConfig        any                              `json:"runtime_config"`
 	// custom_env is intentionally NOT updatable through this endpoint.
 	// Use `PUT /api/agents/{id}/env` for env changes — that path admits
 	// the agent owner or a workspace owner/admin, denies agent actors,
@@ -2705,6 +2730,31 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			pendingMovedTo = runtime.ID
 		}
+	}
+	if req.FallbackRuntimes != nil {
+		member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
+		if !ok {
+			return
+		}
+		effectiveTier := existing.ServiceTier.String
+		if shouldClearServiceTier {
+			effectiveTier = ""
+		} else if params.ServiceTier.Valid {
+			effectiveTier = params.ServiceTier.String
+		}
+		fbJSON, fbStatus, fbErr := h.validateAndNormalizeFallbackRuntimes(
+			r, existing.WorkspaceID, member, existing.OwnerID,
+			uuidToString(targetRuntimeID),
+			effectiveModelValue(params, existing),
+			effectiveThinkingLevel(params, existing, shouldClearThinkingLevel),
+			effectiveTier,
+			*req.FallbackRuntimes,
+		)
+		if fbStatus != 0 {
+			writeError(w, fbStatus, fbErr)
+			return
+		}
+		params.FallbackRuntimes = fbJSON
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
 	if err != nil {

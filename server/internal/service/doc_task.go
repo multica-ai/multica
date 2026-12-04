@@ -109,9 +109,16 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("find queued doc task: %w", err)
 		}
+		cand, fbReason := s.ResolveEnqueueCandidate(ctx, qtx, agent)
 		task, err = qtx.CreateDocCommentTask(ctx, db.CreateDocCommentTaskParams{
 			ID:                   dbid.NewV7(),
 			AgentID:              agent.ID,
+			RuntimeID:            cand.RuntimeID,
+			Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+			ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+			ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+			FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+			FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 			Priority:             priorityToInt("high"),
 			Context:              contextJSON,
 			TriggerSummary:       summary,

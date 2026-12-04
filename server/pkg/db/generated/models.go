@@ -77,6 +77,7 @@ type Agent struct {
 	// AES-256-GCM sealed mcp_config JSON (agentsecret v1). Authoritative when non-NULL; mcp_config then holds NULL.
 	McpConfigSealed       []byte `json:"mcp_config_sealed"`
 	ToolDetailsVisibility string `json:"tool_details_visibility"`
+	FallbackRuntimes      []byte `json:"fallback_runtimes"`
 }
 
 type AgentApp struct {
@@ -224,6 +225,11 @@ type AgentTaskQueue struct {
 	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
+	Model              pgtype.Text        `json:"model"`
+	ThinkingLevel      pgtype.Text        `json:"thinking_level"`
+	ServiceTier        pgtype.Text        `json:"service_tier"`
+	FallbackIndex      int32              `json:"fallback_index"`
+	FallbackReason     pgtype.Text        `json:"fallback_reason"`
 }
 
 type AgentToLabel struct {

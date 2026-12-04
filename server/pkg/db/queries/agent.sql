@@ -68,7 +68,8 @@ INSERT INTO agent (
     instructions, custom_env, custom_args, mcp_config, model, thinking_level,
     service_tier, conversation_starters,
     composio_toolkit_allowlist, permission_mode,
-    custom_env_sealed, custom_args_sealed, mcp_config_sealed
+    custom_env_sealed, custom_args_sealed, mcp_config_sealed,
+    fallback_runtimes
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
@@ -76,7 +77,8 @@ INSERT INTO agent (
     $17, COALESCE(sqlc.narg('conversation_starters')::jsonb, '[]'::jsonb),
     sqlc.narg('composio_toolkit_allowlist')::text[],
     COALESCE(sqlc.narg('permission_mode'), 'private'),
-    sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
+    sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea,
+    COALESCE(sqlc.narg('fallback_runtimes')::jsonb, '[]'::jsonb)
 )
 RETURNING *;
 
@@ -165,6 +167,7 @@ UPDATE agent SET
     conversation_starters = COALESCE(sqlc.narg('conversation_starters'), conversation_starters),
     composio_toolkit_allowlist = COALESCE(sqlc.narg('composio_toolkit_allowlist')::text[], composio_toolkit_allowlist),
     tool_details_visibility = COALESCE(sqlc.narg('tool_details_visibility'), tool_details_visibility),
+    fallback_runtimes = COALESCE(sqlc.narg('fallback_runtimes')::jsonb, fallback_runtimes),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -406,10 +409,10 @@ LIMIT @page_limit;
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
 -- wait refreshes the runtime used by INSERT. Materialize that locked route once.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -417,7 +420,7 @@ INSERT INTO agent_task_queue (
     coalesced_comment_ids, trigger_summary, force_fresh_session, is_leader_task, handoff_note,
     squad_id, usage_squad_id, context, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id, rerun_of_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
-    workflow_step, fire_at, id
+    workflow_step, fire_at, model, thinking_level, service_tier, fallback_index, fallback_reason, id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id),
@@ -456,6 +459,11 @@ SELECT
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     COALESCE(sqlc.narg(workflow_step)::text, (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))),
     sqlc.narg(fire_at),
+    sqlc.narg('model')::text,
+    sqlc.narg('thinking_level')::text,
+    sqlc.narg('service_tier')::text,
+    COALESCE(sqlc.narg('fallback_index')::int, 0),
+    sqlc.narg('fallback_reason')::text,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING *;
@@ -469,10 +477,10 @@ RETURNING *;
 -- issue task up front for crash safety, but keep it inert until attachment
 -- binding settles or the fire_at fallback is promoted by the normal sweeper.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -481,7 +489,7 @@ INSERT INTO agent_task_queue (
     squad_id, usage_squad_id, context, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id, rerun_of_task_id,
     trigger_evidence_kind, trigger_evidence_ref_id, fire_at,
-    workflow_step, id
+    workflow_step, model, thinking_level, service_tier, fallback_index, fallback_reason, id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id), 'deferred', sqlc.arg(priority), sqlc.narg(trigger_comment_id),
@@ -509,6 +517,11 @@ SELECT
     @fire_at,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id)),
+    sqlc.narg('model')::text,
+    sqlc.narg('thinking_level')::text,
+    sqlc.narg('service_tier')::text,
+    COALESCE(sqlc.narg('fallback_index')::int, 0),
+    sqlc.narg('fallback_reason')::text,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING *;
@@ -546,17 +559,17 @@ WHERE id = @id
 -- and accountable; attribution provenance is stamped so this path is not a
 -- NULL-source enqueue bypass (MUL-4302 §2).
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, context, usage_squad_id, originator_user_id,
     accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    id
+    model, thinking_level, service_tier, fallback_index, fallback_reason, id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued', sqlc.arg(priority), sqlc.narg(context),
@@ -568,6 +581,11 @@ SELECT
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
+    sqlc.narg('model')::text,
+    sqlc.narg('thinking_level')::text,
+    sqlc.narg('service_tier')::text,
+    COALESCE(sqlc.narg('fallback_index')::int, 0),
+    sqlc.narg('fallback_reason')::text,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING *;
@@ -623,16 +641,31 @@ INSERT INTO agent_task_queue (
     originator_source, delegated_from_task_id, rule_version_id,
     trigger_evidence_kind, trigger_evidence_ref_id, retry_of_task_id,
     chat_input_task_id, fire_at,
-    channel_context_revision, handoff_note, workflow_step, id
+    channel_context_revision, handoff_note, workflow_step,
+    model, thinking_level, service_tier, fallback_index, fallback_reason, id
 )
 SELECT
-    p.agent_id, COALESCE(a.runtime_id, p.runtime_id), p.issue_id, p.chat_session_id, p.autopilot_run_id,
+    p.agent_id,
+    CASE
+        WHEN p.fallback_index > 0 AND a.id IS NOT NULL AND (
+            a.runtime_id = p.runtime_id
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.fallback_runtimes) AS fb WHERE (fb->>'runtime_id')::uuid = p.runtime_id)
+        ) THEN p.runtime_id
+        ELSE COALESCE(a.runtime_id, p.runtime_id)
+    END,
+    p.issue_id, p.chat_session_id, p.autopilot_run_id,
     p.doc_id, p.doc_thread_id, p.doc_comment_id,
     CASE WHEN sqlc.narg(fire_at)::timestamptz IS NOT NULL THEN 'deferred' ELSE 'queued' END,
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
     p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
-              OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
+              OR (CASE
+                    WHEN p.fallback_index > 0 AND a.id IS NOT NULL AND (
+                        a.runtime_id = p.runtime_id
+                        OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.fallback_runtimes) AS fb WHERE (fb->>'runtime_id')::uuid = p.runtime_id)
+                    ) THEN p.runtime_id
+                    ELSE COALESCE(a.runtime_id, p.runtime_id)
+                  END) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
@@ -653,12 +686,76 @@ SELECT
     CASE WHEN p.context->>'wakeup_id' IS NOT NULL OR p.workflow_step IS NOT NULL THEN p.handoff_note END,
     -- A retry continues its parent's work, so it keeps the parent's step (MUL-7420).
     p.workflow_step,
+    p.model, p.thinking_level, p.service_tier, p.fallback_index, p.fallback_reason,
     -- Named new_task_id, not id: $1 above is the PARENT task's id.
     COALESCE(sqlc.narg('new_task_id')::uuid, gen_random_uuid())
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
-  AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND lock_task_owner_rows(p.agent_id, p.issue_id, CASE
+        WHEN p.fallback_index > 0 AND a.id IS NOT NULL AND (
+            a.runtime_id = p.runtime_id
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.fallback_runtimes) AS fb WHERE (fb->>'runtime_id')::uuid = p.runtime_id)
+        ) THEN p.runtime_id
+        ELSE COALESCE(a.runtime_id, p.runtime_id)
+      END)
+ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
+       OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+DO NOTHING
+RETURNING *;
+
+-- name: CreateFallbackTask :one
+-- Clones a failed task onto the next fallback runtime/model candidate in the
+-- agent's fallback_runtimes chain, resetting attempt to 1 for the new target.
+INSERT INTO agent_task_queue (
+    agent_id, runtime_id, issue_id, chat_session_id, autopilot_run_id,
+    doc_id, doc_thread_id, doc_comment_id,
+    status, priority, trigger_comment_id, coalesced_comment_ids, trigger_summary, context,
+    session_id, work_dir,
+    attempt, max_attempts, parent_task_id, force_fresh_session, is_leader_task,
+    squad_id, usage_squad_id, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
+    originator_source, delegated_from_task_id, rule_version_id,
+    trigger_evidence_kind, trigger_evidence_ref_id, retry_of_task_id,
+    chat_input_task_id, fire_at,
+    channel_context_revision, handoff_note, workflow_step,
+    model, thinking_level, service_tier, fallback_index, fallback_reason, id
+)
+SELECT
+    p.agent_id,
+    sqlc.arg(runtime_id)::uuid,
+    p.issue_id, p.chat_session_id, p.autopilot_run_id,
+    p.doc_id, p.doc_thread_id, p.doc_comment_id,
+    'queued',
+    CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
+    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
+    CASE WHEN sqlc.arg(force_fresh_session)::boolean OR sqlc.arg(runtime_id)::uuid IS DISTINCT FROM p.runtime_id THEN NULL ELSE p.session_id END,
+    CASE WHEN sqlc.arg(runtime_id)::uuid IS DISTINCT FROM p.runtime_id THEN NULL ELSE p.work_dir END,
+    1,
+    COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts),
+    p.id,
+    sqlc.arg(force_fresh_session)::boolean,
+    p.is_leader_task,
+    p.squad_id,
+    p.usage_squad_id,
+    p.originator_user_id,
+    p.accountable_user_id,
+    sqlc.narg(runtime_mcp_overlay),
+    sqlc.narg(runtime_connected_apps),
+    p.originator_source, p.delegated_from_task_id, p.rule_version_id,
+    p.trigger_evidence_kind, p.trigger_evidence_ref_id, p.id,
+    p.chat_input_task_id, NULL,
+    p.channel_context_revision,
+    CASE WHEN p.context->>'wakeup_id' IS NOT NULL OR p.workflow_step IS NOT NULL THEN p.handoff_note END,
+    p.workflow_step,
+    sqlc.narg(model)::text,
+    sqlc.narg(thinking_level)::text,
+    sqlc.narg(service_tier)::text,
+    sqlc.arg(fallback_index)::int,
+    sqlc.narg(fallback_reason)::text,
+    COALESCE(sqlc.narg('new_task_id')::uuid, gen_random_uuid())
+FROM agent_task_queue p
+WHERE p.id = sqlc.arg(parent_id)
+  AND lock_task_owner_rows(p.agent_id, p.issue_id, sqlc.arg(runtime_id)::uuid)
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
@@ -778,7 +875,12 @@ WITH fence AS MATERIALIZED (
 ),
 reassigned AS (
     UPDATE agent_task_queue
-    SET runtime_id = @new_runtime_id
+    SET runtime_id = @new_runtime_id,
+        model = NULL,
+        thinking_level = NULL,
+        service_tier = NULL,
+        fallback_index = 0,
+        fallback_reason = NULL
     WHERE agent_id = @agent_id
       AND status IN ('queued', 'deferred')
       AND runtime_id IS DISTINCT FROM @new_runtime_id
@@ -903,7 +1005,14 @@ WHERE id = (
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
             -- A task's persisted runtime is not authority after an agent rebind.
-            AND a.runtime_id = atq.runtime_id
+            AND (
+                a.runtime_id = atq.runtime_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                    WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+                )
+            )
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -1012,7 +1121,17 @@ WITH enqueue_agent AS MATERIALIZED (
 )
 UPDATE agent_task_queue AS task
 SET status = 'queued',
-    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    runtime_id = CASE
+        WHEN task.fallback_index > 0 AND EXISTS (
+            SELECT 1 FROM agent a2
+            WHERE a2.id = task.agent_id
+              AND (a2.runtime_id = task.runtime_id OR EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(a2.fallback_runtimes) AS fb
+                  WHERE (fb->>'runtime_id')::uuid = task.runtime_id
+              ))
+        ) THEN task.runtime_id
+        ELSE COALESCE(enqueue_agent.runtime_id, task.runtime_id)
+    END,
     dispatched_at = NULL,
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
@@ -1055,7 +1174,14 @@ WHERE id = (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (
+                a.runtime_id = atq.runtime_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                    WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+                )
+            )
             AND (
                 r.visibility = 'public'
                 OR (
@@ -1108,7 +1234,14 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (
+                a.runtime_id = atq.runtime_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                    WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+                )
+            )
             AND (
                 r.visibility = 'public'
                 OR (
@@ -1161,7 +1294,14 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (
+                a.runtime_id = atq.runtime_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                    WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+                )
+            )
             AND (
                 r.visibility = 'public'
                 OR (
@@ -2472,7 +2612,14 @@ WHERE atq.runtime_id = $1
       FROM agent a
       JOIN agent_runtime r ON r.id = atq.runtime_id
       WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
+        AND (
+            a.runtime_id = atq.runtime_id
+            OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+            )
+        )
         AND (
             r.visibility = 'public'
             OR r.visibility = 'private'
@@ -2593,7 +2740,14 @@ WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
       FROM agent a
       JOIN agent_runtime r ON r.id = atq.runtime_id
       WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
+        AND (
+            a.runtime_id = atq.runtime_id
+            OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(a.fallback_runtimes) AS fb
+                WHERE (fb->>'runtime_id')::uuid = atq.runtime_id
+            )
+        )
         AND (
             r.visibility = 'public'
             OR r.visibility = 'private'

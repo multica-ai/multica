@@ -166,7 +166,9 @@
     "rename_title": "エージェント名を変更",
     "rename_required": "名前は必須です",
     "description_placeholder": "このエージェントは何をしますか？",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "section_fallback": "フォールバックランタイム",
+    "fallback_description": "プライマリランタイムまたはモデルがオフラインやエラー時に優先順位で自動切り替えします。"
   },
   "overview": {
     "attention_queued_other": "ランタイムが利用できないため、{{count}}件の実行が待機中です。"
@@ -1077,5 +1079,23 @@
   "lifecycle": {
     "danger_zone": "危険な操作",
     "restore_label": "エージェントを復元"
+  },
+  "fallback": {
+    "add": "フォールバックを追加",
+    "empty": "フォールバックランタイムが設定されていません。",
+    "max_reached": "最大 {{max}} 個まで設定可能",
+    "priority_label": "フォールバック #{{index}}",
+    "runtime_label": "ランタイム",
+    "model_label": "モデル",
+    "move_up": "上へ移動",
+    "move_down": "下へ移動",
+    "remove": "削除",
+    "duplicate_error": "設定が重複しているかプライマリと一致しています。",
+    "status_online": "オンライン",
+    "status_offline": "オフライン",
+    "badge_label": "フォールバック #{{index}}",
+    "reason_primary_unavailable": "プライマリランタイムが利用不可",
+    "reason_primary_cooling_down": "エラー後のクールダウン中",
+    "tooltip_switched": "自動切り替え: {{reason}}"
   }
 }

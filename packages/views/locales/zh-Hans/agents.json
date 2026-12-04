@@ -166,7 +166,9 @@
     "rename_title": "重命名智能体",
     "rename_required": "名称必填",
     "description_placeholder": "这个智能体做什么？",
-    "cancel": "取消"
+    "cancel": "取消",
+    "section_fallback": "备用运行时",
+    "fallback_description": "主运行时或模型离线、报错时，按优先级自动切换到备用配置。"
   },
   "overview": {
     "attention_queued_other": "运行时不可用，当前有 {{count}} 次运行正在排队。"
@@ -1077,5 +1079,23 @@
   "lifecycle": {
     "danger_zone": "危险操作",
     "restore_label": "恢复智能体"
+  },
+  "fallback": {
+    "add": "添加备用配置",
+    "empty": "尚未配置备用运行时。当主运行时或模型不可用时，任务将直接失败。",
+    "max_reached": "最多配置 {{max}} 个备用运行时",
+    "priority_label": "备用 #{{index}}",
+    "runtime_label": "运行时 / 机器",
+    "model_label": "模型",
+    "move_up": "上移优先级",
+    "move_down": "下移优先级",
+    "remove": "删除备用配置",
+    "duplicate_error": "配置重复或与主运行时配置相同。",
+    "status_online": "在线",
+    "status_offline": "离线",
+    "badge_label": "备用 #{{index}}",
+    "reason_primary_unavailable": "主运行时不可用",
+    "reason_primary_cooling_down": "主配置近期报错处于冷却期",
+    "tooltip_switched": "已自动切换：{{reason}}"
   }
 }

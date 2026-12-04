@@ -174,7 +174,9 @@
     "rename_required": "El nombre es obligatorio",
     "description_placeholder": "¿Qué hace este agente?",
     "cancel": "Cancelar",
-    "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents."
+    "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents.",
+    "section_fallback": "Runtimes de respaldo",
+    "fallback_description": "Cambia automáticamente en orden de prioridad cuando el runtime o modelo principal falla o está sin conexión."
   },
   "overview": {
     "attention_queued_one": "{{count}} ejecución está en cola mientras el runtime no está disponible.",
@@ -1108,5 +1110,23 @@
   "lifecycle": {
     "danger_zone": "Zona peligrosa",
     "restore_label": "Restaurar agente"
+  },
+  "fallback": {
+    "add": "Agregar respaldo",
+    "empty": "No hay runtimes de respaldo configurados.",
+    "max_reached": "Hasta {{max}} runtimes de respaldo",
+    "priority_label": "Respaldo #{{index}}",
+    "runtime_label": "Runtime",
+    "model_label": "Modelo",
+    "move_up": "Subir",
+    "move_down": "Bajar",
+    "remove": "Eliminar respaldo",
+    "duplicate_error": "Configuración duplicada o igual al runtime principal.",
+    "status_online": "En línea",
+    "status_offline": "Sin conexión",
+    "badge_label": "Respaldo #{{index}}",
+    "reason_primary_unavailable": "Runtime principal no disponible",
+    "reason_primary_cooling_down": "Principal en pausa tras un error",
+    "tooltip_switched": "Cambiado automáticamente: {{reason}}"
   }
 }

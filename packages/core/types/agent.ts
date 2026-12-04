@@ -386,6 +386,14 @@ export interface AgentTask {
   parent_task_id?: string;
   /** 1-based attempt counter; >1 means this is a retry. */
   attempt?: number;
+  /** Task-level model override (set when routed to a fallback entry). */
+  model?: string | null;
+  thinking_level?: string | null;
+  service_tier?: string | null;
+  /** 0 = primary configuration, 1..N = Nth fallback entry. */
+  fallback_index?: number;
+  /** Reason code that triggered fallback routing or failover. */
+  fallback_reason?: string;
   /** Set when an issue comment triggered this task (@mention or assignee comment). */
   trigger_comment_id?: string;
   /**
@@ -613,6 +621,7 @@ export interface Agent {
   system_instructions?: string;
   avatar_url: string | null;
   runtime_mode: AgentRuntimeMode;
+  fallback_runtimes?: FallbackRuntimeConfig[];
   runtime_config: Record<string, unknown>;
   custom_args: string[];
   /**
@@ -734,6 +743,13 @@ export interface AgentConversationStarter {
   prompt: string;
 }
 
+export interface FallbackRuntimeConfig {
+  runtime_id: string;
+  model?: string;
+  thinking_level?: string;
+  service_tier?: string;
+}
+
 export interface DisabledRuntimeSkill {
   runtime_id: string;
   provider: string;
@@ -774,6 +790,7 @@ export interface CreateAgentRequest {
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id: string;
+  fallback_runtimes?: FallbackRuntimeConfig[];
   runtime_config?: Record<string, unknown>;
   custom_env?: Record<string, string>;
   custom_args?: string[];
@@ -875,6 +892,7 @@ export interface UpdateAgentRequest {
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;
+  fallback_runtimes?: FallbackRuntimeConfig[];
   runtime_config?: Record<string, unknown>;
   /**
    * NOTE: `custom_env` is intentionally NOT updatable through this

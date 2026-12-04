@@ -54,10 +54,16 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if err != nil {
 		return err
 	}
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, s.Queries, agent)
 	task, err := s.Queries.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agent.ID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		IssueID:              issue.ID,
 		Priority:             priorityToInt(issue.Priority),
 		TriggerSummary:       pgtype.Text{String: "App request decided", Valid: true},

@@ -66,6 +66,9 @@ type TaskService struct {
 	// AgentSecrets seals the per-task MCP overlay before it is stored. Nil
 	// keeps it plaintext (no agent secret key configured).
 	AgentSecrets *agentsecret.Codec
+	// FallbackBreaker tracks per-(agent, runtime, model) cooldowns for
+	// automatic failover and half-open recovery.
+	FallbackBreaker *FallbackCircuitBreaker
 	// EmptyClaim caches "this runtime has no queued task" so the daemon
 	// poll path can skip a Postgres scan on the steady-state empty case.
 	// Optional — a nil cache disables the fast path and every claim
@@ -350,7 +353,7 @@ func NewTaskService(q *db.Queries, tx TxStarter, hub *realtime.Hub, bus *events.
 	if len(wakeups) > 0 {
 		wakeup = wakeups[0]
 	}
-	return &TaskService{Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup}
+	return &TaskService{Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup, FallbackBreaker: NewFallbackCircuitBreaker()}
 }
 
 var trivialDoneMarkers = []string{
@@ -1425,10 +1428,16 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, s.Queries, agent)
 	createParams := db.CreateAgentTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              issue.AssigneeID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		IssueID:              issue.ID,
 		Priority:             priorityToInt(issue.Priority),
 		TriggerCommentID:     triggerCommentID,
@@ -1479,6 +1488,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 				TriggerEvidenceKind:  createParams.TriggerEvidenceKind,
 				TriggerEvidenceRefID: createParams.TriggerEvidenceRefID,
 				FireAt:               fireAt,
+				Model:                createParams.Model,
+				ThinkingLevel:        createParams.ThinkingLevel,
+				ServiceTier:          createParams.ServiceTier,
+				FallbackIndex:        createParams.FallbackIndex,
+				FallbackReason:       createParams.FallbackReason,
 			})
 		}
 		return q.CreateAgentTask(ctx, createParams)
@@ -1606,10 +1620,16 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, s.Queries, agent)
 	params := db.CreateAgentTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agentID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		IssueID:              issue.ID,
 		Priority:             priorityToInt(issue.Priority),
 		TriggerCommentID:     triggerCommentID,
@@ -1816,10 +1836,16 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 		return db.AgentTaskQueue{}, err
 	}
 	taskID := dbid.NewV7()
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, s.Queries, agent)
 	createParams := db.CreateQuickCreateTaskParams{
 		ID:                   taskID,
 		AgentID:              agentID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		Priority:             priorityToInt("high"),
 		Context:              contextJSON,
 		UsageSquadID:         squadID,
@@ -2264,10 +2290,19 @@ func (s *TaskService) enqueueChatTaskTx(
 		mediaPendingUntil = pgtype.Timestamptz{}
 	}
 
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, qtx, agent)
+	if cand.RuntimeID != agent.RuntimeID {
+		forceFreshSession = true
+	}
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              chatSession.AgentID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		Priority:             2,
 		ChatSessionID:        chatSession.ID,
 		InitiatorUserID:      initiatorUserID,
@@ -2633,17 +2668,24 @@ func (s *TaskService) sendDirectChatMessage(
 			// this stamp keep text-only skill hints. Retries copy the task context.
 			// A string-to-string map has no fallible JSON encoders.
 			chatContext, _ := json.Marshal(map[string]string{"chat_input_actor_type": uploaderType})
+			cand, fbReason := s.ResolveEnqueueCandidate(ctx, qtx, carrier)
+			forceFreshDirect := cand.RuntimeID != carrier.RuntimeID
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 				Context:              chatContext,
 				ID:                   dbid.NewV7(),
 				AgentID:              session.AgentID,
-				RuntimeID:            carrier.RuntimeID,
+				RuntimeID:            cand.RuntimeID,
+				Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+				ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+				ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+				FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+				FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 				Priority:             2, // medium priority for chat; matches EnqueueChatTask
 				ChatSessionID:        session.ID,
 				InitiatorUserID:      initiatorUserID,
 				OriginatorUserID:     attr.UserID,
 				AccountableUserID:    attr.AccountableUserID,
-				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
+				ForceFreshSession:    pgtype.Bool{Bool: forceFreshDirect, Valid: true},
 				RuntimeMcpOverlay:    overlay.Overlay,
 				RuntimeConnectedApps: overlay.ConnectedApps,
 				OriginatorSource:     attrSource,
@@ -3922,7 +3964,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		// loaded Agent before returning any payload. Runtime mutation paths settle
 		// the remaining queued rows: teardown and revocation cancel them, and
 		// UpdateAgent re-stamps them to the new runtime.
-		if runtimeID.Valid && agent.RuntimeID != runtimeID {
+		if runtimeID.Valid && !AgentPermitsRuntime(agent, runtimeID) {
 			outcome = "runtime_mismatch"
 			return nil
 		}
@@ -5220,6 +5262,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		return nil, false, fmt.Errorf("complete task: %w", err)
 	}
 
+	s.recordTaskSuccessForBreaker(ctx, task)
 	s.publishQoderIssueChange(ctx, change)
 	s.publishRequeuedChatTasks(ctx, queuedChat)
 	slog.Info("task completed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
@@ -5605,49 +5648,20 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// retry. The overlay build can do network I/O (Composio), so we resolve it
 	// here — before the transaction — and only for retryable failures, so the
 	// common agent_error path skips this work entirely.
-	var (
-		wantRetry        bool
-		retryOverlay     runtimeMCPOverlayData
-		retryFireAt      pgtype.Timestamptz
-		retryMaxAttempts pgtype.Int4
-	)
-	// Restoring a Trae session replays history, but the next prompt can still
-	// execute the same tool again. Older reporters cannot certify this turn.
-	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
-		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
-			slog.Warn("fail task auto-retry: load parent failed",
-				"task_id", util.UUIDToString(taskID), "error", perr)
-		} else if retryEligible(failureReason, parent) {
-			wantRetry = true
-			// Persist the reason-aware effective budget into the child so the
-			// retry chain self-describes (e.g. provider_network → max_attempts=3),
-			// rather than leaking a contradictory attempt=N/max_attempts=2 row.
-			retryMaxAttempts = pgtype.Int4{Int32: retryAttemptCeiling(failureReason, parent.MaxAttempts), Valid: true}
-			// Defer this attempt when the reason's schedule calls for a backoff
-			// (provider_network's final attempt waits ~5s); a zero delay leaves
-			// fire_at NULL so the child is created immediately-claimable.
-			if delay := retryDelayForAttempt(failureReason, parent.Attempt); delay > 0 {
-				retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
-			}
-			if agent, aerr := s.Queries.GetAgent(ctx, parent.AgentID); aerr != nil {
-				// Best-effort: a missing overlay is not retry-fatal — the child
-				// simply runs without the Composio overlay.
-				slog.Warn("fail task auto-retry: load agent for overlay failed",
-					"task_id", util.UUIDToString(taskID),
-					"agent_id", util.UUIDToString(parent.AgentID), "error", aerr)
-			} else if overlay, oerr := s.buildRuntimeMCPOverlay(ctx, parent.OriginatorUserID, agent); oerr != nil {
-				// The overlay was built but cannot be sealed in this process.
-				// Retrying without it would run the agent without the apps
-				// its originator connected, so skip the automatic retry; the
-				// failure stays visible and can be rerun.
-				slog.Error("fail task auto-retry: skipped, runtime overlay cannot be sealed",
-					"task_id", util.UUIDToString(taskID), "error", oerr)
-				wantRetry = false
-			} else {
-				retryOverlay = overlay
-			}
+	var recoveryPlan taskFailureRecoveryPlan
+	if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
+		slog.Warn("fail task recovery: load parent failed",
+			"task_id", util.UUIDToString(taskID), "error", perr)
+	} else {
+		var rerr error
+		recoveryPlan, rerr = s.planTaskFailureRecovery(ctx, parent, failureReason, errMsg, report.NoToolCallsStarted)
+		if rerr != nil {
+			slog.Error("fail task recovery: skipped, runtime overlay cannot be sealed",
+				"task_id", util.UUIDToString(taskID), "error", rerr)
+			recoveryPlan = taskFailureRecoveryPlan{}
 		}
 	}
+	wantRetry := recoveryPlan.mode != recoveryNone
 
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
@@ -5787,54 +5801,18 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 		}
 		if createRetry {
-			var child db.AgentTaskQueue
-			_, cerr := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID)
-			if cerr == nil {
-				child, cerr = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
-					NewTaskID:            dbid.NewV7(),
-					ID:                   taskID,
-					FireAt:               retryFireAt,
-					MaxAttempts:          retryMaxAttempts,
-					RuntimeMcpOverlay:    retryOverlay.Overlay,
-					RuntimeConnectedApps: retryOverlay.ConnectedApps,
-				})
-			}
+			child, cerr := s.createRecoveryChildInTx(ctx, qtx, t, recoveryPlan)
 			switch {
-			case cerr == nil:
-				transferErr := transferPendingSourceContextToRetry(ctx, qtx, t, child)
-				if errors.Is(transferErr, pgx.ErrNoRows) {
-					deleted, deleteErr := qtx.DeleteUnstartedQuickCreateRetryTask(ctx, child.ID)
-					if deleteErr != nil || deleted != 1 {
-						return fmt.Errorf("discard source context retry without attach authority: changed=%d: %w", deleted, deleteErr)
-					}
-					slog.Info("fail task auto-retry skipped: source context already transferred or attached",
-						"task_id", util.UUIDToString(taskID),
-						"source_context_retry_id", util.UUIDToString(child.ID),
-					)
-				} else if transferErr != nil {
-					return fmt.Errorf("transfer pending source context to retry: %w", transferErr)
-				} else {
-					if err := qtx.CopyChannelTaskDelivery(ctx, db.CopyChannelTaskDeliveryParams{
-						ChildTaskID: child.ID, ParentTaskID: taskID,
-					}); err != nil {
-						return fmt.Errorf("copy retry channel delivery: %w", err)
-					}
-					retried = &child
-				}
+			case cerr == nil && child != nil:
+				retried = child
 			case errors.Is(cerr, pgx.ErrNoRows):
-				// The statement wrote nothing: either the owning workspace was
-				// torn down mid-flight, or a rerun took the pending slot after
-				// the unlocked check above (ON CONFLICT DO NOTHING). Neither is
-				// a reason to abort — this transaction still owns the parent's
-				// failed status, and losing that would leave the task stuck in
-				// 'running'. Record the failure and move on without a retry.
-				slog.Info("fail task auto-retry not created: no row written",
+				slog.Info("fail task recovery not created: no row written",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
 					"agent_id", util.UUIDToString(t.AgentID),
 				)
-			default:
-				return fmt.Errorf("create retry task: %w", cerr)
+			case cerr != nil:
+				return fmt.Errorf("create recovery task: %w", cerr)
 			}
 		}
 
@@ -6206,61 +6184,13 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	if parent.FailureReason.Valid {
 		reason = parent.FailureReason.String
 	}
-	if !retryableReasons[reason] {
+	plan, err := s.planTaskFailureRecovery(ctx, parent, reason, parent.Error.String, true)
+	if err != nil {
+		return nil, fmt.Errorf("task auto-retry: %w", err)
+	}
+	if plan.mode == recoveryNone {
 		return nil, nil
 	}
-	// Use the reason-aware ceiling, not the raw max_attempts column, so an
-	// orphaned provider_network task recovered on its 2nd attempt is still
-	// allowed its deferred 3rd attempt (retryAttemptCeiling raises the ceiling
-	// to 3). Kept in sync with retryEligible below, which applies the same
-	// ceiling to the primary FailTask path.
-	if parent.Attempt >= retryAttemptCeiling(reason, parent.MaxAttempts) {
-		slog.Info("task auto-retry skipped: budget exhausted",
-			"task_id", util.UUIDToString(parent.ID),
-			"attempt", parent.Attempt,
-			"max_attempts", parent.MaxAttempts,
-			"ceiling", retryAttemptCeiling(reason, parent.MaxAttempts),
-		)
-		return nil, nil
-	}
-	// Autopilot has its own retry semantics (don't double-trigger) and a task
-	// with no issue/chat link has nowhere to report its retry — retryEligible
-	// covers both, keeping this sweeper path in sync with FailTask's in-tx retry.
-	if !retryEligible(reason, parent) {
-		return nil, nil
-	}
-
-	var runtimeMCPOverlay runtimeMCPOverlayData
-	agent, agentErr := s.Queries.GetAgent(ctx, parent.AgentID)
-	if agentErr != nil {
-		// Best-effort: failing to resolve the agent for the overlay is not
-		// retry-fatal. Log and continue — the daemon will reject the claim
-		// later if the agent is genuinely gone.
-		slog.Warn("task auto-retry: load agent for overlay failed",
-			"parent_task_id", util.UUIDToString(parent.ID),
-			"agent_id", util.UUIDToString(parent.AgentID),
-			"error", agentErr,
-		)
-	} else {
-		overlay, err := s.buildRuntimeMCPOverlay(ctx, parent.OriginatorUserID, agent)
-		if err != nil {
-			// Same rule as FailTask: no retry that would run without the
-			// originator's apps.
-			return nil, fmt.Errorf("task auto-retry: %w", err)
-		}
-		runtimeMCPOverlay = overlay
-	}
-	// Mirror FailTask's in-tx backoff + effective-budget persistence: defer the
-	// final provider_network attempt ~5s via fire_at (zero delay leaves fire_at
-	// NULL for an immediate child), and write the reason-aware ceiling into the
-	// child's max_attempts so the retry chain stays self-consistent.
-	var retryFireAt pgtype.Timestamptz
-	if delay := retryDelayForAttempt(reason, parent.Attempt); delay > 0 {
-		retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
-	}
-	// Same advisory slot check as FailTask's path, for the same reason: skip the
-	// work when a successor is already visible. Losing the race is handled by
-	// CreateRetryTask yielding the slot, which this caller reads as "no retry".
 	if successor, herr := hasRunnableSuccessor(ctx, s.Queries, parent); herr != nil {
 		slog.Warn("task auto-retry: successor check failed; attempting retry anyway",
 			"parent_task_id", util.UUIDToString(parent.ID), "error", herr)
@@ -6290,22 +6220,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		return nil, err
 	}
-	var child db.AgentTaskQueue
-	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
-	if err == nil {
-		child, err = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
-			NewTaskID:            dbid.NewV7(),
-			ID:                   parent.ID,
-			FireAt:               retryFireAt,
-			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
-			RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-			RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		})
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Workspace torn down, or the pending slot was taken between the check
-		// above and this insert. Same contract as FailTask's path: no retry, no
-		// error.
+	child, err := s.createRecoveryChildInTx(ctx, qtx, parent, plan)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && child == nil) {
 		slog.Info("task auto-retry not created: no row written",
 			"parent_task_id", util.UUIDToString(parent.ID),
 			"reason", reason,
@@ -6320,21 +6236,6 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		)
 		return nil, err
 	}
-	if err := transferPendingSourceContextToRetry(ctx, qtx, parent, child); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			slog.Info("task auto-retry skipped: source context already transferred or attached",
-				"parent_task_id", util.UUIDToString(parent.ID),
-				"source_context_retry_id", util.UUIDToString(child.ID),
-			)
-			return nil, nil
-		}
-		return nil, err
-	}
-	if err := qtx.CopyChannelTaskDelivery(ctx, db.CopyChannelTaskDeliveryParams{
-		ChildTaskID: child.ID, ParentTaskID: parent.ID,
-	}); err != nil {
-		return nil, fmt.Errorf("copy auto-retry channel delivery: %w", err)
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("task auto-retry: commit: %w", err)
 	}
@@ -6344,17 +6245,14 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		"reason", reason,
 		"attempt", child.Attempt,
 		"max_attempts", child.MaxAttempts,
+		"fallback_index", child.FallbackIndex,
 		"status", child.Status,
 	)
-	// A queued child transitions ∅ → queued (same as EnqueueTaskFor*): broadcast
-	// queued first, then notify the daemon — see EnqueueTaskForIssue for ordering
-	// rationale. A deferred child (backoff armed) stays inert until
-	// PromoteDueDeferredTasksForRuntime fires its queued event + wakeup.
 	if child.Status == "queued" {
-		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, child)
-		s.NotifyTaskEnqueued(ctx, child)
+		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, *child)
+		s.NotifyTaskEnqueued(ctx, *child)
 	}
-	return &child, nil
+	return child, nil
 }
 
 func transferPendingSourceContextToRetry(ctx context.Context, q *db.Queries, parent, child db.AgentTaskQueue) error {
@@ -7521,10 +7419,16 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// The recovery run continues the coordinator's run, so it keeps that
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
+		cand, fbReason := s.ResolveEnqueueCandidate(ctx, s.Queries, target.agent)
 		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 			ID:                   dbid.NewV7(),
 			AgentID:              target.agent.ID,
-			RuntimeID:            target.agent.RuntimeID,
+			RuntimeID:            cand.RuntimeID,
+			Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+			ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+			ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+			FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+			FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 			IssueID:              target.issue.ID,
 			Priority:             priorityToInt(target.issue.Priority),
 			TriggerCommentID:     target.comment.ID,

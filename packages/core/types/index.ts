@@ -31,7 +31,7 @@ export type {
 } from "./issue-workflow";
 export type {
   Agent,
-  AgentConversationStarter,
+  AgentConversationStarter,FallbackRuntimeConfig,
   AgentStatus,
   AgentRuntimeMode,
   AgentVisibility,

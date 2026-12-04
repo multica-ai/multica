@@ -166,7 +166,9 @@
     "rename_title": "重新命名 AI 代理",
     "rename_required": "名稱必填",
     "description_placeholder": "這個 AI 代理做什麼？",
-    "cancel": "取消"
+    "cancel": "取消",
+    "section_fallback": "備用執行環境",
+    "fallback_description": "主執行環境或模型離線、報錯時，依優先順序自動切換至備用設定。"
   },
   "overview": {
     "attention_queued_other": "執行時不可用，當前有 {{count}} 次執行正在排隊。"
@@ -1077,5 +1079,23 @@
   "lifecycle": {
     "danger_zone": "危險操作",
     "restore_label": "恢復 AI 代理"
+  },
+  "fallback": {
+    "add": "新增備用設定",
+    "empty": "尚未設定備用執行環境。主執行環境或模型無法使用時，任務將直接失敗。",
+    "max_reached": "最多設定 {{max}} 個備用執行環境",
+    "priority_label": "備用 #{{index}}",
+    "runtime_label": "執行環境 / 機器",
+    "model_label": "模型",
+    "move_up": "上移優先順序",
+    "move_down": "下移優先順序",
+    "remove": "移除備用設定",
+    "duplicate_error": "設定重複或與主執行環境設定相同。",
+    "status_online": "在線",
+    "status_offline": "離線",
+    "badge_label": "備用 #{{index}}",
+    "reason_primary_unavailable": "主執行環境無法使用",
+    "reason_primary_cooling_down": "主設定近期報錯處於冷卻期",
+    "tooltip_switched": "已自動切換：{{reason}}"
   }
 }

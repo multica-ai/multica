@@ -5,6 +5,7 @@ import type {
   Agent,
   AgentConversationStarter,
   AgentRuntime,
+  FallbackRuntimeConfig,
   MemberWithUser,
 } from "@multica/core/types";
 import {
@@ -32,6 +33,10 @@ import { useEditedValue } from "../../settings/components/use-edited-value";
 import { useT } from "../../i18n";
 import { CharCounter } from "./char-counter";
 import { ConversationStartersEditor } from "./conversation-starters-editor";
+import {
+  FallbackRuntimesEditor,
+  findDuplicateFallbackIndices,
+} from "./fallback-runtimes-editor";
 import { NewChatPreview } from "./new-chat-preview";
 import { useConversationStartersFocus } from "./use-conversation-starters-focus";
 import { ModelPicker } from "./inspector/model-picker";
@@ -105,6 +110,28 @@ export function AgentDetailInspector({
   const description = descriptionField.value;
   const [starters, setStarters] = useState<AgentConversationStarter[]>(
     agent.conversation_starters ?? [],
+  );
+  const [fallbacks, setFallbacks] = useState<FallbackRuntimeConfig[]>(
+    agent.fallback_runtimes ?? [],
+  );
+
+  useEffect(() => {
+    setFallbacks(agent.fallback_runtimes ?? []);
+  }, [agent.id, agent.fallback_runtimes]);
+
+  const handleFallbacksChange = useCallback(
+    async (next: FallbackRuntimeConfig[]) => {
+      setFallbacks(next);
+      const dups = findDuplicateFallbackIndices(next, {
+        runtimeId: agent.runtime_id,
+        model: agent.model,
+        thinkingLevel: agent.thinking_level,
+        serviceTier: agent.service_tier,
+      });
+      if (dups.size > 0) return;
+      await update({ fallback_runtimes: next });
+    },
+    [agent.model, agent.runtime_id, agent.service_tier, agent.thinking_level, update],
   );
 
   useEffect(() => {
@@ -370,6 +397,26 @@ export function AgentDetailInspector({
                   onSave={(next) => update({ max_concurrent_tasks: next })}
                 />
               </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+
+          <SettingsSection
+            title={t(($) => $.inspector.section_fallback)}
+            description={t(($) => $.inspector.fallback_description)}
+          >
+            <SettingsCard>
+              <FallbackRuntimesEditor
+                value={fallbacks}
+                primaryRuntimeId={agent.runtime_id}
+                primaryModel={agent.model}
+                primaryThinkingLevel={agent.thinking_level}
+                primaryServiceTier={agent.service_tier}
+                runtimes={runtimes}
+                members={members}
+                currentUserId={currentUserId}
+                canEdit={canEdit}
+                onChange={handleFallbacksChange}
+              />
             </SettingsCard>
           </SettingsSection>
 

@@ -8,17 +8,18 @@
 -- already locked the agent row; lock_task_owner_rows locks the workspace and
 -- runtime rows inside this statement and returns false once they are gone.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, a.runtime_id
+    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, a.runtime_id)
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     id, agent_id, runtime_id, issue_id, status, priority, context, trigger_summary,
     doc_id, doc_thread_id, doc_comment_id,
     originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
-    originator_source, delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id
+    originator_source, delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
+    model, thinking_level, service_tier, fallback_index, fallback_reason
 )
 SELECT
     sqlc.arg(id), sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued',
@@ -27,7 +28,10 @@ SELECT
     sqlc.narg(originator_user_id), sqlc.narg(accountable_user_id),
     sqlc.narg(runtime_mcp_overlay), sqlc.narg(runtime_connected_apps),
     sqlc.narg(originator_source), sqlc.narg(delegated_from_task_id),
-    sqlc.narg(trigger_evidence_kind), sqlc.narg(trigger_evidence_ref_id)
+    sqlc.narg(trigger_evidence_kind), sqlc.narg(trigger_evidence_ref_id),
+    sqlc.narg('model')::text, sqlc.narg('thinking_level')::text,
+    sqlc.narg('service_tier')::text, COALESCE(sqlc.narg('fallback_index')::int, 0),
+    sqlc.narg('fallback_reason')::text
 FROM enqueue_agent
 RETURNING *;
 

@@ -190,7 +190,9 @@
     "rename_title": "Переименовать агента",
     "rename_required": "Имя обязательно",
     "description_placeholder": "Чем занимается этот агент?",
-    "cancel": "Отмена"
+    "cancel": "Отмена",
+    "section_fallback": "Резервные рантаймы",
+    "fallback_description": "Автоматическое переключение по приоритету при отключении или сбое основного рантайма или модели."
   },
   "overview": {
     "attention_queued_one": "{{count}} запуск стоит в очереди, пока среда выполнения недоступна.",
@@ -1170,5 +1172,23 @@
   "lifecycle": {
     "danger_zone": "Опасная зона",
     "restore_label": "Восстановить агента"
+  },
+  "fallback": {
+    "add": "Добавить резерв",
+    "empty": "Резервные рантаймы не настроены.",
+    "max_reached": "Максимум {{max}} резервных рантаймов",
+    "priority_label": "Резерв #{{index}}",
+    "runtime_label": "Рантайм",
+    "model_label": "Модель",
+    "move_up": "Выше",
+    "move_down": "Ниже",
+    "remove": "Удалить резерв",
+    "duplicate_error": "Дублирующаяся конфигурация или совпадение с основной.",
+    "status_online": "В сети",
+    "status_offline": "Не в сети",
+    "badge_label": "Резерв #{{index}}",
+    "reason_primary_unavailable": "Основной рантайм недоступен",
+    "reason_primary_cooling_down": "Основной на паузе после сбоя",
+    "tooltip_switched": "Автопереключение: {{reason}}"
   }
 }

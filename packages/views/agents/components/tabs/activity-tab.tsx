@@ -44,6 +44,7 @@ import {
 } from "../../../layout/object-page";
 import { taskStatusConfig } from "../../config";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
+import { TaskFallbackBadge } from "../../../issues/components/task-fallback-badge";
 import { Sparkline } from "../sparkline";
 import { useT, useTimeAgo } from "../../../i18n";
 
@@ -687,8 +688,9 @@ function LiveTaskRow({
           <span aria-hidden="true">·</span>
           <span className={cn("truncate", cfg.color)}>{statusLabel}</span>
         </div>
-        <div className="flex min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
           <TaskTitle task={task} title={title} />
+          <TaskFallbackBadge task={task} />
         </div>
       </div>
       <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
@@ -775,6 +777,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
       )}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <TaskTitle task={task} title={title} />
+        <TaskFallbackBadge task={task} />
         {/* The localized reason is the whole user-facing explanation here;
             the raw `task.error` (untranslated, with absolute paths, #7411)
             lives in the transcript's Run details instead. */}
