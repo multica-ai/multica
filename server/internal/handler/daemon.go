@@ -2226,6 +2226,12 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// before (TTL fallback). Parsed defensively; ids not in the authorized set
 		// are dropped.
 		ForceRecheckRuntimeIDs []string `json:"force_recheck_runtime_ids"`
+		// HeldTaskIDs is an optional, additive signal (GH #12028): a daemon
+		// that may have lost a claim response sends every task it holds, and
+		// the server redelivers the dispatched tasks it does not hold right
+		// away. Absent (older daemon, or nothing lost) → no immediate
+		// recovery; the 90s stale reclaim still applies.
+		HeldTaskIDs *[]string `json:"held_task_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -2370,7 +2376,12 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		forceRecheck = append(forceRecheck, ruid)
 	}
 
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimes(r.Context(), authorized, maxTasks, forceRecheck...)
+	var recovery *service.UndeliveredClaimRecovery
+	if req.HeldTaskIDs != nil {
+		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
+	}
+
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
@@ -2519,6 +2530,50 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			cleanup()
 		}
 	}
+}
+
+// claimRecoveryMaxHeldTaskIDs bounds the held list a daemon may send. A daemon
+// holds at most its task-slot count plus pending terminal reports, far below
+// this; a longer list is treated as malformed.
+const claimRecoveryMaxHeldTaskIDs = 4096
+
+// undeliveredClaimRecovery turns a daemon's held_task_ids into the service's
+// immediate-recovery request (GH #12028), or nil when it cannot be trusted.
+// It fails closed: an unparseable or oversized list could omit a task the
+// daemon really holds, and redelivering that task would run it twice, so the
+// whole recovery is skipped and the 90s stale reclaim stays the fallback.
+// Recovery is limited to runtimes pinned to this daemon_id. A runtime with a
+// NULL daemon_id is claimable by more than one process, so one daemon's held
+// list says nothing about the others' work on it.
+func undeliveredClaimRecovery(daemonID string, heldIDs []string, authorized []pgtype.UUID, runtimeByID map[string]db.AgentRuntime) *service.UndeliveredClaimRecovery {
+	if len(heldIDs) > claimRecoveryMaxHeldTaskIDs {
+		slog.Warn("batch claim: held_task_ids list too long; skipping undelivered-claim recovery",
+			"daemon_id", daemonID, "count", len(heldIDs))
+		return nil
+	}
+	// Non-nil even when empty: a NULL array makes NOT (id = ANY(...)) NULL,
+	// which would match nothing.
+	held := make([]pgtype.UUID, 0, len(heldIDs))
+	for _, id := range heldIDs {
+		tid, err := util.ParseUUID(id)
+		if err != nil {
+			slog.Warn("batch claim: invalid held_task_ids entry; skipping undelivered-claim recovery",
+				"daemon_id", daemonID)
+			return nil
+		}
+		held = append(held, tid)
+	}
+	pinned := make([]pgtype.UUID, 0, len(authorized))
+	for _, id := range authorized {
+		rt, ok := runtimeByID[uuidToString(id)]
+		if ok && rt.DaemonID.Valid && rt.DaemonID.String == daemonID {
+			pinned = append(pinned, id)
+		}
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	return &service.UndeliveredClaimRecovery{RuntimeIDs: pinned, HeldTaskIDs: held}
 }
 
 const (

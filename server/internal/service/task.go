@@ -205,6 +205,13 @@ const (
 	// stretching this global crash-recovery window.
 	claimResponseRecoveryWindow = 90 * time.Second
 	prepareLeaseDuration        = 45 * time.Second
+	// DispatchDeliveryWindow bounds how long a claim generation may keep being
+	// redelivered after it was first dispatched (GH #12028). Redelivery
+	// refreshes dispatched_at, so the sweeper's dispatch timeout alone never
+	// fires for a task whose claim responses keep getting lost; past this
+	// window reclaim stops and FailUndeliveredDispatchedTasks fails the task
+	// with a visible reason (and the usual auto-retry).
+	DispatchDeliveryWindow = 10 * time.Minute
 )
 
 func (s *TaskService) trackTaskForReclaim(task db.AgentTaskQueue, checkAfter time.Time) {
@@ -4069,10 +4076,11 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	if due := s.ReclaimCheck.DueRuntimeIDs(ctx, []string{runtimeKey}, checkStarted); len(due) > 0 {
 		reclaimCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		stale, err := s.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-			RuntimeID:         runtimeID,
-			ClaimRecoverySecs: claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:  prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+			RuntimeID:          runtimeID,
+			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 		})
 		if err == nil {
 			s.ReclaimCheck.MarkChecked(
@@ -4383,6 +4391,24 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 // so a daemon can tell "this server acknowledged nothing" from "this server does
 // not know the field at all".
 func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
+	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, nil, forceRecheckRuntimeIDs...)
+}
+
+// UndeliveredClaimRecovery is a daemon's report that it may have lost a claim
+// response (GH #12028). HeldTaskIDs is every task the daemon holds; RuntimeIDs
+// is the subset of the claimed runtimes pinned to that daemon, so no other
+// process can hold their dispatched rows.
+type UndeliveredClaimRecovery struct {
+	RuntimeIDs  []pgtype.UUID
+	HeldTaskIDs []pgtype.UUID
+}
+
+// ClaimTasksForRuntimesWithRecovery is ClaimTasksForRuntimes plus an optional
+// step 2a: when recovery is non-nil, every dispatched, never-started task on
+// recovery.RuntimeIDs that the daemon does not hold is redelivered at once,
+// ahead of the time-based stale reclaim, instead of after the 90s recovery
+// window. A nil recovery is exactly ClaimTasksForRuntimes.
+func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
 	if len(runtimeIDs) == 0 || maxTasks <= 0 {
 		return nil, nil, nil
 	}
@@ -4445,6 +4471,41 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 		s.NotifyTaskEnqueued(ctx, task)
 	}
 
+	// 2a. Redeliver what the daemon reports it never received. Not gated by
+	// ReclaimCheck: the daemon only asks after a claim whose response it may
+	// have lost, so this UPDATE runs once per such event, not per poll. Its
+	// tasks go through the same tracking as a stale reclaim below.
+	if recovery != nil && len(recovery.RuntimeIDs) > 0 {
+		recoverCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
+		recovered, err := s.Queries.RecoverUndeliveredDispatchedTasks(ctx, db.RecoverUndeliveredDispatchedTasksParams{
+			RuntimeIds:         recovery.RuntimeIDs,
+			HeldTaskIds:        recovery.HeldTaskIDs,
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
+			MaxTasks:           int32(maxTasks),
+		})
+		if err != nil {
+			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			return nil, nil, fmt.Errorf("recover undelivered dispatched tasks: %w", err)
+		}
+		for i := range recovered {
+			s.trackTaskForReclaim(recovered[i], recoverCheckAfter)
+			claimed = append(claimed, recovered[i])
+			s.recordClaimDecision(recovered[i].AgentID, recovered[i].RuntimeID, "reclaimed_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			slog.Info("undelivered dispatched task recovered (batch)",
+				"task_id", util.UUIDToString(recovered[i].ID),
+				"runtime_id", util.UUIDToString(recovered[i].RuntimeID),
+				"agent_id", util.UUIDToString(recovered[i].AgentID),
+			)
+		}
+		if len(claimed) >= maxTasks {
+			// Same early return as a full stale reclaim below: nothing was
+			// scanned, so no forced runtime is acknowledged.
+			return claimed[:maxTasks], nil, nil
+		}
+	}
+
 	// 2. Reclaim lost-response dispatched tasks when any runtime's task schedule
 	// or bounded DB backstop is due. The query always receives the complete
 	// machine-level set so per-runtime backstops stay aligned and fixed UPDATE
@@ -4461,14 +4522,22 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 	if len(dueKeys) > 0 {
 		reclaimCheckAfter = time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		reclaimed, err = s.Queries.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
-			RuntimeIds:        uniqueIDs,
-			ClaimRecoverySecs: claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:  prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
-			MaxTasks:          int32(maxTasks),
+			RuntimeIds:         uniqueIDs,
+			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
+			MaxTasks:           int32(maxTasks - len(claimed)),
 		})
 		if err != nil {
 			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			if len(claimed) > 0 {
+				// Step 2a already committed redeliveries; dropping them here
+				// would lose the response a second time.
+				slog.Error("batch claim: stale reclaim failed after recovering undelivered tasks; returning them to avoid loss",
+					"error", err, "claimed", len(claimed))
+				return claimed, nil, nil
+			}
 			return nil, nil, fmt.Errorf("reclaim stale dispatched tasks: %w", err)
 		}
 		// The UPDATE's fixed setup/locking cost dominates array width. Query and
@@ -6587,6 +6656,14 @@ func (s *TaskService) FailExpiredRuntimeReconnectRetries(ctx context.Context, ar
 func (s *TaskService) FailStaleTasks(ctx context.Context, arg db.FailStaleTasksParams) ([]db.AgentTaskQueue, error) {
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
 		return qtx.FailStaleTasks(ctx, arg)
+	})
+}
+
+// FailUndeliveredDispatchedTasks fails dispatched work that never reached its
+// runtime within DispatchDeliveryWindow (GH #12028).
+func (s *TaskService) FailUndeliveredDispatchedTasks(ctx context.Context, arg db.FailUndeliveredDispatchedTasksParams) ([]db.AgentTaskQueue, error) {
+	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
+		return qtx.FailUndeliveredDispatchedTasks(ctx, arg)
 	})
 }
 

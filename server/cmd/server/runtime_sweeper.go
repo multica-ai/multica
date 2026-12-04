@@ -582,7 +582,9 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 // the wall clock with a task-appropriate liveness signal so healthy long
 // runs are preserved:
 //   - dispatched: excludes rows with an active prepare_lease (renewed by
-//     the daemon between claim and StartTask).
+//     the daemon between claim and StartTask). A dispatched row that never
+//     reached its daemon within service.DispatchDeliveryWindow of its first
+//     dispatch is failed too, whatever its (refreshed) dispatched_at says.
 //   - running: excludes rows whose runtime is 'online' with a fresh
 //     last_seen_at (renewed by the daemon heartbeat ~every 15s).
 //
@@ -607,6 +609,20 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 	if err != nil {
 		slog.Warn("task sweeper: failed to clean up stale tasks", "error", err)
 		return
+	}
+	// Redelivery refreshes dispatched_at, so a task whose claim responses keep
+	// getting lost never ages into the dispatch timeout above. Reclaim stops
+	// redelivering it after the delivery window; fail it here (GH #12028).
+	undelivered, err := taskSvc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
+		DeliveryWindowSecs:        service.DispatchDeliveryWindow.Seconds(),
+		RuntimeStaleSecs:          staleThresholdSeconds,
+		RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
+	})
+	if err != nil {
+		slog.Warn("task sweeper: failed to clean up undelivered dispatched tasks", "error", err)
+	} else if len(undelivered) > 0 {
+		slog.Warn("task sweeper: failed undelivered dispatched tasks", "count", len(undelivered))
+		failedTasks = append(failedTasks, undelivered...)
 	}
 	stats.candidates = len(failedTasks)
 	stats.changed = len(failedTasks)
