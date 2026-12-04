@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { ApiError } from "@multica/core/api/client";
@@ -116,6 +116,11 @@ describe("DeleteAccountDialog", () => {
     vi.mocked(api.listWorkspaces).mockResolvedValue([]);
   });
   afterEach(() => vi.useRealTimers());
+  // input-otp re-syncs its selection on 0, 10 and 50 ms timers after every
+  // value or focus change and never clears them. Let the last test's timers
+  // fire before the jsdom environment is torn down; otherwise they run without
+  // a `window` and fail the run with an unhandled error.
+  afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
 
   it("lists what goes and what stays, then deletes with the confirmed list and signs out", async () => {
     const user = userEvent.setup();
