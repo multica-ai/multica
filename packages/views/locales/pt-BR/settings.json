@@ -1108,6 +1108,7 @@
     "delete_button": "Excluir espaço de trabalho",
     "deleting": "Excluindo...",
     "toast_delete_failed": "Falha ao excluir o espaço de trabalho",
+    "toast_delete_subscription_active": "Cancele a assinatura deste espaço de trabalho em Faturamento antes de excluí-lo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Sair do espaço de trabalho",
     "context_hint": "Fornecido a todos os agentes deste espaço de trabalho em cada execução.",

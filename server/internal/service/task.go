@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/chattitle"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -50,6 +51,9 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// ReadSelector routes the reads that opt into eventual consistency to the
+	// read replica when one is configured. Nil keeps them on Queries.
+	ReadSelector *dbreader.Selector
 	// PRSnapshotsEnabled reports whether the server can refresh GitHub check snapshots.
 	PRSnapshotsEnabled bool
 	// SourceContextStorage is used only by the bounded 30-day cleanup pass for
@@ -7432,14 +7436,33 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+	// The scan only nominates signals, so it may lag primary. Each signal is
+	// re-read on primary below, and dispatch re-checks the failed task, issue,
+	// coordinator and task coverage there, so a signal withdrawn, settled or
+	// covered since the replica last caught up is not dispatched.
+	pending, err := dbreader.Read(ctx, s.readSelector(), dbreader.BusinessDelegatedFailureRecovery, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.Comment, error) {
+			return q.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+		})
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
 	}
 	result.Scanned = len(pending)
 
 	errs := make([]error, 0)
-	for _, comment := range pending {
+	for _, candidate := range pending {
+		comment, err := s.Queries.GetComment(ctx, candidate.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reload recovery comment %s: %w", util.UUIDToString(candidate.ID), err))
+			continue
+		}
+		// Deleting the comment withdraws the signal.
+		if comment.DeletedAt.Valid || comment.RecoverySettledAt.Valid {
+			continue
+		}
 		outcome, recoveryErr := s.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{})
 		if recoveryErr != nil {
 			errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
@@ -7453,6 +7476,13 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 		}
 	}
 	return result, errors.Join(errs...)
+}
+
+func (s *TaskService) readSelector() *dbreader.Selector {
+	if s.ReadSelector != nil {
+		return s.ReadSelector
+	}
+	return dbreader.NewPrimaryOnly(s.Queries)
 }
 
 // DispatchDelegatedFailureRecoveryComment is used by completion reconciliation

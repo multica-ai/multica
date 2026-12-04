@@ -723,14 +723,17 @@ func main() {
 	// stops writing it as well as sending the snapshot.
 	h.TaskService.RecordMemberActivity = telemetryConfig.Enabled
 	h.InboxTrimmer = inboxTrimmer
-	var replicaQueries *db.Queries
+	// A nil *pgxpool.Pool must reach the selector as an untyped nil, which is
+	// how it knows no replica is configured.
+	var replica dbreader.ReplicaPool
 	if replicaPool != nil {
-		replicaQueries = db.New(replicaPool)
+		replica = replicaPool
 	}
 	// Reuse the handler's primary Queries handle so replica routing does not
 	// create a second wrapper around the same primary pool.
-	h.ReadSelector = dbreader.New(h.Queries, replicaQueries, readRecorder)
+	h.ReadSelector = dbreader.New(h.Queries, replica, readRecorder)
 	h.PRRefresh.SetReadSelector(h.ReadSelector)
+	h.TaskService.ReadSelector = h.ReadSelector
 
 	// Reconciled race recoveries in the batched scheduler reuse the same
 	// daemon:register refresh the sync transition path publishes. Wired before

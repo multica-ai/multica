@@ -1098,6 +1098,7 @@
     "delete_button": "워크스페이스 삭제",
     "deleting": "삭제하는 중...",
     "toast_delete_failed": "워크스페이스를 삭제하지 못했습니다",
+    "toast_delete_subscription_active": "워크스페이스를 삭제하기 전에 결제 및 요금제에서 구독을 취소하세요",
     "confirm_cancel": "취소",
     "confirm_action": "워크스페이스 나가기",
     "context_hint": "이 워크스페이스의 에이전트에게 실행할 때마다 전달됩니다.",

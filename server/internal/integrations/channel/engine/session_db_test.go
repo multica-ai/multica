@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -582,7 +583,8 @@ func TestMaterializeIssueChannelMediaMarkdownPreservesEditedDescription(t *testi
 		WorkspaceID:     fixture.workspaceID,
 		BaseDescription: pgtype.Text{String: "creation base", Valid: true},
 		Description:     "inline layout",
-		Markdown:        pgtype.Text{String: markdown, Valid: true},
+		Markdown:        markdown,
+		MaxChars:        fieldlimit.IssueDescriptionMaxChars,
 	})
 	if err != nil {
 		t.Fatalf("MaterializeIssueChannelMediaMarkdown: %v", err)
@@ -617,13 +619,56 @@ func TestMaterializeIssueChannelMediaMarkdownReplacesUnchangedBase(t *testing.T)
 		WorkspaceID:     fixture.workspaceID,
 		BaseDescription: pgtype.Text{String: base, Valid: true},
 		Description:     composed,
-		Markdown:        pgtype.Text{String: "fallback", Valid: true},
+		Markdown:        "fallback",
+		MaxChars:        fieldlimit.IssueDescriptionMaxChars,
 	})
 	if err != nil {
 		t.Fatalf("MaterializeIssueChannelMediaMarkdown: %v", err)
 	}
 	if !issue.Description.Valid || issue.Description.String != composed {
 		t.Fatalf("issue description = %#v, want %q", issue.Description, composed)
+	}
+}
+
+func TestMaterializeIssueChannelMediaMarkdownStaysWithinTheDescriptionLimit(t *testing.T) {
+	pool := sessionPersistenceTestDB(t)
+	fixture := seedSessionPersistenceFixture(t, pool)
+	ctx := context.Background()
+
+	full := strings.Repeat("界", fieldlimit.IssueDescriptionMaxChars)
+	var issueID pgtype.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO issue (workspace_id, title, description, status, priority, creator_type, creator_id, number)
+		VALUES ($1, 'Full description', $2, 'todo', 'none', 'member', $3, 4)
+		RETURNING id
+	`, fixture.workspaceID, full, fixture.userID).Scan(&issueID); err != nil {
+		t.Fatalf("create issue: %v", err)
+	}
+	materialize := func(base pgtype.Text, description string) error {
+		_, err := db.New(pool).MaterializeIssueChannelMediaMarkdown(ctx, db.MaterializeIssueChannelMediaMarkdownParams{
+			ID:              issueID,
+			WorkspaceID:     fixture.workspaceID,
+			BaseDescription: base,
+			Description:     description,
+			Markdown:        "![](/api/attachments/33333333-3333-4333-8333-333333333333/download)",
+			MaxChars:        fieldlimit.IssueDescriptionMaxChars,
+		})
+		return err
+	}
+	// Appending would take it past the limit: nothing is written.
+	if err := materialize(pgtype.Text{}, ""); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("append past the limit: err = %v, want no rows", err)
+	}
+	// Replacing the unchanged base with a layout that fits is still written.
+	if err := materialize(pgtype.Text{String: full, Valid: true}, "short layout"); err != nil {
+		t.Fatalf("replace within the limit: %v", err)
+	}
+	var description string
+	if err := pool.QueryRow(ctx, `SELECT description FROM issue WHERE id = $1`, issueID).Scan(&description); err != nil {
+		t.Fatalf("read issue: %v", err)
+	}
+	if description != "short layout" {
+		t.Fatalf("description = %q", description)
 	}
 }
 

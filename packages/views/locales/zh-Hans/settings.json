@@ -1098,6 +1098,7 @@
     "delete_button": "删除工作区",
     "deleting": "删除中...",
     "toast_delete_failed": "删除工作区失败",
+    "toast_delete_subscription_active": "请先在账单与套餐中取消该工作区的订阅，再删除工作区",
     "confirm_cancel": "取消",
     "confirm_action": "离开工作区",
     "context_hint": "每次运行都会提供给这个工作区里的智能体。",
