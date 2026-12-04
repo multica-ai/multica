@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func postBatchClaimHolding(t *testing.T, runtimeIDs []string, held any) batchClaimResponse {
@@ -126,5 +127,54 @@ func TestUndeliveredClaimRecovery(t *testing.T) {
 	}
 	if got := undeliveredClaimRecovery("d3", []string{}, authorized, runtimes); got != nil {
 		t.Fatalf("daemon with no pinned runtimes = %+v, want nil", got)
+	}
+}
+
+// A claim handler that rejects its task before launch settles only the claim
+// generation it was handed. If the task has since been redelivered and started,
+// the stale handler must leave the running generation alone.
+func TestClaimRejectionLeavesNewerGenerationAlone(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	rt := dbfx.Runtime(t, "Superseded rejection rt", testutil.Cols{"daemon_id": batchClaimTestDaemonID})
+	agent, issue := createClaimReclaimAgentAndIssue(t, ctx, rt, "Superseded rejection agent")
+	taskID := seedQueuedIssueTask(t, ctx, agent, rt, issue)
+	if w := postBatchClaim(t, testWorkspaceID, []string{rt}, 1); w.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", w.Code, w.Body.String())
+	}
+	stale, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(taskID))
+	if err != nil {
+		t.Fatalf("load task: %v", err)
+	}
+	// A newer generation was delivered and started.
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue
+		SET dispatched_at = now() + interval '1 second', status = 'running', started_at = now()
+		WHERE id = $1`, taskID); err != nil {
+		t.Fatalf("start newer generation: %v", err)
+	}
+
+	for name, settle := range map[string]func() *claimBuildFailure{
+		"fail": func() *claimBuildFailure {
+			return testHandler.failClaimedTaskBeforeLaunch(ctx, &stale, "rejected", taskfailure.ReasonInvalidTaskIdentity,
+				"error_agent_runtime_changed", http.StatusConflict, "rejected")
+		},
+		"cancel": func() *claimBuildFailure {
+			return testHandler.cancelClaimedTaskBeforeLaunch(ctx, &stale, "error_task_starter_not_member", "rejected")
+		},
+	} {
+		failure := settle()
+		if failure == nil || !failure.settled || failure.outcome == "" {
+			t.Fatalf("%s: failure = %+v, want a settled superseded outcome", name, failure)
+		}
+		current, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(taskID))
+		if err != nil {
+			t.Fatalf("%s: reload task: %v", name, err)
+		}
+		if current.Status != "running" {
+			t.Fatalf("%s: stale rejection moved the running task to %q", name, current.Status)
+		}
 	}
 }

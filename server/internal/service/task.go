@@ -3103,6 +3103,10 @@ type CancelTaskOptions struct {
 	ErrorMessage  string
 	FailureReason string
 	CancelledBy   TaskCancellationActor
+	// ClaimGeneration, when set, cancels only if the task is still the
+	// unstarted dispatch generation a claim handler is settling; otherwise the
+	// cancel fails with ErrClaimGenerationSuperseded and changes nothing.
+	ClaimGeneration *ClaimGenerationFence
 	// UserInitiated distinguishes the issue UI/API cancel action from automatic
 	// server repairs. An explicit user cancellation terminally acknowledges any
 	// delegated-failure recovery signal planned into the task; automatic
@@ -3131,6 +3135,19 @@ func (s *TaskService) CancelTask(ctx context.Context, taskID pgtype.UUID) (*db.A
 // automatic server cancellation, it terminally acknowledges any delegated-
 // failure recovery signal carried by the task so the sweeper respects the
 // user's decision instead of recreating the task.
+// CancelClaimedTask cancels a task a claim handler rejected before launch,
+// fenced on the exact claim generation it was handed (see ClaimGenerationFence).
+func (s *TaskService) CancelClaimedTask(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	result, err := s.CancelTaskWithResult(ctx, task.ID, CancelTaskOptions{
+		ClientSupportsDraftRestore: true,
+		ClaimGeneration:            claimGenerationOf(task),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result.Task, nil
+}
+
 func (s *TaskService) CancelTaskByUser(ctx context.Context, taskID pgtype.UUID, actor TaskCancellationActor) (*db.AgentTaskQueue, error) {
 	result, err := s.CancelTaskWithResult(ctx, taskID, CancelTaskOptions{
 		ClientSupportsDraftRestore: true,
@@ -3219,6 +3236,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		// session, and a queued follow-up can resume that older session.
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
 			if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
+				return err
+			}
+			if err := lockClaimGeneration(ctx, qtx, taskID, opts.ClaimGeneration); err != nil {
 				return err
 			}
 			var (
@@ -4233,10 +4253,43 @@ func (e *ClaimDeliveryAuthzError) Error() string {
 // identity fields from the locked rows before the token is inserted. It
 // returns a *ClaimDeliveryAuthzError to reject delivery (every other error
 // rolls the claim back like any other finalize failure).
-// ErrClaimGenerationSuperseded is returned by FinalizeTaskClaim when the task
-// was redelivered, requeued, or started after this claim generation was taken,
-// so this handler's response is stale and must not carry a token.
+// ErrClaimGenerationSuperseded is returned when a claim handler acts on a
+// claim generation the task has since left (it was redelivered, requeued, or
+// started): the handler's response is stale, so it must neither carry a token
+// nor settle the task.
 var ErrClaimGenerationSuperseded = errors.New("task claim generation superseded")
+
+// ClaimGenerationFence identifies one dispatch of a task: dispatched_at changes
+// on every claim and redelivery, so it names the generation a handler holds.
+type ClaimGenerationFence struct {
+	RuntimeID    pgtype.UUID
+	DispatchedAt pgtype.Timestamptz
+}
+
+func claimGenerationOf(task db.AgentTaskQueue) *ClaimGenerationFence {
+	return &ClaimGenerationFence{RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt}
+}
+
+// lockClaimGeneration holds the task row FOR SHARE for the rest of the
+// transaction if it is still the fenced, unstarted dispatch generation, so a
+// concurrent redelivery or StartTask waits for this transaction. A nil fence
+// is a no-op.
+func lockClaimGeneration(ctx context.Context, qtx *db.Queries, taskID pgtype.UUID, fence *ClaimGenerationFence) error {
+	if fence == nil {
+		return nil
+	}
+	if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
+		TaskID:       taskID,
+		RuntimeID:    fence.RuntimeID,
+		DispatchedAt: fence.DispatchedAt,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrClaimGenerationSuperseded
+		}
+		return fmt.Errorf("lock task claim generation: %w", err)
+	}
+	return nil
+}
 
 func (s *TaskService) FinalizeTaskClaim(
 	ctx context.Context,
@@ -4260,15 +4313,8 @@ func (s *TaskService) FinalizeTaskClaim(
 		}
 		// Taken after authorize so the agent row is still locked before the
 		// task row, the order the comment-receipt CAS below already uses.
-		if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
-			TaskID:       task.ID,
-			RuntimeID:    task.RuntimeID,
-			DispatchedAt: task.DispatchedAt,
-		}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrClaimGenerationSuperseded
-			}
-			return fmt.Errorf("lock task claim generation: %w", err)
+		if err := lockClaimGeneration(ctx, qtx, task.ID, claimGenerationOf(task)); err != nil {
+			return err
 		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)
@@ -5508,6 +5554,21 @@ func (s *TaskService) FailTask(ctx context.Context, taskID pgtype.UUID, errMsg, 
 // CompleteTaskWithTransition. The bool is false for an idempotent replay that
 // observed an already-terminal row.
 func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
+	return s.failTaskWithTransition(ctx, taskID, report, nil)
+}
+
+// FailClaimedTask fails a task a claim handler rejected before launch, fenced
+// on the exact claim generation it was handed: if the task has since been
+// redelivered, requeued or started, nothing is written and the error is
+// ErrClaimGenerationSuperseded.
+func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string) (*db.AgentTaskQueue, error) {
+	failed, _, err := s.failTaskWithTransition(ctx, task.ID, protocol.TaskFailRequest{
+		Error: errMsg, FailureReason: failureReason,
+	}, claimGenerationOf(task))
+	return failed, err
+}
+
+func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
 	// text we will actually persist (GH #7098). Kept at the service boundary
@@ -5592,6 +5653,9 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 	var queuedChat []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
+			return err
+		}
+		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{

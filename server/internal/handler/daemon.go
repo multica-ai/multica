@@ -2929,18 +2929,10 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 	status int,
 	claimMessage string,
 ) *claimBuildFailure {
-	if _, err := h.TaskService.FailTask(
-		ctx,
-		task.ID,
-		userMessage,
-		"",
-		"",
-		"",
-		failureReason.String(),
-		false,
-		"",
-		"",
-	); err != nil {
+	if _, err := h.TaskService.FailClaimedTask(ctx, *task, userMessage, failureReason.String()); err != nil {
+		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
+			return claimGenerationSupersededFailure(task, outcome)
+		}
 		slog.Error("task claim: fail rejected task failed; requeueing claim",
 			"task_id", uuidToString(task.ID),
 			"outcome", outcome,
@@ -2997,8 +2989,26 @@ func requireTaskStartersAreMembers(ctx context.Context, qtx *db.Queries, task *d
 // would have, so it never reaches the daemon. A failed cancellation requeues
 // the claim like failClaimedTaskBeforeLaunch does; the next claim re-runs the
 // gate.
+// claimGenerationSupersededFailure answers a claim whose task moved to a newer
+// generation (redelivered, requeued or started) while this handler was
+// rejecting it: that generation owns the task now, so this one neither
+// settles nor requeues it.
+func claimGenerationSupersededFailure(task *db.AgentTaskQueue, outcome string) *claimBuildFailure {
+	slog.Info("task claim: rejected claim generation already superseded; leaving the task to its current generation",
+		"task_id", uuidToString(task.ID), "outcome", outcome)
+	return &claimBuildFailure{
+		outcome: outcome + "_superseded",
+		status:  http.StatusConflict,
+		message: "task claim superseded",
+		settled: true,
+	}
+}
+
 func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, outcome, claimMessage string) *claimBuildFailure {
-	if _, err := h.TaskService.CancelTask(ctx, task.ID); err != nil {
+	if _, err := h.TaskService.CancelClaimedTask(ctx, *task); err != nil {
+		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
+			return claimGenerationSupersededFailure(task, outcome)
+		}
 		slog.Error("task claim: cancel rejected task failed; requeueing claim",
 			"task_id", uuidToString(task.ID),
 			"outcome", outcome,
