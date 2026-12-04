@@ -654,6 +654,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
+			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+				// The chat was deleted while the file uploaded (its owner, or
+				// their account, deleted it). Nothing can reference the object,
+				// so it goes too. A failed delete leaves an object nothing
+				// points at; it is logged at error level so it can be removed.
+				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+				}
+				writeError(w, http.StatusNotFound, "chat session not found")
+				return
+			}
 			slog.Error("failed to create attachment record", "error", err)
 			// S3 upload succeeded but DB record failed — still return the link
 			// so the file is usable. Log the error for investigation.
@@ -947,7 +958,7 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
-	if h.MembershipCache.Get(r.Context(), userID, workspaceID) {
+	if !isTaskTokenRequest(r) && h.MembershipCache.Get(r.Context(), userID, workspaceID) {
 		if !h.requireAttachmentVisible(w, r, workspaceID, att) {
 			return db.Attachment{}, false
 		}
@@ -1647,7 +1658,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	if att.IssueID.Valid {
 		// A missing issue is not an error here: its cascade took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
-		if _, err := qtx.LockIssueForAttachmentWrite(ctx, db.LockIssueForAttachmentWriteParams{
+		if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{
 			ID:          att.IssueID,
 			WorkspaceID: att.WorkspaceID,
 		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {

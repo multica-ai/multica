@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -112,14 +112,14 @@ func TestCloudBillingProxiesForwardCorrectly(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{
+			proxy := &fakeCloudProxy{
 				enabled: true,
-				resp: &cloudruntime.Response{
+				resp: &cloudclient.Response{
 					StatusCode: http.StatusOK,
 					Body:       []byte(`{"ok":true}`),
 				},
 			}
-			useCloudRuntimeProxy(t, proxy)
+			useCloudProxy(t, proxy)
 
 			req := newRequest(tc.method, tc.path, tc.body)
 			w := httptest.NewRecorder()
@@ -159,14 +159,14 @@ func TestCloudBillingProxiesForwardCorrectly(t *testing.T) {
 // the upstream URL, and the upstream therefore sees a different path
 // than every other billing endpoint — easy to break by accident.
 func TestGetCloudBillingCheckoutSession_AppendsSessionIDToPath(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusOK,
 			Body:       []byte(`{"order_id":"o","status":"credited"}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/checkout-sessions/cs_test_abc", nil)
 	req = withURLParam(req, "sessionId", "cs_test_abc")
@@ -187,12 +187,12 @@ func TestGetCloudBillingCheckoutSession_AppendsSessionIDToPath(t *testing.T) {
 
 // TestGetCloudBillingCheckoutSession_RejectsPathTraversal pins the
 // defensive bail when the session_id contains characters that would
-// alter URL semantics. The cloud-runtime client rejects paths missing
+// alter URL semantics. The cloud client rejects paths missing
 // the leading slash but does not otherwise sanitize, so a stray `/`
 // here would re-target the upstream request.
 func TestGetCloudBillingCheckoutSession_RejectsPathTraversal(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	for _, sessionID := range []string{
 		"cs_test/../admin",
@@ -218,8 +218,8 @@ func TestGetCloudBillingCheckoutSession_RejectsPathTraversal(t *testing.T) {
 // the no-id branch (defensive — chi shouldn't route to us without a
 // param, but we guard anyway).
 func TestGetCloudBillingCheckoutSession_MissingPathParamReturns400(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/checkout-sessions/", nil)
 	// No URL param injected.
@@ -238,7 +238,7 @@ func TestGetCloudBillingCheckoutSession_MissingPathParamReturns400(t *testing.T)
 // deployments (no cloud URL configured) get a non-retryable 403 rather than
 // a cryptic upstream error.
 func TestCloudBillingDisabledReturnsForbidden(t *testing.T) {
-	useCloudRuntimeProxy(t, &fakeCloudRuntimeProxy{enabled: false})
+	useCloudProxy(t, &fakeCloudProxy{enabled: false})
 
 	req := newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
 	w := httptest.NewRecorder()
@@ -263,8 +263,8 @@ func TestCloudWorkspaceSubscriptionsDisabledByDefault(t *testing.T) {
 	}
 	for path, invoke := range reads {
 		t.Run(path, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 
 			req := withCloudSubscriptionWorkspace(newRequest(http.MethodGet, path, nil), "member")
 			w := httptest.NewRecorder()
@@ -278,6 +278,22 @@ func TestCloudWorkspaceSubscriptionsDisabledByDefault(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("/api/cloud-subscriptions/trial", func(t *testing.T) {
+		proxy := &fakeCloudProxy{enabled: true}
+		useCloudProxy(t, proxy)
+
+		req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+		w := httptest.NewRecorder()
+		testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "workspace_subscriptions_disabled") {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if proxy.called {
+			t.Fatal("a trial must not start while the feature flag is off")
+		}
+	})
 }
 
 func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
@@ -320,6 +336,15 @@ func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
 			invoke:     testHandler.ReconcileCloudWorkspaceSubscriptionSeats,
 		},
 		{
+			name:       "admin starts a trial",
+			method:     http.MethodPost,
+			path:       "/api/cloud-subscriptions/trial",
+			role:       "admin",
+			wantStatus: http.StatusOK,
+			wantPath:   "/api/v1/subscriptions/" + testWorkspaceID + "/trial",
+			invoke:     testHandler.StartCloudWorkspaceSubscriptionTrial,
+		},
+		{
 			name:       "owner opens portal",
 			method:     http.MethodPost,
 			path:       "/api/cloud-subscriptions/portal-sessions",
@@ -332,14 +357,14 @@ func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{
+			proxy := &fakeCloudProxy{
 				enabled: true,
-				resp: &cloudruntime.Response{
+				resp: &cloudclient.Response{
 					StatusCode: tc.wantStatus,
 					Body:       []byte(`{"ok":true}`),
 				},
 			}
-			useCloudRuntimeProxy(t, proxy)
+			useCloudProxy(t, proxy)
 
 			req := withCloudSubscriptionWorkspace(newRequest(tc.method, tc.path, nil), tc.role)
 			if strings.Contains(tc.path, "portal-sessions") {
@@ -369,14 +394,14 @@ func TestCloudWorkspaceSubscriptionReadAndWritesUseScopedPaths(t *testing.T) {
 
 func TestCreateCloudWorkspaceSubscriptionCheckoutInjectsAuthoritativeWorkspaceAndEmail(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusCreated,
 			Body:       []byte(`{"url":"https://checkout.stripe.test/session"}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{
 		"workspace_id":    "00000000-0000-0000-0000-000000000001",
@@ -416,15 +441,15 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutInjectsAuthoritativeWorkspaceAn
 // checkout sends none.
 func TestCreateCloudWorkspaceSubscriptionCheckoutForwardsAdditionalSeats(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	checkout := func(body map[string]any) (*httptest.ResponseRecorder, *fakeCloudRuntimeProxy) {
-		proxy := &fakeCloudRuntimeProxy{
+	checkout := func(body map[string]any) (*httptest.ResponseRecorder, *fakeCloudProxy) {
+		proxy := &fakeCloudProxy{
 			enabled: true,
-			resp: &cloudruntime.Response{
+			resp: &cloudclient.Response{
 				StatusCode: http.StatusCreated,
 				Body:       []byte(`{"url":"https://checkout.stripe.test/session"}`),
 			},
 		}
-		useCloudRuntimeProxy(t, proxy)
+		useCloudProxy(t, proxy)
 		req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", body), "owner")
 		w := httptest.NewRecorder()
 		testHandler.CreateCloudWorkspaceSubscriptionCheckout(w, req)
@@ -472,8 +497,8 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutForwardsAdditionalSeats(t *test
 
 func TestCreateCloudWorkspaceSubscriptionCheckoutFailsWhenPayerCannotBeResolved(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{
 		"plan":            "pro",
@@ -495,8 +520,8 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutFailsWhenPayerCannotBeResolved(
 
 func TestCreateCloudWorkspaceSubscriptionCheckoutRejectsInvalidPayerID(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	req := newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{
 		"plan":            "pro",
@@ -518,8 +543,8 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutRejectsInvalidPayerID(t *testin
 
 func TestCreateCloudWorkspaceSubscriptionCheckoutRejectsEmptyPayerEmail(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 	emptyEmailUserID := dbfx.User(t, "Empty Checkout Email", "   ")
 	dbfx.Member(t, testWorkspaceID, emptyEmailUserID, "owner")
 
@@ -543,14 +568,14 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutRejectsEmptyPayerEmail(t *testi
 
 func TestCreateCloudWorkspaceSubscriptionCheckoutAcceptsHeaderIdempotencyKey(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusCreated,
 			Body:       []byte(`{"url":"https://checkout.stripe.test/session"}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := withCloudSubscriptionWorkspace(
 		newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{"plan": "pro", "interval": "month"}),
@@ -574,8 +599,8 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutAcceptsHeaderIdempotencyKey(t *
 
 func TestCloudWorkspaceSeatPurchaseForwardsOnlyAdditiveConfirmation(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusAccepted, Body: []byte(`{"status":"submitted"}`)}}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusAccepted, Body: []byte(`{"status":"submitted"}`)}}
+	useCloudProxy(t, proxy)
 	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/seats/purchases", map[string]any{
 		"workspace_id":              "00000000-0000-0000-0000-000000000001",
 		"target_seats":              999,
@@ -612,8 +637,8 @@ func TestCloudWorkspaceSeatPurchaseForwardsOnlyAdditiveConfirmation(t *testing.T
 
 func TestCloudWorkspaceSeatPurchasePreviewUsesAuthoritativePath(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusOK, Body: []byte(`{"resulting_seats":7}`)}}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"resulting_seats":7}`)}}
+	useCloudProxy(t, proxy)
 	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/seats/purchase-preview", map[string]any{
 		"additional_seats": 10_001, "workspace_id": "00000000-0000-0000-0000-000000000002", "target_seats": 999,
 	}), "owner")
@@ -643,8 +668,8 @@ func TestCloudWorkspaceSeatPurchaseRejectsInvalidRequests(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 			req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/seats/purchases", tc.body), tc.role)
 			if tc.header != "" {
 				req.Header.Set(idempotencyKeyHeader, tc.header)
@@ -663,8 +688,8 @@ func TestCloudWorkspaceSeatPurchaseRejectsInvalidRequests(t *testing.T) {
 
 func TestCloudWorkspacePlanChangePreviewForwardsOnlyTargetPlan(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusOK, Body: []byte(`{"target_plan":"business"}`)}}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"target_plan":"business"}`)}}
+	useCloudProxy(t, proxy)
 	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/plan-changes/preview", map[string]any{
 		"plan": "business", "workspace_id": "00000000-0000-0000-0000-000000000002", "interval": "year",
 	}), "admin")
@@ -681,8 +706,8 @@ func TestCloudWorkspacePlanChangePreviewForwardsOnlyTargetPlan(t *testing.T) {
 
 func TestCloudWorkspacePlanChangeForwardsOnlyConfirmedQuote(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusOK, Body: []byte(`{"plan":"pro"}`)}}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"plan":"pro"}`)}}
+	useCloudProxy(t, proxy)
 	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/plan-changes", map[string]any{
 		"workspace_id":                  "00000000-0000-0000-0000-000000000002",
 		"interval":                      "year",
@@ -743,8 +768,8 @@ func TestCloudWorkspacePlanChangeRejectsInvalidRequests(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 			body := valid()
 			tc.mutate(body)
 			req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/plan-changes", body), tc.role)
@@ -765,8 +790,8 @@ func TestCloudWorkspacePlanChangeRejectsInvalidRequests(t *testing.T) {
 
 func TestCloudWorkspaceSubscriptionWritesRequireManagerRole(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	req := withCloudSubscriptionWorkspace(
 		newRequest(http.MethodPost, "/api/cloud-subscriptions/portal-sessions", nil),
@@ -783,13 +808,42 @@ func TestCloudWorkspaceSubscriptionWritesRequireManagerRole(t *testing.T) {
 	}
 }
 
+func TestCloudWorkspaceSubscriptionTrialRequiresManagerAndPassesCloudRefusalThrough(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
+
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "member")
+	w := httptest.NewRecorder()
+	testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+	if w.Code != http.StatusForbidden || proxy.called {
+		t.Fatalf("member: status = %d, upstream called = %v", w.Code, proxy.called)
+	}
+
+	refusal := `{"error":"this workspace cannot start a trial","code":"trial_unavailable"}`
+	proxy.resp = &cloudclient.Response{
+		StatusCode: http.StatusConflict,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(refusal),
+	}
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+	w = httptest.NewRecorder()
+	testHandler.StartCloudWorkspaceSubscriptionTrial(w, req)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"trial_unavailable"`) {
+		t.Fatalf("refusal: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if proxy.req.Method != http.MethodPost || proxy.req.Body != nil || proxy.req.UserID == "" {
+		t.Fatalf("upstream request = %+v", proxy.req)
+	}
+}
+
 func TestCloudWorkspaceSubscriptionsRejectMachineActorsAtHandler(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 
-	for _, actorSource := range []string{"task_token", "cloud_pat"} {
+	for _, actorSource := range []string{"task_token"} {
 		t.Run(actorSource, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 
 			req := withCloudSubscriptionWorkspace(
 				newRequest(http.MethodPost, "/api/cloud-subscriptions/portal-sessions", nil),
@@ -873,8 +927,8 @@ func TestCloudWorkspaceSubscriptionMutationsValidateLocally(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 
 			req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, tc.path, tc.body), "owner")
 			if tc.header != "" {
@@ -913,14 +967,14 @@ func TestStripeWebhookForwardsRawBodyAndSignature(t *testing.T) {
 	const sig = "t=1700000000,v1=deadbeef0000aaaa"
 	const ct = "application/json; charset=utf-8"
 
-	proxy := &fakeCloudRuntimeProxy{
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusOK,
 			Body:       []byte(`{"received":true}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe", strings.NewReader(rawBody))
 	req.Header.Set("Stripe-Signature", sig)
@@ -946,7 +1000,7 @@ func TestStripeWebhookForwardsRawBodyAndSignature(t *testing.T) {
 		t.Fatalf("upstream Stripe-Signature = %q, want %q", got, sig)
 	}
 	// Content-Type must arrive verbatim — preserving the
-	// `; charset=utf-8` suffix Stripe always sends. cloudruntime's
+	// `; charset=utf-8` suffix Stripe always sends. The cloud client's
 	// default would otherwise strip it to plain `application/json`.
 	if got := proxy.req.Headers.Get("Content-Type"); got != ct {
 		t.Fatalf("upstream Content-Type = %q, want %q", got, ct)
@@ -970,8 +1024,8 @@ func TestStripeWebhookForwardsRawBodyAndSignature(t *testing.T) {
 // in this case, so Stripe's delivery dashboard sees the same
 // outcome it would have if the request had reached cloud.
 func TestStripeWebhookMissingSignatureRejectedLocally(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe",
 		strings.NewReader(`{"id":"evt"}`))
@@ -993,14 +1047,14 @@ func TestStripeWebhookMissingSignatureRejectedLocally(t *testing.T) {
 // signature header is set because, post-fix, the absence of it is
 // itself a 401 — see TestStripeWebhookMissingSignatureRejectedLocally.
 func TestStripeWebhookForwardsEmptyBody(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{
+	proxy := &fakeCloudProxy{
 		enabled: true,
-		resp: &cloudruntime.Response{
+		resp: &cloudclient.Response{
 			StatusCode: http.StatusBadRequest,
 			Body:       []byte(`{"error":"empty body"}`),
 		},
 	}
-	useCloudRuntimeProxy(t, proxy)
+	useCloudProxy(t, proxy)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe", http.NoBody)
 	req.Header.Set("Stripe-Signature", "t=1,v1=deadbeef")
@@ -1021,8 +1075,8 @@ func TestStripeWebhookForwardsEmptyBody(t *testing.T) {
 // buffer the whole thing in memory, and before we spend a Cloud
 // upstream round-trip on a doomed verification.
 func TestStripeWebhookRejectsLargeBody(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	body := bytes.NewReader(bytes.Repeat([]byte("a"), maxStripeWebhookBodySize+1))
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe", body)
@@ -1039,10 +1093,10 @@ func TestStripeWebhookRejectsLargeBody(t *testing.T) {
 }
 
 // TestStripeWebhookDisabledReturnsForbidden mirrors the
-// cloud-runtime disabled test but for the webhook path. Self-hosted
+// cloud proxy disabled test but for the webhook path. Self-hosted
 // deployments without a cloud URL must return a non-retryable 403, not crash.
 func TestStripeWebhookDisabledReturnsForbidden(t *testing.T) {
-	useCloudRuntimeProxy(t, &fakeCloudRuntimeProxy{enabled: false})
+	useCloudProxy(t, &fakeCloudProxy{enabled: false})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe",
 		strings.NewReader(`{"id":"evt"}`))
@@ -1062,8 +1116,8 @@ func TestStripeWebhookDisabledReturnsForbidden(t *testing.T) {
 // WebhookIPRateLimiter so a flood of bogus requests doesn't burn
 // cloud-side budget.
 func TestStripeWebhookRateLimited(t *testing.T) {
-	proxy := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, proxy)
 
 	prevLimiter := testHandler.WebhookIPRateLimiter
 	testHandler.WebhookIPRateLimiter = denyingWebhookIPRateLimiter{}

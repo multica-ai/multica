@@ -140,11 +140,43 @@ func (h *Handler) collabActor(ctx context.Context, actorType, actorID string) co
 			actor.Name = agent.Name
 		}
 	case "member":
+		// The service shows this name in presence in place of whatever the
+		// editor claims, so it falls back the way the editor's own label does.
 		if user, err := h.Queries.GetUser(ctx, parseUUID(actorID)); err == nil {
 			actor.Name = user.Name
+			if actor.Name == "" {
+				actor.Name = user.Email
+			}
 		}
 	}
 	return actor
+}
+
+// workspaceContributors keeps the contributors who belong to the workspace.
+// The service names them; a save must not credit someone outside the
+// workspace, or send mention notifications as them.
+func workspaceContributors(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, contributors []DocContributor) []DocContributor {
+	kept := make([]DocContributor, 0, len(contributors))
+	for _, c := range contributors {
+		id := parseUUID(c.ID)
+		switch c.Type {
+		case "member":
+			if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: id, WorkspaceID: workspaceID}); err != nil {
+				continue
+			}
+		case "agent":
+			if agent, err := q.GetAgent(ctx, id); err != nil || agent.WorkspaceID != workspaceID {
+				continue
+			}
+		default:
+			continue
+		}
+		kept = append(kept, c)
+	}
+	if len(kept) < len(contributors) {
+		slog.Warn("collab store named contributors outside the workspace", "workspace_id", uuidToString(workspaceID), "named", len(contributors), "kept", len(kept))
+	}
+	return kept
 }
 
 // flushDocCollab persists what people have typed into a doc that is open for
@@ -156,9 +188,15 @@ func (h *Handler) flushDocCollab(ctx context.Context, docID pgtype.UUID) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, docCollabFlushTimeout)
 	defer cancel()
-	if err := h.Collab.Flush(ctx, uuidToString(docID)); err != nil {
+	if _, err := h.Collab.Flush(ctx, collab.DocumentName(uuidToString(docID))); err != nil {
 		slog.Warn("doc collab flush failed", "doc_id", uuidToString(docID), "error", err)
 	}
+}
+
+type DocCollabTicketRequest struct {
+	// State asks for the Yjs state saved with the doc, so the editor can
+	// show the doc before its live session has synced.
+	State bool `json:"state"`
 }
 
 type DocCollabTicketResponse struct {
@@ -166,11 +204,21 @@ type DocCollabTicketResponse struct {
 	Token     string `json:"token,omitempty"`
 	Document  string `json:"document,omitempty"`
 	ExpiresAt string `json:"expires_at,omitempty"`
+	// State is the base64 Yjs state saved with the doc's current revision.
+	// Omitted when there is none the live session would load as it is.
+	State string `json:"state,omitempty"`
 }
+
+// docCollabStateMaxBytes caps the state sent to an editor; a larger doc
+// waits for its live session instead.
+const docCollabStateMaxBytes = 2 << 20
 
 // CreateDocCollabTicket lets an editor join a doc's live session. Editors ask
 // again on every reconnect, so tickets are short-lived.
 func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) {
+	// Dated before access is checked, so a revocation that lands meanwhile
+	// turns the ticket away (apps/collab revalidate).
+	checked := time.Now()
 	userID, wsUUID, workspaceID, ok := h.docWorkspace(w, r)
 	if !ok {
 		return
@@ -183,18 +231,48 @@ func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, DocCollabTicketResponse{Enabled: false})
 		return
 	}
+	// The body is optional: older clients send none.
+	var req DocCollabTicketRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	expires := time.Now().Add(docCollabTicketTTL)
+	expires := checked.Add(docCollabTicketTTL)
 	document := collab.DocumentName(uuidToString(doc.ID))
 	token := collab.SignTicket(h.Collab.Secret(), collab.Ticket{
 		Document:    document,
 		WorkspaceID: workspaceID,
 		Actor:       h.collabActor(r.Context(), actorType, actorID),
+		IssuedAt:    checked,
 		ExpiresAt:   expires,
 	})
-	writeJSON(w, http.StatusOK, DocCollabTicketResponse{
+	resp := DocCollabTicketResponse{
 		Enabled: true, Token: token, Document: document, ExpiresAt: expires.UTC().Format(time.RFC3339),
-	})
+	}
+	if req.State {
+		resp.State = h.docCollabState(r.Context(), doc)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// docCollabState returns the saved Yjs state when the collaboration service
+// would load it unchanged: saved with the current revision, and not so far
+// past its Markdown that the service rebuilds it (COMPACT_STATE_* in
+// apps/collab). Any other state would be replaced on load and reset the
+// editor that showed it.
+func (h *Handler) docCollabState(ctx context.Context, doc db.Doc) string {
+	row, err := h.Queries.GetDocForCollab(ctx, doc.ID)
+	if err != nil || row.WorkspaceID != doc.WorkspaceID || row.Ystate == nil || !row.YstateRevision.Valid {
+		return ""
+	}
+	size := len(row.Ystate)
+	if row.YstateRevision.Int64 != row.Revision || size > docCollabStateMaxBytes {
+		return ""
+	}
+	if size > 1<<20 && size > 4*len(row.Content) {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(row.Ystate)
 }
 
 type DocWriteResponse struct {
@@ -262,7 +340,9 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 			}
 			return true
 		}
-		write.Title, write.Content = &source.Title, &source.Content
+		// The service checks it against the live session, so a restore
+		// never replaces edits the caller had not seen.
+		write.BaseRevision, write.Title, write.Content = req.BaseRevision, &source.Title, &source.Content
 	case req.Content != nil:
 		// The content the writer started from is the merge base.
 		var base string
@@ -288,13 +368,17 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		write.Title = req.Title
 	}
 
-	result, err := h.Collab.Write(ctx, uuidToString(doc.ID), write)
+	result, err := h.Collab.Write(ctx, collab.DocumentName(uuidToString(doc.ID)), write)
 	if err != nil {
 		if errors.Is(err, collab.ErrUnavailable) {
 			slog.Warn("doc collab write failed; writing directly", "doc_id", uuidToString(doc.ID), "error", err)
 			return false
 		}
 		writeError(w, http.StatusInternalServerError, "failed to update doc")
+		return true
+	}
+	if result.Status == collab.StatusStale {
+		writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, result.Revision)
 		return true
 	}
 	h.writeCollabResult(w, r, wsUUID, doc.ID, result)
@@ -386,7 +470,7 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		if taskID.Valid {
 			edit.TaskID = uuidToString(taskID)
 		}
-		result, err := h.Collab.Edit(ctx, uuidToString(docUUID), edit)
+		result, err := h.Collab.Edit(ctx, collab.DocumentName(uuidToString(docUUID)), edit)
 		if err == nil {
 			h.writeCollabResult(w, r, wsUUID, docUUID, result)
 			return
@@ -414,7 +498,11 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	content, failure := collab.ApplyTextEdits(doc.Content, req.Edits)
+	content, failure := collab.ApplyTextEdits(doc.Content, req.Edits, docContentMaxSize)
+	if failure != nil && failure.Reason == "too_large" {
+		writeError(w, http.StatusRequestEntityTooLarge, "content must be at most 2 MB")
+		return
+	}
 	if failure != nil {
 		writeDocEditFailed(w, failure, doc.Revision, doc.Content)
 		return
@@ -573,6 +661,7 @@ func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"revision": doc.Revision, "content": doc.Content})
 		return
 	}
+	contributors = workspaceContributors(ctx, qtx, doc.WorkspaceID, contributors)
 	title := doc.Title
 	if req.Title != nil {
 		title = *req.Title

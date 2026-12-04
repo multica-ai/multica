@@ -1,0 +1,179 @@
+---
+title: Ferramentas de código com IA compatíveis
+description: As 31 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
+
+O Multica trabalha com 31 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
+
+- se ela já está instalada no computador;
+- quais modelos a sua conta pode usar;
+- se o Multica precisa configurar MCP para ela;
+- quais skills a equipe deseja reutilizar.
+
+As etapas de instalação estão em [Instalar ferramentas de código com IA](/install-agent-runtime).
+
+## Ferramentas compatíveis
+
+<ProviderPickerDemo />
+
+| Ferramenta | Comando detectado | Retomada de sessão | MCP gerenciado pelo Multica | Modelo escolhido no Multica | Caminho de injeção de skills |
+|---|---|---:|---:|---:|---|
+| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
+| CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
+| CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
+| Codex | `codex` | ✓ | ✓ | ✓ | `$CODEX_HOME/skills/` |
+| GitHub Copilot CLI | `copilot` | ✓ | — | ✓ | `.github/skills/` |
+| Cursor Agent | `cursor-agent` | ✓ | ✓ | ✓ | `.cursor/skills/` |
+| DeepSeek Harness | `dsh` | ✓ | ✓ | ✓ | `.dsh/skills/` |
+| DevEco Code | `deveco` | ✓ | — | ✓ | `.deveco/skills/` |
+| Grok | `grok` | ✓ | ✓ | ✓ | `.grok/skills/` |
+| Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
+| Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
+| Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
+| Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
+| OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
+| OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
+| Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
+| Oh-My-Pi | `omp` | ✓ | ✓ | ✓ | `.omp/skills/` |
+| Qoder CLI | `qodercli` | ✓ | ✓ | ✓ | `.qoder/skills/` |
+| Qoder CN CLI | `qoderclicn` | ✓ | ✓ | ✓ | `.qoder/skills/` |
+| Qwen Code | `qwen` | ✓ | ✓ | ✓ | `.qwen/skills/` |
+| QwenPaw | `qwenpaw` | ✓ | ✓ | — | per-run workspace `skills/` |
+| Amp | `amp` | ✓ | — | Mode | `.agents/skills/` |
+| Factory Droid | `droid` | ✓ | — | ✓ | `.factory/skills/` |
+| Reasonix | `reasonix` | ✓ | ✓ | ✓ | `.reasonix/skills/` |
+| Trae CLI | `traecli` | ✓ | ✓ | ✓ | `.traecli/skills/` |
+| Dim | `dim` | ✓ | ✓ | ✓ | — |
+| ZeroClaw | `zeroclaw` | ✓ | — | — | — |
+| ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
+
+<Callout type="info">
+O Gemini CLI não é compatível. Ele foi removido das ferramentas nativas, portanto qualquer página que liste o Gemini entre as ferramentas executadas pelo Multica está desatualizada.
+</Callout>
+
+Para o Claude Code, o Multica lista e importa skills de usuário e de plugins a partir de um `CLAUDE_CONFIG_DIR` absoluto definido no ambiente do daemon. Caminhos definidos apenas dentro de um wrapper de inicialização não ficam visíveis para o scanner.
+
+Para o Amp, o campo de modelo seleciona um **modo** do Amp, como `high`, em vez de um ID de modelo subjacente. Deixe-o vazio para usar o padrão do Amp.
+
+O Amp também exige `AMP_API_KEY` no ambiente do daemon ou do agente; um login interativo salvo por si só não basta.
+
+"MCP gerenciado pelo Multica" significa que você pode definir servidores MCP na configuração do agente e o Multica os passa para a ferramenta antes de uma execução. A coluna indica apenas se o Multica consegue configurá-lo para você, não se a ferramenta possui outras formas de configurar MCP.
+
+Ferramentas com — em "Modelo escolhido no Multica" obtêm o modelo a partir de sua própria configuração; veja [Fontes de modelos](#model-sources).
+
+O Devin oferece suporte a servidores MCP stdio; entradas HTTP/SSE só são passadas se a CLI anunciar suporte. As skills do Devin são importadas de `$XDG_CONFIG_HOME/devin/skills` (padrão `~/.config/devin/skills`) ou `%APPDATA%\devin\skills` no Windows, depois da raiz legada `cognition/skills`, em seguida de `~/.codeium/<channel>/skills` (`windsurf`, `windsurf-next`, `windsurf-insiders`, nessa ordem) e, por fim, de `~/.agents/skills`. Em caso de chaves de skill duplicadas, vence a primeira raiz tanto para listagem quanto para importação.
+
+## Conectar uma ferramenta
+
+Todas as ferramentas da tabela se conectam da mesma forma: o daemon do Multica em um computador procura o comando de cada ferramenta no `PATH` e registra um runtime por ferramenta encontrada. As execuções acontecem naquele computador, com o login e a assinatura próprios da ferramenta; o Multica não distribui as ferramentas nem faz proxy das chamadas de modelo delas.
+
+1. Instale a ferramenta e faça login nela conforme descrito na documentação oficial dela.
+2. No mesmo computador, abra o [Multica Desktop](/desktop-app), que conecta o computador automaticamente, ou instale a CLI e inicie o daemon:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+   multica setup
+   ```
+
+   No Windows, use `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` na primeira linha. Instâncias auto-hospedadas usam os comandos em [Guia rápido de auto-hospedagem](/self-host-quickstart).
+3. Verifique se a ferramenta aparece como um runtime sob aquele computador na página **Runtimes** ou com `multica runtime list`. Após instalar outra ferramenta, execute `multica daemon restart` ou reabra o Desktop.
+4. [Crie um agente](/agents-create) naquele runtime e atribua uma tarefa a ele.
+
+Se a ferramenta estiver instalada em um local que o `PATH` do daemon não alcança, aponte `MULTICA_<PREFIX>_PATH` para ela; veja [Variáveis de ambiente](/environment-variables#daemon-configuration). Um computador pode hospedar várias ferramentas, e um espaço de trabalho pode combinar computadores, permitindo que uma equipe execute Claude Code em uma máquina e Codex ou Kimi em outra a partir do mesmo quadro.
+
+## Direcionar uma execução em andamento [#steer-a-running-run]
+
+Você pode [adicionar uma mensagem a uma execução que ainda está trabalhando](/mentioning-agents#steer-a-running-agent) em vez de aguardar a próxima execução. Isso requer suporte da ferramenta de código com IA, a partir destas versões:
+
+| Ferramenta | Versão mínima |
+|---|---|
+| Antigravity | 1.4.8 |
+| Claude Code | 2.1.110 |
+| Codex | 0.100.0 |
+| Cursor Agent | 2026.10.14 |
+| Grok | 1.0.14 |
+| Hermes | 0.22.3 |
+| Kiro CLI | 2.33.0 |
+| Pi | 1.4.0 |
+
+Em outras ferramentas ou versões anteriores, **Adicionar à execução atual** não é oferecido: uma resposta é tratada em uma nova execução após a atual, ou você interrompe a execução atual e começa novamente.
+
+## Fontes de modelos [#model-sources]
+
+Quando você cria um agente, a lista de modelos vem do runtime correspondente. Algumas ferramentas expõem um conjunto fixo de nomes de modelos; outras retornam os modelos disponíveis com base na configuração local, na conta autenticada e nos direitos da assinatura.
+
+Se você não escolher um modelo, o Multica usa o padrão da própria ferramenta. Se a lista estiver vazia, confirme que o runtime está online e que a ferramenta está autenticada e depois atualize a lista de modelos.
+
+Para a Kiro CLI, o seletor **Raciocínio** na criação e nas configurações do agente lista os níveis de esforço anunciados para o modelo selecionado. A escolha se aplica a sessões novas e retomadas. Deixe sem definição para usar a configuração de esforço própria do Kiro. Modelos ou versões da CLI que não retornam opções de esforço mantêm o seletor oculto.
+
+O seletor do Devin lista as opções de modelo anunciadas pela sessão ACP dele. Escolha um ID canônico de modelo, um nome de modelo de sessão não ambíguo ou um slug/alias de família do catálogo (como `opus`), ou deixe o modelo vazio para usar o padrão da CLI. Aliases de família que exigem `devin models list` ainda podem exigir um login salvo na CLI; se a resolução do alias falhar, selecione um ID de modelo no seletor. O Multica confirma o modelo real da sessão antes de enviar o prompt; um fallback para outra família é rejeitado. Nomes ambíguos, nomes parciais arbitrários ou variantes indisponíveis exigem um ID canônico em vez de correspondência aproximada. O uso é atribuído ao modelo reportado, não à flag de inicialização. O uso adaptativo permanece sob o ID de roteamento Adaptive reportado, não sob um modelo subjacente inferido.
+
+O Devin lê `WINDSURF_API_KEY` quando definida; caso contrário, usa o login salvo por `devin auth login`; métodos de autenticação ACP desconhecidos não bloqueiam esse login armazenado. A descoberta de modelos usa as credenciais do usuário do daemon: uma chave definida apenas no ambiente personalizado de um agente fica indisponível para o seletor de modelos do runtime. Uma lista vazia de modelos da sessão solicita que você verifique essas credenciais e a lista de modelos permitidos da sua equipe. O Multica preserva o modo de sessão configurado do Devin em vez de elevar permissões. Se o padrão dele for `plan`, troque para um modo de edição no Devin antes de despachar trabalho que precise alterar arquivos.
+
+QwenPaw, MiniMax Code e ZeroClaw são exceções: eles não aceitam um modelo escolhido no Multica, então o seletor fica inativo e exibe "Gerenciado pelo runtime". Em vez disso, escolha o modelo na configuração própria da ferramenta. Uma lista de modelos vazia para essas ferramentas é esperada e não significa que o runtime esteja offline.
+
+Para o Antigravity, use o seletor de modelos para escolher a variante exata de raciocínio exibida por `agy models`, incluindo qualquer sufixo. O Multica não possui uma configuração separada de **Raciocínio** para o Antigravity. Se você passar `--effort` em argumentos personalizados, o Antigravity verifica se ele pode ser combinado com o modelo selecionado.
+
+Os argumentos personalizados do agente também podem incluir `--settings` com JSON embutido ou com o caminho de um arquivo de configurações para aquela execução. O Multica só repassa esse argumento quando o comando selecionado lista `--settings` em `--help`. Se a verificação falhar ou a opção não estiver na lista, o Multica filtra o argumento. Os argumentos adicionais do daemon continuam sem poder adicionar configurações, e o Multica mantém o controle das opções essenciais ao protocolo.
+
+O DeepSeek Harness anuncia seu catálogo de modelos a partir do próprio runtime (`dsh --profile multica --list-models`). Seus IDs de modelo usam o formato `provider/model` (por exemplo `deepseek-official/deepseek-chat`), portanto selecione o ID completo na lista.
+
+<Callout type="info">
+Nomes de modelos não são compartilhados entre ferramentas. Após trocar de ferramenta de código com IA, o valor de modelo anterior é inválido na nova ferramenta e precisa ser selecionado novamente.
+</Callout>
+
+## Retomada de sessão
+
+Ferramentas marcadas com ✓ conseguem continuar uma sessão existente em uma execução posterior, desde que a sessão original ainda exista e a execução ocorra em um runtime que consiga acessá-la. O MiniMax Code 0.1.2 não anuncia capacidade de carregamento de sessão via ACP, então o Multica inicia uma nova sessão MCode em execuções posteriores.
+
+O Multica armazena o identificador de sessão retornado pela ferramenta. Na próxima vez que o trabalho continuar na mesma tarefa, o runtime tenta retomar essa sessão; se não conseguir, inicia uma nova sessão e prossegue. O Pi armazena um caminho de arquivo de sessão local, portanto depende mais do computador e do arquivo originais.
+
+No runtime integrado do Pi, os arquivos de sessão gerenciados pelo Multica preservam o histórico quando um recurso de diretório local prepara um novo worktree. O Multica atualiza o diretório de trabalho registrado antes de retomar a mesma sessão. Comandos personalizados e sessões fora do armazenamento gerenciado não são movidos.
+
+No Claude Code e no runtime integrado do Qoder CLI, quando uma execução de diretório local continua na mesma branch em um novo caminho de worktree, o Multica copia a transcrição anterior não vazia da sessão para o diretório de projeto do novo caminho antes de retomá-la (no Qoder, `--config-dir` em `custom_args` prevalece sobre `QODER_CONFIG_DIR`, com fallback para `~/.qoder`). O Qoder CN CLI, comandos personalizados do Qoder e transcrições vazias não são migrados e iniciam uma nova sessão.
+
+As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks#manual-retry).
+
+## Configuração de MCP
+
+Amp, Factory Droid, Antigravity, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
+
+A entrega de MCP gerenciado para o Pi exige Pi 0.99.0 ou posterior. Versões anteriores do Pi continuam executando agentes que não possuem configuração de MCP.
+
+<Callout type="warning">
+Comandos, argumentos e variáveis de ambiente de servidores MCP são salvos no servidor junto com a configuração do agente. Não escreva na configuração credenciais locais que você não precisa compartilhar.
+</Callout>
+
+Servidores já configurados na máquina do runtime são mesclados com a configuração do agente naquela máquina; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
+
+## Injeção de skills
+
+Antes do início de uma execução, o Multica grava as skills vinculadas ao agente nos caminhos indicados na tabela acima, onde cada ferramenta as descobre pelo seu próprio mecanismo nativo.
+
+Skills que já existem no repositório nunca são sobrescritas. Em caso de colisão de nomes, o Multica usa um nome de diretório diferente para a cópia injetada; após a execução, ele limpa apenas os arquivos que criou.
+
+Codex, Hermes e OpenClaw são tratados de forma ligeiramente diferente:
+
+- O Codex usa um `CODEX_HOME` por execução, portanto skills nunca são gravadas no diretório do Codex em nível de sistema.
+- O Hermes usa um `HERMES_HOME` por execução. A configuração local existente continua legível, mas skills vinculadas e dados de sessão ficam isolados por execução. Esse isolamento só entra em ação quando o agente tem skills vinculadas; execuções sem skills vinculadas usam o home original do Hermes na máquina.
+- O OpenClaw usa `skills/` sob o diretório de trabalho da execução atual, e a configuração por execução define esse diretório como workspace.
+
+Para criar e vincular skills, veja [Skills](/skills).
+
+## Próximos passos
+
+- [Criar e configurar um agente](/agents-create) — configurações de modelo e esforço de raciocínio.
+- [Instalar ferramentas de código com IA](/install-agent-runtime) — etapas de instalação e detecção.
+- [Daemon e runtimes](/daemon-runtimes) — registro de runtimes e concorrência.
+
+## ZCode
+
+O ZCode usa seu protocolo nativo NDJSON `app-server` para criação de sessão, retomada, cancelamento, descoberta de modelos, níveis de raciocínio e MCP. As tarefas são executadas em modo yolo sem aprovação interativa de ferramentas. As escolhas de raciocínio vêm do catálogo de modelos do runtime; criar um agente preserva o nível padrão do modelo selecionado.
+
+No macOS, o daemon também descobre a CLI integrada do ZCode Desktop; o Node.js precisa estar instalado. No Linux, ele descobre o ZCode Desktop e executa a CLI integrada sem abrir uma janela desktop; nenhuma instalação separada do Node.js nem configuração manual de ambiente é necessária. Conexões habilitadas de chave de API/Coding Plan no desktop são importadas para uma configuração temporária de provedor privada ao processo, removida ao sair sem alterar os arquivos originais. Tokens de identidade do Start Plan não são chaves de API e esse caminho de autenticação de conta não é suportado. Configure uma conexão de API funcional no ZCode Desktop se a descoberta não retornar modelos.

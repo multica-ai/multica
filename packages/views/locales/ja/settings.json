@@ -149,6 +149,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "このデバイスに言語を保存しましたが、アカウントへの同期に失敗しました。他のデバイスでは以前の言語が表示される場合があります。"
     },
     "timezone": {
@@ -175,6 +176,11 @@
       "hint": "サムネイルにすると長いスレッドも短く収まります。画像をクリックすると元のサイズで表示します。"
     },
     "comments_title": "コメントとチャット",
+    "inbox_title": "インボックス",
+    "inbox_bar": {
+      "title": "アクションバー",
+      "hint": "インボックスで開いたタスクの下部に、ステータス、担当者、スヌーズ、アーカイブを表示します。オフにすると、ステータスと担当者はヘッダーに移り、ショートカットはそのまま使えます。"
+    },
     "region_title": "言語と地域",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
@@ -380,6 +386,9 @@
     "record_aria": "{{action}}のショートカットを変更",
     "recording": "キーを入力",
     "record_hint": "Esc でキャンセル · Delete でクリア",
+    "record_sequence_hint": "キーを押すか、G → I のように 2 つ続けて押すとシーケンスになります · Esc でキャンセル",
+    "record_then_hint": "2 つ目のキーを押す · ↵ で 1 キーのまま · Backspace でやり直し",
+    "then": "→",
     "unassigned": "未設定",
     "no_results": "一致するショートカット操作はありません。",
     "conflict_error": "すでに{{action}}で使用されています。",
@@ -390,8 +399,10 @@
     "send_enter_hint": "Shift+Enterで段落の挿入、リストの継続、コードブロック内の改行ができます。",
     "categories": {
       "general": "一般",
+      "issue": "タスク",
       "navigation": "ナビゲーション"
     },
+    "issue_scope": "目の前のタスクに作用します：プレビュー中のタスク、リストで選択したタスク、または開いているタスク。",
     "actions": {
       "openSearch": {
         "label": "検索を開く",
@@ -432,6 +443,58 @@
       "snoozeInboxItem": {
         "label": "通知をスヌーズ",
         "description": "インボックスから開いたタスクをスヌーズします。スヌーズ中なら今すぐ戻します。"
+      },
+      "markInboxUnread": {
+        "label": "通知を未読にする",
+        "description": "開いているインボックス通知の既読・未読を切り替えます。"
+      },
+      "nextInboxItem": {
+        "label": "次の通知",
+        "description": "現在のインボックス一覧で次の通知を開きます。"
+      },
+      "prevInboxItem": {
+        "label": "前の通知",
+        "description": "現在のインボックス一覧で前の通知を開きます。"
+      },
+      "undoInboxAction": {
+        "label": "インボックスの操作を取り消す",
+        "description": "トーストが表示されている間は直前のアーカイブ・スヌーズ・購読解除を取り消します。トーストが消えた後は、開いている通知がアーカイブ済みならインボックスに戻し、「インボックスは空です」画面ではそこに表示された操作を取り消します。"
+      },
+      "setIssueStatus": {
+        "label": "ステータスを変更",
+        "description": "ステータスの選択を開きます。"
+      },
+      "assignIssue": {
+        "label": "担当者を設定",
+        "description": "担当者の選択を開きます。"
+      },
+      "setIssuePriority": {
+        "label": "優先度を設定",
+        "description": "優先度の選択を開きます。"
+      },
+      "setIssueLabels": {
+        "label": "ラベルを編集",
+        "description": "ラベルの選択を開きます。"
+      },
+      "setIssueDueDate": {
+        "label": "期限を設定",
+        "description": "期限の選択を開きます。"
+      },
+      "moveIssueToProject": {
+        "label": "プロジェクトに移動",
+        "description": "プロジェクトの選択を開きます。"
+      },
+      "runIssueQuickAction": {
+        "label": "クイックアクションを実行",
+        "description": "有効なクイックアクションがある単一のタスクで使えます。"
+      },
+      "replyToIssue": {
+        "label": "返信",
+        "description": "開いているタスクのコメント欄にフォーカスします。"
+      },
+      "showShortcuts": {
+        "label": "キーボードショートカットを表示",
+        "description": "ショートカットの一覧を開きます。今のページのものが先頭です。"
       },
       "send": {
         "label": "送信",
@@ -509,6 +572,32 @@
       "zoom_out": "縮小",
       "reset_zoom": "ズームをリセット",
       "close_dialog": "ダイアログまたはメニューを閉じる"
+    },
+    "cheatsheet": {
+      "title": "キーボードショートカット",
+      "current_page": "現在のページ",
+      "footer_prefix": "ショートカットはこのデバイスに保存されます。変更は ",
+      "footer_link": "設定 › ショートカット",
+      "footer_suffix": " から。",
+      "groups": {
+        "inbox": "受信箱",
+        "issue": "タスク",
+        "navigation": "ナビゲーション",
+        "general": "一般",
+        "list": "リストとボード",
+        "editor": "エディター"
+      },
+      "rows": {
+        "list_move": "下 / 上へ移動",
+        "list_columns": "ボードの列を移動",
+        "list_open": "開く",
+        "list_peek": "プレビュー",
+        "list_select": "選択",
+        "list_extend": "選択を広げる",
+        "list_select_all": "すべて選択",
+        "list_clear": "選択を解除",
+        "editor_leave": "入力欄から出る"
+      }
     }
   },
   "chat": {
@@ -568,7 +657,6 @@
   },
   "page": {
     "title": "設定",
-    "my_account": "マイアカウント",
     "workspace_fallback": "ワークスペース",
     "tabs": {
       "profile": "プロフィール",
@@ -591,7 +679,6 @@
       "billing": "請求とプラン",
       "code": "コード",
       "channels": "メッセージング",
-      "apps": "接続済みアプリ",
       "workflows": "ワークフロー",
       "voice_input": "音声入力"
     },
@@ -850,8 +937,31 @@
       "manual_label": "手動でアーカイブ",
       "manual_description": "サイドバーの行、または通知の上部から",
       "manual_value": "いつでも",
-      "done_label": "自分が完了したタスクをアーカイブ",
-      "done_description": "タスクを完了系またはキャンセル系のステータスにすると、その通知はアーカイブされます。他の人が完了したタスクはインボックスに残ります。",
+      "auto_label": "自分が対応したタスクをアーカイブ",
+      "auto_description": "自分の操作だけが対象です。新しい通知が届くとタスクは戻ってきます。",
+      "auto_presets": {
+        "never": "しない",
+        "completed": "完了したとき",
+        "handled": "完了またはエージェントを起動したとき",
+        "custom": "カスタム",
+        "custom_item": "カスタム..."
+      },
+      "auto_recommended": "おすすめ",
+      "auto_groups": {
+        "settle": "対応",
+        "tidy": "整理"
+      },
+      "auto_actions": {
+        "completed": "完了",
+        "agent_trigger": "エージェントを起動",
+        "comment": "返信",
+        "status": "ステータスを進める",
+        "assignee": "担当者変更",
+        "priority": "優先度変更",
+        "project": "プロジェクト変更",
+        "dates": "日付変更",
+        "labels": "ラベル変更"
+      },
       "archived_label": "アーカイブ済みの通知",
       "archived_description": "ここから見つけてアーカイブを解除できます",
       "archived_action": "アーカイブ済みを表示"
@@ -869,6 +979,10 @@
       "comments": {
         "label": "コメント",
         "description": "フォロー中のタスクに新しいコメントが付いたとき"
+      },
+      "squad_handoffs": {
+        "label": "スクワッド内の引き継ぎを含める",
+        "description": "スクワッドのリーダーとエージェントが作業を受け渡すコメントです。@メンション、エージェントの実行失敗、スクワッドが作業を終えたときの最終報告は引き続き通知されます。"
       },
       "mentions": {
         "label": "メンション",
@@ -981,6 +1095,7 @@
     "delete_button": "ワークスペースを削除",
     "deleting": "削除中...",
     "toast_delete_failed": "ワークスペースを削除できませんでした",
+    "toast_delete_subscription_active": "ワークスペースを削除する前に、請求とプランでサブスクリプションをキャンセルしてください",
     "confirm_cancel": "キャンセル",
     "confirm_action": "ワークスペースを退出",
     "change_logo_aria": "ワークスペースのロゴを変更",
@@ -1008,8 +1123,6 @@
     "deleting": "削除中..."
   },
   "labs": {
-    "section_placeholder_title": "まだ実験機能はありません",
-    "section_placeholder_description": "実験的な機能は利用可能になり次第ここに表示されます。",
     "toast_failed": "設定を更新できませんでした"
   },
   "github": {
@@ -1100,22 +1213,11 @@
   "lark": {
     "section_title": "Lark",
     "page_description": "Lark でエージェントと対話し、/issue でタスクを作成できます。",
-    "not_enabled_title": "Lark 連携が有効化されていません",
-    "not_enabled_description_prefix": "Lark ボットの設置を有効化するにはサーバーに",
-    "not_enabled_description_suffix": "を設定してください。",
-    "not_enabled_self_host_hint": "セルフホスト運用者の方は、詳細はプロジェクトの README を参照してください。",
     "preview_title": "Lark ボットの設置はまもなく利用可能になります",
     "preview_description": "この環境では Lark 接続が有効ではありません。管理者に連絡してください。",
-    "connected_bots": "接続済みのボット",
     "loading": "読み込み中…",
     "empty_title": "まだボットが接続されていません",
-    "empty_description_prefix": "このワークスペースのエージェントを開いて",
-    "empty_description_cta": "Feishu / Lark に接続",
-    "empty_description_suffix": "をクリックすると、対応するボットを設置できます。",
-    "revoked_badge": "取り消し済み",
     "region_feishu": "Feishu",
-    "region_lark": "Lark",
-    "installed_at_label": "{{when}} に設置",
     "disconnect": "切断",
     "disconnecting": "切断しています…",
     "disconnect_confirm_title": "この Lark ボットを切断しますか？",
@@ -1123,42 +1225,12 @@
     "disconnect_confirm_cancel": "キャンセル",
     "toast_disconnected": "Lark ボットを切断しました",
     "toast_disconnect_failed": "切断に失敗しました",
-    "bind_button": "Feishu / Lark に接続",
-    "bind_button_title": "{{agent}} を Lark ボットに接続",
-    "bind_button_feishu": "Feishu を接続",
-    "bind_button_lark": "Lark を接続",
-    "bind_button_feishu_title": "{{agent}} を Feishu（中国本土版）ボットに接続",
-    "bind_button_lark_title": "{{agent}} を Lark（国際版）ボットに接続",
-    "agent_bot_connected_label": "Lark に接続済み",
-    "agent_bot_manage_link": "Lark で管理",
-    "agent_bot_manage_tooltip": "Lark のデベロッパーコンソールでこのボットのアプリページを開き、スコープ管理 / 名称変更 / 追加権限の申請ができます。",
-    "agent_bot_connected_label_feishu": "Feishu に接続済み",
-    "agent_bot_connected_label_lark": "Lark に接続済み",
     "agent_bot_manage_link_feishu": "Feishu で管理",
     "agent_bot_manage_link_lark": "Lark で管理",
-    "agent_bot_silent_hint": "接続済みなのに Bot が応答しない場合は、アプリのイベント購読方法が長時間接続になっているか確認してください。",
     "agent_bot_silent_hint_link": "トラブルシューティング",
-    "agent_bot_manage_tooltip_feishu": "Feishu のデベロッパーコンソールでこのボットのアプリページを開き、スコープ管理 / 名称変更 / 追加権限の申請ができます。",
-    "agent_bot_manage_tooltip_lark": "Lark のデベロッパーコンソールでこのボットのアプリページを開き、スコープ管理 / 名称変更 / 追加権限の申請ができます。",
-    "agent_bot_disconnect_tooltip": "この Lark ボットとエージェントの連携を解除します。ボットは Lark メッセージの受信を停止します。",
-    "install_dialog_title": "Feishu / Lark に接続",
-    "install_dialog_description": "Lark を開き、以下のコードをスキャンして Bot ボットを作成してください。",
-    "install_dialog_description_for_agent": "Feishu または Lark で QR コードをスキャンして、{{agent}} 用のボットを作成してください。",
-    "install_dialog_title_feishu": "Feishu に接続",
-    "install_dialog_title_lark": "Lark に接続",
-    "install_dialog_description_feishu": "Feishu を開き、以下のコードをスキャンして Bot ボットを作成してください。",
-    "install_dialog_description_lark": "Lark を開き、以下のコードをスキャンして Bot ボットを作成してください。",
-    "install_dialog_description_for_agent_feishu": "Feishu で QR コードをスキャンして、{{agent}} 用のボットを作成してください。",
-    "install_dialog_description_for_agent_lark": "Lark で QR コードをスキャンして、{{agent}} 用のボットを作成してください。",
     "install_starting": "QR コードを準備しています…",
-    "install_scan_hint": "Lark → スキャン → 新しい Bot を承認してください。",
-    "install_open_link_fallback": "ここをタップして Lark で開く",
-    "install_success": "ボットを連携しました。Feishu/Lark でメッセージを送り、受信を確認してください。",
-    "install_success_toast": "Lark ボットを設置しました",
     "install_open_link_fallback_feishu": "ここをタップして Feishu で開く",
     "install_open_link_fallback_lark": "ここをタップして Lark で開く",
-    "install_success_toast_feishu": "Feishu ボットを設置しました",
-    "install_success_toast_lark": "Lark ボットを設置しました",
     "install_close": "閉じる",
     "install_retry": "もう一度スキャン",
     "install_poll_retry": "設置状況の確認中に一時的にネットワークが途切れました — 再試行します。",
@@ -1170,30 +1242,15 @@
     "install_error_installer_bind": "ボットは設置されましたが、Lark の身元情報を連携できませんでした。もう一度お試しいただくか、サポートにお問い合わせください。",
     "install_error_session_lost": "設置セッションが期限切れまたは失われました。もう一度スキャンしてやり直してください。",
     "install_error_forbidden": "このワークスペースに Lark ボットを設置する権限がなくなりました。ワークスペース管理者にお問い合わせください。",
-    "install_error_generic": "設置に失敗しました。もう一度お試しください。",
-    "bound_label": "連携済み",
-    "inbound_pending": "連携済み・メッセージ確認待ち",
-    "inbound_verified": "メッセージ受信確認済み",
-    "inbound_pending_hint": "Feishu/Lark でこのボットにメッセージを送り、受信を確認してください。届かない場合は長時間接続、im.message.receive_v1 の購読、アプリの公開・承認状態を確認してください。既存の連携には確認記録がない場合があります。",
-    "inbound_verified_hint": "今回の連携で有効なメッセージを受信しました。継続的な接続、エージェントの実行、返信の成功を保証するものではありません。"
+    "install_error_generic": "設置に失敗しました。もう一度お試しください。"
   },
   "slack": {
     "section_title": "Slack",
     "page_description": "Slack でエージェントと対話し、/issue でタスクを作成できます。",
-    "not_enabled_title": "Slack 連携が有効になっていません",
-    "not_enabled_description_prefix": "サーバーで",
-    "not_enabled_description_suffix": "を設定すると Slack ボットのインストールが有効になります。",
-    "not_enabled_self_host_hint": "セルフホストの場合: 詳細はプロジェクトの README を参照してください。",
     "preview_title": "Slack インストールは近日対応",
     "preview_description": "この環境では Slack 接続が未設定です。管理者に連絡してください。",
-    "connected_bots": "接続済みのボット",
     "loading": "読み込み中…",
     "empty_title": "まだボットが接続されていません",
-    "empty_description_prefix": "このワークスペースのエージェントを開き、",
-    "empty_description_cta": "Slack を接続",
-    "empty_description_suffix": "をクリックしてボットをインストールします。",
-    "revoked_badge": "取り消し済み",
-    "installed_at_label": "{{when}} にインストール",
     "disconnect": "切断",
     "disconnecting": "切断中…",
     "disconnect_confirm_title": "この Slack ボットを切断しますか？",
@@ -1201,29 +1258,14 @@
     "disconnect_confirm_cancel": "キャンセル",
     "toast_disconnected": "Slack ボットを切断しました",
     "toast_disconnect_failed": "切断に失敗しました",
-    "bind_button": "Slack を接続",
-    "bind_button_title": "{{agent}} を Slack ボットに接続",
     "connecting": "Slack を開いています…",
-    "connect_failed_toast": "Slack のインストールを開始できませんでした",
-    "agent_bot_connected_label": "Slack に接続済み",
-    "agent_bot_disconnect_tooltip": "この Slack ボットをエージェントから解除します。ボットは Slack メッセージを受信しなくなります。",
-    "agent_bot_manage_link": "Slack で開く",
-    "agent_bot_manage_tooltip": "このボットの Slack ワークスペースを開きます。",
     "byo_dialog_title": "Slack ボットを接続",
-    "byo_video_cta": "セットアップ手順の動画を見る",
-    "byo_docs_link": "Step-by-step：Multica エージェントを Slack に接続する",
     "byo_bot_token_label": "Bot トークン（xoxb-）",
-    "byo_app_token_label": "App レベルトークン（xapp-）",
-    "byo_submit": "接続",
-    "byo_submitting": "接続中…",
-    "byo_cancel": "キャンセル",
-    "byo_success_toast": "Slack ボットを接続しました",
-    "byo_failed_toast": "Slack ボットを接続できませんでした"
+    "byo_app_token_label": "App レベルトークン（xapp-）"
   },
   "dingtalk": {
     "section_title": "DingTalk",
     "page_description": "DingTalk でエージェントと対話し、/issue でタスクを作成できます。",
-    "agent_page_description": "DingTalk でこのエージェントと対話し、/issue でタスクを作成できます。",
     "groups_title": "最近のグループ",
     "groups_description": "ワークスペースのメンバーが DingTalk アカウントを連携し、グループでこのボットを @メンションすると表示されます。通常は直近 90 日間に利用されたグループだけを表示します。",
     "groups_loading": "グループを読み込み中…",
@@ -1234,7 +1276,6 @@
     "groups_error": "DingTalk グループを読み込めませんでした。",
     "groups_retry": "再試行",
     "group_untitled": "名称未設定の DingTalk グループ",
-    "groups_count": "{{count}}",
     "conversation_id_label": "DingTalk グループ会話 ID",
     "group_last_active": "最終アクティブ {{time}}",
     "group_mentions_other": "{{count}} 件のメンション",
@@ -1248,19 +1289,9 @@
     "bot_identity_unavailable": "識別情報を取得できません",
     "bot_permission_tooltip_prefix": "DingTalk オープンプラットフォームで、このボットのアプリに",
     "bot_permission_tooltip_suffix": "権限を付与し、このボットが追加されている DingTalk グループでもう一度 @メンションしてください。",
-    "not_enabled_title": "DingTalk 連携が有効になっていません",
-    "not_enabled_description_prefix": "サーバーで",
-    "not_enabled_description_suffix": "を設定すると DingTalk ボットが有効になります。",
-    "not_enabled_self_host_hint": "セルフホストの場合: 詳細はプロジェクトの README を参照してください。",
-    "connections_title": "接続済みのボット",
     "deleted_agent": "削除済みのエージェント",
     "loading": "読み込み中…",
     "empty_title": "まだボットが接続されていません",
-    "empty_description_prefix": "このワークスペースのエージェントを開き、",
-    "empty_description_cta": "DingTalk を接続",
-    "empty_description_suffix": "をクリックしてボットをインストールします。",
-    "revoked_badge": "取り消し済み",
-    "installed_at_label": "{{when}} にインストール",
     "identity_label": "連携済みの Staff ID：{{identity}}",
     "disconnect": "切断",
     "disconnecting": "切断中…",
@@ -1269,19 +1300,9 @@
     "disconnect_confirm_cancel": "キャンセル",
     "toast_disconnected": "DingTalk ボットを切断しました",
     "toast_disconnect_failed": "切断に失敗しました",
-    "bind_button": "DingTalk を接続",
-    "bind_button_title": "{{agent}} を DingTalk ボットに接続",
-    "agent_bot_connected_label": "DingTalk に接続済み",
-    "agent_bot_disconnect_tooltip": "この DingTalk ボットをエージェントから解除します。ボットは DingTalk メッセージを受信しなくなります。",
     "byo_dialog_title": "DingTalk ボットを接続",
-    "byo_docs_link": "Step-by-step：Multica エージェントを DingTalk に接続する",
     "byo_appkey_label": "AppKey（client id）",
-    "byo_appsecret_label": "AppSecret（client secret）",
-    "byo_submit": "接続",
-    "byo_submitting": "接続中…",
-    "byo_cancel": "キャンセル",
-    "byo_success_toast": "DingTalk ボットを接続しました",
-    "byo_failed_toast": "DingTalk ボットを接続できませんでした"
+    "byo_appsecret_label": "AppSecret（client secret）"
   },
   "wecom": {
     "section_title": "WeCom",
@@ -1357,21 +1378,11 @@
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram でエージェントと対話し、/issue でタスクを作成できます。",
-    "not_enabled_title": "Telegram 連携が有効になっていません",
-    "not_enabled_description_prefix": "サーバーで",
-    "not_enabled_description_suffix": "を設定すると Telegram ボットのインストールが有効になります。",
-    "not_enabled_self_host_hint": "セルフホストの場合はプロジェクトの README をご覧ください。",
     "preview_title": "Telegram インストールは近日公開",
     "preview_description": "この環境では Telegram 接続が有効ではありません。管理者に連絡してください。",
-    "connected_bots": "接続済みのボット",
     "loading": "読み込み中…",
     "load_failed": "Telegram のインストールを読み込めませんでした",
     "empty_title": "接続済みのボットはまだありません",
-    "empty_description_prefix": "このワークスペースのエージェントを開き、",
-    "empty_description_cta": "Telegram に接続",
-    "empty_description_suffix": "をクリックしてボットをインストールします。",
-    "revoked_badge": "無効化済み",
-    "installed_at_label": "インストール日時 {{when}}",
     "disconnect": "切断",
     "disconnecting": "切断中…",
     "disconnect_confirm_title": "この Telegram ボットを切断しますか？",
@@ -1379,21 +1390,7 @@
     "disconnect_confirm_cancel": "キャンセル",
     "toast_disconnected": "Telegram ボットを切断しました",
     "toast_disconnect_failed": "切断に失敗しました",
-    "bind_button": "Telegram に接続",
-    "bind_button_title": "{{agent}} を Telegram ボットに接続",
-    "agent_bot_connected_label": "Telegram に接続済み",
-    "agent_bot_disconnect_tooltip": "このエージェントと Telegram ボットのバインドを解除します。ボットはメッセージを受信しなくなります。",
-    "agent_bot_manage_link": "Telegram で開く",
-    "agent_bot_manage_tooltip": "Telegram でこのボットとのチャットを開きます。",
-    "connect_dialog_title": "Telegram ボットを接続",
-    "connect_dialog_description": "Telegram の @BotFather でボットを作成し、そのトークンを以下に貼り付けてください。トークンは即時検証され、暗号化して保存されます。",
-    "connect_docs_link": "手順ガイド：Multica エージェントを Telegram に接続する",
-    "bot_token_label": "ボットトークン",
-    "connect_submit": "接続",
-    "connect_submitting": "接続中…",
-    "connect_cancel": "キャンセル",
-    "connect_success_toast": "Telegram ボットを接続しました",
-    "connect_failed_toast": "Telegram ボットを接続できませんでした"
+    "bot_token_label": "ボットトークン"
   },
   "repositories": {
     "section_title": "リポジトリ",
@@ -1403,7 +1400,6 @@
     "add": "リポジトリを追加",
     "connect_github": "GitHub に接続",
     "choose_from_github": "GitHub から選択",
-    "github_not_configured": "この環境では GitHub 接続が設定されていません。",
     "github_browse_not_configured": "リポジトリの参照には GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY が必要です。",
     "github_connect_failed": "GitHub に接続できませんでした。もう一度お試しください。",
     "github_picker_title": "GitHub リポジトリを選択",
@@ -1424,10 +1420,8 @@
     "github_import_other": "{{count}} 件のリポジトリを追加",
     "save": "保存",
     "saving": "保存中...",
-    "saved_hint": "すべての変更を保存しました",
     "empty": "まだリポジトリがありません。",
     "edit_aria": "リポジトリを編集",
-    "cancel_aria": "編集をキャンセル",
     "delete_confirm_title": "リポジトリを削除しますか？",
     "delete_confirm_description": "このリポジトリはワークスペースから直ちに削除されます。",
     "delete_confirm_cancel": "キャンセル",
@@ -1603,7 +1597,6 @@
     "change_role": "ロールを変更",
     "remove_action": "ワークスペースから削除",
     "cannot_demote_last_owner_title": "先に別のメンバーを owner に昇格させてください。ワークスペースには少なくとも 1 人の owner が必要です。",
-    "cannot_demote_last_owner": "最後の owner は降格できません",
     "roles": {
       "owner": {
         "label": "オーナー",
@@ -1671,6 +1664,7 @@
     "member_limit_full_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。先にメンバーを削除することもできます。",
     "open_billing": "請求とプランを開く",
     "guest_free_tag": "無料・席を使わない",
+    "guest_paid_tag": "Pro と Business",
     "guest_projects_label": "アクセスできるプロジェクト",
     "guest_projects_add": "プロジェクトを追加…",
     "guest_projects_remove": "{{project}} を外す",
@@ -1679,6 +1673,11 @@
     "all_label": "すべて",
     "guests_label": "ゲスト",
     "guest_count": "ゲスト {{count}} 人",
+    "guest_limit_usage": "ゲスト {{used}} / {{limit}} 人",
+    "guest_limit_full_title": "ゲストの上限に達しています",
+    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。さらに招待するには席を追加するか、アップグレードしてください。",
+    "guest_limit_full_description_no_billing": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
+    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。さらに追加するには席を追加するか、アップグレードしてください。",
     "list_separator": "、",
     "takes_seat": "1 席を使用",
     "frees_seat": "席が空く",
@@ -1712,6 +1711,7 @@
   "layout": {
     "scope": {
       "account": "アカウント · 全デバイスで同期",
+      "all_workspaces": "すべてのワークスペース",
       "device": "このデバイスのみ",
       "device_workspace": "このデバイスのみ · {{name}}",
       "workspace": "{{name}} ワークスペース",
@@ -1752,7 +1752,6 @@
     "agent_label": "エージェント",
     "choose_agent": "エージェントを選択",
     "platform_label": "プラットフォーム",
-    "region_label": "地域",
     "method_label": "接続方法",
     "feishu": "Feishu（中国）",
     "lark": "Lark（国際版）",
@@ -1801,71 +1800,22 @@
     "authorization_expired": "WeChatの認証が失効しました。もう一度スキャンして接続してください。"
   },
   "connected_apps": {
-    "description": "エージェントが外部アプリを操作するアカウントです。許可された操作はすぐに実行されます。",
     "loading": "アプリを読み込み中…",
     "load_failed": "アプリを読み込めませんでした。",
-    "team_title": "チームアカウント",
-    "team_description": "サポート用メールや会社の GitHub など、ワークスペースが所有する共有アカウントです。管理者が接続し、チームアカウントを付与されたエージェントはその名義で操作します。",
-    "team_empty": "チームアカウントはまだありません。",
-    "team_empty_member": "チームアカウントはまだありません。ワークスペース管理者に接続を依頼してください。",
-    "personal_title": "自分のアカウント",
-    "personal_description": "あなた自身のアカウントです。あなたが起動した実行では、「起動した人のアカウント」に設定されたアプリがこれを使います。",
-    "personal_empty": "まだアカウントを接続していません。",
-    "connected_by": "{{name}} が接続",
-    "last_used": "最終使用 {{when}}",
-    "last_used_never": "未使用",
-    "used_by_other": "{{count}} 個のエージェントが使用",
-    "expired": "再接続が必要",
     "reconnect": "再接続",
     "rules": "ルール",
     "activity": "アクティビティ",
     "disconnect": "接続を解除",
-    "catalog_title": "利用できるアプリ",
-    "catalog_label": "メンバーが追加できるアプリ",
-    "catalog_description": "厳選アプリにはレビュー済みの既定ルールがあります。「すべてのアプリ」は Multica で接続できるすべてを含み、Multica が分類できない操作は必ず確認を求めます。カスタムリストでは選んだアプリだけを許可します。",
-    "catalog_all": "すべてのアプリ",
-    "catalog_curated": "厳選のみ",
-    "catalog_custom": "カスタムリスト",
     "toast_connected": "アカウントを接続しました",
     "toast_connect_failed": "接続を完了できませんでした。もう一度お試しください。",
     "toast_disconnected": "接続を解除しました",
     "toast_failed": "問題が発生しました。もう一度お試しください。",
     "add": {
-      "search": "アプリを検索…",
-      "empty": "一致するアプリはありません。",
-      "curated": "厳選",
-      "recommended_team": "通常はチームアカウント",
-      "recommended_personal": "通常は個人アカウント",
-      "connect_team": "チームアカウントを接続",
-      "connect_personal": "自分のアカウントを接続",
-      "connecting": "接続中…",
-      "connected": "接続済み",
-      "connect": "接続",
-      "team_description": "ワークスペース共有のアカウントを接続します。利用するエージェントは、各エージェントの「アプリ」で設定します。",
-      "personal_description": "自分が実行を開始したときに、自分自身の連携アカウントを使用します。"
-    },
-    "disconnect_team": {
-      "title": "チームの {{app}} アカウントの接続を解除しますか？",
-      "description": "チームアカウントを使うエージェントはすぐにアクセスできなくなります。",
-      "agents": "使用中のエージェント",
-      "no_agents": "使用しているエージェントはありません。",
-      "active_tasks": "実行中: {{count}}",
-      "active_autopilots": "有効なオートパイロット: {{count}}",
-      "pending": "取り消される確認待ち: {{count}}",
-      "cancel": "キャンセル",
-      "confirm": "接続を解除"
-    },
-    "disconnect_personal": {
-      "title": "あなたの {{app}} アカウントの接続を解除しますか？",
-      "description": "あなたが起動した実行では使えなくなります。後で再接続できます。",
-      "cancel": "キャンセル",
-      "confirm": "接続を解除"
+      "empty": "一致するアプリはありません。"
     },
     "detail": {
       "team_title": "{{app}} · チームアカウント",
       "personal_title": "{{app}} · 自分のアカウント",
-      "rules_description": "エージェントがこのアカウントでできること。エージェントのレベルはこれをより厳しくすることしかできません。",
-      "rules_read_only": "チームアカウントのルールを変更できるのはワークスペース管理者のみです。",
       "default": "既定: {{policy}}",
       "activity_empty": "まだ呼び出しはありません。",
       "activity_failed": "アクティビティを読み込めませんでした。"
@@ -1904,11 +1854,42 @@
       "pending": "確認待ち",
       "approved": "承認済み",
       "rejected": "却下",
-      "rate_limited": "レート制限"
+      "rate_limited": "レート制限",
+      "quota_exceeded": "月間上限に到達"
     },
     "scopes": {
       "team": "チームアカウント",
       "personal": "開始者のアカウント"
+    },
+    "status": {
+      "connected": "接続済み",
+      "not_connected": "未接続",
+      "needs_reconnecting": "再接続が必要",
+      "requested": "依頼済み"
+    },
+    "owner": {
+      "team": "チームアカウント",
+      "personal": "あなたのアカウント"
+    },
+    "account_row": {
+      "admins_notified": "管理者に通知済み",
+      "withdraw": "取り下げる",
+      "decline": "却下",
+      "toast_declined": "依頼を却下しました。待機中のエージェントはこのアカウントなしで続行します。",
+      "toast_withdrawn": "依頼を取り下げました"
+    },
+    "disclosure": {
+      "title": "{{app}} を接続",
+      "personal_subtitle": "自分のアカウントです。次の画面でアプリにログインします。",
+      "team_subtitle": "ワークスペース全体で共有するチームアカウントです。次の画面でアプリにログインします。",
+      "without_asking": "エージェントが毎回確認せずに実行できること",
+      "logged": "エージェントの呼び出しはすべて、実行元のタスクまたはチャットに記録されます。",
+      "used_by": "{{agents}} が {{app}} を使用しており、このアカウントとして操作します。",
+      "used_by_none": "このアプリを使用しているエージェントはまだありません。エージェントのページから追加できます。",
+      "visibility_personal": "自分が開始した実行でのみ使われます。他のワークスペースでも使えます。",
+      "visibility_team": "チームアカウントを割り当てられたエージェントは、誰が実行を開始してもこのアカウントとして操作します。",
+      "cancel": "キャンセル",
+      "continue": "続ける"
     },
     "levels": {
       "read": "読み取りのみ",
@@ -1945,7 +1926,13 @@
       "connected_resumed": "{{app}} を接続しました。エージェントは中断したところから再開します。",
       "rate_limited": "このアカウントは 1 分あたりの呼び出し上限に達しました。1 分後にもう一度承認してください。",
       "rate_limited_some_other": "{{count}} 件のリクエストが 1 分あたりの上限に達しました。1 分後にもう一度承認してください。",
-      "withdrawn": "このエージェントを使えなくなったため、リクエストは取り下げられました。"
+      "withdrawn": "このエージェントを使えなくなったため、リクエストは取り下げられました。",
+      "title_connect_team": "{{agent}} は {{app}} のアカウントが必要です",
+      "title_member_ask": "{{name}} が {{app}} のチームアカウントを依頼しました",
+      "waiting_for_admin": "管理者を待っています",
+      "team_note": "チームアカウントとして動くすべてのエージェントが使えるようになります。",
+      "admins_notified": "ワークスペースの管理者に受信トレイで通知しました。",
+      "connect_team": "チーム用に接続"
     },
     "tools": {
       "tab": "ツール",
@@ -1963,9 +1950,7 @@
       "cancel": "キャンセル",
       "save": "リストを保存",
       "saved": "アプリリストを保存しました",
-      "edit": "リストを編集",
-      "row_label": "許可するアプリ",
-      "row_description_other": "{{count}} 個のアプリを許可"
+      "edit": "リストを編集"
     },
     "saved_access": {
       "account": "以前の操作制限が引き続きこのアカウントに適用されています。",
@@ -1979,6 +1964,161 @@
       "cancel": "キャンセル",
       "admin_required": "ワークスペース管理者が制限を解除できます。",
       "account_link": "このアカウントには保存済みの操作制限があります。接続済みアプリで解除してください。"
+    },
+    "hub": {
+      "description": "{{workspace}} のエージェントが使えるすべてのアプリと、使用するアカウント。",
+      "tabs": {
+        "in_use": "使用中",
+        "attention": "要対応",
+        "accounts": "アカウント",
+        "all": "すべてのアプリ"
+      },
+      "search": "アプリを検索",
+      "popular": "{{workspace}} で人気",
+      "scope_team": "チームアカウント",
+      "scope_personal": "個人アカウント",
+      "scope_both": "チームと個人のアカウント",
+      "used_by": "{{agents}} が使用中",
+      "wanted_by": "{{agents}} が使用を希望",
+      "members_asked_other": "{{count}} 人のメンバーが依頼",
+      "connect": "接続",
+      "reconnect": "再接続",
+      "ask_admin": "管理者に依頼",
+      "toast_requested": "ワークスペース管理者に {{app}} の接続を依頼しました。",
+      "empty_in_use": "使用中のアプリはまだありません。アプリを設定すると、エージェントが使えるようになります。",
+      "empty_attention": "対応が必要なものはありません。",
+      "no_matches": "検索に一致するアプリはありません。",
+      "unavailable": "このサーバーではアプリを利用できません。",
+      "retry": "再試行",
+      "catalog": "カタログ",
+      "catalog_failed": "アプリカタログを読み込めませんでした。",
+      "category_curated": "おすすめ",
+      "categories_label": "カテゴリ",
+      "connect_oauth": "OAuth でログイン",
+      "connect_key": "API キーを入力",
+      "show_more": "さらに表示",
+      "categories": {
+        "ai_ml": "AI・機械学習",
+        "developer_tools": "開発ツール・DevOps",
+        "data_analytics": "データ・分析",
+        "productivity": "生産性・プロジェクト管理",
+        "collaboration": "コラボレーション・コミュニケーション",
+        "marketing_social": "マーケティング・SNS",
+        "documents": "ドキュメント・ファイル",
+        "sales_support": "営業・カスタマーサポート",
+        "crm": "CRM",
+        "finance": "財務・会計",
+        "workflow_automation": "ワークフロー自動化",
+        "design": "デザイン・クリエイティブ",
+        "ecommerce": "EC",
+        "advertising": "広告",
+        "scheduling": "スケジュール・予約",
+        "entertainment": "エンタメ・メディア",
+        "hr_recruiting": "人事・採用",
+        "education": "教育",
+        "model_context_protocol": "MCP サーバー",
+        "marketing_automation": "マーケティングオートメーション",
+        "email": "メール",
+        "security_identity_tools": "セキュリティ・ID 管理",
+        "forms_surveys": "フォーム・アンケート",
+        "databases": "データベース",
+        "web_scraping_browser": "Web スクレイピング・ブラウザ",
+        "email_newsletters": "メールマガジン",
+        "business_intelligence": "ビジネスインテリジェンス",
+        "ai_web_scraping": "AI Web スクレイピング",
+        "ai_agents": "AI エージェント",
+        "web_search_research": "Web 検索・リサーチ",
+        "ai_sales_tools": "AI 営業ツール",
+        "ai_content_generation": "AI コンテンツ生成",
+        "payment_processing": "決済処理",
+        "server_monitoring": "サーバー監視",
+        "video_audio": "動画・オーディオ",
+        "signatures": "電子署名",
+        "phone_sms": "電話・SMS",
+        "audio_speech": "オーディオ・音声",
+        "ai_chatbots": "AI チャットボット",
+        "ai_document_extraction": "AI ドキュメント抽出",
+        "url_shortener": "短縮 URL",
+        "people_contact_data": "人物・連絡先データ",
+        "notifications": "通知",
+        "event_management": "イベント管理",
+        "places_weather": "場所・天気",
+        "market_data": "市場データ",
+        "it_operations": "IT 運用",
+        "internet_of_things": "IoT",
+        "spreadsheets": "スプレッドシート",
+        "fundraising": "募金・寄付",
+        "website_builders": "Web サイト・アプリ作成",
+        "reviews": "レビュー",
+        "company_data": "企業データ",
+        "ai_meeting_assistants": "AI 会議アシスタント",
+        "bookmark_managers": "ブックマーク管理",
+        "social_creator_data": "SNS・クリエイターデータ",
+        "seo_ai_visibility": "SEO・AI 可視性",
+        "legal_public_records": "法務・公的記録",
+        "ai_safety": "AI 安全・コンプライアンス",
+        "other": "その他"
+      }
+    },
+    "app_page": {
+      "agents_title": "エージェント",
+      "agents_empty": "このワークスペースにはまだエージェントがいません。",
+      "source_label": "{{agent}} が {{app}} で使うアカウント",
+      "source_team": "チームアカウント",
+      "source_personal": "実行を開始した人",
+      "not_using": "{{app}} を使用しない",
+      "enable": "{{agent}} に {{app}} の使用を許可",
+      "team_admin_only": "チームアカウントのアクセスを変更できるのはワークスペース管理者のみです。",
+      "save_failed": "エージェントを更新できませんでした。",
+      "activity_title": "最近のアクティビティ",
+      "activity_empty": "まだ {{app}} を使用したエージェントはありません。",
+      "as_team": "チームアカウントとして",
+      "as_you": "あなたとして",
+      "in_chat": "チャット",
+      "accounts_title": "アカウント",
+      "account_actions": "{{account}}の操作",
+      "capabilities_title": "エージェントができること",
+      "capabilities_note": "毎回確認せずに実行できます。",
+      "accounts_description": "{{workspace}} でエージェントが使える {{app}} のアカウント。",
+      "team_account_hint": "{{workspace}} の全員で共有 · 管理者が接続",
+      "your_account_hint": "あなたが開始した実行でのみ使用",
+      "agents_description": "エージェントごとに、どのアカウントとして動くかを選びます。",
+      "ready_team": "チームアカウントで利用可能",
+      "needs_team": "チームアカウントが必要",
+      "ready_yours": "あなたのアカウントで利用可能",
+      "needs_yours": "あなたのアカウントが必要"
+    },
+    "accounts_page": {
+      "empty": "このワークスペースではまだアカウントを接続していません。",
+      "used_by": "{{agents}} が使用",
+      "team_title": "チームアカウント",
+      "team_description_admin": "ワークスペースの全員で共有します。接続できるのは管理者だけです。",
+      "team_description_member": "管理者が接続します。閲覧と依頼ができます。",
+      "team_empty": "チームアカウントはまだありません。",
+      "yours_title": "あなたのアカウント",
+      "yours_description": "使えるのはあなただけです。エージェントはあなたが開始した実行で使います。",
+      "needed_by": "{{agents}} が必要としています"
+    },
+    "disconnect_dialog": {
+      "title": "{{app}} の接続を解除しますか？",
+      "team_body": "これらのエージェントはこのアカウントとして動きます。次に {{app}} を使う時点で、作業せずに管理者へ依頼します。",
+      "personal_body": "これらのエージェントは、あなたが開始した実行でこのアカウントを使います。次に実行を開始すると、再接続を求められます。",
+      "agents": "使用しているエージェント",
+      "no_agents": "使用しているエージェントはありません。",
+      "running": "実行中 — 停止します",
+      "active_runs_other": "実行中の {{count}} 件が今すぐ停止します。",
+      "impact_failed": "使用しているエージェントを確認できませんでした。",
+      "cancel": "キャンセル",
+      "confirm": "接続を解除"
+    },
+    "team_requests": {
+      "title": "{{app}} のチームアカウントが必要です",
+      "run_waiting": "実行が待機中",
+      "asked": "依頼",
+      "summary": " · 「{{summary}}」",
+      "resumes": "一度接続すればここにある依頼すべてに対応でき、待機中の実行は止まったところから再開します。",
+      "decline_all": "すべて却下",
+      "open_app": "アプリを開く"
     }
   },
   "voice_input": {

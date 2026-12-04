@@ -35,13 +35,13 @@ const (
 	// makes those endpoints answer 404, so clients stop syncing and search
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
-	// DocsV1 gates workspace Docs (MUL-8370) while it is still being tested:
-	// the /api/docs and /api/doc-folders APIs, the Web/Desktop entry points,
-	// and the doc lines in the agent brief. Off by default so a release can
-	// ship the code without launching the feature; FF_DOCS_V1=true turns it on
-	// for a deployment. It is a GLOBAL switch. Turning it off leaves existing
-	// doc rows untouched — they simply become unreachable until it is back on.
-	DocsV1 = "docs_v1"
+	// IssueDescriptionLive lets people and agents edit an issue's description
+	// together in real time (MUL-9778), on the collaboration service Docs use.
+	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
+	// service is configured. It is a GLOBAL switch. Turning it off sends
+	// editors back to saving through the API; sessions already open still
+	// save what was typed.
+	IssueDescriptionLive = "issue_description_live"
 	// DashboardHistory365d offers the 365-day range on the workspace dashboard
 	// (MUL-9490). On by default; FF_DASHBOARD_HISTORY_365D=off hides the range
 	// again if the year-long dashboard queries turn out too slow for a
@@ -68,13 +68,17 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
+	// docsCompat is no longer a release flag: Docs launched for everyone.
+	// Keep publishing the key as enabled so installed desktop clients, which
+	// gate the Docs space on this config decision and default to false, show
+	// it too.
+	docsCompat = "docs_v1"
 )
 
 var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
-	DocsV1,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -97,8 +101,8 @@ func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bo
 	return flags.IsEnabled(ctx, LocalSearchIndex, true)
 }
 
-func DocsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, DocsV1, false)
+func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IssueDescriptionLive, false)
 }
 
 func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -106,7 +110,7 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	out := make(map[string]bool, len(frontendPublicFlags)+5)
+	out := make(map[string]bool, len(frontendPublicFlags)+6)
 	for _, key := range frontendPublicFlags {
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
@@ -115,5 +119,6 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
 	out[projectWorkflowsCompat] = true
+	out[docsCompat] = true
 	return out
 }

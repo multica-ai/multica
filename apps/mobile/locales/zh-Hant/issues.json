@@ -110,6 +110,13 @@
     "squad_failed_with_reason": "評估失敗：{{reason}}",
     "squad_failed": "評估失敗",
     "squad_evaluated": "評估了小隊觸發器",
+    "squad_handoff_to": "交給了 {{name}}",
+    "squad_handoff_human": "請 {{name}} 決定",
+    "squad_handoff_leader": "交回 {{name}}",
+    "squad_handoff_round": "第 {{round}} 輪",
+    "squad_handoff_reason_round_limit": "已來回 {{limit}} 輪",
+    "squad_handoff_reason_daily_limit": "今日交接已達上限",
+    "squad_handoff_reason_run_failed": "執行失敗",
     "commented": "發表了評論"
   },
   "errors": {
@@ -297,6 +304,7 @@
       "agent_error_provider_capacity_or_rate_limit": "觸發限流",
       "agent_error_provider_server_error": "提供商出錯",
       "agent_error_provider_network": "網路錯誤",
+      "agent_error_provider_content_filter": "內容被攔截",
       "agent_error_process_failure": "程序崩潰",
       "agent_error_empty_or_unparseable_output": "無可用輸出",
       "agent_error_agent_timeout": "AI 代理超時",

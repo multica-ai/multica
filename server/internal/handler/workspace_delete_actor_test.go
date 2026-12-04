@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// An agent task token and a cloud node PAT both authenticate as their owner,
+// An agent task token authenticates as its owner,
 // so the owner-role check alone would let a running agent delete its owner's
 // whole workspace. Deleting a workspace takes every issue, doc and agent with
 // it, and doc deletion is already human-only.
@@ -37,7 +37,7 @@ VALUES ($1, $2, 'owner')
 		t.Fatalf("create owner member: %v", err)
 	}
 
-	for _, source := range []string{"task_token", "cloud_pat"} {
+	for _, source := range []string{"task_token"} {
 		t.Run(source, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			req := withURLParam(newRequest("DELETE", "/api/workspaces/"+wsID, nil), "id", wsID)

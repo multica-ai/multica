@@ -54,6 +54,9 @@
   },
   "attachment": {
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
+    "preparing_download": "ファイルを準備中…",
+    "download_ready": "{{filename}} の準備ができました",
+    "save_file": "保存",
     "copy_contents": "内容をコピー",
     "contents_copied": "内容をコピーしました",
     "copy_failed": "内容をコピーできませんでした",
@@ -64,6 +67,7 @@
     "preview_too_large": "ファイルが大きすぎてプレビューできません。ダウンロードしてください。",
     "preview_unsupported": "このファイル形式はプレビューできません。",
     "close": "閉じる",
+    "back": "戻る",
     "open_in_new_tab": "新しいタブで開く",
     "remove": "添付ファイルを削除",
     "previous": "前へ",
@@ -118,8 +122,6 @@
     "html_preview": "HTML プレビュー",
     "close_preview": "閉じる",
     "copy_code": "コードをコピー",
-    "show_preview": "プレビューを表示",
-    "show_source": "ソースを表示",
     "fullscreen": "全画面"
   },
   "dynamic_block": {
@@ -133,7 +135,10 @@
     "error_mermaid": "この図を描画できませんでした",
     "error_at_line": "{{message}}（{{line}} 行目）",
     "view_source": "ソースを表示",
-    "copy_error": "エラーをコピー"
+    "copy_error": "エラーをコピー",
+    "title": "タイトル",
+    "rename": "名前を変更",
+    "add_title": "タイトルを追加"
   },
   "file_card": {
     "uploading": "{{filename}} をアップロード中"
@@ -143,7 +148,6 @@
     "in_progress": "アップロード中…",
     "interrupted": "アップロードが中断されました—ファイルは保存されていません。もう一度添付してください。",
     "remove": "削除",
-    "uploading_label": "{{filename}} をアップロード中…",
     "failed_label": "{{filename}} をアップロードできませんでした"
   },
   "title_editor": {
@@ -254,5 +258,9 @@
     "turn_into": "変換",
     "duplicate": "複製",
     "delete": "削除"
+  },
+  "plain_text": {
+    "notice": "長すぎるため、プレーンテキストで表示しています。",
+    "download": ".txt でダウンロード"
   }
 }
