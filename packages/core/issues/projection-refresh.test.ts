@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { focusManager, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
+import { focusManager, InfiniteQueryObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import {
   COALESCED_REFRESH_WINDOW_MS,
   discardCoalescedRefreshes,
@@ -205,6 +205,55 @@ describe("coalesced refresh of issue projections", () => {
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     expect(qc.getQueryState(facetsKey)?.isInvalidated).toBe(true);
     expect(qc.getQueryState(otherKey)?.isInvalidated).toBe(false);
+  });
+
+  describe("a view with more groups than one page", () => {
+    const groupsKey = issueKeys.tableGroups(WS_ID, spec, { kind: "status" });
+
+    /** A loaded first page of groups whose count is `count` at request time. */
+    async function observeGroups(next: { count: number; pageDelay?: number }) {
+      const fn = vi.fn(async ({ pageParam }: { pageParam: number }) => {
+        if (pageParam > 0 && next.pageDelay) await new Promise((resolve) => setTimeout(resolve, next.pageDelay));
+        return { page: pageParam, count: next.count };
+      });
+      const observer = new InfiniteQueryObserver(qc, {
+        queryKey: groupsKey,
+        queryFn: fn,
+        initialPageParam: 0,
+        getNextPageParam: (last: { page: number }) => last.page + 1,
+      });
+      unsubscribes.push(observer.subscribe(() => {}));
+      await vi.advanceTimersByTimeAsync(0);
+      fn.mockClear();
+      return { fn, observer };
+    }
+
+    it("still refreshes the shown pages when the next page loads after a write", async () => {
+      const next = { count: 0 };
+      const groups = await observeGroups(next);
+      next.count = 1;
+      onIssueCreated(qc, WS_ID, issue("g1"));
+      await vi.advanceTimersByTimeAsync(100);
+      await groups.observer.fetchNextPage();
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      const pages = groups.observer.getCurrentResult().data?.pages;
+      expect(pages).toEqual([{ page: 0, count: 1 }, { page: 1, count: 1 }]);
+    });
+
+    it("lets a next page in flight land, then refreshes every page", async () => {
+      const next = { count: 0, pageDelay: 1_500 };
+      const groups = await observeGroups(next);
+      void groups.observer.fetchNextPage();
+      await vi.advanceTimersByTimeAsync(100);
+      next.count = 1;
+      onIssueCreated(qc, WS_ID, issue("g2"));
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      // The page load is not cancelled by the refresh that came due.
+      expect(groups.fn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2 + next.pageDelay);
+      const pages = groups.observer.getCurrentResult().data?.pages;
+      expect(pages).toEqual([{ page: 0, count: 1 }, { page: 1, count: 1 }]);
+    });
   });
 
   it("drops queued refreshes when discarded", async () => {

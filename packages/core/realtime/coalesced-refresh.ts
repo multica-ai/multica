@@ -20,7 +20,10 @@ import { holdSyncCauses, runWithSyncCauses, type SyncCauses } from "../api/realt
  * A request that began before a query's latest mark cannot answer that mark,
  * so the refetch cancels and restarts it. A request that began after the mark
  * (a first load, this client's own refresh, a focus refetch) already answers
- * it, so the refetch leaves that query alone.
+ * it, so the refetch leaves that query alone. Loading the next page of an
+ * infinite query answers nothing (the pages already shown stay as they
+ * were); a query loading its next page is left to finish and refreshed in
+ * the next batch.
  *
  * This client's own committed writes call {@link flushCoalescedRefresh} to
  * refetch what they marked without waiting for the window.
@@ -53,7 +56,9 @@ function stateOf(qc: QueryClient): ClientState {
   if (existing) return existing;
   const state: ClientState = { batches: new Map(), requestStarts: new Map() };
   qc.getQueryCache().subscribe((event) => {
-    if (event.type === "updated" && event.action.type === "fetch") {
+    // Loading the next page of an infinite query (more groups) requests only
+    // that page, so it does not answer a mark on the pages already shown.
+    if (event.type === "updated" && event.action.type === "fetch" && !event.action.meta?.fetchMore) {
       state.requestStarts.set(event.query.queryHash, ++sequence);
     } else if (event.type === "removed") {
       state.requestStarts.delete(event.query.queryHash);
@@ -61,6 +66,10 @@ function stateOf(qc: QueryClient): ClientState {
   });
   states.set(qc, state);
   return state;
+}
+
+function isLoadingMore(query: Query) {
+  return query.state.fetchStatus !== "idle" && !!query.state.fetchMeta?.fetchMore;
 }
 
 function schedule(qc: QueryClient, state: ClientState, wsId: string, batch: Batch) {
@@ -85,13 +94,32 @@ async function flush(qc: QueryClient, state: ClientState, wsId: string, batch: B
     const markedAt = marks.get(query.queryHash);
     return markedAt !== undefined && (state.requestStarts.get(query.queryHash) ?? 0) < markedAt;
   };
-  if (!qc.getQueryCache().getAll().some(unanswered)) return;
+  const targets = new Set<string>();
+  let carried = false;
+  for (const query of qc.getQueryCache().getAll()) {
+    if (!unanswered(query)) continue;
+    if (isLoadingMore(query)) {
+      // Cancelling would drop the page being loaded, and a refetch now would
+      // join it. Let it land and refresh the query in the next batch.
+      const markedAt = marks.get(query.queryHash)!;
+      if ((batch.marks.get(query.queryHash) ?? 0) < markedAt) batch.marks.set(query.queryHash, markedAt);
+      carried = true;
+    } else {
+      targets.add(query.queryHash);
+    }
+  }
+  if (carried) runWithSyncCauses(causes, () => { batch.causes = holdSyncCauses(batch.causes); });
+  if (targets.size === 0) {
+    schedule(qc, state, wsId, batch);
+    return;
+  }
+  // A request that started while the cancel settled (a focus refetch on
+  // show) answers its mark; do not cancel it in turn.
+  const due = (query: Query) => targets.has(query.queryHash) && unanswered(query) && !isLoadingMore(query);
   batch.flushing += 1;
   try {
-    await qc.cancelQueries({ predicate: unanswered });
-    // A request that started while the cancel settled (a focus refetch on
-    // show) answers its mark; do not cancel it in turn.
-    await runWithSyncCauses(causes, () => qc.invalidateQueries({ predicate: unanswered }));
+    await qc.cancelQueries({ predicate: due });
+    await runWithSyncCauses(causes, () => qc.invalidateQueries({ predicate: due }));
   } finally {
     batch.flushing -= 1;
     if (state.batches.get(wsId) === batch) schedule(qc, state, wsId, batch);
