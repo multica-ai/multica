@@ -157,3 +157,26 @@ func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]a
 		}
 	}
 }
+
+// reportBlockedMentions names every @agent / @squad mention the comment could
+// not start. The comment is saved either way, and --output table prints no
+// body, so without this line an agent's hand-off can stall unnoticed.
+// Steered targets are already reported by reportSteerOutcomes.
+func reportBlockedMentions(w io.Writer, steerTargets []steerTarget, result map[string]any) {
+	steered := make(map[string]bool, len(steerTargets))
+	for _, target := range steerTargets {
+		steered[target.AgentID] = true
+	}
+	outcomes, _ := result["trigger_outcomes"].([]any)
+	for _, raw := range outcomes {
+		outcome, ok := raw.(map[string]any)
+		if !ok || strVal(outcome, "status") != "blocked" {
+			continue
+		}
+		targetType, targetID := strVal(outcome, "target_type"), strVal(outcome, "target_id")
+		if targetType == "agent" && steered[targetID] {
+			continue
+		}
+		fmt.Fprintf(w, "Mention not triggered: %s %s was blocked (%s).\n", targetType, targetID, strVal(outcome, "reason_code"))
+	}
+}
