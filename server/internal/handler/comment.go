@@ -710,7 +710,9 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 	issue := args.Issue
 
 	// Thread-scoped read. Server resolves the anchor → root via recursive
-	// CTE, so we don't have to assume two-layer flat threads here.
+	// CTE, so we don't have to assume two-layer flat threads here. It stays
+	// on primary: `multica issue comment update` takes its expected revision
+	// from this read, and a lagging replica would hand it a stale one.
 	if args.ThreadAnchor != "" {
 		anchor, err := util.ParseUUID(args.ThreadAnchor)
 		if err != nil {
