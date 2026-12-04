@@ -38,6 +38,9 @@ var (
 	BusinessAgentTasks               = Business{label: "agent_tasks"}
 	BusinessAgentTaskUsage           = Business{label: "agent_task_usage"}
 	BusinessChatSessionList          = Business{label: "chat_session_list"}
+	BusinessIssueList                = Business{label: "issue_list"}
+	BusinessIssueTableFacets         = Business{label: "issue_table_facets"}
+	BusinessIssueSearch              = Business{label: "issue_search"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
@@ -93,13 +96,15 @@ type Recorder interface {
 
 // Selector keeps primary as the safe default. Existing handlers continue to
 // use their primary *db.Queries directly; an eventual-consistency read must
-// explicitly use Read or ReadTx, which own replica selection, fallback, and
-// recovery.
+// explicitly use Read, ReadTx, or ReadRaw, which own replica selection,
+// fallback, and recovery.
 type Selector struct {
 	primary *db.Queries
-	// replica and replicaTx wrap the same pool; both are nil without one.
+	// replica, replicaTx, and replicaDB wrap the same pool; all are nil
+	// without one.
 	replica   *db.Queries
 	replicaTx TxStarter
+	replicaDB db.DBTX
 	recorder  Recorder
 	logger    *slog.Logger
 	now       func() time.Time
@@ -149,6 +154,7 @@ func newSelector(primary *db.Queries, replica ReplicaPool, recorder Recorder, lo
 	if replica != nil {
 		selector.replica = db.New(replica)
 		selector.replicaTx = replica
+		selector.replicaDB = replica
 	}
 	return selector
 }
@@ -181,6 +187,21 @@ func ReadTx[T any](
 	query func(context.Context, TxStarter) (T, error),
 ) (T, error) {
 	return read(ctx, selector, business, consistency, primary, selector.replicaTx, query)
+}
+
+// ReadRaw routes like Read for hand-written SQL that the generated queries do
+// not cover. The callback runs its statements on the handle it is handed: the
+// replica pool, or primary. The selector does not own a raw primary handle, so
+// the caller passes it.
+func ReadRaw[T any](
+	ctx context.Context,
+	selector *Selector,
+	business Business,
+	consistency Consistency,
+	primary db.DBTX,
+	query func(context.Context, db.DBTX) (T, error),
+) (T, error) {
+	return read(ctx, selector, business, consistency, primary, selector.replicaDB, query)
 }
 
 func read[DB, T any](

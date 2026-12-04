@@ -55,8 +55,8 @@ func TestNewKeepsPrimaryHandleAndWrapsReplicaPool(t *testing.T) {
 	if selector.primary != primary {
 		t.Fatal("New replaced the provided primary handle")
 	}
-	if selector.replica == nil || selector.replicaTx != TxStarter(replica) {
-		t.Fatalf("replica = %#v, replicaTx = %#v; want both on the replica pool", selector.replica, selector.replicaTx)
+	if selector.replica == nil || selector.replicaTx != TxStarter(replica) || selector.replicaDB != db.DBTX(replica) {
+		t.Fatalf("replica = %#v, replicaTx = %#v, replicaDB = %#v; want all on the replica pool", selector.replica, selector.replicaTx, selector.replicaDB)
 	}
 }
 
@@ -91,6 +91,40 @@ func TestReadTxWithoutReplicaUsesCallerPrimary(t *testing.T) {
 		})
 	if err != nil || got != TxStarter(primary) {
 		t.Fatalf("ReadTx = %#v, %v; want the caller's primary", got, err)
+	}
+}
+
+func TestReadRawRunsOnReplicaAndFallsBackToCallerPrimary(t *testing.T) {
+	selector, _, _, recorder := testSelector()
+	primary := &fakePool{}
+	var calls []db.DBTX
+	got, err := ReadRaw(context.Background(), selector, testBusiness, EventualConsistency, primary,
+		func(_ context.Context, q db.DBTX) (string, error) {
+			calls = append(calls, q)
+			if q == selector.replicaDB {
+				return "", &pgconn.PgError{Code: "08006", Message: "connection failure"}
+			}
+			return "primary result", nil
+		})
+	if err != nil || got != "primary result" {
+		t.Fatalf("ReadRaw = %q, %v; want primary result", got, err)
+	}
+	if len(calls) != 2 || calls[0] != selector.replicaDB || calls[1] != db.DBTX(primary) {
+		t.Fatalf("calls = %#v, want replica pool then the caller's primary", calls)
+	}
+	if len(recorder.routes) != 2 || recorder.routes[0].role != RoleReplica || recorder.routes[1].reason != ReasonConnectionFailed {
+		t.Fatalf("routes = %#v, want replica then connection-failed primary", recorder.routes)
+	}
+}
+
+func TestReadRawWithoutReplicaUsesCallerPrimary(t *testing.T) {
+	primary := &fakePool{}
+	got, err := ReadRaw(context.Background(), NewPrimaryOnly(&db.Queries{}), testBusiness, EventualConsistency, primary,
+		func(_ context.Context, q db.DBTX) (db.DBTX, error) {
+			return q, nil
+		})
+	if err != nil || got != db.DBTX(primary) {
+		t.Fatalf("ReadRaw = %#v, %v; want the caller's primary", got, err)
 	}
 }
 
