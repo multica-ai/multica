@@ -457,6 +457,7 @@
   },
   "peek": {
     "panel_label": "Issue preview",
+    "resize": "Resize issue preview",
     "previous": "Previous issue",
     "next": "Next issue",
     "open_full_page": "Open full page",

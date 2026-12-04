@@ -1534,6 +1534,7 @@
   },
   "peek": {
     "panel_label": "Vista previa de la tarea",
+    "resize": "Cambiar el tamaño de la vista previa de la tarea",
     "previous": "Tarea anterior",
     "next": "Tarea siguiente",
     "open_full_page": "Abrir página completa",

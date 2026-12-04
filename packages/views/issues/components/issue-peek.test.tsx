@@ -198,6 +198,21 @@ describe("IssuePeekHost", () => {
     ).toBeTruthy();
   });
 
+  it("resizes the peek from its left edge with the keyboard", () => {
+    renderHost();
+    openCard("i-1");
+
+    const peek = panel()!;
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("520px");
+
+    const resize = screen.getByRole("button", { name: "Resize issue preview" });
+    fireEvent.keyDown(resize, { key: "ArrowLeft" });
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("552px");
+
+    fireEvent.keyDown(resize, { key: "ArrowRight" });
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("520px");
+  });
+
   it("opens issue links in the side peek, without a dialog or backdrop", () => {
     renderLinkedHost();
     expect(screen.queryByRole("dialog")).toBeNull();

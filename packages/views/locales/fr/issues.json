@@ -457,6 +457,7 @@
   },
   "peek": {
     "panel_label": "Aperçu de la tâche",
+    "resize": "Redimensionner l’aperçu de la tâche",
     "previous": "Tâche précédente",
     "next": "Tâche suivante",
     "open_full_page": "Ouvrir la page complète",

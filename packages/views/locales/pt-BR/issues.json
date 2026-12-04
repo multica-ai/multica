@@ -457,6 +457,7 @@
   },
   "peek": {
     "panel_label": "Prévia da tarefa",
+    "resize": "Redimensionar a prévia da tarefa",
     "previous": "Tarefa anterior",
     "next": "Próxima tarefa",
     "open_full_page": "Abrir página completa",
