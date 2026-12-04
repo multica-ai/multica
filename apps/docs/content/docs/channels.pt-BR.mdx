@@ -21,6 +21,7 @@ Feishu/Lark, Slack, DingTalk, WeCom, Telegram e WeChat estão disponíveis. O We
 | Listar comandos | `/help` | `@Multica /help` | `/help` | `/help` | `/help` | `/help` |
 | Iniciar um novo Chat | `/new [message]` | DM: `/new [message]`; canal/thread: `@Multica /new [message]` | `/new [message]` | `/new [message]` | `/new [message]` | `/new [message]` |
 | Limpar o contexto do Chat atual | `/clear [message]` | DM: `/clear [message]`; canal/thread: `@Multica /clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` |
+| Acompanhar uma tarefa ou um projeto em um grupo | `/subscribe issue <tarefa>`, `/subscribe project <projeto>`, `/unsubscribe …` | `@Multica /subscribe issue <tarefa>`, `@Multica /subscribe project <projeto>`, `@Multica /unsubscribe …` | `/subscribe issue <tarefa>`, `/subscribe project <projeto>`, `/unsubscribe …` | Não suportado | `/subscribe issue <tarefa>`, `/subscribe project <projeto>`, `/unsubscribe …` | Não suportado |
 | Conexão | Conexão longa da plataforma | Socket Mode | Modo Stream | Conexão longa da plataforma | Long polling via `getUpdates` | Long polling via iLink |
 
 No momento, novas conexões estão abertas apenas para o Feishu da China continental; conexões internacionais existentes do Lark continuam funcionando e ainda podem ser gerenciadas.
@@ -64,6 +65,12 @@ Envie `/help` em uma DM (no Slack, use `@Multica /help`), ou mencione o bot com 
 `/clear` mantém o Chat atual do Multica, mas inicia um novo contexto visível para o agente. O histórico completo do Chat continua disponível no Multica, enquanto o agente não consegue recuperar mensagens anteriores ao limite. `/clear <message>` usa a mensagem como o primeiro turno no novo contexto; um `/clear` sozinho se aplica à próxima mensagem real.
 
 No Slack, `/new` e `/clear` são comandos de barra nativos em uma DM. O payload de um comando de barra nativo não identifica uma thread de canal, portanto use `@Multica /new [message]` ou `@Multica /clear [message]` dentro da thread desejada.
+
+## Acompanhar tarefas e projetos em um grupo
+
+Um grupo pode acompanhar uma tarefa ou um projeto, e as atualizações são publicadas nele, cada uma com um link para o Multica. Para uma tarefa, isso inclui mudanças de status, mudanças de responsável e novos comentários; para um projeto, o mesmo para cada uma das suas tarefas, além das novas tarefas. Mencione o bot com `@` seguido de `/subscribe issue <tarefa>` ou `/subscribe project <projeto>` para começar, e de `/unsubscribe issue …` ou `/unsubscribe project …` para parar. `<tarefa>` é a chave da tarefa (`ABC-123`), o número dela ou o link no Multica; `<projeto>` é o nome do projeto ou o link no Multica. Para uma tarefa, `/subscribe <tarefa>` sem `issue` também funciona. Um `/issue` enviado em um grupo faz esse grupo acompanhar a nova tarefa, e a confirmação avisa isso. O comando de barra nativo `/issue` do Slack não faz isso; use `@Multica /subscribe` nele. Uma conversa que acompanha uma tarefa e também o projeto dela recebe cada atualização uma única vez.
+
+As atualizações chegam à thread ou ao tópico em que a assinatura foi feita; caso contrário, ao grupo. No Feishu/Lark, o bot responde a esses comandos em um tópico sob a mensagem do comando, abrindo um se necessário, e as atualizações também chegam a esse tópico. Já um projeto acompanhado ganha um tópico por tarefa: a primeira atualização de cada tarefa abre um novo tópico no grupo, e as atualizações seguintes dessa tarefa chegam lá. `/unsubscribe issue` dentro desse tópico para apenas aquela tarefa. Você só pode inscrever uma conversa em uma tarefa ou um projeto que você consegue ver. Em um projeto privado, todos no grupo passam a receber as atualizações, inclusive pessoas de fora do projeto. Se o membro que criou a assinatura perder o acesso, essas atualizações param. Qualquer pessoa do grupo ainda pode usar `/unsubscribe`. Em uma DM, acompanhe a tarefa ou o projeto no Multica para receber as atualizações na sua [caixa de entrada](/inbox).
 
 ## Isolamento de sessões
 
