@@ -41,6 +41,8 @@ var (
 	BusinessIssueList                = Business{label: "issue_list"}
 	BusinessIssueTableFacets         = Business{label: "issue_table_facets"}
 	BusinessIssueSearch              = Business{label: "issue_search"}
+	BusinessArchivedInboxPage        = Business{label: "archived_inbox_page"}
+	BusinessTaskSupplementMetadata   = Business{label: "task_supplement_metadata"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
