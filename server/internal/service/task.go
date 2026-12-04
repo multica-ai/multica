@@ -1562,6 +1562,119 @@ func (s *TaskService) EnqueueTaskForSquadLeaderWithHandoff(ctx context.Context, 
 	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, handoffNote, actorUserID, pgtype.UUID{}, OriginDerived)
 }
 
+// resolveWebhookCommentAttribution resolves audit-only attribution for a run
+// triggered by an external webhook event (such as a GitHub PR review comment).
+// OriginatorUserID stays NULL so TaskRun.CapRole caps the task token at member
+// role (MUL-10286) and ActsAs/Trigger never impersonate a workspace member.
+func (s *TaskService) resolveWebhookCommentAttribution(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agent db.Agent) (attribution.Result, error) {
+	provenance := s.attributionForIssueTask(ctx, issue, triggerCommentID, attribution.SourceDelegation, pgtype.UUID{})
+	attr := attribution.Result{
+		EvidenceKind: attribution.EvidenceComment,
+		EvidenceRefID: triggerCommentID,
+	}
+	if provenance.AccountableUserID.Valid {
+		attr.AccountableUserID = provenance.AccountableUserID
+		attr.Source = attribution.SourceDelegation
+		attr.RuleVersionID = provenance.RuleVersionID
+		attr.DelegatedFromTaskID = provenance.DelegatedFromTaskID
+	} else {
+		attr.Source = attribution.SourceUnattributed
+	}
+	attr, err := s.applyAttributionFallback(ctx, attr, agent)
+	if err != nil {
+		return attribution.Result{}, err
+	}
+	attr.UserID = pgtype.UUID{}
+	return attr, nil
+}
+
+// CanEnqueueWebhookComment reports whether a webhook-triggered comment run for
+// (issue, agent) satisfies attribution and private-project access gates.
+func (s *TaskService) CanEnqueueWebhookComment(ctx context.Context, issue db.Issue, agent db.Agent) error {
+	if s == nil {
+		return nil
+	}
+	attr, err := s.resolveWebhookCommentAttribution(ctx, issue, pgtype.UUID{}, agent)
+	if err != nil {
+		return err
+	}
+	return s.guardRunProjectAccess(ctx, issue, agent, pgtype.UUID{}, attr.AccountableUserID)
+}
+
+// EnqueueTaskForWebhookComment enqueues an agent or squad-leader run triggered
+// by an external webhook comment. Because no workspace member triggered the
+// run, originator_user_id is left NULL (capping task-token authority at member
+// role per MUL-10286) while accountable_user_id preserves issue provenance for
+// audit and private-project checks.
+func (s *TaskService) EnqueueTaskForWebhookComment(ctx context.Context, issue db.Issue, agentID pgtype.UUID, squadID pgtype.UUID, triggerCommentID pgtype.UUID) (db.AgentTaskQueue, error) {
+	if err := guardIssueNotInTriage(ctx, s.Queries, issue.ID, OriginDerived); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	agent, err := s.Queries.GetAgent(ctx, agentID)
+	if err != nil {
+		slog.Error("webhook comment task enqueue failed: agent not found", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "error", err)
+		return db.AgentTaskQueue{}, fmt.Errorf("load agent: %w", err)
+	}
+	if agent.ArchivedAt.Valid {
+		return db.AgentTaskQueue{}, fmt.Errorf("agent is archived")
+	}
+	if !agent.RuntimeID.Valid {
+		return db.AgentTaskQueue{}, fmt.Errorf("agent has no runtime")
+	}
+	attr, err := s.resolveWebhookCommentAttribution(ctx, issue, triggerCommentID, agent)
+	if err != nil {
+		slog.Warn("webhook comment task enqueue refused: attribution fail-closed", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID))
+		return db.AgentTaskQueue{}, err
+	}
+	if err := s.guardRunProjectAccess(ctx, issue, agent, pgtype.UUID{}, attr.AccountableUserID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, pgtype.UUID{}, agent)
+	if err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
+	isLeader := squadID.Valid
+	params := db.CreateAgentTaskParams{
+		ID:                   dbid.NewV7(),
+		AgentID:              agentID,
+		RuntimeID:            agent.RuntimeID,
+		IssueID:              issue.ID,
+		Priority:             priorityToInt(issue.Priority),
+		TriggerCommentID:     triggerCommentID,
+		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
+		IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
+		SquadID:              squadID,
+		UsageSquadID:         resolvedSquadID,
+		OriginatorUserID:     pgtype.UUID{},
+		AccountableUserID:    attr.AccountableUserID,
+		RuleVersionID:        attr.RuleVersionID,
+		FreshRerun:           pgtype.Bool{Bool: false, Valid: true},
+		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
+		OriginatorSource:     attrSource,
+		DelegatedFromTaskID:  attrDelegatedFrom,
+		TriggerEvidenceKind:  attrEvidenceKind,
+		TriggerEvidenceRefID: attrEvidenceRef,
+		HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
+	}
+	task, err := s.createIssueTaskWithBlockerRelease(ctx, OriginDerived, func(q *db.Queries) (db.AgentTaskQueue, error) {
+		return q.CreateAgentTask(ctx, params)
+	})
+	if err != nil {
+		if errors.Is(err, ErrDuplicatePendingTask) || isDuplicatePendingTaskErr(err) {
+			return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+		}
+		slog.Error("webhook comment task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "error", err)
+		return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
+	}
+	slog.Info("webhook comment task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	s.NotifyTaskEnqueued(ctx, task)
+	return task, nil
+}
+
 func (s *TaskService) enqueueMentionTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, origin, false, false)
 }
