@@ -120,9 +120,13 @@ func TestRenderDingTalkChatRecord_RichTextEntries(t *testing.T) {
 			{"msgType": "picture", "downloadCode": "real"},
 		}},
 		{"senderId": "b", "msgType": "richText", "richText": []map[string]any{}},
+		{"senderId": "c", "msgType": "richText", "richText": []map[string]any{
+			{"msgType": "picture", "pictureDownloadCode": "only-picture-code"},
+			{"msgType": "text", "content": "after"},
+		}},
 	}
 	text, media := renderDingTalkChatRecord(chatRecordPayload(t, entries, []string{"Alice:typed [Image] here"}, true))
-	want := "Alice: typed [Image] here\n\nAlice: caption\n[Image unavailable]\n[Image]\n\n[Message not provided by DingTalk]"
+	want := "Alice: typed [Image] here\n\nAlice: caption\n[Image unavailable]\n[Image]\n\n[Message not provided by DingTalk]\n\n[Image unavailable]\nafter"
 	if text != want {
 		t.Fatalf("record = %q, want %q", text, want)
 	}

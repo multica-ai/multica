@@ -1081,8 +1081,10 @@ func TestInboundFromCallback_RichTextUnavailablePicture(t *testing.T) {
 		{name: "text after", items: p + `,{"text":"after"}`, text: "[Image unavailable]\nafter", command: "after", msgType: channel.MsgTypeText},
 		{name: "/clear with body", items: `{"text":"/clear look"},` + p, text: "look\n[Image unavailable]", command: "/clear look", msgType: channel.MsgTypeText, forceFresh: true, current: "/clear look\n[Image unavailable]"},
 		{name: "/new with both", items: `{"text":"/new"},` + p + `,` + v("dl-1"), text: "[Image unavailable]\n[Image]", command: "/new", msgType: channel.MsgTypeImage, media: []string{"dl-1@0"}, current: "/new\n[Image unavailable]\n[Image]"},
-		// A bare command stays bare: the Router resets the session and starts no turn.
+		// A bare command stays bare: the Router resets the session or starts the
+		// new chat, and creates no turn.
 		{name: "bare /clear", items: `{"text":"/clear"},` + p, text: "/clear\n[Image unavailable]", command: "/clear", msgType: channel.MsgTypeText},
+		{name: "bare /new", items: `{"text":"/new"},` + p, text: "/new\n[Image unavailable]", command: "/new", msgType: channel.MsgTypeText},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cb := textCallback(convTypeP2P, false)
