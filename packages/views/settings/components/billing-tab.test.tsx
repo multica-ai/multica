@@ -1484,6 +1484,11 @@ describe("BillingTab", () => {
     expect(screen.getByText("$2.50")).toBeInTheDocument();
     expect(screen.getByText("$60.00")).toBeInTheDocument();
     expect(
+      screen.getByText(
+        "The renewal bills only the seats members and pending invitations hold then; seats nobody holds are not renewed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("button", { name: "Add 1 seat" }),
     ).toBeInTheDocument();
 
