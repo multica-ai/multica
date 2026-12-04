@@ -460,7 +460,9 @@
     "previous": "Tâche précédente",
     "next": "Tâche suivante",
     "open_full_page": "Ouvrir la page complète",
-    "close": "Fermer l'aperçu"
+    "close": "Fermer l'aperçu",
+    "open": "Aperçu",
+    "click_key": "Clic"
   },
   "detail": {
     "metadata_close": "Fermer les métadonnées",

@@ -37,6 +37,8 @@ type Row =
 const action = (id: ShortcutActionId): Row => ({ kind: "action", id });
 const fixed = (id: FixedRowId, ...shortcuts: ShortcutChord[]): Row => ({ kind: "fixed", id, shortcuts });
 const key = createShortcutChord;
+/** A mouse click in a fixed row, shown with the localized word. */
+const CLICK_KEY = "Click";
 
 /**
  * What the sheet lists, in its default order. Bindings come from the registry
@@ -106,7 +108,7 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       fixed("list_move", key("J"), key("K")),
       fixed("list_columns", key("Left"), key("Right")),
       fixed("list_open", key("Enter")),
-      fixed("list_peek", key("Space")),
+      fixed("list_peek", key("Space"), key(CLICK_KEY, { shift: true })),
       fixed("list_select", key("X")),
       fixed("list_extend", key("Up", { shift: true }), key("Down", { shift: true })),
       fixed("list_select_all", key("A", { primary: true })),
@@ -144,6 +146,7 @@ export function KeyboardShortcutsModal({
   onOpenChangeComplete?: (open: boolean) => void;
 }) {
   const { t } = useT("settings");
+  const { t: tIssues } = useT("issues");
   const [query, setQuery] = useState("");
   const overrides = useShortcutStore((state) => state.overrides);
   const current = useCurrentGroups();
@@ -156,6 +159,7 @@ export function KeyboardShortcutsModal({
         ? t(($) => $.shortcuts.actions[row.id].label)
         : t(($) => $.shortcuts.cheatsheet.rows[row.id]);
     const needle = query.trim().toLocaleLowerCase();
+    const click = tIssues(($) => $.peek.click_key);
     const ordered = [
       ...[...current].flatMap((id) => GROUPS.filter((group) => group.id === id)),
       ...GROUPS.filter((group) => !current.has(group.id)),
@@ -166,7 +170,9 @@ export function KeyboardShortcutsModal({
         rows: group.rows.flatMap((row) => {
           if (row.kind === "action" && !isShortcutActionAvailable(row.id, guest)) return [];
           const shortcuts =
-            row.kind === "action" ? [resolveShortcut(overrides, row.id)].filter((s) => s !== null) : row.shortcuts;
+            row.kind === "action"
+              ? [resolveShortcut(overrides, row.id)].filter((s) => s !== null)
+              : row.shortcuts.map((s) => (s.key === CLICK_KEY ? { ...s, key: click } : s));
           if (shortcuts.length === 0) return [];
           const label = labelOf(row);
           if (needle && !label.toLocaleLowerCase().includes(needle)) return [];
@@ -174,7 +180,7 @@ export function KeyboardShortcutsModal({
         }),
       }))
       .filter((group) => group.rows.length > 0);
-  }, [current, guest, overrides, query, t]);
+  }, [current, guest, overrides, query, t, tIssues]);
 
   const then = t(($) => $.shortcuts.then);
 

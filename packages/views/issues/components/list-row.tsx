@@ -27,6 +27,7 @@ import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
+import { IssuePeekButton } from "./issue-peek-button";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { CURSOR_ROW_CLASS, useIsIssueCursor } from "../surface/issue-cursor";
 import {
@@ -206,6 +207,10 @@ function ListRowContent({
                 ))}
               </span>
             )}
+            <IssuePeekButton
+              issueId={issue.id}
+              className="[@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:group-data-[peeked]/row:opacity-100"
+            />
           </span>
           {showProject && (
             <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground max-w-[140px]">

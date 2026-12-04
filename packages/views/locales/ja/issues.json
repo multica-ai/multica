@@ -452,7 +452,9 @@
     "previous": "前のタスク",
     "next": "次のタスク",
     "open_full_page": "ページ全体で開く",
-    "close": "プレビューを閉じる"
+    "close": "プレビューを閉じる",
+    "open": "プレビュー",
+    "click_key": "クリック"
   },
   "detail": {
     "metadata_close": "メタデータを閉じる",
