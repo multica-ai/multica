@@ -59,6 +59,12 @@ export function useSettingsSearchIndex(
         title: t(($) => $.account.profile_description_label),
         description: t(($) => $.account.profile_description_hint),
       },
+      {
+        tab: "profile",
+        anchor: "delete-account",
+        title: t(($) => $.account.delete.title),
+        description: t(($) => $.account.delete.description),
+      },
       { tab: "preferences", anchor: "language", title: t(($) => $.preferences.language.title) },
       {
         tab: "preferences",

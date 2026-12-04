@@ -716,6 +716,8 @@
     "edit_action": "編集",
     "update_failed": "コメントを更新できませんでした",
     "send_failed": "コメントを送信できませんでした",
+    "too_long": "コメントは最大 {{max}} 文字です（現在 {{actual}} 文字）。長いテキストはファイルとして添付してください。",
+    "too_large": "コメントが長すぎるため送信できません。長いテキストはファイルとして添付してください。",
     "posted_partial_trigger_other": "コメントを投稿しましたが、{{count}} 件のメンションはトリガーされませんでした",
     "posted_partial_trigger_named": "コメントを投稿しましたが、{{name}} はトリガーされませんでした（{{reason}}）",
     "trigger_blocked_chip_aria": "{{name}} はトリガーされません — {{reason}}",

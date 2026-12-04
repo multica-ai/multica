@@ -210,7 +210,7 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	// walk cannot prove a thread complete, omit that thread as one unit.
 	if commentsTruncated {
 		var err error
-		comments, err = h.completeCommentThreads(ctx, issue.ID, issue.WorkspaceID, comments)
+		comments, err = completeCommentThreads(ctx, h.Queries, issue.ID, issue.WorkspaceID, comments)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to complete comment threads")
 			return
