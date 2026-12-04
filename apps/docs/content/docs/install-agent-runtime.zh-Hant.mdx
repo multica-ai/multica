@@ -129,7 +129,9 @@ Multica 使用 `amp --execute --stream-json --executor local`，透過標準輸�
 優先使用你們自己釋出或構建的產物。這個值會在沒有二次確認的情況下裝進每一臺守護程序宿主的 DSH 家目錄，填一個未經審查的第三方包，就是做了一次供應鏈決策。
 </Callout>
 
-**DSH Desktop。** 裝的是 DeepSeek Harness Desktop 而不是 npm 包時，守護程序也會去找這個應用生成的 CLI shim，位置在它自己的使用者級資料目錄下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上這是漫遊應用資料目錄，不是安裝目錄：應用本身裝在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驅動的 CLI 則和其他使用者級狀態放在一起。這些路徑裡的版本層是生成的 id，守護程序會逐個列舉，優先取最新的一份。PATH 上不需要別的東西，生成的 shim 會用絕對路徑呼叫應用自帶的執行時。DSH Desktop 裝在非預設位置時，用 `MULTICA_DSH_PATH` 指向那個 shim。
+**官方 DeepSeek Harness 桌面版**。在 macOS 上，守護程序會在 `/Applications` 和 `~/Applications` 下尋找應用程式內建的 `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`。如果應用程式安裝在其他位置，請將 `MULTICA_DSH_PATH` 設為這個啟動指令碼的絕對路徑。
+
+**社群版 DSH Desktop**。守護程序也會尋找這個應用程式產生的 CLI shim，位置在它自己的使用者級資料目錄下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上這是漫遊應用資料目錄，不是安裝目錄：應用本身裝在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驅動的 CLI 則和其他使用者級狀態放在一起。這些路徑裡的版本層是生成的 id，守護程序會逐個列舉，優先取最新的一份。PATH 上不需要別的東西，生成的 shim 會用絕對路徑呼叫應用自帶的執行時。DSH Desktop 裝在非預設位置時，用 `MULTICA_DSH_PATH` 指向那個 shim。
 
 **升級 DSH 後。** 如果探測指出 profile 中的核心套件不相容，先備份守護程序診斷中列出的設定檔。檢查 `@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-llm` 的本機覆寫：盡量使用應用程式內附的核心套件，或讓覆寫版本與已安裝的 DSH 版本一致。保留需要的獨立外掛和鉤子，不要刪除所有相依套件。修復後重新執行 `dsh --profile multica --probe`。Multica 會將這種已確認的相容性拒絕回報為需要手動修復 profile，不會覆寫現有設定。
 
