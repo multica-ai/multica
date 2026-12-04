@@ -1108,6 +1108,7 @@
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
+    "toast_delete_subscription_active": "Cancel this workspace's subscription in Billing before deleting it",
     "confirm_cancel": "Cancel",
     "confirm_action": "Leave workspace",
     "context_hint": "Given to every agent in this workspace on every run.",

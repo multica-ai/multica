@@ -9,6 +9,7 @@ export {
   isAccessNotAllowedError,
   PreviewTooLargeError,
   PreviewUnsupportedError,
+  WORKSPACE_SUBSCRIPTION_ACTIVE_CODE,
 } from "./client";
 export type {
   ApiClientOptions,

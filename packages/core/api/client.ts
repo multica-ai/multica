@@ -664,6 +664,10 @@ export interface ApiClientIdentity {
  */
 export const ACCESS_NOT_ALLOWED_CODE = "access_not_allowed";
 
+// DELETE /api/workspaces/:id refuses with this code while the workspace has a
+// subscription that will renew; the owner cancels it in Billing first.
+export const WORKSPACE_SUBSCRIPTION_ACTIVE_CODE = "workspace_subscription_active";
+
 /** Why the server ended a session, when it is more than a dead credential. */
 export type SessionEndReason = typeof ACCESS_NOT_ALLOWED_CODE;
 

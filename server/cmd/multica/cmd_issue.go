@@ -397,10 +397,10 @@ var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
 	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
-		"Pass the revision returned by `multica issue comment list <issue-id> --output json`; " +
-		"the update is rejected if another editor changed the comment first. On that rejection, " +
-		"read the latest body and merge your change into it before retrying. Do not just resend " +
-		"with the newer revision: that overwrites the other edit.\n\n" +
+		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
+		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
+		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
+		"change into it before retrying. Do not just resend with the newer revision: that overwrites the other edit.\n\n" +
 		"Changing the content is a new trigger, not a silent fix: the server cancels runs this " +
 		"comment triggered that are still in flight and re-enqueues every agent the new body " +
 		"mentions. Attachments are left as they are.",
@@ -833,7 +833,7 @@ func init() {
 	issueCommentUpdateCmd.Flags().Bool("content-stdin", false, "Read new comment content from stdin (preserves multi-line content verbatim)")
 	issueCommentUpdateCmd.Flags().String("content-file", "", "Read new comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --content-file to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
-	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list --output json (required; prevents overwriting a concurrent edit)")
+	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list <issue-id> --thread <comment-id> --full --output json (required; prevents overwriting a concurrent edit)")
 	issueCommentUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue comment resolve/unresolve
@@ -3219,7 +3219,7 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 	expectedRevision, _ := cmd.Flags().GetInt64("expected-revision")
 	if !cmd.Flags().Changed("expected-revision") || expectedRevision < 1 {
-		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --output json`")
+		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --thread <comment-id> --full --output json`")
 	}
 
 	content, hasContent, err := resolveTextFlag(cmd, "content")

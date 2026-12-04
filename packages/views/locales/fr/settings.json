@@ -1108,6 +1108,7 @@
     "delete_button": "Supprimer l'espace de travail",
     "deleting": "Suppression...",
     "toast_delete_failed": "Échec de la suppression de l'espace de travail",
+    "toast_delete_subscription_active": "Résiliez l'abonnement de cet espace de travail dans Facturation avant de le supprimer",
     "confirm_cancel": "Annuler",
     "confirm_action": "Quitter l'espace de travail",
     "context_hint": "Transmis à chaque agent de cet espace de travail à chaque exécution.",

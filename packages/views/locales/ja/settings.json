@@ -1095,6 +1095,7 @@
     "delete_button": "ワークスペースを削除",
     "deleting": "削除中...",
     "toast_delete_failed": "ワークスペースを削除できませんでした",
+    "toast_delete_subscription_active": "ワークスペースを削除する前に、請求とプランでサブスクリプションをキャンセルしてください",
     "confirm_cancel": "キャンセル",
     "confirm_action": "ワークスペースを退出",
     "change_logo_aria": "ワークスペースのロゴを変更",
