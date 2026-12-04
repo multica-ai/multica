@@ -186,11 +186,11 @@ hint when nothing is registered, and otherwise stays out of the way.
 Each entry runs `multica daemon start --foreground` for that profile — named
 profiles get their own entry, so several daemons on one machine never collide.
 Daemon settings are read from the profile's config (`multica config set ...`)
-at start. Shell environment variables do **not** travel into a login session:
-only `PATH` is snapshotted at registration (and refreshed while Multica owns
-the entry), which is what keeps agent CLIs installed via Homebrew, nvm, or a
-user bin directory discoverable — persist everything else with
-`multica config set` or your user environment. On Linux, `enable` also tells
+at start. On Windows, the daemon inherits the environment of the user signing
+in. Add agent CLI directories to your Windows user `PATH` so the daemon can
+find them at login. On macOS and Linux, registration captures `PATH` from the
+shell and refreshes it when Multica rewrites the entry. Set other environment
+variables in your user environment. On Linux, `enable` also tells
 you (it does not run it for you) how to `loginctl enable-linger $USER` so a
 headless machine starts the unit at boot rather than at first login.
 
@@ -1226,6 +1226,19 @@ multica autopilot runs <id>
 multica autopilot runs <id> --limit 50 --output json
 ```
 
+### Webhook Deliveries
+
+```bash
+multica autopilot deliveries <id>
+multica autopilot deliveries <id> --limit 50 --output json
+```
+
+Every webhook request the autopilot received, newest first — including
+`ignored` ones that created no run and so never appear in `runs`. The table
+shows `REASON` (`reason_code`) and `ERROR`; `--output json` also carries
+`payload_condition_failure`, the condition that rejected a `payload_filtered`
+delivery and the payload value it saw.
+
 ### Schedule Triggers
 
 ```bash
@@ -1317,13 +1330,13 @@ multica squad briefs <squad-id> --agent <agent-name-or-id>
 # Record a leader evaluation on an issue
 multica squad activity <issue-id> action --reason "Delegated implementation to Frontend Agent"
 
-# Archive a squad (transfers active issues/autopilots to the former leader)
+# Archive a squad (transfers active issues, autopilots, and workflow steps to the former leader)
 multica squad delete <squad-id>
 ```
 
 Member type flags default to `agent`; pass `--type member` to `squad member add` / `remove`, or `--member-type member` to `squad member set-role`, for a human member.
 
-`--handoff-mode` accepts `leader` (default: every member reply returns to the leader) or `direct` (members hand work to the next member by `@`-mentioning them directly without waking the leader; fixed guardrails return the issue to the leader after 3 back-and-forth rounds, 20 member handoffs in 24 hours, a failed member run, or a reply naming no next owner).
+`--handoff-mode` accepts `leader` (default: a member reply returns to the leader unless it `@`-mentions an agent or squad, which then runs instead) or `direct` (members hand work to the next member by `@`-mentioning them directly without waking the leader; fixed guardrails return the issue to the leader after 3 back-and-forth rounds, 20 member handoffs in 24 hours, a failed member run, or a reply naming no next owner).
 
 ## Quick Actions
 
@@ -1354,6 +1367,44 @@ multica quick-action run "Code Review" MUL-123
 ```
 
 Creating, updating, archiving, restoring, and deleting quick actions require a human member (`--visibility public` requires workspace `owner` or `admin` and a publicly invocable target). During an agent run, private quick actions are reachable only when the run was started by their creator on a runtime that member still owns; runs started by another member see only public actions.
+
+## Docs
+
+Manage workspace docs, folders, version history, and doc discussions:
+
+```bash
+# List docs and folders, search titles and content, or read a doc
+multica doc list
+multica doc search "onboarding" --limit 20
+multica doc get <doc-id>
+multica doc get <doc-id> --output content     # Markdown body only
+
+# Create, replace quoted text (safe while people are editing), or update a full doc
+multica doc create --title "Runbook" --folder <folder-id> --content-file ./runbook.md --message "Initial draft"
+multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
+multica doc update <doc-id> --base-revision <revision> --content-file ./runbook.md
+
+# Move a doc into a folder or back to the top level
+multica doc move <doc-id> --folder <folder-id>
+multica doc move <doc-id> --folder root
+
+# Read version history or restore an earlier version (creates a new version)
+multica doc history <doc-id>
+multica doc history <doc-id> --version 3 --output content
+multica doc restore <doc-id> --version 3 --base-revision <revision>
+
+# Read discussions and reply in an existing thread
+multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
+multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
+
+# Manage folders
+multica doc folder list
+multica doc folder create --title "Runbooks" [--parent <folder-id>|root]
+multica doc folder update <folder-id> --title "Engineering Runbooks"
+multica doc folder move <folder-id> --parent <folder-id>|root
+```
+
+`doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
 
 ## Other Commands
 

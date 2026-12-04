@@ -1591,7 +1591,10 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-15T00:00:00Z",
       details: null,
     };
-    function renderWithArchive(onArchive: () => void = () => {}, { item = inboxItem as InboxItem | null } = {}) {
+    function renderWithArchive(
+      onArchive: () => void = () => {},
+      { item = inboxItem as InboxItem | null, barHidden = false } = {},
+    ) {
       const queryClient = createTestQueryClient();
       return render(
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -1600,6 +1603,7 @@ describe("IssueDetail (shared)", () => {
               issueId="issue-1"
               inbox={{
                 item: item ?? undefined,
+                barHidden,
                 bar: (issueActions) =>
                   item ? (
                     <InboxOpenBar issueActions={issueActions}>
@@ -1656,6 +1660,22 @@ describe("IssueDetail (shared)", () => {
       expect(within(bar).getByText(enIssues.status.in_progress)).toBeInTheDocument();
       expect(container.querySelector("header")).not.toHaveTextContent(enInbox.context_menu.archive);
       expect(screen.queryByRole("button", { name: "Mark as done" })).not.toBeInTheDocument();
+    });
+
+    it("moves the issue's actions into the header when Settings hides the floating group", async () => {
+      const { container } = renderWithArchive(() => {}, { barHidden: true });
+
+      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
+      const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
+      expect(within(bar).queryByText(enIssues.status.in_progress)).toBeNull();
+      // The Inbox opens the detail with the properties sidebar closed.
+      fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
+      const headerActions = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
     });
 
     it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
@@ -2205,6 +2225,49 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
   });
 
+  describe("jumping from a pinned row (MUL-10636)", () => {
+    const pin = { pinned_at: "2026-01-19T00:00:00Z", pinned_by_type: "member", pinned_by_id: "user-1" } as const;
+
+    it("unfolds a resolved reply of a run that had no input", async () => {
+      const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+      const answer: TimelineEntry = {
+        ...mockTimeline[1]!, id: "run-answer", content: "Pinned run answer", source_task_id: taskId,
+        resolved_at: "2026-01-18T00:00:00Z", ...pin,
+      };
+      const task: AgentTask = {
+        id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+        status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+        started_at: "2026-01-16T00:00:01Z", dispatched_at: "2026-01-16T00:00:01Z",
+        completed_at: "2026-01-17T00:00:00Z", result: null, error: null,
+        delivered_comment_ids: [],
+      };
+      mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, answer]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+      const { container } = renderIssueDetail();
+
+      await screen.findByRole("button", { name: /1 resolved comment from/ });
+      expect(container.querySelector(`#root-comment-body-${answer.id}`)).toBeNull();
+
+      const pinned = screen.getByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Pinned run answer/ }));
+
+      expect(useResolvedExpandStore.getState().expandedByIssue["issue-1"]?.has(answer.id)).toBe(true);
+      await waitFor(() => expect(container.querySelector(`#root-comment-body-${answer.id}`)).not.toBeNull());
+    });
+
+    it("opens a root the reader collapsed", async () => {
+      const root = { ...mockTimeline[0]!, ...pin };
+      mockApiObj.listTimeline.mockResolvedValue([root, mockTimeline[1]!]);
+      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": [root.id] } });
+      renderIssueDetail();
+
+      const pinned = await screen.findByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Started working on this/ }));
+
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-1", root.id)).toBe(false);
+    });
+  });
+
   describe("a run's failure notice (MUL-7692)", () => {
     const failedRun = (overrides: Partial<AgentTask> = {}): AgentTask => ({
       id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc", agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
@@ -2665,6 +2728,65 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText(/changed status/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+  });
+
+  it("keeps a non-trailing block collapsed even when it holds a squad handoff", async () => {
+    // A handoff is posted as a comment that names the next owner, and the
+    // header shows who holds the issue now, so an older block with a handoff
+    // folds like any other (#11908).
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity",
+        id: "act-handoff",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        action: "squad_handoff",
+        details: { kind: "member", to_type: "member", to_id: "user-1" },
+        created_at: "2026-01-16T00:00:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-status",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-16T01:00:00Z",
+      },
+      {
+        type: "comment",
+        id: "comment-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Talking it through",
+        parent_id: null,
+        created_at: "2026-01-17T00:00:00Z",
+        updated_at: "2026-01-17T00:00:00Z",
+        comment_type: "comment",
+      },
+      {
+        type: "activity",
+        id: "act-due",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "due_date_changed",
+        details: { to: "2026-02-01T00:00:00Z" },
+        created_at: "2026-01-18T00:00:00Z",
+      },
+    ] as TimelineEntry[]);
+
+    renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText("2 activities")).toBeInTheDocument();
+    expect(screen.queryByText(/handed off to/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("2 activities"));
+    await waitFor(() => {
+      expect(screen.getByText(/handed off to/i)).toBeInTheDocument();
+    });
   });
 
   // Duplicate marks (MUL-7349) name another issue; the identifier is a link
@@ -4799,6 +4921,34 @@ describe("IssueDetail (shared)", () => {
     const rendered = Array.from(container.querySelectorAll("[id^='comment-']")).map((el) => el.id)
       .filter((id) => ["comment-confirm", "comment-step2", "comment-aside", "comment-step3"].includes(id));
     expect(rendered).toEqual(["comment-confirm", "comment-step2", "comment-aside", "comment-step3"]);
+  });
+
+  // MUL-10549: a babysitter's scheduled checks that leave no comment fold
+  // into one line instead of a card each.
+  it("folds consecutive runs that left no comment into one line", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number) => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", kind: "issue", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), quiet("check-3", 50)]);
+
+    const { container } = renderIssueDetail();
+    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector('[data-run-slot-id="check-1"]')).toBeNull();
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
   });
 
 });

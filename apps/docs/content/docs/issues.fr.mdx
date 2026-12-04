@@ -105,7 +105,7 @@ Deux changements sont effectués par le système :
 
 ### Statuts personnalisés
 
-Un `owner` ou un `admin` peut ajouter des statuts comme **Revue de code**, **QA** ou **À corriger**. Si **Paramètres** contient **Workflows**, gérez-les dans la bibliothèque de statuts en dessous. Sinon, utilisez **Paramètres → États des tâches**.
+Un `owner` ou un `admin` peut ajouter et gérer des statuts comme **Revue de code**, **QA** ou **À corriger** dans la bibliothèque de statuts sous **Paramètres → Workflows**.
 
 À la création, choisissez sa catégorie : **Non démarré**, **Démarrage**, **Terminé** ou **Fermée**. Elle ne peut plus être changée ensuite. Un statut personnalisé ne reprend pas les comportements particuliers d’un statut intégré : l’appeler « En attente » ne met pas un agent en pause.
 
@@ -126,6 +126,8 @@ Archivez une propriété qui ne sert plus : elle disparaît des sélecteurs et d
 ## Tâches et exécutions
 
 Une tâche est l'enregistrement durable d'un travail ; une [exécution](/tasks) est une intervention concrète d'un agent. Une même tâche peut produire plusieurs exécutions au fil du temps — une première implémentation, des modifications de suivi, une nouvelle vérification. Une exécution terminée signifie seulement que cette exécution a pris fin, et un agent qui a répondu à une question n'a pas pour autant livré le travail de la tâche ; c'est le statut de la tâche qui détermine si elle est terminée.
+
+Au moins deux exécutions consécutives de niveau supérieur terminées sans commentaire (ni sortie `result.comment`) se replient sur une seule ligne dans la chronologie de la tâche, avec l'activité d'agent ou système intermédiaire. Cliquez sur la ligne repliée pour déplier les cartes d'exécution sur place ; un lien direct ou la puce d'exécution de l'en-tête ouvrant une exécution repliée la déplie aussi automatiquement. Une exécution silencieuse isolée, les exécutions échouées, annulées ou actives, les exécutions dans un fil de commentaires, les commentaires et les actions des membres restent visibles et mettent fin au repli.
 
 ## Livrables
 
@@ -154,6 +156,8 @@ Le menu **Affichage** règle la disposition en cours. Un tableau se regroupe par
 ### Enregistrer une vue
 
 Enregistrez une combinaison de filtres et d'affichage avec **Enregistrer comme vue**, puis donnez-lui un nom. Les nouvelles vues sont privées. Pour en partager une, ouvrez son menu dans la barre latérale, dans **Toutes les vues** ou depuis son titre, puis choisissez **Visible par → Membres de l'espace de travail**. Tout membre peut partager les vues qu'il a créées ; une vue de projet reste réservée aux membres ayant accès à ce projet.
+
+Un filtre **Date** sur la création ou la mise à jour est enregistré lui aussi. **Aujourd'hui**, **3 derniers jours** et **7 derniers jours** suivent le calendrier : une vue enregistrée avec **Aujourd'hui** affiche les tâches créées ou mises à jour le jour où vous l'ouvrez, dans votre fuseau horaire. Une date ou une plage personnalisée garde ses dates.
 
 | Visibilité | Qui la voit | Qui peut la modifier et la supprimer |
 |---|---|---|
@@ -190,7 +194,7 @@ La section **Relations** du panneau latéral regroupe les bloqueurs non terminé
 
 ### Bloqueurs et tâches en attente
 
-Choisissez **Attendre une autre tâche** pour ajouter un prérequis qui doit se terminer avant celle-ci, ou **Bloquer une autre tâche** pour qu'une autre tâche attende la fin de celle-ci. Les sous-tâches d'une étape ultérieure affichent aussi les sous-tâches non terminées des étapes précédentes avec une étiquette **Étape** ; ces blocages suivent automatiquement la tâche parente et l'étape et ne peuvent pas être retirés un par un. Les dépendances circulaires et l'auto-blocage sont refusés.
+Choisissez **Attendre une autre tâche** pour ajouter un prérequis qui doit se terminer avant celle-ci, ou **Bloquer une autre tâche** pour qu'une autre tâche attende la fin de celle-ci. Les sous-tâches d'une étape ultérieure affichent aussi les sous-tâches non terminées des étapes précédentes. Ces blocages suivent les étapes de la tâche parente : ils n'ont pas de bouton de retrait, mais un bouton **Changer d'étape** qui indique l'étape de l'autre tâche et modifie celle de cette tâche. Sur un écran tactile, ces boutons de ligne restent toujours visibles. Les dépendances circulaires et l'auto-blocage sont refusés.
 
 - Ajouter un bloqueur ne modifie pas le statut de la tâche : utilisez le statut manuel `blocked` lorsque le travail est arrêté par une information manquante ou une condition externe.
 - Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche de `backlog`) ne lance pas d'exécution. Les @mentions directes et les réponses dans les commentaires s'exécutent normalement.

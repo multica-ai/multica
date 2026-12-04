@@ -125,6 +125,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+コメントは最大 65,536 文字で、どの言語も同じ方法で数えます。`issue comment add` はそれより長い内容を送信前に拒否します。長いログやエクスポートはファイルに保存し、`--attachment <path>` で添付してください。
+
 1 回の実行のメッセージを表示、実行を停止、または再試行する:
 
 ```bash
@@ -291,7 +293,7 @@ multica agent env set <agent-id> --custom-env-stdin < agent-env.json
 multica agent update <agent-id> --mcp-config-file ./mcp.json
 ```
 
-- `--custom-env` 系のフラグは `agent create` にしかありません。後から変えるときは `agent env set` を使います。これは全体を置き換え、値を `****` にしたキーは元の値を保ちます。
+- `--custom-env` 系のフラグは `agent create` にしかありません。後から変えるときは `agent env set` を使います。これは全体を置き換え、値を `****` にしたキーは元の値を保ちます。`agent env get` と `agent env set` の出力では値が `****` で表示されます。別のエージェントへコピーするときなど、実際の値が必要なら `--show-values` を付けます。
 - `agent update --mcp-config null` で MCP 設定を消去します。
 - `--custom-args` は JSON 配列で、起動引数の最後に置かれます。モデルは `--model` で選んでください。カスタム引数の中の `--model` を受け付けないツールもあります。
 - エージェントを呼び出せる人は `--permission-mode` で決めます。`private` は所有者だけ、`public_to` は `--public-to-workspace` または `--public-to-member <user-id>` と組み合わせます。`--visibility private|workspace` は古い書き方で、`--permission-mode` に対応付けられます。両方を指定した場合は `--permission-mode` が優先されます。
@@ -418,6 +420,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`、`property` | ワークスペースのラベルとカスタムプロパティを管理 |
 | `quick-action` | ワークスペースのクイックアクションを管理・実行 |
 | `view` | 保存したビューを読み取り、ビューに表示されるタスクを一覧 |
+| `doc` | ワークスペースのドキュメントとフォルダを検索・閲覧・編集し、ドキュメントの議論に返信し、履歴を確認・復元 |
 | `agent`、`skill`、`squad` | エージェント、スキル、スクワッドを管理 |
 | `autopilot` | オートパイロット、トリガー、実行履歴を管理 |
 | `workspace` | ワークスペースの作成、表示、切り替えとメンバーの招待 |
@@ -527,12 +530,18 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `label` | `list/get/create/update/delete` | ワークスペースのラベルを管理 | `list`: `--resource-type`（`issue` または `skill`）、`--full-id`；`create`: `--name`、`--color`、`--resource-type`（`issue` または `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | ワークスペースのカスタムプロパティを管理 | `create`: `--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（繰り返し可、select 系のみ）；`list`: `--include-archived`；タイプは作成後に変更できません |
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | [クイックアクション](/quick-actions)を管理・実行。UUID、UUID プレフィックス、または完全な名前を指定可能。作成・更新・アーカイブ・削除はメンバーのみ（`public` は owner / admin 専用） | `list`: `--include-archived`、`--full-id`；`create` / `update`: `--name`、`--description`、`--prompt` / `--prompt-file` / `--prompt-stdin`、`--agent` / `--squad`（`update` では `--clear-target` も可）、`--visibility`（`private` または `public`、`create` の既定は `private`）、`--status`（`update`）；`run <action> <issue>`: `--dry-run` で投稿せずにプレビュー |
-| `view` | `list/get/issues/create/update/duplicate/delete` | 開けるビュー（自分のものとワークスペースで共有されたもの）を読み取り、`issues` でビューに表示されるタスクを保存された並び順で一覧（保存されたフィルターはすべてサーバー側で適用）。`create`・`update`・`duplicate`・`delete` はアプリと同じ形式でビューを書き込むため、サイドバーに表示され、アプリで引き続き編集できます。`update` は指定した項目だけを変更し、読み取り後に他の人が変更したビューは上書きせずに拒否します。変更・削除できるのは所有者（共有ビューはワークスペースのオーナーと管理者も）だけです。エージェントの実行中は、ビューと「自分」の条件はランタイム所有者のものになります | `<view>` は ID、ID プレフィックス、または完全な名前を受け付けます；`list`: `--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`: `--limit`（最大 100）、`--cursor`（前のページの `next_cursor`）、`--today`（相対的な期日フィルターの基準日、既定は今日）、`--fields`（JSON のみ）、`--full-id`；`create`: `--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` のフィルター: `--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>` など；表示: `--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` など；`--definition-file`、`--clear-filters`、`--dry-run` |
+| `view` | `list/get/issues/create/update/duplicate/delete` | 開けるビュー（自分のものとワークスペースで共有されたもの）を読み取り、`issues` でビューに表示されるタスクを保存された並び順で一覧（保存されたフィルターはすべてサーバー側で適用）。`create`・`update`・`duplicate`・`delete` はアプリと同じ形式でビューを書き込むため、サイドバーに表示され、アプリで引き続き編集できます。`update` は指定した項目だけを変更し、読み取り後に他の人が変更したビューは上書きせずに拒否します。変更・削除できるのは所有者（共有ビューはワークスペースのオーナーと管理者も）だけです。自分のエージェントの実行中は、ランタイムの所有者が誰であっても、ビューと「自分」の条件はあなたのものになります。それ以外の実行では「自分」の条件はランタイム所有者のもので、共有ビューだけが見えます | `<view>` は ID、ID プレフィックス、または完全な名前を受け付けます；`list`: `--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`: `--limit`（最大 100）、`--cursor`（前のページの `next_cursor`）、`--today`（相対的な日付フィルターの基準日、既定は今日）、`--timezone`（作成日・更新日フィルターが使う暦日のタイムゾーン、既定はこのマシン）、`--fields`（JSON のみ）、`--full-id`；`create`: `--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` のフィルター: `--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、日付、または `FROM..TO`）など；表示: `--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` など；`--definition-file`、`--clear-filters`、`--dry-run` |
+| `doc` | `list/search/get` | ドキュメントとフォルダを一覧、タイトルと本文で検索、またはドキュメントを現在の revision とともに取得。[ドキュメント](/workspace-docs)を参照 | `search`: `--limit`；`get`: `--output content`（Markdown のみ） |
+| | `create/update/edit` | ドキュメントの作成、タイトルや本文全体の置き換え、引用したテキストの置き換え。`edit` は revision 不要で、ほかの人が編集中でも安全 | `create`: `--title`、`--folder`、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`: `--base-revision`（必須、`doc get` の値）；`edit`: `--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `move <doc-id>` | ドキュメントをフォルダまたは最上位に移動 | `--folder`（フォルダ ID または `root`） |
+| | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
+| | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
+| | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `create`: `--title`、`--parent`；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`） |
 | `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |
-| | `env get/set <agent-id>` | カスタム環境変数の読み書き（エージェントの所有者、またはワークスペースの owner/admin。読み取りはすべて記録される） | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`。全体を置き換え、値が `****` のキーは元の値を保つ |
+| | `env get/set <agent-id>` | カスタム環境変数の読み書き（エージェントの所有者、またはワークスペースの owner/admin。読み取りはすべて記録される） | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`。全体を置き換え、値が `****` のキーは元の値を保つ。出力の値は `--show-values` を付けない限り `****` |
 | | `skills list/set/add <agent-id>` | 紐付けられたスキルを管理 | `--skill-ids`（`set` は全置換、`add` は追加） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | ワークスペース MCP サーバーをこのエージェントに割り当て | server id は `workspace mcp list` から取得。ライブラリの項目はここで追加するまで機能しません。`disable` は割り当てを残したまま送信を停止します |
 | `autopilot` | `list/get/create/update/delete` | オートパイロットを管理 | `create`: `--title`、`--mode`（どちらも必須）、`--agent` / `--squad` / `--squad-id` のいずれか1つ（必須）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（繰り返し可） |

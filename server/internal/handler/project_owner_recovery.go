@@ -54,7 +54,7 @@ type PrivateProjectOverview struct {
 
 // requireWorkspaceOwnerRecovery admits a human workspace owner and nobody
 // else: not admins, not an agent running on an owner's behalf, and not a
-// machine credential (task token or cloud node PAT) that auth stamps with its
+// machine credential (task token) that auth stamps with its
 // owner's user id. The router also wraps both routes in RequireHumanActor;
 // this check is the handler's own backstop.
 func (h *Handler) requireWorkspaceOwnerRecovery(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {

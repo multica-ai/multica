@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/chattitle"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -1059,7 +1061,7 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 			if strings.TrimSpace(source) == "" {
 				source = mediaTypeTitle(media.ref.Type)
 			}
-			title := DeriveChatTitle(source)
+			title := chattitle.DeriveFromFilename(source)
 			if title == "" {
 				continue
 			}
@@ -1115,13 +1117,22 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 				description = pgtype.Text{String: composed, Valid: true}
 			}
 		}
-		if _, err := qtx.MaterializeIssueChannelMediaMarkdown(ctx, db.MaterializeIssueChannelMediaMarkdownParams{
+		_, err := qtx.MaterializeIssueChannelMediaMarkdown(ctx, db.MaterializeIssueChannelMediaMarkdownParams{
 			ID:              in.IssueID,
 			WorkspaceID:     in.WorkspaceID,
 			BaseDescription: base,
 			Description:     description.String,
-			Markdown:        pgtype.Text{String: strings.Join(issueMarkdown, "\n\n"), Valid: true},
-		}); err != nil {
+			Markdown:        strings.Join(issueMarkdown, "\n\n"),
+			MaxChars:        fieldlimit.IssueDescriptionMaxChars,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The issue is locked above, so no row means the Markdown would take
+			// the description past its limit. The attachments stay on the issue.
+			slog.Warn("channel media: issue description is at its size limit; attachments linked without Markdown",
+				"issue_id", uuid.UUID(in.IssueID.Bytes).String(), "attachments", len(created))
+			return nil
+		}
+		if err != nil {
 			return fmt.Errorf("materialize issue channel media markdown: %w", err)
 		}
 		return nil

@@ -49,7 +49,9 @@ import {
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { invitationListOptions } from "@multica/core/workspace/queries";
 import type {
+  Invitation,
   PurchaseWorkspaceSeatsRequest,
   WorkspacePlanChangePreview,
   WorkspaceSeatPurchasePreview,
@@ -117,6 +119,7 @@ import { formatStripeMinorAmount } from "./billing-format";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
 import { BillingTrialSection } from "./billing-trial-section";
+import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
 import { settingsHref } from "./settings-navigation";
 
 export { formatStripeMinorAmount } from "./billing-format";
@@ -131,6 +134,19 @@ function latestHeldCheckoutAt(invites: HeldInvite[]): number | null {
       checkout ? Math.max(latest ?? checkout.boundAt, checkout.boundAt) : latest,
     null,
   );
+}
+
+/**
+ * Pending member and admin invitations that have not expired: Cloud reserves a
+ * paid seat for each at checkout. Guest invitations never take a seat.
+ */
+export function countPendingSeatInvitations(invitations: Invitation[], now: number): number {
+  return invitations.filter(
+    (inv) =>
+      inv.status === "pending" &&
+      inv.role !== "guest" &&
+      Date.parse(inv.expires_at) > now,
+  ).length;
 }
 
 /** Brings the plan cards into view, as a settings deep link would. */
@@ -471,6 +487,14 @@ function BillingTabContent() {
           : false,
   });
   const refetchSummary = summaryQuery.refetch;
+  // Checkout charges a seat for every pending member or admin invitation
+  // (MUL-10573), so the confirmation has to count them. Only people who can
+  // check out read the list; it is admin-only on the server.
+  const canCheckout = summaryQuery.data?.availableActions.checkout === true;
+  const invitationsQuery = useQuery({
+    ...invitationListOptions(wsId),
+    enabled: canCheckout && wsId.length > 0,
+  });
   useEffect(() => {
     if (awaitingHeldCheckoutAt === null) return;
     // Electron can regain focus from the system browser without a visibility change.
@@ -1326,6 +1350,9 @@ function BillingTabContent() {
   const graceUntilValue = summaryQuery.data?.graceUntil ?? null;
   const graceUntil = formatDate(graceUntilValue, locale);
   const actualSeats = summaryQuery.data?.humanMembers ?? entitlements.seats;
+  const pendingSeatInvitations = invitationsQuery.data
+    ? countPendingSeatInvitations(invitationsQuery.data, Date.now())
+    : null;
   const seatCapacity = summaryQuery.data?.seatCapacity ?? null;
   const usedSeats = seatCapacity?.used ?? actualSeats;
   const billedSeats = seatCapacity?.purchased ?? null;
@@ -1389,6 +1416,24 @@ function BillingTabContent() {
     portalMutation.isPending ||
     purchaseSeatsMutation.isPending ||
     changePlanMutation.isPending;
+  // Checkout applies the discount exactly when Cloud sends it; the end check
+  // only hides it once a cached price list outlives the window.
+  const launchDiscount =
+    pricesQuery.data?.launchDiscount &&
+    Date.parse(pricesQuery.data.launchDiscount.endsAt) > Date.now()
+      ? pricesQuery.data.launchDiscount
+      : null;
+  const launchDiscountNote = launchDiscount
+    ? isFirstYearDiscount(launchDiscount)
+      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+    : null;
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = pricesQuery.data?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
@@ -1438,7 +1483,6 @@ function BillingTabContent() {
       t(($) => $.workspace.upgrade.features.business_access),
       t(($) => $.workspace.upgrade.features.business_apps),
       t(($) => $.workspace.upgrade.features.business_autopilots),
-      t(($) => $.workspace.upgrade.features.business_reports),
     ],
   };
   const availablePlanChange = resolvePlanChangeTarget(summaryQuery.data);
@@ -1852,9 +1896,20 @@ function BillingTabContent() {
                       checkoutIntentRef.current = null;
                     }}
                   >
-                    {value === "month"
-                      ? t(($) => $.workspace.upgrade.monthly)
-                      : t(($) => $.workspace.upgrade.yearly)}
+                    {value === "month" ? (
+                      t(($) => $.workspace.upgrade.monthly)
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-2">
+                        {t(($) => $.workspace.upgrade.yearly)}
+                        {launchDiscount ? (
+                          <Badge variant="secondary" className="bg-brand/10 text-brand tabular-nums">
+                            {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                              percent: launchDiscount.percentOff,
+                            })}
+                          </Badge>
+                        ) : null}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1890,6 +1945,11 @@ function BillingTabContent() {
                         ) : unitPrice ? (
                           <p className="text-body font-semibold tabular-nums">
                             {unitPrice}
+                          </p>
+                        ) : null}
+                        {interval === "year" && unitPrice && launchDiscountNote ? (
+                          <p className="text-label text-brand" data-slot="launch-discount">
+                            {launchDiscountNote}
                           </p>
                         ) : null}
                       </div>
@@ -2567,6 +2627,9 @@ function BillingTabContent() {
                   </span>
                 </div>
                 <p className="text-caption leading-5 text-muted-foreground">
+                  {t(($) => $.workspace.seat_purchase.renewal_note)}
+                </p>
+                <p className="text-caption leading-5 text-muted-foreground">
                   {t(($) => $.workspace.seat_purchase.tax_notice)}
                 </p>
               </div>
@@ -2784,14 +2847,31 @@ function BillingTabContent() {
               {t(($) => $.workspace.confirm.title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.workspace.confirm.description, {
-                plan: planLabel(checkoutPlan),
-                interval:
-                  interval === "month"
-                    ? t(($) => $.workspace.upgrade.monthly)
-                    : t(($) => $.workspace.upgrade.yearly),
-                count: actualSeats,
-              })}
+              {pendingSeatInvitations === null
+                ? t(($) => $.workspace.confirm.description_members, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count: actualSeats,
+                  })
+                : t(($) => $.workspace.confirm.description, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count:
+                      actualSeats + pendingSeatInvitations + (heldInvite ? 1 : 0),
+                  })}
+              {pendingSeatInvitations ? (
+                <span className="mt-2 block">
+                  {t(($) => $.workspace.confirm.pending, {
+                    pending: pendingSeatInvitations,
+                  })}
+                </span>
+              ) : null}
               {heldInvite ? (
                 <span className="mt-2 block">
                   {t(($) => $.workspace.confirm.held_invite, {

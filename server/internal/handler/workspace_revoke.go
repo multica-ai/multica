@@ -44,7 +44,7 @@ import (
 // the requester (the admin doing the kick); for LeaveWorkspace it's the leaver
 // themselves.
 func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "")
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "", memberLimit{})
 }
 
 // revokeAndDemoteToGuest is revokeAndRemoveMember for a member who becomes a
@@ -53,12 +53,14 @@ func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID
 // guest role and exactly guestProjects as its projects. fromRole is the role
 // the demotion was decided on: if the member no longer has it when the
 // transaction locks the row, nothing changes and errMemberRoleChanged is
-// returned.
-func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole)
+// returned. guestLimit is the guest slot the new guest takes (memberLimitFor
+// with the guest role); over an enforced limit nothing changes and
+// errGuestLimitReached is returned.
+func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole, guestLimit)
 }
 
-func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string) (revocationResult, error) {
+func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
 	var empty revocationResult
 	demote := guestProjects != nil
 
@@ -70,12 +72,20 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 
 	qtx := h.Queries.WithTx(tx)
 
-	// Taken FIRST, before this tx touches member or issue_subscriber. The
+	// A new guest takes a guest slot. The admission lock comes before every
+	// other lock, as on every admission path; it is a no-op for a removal.
+	if err := guestLimit.lock(ctx, qtx); err != nil {
+		return empty, err
+	}
+
+	// Taken before this tx touches member or issue_subscriber. The
 	// delegated auto-subscribe rule takes the same (workspace, user) lock, so
 	// a run that is mid-decomposition cannot slip a new subscriber row in
 	// between this tx's membership delete and its subscription cleanup below.
-	// First also means every holder acquires it in the same order, so these
-	// paths cannot deadlock against each other (MUL-5483 review round 7).
+	// Taking it before any row lock means every holder acquires it in the
+	// same order, so these paths cannot deadlock against each other (MUL-5483
+	// review round 7). Only the admission lock above comes earlier, and no
+	// other path holds both.
 	if err := qtx.LockSubscriberWrites(ctx, db.LockSubscriberWritesParams{
 		WorkspaceID: workspaceID,
 		UserID:      userID,
@@ -91,8 +101,16 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 
 	// A demotion re-checks the role under the row lock: a concurrent role
 	// change that committed first wins, and this one is refused.
+	var limitAdmission memberLimitAdmission
 	if demote {
 		if _, err := lockMemberRole(ctx, qtx, memberID, fromRole); err != nil {
+			return empty, err
+		}
+		if limitAdmission, err = guestLimit.admit(ctx, qtx); err != nil {
+			_ = tx.Rollback(ctx)
+			if isLimitReached(err) {
+				limitAdmission.record(ctx)
+			}
 			return empty, err
 		}
 	}
@@ -173,6 +191,17 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 				return empty, err
 			}
 		}
+	}
+
+	// The runtime block above only reaches the member's own runtimes. What they
+	// own or started elsewhere in the workspace stops here too (MUL-10284).
+	heir, err := service.MemberAssetHeir(ctx, qtx, workspaceID, userID, archivedBy)
+	if err != nil {
+		return empty, err
+	}
+	result.Retired, err = service.RetireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy, heir)
+	if err != nil {
+		return empty, err
 	}
 
 	// channel_user_binding used to carry a member FK with ON DELETE CASCADE, so
@@ -260,6 +289,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	// above. A grant left behind would hand a re-invited user their old write
 	// access back without anyone granting it.
 	if err := qtx.DeleteAutopilotCollaboratorsByMember(ctx, db.DeleteAutopilotCollaboratorsByMemberParams{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	}); err != nil {
+		return empty, err
+	}
+
+	// squad_member rows are FK-free too. A row left behind keeps a removed user
+	// on the squad roster and puts a re-invited user back into the squad.
+	if err := qtx.DeleteSquadMembersByMember(ctx, db.DeleteSquadMembersByMemberParams{
 		WorkspaceID: workspaceID,
 		UserID:      userID,
 	}); err != nil {
@@ -359,6 +397,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if err := tx.Commit(ctx); err != nil {
 		return empty, err
 	}
+	limitAdmission.record(ctx)
 	// After commit, like publishRevocation: admins are told about what is
 	// still waiting only once the cancellations are final.
 	if h.ConnectedApps != nil {
@@ -381,10 +420,11 @@ type revocationResult struct {
 	SharedRuntimeCount int
 	SharedTeardown     service.RuntimeTeardownResult
 	ReadyChats         []pgtype.UUID
+	Retired            service.RetiredMemberAssets
 }
 
 func (r revocationResult) isEmpty() bool {
-	return len(r.Runtimes) == 0 && r.SharedRuntimeCount == 0
+	return len(r.Runtimes) == 0 && r.SharedRuntimeCount == 0 && r.Retired.IsEmpty()
 }
 
 // publishRevocation runs all post-commit side effects: invalidate daemon token
@@ -404,17 +444,35 @@ func (h *Handler) publishRevocation(ctx context.Context, result revocationResult
 	// per-task event broadcast. Run this before the agent:archived burst so
 	// subscribers see "task cancelled" before the parent agent disappears
 	// from active lists, matching the order ArchiveAgent uses.
-	if h.TaskService != nil && len(result.CancelledTasks) > 0 {
+	cancelledTasks := append(slices.Clone(result.CancelledTasks), result.Retired.CancelledTasks...)
+	if h.TaskService != nil && len(cancelledTasks) > 0 {
 		// Revocation only archives agents, so a per-task lookup would still
 		// resolve here; the workspace is passed for the same reason as
 		// everywhere else — it is known, and it is the one being revoked.
-		h.TaskService.BroadcastCancelledTasks(ctx, workspaceIDStr, result.CancelledTasks)
+		h.TaskService.BroadcastCancelledTasks(ctx, workspaceIDStr, cancelledTasks)
 	}
 
-	for _, agent := range result.ArchivedAgents {
+	for _, agent := range slices.Concat(result.ArchivedAgents, result.Retired.ArchivedAgents) {
 		h.publish(protocol.EventAgentArchived, workspaceIDStr, actorType, actorIDStr, map[string]any{
-			"agent": h.agentToResponse(agent),
+			"agent": broadcastAgentResponse(h.agentToResponse(agent)),
 		})
+	}
+	for _, agent := range result.Retired.TransferredAgents {
+		h.publish(protocol.EventAgentStatus, workspaceIDStr, actorType, actorIDStr, map[string]any{
+			"agent": broadcastAgentResponse(h.agentToResponse(agent)),
+		})
+	}
+	for _, ap := range result.Retired.PausedAutopilots {
+		h.publish(protocol.EventAutopilotUpdated, workspaceIDStr, actorType, actorIDStr, map[string]any{
+			"autopilot": autopilotToResponse(ap, nil),
+		})
+	}
+
+	// The member's daemon connections stay open after the commit, and their
+	// heartbeat leases were authorized when they opened. Invalidating each
+	// runtime drops it from every connection's heartbeat scope, on every node.
+	for _, rt := range result.Runtimes {
+		h.NotifyRuntimeGone(uuidToString(rt.ID))
 	}
 
 	h.PublishRuntimeTeardown(ctx, result.SharedTeardown, workspaceIDStr, actorType, actorIDStr, "revoke", false)
@@ -450,6 +508,12 @@ func logRevocation(result revocationResult, workspaceID, userID string, attrs ..
 		"tasks_cancelled", len(result.CancelledTasks),
 		"runtimes_taken_offline", len(result.OfflineRuntimeIDs),
 		"daemon_tokens_revoked", len(result.RevokedTokenHashes),
+		"owned_agents_archived", len(result.Retired.ArchivedAgents),
+		"started_tasks_cancelled", len(result.Retired.CancelledTasks),
+		"product_agents_transferred", len(result.Retired.TransferredAgents),
+		"autopilots_paused", len(result.Retired.PausedAutopilots),
+		"issue_wakeups_disabled", result.Retired.DisabledWakeups,
+		"chat_wakeups_ended", result.Retired.EndedChatWakeups,
 	}
 	slog.Info("member runtimes revoked", append(base, attrs...)...)
 }

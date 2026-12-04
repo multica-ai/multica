@@ -100,7 +100,7 @@ Multica 會實時請求 Telegram 驗證 Bot，檢查是否存在與長輪詢衝�
 
 ### 回覆與內容範圍
 
-Bot 透過傳送並編輯 Telegram 訊息來流式展示文字回覆，引用觸發訊息、保留 forum topic，並按 Telegram 長度限制自動分段。AI 代理工作時，同一則訊息下方會列出它目前的步驟（如執行命令、讀取檔案）和已用時間：私聊顯示每一步的具體物件，群聊只顯示工作型別。可用 `MULTICA_TELEGRAM_TOOL_PROGRESS`（`off`、`summary`、`detail`）調整。
+Bot 透過傳送並編輯 Telegram 訊息來流式展示文字回覆，引用觸發訊息、保留 forum topic，並按 Telegram 長度限制自動分段。AI 代理工作時，同一則訊息下方會列出它目前的步驟（如執行命令、讀取檔案）和已用時間：私聊顯示每一步的具體物件，群聊只顯示工作型別。可用 `MULTICA_TELEGRAM_TOOL_PROGRESS`（`off`、`summary`、`detail`）調整。如果 AI 代理開啟了 **限制查看工具詳情**，即便在私聊中或設為 `detail`，Telegram 也會隱藏工具引數，只顯示工作型別。
 
 圖片、檔案、影片、語音和音訊訊息會作為同一對話的附件交給 AI 代理，caption 作為訊息正文；AI 代理生成的檔案會在回覆之後發回聊天。這兩個方向都需要服務端配置物件儲存（見下文自託管部分）。
 
@@ -135,7 +135,7 @@ AI 代理生成的檔案作為單獨的訊息發回聊天：10 MB 以內的圖�
 MULTICA_TELEGRAM_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 ```
 
-可用 `openssl rand -base64 32` 生成。丟失或輪換此金鑰後，已有 Bot token 無法解密，需要逐個重新連線。
+可用 `openssl rand -base64 32` 生成。丟失或直接替換此金鑰後，已有 Bot token 無法解密，需要逐個重新連線。如需不停機輪換且不中斷已有連線，可將舊金鑰配置到 `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` 並使用 `server/cmd/rekey_secrets` 重加密已儲存記錄，詳見[環境變數](/environment-variables#external-integrations)。
 
 繫結連結使用 `MULTICA_APP_URL`，未設定時回退到 `FRONTEND_ORIGIN`；生成的地址必須能被成員訪問。伺服器網路或代理還必須允許 HTTPS 訪問 `api.telegram.org`；Go 會讀取標準的 `HTTPS_PROXY` 和 `NO_PROXY` 環境變數。
 

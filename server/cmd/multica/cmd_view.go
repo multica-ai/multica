@@ -69,7 +69,8 @@ func init() {
 
 	viewIssuesCmd.Flags().Int("limit", 50, fmt.Sprintf("Page size, 1 to %d", viewIssuesMaxPageSize))
 	viewIssuesCmd.Flags().String("cursor", "", "Continue from the next_cursor of the previous page")
-	viewIssuesCmd.Flags().String("today", "", "Calendar day (YYYY-MM-DD) that relative due-date filters resolve against (default: today in local time)")
+	viewIssuesCmd.Flags().String("today", "", "Calendar day (YYYY-MM-DD) that relative date filters resolve against (default: today in --timezone)")
+	viewIssuesCmd.Flags().String("timezone", "", "IANA time zone whose calendar days the created and updated date filters use (default: this machine's)")
 	viewIssuesCmd.Flags().String("output", "table", "Output format: table or json")
 	viewIssuesCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
 	viewIssuesCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,identifier,title,status). Valid fields: "+strings.Join(validIssueFields, ", "))
@@ -259,9 +260,18 @@ func runViewIssues(cmd *cobra.Command, args []string) error {
 	if limit < 1 || limit > viewIssuesMaxPageSize {
 		return fmt.Errorf("--limit must be between 1 and %d; use --cursor to page through more", viewIssuesMaxPageSize)
 	}
+	timeZone, _ := cmd.Flags().GetString("timezone")
+	now := time.Now()
+	if timeZone == "" {
+		timeZone = localTimeZone()
+	} else if loc, err := time.LoadLocation(timeZone); err != nil || timeZone == "Local" {
+		return fmt.Errorf("invalid --timezone %q; use an IANA name such as Asia/Shanghai", timeZone)
+	} else {
+		now = now.In(loc)
+	}
 	today, _ := cmd.Flags().GetString("today")
 	if today == "" {
-		today = time.Now().Format(time.DateOnly)
+		today = now.Format(time.DateOnly)
 	} else if _, err := time.Parse(time.DateOnly, today); err != nil {
 		return fmt.Errorf("invalid --today %q; use YYYY-MM-DD", today)
 	}
@@ -285,6 +295,7 @@ func runViewIssues(cmd *cobra.Command, args []string) error {
 	params := url.Values{}
 	params.Set("limit", fmt.Sprintf("%d", limit))
 	params.Set("today", today)
+	params.Set("tz", timeZone)
 	if cursor, _ := cmd.Flags().GetString("cursor"); cursor != "" {
 		params.Set("cursor", cursor)
 	}
@@ -324,4 +335,27 @@ func runViewIssues(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "%s Next page: --cursor %s\n", line, nextCursor)
 	}
 	return nil
+}
+
+// localTimeZone names this machine's time zone for the server: its IANA name
+// when TZ or /etc/localtime gives one, else the current UTC offset, which is
+// off by the clock change only on days that have one.
+func localTimeZone() string {
+	if tz, ok := os.LookupEnv("TZ"); ok {
+		tz = strings.TrimPrefix(tz, ":")
+		if tz == "" {
+			return "UTC"
+		}
+		if _, err := time.LoadLocation(tz); err == nil && tz != "Local" {
+			return tz
+		}
+	}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, ok := strings.Cut(target, "zoneinfo/"); ok {
+			if _, err := time.LoadLocation(name); err == nil {
+				return name
+			}
+		}
+	}
+	return time.Now().Format("-07:00")
 }

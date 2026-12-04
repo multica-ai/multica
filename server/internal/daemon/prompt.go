@@ -362,7 +362,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		var b strings.Builder
 		fmt.Fprintf(&b, "You are running as a local coding agent for a Multica workspace.\n\nYour assigned issue ID is: %s\n\n[WAKEUP]\n%s\n\n", task.IssueID, task.HandoffNote)
 		fmt.Fprintf(&b, "Read the issue (`multica issue get %s --output json`) and current run/comment state together in one turn. Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID)
-		fmt.Fprintf(&b, "Scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand relevant threads with `--thread <id> --tail 30`.\n", task.IssueID)
+		fmt.Fprintf(&b, "Scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand relevant threads with `--thread <id> --tail 30 --compact`.\n", task.IssueID)
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
 			fmt.Fprintf(&b, "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it; members manage it on the issue.\n")
@@ -370,7 +370,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			fmt.Fprintf(&b, "Inspect this configuration with `multica issue wakeup get %s %s --output json`. If recurring work is no longer needed, disable it with `multica issue wakeup disable %s %s`.\n", task.IssueID, task.WakeupID, task.IssueID, task.WakeupID)
 		}
 		if task.TriggerCommentID != "" {
-			fmt.Fprintf(&b, "Post your result using `multica issue comment add %s --parent %s --content-file ./reply.md --output table && rm ./reply.md`. This is the original delivery thread, not a new comment trigger.\n", task.IssueID, task.TriggerCommentID)
+			b.WriteString(execenv.BuildWakeupReplyInstructions(task.IssueID, task.TriggerCommentID))
 		}
 		return b.String()
 	}
@@ -401,14 +401,12 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		}
 		b.WriteString("\n")
 	}
-	// The issue read and the comment scan below are independent, so this line
-	// asks for them in one turn rather than ordering them (MUL-9919, MUL-10028).
-	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` in the same turn as the comment scan below (workflow step 2), then complete the task.\n", task.IssueID)
-	// Workflow step 2 owns the catch-up rule for every issue turn; this line
-	// only hands over the commands. It used to add "(assignment-triggered tasks
-	// treat the read as mandatory)", which read as if comment-triggered turns
-	// did not (MUL-6984).
-	fmt.Fprintf(&b, "For comment history, workflow step 2 applies. Scan the threads first with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand only what matters with `--thread <thread-id> --tail 30`. For `--since` incremental polling, pagination, and folding, see `multica issue comment list --help`.\n", task.IssueID)
+	// The issue read and the comment scan are independent, so this line asks
+	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).
+	// Workflow step 2 owns the catch-up rule, the thread expansion and the flag
+	// mechanics (MUL-6984, MUL-5372); this line only hands over the two
+	// commands that carry this issue's real id (MUL-10559).
+	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
 	return b.String()
 }
 
@@ -542,9 +540,9 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
 		if editedSinceResume {
-			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. Focus on THIS comment — do not confuse it with previous ones:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
 		} else {
-			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. Focus on THIS comment — do not confuse it with previous ones:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
 		}
 		quote := task.TriggerCommentContent
 		if quote == "" {
@@ -704,7 +702,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	if hint != "" {
 		b.WriteString(hint)
 	} else {
-		fmt.Fprintf(&b, "Read the discussion: scan with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand what matters with `--thread <thread-id> --tail 30`.\n\n", task.IssueID)
+		fmt.Fprintf(&b, "Read the discussion: scan with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand what matters with `--thread <thread-id> --tail 30 --compact`.\n\n", task.IssueID)
 	}
 	// Reply routing. When this run coalesced comments spanning MORE THAN ONE
 	// root thread, answer each thread in its own thread instead of dumping one
@@ -810,10 +808,17 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 		b.WriteString("Audience: direct room.\n\n")
 	}
 	// Channel awareness (MUL-3871). When the session is backed by an IM channel,
-	// the agent must KNOW it is operating inside that channel — otherwise an ask
-	// like "what did you just talk about" sends it to read Multica instead of the
-	// channel conversation. A web-only chat session gets no such block — its
-	// history is the Multica chat_session the agent already resumes.
+	// the agent must KNOW where the conversation lives — otherwise an ask like
+	// "what did you just talk about" sends it to read Multica issues instead of
+	// the channel conversation. Every branch below names the platform and says
+	// where to read the conversation back, and that positive pointer is the whole
+	// guard. A web-only chat session gets no such block — its history is the
+	// Multica chat_session the agent already resumes.
+	//
+	// Do not add a prohibition such as "never look in Multica issues or comments
+	// for this conversation" on top. Agents read "for this conversation" as the
+	// rule's scope and refused every issue or comment lookup asked from the IM
+	// chat, attributing the refusal to the channel (MUL-10272).
 	//
 	// The history half: `multica chat history` is served by handler/chat_history.go,
 	// which reads the live channel for Slack and falls back to the stored
@@ -823,8 +828,7 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 	// thread reader, so they get the transcript command without the thread
 	// drill-down (MUL-4899).
 	//
-	// WHERE the conversation lives is therefore per-branch, not shared: only the
-	// unconditional "don't go looking in issues/comments" survives up top. Saying
+	// WHERE the conversation lives is therefore per-branch, not shared. Saying
 	// "its history lives in the channel, NOT in Multica" for every channel type
 	// contradicted the very next line on a transcript surface, which tells the
 	// agent Multica stored it and hands it the command to read it back. An agent
@@ -837,7 +841,6 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 	// silently dropped it for Feishu/Lark (GH #6006).
 	if task.ChatChannelType != "" {
 		platform := channelDisplayName(task.ChatChannelType)
-		fmt.Fprintf(&b, "You are operating inside a %s conversation — not the Multica web app. Never look in Multica issues or comments for this conversation.\n", platform)
 		if task.ChatChannelType == execenv.ChannelTypeFeishu {
 			// Every field passed the Feishu id shape check, so the JSON carries
 			// no free text that could read as instructions.
