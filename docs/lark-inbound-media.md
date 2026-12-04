@@ -14,6 +14,12 @@ authorization. This does not add parsing, transcription or video frame extractio
   forward-child limits still apply. Nested forwards are not expanded.
 - Resources are collected only while explicitly selected messages are rendered.
   Forward children use the containing forward's message ID for resource reads.
+- Bot-authored schema-2.0 interactive cards are resolved from Multica's own
+  persisted assistant replies (scoped to the active installation and same chat)
+  so quoting a bot card or creating a topic from one retains its original
+  Markdown text and re-binds its attachments without relying on Lark's degraded
+  card `GetMessage` body. Automatic recent group context may include resolved
+  bot card text, still without collecting historical media.
 - Repeated appearances of one resource and source message share one attachment;
   each selected position receives the attachment ID. Different owners stay distinct.
 - Markers avoid collisions with the full rendered original text, including

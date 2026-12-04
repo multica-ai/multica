@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime"
@@ -17,7 +18,15 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+const storedMediaFetchType = "stored"
+
+type storedAttachmentQueries interface {
+	ListAttachmentsByChatMessage(ctx context.Context, arg db.ListAttachmentsByChatMessageParams) ([]db.Attachment, error)
+}
 
 type mediaStorage interface {
 	Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error)
@@ -35,26 +44,33 @@ type messageResourceStreamer interface {
 	DownloadMessageResourceStream(ctx context.Context, creds InstallationCredentials, p DownloadResourceParams) (DownloadedResourceStream, error)
 }
 
-type feishuMediaResolver struct {
-	api     APIClient
-	creds   CredentialsResolver
-	storage mediaStorage
-	ledger  engine.MediaIntentLedger
-	logger  *slog.Logger
+type FeishuMediaResolver struct {
+	api         APIClient
+	creds       CredentialsResolver
+	storage     mediaStorage
+	ledger      engine.MediaIntentLedger
+	attachments storedAttachmentQueries
+	logger      *slog.Logger
 }
 
-func NewFeishuMediaResolver(api APIClient, creds CredentialsResolver, storage mediaStorage, ledger engine.MediaIntentLedger, logger *slog.Logger) engine.MediaResolver {
+func NewFeishuMediaResolver(api APIClient, creds CredentialsResolver, storage mediaStorage, ledger engine.MediaIntentLedger, logger *slog.Logger) *FeishuMediaResolver {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &feishuMediaResolver{api: api, creds: creds, storage: storage, ledger: ledger, logger: logger}
+	return &FeishuMediaResolver{api: api, creds: creds, storage: storage, ledger: ledger, logger: logger}
+}
+
+// SetStoredAttachments wires the attachment lookup used to re-bind Multica's
+// own attachments when a user quotes or forwards a bot-authored interactive card.
+func (r *FeishuMediaResolver) SetStoredAttachments(q storedAttachmentQueries) {
+	r.attachments = q
 }
 
 // HasMedia reports whether the message carries downloadable Feishu resources
 // (standalone image/video/file/audio or post-embedded img/media/file spans). Pure
 // in-memory decode of the already-received payload — it runs on the connector
 // ACK path.
-func (r *feishuMediaResolver) HasMedia(msg channel.InboundMessage) bool {
+func (r *FeishuMediaResolver) HasMedia(msg channel.InboundMessage) bool {
 	lm, err := larkMsgFromRaw(msg)
 	if err != nil {
 		return false
@@ -62,7 +78,7 @@ func (r *feishuMediaResolver) HasMedia(msg channel.InboundMessage) bool {
 	return len(mediaResourcesFromMessage(lm)) > 0
 }
 
-func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedInstallation, _ engine.ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
+func (r *FeishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedInstallation, _ engine.ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
 	lm, err := larkMsgFromRaw(msg)
 	if err != nil {
 		r.logMediaWarn("lark media ingest skipped: raw decode failed", InboundMessage{MessageID: msg.MessageID}, err)
@@ -72,19 +88,29 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 	if len(resources) == 0 {
 		return msg
 	}
-	if r.api == nil || r.creds == nil || r.storage == nil || r.ledger == nil {
+	if r.storage == nil || r.ledger == nil {
 		r.logMediaWarn("lark media ingest skipped: missing dependency", lm, nil)
 		return msg
 	}
-	larkInst, ok := inst.Platform.(Installation)
-	if !ok {
-		r.logMediaWarn("lark media ingest skipped: installation payload unavailable", lm, nil)
-		return msg
-	}
-	creds, err := installationCredentialsFor(larkInst, r.creds)
-	if err != nil {
-		r.logMediaWarn("lark media ingest skipped: credentials unavailable", lm, err)
-		return msg
+	var creds InstallationCredentials
+	var credsReady bool
+	var credsErr error
+	ensureCreds := func() (InstallationCredentials, error) {
+		if credsReady {
+			return creds, credsErr
+		}
+		credsReady = true
+		if r.api == nil || r.creds == nil {
+			credsErr = errors.New("missing feishu api dependency")
+			return InstallationCredentials{}, credsErr
+		}
+		larkInst, ok := inst.Platform.(Installation)
+		if !ok {
+			credsErr = errors.New("installation payload unavailable")
+			return InstallationCredentials{}, credsErr
+		}
+		creds, credsErr = installationCredentialsFor(larkInst, r.creds)
+		return creds, credsErr
 	}
 	for resIndex, res := range resources {
 		key := mediaObjectKey(inst, chatMessageID, res)
@@ -110,11 +136,20 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 			r.logMediaWarn("lark media ingest skipped: key owned by reconciler", lm, nil)
 			continue
 		}
-		got, err := r.downloadResource(ctx, creds, DownloadResourceParams{
-			MessageID: res.messageID,
-			FileKey:   res.key,
-			Type:      res.fetchType,
-		})
+		var got DownloadedResourceStream
+		if res.fetchType == storedMediaFetchType {
+			got, err = r.downloadStoredResource(ctx, inst, res)
+		} else {
+			var resolvedCreds InstallationCredentials
+			resolvedCreds, err = ensureCreds()
+			if err == nil {
+				got, err = r.downloadResource(ctx, resolvedCreds, DownloadResourceParams{
+					MessageID: res.messageID,
+					FileKey:   res.key,
+					Type:      res.fetchType,
+				})
+			}
+		}
 		if err != nil {
 			r.logMediaWarn("lark media download failed", lm, err)
 			continue
@@ -170,7 +205,64 @@ func mediaObjectKey(inst engine.ResolvedInstallation, chatMessageID pgtype.UUID,
 	)
 }
 
-func (r *feishuMediaResolver) downloadResource(ctx context.Context, creds InstallationCredentials, p DownloadResourceParams) (DownloadedResourceStream, error) {
+func (r *FeishuMediaResolver) downloadStoredResource(ctx context.Context, inst engine.ResolvedInstallation, res larkMediaResource) (DownloadedResourceStream, error) {
+	if r.attachments == nil {
+		return DownloadedResourceStream{}, errors.New("stored attachment resolver not configured")
+	}
+	objects, ok := r.storage.(mediaObjectStore)
+	if !ok {
+		return DownloadedResourceStream{}, errors.New("storage does not support reading stored attachments")
+	}
+	sourceChatMsgID, err := util.ParseUUID(res.messageID)
+	if err != nil || !sourceChatMsgID.Valid {
+		return DownloadedResourceStream{}, errors.New("invalid source chat message id")
+	}
+	attID, err := util.ParseUUID(res.key)
+	if err != nil || !attID.Valid {
+		return DownloadedResourceStream{}, errors.New("invalid stored attachment id")
+	}
+	rows, err := r.attachments.ListAttachmentsByChatMessage(ctx, db.ListAttachmentsByChatMessageParams{
+		ChatMessageID: sourceChatMsgID,
+		WorkspaceID:   inst.WorkspaceID,
+	})
+	if err != nil {
+		return DownloadedResourceStream{}, err
+	}
+	var matched *db.Attachment
+	for i := range rows {
+		if rows[i].ID == attID && rows[i].WorkspaceID == inst.WorkspaceID {
+			matched = &rows[i]
+			break
+		}
+	}
+	if matched == nil {
+		return DownloadedResourceStream{}, errors.New("stored attachment not found on source message")
+	}
+	if matched.SizeBytes > maxMessageResourceBytes {
+		return DownloadedResourceStream{}, errors.New("stored attachment exceeds size limit")
+	}
+	objKey := objects.KeyFromURL(strings.TrimSpace(matched.Url))
+	if objKey == "" {
+		return DownloadedResourceStream{}, errors.New("stored attachment is not hosted by this deployment")
+	}
+	rc, err := objects.GetReader(ctx, objKey)
+	if err != nil {
+		return DownloadedResourceStream{}, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = rc.Close() })
+	sizeBytes := matched.SizeBytes
+	if sizeBytes < 0 {
+		sizeBytes = 0
+	}
+	return DownloadedResourceStream{
+		Body:        cancelOnClose(&maxBytesReadCloser{r: rc, remaining: maxMessageResourceBytes}, func() { stop() }),
+		ContentType: matched.ContentType,
+		Filename:    matched.Filename,
+		SizeBytes:   sizeBytes,
+	}, nil
+}
+
+func (r *FeishuMediaResolver) downloadResource(ctx context.Context, creds InstallationCredentials, p DownloadResourceParams) (DownloadedResourceStream, error) {
 	if streamer, ok := r.api.(messageResourceStreamer); ok {
 		return streamer.DownloadMessageResourceStream(ctx, creds, p)
 	}
@@ -186,7 +278,7 @@ func (r *feishuMediaResolver) downloadResource(ctx context.Context, creds Instal
 	}, nil
 }
 
-func (r *feishuMediaResolver) uploadResource(ctx context.Context, key string, body io.ReadCloser, sizeBytes int64, contentType string, filename string) (int64, error) {
+func (r *FeishuMediaResolver) uploadResource(ctx context.Context, key string, body io.ReadCloser, sizeBytes int64, contentType string, filename string) (int64, error) {
 	defer body.Close()
 	counter := &countingReader{r: body}
 	if streamStorage, ok := r.storage.(mediaStreamStorage); ok && sizeBytes > 0 {
@@ -215,7 +307,7 @@ func (r *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (r *feishuMediaResolver) logMediaWarn(msg string, lm InboundMessage, err error) {
+func (r *FeishuMediaResolver) logMediaWarn(msg string, lm InboundMessage, err error) {
 	if r.logger == nil {
 		return
 	}
@@ -244,8 +336,9 @@ func mediaResourcesFromMessage(lm InboundMessage) []larkMediaResource {
 		if media.MessageID == "" || media.ResourceKey == "" || media.Placeholder == "" || media.Occurrences < 1 {
 			continue
 		}
-		if (media.Type == channel.MsgTypeImage && media.FetchType != "image") ||
-			((media.Type == channel.MsgTypeFile || media.Type == channel.MsgTypeAudio || media.Type == channel.MsgTypeVideo) && media.FetchType != "file") {
+		if media.FetchType != storedMediaFetchType &&
+			((media.Type == channel.MsgTypeImage && media.FetchType != "image") ||
+				((media.Type == channel.MsgTypeFile || media.Type == channel.MsgTypeAudio || media.Type == channel.MsgTypeVideo) && media.FetchType != "file")) {
 			continue
 		}
 		switch media.Type {

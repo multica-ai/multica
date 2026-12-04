@@ -79,6 +79,10 @@ type InboundEnricherConfig struct {
 	// the production wiring sets DefaultRecentContextSize. Values above
 	// Lark's 50-per-page cap are clamped by the client.
 	RecentContextSize int
+	// OutboundReplies optionally resolves Multica's own persisted assistant
+	// replies for bot-authored interactive cards so quoted/recent bot cards
+	// retain their original Markdown text and bound attachments.
+	OutboundReplies OutboundReplyResolver
 	// Logger receives best-effort warnings about fetch failures. Nil
 	// uses slog.Default().
 	Logger *slog.Logger
@@ -88,6 +92,7 @@ type inboundEnricher struct {
 	client             APIClient
 	maxForwardChildren int
 	recentContextSize  int
+	outboundReplies    OutboundReplyResolver
 	logger             *slog.Logger
 }
 
@@ -105,6 +110,7 @@ func NewInboundEnricher(client APIClient, cfg InboundEnricherConfig) Enricher {
 		client:             client,
 		maxForwardChildren: cfg.MaxForwardChildren,
 		recentContextSize:  cfg.RecentContextSize,
+		outboundReplies:    cfg.OutboundReplies,
 		logger:             cfg.Logger,
 	}
 }
@@ -249,6 +255,13 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 	// matched exactly when someone @-mentioned them.
 	names = addMentionNames(names, recentItems, quotedItems, forwardItems)
 
+	var outboundReplies map[string]OutboundReply
+	if e.outboundReplies != nil && ctx.Err() == nil {
+		if cardIDs := interactiveCardIDs(recentItems, quotedItems, forwardItems); len(cardIDs) > 0 {
+			outboundReplies = e.outboundReplies.ResolveOutboundReplies(ctx, firstNonEmpty(msg.AppID, creds.AppID), msg.ChatID, cardIDs)
+		}
+	}
+
 	// Phase 3 — render broadest-to-narrowest with the complete name map.
 	if msg.ParentID != "" || isForward {
 		msg.HasSelectedContext = true
@@ -259,14 +272,16 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 			if recentErr != nil {
 				b.WriteString(recentContextUnavailableLine(classifyRecentContextFetchError(recentErr).category))
 			} else if len(recentItems) > 0 {
-				b.WriteString(e.renderRecentContextBlock(recentItems, names))
+				if block := e.renderRecentContextBlock(recentItems, names, outboundReplies); block != "" {
+					b.WriteString(block)
+				}
 			}
 		}
 		if msg.ParentID != "" {
 			if b.Len() > 0 {
 				b.WriteString("\n\n")
 			}
-			b.WriteString(e.renderQuotedBlock(msg.ParentID, quotedItems, quotedErr, names, media))
+			b.WriteString(e.renderQuotedBlock(msg.ParentID, quotedItems, quotedErr, names, media, outboundReplies))
 		}
 
 		var core string
@@ -275,7 +290,7 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 				e.logger.Warn("lark enricher: forward fetch failed", "message_id", msg.MessageID, "err", forwardErr)
 				core = forwardedErrorBlock()
 			} else {
-				core = e.renderForwardedItems(forwardItems, msg.MessageID, names, media)
+				core = e.renderForwardedItems(forwardItems, msg.MessageID, names, media, outboundReplies)
 			}
 		} else {
 			core = msg.Body
@@ -459,8 +474,9 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 		}
 		// The Bot's markdown replies are sent as schema-2.0 interactive
 		// cards, which flatten to a zero-signal "[interactive card]"
-		// placeholder — drop them rather than render noise (#5835).
-		if it.SenderType == "app" && it.MessageType == "interactive" {
+		// placeholder — drop them unless OutboundReplies can recover their
+		// original text in renderRecentContextBlock (#5835).
+		if it.SenderType == "app" && it.MessageType == "interactive" && e.outboundReplies == nil {
 			continue
 		}
 		if inThread {
@@ -505,11 +521,23 @@ func (e *inboundEnricher) logRecentContextFetchFailure(msg InboundMessage, err e
 // renderRecentContextBlock renders the surrounding conversation as a
 // <recent_context> block: one "[<speaker>]: <text>" line per message,
 // oldest-first, speakers labeled with real names from `names` (falling
-// back to positional "User N"). Callers pass a non-empty `kept`.
-func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string) string {
+// back to positional "User N"). Unresolved bot interactive cards are skipped
+// so "[interactive card]" noise never enters recent context (#5835).
+func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string, outbound map[string]OutboundReply) string {
 	labeler := newSpeakerLabeler(names)
 	lines := make([]string, 0, len(kept))
 	for _, m := range kept {
+		if m.SenderType == "app" && m.MessageType == "interactive" {
+			if m.Deleted {
+				continue
+			}
+			reply, ok := outbound[m.MessageID]
+			if !ok || reply.Content == "" {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("[%s]: %s", labeler.label(m), reply.Content))
+			continue
+		}
 		label := labeler.label(m)
 		var text string
 		switch {
@@ -523,8 +551,26 @@ func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map
 		}
 		lines = append(lines, fmt.Sprintf("[%s]: %s", label, text))
 	}
+	if len(lines) == 0 {
+		return ""
+	}
 	return fmt.Sprintf("<recent_context count=\"%d\">\n%s\n</recent_context>",
-		len(kept), strings.Join(lines, "\n"))
+		len(lines), strings.Join(lines, "\n"))
+}
+
+func interactiveCardIDs(batches ...[]LarkMessage) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, msgs := range batches {
+		for _, m := range msgs {
+			if m.Deleted || m.MessageType != "interactive" || m.MessageID == "" || seen[m.MessageID] {
+				continue
+			}
+			seen[m.MessageID] = true
+			out = append(out, m.MessageID)
+		}
+	}
+	return out
 }
 
 type recentContextFetchClassification struct {
@@ -628,7 +674,7 @@ func recentContextUnavailableLine(category string) string {
 // sentinel and its children). A fetch error / empty / deleted parent
 // degrades to the documented error block. Speakers are labeled from
 // `names` (the shared, already-resolved map), falling back to "User N".
-func (e *inboundEnricher) renderQuotedBlock(parentID string, items []LarkMessage, err error, names map[string]string, media *contextMedia) string {
+func (e *inboundEnricher) renderQuotedBlock(parentID string, items []LarkMessage, err error, names map[string]string, media *contextMedia, outbound map[string]OutboundReply) string {
 	if err != nil || len(items) == 0 {
 		e.logger.Warn("lark enricher: quoted parent fetch failed",
 			"parent_id", parentID, "items", len(items), "err", err)
@@ -643,10 +689,10 @@ func (e *inboundEnricher) renderQuotedBlock(parentID string, items []LarkMessage
 	sender := labeler.label(parent)
 
 	if parent.MessageType == larkMsgTypeMergeForward {
-		inner := e.renderForwardedItems(items, parentID, names, media)
+		inner := e.renderForwardedItems(items, parentID, names, media, outbound)
 		return wrapQuoted(parentID, sender, larkMsgTypeMergeForward, inner)
 	}
-	text := e.flattenContextMessage(parent, media, "")
+	text := e.flattenContextMessage(parent, media, "", outbound)
 	if text == "" {
 		text = "[empty message]"
 	}
@@ -658,7 +704,7 @@ func (e *inboundEnricher) renderQuotedBlock(parentID string, items []LarkMessage
 // rendered as "[<speaker>]: <text>"; a child that is itself a forward is
 // not recursed into (it gets a manual-expand placeholder) so the HTTP
 // fan-out within the inbound enrichment budget stays bounded.
-func (e *inboundEnricher) renderForwardedItems(items []LarkMessage, forwardID string, names map[string]string, media *contextMedia) string {
+func (e *inboundEnricher) renderForwardedItems(items []LarkMessage, forwardID string, names map[string]string, media *contextMedia, outbound map[string]OutboundReply) string {
 	// The verified contract is that GetMessage(forward_id) returns one
 	// level of bundling: [sentinel, direct-children…]. We therefore
 	// treat every non-sentinel item as a direct child. We filter by id
@@ -698,7 +744,7 @@ func (e *inboundEnricher) renderForwardedItems(items []LarkMessage, forwardID st
 		case c.MessageType == larkMsgTypeMergeForward:
 			text = "[nested merge_forward, expand manually]"
 		default:
-			text = e.flattenContextMessage(c, media, forwardID)
+			text = e.flattenContextMessage(c, media, forwardID, outbound)
 			if text == "" {
 				text = "[empty message]"
 			}
