@@ -796,6 +796,17 @@
       "resolve_failed": "Failed to resolve thread",
       "unresolve_failed": "Failed to unresolve thread"
     },
+    "pin": {
+      "pin_action": "Pin to top",
+      "unpin_action": "Unpin",
+      "limit_action": "Pin limit reached ({{max}})",
+      "pinned_marker": "Pinned",
+      "pinned_by": "Pinned by {{name}}",
+      "list_label": "Pinned comments",
+      "limit_reached": "An issue can have at most {{max}} pinned comments. Unpin one first.",
+      "pin_failed": "Failed to pin comment",
+      "unpin_failed": "Failed to unpin comment"
+    },
     "recipient_steer": "Add to current run",
     "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task. Text only.",
     "recipient_after_run": "Start after this run",

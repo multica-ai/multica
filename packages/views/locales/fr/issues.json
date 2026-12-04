@@ -796,6 +796,17 @@
       "resolve_failed": "Échec de la résolution du fil",
       "unresolve_failed": "Échec de la réouverture du fil"
     },
+    "pin": {
+      "pin_action": "Épingler en haut",
+      "unpin_action": "Désépingler",
+      "limit_action": "Limite d'épinglage atteinte ({{max}})",
+      "pinned_marker": "Épinglé",
+      "pinned_by": "Épinglé par {{name}}",
+      "list_label": "Commentaires épinglés",
+      "limit_reached": "Un ticket peut avoir au plus {{max}} commentaires épinglés. Désépinglez-en un d'abord.",
+      "pin_failed": "Impossible d'épingler le commentaire",
+      "unpin_failed": "Impossible de désépingler le commentaire"
+    },
     "recipient_steer": "Ajouter à l'exécution en cours",
     "recipient_steer_desc": "{{name}} le lit après l'étape en cours et poursuit la tâche d'origine. Texte uniquement.",
     "recipient_after_run": "Démarrer après cette exécution",
