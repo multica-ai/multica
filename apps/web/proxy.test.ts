@@ -369,7 +369,7 @@ describe("proxy AI visit log", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["/llms.txt", "/robots.txt"])("observes %s without changing the response", (url) => {
+  it.each(["/llms.txt", "/robots.txt", "/setup.md"])("observes %s without changing the response", (url) => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
     vi.spyOn(console, "info").mockImplementation(() => {});
     const res = visit(url, { "user-agent": CLAUDE_BOT });

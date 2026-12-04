@@ -15,15 +15,18 @@ import { StepPlatformFork } from "./step-platform-fork";
 
 function renderFork() {
   const onSkip = vi.fn();
+  const onAiSetup = vi.fn();
   render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <StepPlatformFork
+        wsSlug="acme"
+        onAiSetup={onAiSetup}
         onSkip={onSkip}
         cliInstructions={<div data-testid="cli-instructions">install me</div>}
       />
     </I18nProvider>,
   );
-  return { onSkip };
+  return { onSkip, onAiSetup };
 }
 
 describe("StepPlatformFork", () => {
@@ -44,15 +47,59 @@ describe("StepPlatformFork", () => {
     });
   });
 
-  it("recommends Desktop and offers the terminal and another computer", () => {
+  it("recommends the member's AI tool and offers Desktop, the terminal and another computer", () => {
     renderFork();
+    expect(screen.getByText("Let your AI coding tool set this up")).toBeInTheDocument();
     expect(screen.getByText("Download Multica Desktop")).toBeInTheDocument();
     expect(screen.getByText("Connect from the terminal")).toBeInTheDocument();
     expect(screen.getByText("Continue on another computer")).toBeInTheDocument();
-    expect(screen.getByText(/continues on its own once Desktop connects/i)).toBeInTheDocument();
     // Nothing about Mika, and no Continue: the flow moves on by itself.
     expect(screen.queryByText(/mika/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /^continue$/i })).toBeNull();
+  });
+
+  it("shows a prompt that points at the Cloud manual and names the workspace", () => {
+    renderFork();
+    const prompt = screen.getByText(/following the official guide/).textContent;
+    expect(prompt).toBe(
+      "Set up Multica on this computer for me, following the official guide:\nhttps://multica.ai/setup.md\nMy workspace: acme",
+    );
+  });
+
+  it("points a self-hosted server at its own manual and names the server", () => {
+    configStore.getState().setDaemonConfig({
+      daemonSetupTarget: "self_host",
+      daemonServerUrl: "https://api.example.com/",
+      daemonAppUrl: "https://app.example.com",
+    });
+    renderFork();
+    expect(screen.getByText(/following the official guide/).textContent).toBe(
+      "Set up Multica on this computer for me, following the official guide:\nhttps://app.example.com/setup.md\nMy workspace: acme\nMy server: https://api.example.com (web app: https://app.example.com)",
+    );
+  });
+
+  it("hands off to the AI tool once the prompt is copied", async () => {
+    const user = userEvent.setup();
+    const { onAiSetup } = renderFork();
+    await user.click(screen.getByRole("button", { name: /^copy$/i }));
+    expect(clipboard.copyText).toHaveBeenCalledWith(expect.stringContaining("https://multica.ai/setup.md"));
+    expect(onAiSetup).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays put when the prompt cannot be copied", async () => {
+    clipboard.copyText.mockResolvedValue(false);
+    const user = userEvent.setup();
+    const { onAiSetup } = renderFork();
+    await user.click(screen.getByRole("button", { name: /^copy$/i }));
+    expect(onAiSetup).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the computer routes while the server configuration is unknown", () => {
+    configStore.getState().setDaemonConfigStatus("loading");
+    renderFork();
+    expect(screen.queryByText("Let your AI coding tool set this up")).toBeNull();
+    expect(screen.getByText("Run your agent on your computer")).toBeInTheDocument();
+    expect(screen.getByText("Download Multica Desktop")).toBeInTheDocument();
   });
 
   it("opens the download page and shows what happens next", async () => {

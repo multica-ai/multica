@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleDashed, Laptop, Loader2, Lock } from "@multica/ui/icons";
+import { Bot, ChevronDown, CircleDashed, Laptop, Loader2, Lock } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
@@ -26,6 +26,7 @@ import { CODING_TOOLS, codingTool, codingToolForProvider, type CodingToolInfo } 
 import { CodingToolRow, type CodingToolRowState } from "../components/coding-tool-row";
 import { type CodingToolRun, useCodingTools } from "../components/use-coding-tools";
 import { useRuntimePicker } from "../components/use-runtime-picker";
+import { AiSetupCard, RowIcon, useAiSetupPrompt } from "../components/ai-setup";
 
 export interface CreatePersonalAgentRequest {
   runtime: AgentRuntime;
@@ -39,6 +40,8 @@ const CONNECT_GRACE_MS = 6000;
 const RESTART_COOLDOWN_MS = 30_000;
 /** How long an installed tool may stay unregistered, a restart included, before it shows as failed. */
 const STALL_MS = 30_000;
+/** Other tools listed before the rest fold behind "Show more"; most people have one to three. */
+const OTHER_TOOLS_VISIBLE = 3;
 
 const NOT_DETECTED_RUN: CodingToolRun = {
   runId: "",
@@ -57,6 +60,11 @@ const NOT_DETECTED_RUN: CodingToolRun = {
  * is not known to be signed out. Any other tool the daemon found on this
  * machine is listed below them, ready to pick. Without a bridge (web, after a
  * computer has connected) it lists the member's online runtimes instead.
+ *
+ * On Desktop, someone who already had a signed-in coding tool before this step
+ * is offered the AI setup first: that tool can configure the whole workspace,
+ * while the form below only makes one personal agent. Everyone else, and
+ * anyone who picks "create directly", gets the form.
  */
 export function StepAgentSetup({
   wsId,
@@ -69,6 +77,7 @@ export function StepAgentSetup({
   runtimesPending,
   onCreate,
   onSkip,
+  onAiSetup,
   skipHint = true,
 }: {
   wsId: string;
@@ -85,6 +94,8 @@ export function StepAgentSetup({
   runtimesPending?: boolean;
   onCreate: (request: CreatePersonalAgentRequest) => Promise<void>;
   onSkip: () => Promise<void>;
+  /** Desktop first run: the member copied the prompt for their own AI tool. */
+  onAiSetup?: () => void;
   /** First-run skip writes a setup guide; say so next to the button. */
   skipHint?: boolean;
 }) {
@@ -149,6 +160,19 @@ export function StepAgentSetup({
   // Rows and polling depend on each other: polling runs while nothing is ready.
   const [poll, setPoll] = useState(true);
   const tools = useCodingTools(codingTools, { poll, onFinished: handleFinished });
+
+  // Decided once, from the first probe, so the step never flips under the
+  // member: a tool they install here is a reason to stay on the form.
+  const aiPrompt = useAiSetupPrompt(wsSlug);
+  const aiEligible = isDesktop && !workspaceName && !!onAiSetup;
+  const [view, setView] = useState<"deciding" | "ai" | "form">(aiEligible ? "deciding" : "form");
+  useEffect(() => {
+    if (view !== "deciding" || !tools.probes) return;
+    const probes = tools.probes;
+    const hasTool = CODING_TOOLS.some((tool) => probes[tool.id]?.installed && probes[tool.id]?.loggedIn !== false);
+    setView(hasTool ? "ai" : "form");
+  }, [tools.probes, view]);
+  const [showAllOther, setShowAllOther] = useState(false);
 
   const rowState = useCallback(
     (tool: CodingToolInfo): CodingToolRowState => {
@@ -352,6 +376,36 @@ export function StepAgentSetup({
         }
       : null;
 
+  if (view === "deciding") return null;
+  if (view === "ai" && aiPrompt && onAiSetup) {
+    return (
+      <div className="animate-onboarding-enter flex flex-col gap-8 pt-2 sm:pt-6">
+        <StepHeading title={t(($) => $.ai_setup.heading)} description={t(($) => $.ai_setup.lede_desktop)} />
+        <AiSetupCard prompt={aiPrompt} onCopied={onAiSetup} />
+        <section className="flex flex-col gap-2">
+          <SectionLabel>{t(($) => $.ai_setup.alternatives_label)}</SectionLabel>
+          <div className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3">
+            <RowIcon>
+              <Bot className="h-4 w-4" />
+            </RowIcon>
+            <div className="min-w-0 flex-1">
+              <div className="text-body font-medium text-foreground">{t(($) => $.ai_setup.direct_title)}</div>
+              <div className="text-caption text-muted-foreground">{t(($) => $.ai_setup.direct_subtitle)}</div>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => setView("form")}>
+              {t(($) => $.ai_setup.direct_action)}
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const selectedOtherIndex = otherRuntimes.findIndex((runtime) => runtime.id === selected);
+  const foldOther = otherRuntimes.length > OTHER_TOOLS_VISIBLE + 1;
+  const otherExpanded = !foldOther || showAllOther || selectedOtherIndex >= OTHER_TOOLS_VISIBLE;
+  const visibleOther = otherExpanded ? otherRuntimes : otherRuntimes.slice(0, OTHER_TOOLS_VISIBLE);
+
   return (
     <>
       <div className="animate-onboarding-enter flex flex-col gap-8 pt-2 sm:pt-6">
@@ -406,7 +460,7 @@ export function StepAgentSetup({
                   <div className="pt-3">
                     <SectionLabel>{t(($) => $.step_agent.section_other_tools)}</SectionLabel>
                   </div>
-                  {otherRuntimes.map((runtime) => (
+                  {visibleOther.map((runtime) => (
                     <RuntimeRow
                       key={runtime.id}
                       runtime={runtime}
@@ -415,6 +469,21 @@ export function StepAgentSetup({
                       onSelect={() => setSelected(runtime.id)}
                     />
                   ))}
+                  {foldOther && selectedOtherIndex < OTHER_TOOLS_VISIBLE && (
+                    <button
+                      type="button"
+                      aria-expanded={otherExpanded}
+                      onClick={() => setShowAllOther((value) => !value)}
+                      className="flex items-center gap-1 self-start rounded-md px-1 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      {otherExpanded
+                        ? t(($) => $.step_agent.other_tools_less)
+                        : t(($) => $.step_agent.other_tools_more, {
+                            hidden: otherRuntimes.length - OTHER_TOOLS_VISIBLE,
+                          })}
+                      <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", otherExpanded && "rotate-180")} />
+                    </button>
+                  )}
                 </>
               )}
             </div>

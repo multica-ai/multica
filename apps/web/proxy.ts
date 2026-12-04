@@ -91,6 +91,7 @@ function routeLandingLocale(
 const CRAWLER_FILES: Readonly<Record<string, AiVisitFormat>> = {
   "/llms.txt": "markdown",
   "/robots.txt": "text",
+  "/setup.md": "markdown",
 };
 
 // AI visits to the public site, recorded on the official host only so
@@ -211,6 +212,7 @@ export const config = {
     "/collab",
     "/llms.txt",
     "/robots.txt",
+    "/setup.md",
     "/((?!api|v1|_next/static|_next/image|favicon.ico|.*\\.).*)",
   ],
 };

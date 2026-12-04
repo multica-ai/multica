@@ -5008,11 +5008,16 @@ export class ApiClient {
   }
 
   // Projects
-  async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
+  async listProjects(
+    params?: { status?: string; include_archived?: boolean },
+    workspaceSlug?: string,
+  ): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
     if (params?.include_archived) search.set("include_archived", "true");
-    const raw = await this.fetch<unknown>(`/api/projects?${search}`);
+    const raw = await this.fetch<unknown>(`/api/projects?${search}`, {
+      headers: workspaceHeader(workspaceSlug),
+    });
     return parseWithFallback(raw, ListProjectsResponseSchema, EMPTY_LIST_PROJECTS_RESPONSE, {
       endpoint: "GET /api/projects",
     });
@@ -5700,8 +5705,8 @@ export class ApiClient {
   }
 
   // Squads
-  async listSquads(): Promise<Squad[]> {
-    const raw = await this.fetch<unknown>(`/api/squads`);
+  async listSquads(workspaceSlug?: string): Promise<Squad[]> {
+    const raw = await this.fetch<unknown>(`/api/squads`, { headers: workspaceHeader(workspaceSlug) });
     return parseWithFallback(raw, SquadListSchema, EMPTY_SQUAD_LIST, {
       endpoint: "GET /api/squads",
     }) as Squad[];

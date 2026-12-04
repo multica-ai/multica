@@ -121,6 +121,7 @@ type TaskContext = CoreProperties
 // Onboarding completion paths. Keep in sync with packages/core/analytics.
 const (
 	OnboardingPathFull           = "full"            // reached first_issue end of flow
+	OnboardingPathAISetup        = "ai_setup"        // an AI coding tool connected and configured the workspace
 	OnboardingPathRuntimeSkipped = "runtime_skipped" // completed without connecting a runtime
 	OnboardingPathCloudWaitlist  = "cloud_waitlist"  // completed via cloud waitlist soft exit
 	OnboardingPathSkipExisting   = "skip_existing"   // "I've done this before" from welcome

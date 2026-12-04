@@ -8,6 +8,7 @@ export type OnboardingStep = "welcome" | "workspace" | "runtime";
  */
 export type OnboardingCompletionPath =
   | "full"
+  | "ai_setup"
   | "runtime_skipped"
   | "cloud_waitlist"
   | "skip_existing"

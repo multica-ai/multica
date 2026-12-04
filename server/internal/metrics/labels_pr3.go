@@ -66,6 +66,7 @@ var (
 
 	knownOnboardingPaths = map[string]string{
 		"full":            "full",
+		"ai_setup":        "ai_setup",
 		"runtime_skipped": "runtime_skipped",
 		"cloud_waitlist":  "cloud_waitlist",
 		"skip_existing":   "skip_existing",

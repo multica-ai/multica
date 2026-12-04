@@ -20,17 +20,19 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { cn } from "@multica/ui/lib/utils";
 import { useDaemonSetupCommands } from "@multica/core/runtimes";
 import { paths } from "@multica/core/paths";
 import { StepFooter, StepHeading } from "../components/step-shell";
+import { AiSetupCard, RowIcon, SectionLabel, useAiSetupPrompt } from "../components/ai-setup";
 import { useT } from "../../i18n";
 
 /**
- * Step 3 on **web**, before any computer is connected. A browser cannot
- * install or run an AI coding tool, so this step hands off: Desktop installs
- * the tool itself, the terminal route covers headless machines, and a link
- * moves the step to the computer the member actually codes on.
+ * Step 3 on **web**, before any computer is connected. A browser cannot run an
+ * AI coding tool, so this step hands off. The recommended route is the
+ * member's own AI tool: it reads the setup manual, connects their computer and
+ * configures the workspace, while the flow shows its progress. Desktop
+ * installs a tool for people who have none, the terminal route covers headless
+ * machines, and a link moves the step to the computer they code on.
  *
  * The flow swaps this for `StepAgentSetup` as soon as one of the member's
  * runtimes comes online, which is how "this page continues on its own" holds.
@@ -43,14 +45,20 @@ import { useT } from "../../i18n";
 const DOWNLOAD_PAGE_URL = "/download";
 
 export function StepPlatformFork({
+  wsSlug,
+  onAiSetup,
   onSkip,
   cliInstructions,
 }: {
+  wsSlug: string;
+  /** The member copied the prompt for their AI tool. */
+  onAiSetup: () => void;
   onSkip: () => void | Promise<void>;
   /** Platform-specific CLI install card, rendered inside the CLI dialog. */
   cliInstructions?: ReactNode;
 }) {
   const { t } = useT("onboarding");
+  const prompt = useAiSetupPrompt(wsSlug);
   const [cliOpen, setCliOpen] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -83,13 +91,15 @@ export function StepPlatformFork({
     <>
       <div className="flex flex-col gap-8 pt-2 sm:pt-6">
         <StepHeading
-          title={t(($) => $.step_platform.headline)}
-          description={t(($) => $.step_platform.lede)}
+          title={prompt ? t(($) => $.ai_setup.heading) : t(($) => $.step_platform.headline)}
+          description={prompt ? t(($) => $.ai_setup.lede_web) : t(($) => $.step_platform.lede)}
         />
 
+        {prompt && <AiSetupCard prompt={prompt} onCopied={onAiSetup} />}
+
         <section className="flex flex-col gap-2">
-          <SectionLabel>{t(($) => $.step_platform.recommended_label)}</SectionLabel>
-          <div className="rounded-lg border border-foreground bg-card">
+          <SectionLabel>{t(($) => $.ai_setup.alternatives_label)}</SectionLabel>
+          <div className="rounded-lg border bg-card">
             <div className="flex items-center gap-3 px-4 py-3">
               <RowIcon>
                 <Laptop className="h-4 w-4" />
@@ -102,7 +112,7 @@ export function StepPlatformFork({
                   {t(($) => $.step_platform.download_subtitle)}
                 </div>
               </div>
-              <Button size="sm" variant={downloaded ? "outline" : "default"} onClick={pickDesktop}>
+              <Button size="sm" variant="outline" onClick={pickDesktop}>
                 <Download className="h-3.5 w-3.5" />
                 {downloaded
                   ? t(($) => $.step_platform.download_again)
@@ -127,14 +137,6 @@ export function StepPlatformFork({
               </ol>
             )}
           </div>
-          <p className="flex items-center gap-2 pt-1 text-caption text-muted-foreground">
-            <span aria-hidden className="inline-block size-1.5 rounded-full bg-success animate-pulse" />
-            {t(($) => $.step_platform.live_desktop)}
-          </p>
-        </section>
-
-        <section className="flex flex-col gap-2">
-          <SectionLabel>{t(($) => $.step_platform.alternatives_label)}</SectionLabel>
           <AltRow
             icon={<Terminal className="h-4 w-4" />}
             title={t(($) => $.step_platform.cli_title)}
@@ -177,18 +179,6 @@ export function StepPlatformFork({
   );
 }
 
-function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="text-caption font-medium text-muted-foreground">{children}</div>;
-}
-
-function RowIcon({ children }: { children: ReactNode }) {
-  return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
-      {children}
-    </span>
-  );
-}
-
 function AltRow({
   icon,
   title,
@@ -201,7 +191,7 @@ function AltRow({
   action: ReactNode;
 }) {
   return (
-    <div className={cn("flex items-center gap-3 rounded-lg border bg-card px-4 py-3")}>
+    <div className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3">
       <RowIcon>{icon}</RowIcon>
       <div className="min-w-0 flex-1">
         <div className="text-body font-medium text-foreground">{title}</div>

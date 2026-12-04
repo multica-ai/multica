@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { configStore } from "@multica/core/config";
 import type {
   CodingToolProbe,
   CodingToolRunEvent,
@@ -294,5 +295,79 @@ describe("StepAgentSetup on the web", () => {
       expect.stringMatching(/^antigravity/),
     ]);
     expect(radios[0]).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("StepAgentSetup AI setup on Desktop", () => {
+  const SIGNED_IN: CodingToolProbe[] = [
+    { id: "claude", installed: true, version: "2.1.3", loggedIn: true },
+    { id: "codex", installed: false, version: null, loggedIn: null },
+    { id: "cursor", installed: false, version: null, loggedIn: null },
+  ];
+
+  beforeEach(() => configStore.getState().setDaemonConfig({ daemonSetupTarget: "cloud" }));
+  afterEach(() =>
+    configStore.setState({
+      daemonConfigStatus: "loading",
+      daemonSetupTarget: "unknown",
+      daemonServerUrl: "",
+      daemonAppUrl: "",
+    }),
+  );
+
+  it("leads with the AI setup when a signed-in tool was already here, and keeps creating directly a click away", async () => {
+    mocks.runtimes = [runtime("claude")];
+    const onAiSetup = vi.fn();
+    renderStep({ codingTools: fakeBridge(SIGNED_IN).bridge, localDaemonId: "daemon-local", onAiSetup });
+
+    expect(await screen.findByRole("heading", { name: "Let your AI coding tool set this up" })).toBeInTheDocument();
+    expect(screen.getByText(/https:\/\/multica\.ai\/setup\.md/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Agent name" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("textbox", { name: "Agent name" })).toBeInTheDocument();
+    expect(onAiSetup).not.toHaveBeenCalled();
+  });
+
+  it("goes straight to installing when no tool is here yet", async () => {
+    renderStep({ codingTools: fakeBridge(MISSING).bridge, localDaemonId: "daemon-local", onAiSetup: vi.fn() });
+    expect(await screen.findByRole("heading", { name: "No AI coding tool on this computer yet" })).toBeInTheDocument();
+    expect(screen.queryByText("Let your AI coding tool set this up")).toBeNull();
+  });
+
+  it("keeps an invited member on the form", async () => {
+    mocks.runtimes = [runtime("claude")];
+    renderStep({
+      codingTools: fakeBridge(SIGNED_IN).bridge,
+      localDaemonId: "daemon-local",
+      workspaceName: "Acme",
+      onAiSetup: vi.fn(),
+    });
+    expect(await screen.findByRole("textbox", { name: "Agent name" })).toBeInTheDocument();
+    expect(screen.queryByText("Let your AI coding tool set this up")).toBeNull();
+  });
+});
+
+describe("StepAgentSetup other tools", () => {
+  it("folds a long list of other tools behind Show more", async () => {
+    const others = ["amp", "gemini", "goose", "kimi", "opencode", "qoder"];
+    mocks.runtimes = [runtime("claude"), ...others.map((provider) => runtime(provider))];
+    renderStep({
+      codingTools: fakeBridge([
+        { id: "claude", installed: true, version: "2.1.3", loggedIn: true },
+        { id: "codex", installed: false, version: null, loggedIn: null },
+        { id: "cursor", installed: false, version: null, loggedIn: null },
+      ]).bridge,
+      localDaemonId: "daemon-local",
+    });
+
+    const toggle = await screen.findByRole("button", { name: /show 3 more/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("radio", { name: /^goose/i })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^kimi/i })).toBeNull();
+
+    await userEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /show less/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("radio", { name: /^qoder/i })).toBeInTheDocument();
   });
 });

@@ -2,6 +2,10 @@ import { test, expect } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
 import { waitForPageText } from "./helpers";
 
+// The AI setup prompt needs the server's setup target; without it the step
+// falls back to the computer routes.
+const STEP_3_HEADING = /Let your AI coding tool set this up|Run your agent on your computer/i;
+
 // The onboarding column is one measure and everything structural inside it
 // runs that full width. This caught a real regression: the workspace form
 // carried its own narrower cap, so the fields ended 64px short of the heading
@@ -67,7 +71,7 @@ test("onboarding — structural blocks match the column width on every step", as
   await page.getByRole("button", { name: /^Create /i }).click();
 
   await page
-    .getByRole("heading", { name: /Run your agent on your computer/i })
+    .getByRole("heading", { name: STEP_3_HEADING })
     .waitFor({ timeout: 20000 });
   await expectFullWidthBlocks(page, "runtime");
 });
@@ -101,7 +105,7 @@ test("onboarding — the shell survives step changes instead of re-mounting", as
   await page.getByRole("textbox").first().fill(`Shell Guard ${Date.now()}`);
   await page.getByRole("button", { name: /^Create /i }).click();
   await page
-    .getByRole("heading", { name: /Run your agent on your computer/i })
+    .getByRole("heading", { name: STEP_3_HEADING })
     .waitFor({ timeout: 20000 });
 
   await expect(

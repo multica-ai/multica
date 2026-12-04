@@ -51,3 +51,9 @@ export {
   type CodingToolStartResult,
   type CodingToolsBridge,
 } from "./coding-tools";
+export {
+  aiSetupTarget,
+  isAiSetupActive,
+  setAiSetupActive,
+  type AiSetupTarget,
+} from "./ai-setup";

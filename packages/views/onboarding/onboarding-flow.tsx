@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   ApiError,
@@ -14,8 +14,10 @@ import { useAuthStore } from "@multica/core/auth";
 import {
   completeOnboarding,
   createPersonalAgent,
+  isAiSetupActive,
   ONBOARDING_STEP_ORDER,
   recordOnboardingStarted,
+  setAiSetupActive,
   type CodingToolsBridge,
   type OnboardingStep,
 } from "@multica/core/onboarding";
@@ -27,6 +29,7 @@ import { StepWorkspace } from "./steps/step-workspace";
 import { StepAgentSetup, type CreatePersonalAgentRequest } from "./steps/step-agent-setup";
 import { StepPlatformFork } from "./steps/step-platform-fork";
 import { useRuntimePicker } from "./components/use-runtime-picker";
+import { StepAiSetupProgress } from "./components/ai-setup";
 import { OnboardingLogoutButton } from "./components/onboarding-logout-button";
 import {
   INSTALL_RUNTIME_ISSUE_BODY,
@@ -51,6 +54,8 @@ import { issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
  *     member's agent.
  *   - Agent created: create the member's private agent on the chosen runtime,
  *     open a chat with it, mark onboarding complete, and land in that chat.
+ *   - AI setup: the member's own AI tool configured the workspace from the
+ *     setup manual; once it has made an agent, land on the workspace.
  *
  * Both workspace-provisioning exits finish their writes BEFORE
  * completeOnboarding: it refreshes the user, and the web shell unmounts this
@@ -290,6 +295,20 @@ export function OnboardingFlow({
     onComplete(workspace, { kind: "issue", issueRef });
   }, [i18n.language, workspace, onComplete, t, user.id]);
 
+  const handleAiSetupDone = useCallback(async () => {
+    if (!workspace) return;
+    try {
+      await completeOnboarding("ai_setup", workspace.id);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : t(($) => $.errors.skip_failed),
+      );
+      return;
+    }
+    setAiSetupActive(workspace.id, false);
+    onComplete(workspace);
+  }, [workspace, onComplete, t]);
+
   const handleBack = useCallback((from: OnboardingStep) => {
     // The workspace step is the entry point in new-workspace mode, so its
     // back affordance leaves the flow instead of walking into a step this
@@ -377,31 +396,119 @@ export function OnboardingFlow({
 
       {/* Step 3: Desktop installs tools on this machine and creates the
           agent in place. Web hands off until one of the member's computers
-          is connected, then creates the agent the same way. */}
-      {step === "runtime" &&
-        workspace &&
-        (!runtimeInstructions ? (
-          <StepAgentSetup
-            wsId={workspace.id}
-            wsSlug={workspace.slug}
-            userName={user.name}
-            codingTools={codingTools}
-            localDaemonId={localDaemonId}
-            onRuntimeRefresh={onRuntimeRefresh}
-            runtimesPending={runtimesPending}
-            onCreate={handleCreateAgent}
-            onSkip={handleRuntimeSkip}
-          />
-        ) : (
-          <WebAgentStep
-            workspace={workspace}
-            userName={user.name}
-            cliInstructions={runtimeInstructions}
-            onCreate={handleCreateAgent}
-            onSkip={handleRuntimeSkip}
-          />
-        ))}
+          is connected, then creates the agent the same way. Either can hand
+          the whole setup to the member's own AI tool instead. */}
+      {step === "runtime" && workspace && (
+        <AgentStep
+          key={workspace.id}
+          workspace={workspace}
+          userId={user.id}
+          userName={user.name}
+          cliInstructions={runtimeInstructions}
+          codingTools={codingTools}
+          localDaemonId={localDaemonId}
+          onRuntimeRefresh={onRuntimeRefresh}
+          runtimesPending={runtimesPending}
+          onCreate={handleCreateAgent}
+          onSkip={handleRuntimeSkip}
+          onAiSetupDone={handleAiSetupDone}
+        />
+      )}
     </StepShell>
+  );
+}
+
+/**
+ * Step 3 for one workspace. Handing setup to an AI tool is remembered per
+ * workspace, so a reload, or the same member arriving on another computer
+ * after the AI already made their agent, returns to its progress instead of
+ * offering to create a second agent.
+ */
+function AgentStep({
+  workspace,
+  userId,
+  userName,
+  cliInstructions,
+  codingTools,
+  localDaemonId,
+  onRuntimeRefresh,
+  runtimesPending,
+  onCreate,
+  onSkip,
+  onAiSetupDone,
+}: {
+  workspace: Workspace;
+  userId: string;
+  userName: string;
+  /** Web only; its presence is the web signal. */
+  cliInstructions?: React.ReactNode;
+  codingTools?: CodingToolsBridge;
+  localDaemonId?: string | null;
+  onRuntimeRefresh?: () => void | Promise<void>;
+  runtimesPending?: boolean;
+  onCreate: (request: CreatePersonalAgentRequest) => Promise<void>;
+  onSkip: () => Promise<void>;
+  onAiSetupDone: () => Promise<void>;
+}) {
+  const [aiSetup, setAiSetup] = useState(() => isAiSetupActive(workspace.id));
+  const toggleAiSetup = useCallback(
+    (active: boolean) => {
+      setAiSetupActive(workspace.id, active);
+      setAiSetup(active);
+    },
+    [workspace.id],
+  );
+
+  // Checked once, on arrival: an agent created on this step completes
+  // onboarding by itself, so a later one must not reroute the step mid-create.
+  const { data: agents } = useQuery({
+    queryKey: ["onboarding", "ai-setup", workspace.id, "agents"],
+    queryFn: () => api.listAgents({ workspace_id: workspace.id }, workspace.slug),
+  });
+  const resumeChecked = useRef(false);
+  useEffect(() => {
+    if (resumeChecked.current || !agents) return;
+    resumeChecked.current = true;
+    if (agents.some((agent) => !agent.system_key && agent.owner_id === userId)) setAiSetup(true);
+  }, [agents, userId]);
+
+  if (aiSetup) {
+    return (
+      <StepAiSetupProgress
+        wsId={workspace.id}
+        wsSlug={workspace.slug}
+        isDesktop={!cliInstructions}
+        localDaemonId={localDaemonId}
+        onEnter={onAiSetupDone}
+        onBack={() => toggleAiSetup(false)}
+      />
+    );
+  }
+  if (cliInstructions) {
+    return (
+      <WebAgentStep
+        workspace={workspace}
+        userName={userName}
+        cliInstructions={cliInstructions}
+        onCreate={onCreate}
+        onSkip={onSkip}
+        onAiSetup={() => toggleAiSetup(true)}
+      />
+    );
+  }
+  return (
+    <StepAgentSetup
+      wsId={workspace.id}
+      wsSlug={workspace.slug}
+      userName={userName}
+      codingTools={codingTools}
+      localDaemonId={localDaemonId}
+      onRuntimeRefresh={onRuntimeRefresh}
+      runtimesPending={runtimesPending}
+      onCreate={onCreate}
+      onSkip={onSkip}
+      onAiSetup={() => toggleAiSetup(true)}
+    />
   );
 }
 
@@ -412,12 +519,14 @@ function WebAgentStep({
   cliInstructions,
   onCreate,
   onSkip,
+  onAiSetup,
 }: {
   workspace: Workspace;
   userName: string;
   cliInstructions: React.ReactNode;
   onCreate: (request: CreatePersonalAgentRequest) => Promise<void>;
   onSkip: () => Promise<void>;
+  onAiSetup: () => void;
 }) {
   const { runtimes } = useRuntimePicker(workspace.id, workspace.slug);
   if (runtimes.some((runtime) => runtime.status === "online")) {
@@ -431,7 +540,14 @@ function WebAgentStep({
       />
     );
   }
-  return <StepPlatformFork onSkip={onSkip} cliInstructions={cliInstructions} />;
+  return (
+    <StepPlatformFork
+      wsSlug={workspace.slug}
+      onAiSetup={onAiSetup}
+      onSkip={onSkip}
+      cliInstructions={cliInstructions}
+    />
+  );
 }
 
 export type OnboardingMode = "first_run" | "new_workspace";

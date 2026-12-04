@@ -47,6 +47,7 @@ type completeOnboardingRequest struct {
 
 var validCompletionPaths = map[string]struct{}{
 	analytics.OnboardingPathFull:           {},
+	analytics.OnboardingPathAISetup:        {},
 	analytics.OnboardingPathRuntimeSkipped: {},
 	analytics.OnboardingPathCloudWaitlist:  {},
 	analytics.OnboardingPathSkipExisting:   {},
