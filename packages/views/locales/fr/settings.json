@@ -940,11 +940,11 @@
         "blockers_title": "Vous ne pouvez pas encore supprimer votre compte",
         "blocker": {
           "sole_owner": "Vous êtes le seul propriétaire de {{workspace}}, qui compte d'autres membres. Nommez un autre membre propriétaire ou supprimez l'espace de travail.",
-          "billing_payer": "Vous payez l'abonnement de {{workspace}}. Résiliez-le ou changez de payeur.",
+          "billing_payer": "Vous payez l'abonnement de {{workspace}}, qui se renouvelle encore. Résiliez-le d'abord.",
           "billing_payer_unavailable": "Vous payez l'abonnement d'un espace de travail que vous ne pouvez plus ouvrir. Écrivez à support@multica.ai en indiquant son ID pour résilier l'abonnement.",
           "workspace_id": "ID de l'espace de travail",
           "subscription_active": "{{workspace}} serait supprimé avec votre compte, mais son abonnement se renouvelle encore. Résiliez d'abord l'abonnement.",
-          "billing_check_failed": "Impossible de vérifier si vous avez un abonnement payant à un espace de travail, et un compte qui en a un ne peut pas être supprimé. Si c'est le cas, résiliez-le ou changez de payeur dans Paramètres → Facturation de cet espace de travail, puis vérifiez de nouveau. Sinon, ou si la vérification échoue encore, écrivez à support@multica.ai.",
+          "billing_check_failed": "Impossible de vérifier si l'un de vos abonnements d'espace de travail se renouvelle encore, et votre compte ne peut pas être supprimé tant que c'est le cas. Résiliez ceux qui se renouvellent dans Paramètres → Facturation de l'espace de travail concerné (ceux dont la résiliation est déjà programmée peuvent rester tels quels), puis vérifiez de nouveau. Si la vérification échoue encore, écrivez à support@multica.ai.",
           "check_again": "Vérifier de nouveau",
           "unknown": "Un autre élément bloque la suppression. Réessayez plus tard.",
           "open_members": "Membres",

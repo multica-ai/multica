@@ -930,11 +930,11 @@
         "blockers_title": "还不能删除账号",
         "blocker": {
           "sole_owner": "你是工作区 {{workspace}} 唯一的所有者，且其中还有其他成员。请先把其他成员设为所有者，或删除这个工作区。",
-          "billing_payer": "你是工作区 {{workspace}} 订阅的付款人。请先取消订阅或更换付款人。",
+          "billing_payer": "你是工作区 {{workspace}} 订阅的付款人，且订阅仍会自动续费。请先取消订阅。",
           "billing_payer_unavailable": "你还在为一个已无法打开的工作区付费。请把它的工作区 ID 发到 support@multica.ai，由客服帮你取消订阅。",
           "workspace_id": "工作区 ID",
           "subscription_active": "工作区 {{workspace}} 会随账号一起删除，但它的订阅仍会续费。请先取消订阅。",
-          "billing_check_failed": "没能确认你是否有付费的工作区订阅，而有付费订阅的账号不能删除。如果有，请先到该工作区的\"设置 → 账单与套餐\"取消订阅或更换付款人，再点\"重新检查\"；如果没有，或者一直检查失败，请发邮件到 support@multica.ai。",
+          "billing_check_failed": "没能确认你的工作区订阅是否还会自动续费，而有会续费的订阅时账号不能删除。如果有，请先到该工作区的\"设置 → 账单与套餐\"取消（已安排取消的不用管），再点\"重新检查\"；如果一直检查失败，请发邮件到 support@multica.ai。",
           "check_again": "重新检查",
           "unknown": "有其他原因阻止删除账号，请稍后再试。",
           "open_members": "成员",

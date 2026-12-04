@@ -940,11 +940,11 @@
         "blockers_title": "Você ainda não pode excluir sua conta",
         "blocker": {
           "sole_owner": "Você é o único proprietário de {{workspace}}, que tem outros membros. Torne outro membro proprietário ou exclua o espaço de trabalho.",
-          "billing_payer": "Você paga a assinatura de {{workspace}}. Cancele-a ou altere quem paga.",
+          "billing_payer": "Você paga a assinatura de {{workspace}}, que ainda é renovada. Cancele-a primeiro.",
           "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Envie o ID dele para support@multica.ai para cancelar a assinatura.",
           "workspace_id": "ID do espaço de trabalho",
           "subscription_active": "{{workspace}} seria excluído com sua conta, mas a assinatura dele ainda é renovada. Cancele a assinatura primeiro.",
-          "billing_check_failed": "Não foi possível verificar se você tem uma assinatura paga de espaço de trabalho, e uma conta com assinatura paga não pode ser excluída. Se tiver, cancele-a ou altere quem paga em Configurações → Faturamento desse espaço de trabalho e verifique novamente. Se não tiver, ou se a verificação continuar falhando, envie um e-mail para support@multica.ai.",
+          "billing_check_failed": "Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada, e sua conta não pode ser excluída enquanto alguma for. Cancele as que ainda são renovadas em Configurações → Faturamento do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e verifique novamente. Se a verificação continuar falhando, envie um e-mail para support@multica.ai.",
           "check_again": "Verificar novamente",
           "unknown": "Algo está impedindo a exclusão. Tente novamente mais tarde.",
           "open_members": "Membros",
