@@ -469,27 +469,115 @@ func commitTestDeletion(t *testing.T, userID string, report accountDeletionRepor
 	return deletion
 }
 
-// A workspace that was the account's alone when it agreed to the deletion is
-// deleted even if someone joins it (an old invitation, a share link) before
-// the cleanup gets there, instead of being handed to the newcomer.
-func TestAccountDeletionDeletesPlannedWorkspaceEvenAfterSomeoneJoins(t *testing.T) {
+// A confirmed workspace that somebody is in by the time the cleanup reaches it
+// is not deleted with their work: it is handed over to them instead.
+func TestAccountDeletionHandsOverConfirmedWorkspaceSomebodyJoined(t *testing.T) {
 	ctx := context.Background()
 	userID, _ := newDeletionTestUser(t, "")
 	ws := dbfx.Workspace(t, "Planned", "account-deletion-planned-"+uuid.NewString()[:8])
 	dbfx.Member(t, ws, userID, "owner")
-	dbfx.Cleanup(t, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, ws)
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{PlannedWorkspaceDeletes: []string{ws}})
 
 	latecomer := dbfx.User(t, "Latecomer", "account-deletion-late-"+uuid.NewString()[:8]+"@example.test")
 	dbfx.Member(t, ws, latecomer, "member")
+	dbfx.Issue(t, "the latecomer's work", testutil.Cols{"workspace_id": ws, "creator_id": latecomer})
 
 	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
 	row, _ := testHandler.Queries.GetAccountDeletionByUser(ctx, parseUUID(userID))
 	if row.Status != "completed" {
 		t.Fatalf("deletion = step %s error %q, want completed", row.Step, row.LastError.String)
 	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, ws); n != 0 {
-		t.Fatal("the planned workspace should be deleted")
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE workspace_id = $1 AND creator_id = $2`, ws, latecomer); n != 1 {
+		t.Fatal("the latecomer's work should stay")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, ws, latecomer); n != 1 {
+		t.Fatal("the latecomer should take the workspace over")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, userID); n != 0 {
+		t.Fatal("the deleted account should have left the workspace")
+	}
+}
+
+// The deletion closes the ways into the workspaces it will delete when it
+// commits: their share links stop working and their open invitations are
+// revoked, so nobody joins one while it waits for the cleanup.
+func TestAccountDeletionClosesWaysIntoConfirmedWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Closing", "account-deletion-closing-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM workspace_share_link WHERE workspace_id = $1`, ws)
+	link := dbfx.Insert(t, "workspace_share_link", testutil.Cols{
+		"workspace_id": ws, "code": "acct-del-" + uuid.NewString(), "created_by": userID, "role": "member",
+	})
+	invite := dbfx.Insert(t, "workspace_invitation", testutil.Cols{
+		"workspace_id": ws, "inviter_id": userID, "invitee_email": "invitee-" + uuid.NewString()[:8] + "@example.test",
+		"role": "member", "status": "pending", "expires_at": testutil.Raw("now() + interval '7 days'"),
+	})
+	codeID := dbfx.Insert(t, "verification_code", testutil.Cols{
+		"email": email, "code_hash": "x", "purpose": auth.VerificationPurposeAccountDeletion,
+		"expires_at": testutil.Raw("now() + interval '10 minutes'"),
+	})
+
+	if _, err := testHandler.commitAccountDeletion(ctx, parseUUID(userID), email, parseUUID(codeID), "web", map[string]bool{ws: true}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	var active bool
+	dbfx.QueryRow(t, `SELECT is_active FROM workspace_share_link WHERE id = $1`, link).Scan(&active)
+	if active {
+		t.Fatal("the share link should be deactivated")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_invitation WHERE id = $1`, invite); n != 0 {
+		t.Fatal("the invitation should be revoked")
+	}
+}
+
+// A share-link join under way when the deletion commits holds the link, so
+// the deletion waits for it, sees the new member, and goes back to the
+// person instead of deleting the workspace under them.
+func TestAccountDeletionWaitsForAJoinUnderWay(t *testing.T) {
+	ctx := context.Background()
+	userID, email := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Joining", "account-deletion-joining-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+	dbfx.Cleanup(t, `DELETE FROM workspace_share_link WHERE workspace_id = $1`, ws)
+	link := dbfx.Insert(t, "workspace_share_link", testutil.Cols{
+		"workspace_id": ws, "code": "acct-del-" + uuid.NewString(), "created_by": userID, "role": "member",
+	})
+	joiner := dbfx.User(t, "Joiner", "account-deletion-joiner-"+uuid.NewString()[:8]+"@example.test")
+	dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, ws, joiner)
+	codeID := dbfx.Insert(t, "verification_code", testutil.Cols{
+		"email": email, "code_hash": "x", "purpose": auth.VerificationPurposeAccountDeletion,
+		"expires_at": testutil.Raw("now() + interval '10 minutes'"),
+	})
+
+	join, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer join.Rollback(ctx)
+	if _, err := testHandler.Queries.WithTx(join).ClaimShareLinkByID(ctx, parseUUID(link)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := join.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, joiner); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := testHandler.commitAccountDeletion(ctx, parseUUID(userID), email, parseUUID(codeID), "web", map[string]bool{ws: true})
+		result <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := join.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, errAccountDeletionPlanChanged) {
+		t.Fatalf("commit = %v, want errAccountDeletionPlanChanged", err)
+	}
+	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
+	if err != nil || user.DeletedAt.Valid {
+		t.Fatalf("account should still be live: %+v, %v", user, err)
 	}
 }
 

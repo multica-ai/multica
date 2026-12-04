@@ -397,13 +397,21 @@ func (h *Handler) SendAccountDeletionCode(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
 }
 
+// revokedInvitation is an invitation the deletion revoked, for the events
+// that follow its commit.
+type revokedInvitation struct {
+	ID            pgtype.UUID
+	WorkspaceID   pgtype.UUID
+	InviteeUserID pgtype.UUID
+}
+
 // accountDeletionCommit is what the deletion transaction changed, for the
 // side effects that follow its commit.
 type accountDeletionCommit struct {
 	deletion              db.AccountDeletion
 	patHashes             []string
 	daemonTokenHashes     []string
-	revokedInvitations    []db.ListPendingInvitationsForInviteeRow
+	revokedInvitations    []revokedInvitation
 	deletedWorkspaceNames []string
 	// Every workspace the account belonged to when the deletion committed.
 	workspaceIDs []string
@@ -634,7 +642,7 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 				return out, err
 			}
 		}
-		out.revokedInvitations = append(out.revokedInvitations, inv)
+		out.revokedInvitations = append(out.revokedInvitations, revokedInvitation{ID: inv.ID, WorkspaceID: inv.WorkspaceID, InviteeUserID: inv.InviteeUserID})
 	}
 
 	locked, err := qtx.LockUserForDeletion(ctx, userID)
@@ -688,6 +696,44 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	}
 	if len(blocked.Blockers) > 0 {
 		return out, accountDeletionBlockedError{plan: blocked}
+	}
+
+	// Close the ways into the workspaces to delete, so nobody joins one
+	// between this commit and the cleanup (which can be days when a
+	// subscription holds it). A join already under way holds its share link
+	// or invitation, so these wait for it; the count after them then sees
+	// its member, and the deletion goes back to the person.
+	for _, id := range report.PlannedWorkspaceDeletes {
+		wsID := parseUUID(id)
+		if err := qtx.DeactivateWorkspaceShareLinks(ctx, wsID); err != nil {
+			return out, err
+		}
+		into, err := qtx.ListPendingInvitationsIntoWorkspace(ctx, wsID)
+		if err != nil {
+			return out, err
+		}
+		for _, inv := range into {
+			rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+			if err != nil {
+				return out, err
+			}
+			if rows == 0 {
+				continue
+			}
+			if h.seatCapacityEnabled() {
+				if err := enqueueCapacityRelease(ctx, qtx, uuid.UUID(inv.WorkspaceID.Bytes), uuid.UUID(inv.ID.Bytes)); err != nil {
+					return out, err
+				}
+			}
+			out.revokedInvitations = append(out.revokedInvitations, revokedInvitation{ID: inv.ID, WorkspaceID: inv.WorkspaceID, InviteeUserID: inv.InviteeUserID})
+		}
+		members, err := qtx.CountWorkspaceMembers(ctx, wsID)
+		if err != nil {
+			return out, err
+		}
+		if members > 1 {
+			return out, errAccountDeletionPlanChanged
+		}
 	}
 
 	used, err := qtx.MarkVerificationCodeUsed(ctx, codeID)

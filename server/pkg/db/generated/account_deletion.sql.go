@@ -611,6 +611,41 @@ func (q *Queries) ListPendingInvitationsForInvitee(ctx context.Context, arg List
 	return items, nil
 }
 
+const listPendingInvitationsIntoWorkspace = `-- name: ListPendingInvitationsIntoWorkspace :many
+SELECT id, workspace_id, invitee_user_id FROM workspace_invitation
+WHERE workspace_id = $1
+  AND status = 'pending'
+ORDER BY created_at ASC
+`
+
+type ListPendingInvitationsIntoWorkspaceRow struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	InviteeUserID pgtype.UUID `json:"invitee_user_id"`
+}
+
+// Invitations still open into a workspace about to be deleted with the
+// account that owns it alone; revoked with the deletion so nobody joins it.
+func (q *Queries) ListPendingInvitationsIntoWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]ListPendingInvitationsIntoWorkspaceRow, error) {
+	rows, err := q.db.Query(ctx, listPendingInvitationsIntoWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingInvitationsIntoWorkspaceRow{}
+	for rows.Next() {
+		var i ListPendingInvitationsIntoWorkspaceRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceID, &i.InviteeUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const parkAccountDeletion = `-- name: ParkAccountDeletion :exec
 UPDATE account_deletion SET
     step = $1,

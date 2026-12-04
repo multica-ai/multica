@@ -193,7 +193,8 @@ func (h *Handler) runAccountDeletionStep(ctx context.Context, deletionID, userID
 }
 
 // accountDeletionWorkspaces deletes the workspaces the person confirmed for
-// deletion and leaves the rest the way LeaveWorkspace does. A workspace not
+// deletion, as long as nobody else is in them, and leaves the rest the way
+// LeaveWorkspace does. A workspace not
 // confirmed is never deleted, even if the account is alone in it now: it is
 // handed to a successor, or, with nobody to take it, reported. It reads the
 // memberships that remain on every run, so a rerun picks up where the last
@@ -210,7 +211,11 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 	report.WorkspacesUnresolved = nil
 	for _, ws := range workspaces {
 		wsID := uuidToString(ws.WorkspaceID)
-		if planned[wsID] {
+		// The deletion closed the ways in when it committed, so a confirmed
+		// workspace should still be the account's alone. If someone is in
+		// it anyway, their work is not deleted with it: it is handed over
+		// like any other workspace.
+		if planned[wsID] && ws.MemberCount <= 1 {
 			// The same rule as deleting a workspace, checked again right
 			// before its data goes: it may have been subscribed to since
 			// the deletion committed.

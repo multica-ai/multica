@@ -246,3 +246,11 @@ UPDATE account_deletion SET
     ),
     updated_at = now()
 WHERE id = sqlc.arg(id);
+
+-- name: ListPendingInvitationsIntoWorkspace :many
+-- Invitations still open into a workspace about to be deleted with the
+-- account that owns it alone; revoked with the deletion so nobody joins it.
+SELECT id, workspace_id, invitee_user_id FROM workspace_invitation
+WHERE workspace_id = $1
+  AND status = 'pending'
+ORDER BY created_at ASC;
