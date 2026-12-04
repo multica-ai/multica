@@ -115,6 +115,8 @@ import type {
   SearchProjectsResponse,
   ShareLink,
   ShareLinkInfo,
+  ImportMembersResult,
+  InstanceSSOSettings,
   Skill,
   SkillImportResult,
   SkillSummary,
@@ -1059,6 +1061,11 @@ export interface AppConfigResponse {
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
+  // The instance single sign-on button; absent when SSO is off or the server
+  // predates it.
+  sso?: { display_name: string } | null;
+  // False when SSO is the only sign-in method. Older servers omit it: true.
+  email_login_enabled?: boolean;
   posthog_key?: string;
   posthog_host?: string;
   analytics_environment?: string;
@@ -1372,6 +1379,8 @@ export const AppConfigSchema = z.object({
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
+  sso: z.object({ display_name: z.string().catch("") }).loose().nullable().optional().catch(null),
+  email_login_enabled: BooleanWithDefaultSchema(true),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
   analytics_environment: OptionalStringSchema,
@@ -1397,6 +1406,8 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   allow_signup: true,
   google_client_id: "",
   allow_private_cli_callback: false,
+  sso: null,
+  email_login_enabled: true,
   daemon_server_url: "",
   daemon_app_url: "",
   daemon_setup_target: "unknown",
@@ -3313,6 +3324,8 @@ export const UserSchema = z.object({
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
   star_prompt_starred_at: z.string().nullable().optional().catch(undefined),
+  // Instance admins configure instance-wide settings such as single sign-on.
+  is_instance_admin: z.boolean().optional().catch(false),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -5050,6 +5063,58 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
   },
   workspace_id: "",
   workspace_slug: "",
+};
+
+// Member import: direct add of members the requester manages in another
+// workspace. Unknown roles and skip reasons fall back to safe values.
+export const MemberImportSourceListSchema = z.array(z.object({
+  id: z.string(),
+  name: z.string().optional().default(""),
+  slug: z.string().optional().default(""),
+  candidate_count: z.number().optional().default(0),
+}).loose()).default([]);
+
+export const MemberImportCandidateListSchema = z.array(z.object({
+  user_id: z.string(),
+  name: z.string().optional().default(""),
+  email: z.string().optional().default(""),
+  avatar_url: z.string().nullable().optional().default(null),
+  source_role: z.string().optional().default("member"),
+  target_role: z.enum(["admin", "member"]).catch("member"),
+}).loose()).default([]);
+
+export const ImportMembersResponseSchema = z.object({
+  added: z.array(MemberWithUserSchema).optional().default([]),
+  skipped: z.array(z.object({
+    user_id: z.string(),
+    reason: z.enum(["not_in_source", "already_member", "member_limit_reached", "failed"]).catch("failed"),
+  }).loose()).optional().default([]),
+}).loose();
+
+export const EMPTY_IMPORT_MEMBERS_RESPONSE: ImportMembersResult = { added: [], skipped: [] };
+
+export const InstanceSSOSettingsSchema = z.object({
+  enabled: z.boolean().catch(false),
+  display_name: z.string().catch(""),
+  issuer_url: z.string().catch(""),
+  client_id: z.string().catch(""),
+  has_client_secret: z.boolean().catch(false),
+  scopes: z.string().catch("openid email profile"),
+  oidc_only: z.boolean().catch(false),
+  callback_url: z.string().catch(""),
+  secret_key_configured: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_INSTANCE_SSO_SETTINGS: InstanceSSOSettings = {
+  enabled: false,
+  display_name: "",
+  issuer_url: "",
+  client_id: "",
+  has_client_secret: false,
+  scopes: "openid email profile",
+  oidc_only: false,
+  callback_url: "",
+  secret_key_configured: false,
 };
 
 export const WakeupConditionSchema = z.union([

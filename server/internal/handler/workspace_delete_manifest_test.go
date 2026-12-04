@@ -84,6 +84,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
 	"inbox_item":                         workspaceDelete,
+	"instance_sso_provider":              workspaceDeleteKeep,
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
 	"issue_wakeup":                       workspaceDelete,
@@ -166,6 +167,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_usage_hourly_dirty":            workspaceDelete,
 	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
 	"user":                               workspaceDeleteKeep,
+	"user_identity":                      workspaceDeleteKeep,
 	"user_composio_connection":           workspaceDelete, // personal accounts made in the workspace; older rows have no workspace and stay
 	"vcs_commit_status":                  workspaceDelete,
 	"vcs_connection":                     workspaceDelete,

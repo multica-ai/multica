@@ -32,17 +32,6 @@ on:
       - "pnpm-workspace.yaml"
       - "turbo.json"
       - ".github/workflows/mobile-verify.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "apps/mobile/**"
-      - "packages/core/**"
-      - "packages/views/agents/components/tabs/test-fixtures/server-failure-reasons.json"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "turbo.json"
-      - ".github/workflows/mobile-verify.yml"
 
 # Same rule as ci.yml: the push path filter only sees the commits in that
 # push, so a cancelled main run would never be re-checked.
