@@ -147,6 +147,7 @@ test("sends a six-question round as one member reply and continues the agent", a
     const chatCard = assistantRows.getByRole("form", { name: "Questions" });
     await expect(chatCard.getByRole("group")).toHaveCount(6, { timeout: 30_000 });
     await answer(chatCard);
+    await chatCard.screenshot({ path: testInfo.outputPath("chat-round.png"), animations: "disabled" });
     const chatSent = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(chatPath));
     await chatCard.getByRole("button", { name: "Send answers" }).click();
     const chatResponse = await chatSent;
