@@ -132,8 +132,12 @@ function DeleteAccountFlow({
   const emailMatches = !!preflight?.email && normalizeEmail(email) === normalizeEmail(preflight.email);
   const canSubmit = emailMatches && code.length === CODE_LENGTH && !deleting;
   // Only a list that is on screen can be confirmed: not one being re-read,
-  // and not a stale one kept after the re-read failed (the review hides it).
-  const canConfirm = !!preflight?.can_delete && !preflightQuery.isFetching && !preflightQuery.isError;
+  // not a stale one kept after the re-read failed (the review hides it), and
+  // not after Continue was already pressed. While the review fades out its
+  // footer is still there, and a second click would snapshot whatever list
+  // the cache holds by then, which the fading review never showed.
+  const canConfirm =
+    step === "review" && !!preflight?.can_delete && !preflightQuery.isFetching && !preflightQuery.isError;
 
   const continueToVerify = () => {
     if (!preflight || !canConfirm) return;
@@ -217,8 +221,10 @@ function DeleteAccountFlow({
           const current = useAuthStore.getState().user?.id;
           if (current && current !== requester) return;
           toast.success(t(($) => $.account.delete.toast_deleted));
-          // Nobody signed in: that session already ended on a 401.
-          if (current === requester) logout();
+          // Also when another request's 401 already ended the session: an
+          // expiry keeps Desktop's daemon and its token, a deleted account
+          // keeps neither, and the sign-in page should not say "expired".
+          logout();
         },
         (err: unknown) => handleFailure(err, "delete"),
       );

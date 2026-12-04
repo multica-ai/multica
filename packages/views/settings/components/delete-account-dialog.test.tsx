@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { ApiError } from "@multica/core/api/client";
+import { accountDeletionKeys } from "@multica/core/account-deletion";
 import type { AccountDeletionPreflight } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -81,7 +82,7 @@ function renderDialog(onOpenChange = vi.fn()) {
       </NavigationProvider>
     </QueryClientProvider>,
   );
-  return { ...view, onOpenChange };
+  return { ...view, onOpenChange, qc };
 }
 
 function conflict(body: unknown) {
@@ -326,6 +327,53 @@ describe("DeleteAccountDialog", () => {
 
     expect(logout).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("finishes signing out when another request already ended the session", async () => {
+    let finish!: () => void;
+    vi.mocked(api.deleteAccount).mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    renderDialog();
+    await continueFromReview(user);
+    await confirmIdentity(user);
+    await user.click(submitButton());
+    await waitFor(() => expect(api.deleteAccount).toHaveBeenCalled());
+
+    // A request refused with 401 ended the session before this answer came.
+    authState.user = null;
+    await act(async () => finish());
+
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Your account has been deleted");
+  });
+
+  it("confirms only the list that was on screen, however fast Continue is pressed again", async () => {
+    const user = userEvent.setup();
+    const { qc } = renderDialog();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    // While the review fades out, a re-read brings a longer list it never showed.
+    act(() => {
+      qc.setQueryData(accountDeletionKeys.preflight("user-a"), {
+        ...preflight,
+        workspaces_to_delete: [solo, orphaned],
+      });
+    });
+    const again = screen.getByRole("button", { name: "Continue" });
+    expect(again).toBeDisabled();
+    fireEvent.click(again);
+
+    await screen.findByLabelText(/to confirm/);
+    await confirmIdentity(user);
+    await user.click(submitButton());
+
+    await waitFor(() => expect(logout).toHaveBeenCalled());
+    expect(api.deleteAccount).toHaveBeenCalledWith({
+      email: "a@example.com",
+      code: "123456",
+      workspace_ids_to_delete: ["ws-1"],
+    });
   });
 
   it("keeps Continue off when the new list cannot be read after a change", async () => {
