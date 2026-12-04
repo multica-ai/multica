@@ -307,3 +307,50 @@ func TestDeleteSquadHandsItsWorkflowStepsToTheLeader(t *testing.T) {
 		t.Fatalf("in_review step = %+v, want the other squad kept", step)
 	}
 }
+
+func TestDeleteSquadRollsBackTransfersOnCommitFailure(t *testing.T) {
+	seedTestCatalog(t)
+	leaderID := seededReadyAgentID(t)
+	squadID := dbfx.Squad(t, "Rollback reviewers", leaderID)
+	issueID := dbfx.Issue(t, "Still assigned to the squad", testutil.Cols{
+		"assignee_type": "squad",
+		"assignee_id":   squadID,
+	})
+	autopilotID := insertListTestAutopilot(t, leaderID, "Squad archive rollback")
+	dbfx.Exec(t, "UPDATE autopilot SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1", autopilotID, squadID)
+
+	wf := createTestWorkflow(t, "Squad archive rollback "+workflowTestSuffix(), "in_progress")
+	setWorkflowHandoff(t, wf.ID, "in_progress", map[string]any{
+		"handler": map[string]any{"type": "squad", "id": squadID},
+	}).Want(http.StatusOK)
+
+	previousTxStarter := testHandler.TxStarter
+	testHandler.TxStarter = rollbackOnCommitTxStarter{pool: testPool}
+	defer func() { testHandler.TxStarter = previousTxStarter }()
+
+	req := squadScopeReq(testUserID, http.MethodDelete, "/api/squads", nil, map[string]string{"id": squadID})
+	testutil.Call(t, testHandler.DeleteSquad, req).Want(http.StatusInternalServerError)
+
+	var archived bool
+	if err := testPool.QueryRow(t.Context(), "SELECT archived_at IS NOT NULL FROM squad WHERE id = $1", squadID).Scan(&archived); err != nil || archived {
+		t.Fatalf("squad archived = %v, error = %v; want an active squad", archived, err)
+	}
+	if _, kind, id := issueStatusAndAssignee(t, issueID); kind != "squad" || id != squadID {
+		t.Fatalf("issue assignee = %s %s; want squad %s", kind, id, squadID)
+	}
+	var kind, id string
+	if err := testPool.QueryRow(t.Context(), "SELECT assignee_type, assignee_id::text FROM autopilot WHERE id = $1", autopilotID).Scan(&kind, &id); err != nil || kind != "squad" || id != squadID {
+		t.Fatalf("autopilot assignee = %s %s, error = %v; want squad %s", kind, id, err, squadID)
+	}
+	row, err := testHandler.Queries.GetIssueWorkflow(t.Context(), db.GetIssueWorkflowParams{ID: parseUUID(wf.ID), WorkspaceID: parseUUID(testWorkspaceID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := issueworkflow.Decode(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step, _ := def.Step("in_progress"); step.Handler != (issueworkflow.Handler{Type: issueworkflow.HandlerSquad, ID: squadID}) {
+		t.Fatalf("in_progress step = %+v; want squad %s", step, squadID)
+	}
+}
