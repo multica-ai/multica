@@ -611,13 +611,10 @@ function BlockerItem({
 }) {
   const { t } = useT("settings");
   const ws = blocker.workspace;
+  // Every action reads the same, whether it opens a page or runs the check again.
+  const actionClassName = "font-medium text-foreground underline underline-offset-3 hover:text-brand";
   const link = (href: string, label: string) => (
-    <AppLink
-      key={href}
-      href={href}
-      onNavigateInPlace={onNavigate}
-      className="font-medium text-foreground underline underline-offset-3 hover:text-brand"
-    >
+    <AppLink key={href} href={href} onNavigateInPlace={onNavigate} className={actionClassName}>
       {label}
     </AppLink>
   );
@@ -676,8 +673,15 @@ function BlockerItem({
     case "billing_check_failed":
       text = t(($) => $.account.delete.dialog.blocker.billing_check_failed);
       actions = (
-        <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={onRetry} disabled={retrying}>
-          {t(($) => $.account.delete.dialog.retry)}
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          className={cn("h-auto px-0", actionClassName)}
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          {t(($) => $.account.delete.dialog.blocker.check_again)}
         </Button>
       );
       break;
