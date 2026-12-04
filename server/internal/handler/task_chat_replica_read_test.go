@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -16,15 +17,19 @@ import (
 )
 
 // queryRecordingReplica stands in for a replica on the test database and
-// records the sqlc name of every query run on it.
+// records the sqlc name of every query run on it. The query named by failOn
+// fails with a connection error instead of running.
 type queryRecordingReplica struct {
 	*pgxpool.Pool
-	mu    sync.Mutex
-	names []string
+	failOn string
+	mu     sync.Mutex
+	names  []string
 }
 
 func (p *queryRecordingReplica) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	p.record(sql)
+	if name := p.record(sql); name != "" && name == p.failOn {
+		return nil, &pgconn.PgError{Code: "08006", Message: "connection failure"}
+	}
 	return p.Pool.Query(ctx, sql, args...)
 }
 
@@ -33,15 +38,16 @@ func (p *queryRecordingReplica) QueryRow(ctx context.Context, sql string, args .
 	return p.Pool.QueryRow(ctx, sql, args...)
 }
 
-func (p *queryRecordingReplica) record(sql string) {
+func (p *queryRecordingReplica) record(sql string) string {
 	name, ok := strings.CutPrefix(sql, "-- name: ")
 	if !ok {
-		return
+		return ""
 	}
 	name, _, _ = strings.Cut(name, " ")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.names = append(p.names, name)
+	return name
 }
 
 func (p *queryRecordingReplica) ran() []string {
@@ -52,7 +58,8 @@ func (p *queryRecordingReplica) ran() []string {
 
 // The issue run history, the agent run history with its usage, the runs'
 // supplement metadata, and the full chat session list read the replica when
-// one is configured, and still answer from primary when it is unreachable.
+// one is configured, and still answer from primary when it is unreachable or
+// when only the supplement metadata read fails on it.
 func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -86,6 +93,10 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}
 	t.Cleanup(unreachable.Close)
 	recording := &queryRecordingReplica{Pool: testPool}
+	// The metadata read always follows a run-list read, which opens the
+	// replica circuit when the whole replica is unreachable. Failing only the
+	// metadata read makes it fall back on its own.
+	metadataFails := &queryRecordingReplica{Pool: testPool, failOn: "ListTaskSupplementMetadata"}
 
 	for _, tc := range []struct {
 		name    string
@@ -93,11 +104,15 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}{
 		{name: "replica", replica: recording},
 		{name: "unreachable replica", replica: unreachable},
+		{name: "supplement metadata fails on replica", replica: metadataFails},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := *testHandler
-			h.ReadSelector = dbreader.New(h.Queries, tc.replica, nil)
+			// Each endpoint starts with a closed circuit, so its first read on
+			// the replica is not skipped because an earlier endpoint failed.
+			freshSelector := func() { h.ReadSelector = dbreader.New(h.Queries, tc.replica, nil) }
 
+			freshSelector()
 			var issueRuns []AgentTaskResponse
 			req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
 			testutil.Call(t, h.ListTasksByIssue, req).Want(http.StatusOK).JSON(&issueRuns)
@@ -105,6 +120,7 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 				t.Fatalf("issue runs = %+v, want only task %s with its supplement capability", issueRuns, taskID)
 			}
 
+			freshSelector()
 			var agentRuns []AgentTaskResponse
 			req = withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil), "id", agentID)
 			testutil.Call(t, h.ListAgentTasks, req).Want(http.StatusOK).JSON(&agentRuns)
@@ -113,6 +129,7 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 				t.Fatalf("agent runs = %+v, want task %s with its one usage row and supplement capability", agentRuns, taskID)
 			}
 
+			freshSelector()
 			var sessions []ChatSessionResponse
 			req = withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/chat/sessions?status=all", nil))
 			testutil.Call(t, h.ListChatSessions, req).Want(http.StatusOK).JSON(&sessions)
@@ -127,6 +144,17 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
 		}
+	}
+	// Both run histories tried the metadata on the failing replica before
+	// returning the capability from primary.
+	tried, attempts := metadataFails.ran(), 0
+	for _, name := range tried {
+		if name == "ListTaskSupplementMetadata" {
+			attempts++
+		}
+	}
+	if attempts != 2 {
+		t.Errorf("supplement metadata reached the failing replica %d times, want 2; replica ran %v", attempts, tried)
 	}
 }
 
