@@ -460,6 +460,8 @@ multica config show
 | `ANALYTICS_DISABLED` | `false` | `true`로 설정하면 PostHog 전송 비활성화 |
 | `POSTHOG_API_KEY` | 비어 있음 | 설정하지 않으면 통계 전송 비활성화. 자체 PostHog 프로젝트 연결 시 입력 |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog 주소 |
+| `POSTHOG_PERSONAL_API_KEY` | 비어 있음 | `person:write` 권한이 있는 PostHog 개인 API 키. `POSTHOG_PROJECT_ID`와 함께 설정하면 계정 삭제 시 PostHog의 사용자와 이벤트도 삭제 |
+| `POSTHOG_PROJECT_ID` | 비어 있음 | 위 삭제가 적용되는 PostHog 프로젝트 ID |
 | `METRICS_ADDR` | 비어 있음 | Prometheus metrics listen 주소. 비어 있으면 시작하지 않음 |
 | `REALTIME_METRICS_TOKEN` | 비어 있음 | `/health/realtime`을 보호하는 bearer token |
 

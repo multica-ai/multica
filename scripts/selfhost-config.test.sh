@@ -154,6 +154,8 @@ ANALYTICS_DISABLED                   Cloud product analytics (PostHog); self-hos
 ANALYTICS_ENVIRONMENT                Cloud product analytics (PostHog)
 POSTHOG_API_KEY                      Cloud product analytics (PostHog)
 POSTHOG_HOST                         Cloud product analytics (PostHog)
+POSTHOG_PERSONAL_API_KEY             Cloud product analytics (PostHog): deletes a deleted account's PostHog person
+POSTHOG_PROJECT_ID                   Cloud product analytics (PostHog): deletes a deleted account's PostHog person
 FF_BILLING_WORKSPACE_SUBSCRIPTIONS   needs multica-cloud billing, which self-host does not run
 CLOUDFRONT_PRIVATE_KEY_SECRET        Cloud reads the key from AWS Secrets Manager; it outranks CLOUDFRONT_PRIVATE_KEY and .env.example ships a default name, so passing it would break the key self-host does pass
 MULTICA_FEATURE_FLAGS_FILE           a path inside the container: set it in a compose override together with the mount; FF_ variables cover single flags

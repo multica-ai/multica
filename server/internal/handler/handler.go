@@ -275,6 +275,9 @@ type Handler struct {
 	Storage            storage.Storage
 	CFSigner           *auth.CloudFrontSigner
 	Analytics          analytics.Client
+	// AnalyticsPersonDeleter removes a deleted account from the analytics
+	// backend. Nil skips that step.
+	AnalyticsPersonDeleter analytics.PersonDeleter
 	// DaemonPendingWork pushes "heartbeat now" hints for queued
 	// heartbeat-carried requests (MUL-5444). Optional: when nil,
 	// requestDaemonPendingWork falls back to the local DaemonHub, which is the
@@ -889,6 +892,13 @@ func isNotFound(err error) bool {
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// isForeignKeyViolation reports whether err is a PostgreSQL foreign key
+// violation (SQLSTATE 23503): the row a write referenced is gone.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 // isCheckViolation reports whether err is a PostgreSQL CHECK constraint
