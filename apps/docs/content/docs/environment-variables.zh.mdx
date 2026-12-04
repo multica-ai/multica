@@ -460,6 +460,8 @@ multica config show
 | `ANALYTICS_DISABLED` | `false` | 设为 `true` 关闭 PostHog 上报 |
 | `POSTHOG_API_KEY` | 空 | 不设置时统计上报关闭；接入自己的 PostHog 项目时填写 |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog 地址 |
+| `POSTHOG_PERSONAL_API_KEY` | 空 | 带 `person:write` 权限的 PostHog 个人 API key。和 `POSTHOG_PROJECT_ID` 一起设置后，删除账号时也会删除该用户在 PostHog 中的用户记录和事件 |
+| `POSTHOG_PROJECT_ID` | 空 | 上述删除所在的 PostHog 项目 ID |
 | `METRICS_ADDR` | 空 | Prometheus metrics 监听地址；空表示不启动 |
 | `REALTIME_METRICS_TOKEN` | 空 | 保护 `/health/realtime` 的 bearer token |
 

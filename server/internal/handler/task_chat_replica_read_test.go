@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -12,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -236,5 +239,93 @@ func TestReplicaSteerableRunIsRecheckedOnPrimary(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1`, f.taskID); n != 0 {
 		t.Fatalf("ended run got %d supplements, want none", n)
+	}
+}
+
+// A task's full transcript reads the replica when one is configured, through
+// the web and daemon readers, and still answers from primary when the replica
+// is unreachable. The plugin reader stays on primary: a plugin may archive the
+// transcript it fetches once on task.completed.
+func TestTaskTranscriptsReadFromReplica(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	withCallbackTokens(t)
+	installationID := installTaskReaderPlugin(t)
+	taskID, _ := seedTranscript(t, "replica-transcript")
+	token := taskCallbackToken(t, installationID, "")
+
+	memberRequest := func() *http.Request {
+		req := testutil.WithURLParams(testutil.JSONRequest(http.MethodGet, "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)
+		req.Header.Set("X-User-ID", testUserID)
+		return req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{}))
+	}
+	readers := []struct {
+		name    string
+		replica bool
+		read    func(t *testing.T, h *Handler) int
+	}{
+		{name: "web", replica: true, read: func(t *testing.T, h *Handler) int {
+			var messages []protocol.TaskMessagePayload
+			testutil.Call(t, h.ListTaskMessagesByUser, memberRequest()).Want(http.StatusOK).JSON(&messages)
+			return len(messages)
+		}},
+		{name: "daemon", replica: true, read: func(t *testing.T, h *Handler) int {
+			var messages []protocol.TaskMessagePayload
+			testutil.Call(t, h.ListTaskMessages, memberRequest()).Want(http.StatusOK).JSON(&messages)
+			return len(messages)
+		}},
+		{name: "plugin", read: func(t *testing.T, h *Handler) int {
+			recorder := httptest.NewRecorder()
+			h.ListPluginTaskMessages(recorder, pluginTaskMessagesRequest(token, taskID, ""))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+			}
+			return len(decodeTaskMessages(t, recorder).Messages)
+		}},
+	}
+
+	unreachable, err := pgxpool.New(context.Background(), "postgres://multica:multica@127.0.0.1:1/multica?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatalf("create unreachable pool: %v", err)
+	}
+	t.Cleanup(unreachable.Close)
+	recording := &queryRecordingReplica{Pool: testPool}
+
+	for _, tc := range []struct {
+		name    string
+		replica dbreader.ReplicaPool
+		// Roles the transcript read is routed to, in order.
+		roles []string
+	}{
+		{name: "replica", replica: recording, roles: []string{"replica"}},
+		{name: "unreachable replica", replica: unreachable, roles: []string{"replica", "primary"}},
+	} {
+		for _, reader := range readers {
+			t.Run(tc.name+"/"+reader.name, func(t *testing.T) {
+				h := *testHandler
+				routes := &readRouteRecorder{}
+				h.ReadSelector = dbreader.New(h.Queries, tc.replica, routes)
+				if n := reader.read(t, &h); n != 3 {
+					t.Fatalf("transcript has %d messages, want 3", n)
+				}
+				var want []string
+				for _, role := range tc.roles {
+					if reader.replica {
+						want = append(want, "task_messages/"+role)
+					}
+				}
+				if !slices.Equal(routes.routes, want) {
+					t.Fatalf("routes = %v, want %v", routes.routes, want)
+				}
+			})
+		}
+	}
+
+	ran := recording.ran()
+	if n := len(slices.DeleteFunc(ran, func(name string) bool { return name != "ListTaskMessages" })); n != 2 {
+		t.Errorf("ListTaskMessages ran on the replica %d times, want once each for web and daemon", n)
 	}
 }

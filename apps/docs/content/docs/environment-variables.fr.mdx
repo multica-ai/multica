@@ -457,6 +457,8 @@ Quelques règles concernant les valeurs :
 | `ANALYTICS_DISABLED` | `false` | Définissez `true` pour désactiver l'envoi de données à PostHog |
 | `POSTHOG_API_KEY` | vide | L'envoi est désactivé si elle n'est pas définie ; définissez-la pour utiliser votre propre projet PostHog |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | Hôte PostHog |
+| `POSTHOG_PERSONAL_API_KEY` | vide | Clé API personnelle PostHog avec la portée `person:write`. Définie avec `POSTHOG_PROJECT_ID`, la suppression d'un compte supprime aussi sa personne et ses événements dans PostHog |
+| `POSTHOG_PROJECT_ID` | vide | ID du projet PostHog concerné par ces suppressions |
 | `METRICS_ADDR` | vide | Adresse d'écoute des métriques Prometheus ; vide signifie non démarré |
 | `REALTIME_METRICS_TOKEN` | vide | Jeton Bearer qui protège `/health/realtime` |
 
