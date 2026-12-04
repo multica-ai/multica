@@ -28,6 +28,14 @@ vi.mock("@multica/core/appearance", async (importOriginal) => ({
   useReducedMotion: () => reducedMotion,
 }));
 
+// The signed-in account, in the auth store's callable-plus-getState shape.
+const authState: { user: { id: string } | null } = { user: { id: "user-a" } };
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign((selector: (s: typeof authState) => unknown) => selector(authState), {
+    getState: () => authState,
+  }),
+}));
+
 const logout = vi.fn();
 vi.mock("../../auth", () => ({ useLogout: () => logout }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -100,6 +108,7 @@ describe("DeleteAccountDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     reducedMotion = false;
+    authState.user = { id: "user-a" };
     vi.mocked(api.getAccountDeletionPreflight).mockResolvedValue(preflight);
     vi.mocked(api.sendAccountDeletionCode).mockResolvedValue(undefined);
     vi.mocked(api.deleteAccount).mockResolvedValue(undefined);
@@ -298,6 +307,63 @@ describe("DeleteAccountDialog", () => {
       await screen.findByText("A code was sent less than a minute ago. Wait before requesting another."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Resend in 60s" })).toBeDisabled();
+  });
+
+  it("leaves an account that signed in after the request alone", async () => {
+    let finish!: () => void;
+    vi.mocked(api.deleteAccount).mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    const { unmount } = renderDialog();
+    await continueFromReview(user);
+    await confirmIdentity(user);
+    await user.click(submitButton());
+    await waitFor(() => expect(api.deleteAccount).toHaveBeenCalled());
+
+    // The first account's session ends elsewhere and another account signs in.
+    unmount();
+    authState.user = { id: "user-b" };
+    await act(async () => finish());
+
+    expect(logout).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps Continue off when the new list cannot be read after a change", async () => {
+    vi.mocked(api.deleteAccount).mockRejectedValue(conflict({ code: "account_deletion_changed" }));
+    const user = userEvent.setup();
+    renderDialog();
+    await continueFromReview(user);
+    await confirmIdentity(user);
+    vi.mocked(api.getAccountDeletionPreflight).mockRejectedValue(new Error("offline"));
+
+    await user.click(submitButton());
+
+    expect(await screen.findByText("Couldn't check whether your account can be deleted.")).toBeInTheDocument();
+    expect(screen.queryByText("Solo Lab")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+
+  it("sends the payer of a workspace they cannot open to support, with its ID", async () => {
+    vi.mocked(api.getAccountDeletionPreflight).mockResolvedValue({
+      ...preflight,
+      can_delete: false,
+      blockers: [
+        // Gone: the server knows only its ID.
+        { kind: "billing_payer", workspace: { id: "ws-gone", name: "", slug: "", role: "", member_count: 0 } },
+        // Left: it still has a name and slug, but they are not a member.
+        { kind: "billing_payer", workspace: { id: "ws-left", name: "Old Team", slug: "old-team", role: "", member_count: 0 } },
+      ],
+    });
+    renderDialog();
+
+    const texts = await screen.findAllByText(
+      "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
+    );
+    expect(texts).toHaveLength(2);
+    expect(screen.getByText("ws-gone")).toBeInTheDocument();
+    expect(screen.getByText("ws-left")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Billing" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 
   it("still signs out when the dialog is gone before the server answers", async () => {

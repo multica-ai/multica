@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
@@ -23,7 +23,9 @@ const preflight: AccountDeletionPreflight = {
   workspaces_to_leave: [shared],
 };
 
-const request = { email: "a@example.com", code: "123456", workspace_ids_to_delete: [] };
+const A = "user-a";
+const B = "user-b";
+const request = { userId: A, email: "a@example.com", code: "123456", workspace_ids_to_delete: [] };
 
 function wrapper(qc: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -39,8 +41,8 @@ describe("account deletion mutations", () => {
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     // An observer keeps the entry alive the way the open dialog does.
-    qc.getQueryCache().build(qc, { queryKey: accountDeletionKeys.preflight(), gcTime: Infinity });
-    qc.setQueryData(accountDeletionKeys.preflight(), preflight);
+    qc.getQueryCache().build(qc, { queryKey: accountDeletionKeys.preflight(A), gcTime: Infinity });
+    qc.setQueryData(accountDeletionKeys.preflight(A), preflight);
     deleteAccount.mockReset();
     sendAccountDeletionCode.mockReset();
     setApiInstance({ deleteAccount, sendAccountDeletionCode } as unknown as ApiClient);
@@ -59,7 +61,7 @@ describe("account deletion mutations", () => {
       await result.current.mutateAsync(request).catch(() => {});
     });
 
-    expect(qc.getQueryData(accountDeletionKeys.preflight())).toEqual(next);
+    expect(qc.getQueryData(accountDeletionKeys.preflight(A))).toEqual(next);
   });
 
   it("marks the preflight stale when a changed answer carries none", async () => {
@@ -70,7 +72,7 @@ describe("account deletion mutations", () => {
       await result.current.mutateAsync(request).catch(() => {});
     });
 
-    expect(qc.getQueryState(accountDeletionKeys.preflight())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(accountDeletionKeys.preflight(A))?.isInvalidated).toBe(true);
   });
 
   it("puts the blockers a code request runs into on the preflight", async () => {
@@ -81,10 +83,10 @@ describe("account deletion mutations", () => {
     const { result } = renderHook(() => useSendAccountDeletionCode(), { wrapper: wrapper(qc) });
 
     await act(async () => {
-      await result.current.mutateAsync("a@example.com").catch(() => {});
+      await result.current.mutateAsync({ userId: A, email: "a@example.com" }).catch(() => {});
     });
 
-    expect(qc.getQueryData(accountDeletionKeys.preflight())).toEqual({ ...preflight, blockers, can_delete: false });
+    expect(qc.getQueryData(accountDeletionKeys.preflight(A))).toEqual({ ...preflight, blockers, can_delete: false });
   });
 
   it("leaves the preflight alone for a wrong code", async () => {
@@ -95,7 +97,38 @@ describe("account deletion mutations", () => {
       await result.current.mutateAsync(request).catch(() => {});
     });
 
-    expect(qc.getQueryData(accountDeletionKeys.preflight())).toEqual(preflight);
-    expect(qc.getQueryState(accountDeletionKeys.preflight())?.isInvalidated).toBe(false);
+    expect(qc.getQueryData(accountDeletionKeys.preflight(A))).toEqual(preflight);
+    expect(qc.getQueryState(accountDeletionKeys.preflight(A))?.isInvalidated).toBe(false);
+  });
+
+  it("writes nothing for an account whose session ended before the answer came", async () => {
+    let reject!: (err: unknown) => void;
+    deleteAccount.mockImplementation(() => new Promise((_, r) => (reject = r)));
+    const { result } = renderHook(() => useDeleteAccount(), { wrapper: wrapper(qc) });
+    let settled!: Promise<unknown>;
+    act(() => {
+      settled = result.current.mutateAsync(request).catch(() => {});
+    });
+    await waitFor(() => expect(deleteAccount).toHaveBeenCalled());
+
+    // A signs out, which clears the cached queries, and B opens the dialog.
+    // The request itself is still in flight.
+    qc.getQueryCache().clear();
+    qc.getQueryCache().build(qc, { queryKey: accountDeletionKeys.preflight(B), gcTime: Infinity });
+    const forB = { ...preflight, email: "b@example.com" };
+    qc.setQueryData(accountDeletionKeys.preflight(B), forB);
+
+    await act(async () => {
+      reject(
+        new ApiError("changed", 409, "", {
+          code: "account_deletion_changed",
+          preflight: { ...preflight, workspaces_to_delete: [solo] },
+        }),
+      );
+      await settled;
+    });
+
+    expect(qc.getQueryState(accountDeletionKeys.preflight(A))).toBeUndefined();
+    expect(qc.getQueryData(accountDeletionKeys.preflight(B))).toEqual(forB);
   });
 });

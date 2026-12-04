@@ -941,6 +941,8 @@
         "blocker": {
           "sole_owner": "Você é o único proprietário de {{workspace}}, que tem outros membros. Torne outro membro proprietário ou exclua o espaço de trabalho.",
           "billing_payer": "Você paga a assinatura de {{workspace}}. Cancele-a ou altere quem paga.",
+          "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Envie o ID dele para support@multica.ai para cancelar a assinatura.",
+          "workspace_id": "ID do espaço de trabalho",
           "subscription_active": "{{workspace}} seria excluído com sua conta, mas a assinatura dele ainda é renovada. Cancele a assinatura primeiro.",
           "billing_check_failed": "Não foi possível verificar o faturamento.",
           "unknown": "Algo está impedindo a exclusão. Tente novamente mais tarde.",

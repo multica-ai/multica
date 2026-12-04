@@ -11,6 +11,7 @@ import {
   useSendAccountDeletionCode,
 } from "@multica/core/account-deletion";
 import { useReducedMotion } from "@multica/core/appearance";
+import { useAuthStore } from "@multica/core/auth";
 import { paths } from "@multica/core/paths";
 import type {
   AccountDeletionBlocker,
@@ -102,7 +103,8 @@ function DeleteAccountFlow({
   const { t } = useT("settings");
   const locale = useLocale();
   const logout = useLogout();
-  const preflightQuery = useQuery(accountDeletionPreflightOptions());
+  const userId = useAuthStore((s) => s.user?.id ?? "");
+  const preflightQuery = useQuery({ ...accountDeletionPreflightOptions(userId), enabled: !!userId });
   const sendCode = useSendAccountDeletionCode();
   const deleting = deleteAccount.isPending;
 
@@ -129,9 +131,12 @@ function DeleteAccountFlow({
   const preflight = preflightQuery.data;
   const emailMatches = !!preflight?.email && normalizeEmail(email) === normalizeEmail(preflight.email);
   const canSubmit = emailMatches && code.length === CODE_LENGTH && !deleting;
+  // Only a list that is on screen can be confirmed: not one being re-read,
+  // and not a stale one kept after the re-read failed (the review hides it).
+  const canConfirm = !!preflight?.can_delete && !preflightQuery.isFetching && !preflightQuery.isError;
 
   const continueToVerify = () => {
-    if (!preflight?.can_delete) return;
+    if (!preflight || !canConfirm) return;
     setConfirmedIds(preflight.workspaces_to_delete.map((ws) => ws.id));
     setListChanged(false);
     setFormError(null);
@@ -188,7 +193,7 @@ function DeleteAccountFlow({
     if (!emailMatches || sendCode.isPending || cooldown > 0) return;
     setEmailError(null);
     setFormError(null);
-    sendCode.mutateAsync(email.trim()).then(
+    sendCode.mutateAsync({ userId, email: email.trim() }).then(
       () => {
         setCodeSent(true);
         setCooldown(RESEND_SECONDS);
@@ -202,12 +207,18 @@ function DeleteAccountFlow({
     setEmailError(null);
     setCodeError(null);
     setFormError(null);
+    const requester = userId;
     deleteAccount
-      .mutateAsync({ email: email.trim(), code, workspace_ids_to_delete: confirmedIds })
+      .mutateAsync({ userId: requester, email: email.trim(), code, workspace_ids_to_delete: confirmedIds })
       .then(
         () => {
+          // The answer is about the account that asked. If someone else has
+          // signed in since, it is not theirs to act on.
+          const current = useAuthStore.getState().user?.id;
+          if (current && current !== requester) return;
           toast.success(t(($) => $.account.delete.toast_deleted));
-          logout();
+          // Nobody signed in: that session already ended on a 401.
+          if (current === requester) logout();
         },
         (err: unknown) => handleFailure(err, "delete"),
       );
@@ -332,7 +343,7 @@ function DeleteAccountFlow({
               key="continue"
               type="button"
               onClick={continueToVerify}
-              disabled={!preflight?.can_delete || preflightQuery.isFetching}
+              disabled={!canConfirm}
             >
               {t(($) => $.account.delete.dialog.continue)}
             </Button>
@@ -625,15 +636,32 @@ function BlockerItem({
       );
       break;
     case "billing_payer":
+      // The payer of a workspace that is gone, or that they left: there is
+      // no settings page to send them to, so support cancels it by its ID.
+      if (!ws || !ws.slug || !ws.role) {
+        text = t(($) => $.account.delete.dialog.blocker.billing_payer_unavailable);
+        actions = ws ? (
+          <span className="text-muted-foreground">
+            {t(($) => $.account.delete.dialog.blocker.workspace_id)}{" "}
+            <code className="rounded-xs bg-muted px-1 py-0.5 font-mono text-caption text-foreground select-all">
+              {ws.id}
+            </code>
+          </span>
+        ) : null;
+        break;
+      }
+      text = t(($) => $.account.delete.dialog.blocker.billing_payer, { workspace: ws.name });
+      actions = link(
+        `${paths.workspace(ws.slug).settings()}?tab=billing`,
+        t(($) => $.account.delete.dialog.blocker.open_billing),
+      );
+      break;
     case "subscription_active":
       if (!ws) {
         text = t(($) => $.account.delete.dialog.blocker.unknown);
         break;
       }
-      text =
-        blocker.kind === "billing_payer"
-          ? t(($) => $.account.delete.dialog.blocker.billing_payer, { workspace: ws.name })
-          : t(($) => $.account.delete.dialog.blocker.subscription_active, { workspace: ws.name });
+      text = t(($) => $.account.delete.dialog.blocker.subscription_active, { workspace: ws.name });
       actions = link(
         `${paths.workspace(ws.slug).settings()}?tab=billing`,
         t(($) => $.account.delete.dialog.blocker.open_billing),
