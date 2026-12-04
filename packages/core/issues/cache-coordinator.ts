@@ -23,6 +23,7 @@ import {
   removeIssueFromBuckets,
 } from "./cache-helpers";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
+import { refreshIssueQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import {
   issueMatchesListFilter,
   listFilterDependsOn,
@@ -636,7 +637,7 @@ export function invalidateIssueDerivatives(
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
   if (opts.refreshSidebar ?? opts.statusOrProjectChanged) {
-    qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+    refreshSidebarIssueQueries(qc, wsId);
   }
 }
 
@@ -657,15 +658,12 @@ export function invalidateSidebarListsForIssue(
     projectIds.flatMap((id) => (id ? [`project:${id}`] : id === null ? [NO_PROJECT_SIDEBAR_SOURCE] : [])),
   );
   const prefix = issueKeys.sidebarAll(wsId);
-  qc.invalidateQueries({
-    queryKey: prefix,
-    predicate: (query) => {
-      const source = query.queryKey[prefix.length];
-      if (typeof source !== "string") return false;
-      if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
-      const data = query.state.data as ListIssuesResponse | undefined;
-      return !!data?.issues?.some((issue) => issue.id === issueId);
-    },
+  refreshSidebarIssueQueries(qc, wsId, (query) => {
+    const source = query.queryKey[prefix.length];
+    if (typeof source !== "string") return false;
+    if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
+    const data = query.state.data as ListIssuesResponse | undefined;
+    return !!data?.issues?.some((issue) => issue.id === issueId);
   });
 }
 
@@ -703,10 +701,7 @@ export function invalidateUpdatedAtSortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "updated_at"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "updated_at"));
 }
 
 /** Refetch only issue surfaces ordered by semantic activity. Auxiliary
@@ -716,10 +711,7 @@ export function invalidateLastActivitySortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "last_activity"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "last_activity"));
 }
 
 /** Invalidate the stale keys reported by {@link applyIssueChange}, deduped —

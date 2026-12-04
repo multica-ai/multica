@@ -68,6 +68,7 @@ import {
   invalidateLastActivitySortedIssueLists,
   invalidateUpdatedAtSortedIssueLists,
 } from "../issues/cache-coordinator";
+import { refreshIssueQueries } from "../issues/projection-refresh";
 import {
   discardCoalescedRefreshes,
   markForCoalescedRefresh,
@@ -1299,7 +1300,7 @@ export function useRealtimeSync(
       const { issue } = payload;
       if (payload.status_changed || payload.parent_changed || payload.stage_changed || payload.blockers_changed) {
         const wsId = getCurrentWsId();
-        if (wsId) qc.invalidateQueries({queryKey: issueKeys.all(wsId)});
+        if (wsId) refreshIssueQueries(qc, wsId);
       }
       if (!issue?.id) return;
       const subtreeFilter = {
@@ -1345,7 +1346,7 @@ export function useRealtimeSync(
       if (wsId) {
         onIssueCreated(qc, wsId, issue);
         // A new issue created waiting on others shows up under their `blocking`.
-        if ((issue.parent_issue_id && issue.stage != null) || issue.blocked_by?.some((b) => b.via === "manual")) qc.invalidateQueries({queryKey:issueKeys.all(wsId)});
+        if ((issue.parent_issue_id && issue.stage != null) || issue.blocked_by?.some((b) => b.via === "manual")) refreshIssueQueries(qc, wsId);
       }
     });
 
@@ -1356,7 +1357,7 @@ export function useRealtimeSync(
       const wsId = getCurrentWsId();
       if (wsId) {
         onIssueDeleted(qc, wsId, issue_id);
-        qc.invalidateQueries({queryKey:issueKeys.all(wsId)});
+        refreshIssueQueries(qc, wsId);
         void onInboxIssueDeleted(qc, wsId, issue_id);
       }
     });
