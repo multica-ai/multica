@@ -27,7 +27,8 @@ import type { ApiClient } from "../api/client";
 import type { AgentTask, Invitation, IssueTableQuerySpec } from "../types";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { forgetLocalSearchIndex } from "../search-index/instance";
-import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
+import { WORKING_AGENTS_SETTLE_MS, useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../search-index/instance", () => ({
   forgetLocalSearchIndex: vi.fn(async () => undefined),
@@ -1145,6 +1146,41 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
     unmount();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(qc.getQueryState(workingFacet())?.isInvalidated).toBe(false);
+  });
+
+  it("refreshes only the working-agents list once more after task events settle", async () => {
+    const { emit } = mountRealtime();
+    let running = ["agent-1"];
+    const workingFn = vi.fn(async () => running);
+    const snapshotFn = vi.fn(async () => [] as AgentTask[]);
+    const working = new QueryObserver(qc, { queryKey: workspaceWorkingAgentsKeys.list("ws-1", "issue"), queryFn: workingFn });
+    const snapshot = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn });
+    const unsubscribes = [working.subscribe(() => {}), snapshot.subscribe(() => {})];
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The event's own refresh reads a replica that has not replayed the
+    // completion yet, so it still lists the agent.
+    emit("task:completed");
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(workingFn).toHaveBeenCalledTimes(2);
+    expect(snapshotFn).toHaveBeenCalledTimes(2);
+    expect(working.getCurrentResult().data).toEqual(["agent-1"]);
+
+    // A later event postpones the settle refresh until events are quiet.
+    running = [];
+    await vi.advanceTimersByTimeAsync(WORKING_AGENTS_SETTLE_MS - COALESCED_REFRESH_WINDOW_MS - 500);
+    emit("task:completed");
+    await vi.advanceTimersByTimeAsync(WORKING_AGENTS_SETTLE_MS);
+    expect(workingFn).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(workingFn).toHaveBeenCalledTimes(4);
+    expect(working.getCurrentResult().data).toEqual([]);
+    // The snapshot reads primary and gets no settle refresh.
+    expect(snapshotFn).toHaveBeenCalledTimes(3);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(workingFn).toHaveBeenCalledTimes(4);
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
   });
 
   it("keeps a queued refresh scoped to the workspace that received it", async () => {

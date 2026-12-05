@@ -175,6 +175,14 @@ const chatWsLogger = createLogger("chat.ws");
  */
 const TASK_MESSAGE_FLUSH_MS = 100;
 
+/**
+ * Quiet period after a workspace's last task or agent event before the
+ * working-agents list is refreshed once more (see scheduleWorkingAgentRefresh).
+ * Replication lag is normally far below this, so the final answer reflects the
+ * last write.
+ */
+export const WORKING_AGENTS_SETTLE_MS = 3_000;
+
 const logger = createLogger("realtime-sync");
 
 export function invalidateChatMessageQueries(
@@ -1176,8 +1184,21 @@ export function useRealtimeSync(
     // workspace, and the presence snapshot stays mounted for the whole
     // workspace session. Working-agent membership therefore goes through the
     // coalesced refresh: at most one round per second, none while hidden.
+    //
+    // The working-agents list reads the read replica when one is configured.
+    // A refresh can start right after the event that asked for it, before the
+    // replica has replayed the write, and its answer stays cached until the
+    // next event. Once a workspace's task and agent events have been quiet for
+    // WORKING_AGENTS_SETTLE_MS, refresh that list once more, so the answer it
+    // keeps is read well after the last write.
+    const workingAgentSettleTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const scheduleWorkingAgentRefresh = (wsId: string) => {
       markForCoalescedRefresh(qc, wsId, workingAgentQueryFilters(wsId));
+      clearTimeout(workingAgentSettleTimers.get(wsId));
+      workingAgentSettleTimers.set(wsId, setTimeout(() => {
+        workingAgentSettleTimers.delete(wsId);
+        markForCoalescedRefresh(qc, wsId, [{ queryKey: workspaceWorkingAgentsKeys.all(wsId) }]);
+      }, WORKING_AGENTS_SETTLE_MS));
     };
     const unsubCoalescedRefreshFocus = focusManager.subscribe((focused) => {
       onCoalescedRefreshFocusChange(qc, focused);
@@ -2231,6 +2252,8 @@ export function useRealtimeSync(
       discardCoalescedRefreshes(qc);
       projectActivityTimers.forEach(clearTimeout);
       projectActivityTimers.clear();
+      workingAgentSettleTimers.forEach(clearTimeout);
+      workingAgentSettleTimers.clear();
     };
   }, [client, qc, authStore, onToast]);
 
