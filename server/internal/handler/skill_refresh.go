@@ -200,6 +200,6 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	h.publish(protocol.EventSkillUpdated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publishSkillChanged(protocol.EventSkillUpdated, workspaceID, actorType, actorID, resp)
 	writeJSON(w, http.StatusOK, resp)
 }

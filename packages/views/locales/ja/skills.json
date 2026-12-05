@@ -50,7 +50,8 @@
     "source_runtime_unknown": "ランタイムから",
     "source_clawhub": "ClawHub から",
     "source_skills_sh": "Skills.sh から",
-    "source_github": "GitHub から"
+    "source_github": "GitHub から",
+    "restricted_tooltip": "特定のメンバーのみ閲覧できます"
   },
   "actions": {
     "row_menu": "操作",
@@ -121,6 +122,10 @@
       "title": "スキルが見つかりません",
       "fallback": "このスキルは削除されたか、アクセス権を失った可能性があります。",
       "back": "スキルに戻る"
+    },
+    "no_access": {
+      "title": "このスキルにアクセスできません",
+      "hint": "作成者またはワークスペースの管理者に追加を依頼してください。"
     },
     "toast_saved": "スキルを保存しました",
     "toast_save_failed": "スキルを保存できませんでした",
@@ -237,6 +242,26 @@
       "add_description": "説明を追加",
       "version": "バージョン",
       "no_versions": "バージョンなし"
+    },
+    "access": {
+      "title": "アクセス",
+      "group_label": "このスキルを閲覧できるユーザー",
+      "choice": {
+        "workspace": "全員",
+        "members": "特定のメンバー"
+      },
+      "label": {
+        "workspace": "ワークスペースの全員",
+        "members": "特定のメンバー"
+      },
+      "picker_title": "閲覧できるユーザー",
+      "members_empty": "作成者と管理者のみ",
+      "members_count_other": "{{count}} 人のメンバー",
+      "edit": "編集",
+      "members_note": "作成者とワークスペースの管理者はいつでも閲覧できます。エージェントは引き続き使用します。",
+      "toast_updated": "アクセスを{{access}}に設定しました",
+      "toast_failed": "アクセスを更新できませんでした",
+      "toast_disabled": "このサーバーでは、スキルを閲覧できるユーザーを制限できません。"
     }
   },
   "create": {

@@ -765,6 +765,11 @@ export interface AgentSkillSummary {
   description: string;
 	/** Older servers omit this field; consumers must treat that as enabled. */
 	enabled?: boolean;
+	/**
+	 * The viewer can't open this skill: only its id and name are sent. The
+	 * agent still uses it; whoever manages the agent can toggle or remove it.
+	 */
+	restricted?: boolean;
 }
 
 export interface CreateAgentRequest {
@@ -983,7 +988,19 @@ export interface SkillSummary {
   enabled?: boolean;
   /** Present on workspace skill lists after a backend that bulk-attaches labels. */
   labels?: Label[];
+  /**
+   * Who can view the skill. The API schema defaults it to "workspace", and
+   * maps unknown values there too; optional only for hand-built values.
+   */
+  visibility?: SkillVisibility;
+  /**
+   * Members picked when `visibility` is "members". Never includes the
+   * creator; workspace owners and admins can view it regardless.
+   */
+  visible_to?: string[];
 }
+
+export type SkillVisibility = "workspace" | "members";
 
 export interface Skill extends SkillSummary {
   content: string;
@@ -1031,6 +1048,8 @@ export interface CreateSkillRequest {
   content?: string;
   config?: Record<string, unknown>;
   files?: { path: string; content: string }[];
+  visibility?: SkillVisibility;
+  visible_to?: string[];
 }
 
 /** Structured body of POST /api/skills/import when uploading an archive. */
@@ -1052,6 +1071,9 @@ export interface UpdateSkillRequest {
   content?: string;
   config?: Record<string, unknown>;
   files?: { path: string; content: string }[];
+  /** "workspace" clears `visible_to`. */
+  visibility?: SkillVisibility;
+  visible_to?: string[];
 }
 
 export interface SetAgentSkillsRequest {

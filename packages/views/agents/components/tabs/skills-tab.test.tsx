@@ -170,6 +170,23 @@ describe("SkillsTab", () => {
     expect(screen.getByText(/Assign a local runtime/i)).toBeInTheDocument();
   });
 
+  it("lists a restricted skill by name without opening it, and keeps it toggleable and removable", async () => {
+    renderSkillsTab({
+      skills: [
+        { id: "skill-1", name: "Review changes", description: "", enabled: true },
+        { id: "skill-2", name: "Pricing playbook", description: "", enabled: true, restricted: true },
+      ],
+    });
+
+    const row = await screen.findByTestId("restricted-skill-row");
+    expect(row).toHaveTextContent("Pricing playbook");
+    expect(row).toHaveTextContent("This agent still uses it, but you don't have access.");
+    expect(row.closest("button")).toBeNull();
+    expect(screen.getByRole("switch", { name: /Pricing playbook/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pricing playbook/ })).toBeInTheDocument();
+    expect(screen.getByText("Review changes")).toBeInTheDocument();
+  });
+
   it("disables an assigned skill without removing it", async () => {
     const user = userEvent.setup();
     renderSkillsTab({
