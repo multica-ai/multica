@@ -1067,16 +1067,14 @@ type healedAgent struct {
 	version string
 }
 
-// resolveAgentEntry returns a usable executable and its matching version.
+// resolveAgentEntry resolves the executable for discovery and version probes.
 // Resolve retargetable Windows junctions per launch. Prefer an existing healed
 // path over a reappearing old path; otherwise keep a live pinned path even when
 // PATH changes, so task launches cannot be redirected incidentally.
 //
-// If the pinned path vanished, rediscover the command with the normal hooks
-// exclusion and login-shell fallback. Adopt only a version-detectable candidate
-// meeting the registration minimum. Failed recovery returns the original entry
-// so the launch error remains visible. Callers use the paired version rather
-// than a shared cache another recovery may be updating.
+// If the pin disappears, registration may retry a live candidate whose
+// version probe failed. Launch requires a verified path and version. Only
+// candidates meeting the minimum version are cached.
 func (d *Daemon) resolveAgentEntry(ctx context.Context, provider string, entry AgentEntry) (AgentEntry, string) {
 	resolved, version, _ := d.resolveAgentEntryWithHeal(ctx, provider, entry)
 	return resolved, version
@@ -1092,7 +1090,7 @@ func (d *Daemon) resolveAgentEntryForLaunch(ctx context.Context, provider string
 		return entry, d.agentVersion(provider), outcome.rejected
 	}
 	if outcome.failure != nil {
-		return entry, d.agentVersion(provider), fmt.Errorf("resolve agent executable %q for launch: %w", entry.Path, outcome.failure)
+		return entry, d.agentVersion(provider), fmt.Errorf("resolve agent executable %q for launch: %w", resolved.Path, outcome.failure)
 	}
 	if outcome.adopted.path != "" {
 		return resolved, version, nil
@@ -1107,10 +1105,17 @@ func (d *Daemon) resolveAgentEntryForLaunch(ctx context.Context, provider string
 // version. rejected is nil unless the verdict is genuine — it is only ever set
 // from a *agent.BelowMinimumError, which by construction carries a version
 // that parsed.
+//
+// unverified is the third shape: the pinned path is gone and its command
+// re-resolved to a binary that is present but could not be version-detected.
+// It is not an adoption — nothing was verified, so nothing is published or
+// launched under it — only the observation that this path exists and the
+// pinned one does not (GH #6452).
 type healOutcome struct {
-	adopted  healedAgent
-	rejected *agent.BelowMinimumError
-	failure  error
+	adopted    healedAgent
+	rejected   *agent.BelowMinimumError
+	unverified string
+	failure    error
 }
 
 // resolveAgentEntryWithHeal is resolveAgentEntry plus what the self-heal
@@ -1171,6 +1176,11 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 	})
 	outcome, _ := v.(healOutcome)
 	if outcome.adopted.path == "" {
+		// Retry discovery against the installed candidate rather than the deleted
+		// pin. Launch still rejects the failure, and this pair is not cached.
+		if outcome.unverified != "" {
+			entry.Path = outcome.unverified
+		}
 		return entry, d.agentVersion(provider), outcome
 	}
 	entry.Path = outcome.adopted.path
@@ -1240,9 +1250,8 @@ func (d *Daemon) resolveAgentLaunchTarget(ctx context.Context, provider string, 
 // registration enforces. Path and version are published together under
 // resolvedPathsMu so any observer of the path also sees the matching version;
 // the shared d.agentVersion cache is refreshed too, for registration hygiene.
-// It returns a zero adopted pair when nothing usable was found, so the caller
-// keeps the (stale) pinned entry and the candidate is never launched. Runs
-// under healGroup, one invocation at a time per provider.
+// An unverified candidate can be reported for diagnostics without publishing
+// or launching it. Runs under healGroup, one invocation at a time per provider.
 //
 // A candidate refused by the minimum-version gate is reported back rather than
 // swallowed: not launching it is right, but it is also the whole verdict a
@@ -1271,7 +1280,16 @@ func (d *Daemon) healAgentPath(ctx context.Context, provider, command string) he
 			newPath = launchPath
 		}
 	}
-	return d.adoptAgentPath(ctx, provider, command, newPath, "re-resolved after pinned path vanished")
+	outcome := d.adoptAgentPath(ctx, provider, command, newPath, "re-resolved after pinned path vanished")
+	// Reached only when the pinned path has vanished, so an unadopted candidate
+	// still on disk is the better of the two paths to report. A below-minimum
+	// rejection is excluded: that is a verdict about the binary itself, and its
+	// callers demote the runtime rather than touch the path. Re-checked after the
+	// probe because a long `--version` gives the installer time to move it again.
+	if outcome.adopted.path == "" && outcome.rejected == nil && agentExecutablePresent(newPath) {
+		outcome.unverified = newPath
+	}
+	return outcome
 }
 
 func (d *Daemon) adoptAgentPath(ctx context.Context, provider, command, newPath, reason string) healOutcome {
@@ -1281,7 +1299,7 @@ func (d *Daemon) adoptAgentPath(ctx context.Context, provider, command, newPath,
 	// registration path applies (MUL-4486 review).
 	version, err := detectAgentVersion(ctx, agent.Command{Path: newPath}.ForVersionProbe(provider))
 	if err != nil {
-		d.logger.Warn("re-resolved agent executable failed version detection; keeping pinned path",
+		d.logger.Warn("re-resolved agent executable failed version detection; not adopting it",
 			"provider", provider, "command", command, "new_path", newPath, "error", err)
 		return healOutcome{failure: err}
 	}
@@ -1292,7 +1310,7 @@ func (d *Daemon) adoptAgentPath(ctx context.Context, provider, command, newPath,
 			// adopt is still right, but reporting a rejection would let the
 			// caller demote a runtime on an unreadable version — the exact
 			// transient case the below-minimum machinery must never act on.
-			d.logger.Warn("re-resolved agent executable version could not be validated; keeping pinned path",
+			d.logger.Warn("re-resolved agent executable version could not be validated; not adopting it",
 				"provider", provider, "command", command, "new_path", newPath, "version", version, "error", err)
 			return healOutcome{failure: err}
 		}
