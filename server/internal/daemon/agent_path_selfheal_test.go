@@ -139,16 +139,8 @@ func TestResolveAgentEntry_SelfHealsAfterInPlaceUpgrade(t *testing.T) {
 	}
 }
 
-// TestResolveAgentEntry_PrefersLivePathWhenVersionDetectFails is the regression
-// for GH #6452, the follow-up to MUL-4486. An in-place upgrade deletes the
-// pinned versioned directory, and the `--version` probe of the binary the
-// command now resolves to never returns — on macOS a freshly written,
-// quarantined Homebrew cask artifact blocks in _dyld_start until the probe
-// timeout kills it. The candidate cannot be adopted, since nothing about it was
-// verified. But answering with the pinned path is worse than answering with an
-// unknown version: that path is gone, so every consumer fails on a file the
-// upgrade removed instead of probing the one that is installed, and the retry
-// that would recover a transient probe failure never gets to run.
+// Discovery must retry the installed replacement after a failed probe, while
+// launch must wait until its path and version can be verified together.
 func TestResolveAgentEntry_PrefersLivePathWhenVersionDetectFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink/exec-bit layout is POSIX-specific")
@@ -161,9 +153,7 @@ func TestResolveAgentEntry_PrefersLivePathWhenVersionDetectFails(t *testing.T) {
 
 	v1 := installVersionedCodex(t, root, "0.144.1", stableBin)
 
-	// The probe is killed by its own timeout, as reported. detectVersionOK flips
-	// it back on to stand in for the repair (replacing the file with a fresh
-	// inode), so the same entry can be observed healing for real afterwards.
+	// Recovering the probe later must heal the same entry without a daemon restart.
 	detectVersionOK := false
 	origDetect := detectAgentVersion
 	detectAgentVersion = func(_ context.Context, runtimeCmd agent.Command) (string, error) {

@@ -1176,14 +1176,8 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 	})
 	outcome, _ := v.(healOutcome)
 	if outcome.adopted.path == "" {
-		// Nothing was adopted, but entry.Path was already established as gone
-		// above. Naming a path that provably cannot be executed makes every
-		// consumer fail on a ghost: registration probes it instead of the binary
-		// that is actually installed, so a version probe that would succeed on
-		// retry can never run, and the error the user sees blames a file the
-		// upgrade deleted. Prefer the live re-resolved path (GH #6452). The
-		// version stays the last known one and the pair is left unpublished,
-		// because this path is exactly the one we could not verify.
+		// Retry discovery against the installed candidate rather than the deleted
+		// pin. Launch still rejects the failure, and this pair is not cached.
 		if outcome.unverified != "" {
 			entry.Path = outcome.unverified
 		}
