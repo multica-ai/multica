@@ -70,6 +70,7 @@ const controller = {
   surfaceIssues: [],
   workingAgents: [],
   allowGantt: false,
+  allowGraph: true,
   facetCountsExact: false,
   openCreateIssue: vi.fn(),
 } as unknown as IssueSurfaceController;

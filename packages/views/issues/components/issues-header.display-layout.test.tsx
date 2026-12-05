@@ -19,7 +19,7 @@ vi.mock("@multica/core/hooks", () => ({
 }));
 
 function renderDisplay(
-  props: { allowGantt?: boolean } = {},
+  props: { allowGantt?: boolean; allowGraph?: boolean } = {},
   setup: (store: StoreApi<IssueViewState>) => void = () => {},
 ) {
   setApiInstance(
@@ -53,7 +53,7 @@ describe("Display layout", () => {
     const layouts = await screen.findByRole("group", { name: "View" });
     expect(
       within(layouts).getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Board", "List", "Table", "Swimlane"]);
+    ).toEqual(["Board", "List", "Table", "Swimlane", "Graph"]);
     expect(within(layouts).getByRole("button", { name: "Board" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -71,6 +71,30 @@ describe("Display layout", () => {
 
     const layouts = await screen.findByRole("group", { name: "View" });
     expect(within(layouts).getByRole("button", { name: "Gantt" })).toBeInTheDocument();
+    expect(within(layouts).getByRole("button", { name: "Graph" })).toBeInTheDocument();
+  });
+
+  it("shows graph relationship and canvas options when Graph layout is active", async () => {
+    const store = renderDisplay({}, (s) => s.getState().setViewMode("graph"));
+
+    await screen.findByText("Graph options");
+    expect(screen.getByText("Relationships")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dependencies" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Parent-child" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Duplicates" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByRole("combobox", { name: "Ordering" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
+    expect(store.getState().graphShowDuplicates).toBe(false);
   });
 
   it("keeps the table's grouping and columns in the panel", async () => {

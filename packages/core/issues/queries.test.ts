@@ -15,6 +15,7 @@ import type {
 import { pruneDeletedIssueFromListCaches } from "./delete-cache";
 import {
   CHILDREN_BY_PARENTS_CHUNK_SIZE,
+  ISSUE_GRAPH_MAX_ISSUES,
   ISSUE_PAGE_SIZE,
   PROJECT_GANTT_MAX_ISSUES,
   PROJECT_GANTT_PAGE_LIMIT,
@@ -22,6 +23,7 @@ import {
   childIssuesOptions,
   fetchIssueByRef,
   flattenIssueBuckets,
+  issueGraphOptions,
   issueIdentifierOptions,
   issueKeys,
   issueListOptions,
@@ -775,5 +777,107 @@ describe("prefetchIssuePage", () => {
     expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
     expect(qc.getQueryData(issueKeys.detail(WS_ID, "MUL-7"))).toBe(issue);
     expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toBe(issue);
+  });
+});
+
+describe("issueGraphOptions", () => {
+  it("paginates through table rows, deduplicates issues, and retries once on cursor conflict", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const issue1 = makeIssue(1);
+    const issue2 = makeIssue(2);
+    const issue3 = makeIssue(3);
+
+    let attempt = 0;
+    const listIssueTableRows = vi.fn(async (req: IssueTableRowsRequest): Promise<IssueTableRowsResponse> => {
+      if (req.page?.cursor === null && attempt === 0) {
+        attempt = 1;
+        return {
+          query_fingerprint: "fp-1",
+          group_key: null,
+          parent_id: null,
+          total: 3,
+          rows: [{ issue: issue1, direct_child_count: 0 }],
+          branch_total: 1,
+          next_cursor: "cursor-stale",
+        };
+      }
+      if (req.page?.cursor === "cursor-stale") {
+        throw new ApiError("cursor_query_mismatch", 409, "Conflict");
+      }
+      if (req.page?.cursor === null) {
+        return {
+          query_fingerprint: "fp-2",
+          group_key: null,
+          parent_id: null,
+          total: 3,
+          rows: [
+            { issue: issue1, direct_child_count: 0 },
+            { issue: issue2, direct_child_count: 0 },
+          ],
+          branch_total: 2,
+          next_cursor: "cursor-2",
+        };
+      }
+      return {
+        query_fingerprint: "fp-2",
+        group_key: null,
+        parent_id: null,
+        total: 3,
+        rows: [
+          { issue: issue2, direct_child_count: 0 },
+          { issue: issue3, direct_child_count: 0 },
+        ],
+        branch_total: 2,
+        next_cursor: null,
+      };
+    });
+
+    setApiInstance({ listIssueTableRows } as unknown as ApiClient);
+
+    const spec = {
+      scope: { kind: "project" as const, project_id: PROJECT_ID },
+      filters: { include_sub_issues: true },
+      sort: { field: "updated_at" as const, direction: "desc" as const },
+    };
+    const result = await qc.fetchQuery(issueGraphOptions(WS_ID, spec));
+
+    expect(result.issues.map((i) => i.id)).toEqual([issue1.id, issue2.id, issue3.id]);
+    expect(result.total).toBe(3);
+    expect(result.truncated).toBe(false);
+    expect(listIssueTableRows).toHaveBeenCalledTimes(4);
+  });
+
+  it("caps loaded nodes at ISSUE_GRAPH_MAX_ISSUES and flags truncation", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listIssueTableRows = vi.fn(async (req: IssueTableRowsRequest): Promise<IssueTableRowsResponse> => {
+      const start = req.page?.cursor ? Number(req.page.cursor) : 0;
+      const limit = req.page?.limit ?? 100;
+      const rows = Array.from({ length: limit }, (_, idx) => ({
+        issue: makeIssue(start + idx + 1),
+        direct_child_count: 0,
+      }));
+      return {
+        query_fingerprint: "fp-cap",
+        group_key: null,
+        parent_id: null,
+        total: ISSUE_GRAPH_MAX_ISSUES + 42,
+        rows,
+        branch_total: rows.length,
+        next_cursor: String(start + rows.length),
+      };
+    });
+
+    setApiInstance({ listIssueTableRows } as unknown as ApiClient);
+
+    const spec = {
+      scope: { kind: "workspace" as const },
+      filters: { include_sub_issues: true },
+      sort: { field: "updated_at" as const, direction: "desc" as const },
+    };
+    const result = await qc.fetchQuery(issueGraphOptions(WS_ID, spec));
+
+    expect(result.issues).toHaveLength(ISSUE_GRAPH_MAX_ISSUES);
+    expect(result.total).toBe(ISSUE_GRAPH_MAX_ISSUES + 42);
+    expect(result.truncated).toBe(true);
   });
 });
