@@ -372,6 +372,13 @@
     "high_contrast": {
       "title": "Aumentar contraste",
       "description": "Texto secundário mais escuro e bordas mais marcadas."
+    },
+    "comment_threads": {
+      "title": "Tópicos de comentários",
+      "description": "Os tópicos que você abrir ou recolher manualmente mantêm essa escolha.",
+      "expanded": "Expandidos",
+      "collapsed": "Recolhidos",
+      "latest": "Todos, exceto o mais recente"
     }
   },
   "shortcuts": {
