@@ -239,7 +239,8 @@
       "error_unknown": "No se ha podido enviar. Inténtalo de nuevo.",
       "sub_issue_of": "Subtarea de {{identifier}}",
       "qoder_attachments_unsupported": "Qoder Cloud Agents no puede leer adjuntos. Quítalos o elige otro agente."
-    }
+    },
+    "recovery_projects_error": "No se pudieron cargar los proyectos."
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

@@ -263,7 +263,8 @@
       "error_daemon_version": "このエージェントのデーモン CLI（{{current}}）が必要なバージョン {{min}} を下回っています。エージェントで作成を使用するには、デーモンをアップグレードしてください。",
       "error_unknown": "送信できませんでした。再試行してください。",
       "sub_issue_of": "{{identifier}} のサブタスク"
-    }
+    },
+    "recovery_projects_error": "プロジェクトを読み込めませんでした。"
   },
   "mark_duplicate": {
     "title": "重複としてマーク",

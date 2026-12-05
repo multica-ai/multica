@@ -264,7 +264,8 @@
       "error_daemon_version": "A CLI do daemon deste agente ({{current}}) está abaixo da versão exigida ({{min}}). Atualize o daemon para usar Criar com agente.",
       "error_unknown": "Falha ao enviar. Tente novamente.",
       "sub_issue_of": "Subtarefa de {{identifier}}"
-    }
+    },
+    "recovery_projects_error": "Não foi possível carregar os projetos."
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",
