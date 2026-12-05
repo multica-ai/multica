@@ -47,6 +47,7 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssuePeekHost } from "../issues/components/issue-peek";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -385,7 +386,8 @@ export function ChatPage() {
           : "animate-chat-enter-fade"
       : undefined;
   const conversation = (
-    <div className="flex flex-1 flex-col min-h-0 @container">
+    <IssuePeekHost key={c.activeSessionId ?? "new"} linkIssues>
+      <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
         <ChatSessionHeader
           leading={
@@ -519,7 +521,8 @@ export function ChatPage() {
         focusRequest={c.focusInputRequest}
         annotations={annotations}
       />
-    </div>
+      </div>
+    </IssuePeekHost>
   );
 
   // -- Compact: list / conversation toggle -----------------------------------

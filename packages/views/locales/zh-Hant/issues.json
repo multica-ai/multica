@@ -449,6 +449,7 @@
   },
   "peek": {
     "panel_label": "任務預覽",
+    "resize": "調整任務預覽寬度",
     "previous": "上一個任務",
     "next": "下一個任務",
     "open_full_page": "開啟完整頁面",

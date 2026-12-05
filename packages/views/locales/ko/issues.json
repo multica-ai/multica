@@ -449,6 +449,7 @@
   },
   "peek": {
     "panel_label": "태스크 미리보기",
+    "resize": "태스크 미리보기 너비 조정",
     "previous": "이전 태스크",
     "next": "다음 태스크",
     "open_full_page": "전체 페이지로 열기",

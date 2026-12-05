@@ -54,6 +54,10 @@ server/multica
 test-results/
 apps/web/test-results/
 
+# Local PR drafts and screenshots
+/pr-body.md
+/screenshots/
+
 # context (agent workspace)
 .context
 .agent_context/

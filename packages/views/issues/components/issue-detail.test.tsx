@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, useImperativeHandle } from "react";
+import { forwardRef, useEffect, useRef, useState, useImperativeHandle, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -27,6 +27,7 @@ import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
 const mockViewport = vi.hoisted(() => ({ isMobile: false }));
+const mockPanel = vi.hoisted(() => ({ collapsed: false }));
 const mockLocalDirectoryHint = vi.hoisted(() => vi.fn());
 vi.mock("../../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -619,6 +620,7 @@ beforeEach(() => {
   mockVirtualWindow.targetId = "";
   mockVirtualWindow.targetHeight = 100;
   mockVirtualWindow.scrollParent = null;
+  mockPanel.collapsed = false;
   scrollIntoViewIndexSpy.mockClear();
   scrollIntoViewSpy.mockClear();
   scrollToIndexSpy.mockClear();
@@ -670,7 +672,13 @@ vi.mock("react-resizable-panels", () => ({
   Panel: ({ children, ...props }: any) => <div data-testid="panel" {...props}>{children}</div>,
   Separator: ({ children, ...props }: any) => <div data-testid="panel-handle" {...props}>{children}</div>,
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
-  usePanelRef: () => ({ current: { isCollapsed: () => false, expand: vi.fn(), collapse: vi.fn() } }),
+  usePanelRef: () => ({
+    current: {
+      isCollapsed: () => mockPanel.collapsed,
+      expand: vi.fn(() => { mockPanel.collapsed = false; }),
+      collapse: vi.fn(() => { mockPanel.collapsed = true; }),
+    },
+  }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -762,6 +770,28 @@ function renderIssueDetail(issueId = "issue-1") {
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
         <IssueDetail issueId={issueId} />
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+}
+
+function renderPeekWithSidebarControls(
+  trailingActions: (controls: {
+    open: boolean;
+    available: boolean;
+    toggle: () => void;
+  }) => ReactNode,
+) {
+  const queryClient = createTestQueryClient();
+  return render(
+    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <QueryClientProvider client={queryClient}>
+        <IssueDetail
+          issueId="issue-1"
+          variant="peek"
+          defaultSidebarOpen={false}
+          trailingActions={trailingActions}
+        />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -1515,14 +1545,15 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
   });
 
-  it("renders the peek variant as one column with property pills and host actions", async () => {
+  it("renders the peek variant with property pills, an optional sidebar, and host actions", async () => {
     const queryClient = createTestQueryClient();
-    render(
+    const { container } = render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={queryClient}>
           <IssueDetail
             issueId="issue-1"
             variant="peek"
+            defaultSidebarOpen={false}
             leadingAction={<span data-testid="peek-nav" />}
             trailingActions={<button type="button">Close preview</button>}
           />
@@ -1534,16 +1565,40 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    // No resizable sidebar: the properties become pills under the title.
-    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument();
-    expect(screen.queryByText("Properties")).not.toBeInTheDocument();
+    // The peek keeps the page's right sidebar, closed by default; its core
+    // properties are also pills under the title.
+    expect(container.querySelector('[data-slot="resizable-panel-group"]')).not.toBeNull();
+    expect(container.querySelector('[data-mc="issue-detail"]')).not.toHaveAttribute("data-sidebar-open");
     expect(screen.getByTestId("project-picker")).toBeInTheDocument();
-    expect(screen.getByText("High")).toBeInTheDocument();
+    expect(screen.getAllByText("High").length).toBeGreaterThan(0);
     // The host's controls replace the sidebar toggle.
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
     // The header leaf names the issue by identifier only — the title is right below.
     expect(screen.getByRole("link", { name: mockIssue.identifier })).toBeInTheDocument();
+  });
+
+  it("hands the right sidebar controls to the peek host and toggles it", async () => {
+    mockPanel.collapsed = true;
+    const { container } = renderPeekWithSidebarControls(({ open, available, toggle }) => (
+      <button
+        type="button"
+        aria-label="peek sidebar"
+        data-open={open ? "yes" : "no"}
+        data-available={available ? "yes" : "no"}
+        onClick={toggle}
+      />
+    ));
+
+    await screen.findByText("Implement authentication");
+    const toggle = screen.getByRole("button", { name: "peek sidebar" });
+    expect(toggle).toHaveAttribute("data-available", "yes");
+    expect(toggle).toHaveAttribute("data-open", "no");
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute("data-open", "yes"));
+    expect(container.querySelector('[data-mc="issue-detail"]')).toHaveAttribute("data-sidebar-open");
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {
