@@ -25,6 +25,11 @@ func (a emailNotifierQueries) GetUserEmail(ctx context.Context, userID pgtype.UU
 	if err != nil {
 		return "", err
 	}
+	// A deleted account keeps its row as a tombstone with a placeholder
+	// address until the cleanup job removes its memberships; never mail it.
+	if u.DeletedAt.Valid {
+		return "", nil
+	}
 	return u.Email, nil
 }
 

@@ -115,3 +115,29 @@ func mustParseUUID(t *testing.T, s string) pgtype.UUID {
 	}
 	return id
 }
+
+// A deleted account stays a member until the cleanup job runs; its
+// placeholder address is never mailed.
+func TestEmailNotifierGetUserEmailSkipsDeletedAccount(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	user := f.User(t, "Deleted", "deleted-"+uuid.NewString()[:8]+"@example.test")
+	q := db.New(testPool)
+	a := emailNotifierQueries{q: q}
+
+	if got, err := a.GetUserEmail(context.Background(), mustParseUUID(t, user)); err != nil || got == "" {
+		t.Fatalf("live account: email=%q err=%v", got, err)
+	}
+	if _, err := q.TombstoneUser(context.Background(), mustParseUUID(t, user)); err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	got, err := a.GetUserEmail(context.Background(), mustParseUUID(t, user))
+	if err != nil {
+		t.Fatalf("GetUserEmail: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("deleted account email = %q, want empty", got)
+	}
+}
