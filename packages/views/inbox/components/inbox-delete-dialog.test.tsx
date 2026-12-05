@@ -66,13 +66,31 @@ describe("inbox deletion confirmation", () => {
 
   it("explains that deleting active issue notifications makes old archived history visible again", () => {
     setup(undefined, "issue-1", "inbox");
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Previously archived notifications remain and will be visible again in Archived.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Previously archived notifications, the issue, and its runs are kept.");
   });
 
   it("explains the archived group scope without promising to retain the deleted history", () => {
     setup(undefined, "issue-1", "archived");
     expect(screen.getByText(enInbox.delete_dialog.issue_description)).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).not.toHaveTextContent("Previously archived notifications");
+  });
+
+  it("names the issue by its current title after a rename", () => {
+    setApiInstance({ deleteInbox: vi.fn() } as unknown as ApiClient);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider locale="en" resources={{ en: { inbox: enInbox } }}>
+          <InboxDeleteDialog
+            item={{ ...entry, issue_id: "issue-1", title: "Investigate login", issue_title: "Fix login" }}
+            view="inbox"
+            onClose={vi.fn()}
+            onDeleted={vi.fn()}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Fix login");
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent("Investigate login");
   });
 
   it("does not mention archived history for an issue-less active notification", () => {

@@ -5,12 +5,33 @@
  */
 
 import "./env";
+import { createHmac, hkdfSync } from "node:crypto";
 import pg from "pg";
+
+const DEFAULT_DEV_JWT_SECRET = "multica-dev-secret-change-in-production";
+const VERIFICATION_CODE_HKDF_INFO = "multica:verification-code-hmac:v1";
+
+function hashVerificationCodeForTest(email: string, code: string): string {
+  const rootSecret =
+    process.env.MULTICA_VERIFICATION_CODE_SECRET?.trim() ||
+    process.env.JWT_SECRET?.trim() ||
+    DEFAULT_DEV_JWT_SECRET;
+  const key = Buffer.from(
+    hkdfSync("sha256", Buffer.from(rootSecret, "utf8"), Buffer.alloc(0), Buffer.from(VERIFICATION_CODE_HKDF_INFO, "utf8"), 32),
+  );
+  const normalizedEmail = email.trim().toLowerCase();
+  const trimmedCode = code.trim();
+  return createHmac("sha256", key)
+    .update(normalizedEmail, "utf8")
+    .update(Buffer.from([0]))
+    .update(trimmedCode, "utf8")
+    .digest("hex");
+}
 
 // `||` (not `??`) so an empty `NEXT_PUBLIC_API_URL=` in .env still falls
 // back to localhost. dotenv sets unset-vs-empty both as "" — treating them
 // the same matches user intent.
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
 const DATABASE_URL = process.env.DATABASE_URL ?? "postgres://multica:multica@localhost:5432/multica?sslmode=disable";
 
 interface TestWorkspace {
@@ -52,6 +73,8 @@ export class TestApiClient {
   private email: string | null = null;
   private createdIssueIds: string[] = [];
   private createdProjectIds: string[] = [];
+  private createdDocIds: string[] = [];
+  private createdDocFolderIds: string[] = [];
   private seededIssueIds: string[] = [];
   private createdPropertyIds: string[] = [];
 
@@ -60,8 +83,9 @@ export class TestApiClient {
     await client.connect();
     try {
       // Keep each E2E login isolated so previous test runs do not trip the
-      // per-email send-code rate limit.
+      // per-email send-code rate limit or email lockout.
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       // Step 1: Send verification code
       const sendRes = await fetch(`${API_BASE}/auth/send-code`, {
@@ -73,9 +97,11 @@ export class TestApiClient {
         throw new Error(`send-code failed: ${sendRes.status}`);
       }
 
-      // Step 2: Read code from database
+      // Step 2: Confirm active verification row exists. Plaintext codes are
+      // no longer persisted in `verification_code.code`, so prefer the
+      // configured dev verification code or stamp a known HMAC digest for E2E.
       const result = await client.query(
-        "SELECT code FROM verification_code WHERE email = $1 AND used = FALSE AND expires_at > now() ORDER BY created_at DESC LIMIT 1",
+        "SELECT id, code FROM verification_code WHERE email = $1 AND used = FALSE AND expires_at > now() ORDER BY created_at DESC LIMIT 1",
         [email],
       );
       if (result.rows.length === 0) {
@@ -83,7 +109,15 @@ export class TestApiClient {
       }
 
       const configuredDevCode = process.env.MULTICA_DEV_VERIFICATION_CODE?.trim();
-      const code = configuredDevCode || result.rows[0].code;
+      let code = configuredDevCode || result.rows[0].code;
+      if (!code) {
+        code = "123456";
+        const codeHash = hashVerificationCodeForTest(email, code);
+        await client.query(
+          "UPDATE verification_code SET code_hash = $1 WHERE id = $2",
+          [codeHash, result.rows[0].id],
+        );
+      }
 
       // Step 3: Verify code to get JWT
       const verifyRes = await fetch(`${API_BASE}/auth/verify-code`, {
@@ -108,6 +142,7 @@ export class TestApiClient {
       }
 
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       return data;
     } finally {
@@ -184,6 +219,29 @@ export class TestApiClient {
     } finally {
       await client.end();
     }
+  }
+
+  async createDoc(title: string, content: string, folderId?: string) {
+    const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId})});
+    if (!res.ok) throw new Error(`create doc: ${res.status} ${await res.text()}`);
+    const doc = await res.json() as {id: string; revision: number; title: string; content: string};
+    this.createdDocIds.push(doc.id); return doc;
+  }
+  /** `flush` first stores what editors typed into a live doc; without collab it is ignored. */
+  async getDoc(id: string, { flush = false } = {}) {
+    const res = await this.authedFetch(`/api/docs/${id}${flush ? "?flush=true" : ""}`);
+    if (!res.ok) throw new Error(`get doc: ${res.status}`);
+    return await res.json() as {id: string; revision: number; title: string; content: string; folder_id: string | null; version_count: number};
+  }
+  async updateDoc(id: string, base: number, content: string) {
+    const res = await this.authedFetch(`/api/docs/${id}`, {method: "PATCH", body: JSON.stringify({base_revision: base, content})});
+    if (!res.ok) throw new Error(`update doc: ${res.status} ${await res.text()}`);
+    return await res.json() as {revision: number};
+  }
+  async createDocFolder(title: string) {
+    const res = await this.authedFetch("/api/doc-folders", {method: "POST", body: JSON.stringify({title})});
+    if (!res.ok) throw new Error(`create folder: ${res.status}`);
+    const folder = await res.json() as {id: string}; this.createdDocFolderIds.push(folder.id); return folder;
   }
 
   /** Create a project and register it for cleanup. */
@@ -449,8 +507,36 @@ export class TestApiClient {
     return res.json();
   }
 
+  async getIssue(id: string) {
+    const res = await this.authedFetch(`/api/issues/${id}`);
+    if (!res.ok) throw new Error(`get issue: ${res.status}`);
+    return await res.json() as {id: string; status: string; description: string | null; description_revision?: number};
+  }
+
+  /** The local edit `multica issue edit-description` sends. */
+  async editIssueDescription(id: string, oldText: string, newText: string) {
+    const res = await this.authedFetch(`/api/issues/${id}/description/edits`, {
+      method: "POST",
+      body: JSON.stringify({ edits: [{ old_text: oldText, new_text: newText }] }),
+    });
+    if (!res.ok) throw new Error(`edit issue description: ${res.status} ${await res.text()}`);
+    return await res.json() as {description: string | null};
+  }
+
+  async listIssueActivity(id: string) {
+    const res = await this.authedFetch(`/api/issues/${id}/timeline`);
+    if (!res.ok) throw new Error(`issue timeline: ${res.status}`);
+    const entries = await res.json() as {type: string; action?: string; actor_id: string; details?: Record<string, string>}[];
+    return entries.filter((entry) => entry.type === "activity");
+  }
+
   /** Clean up all issues created during this test. */
   async cleanup() {
+    for (const id of this.createdDocIds) await this.authedFetch(`/api/docs/${id}`, {method: "DELETE"});
+    this.createdDocIds = [];
+    for (const id of this.createdDocFolderIds.reverse()) await this.authedFetch(`/api/doc-folders/${id}`, {method: "DELETE"});
+    this.createdDocFolderIds = [];
+
     if (this.seededIssueIds.length > 0 && this.workspaceId) {
       const client = new pg.Client(DATABASE_URL);
       await client.connect();

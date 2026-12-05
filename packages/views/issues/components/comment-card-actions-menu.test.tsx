@@ -10,6 +10,10 @@ import { renderWithI18n } from "../../test/i18n";
 // Copy link), and Delete alone at the bottom. Edit and Delete only show on
 // comments the viewer may change.
 
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => false,
+}));
 vi.mock("@multica/core/api", () => ({
   api: { uploadFile: vi.fn() },
   dispatchReasonCode: () => undefined,
@@ -77,7 +81,17 @@ function comment(
 function renderThread(
   root: TimelineEntry,
   replies: TimelineEntry[],
-  { resolvable = true }: { resolvable?: boolean } = {},
+  {
+    resolvable = true,
+    canCreateSubIssue = true,
+    onPinToggle,
+    pinLimitReached,
+  }: {
+    resolvable?: boolean;
+    canCreateSubIssue?: boolean;
+    onPinToggle?: (commentId: string, pinned: boolean) => void;
+    pinLimitReached?: boolean;
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
@@ -92,8 +106,10 @@ function renderThread(
         onDelete={vi.fn()}
         onToggleReaction={vi.fn()}
         onCopyLink={vi.fn()}
-        onCreateSubIssue={vi.fn()}
+        onCreateSubIssue={canCreateSubIssue ? vi.fn() : undefined}
         onResolveToggle={resolvable ? vi.fn() : undefined}
+        onPinToggle={onPinToggle}
+        pinLimitReached={pinLimitReached}
       />
     </QueryClientProvider>,
   );
@@ -160,6 +176,41 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Resolve thread",
       "Create sub-issue from here",
+      SEPARATOR,
+      "Copy",
+      "Copy link",
+    ]);
+  });
+
+  // A guest (MUL-9420) is never a moderator and cannot create issues, so the
+  // issue page passes canModerate=false and no onCreateSubIssue.
+  it("gives a guest Edit and Delete on its own comment, without Create sub-issue", async () => {
+    renderThread(comment("root", null), [], { canCreateSubIssue: false });
+
+    expect(await openMenuLayout(0)).toEqual([
+      "Reply",
+      "Add reaction",
+      "Edit",
+      SEPARATOR,
+      "Resolve thread",
+      SEPARATOR,
+      "Copy",
+      "Copy link",
+      SEPARATOR,
+      "Delete",
+    ]);
+  });
+
+  it("gives a guest no Edit or Delete on another member's comment", async () => {
+    renderThread(comment("root", null, { actor_type: "member", actor_id: "user-2" }), [], {
+      canCreateSubIssue: false,
+    });
+
+    expect(await openMenuLayout(0)).toEqual([
+      "Reply",
+      "Add reaction",
+      SEPARATOR,
+      "Resolve thread",
       SEPARATOR,
       "Copy",
       "Copy link",
@@ -233,5 +284,57 @@ describe("CommentCard — menus opened inside a comment", () => {
       "Add to reply",
       "Create sub-issue from selection",
     ]);
+  });
+});
+
+describe("CommentCard — pinning", () => {
+  it("puts Pin to top after Resolve and pins the row it was opened on", async () => {
+    const onPinToggle = vi.fn();
+    renderThread(comment("root", null, agentAuthor), [comment("reply", "root")], { onPinToggle });
+
+    expect(await openMenuLayout(1)).toEqual([
+      "Reply",
+      "Add reaction",
+      "Edit",
+      SEPARATOR,
+      "Resolve thread with comment",
+      "Pin to top",
+      "Create sub-issue from here",
+      SEPARATOR,
+      "Copy",
+      "Copy link",
+      SEPARATOR,
+      "Delete",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin to top" }));
+    expect(onPinToggle).toHaveBeenCalledWith("reply", true);
+  });
+
+  it("marks a pinned comment and offers Unpin, even at the limit", async () => {
+    const onPinToggle = vi.fn();
+    const pinned = { ...comment("root", null), pinned_at: "2026-09-11T08:00:00Z", pinned_by_type: "member" as const, pinned_by_id: "user-1" };
+    renderThread(pinned, [], { onPinToggle, pinLimitReached: true });
+
+    expect(screen.getByText("Pinned")).toBeTruthy();
+    await openMenuLayout(0);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    expect(onPinToggle).toHaveBeenCalledWith("root", false);
+  });
+
+  it("disables pinning another comment once the issue is at the limit", async () => {
+    const onPinToggle = vi.fn();
+    renderThread(comment("root", null), [], { onPinToggle, pinLimitReached: true });
+
+    await openMenuLayout(0);
+    const item = screen.getByRole("menuitem", { name: "Pin limit reached (3)" });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item);
+    expect(onPinToggle).not.toHaveBeenCalled();
+  });
+
+  it("offers no pinning without a handler (guests)", async () => {
+    renderThread(comment("root", null), []);
+    expect(await openMenuLayout(0)).not.toContain("Pin to top");
+    expect(screen.queryByText("Pinned")).toBeNull();
   });
 });

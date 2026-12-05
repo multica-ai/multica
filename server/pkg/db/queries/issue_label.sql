@@ -6,7 +6,7 @@ SELECT l.*,
             AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
                 SELECT 1 FROM issue hidden_issue
                 WHERE hidden_issue.id = x.issue_id
-                  AND hidden_issue.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+                  AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
             )))
         WHEN 'agent' THEN (SELECT COUNT(*) FROM agent_to_label x WHERE x.label_id = l.id)
         WHEN 'skill' THEN (SELECT COUNT(*) FROM skill_to_label x WHERE x.label_id = l.id)
@@ -57,6 +57,16 @@ DELETE FROM skill_to_label WHERE label_id = $1;
 
 -- name: DeleteAgentLabelAssignmentsByAgent :exec
 DELETE FROM agent_to_label WHERE agent_id = $1;
+
+-- name: DeleteBuilderAgentLabelAssignments :exec
+-- The labels of a builder session's hidden carrier agent, deleted with it.
+-- Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+-- strips that agent's labels.
+DELETE FROM agent_to_label
+WHERE agent_id = (
+    SELECT a.id FROM agent AS a
+    WHERE a.id = $1 AND a.kind = 'system' AND a.system_key LIKE 'agent_builder:%'
+);
 
 -- name: DeleteSkillLabelAssignmentsBySkill :exec
 DELETE FROM skill_to_label WHERE skill_id = $1;

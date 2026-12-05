@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -145,6 +147,86 @@ func (s *LocalStorage) DeleteKeys(ctx context.Context, keys []string) {
 	for _, key := range keys {
 		s.Delete(ctx, key)
 	}
+}
+
+// ListObjects walks the files under prefix. Sidecar and staging files are
+// listed too: they are part of what the prefix holds on disk, and deleting a
+// prefix must leave none of them behind.
+func (s *LocalStorage) ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error {
+	root := filepath.Join(s.uploadDir, filepath.FromSlash(path.Dir(prefix+"x")))
+	if !isUnder(s.uploadDir, root) {
+		return fmt.Errorf("local ListObjects: prefix escapes upload dir: %q", prefix)
+	}
+	page := make([]ObjectInfo, 0, deleteBatchSize)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(s.uploadDir, p)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		if !strings.HasPrefix(key, prefix) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		page = append(page, ObjectInfo{Key: key, Size: info.Size(), LastModified: info.ModTime()})
+		if len(page) == deleteBatchSize {
+			if err := fn(page); err != nil {
+				return err
+			}
+			page = make([]ObjectInfo, 0, deleteBatchSize)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(page) > 0 {
+		return fn(page)
+	}
+	return nil
+}
+
+// DeleteObjects deletes each key, then removes any directory the deletes left
+// empty so a purged prefix does not linger as an empty directory.
+func (s *LocalStorage) DeleteObjects(ctx context.Context, keys []string) error {
+	dirs := map[string]struct{}{}
+	for _, key := range keys {
+		filePath := filepath.Join(s.uploadDir, filepath.FromSlash(key))
+		if !isUnder(s.uploadDir, filePath) {
+			return fmt.Errorf("local DeleteObjects: key escapes upload dir: %q", key)
+		}
+		if err := s.DeleteObject(ctx, key); err != nil {
+			return err
+		}
+		dirs[filepath.Dir(filePath)] = struct{}{}
+	}
+	root := filepath.Clean(s.uploadDir)
+	for dir := range dirs {
+		// os.Remove only removes an empty directory; stop at the first parent
+		// that still holds something.
+		for dir != root && isUnder(root, dir) && os.Remove(dir) == nil {
+			dir = filepath.Dir(dir)
+		}
+	}
+	return nil
 }
 
 func (s *LocalStorage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {

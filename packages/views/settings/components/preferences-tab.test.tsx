@@ -109,7 +109,7 @@ import {
   DEFAULT_QUICK_CREATE_FIELDS,
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-
+import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
@@ -226,6 +226,8 @@ describe("PreferencesTab — Time zone", () => {
     supportedValuesOf?: (key: "timeZone") => string[];
   };
   const realSupportedValuesOf = intlWithValues.supportedValuesOf;
+  // On a machine set to Asia/Tokyo the "(browser)" entry matches too.
+  const TOKYO_ZONE = /^Asia\/Tokyo(?! \(browser\))/;
   beforeAll(() => {
     intlWithValues.supportedValuesOf = () => [];
   });
@@ -271,7 +273,7 @@ describe("PreferencesTab — Time zone", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "tokyo", /Asia\/Tokyo/);
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
@@ -286,7 +288,7 @@ describe("PreferencesTab — Time zone", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "tokyo", /Asia\/Tokyo/);
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
@@ -415,8 +417,20 @@ describe("PreferencesTab — Scope", () => {
   it("labels where each group of settings is stored", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat.
-    expect(screen.getAllByText("This device only")).toHaveLength(2);
+    // Opening issues, comments & chat, the Inbox.
+    expect(screen.getAllByText("This device only")).toHaveLength(3);
+  });
+
+  it("hides the Inbox's action bar, on by default", async () => {
+    useInboxBarStore.setState({ visible: true });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const toggle = screen.getByRole("switch", { name: enSettings.preferences.inbox_bar.title });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    expect(useInboxBarStore.getState().visible).toBe(false);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {

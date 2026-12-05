@@ -14,6 +14,8 @@ export const FAILURE_REASON_I18N_KEYS = {
   runtime_reconnect_timeout: "runtime_reconnect_timeout",
   runtime_recovery: "runtime_recovery",
   timeout: "timeout",
+  cleanup_unconfirmed: "cleanup_unconfirmed",
+  cleanup_blocked: "cleanup_blocked",
   iteration_limit: "iteration_limit",
   agent_blocked: "agent_blocked",
   api_invalid_request: "api_invalid_request",
@@ -31,6 +33,7 @@ export const FAILURE_REASON_I18N_KEYS = {
     "agent_error_provider_capacity_or_rate_limit",
   "agent_error.provider_server_error": "agent_error_provider_server_error",
   "agent_error.provider_network": "agent_error_provider_network",
+  "agent_error.provider_content_filter": "agent_error_provider_content_filter",
 
   // Agent process side — agent / runner.
   "agent_error.process_failure": "agent_error_process_failure",
@@ -53,6 +56,7 @@ export const FAILURE_REASON_I18N_KEYS = {
   codex_resume_oversized: "codex_resume_oversized",
   idle_watchdog: "idle_watchdog",
   local_directory_error: "local_directory_error",
+  local_directory_missing: "local_directory_missing",
   cancelled: "cancelled",
 
   // Pre-MUL-1949 coarse values, still present on historical rows.
