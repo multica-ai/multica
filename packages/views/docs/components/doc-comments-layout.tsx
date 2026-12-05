@@ -34,6 +34,7 @@ export function DocCommentsLayout({ open, comments, children }: {
   const [available, setAvailable] = useState(0);
   const panel = usePanelRef();
   const pointerResize = useRef<{ pointerId: number; size: number; available: number } | null>(null);
+  const activePointer = useRef<{ pointerId: number; pointerType: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const keyboardResize = useRef<number | null>(null);
   const reduceMotion = useReducedMotion();
@@ -55,6 +56,7 @@ export function DocCommentsLayout({ open, comments, children }: {
   const constrained = dragging || (inline && open);
   const previousMaximum = useRef(maximum);
   useLayoutEffect(() => {
+    if (dragging) return;
     // Viewport changes and open/close only change the displayed layout.
     // They must never overwrite a wider saved preference.
     const resize = () => {
@@ -68,12 +70,31 @@ export function DocCommentsLayout({ open, comments, children }: {
     if (beforePaint) { resize(); return; }
     const frame = requestAnimationFrame(resize);
     return () => cancelAnimationFrame(frame);
-  }, [inline, open, width, maximum, panel]);
+  }, [inline, open, width, maximum, panel, dragging]);
 
-  useLayoutEffect(() => {
+  const cancelResize = useCallback(() => {
+    const pointer = activePointer.current;
+    activePointer.current = null;
     pointerResize.current = null;
     keyboardResize.current = null;
-  }, [available, open, userId]);
+    // The primitive has no cancellation API and only ends its document-level
+    // interaction on pointerup (or a later buttons-zero move). Route a cancelled
+    // accepted gesture through that release path before changing constraints.
+    // Clear the save candidate first: this release must never persist a clamp.
+    if (pointer && container) {
+      const doc = container.ownerDocument;
+      const Pointer = doc.defaultView!.PointerEvent;
+      doc.dispatchEvent(new Pointer("pointerup", { ...pointer, button: 0, buttons: 0, bubbles: true }));
+      const separator = container.querySelector("[data-separator]");
+      if (separator?.hasPointerCapture(pointer.pointerId)) separator.releasePointerCapture(pointer.pointerId);
+    }
+    setDragging(false);
+  }, [container]);
+
+  useLayoutEffect(() => {
+    cancelResize();
+  }, [available, open, userId, cancelResize]);
+  useLayoutEffect(() => () => cancelResize(), [cancelResize]);
 
   const remember = useCallback(() => {
     if (!inline || !open) return;
@@ -84,12 +105,12 @@ export function DocCommentsLayout({ open, comments, children }: {
     writeDocCommentsWidth(userId, next);
   }, [inline, open, maximum, panel, userId]);
   useEffect(() => {
-    const cancel = () => {
-      pointerResize.current = null;
-      keyboardResize.current = null;
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId === activePointer.current?.pointerId) cancelResize();
     };
     const finish = (event: PointerEvent) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.pointerId !== activePointer.current?.pointerId) return;
+      activePointer.current = null;
       setDragging(false);
       const gesture = pointerResize.current;
       if (!gesture || event.pointerId !== gesture.pointerId) return;
@@ -101,30 +122,40 @@ export function DocCommentsLayout({ open, comments, children }: {
       }
     };
     const release = (event: PointerEvent) => {
-      // A cancelled touch or release outside the window is also completed by
-      // the primitive when the next pointer move has no buttons held.
-      if (event.buttons === 0) { cancel(); setDragging(false); }
+      if (event.buttons === 0 && event.pointerId === activePointer.current?.pointerId) cancelResize();
     };
+    // A new press can follow a release outside the window. End the previous
+    // gesture before the primitive's document capture listener accepts another.
+    window.addEventListener("pointerdown", cancelResize, true);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
+    window.addEventListener("lostpointercapture", cancel);
     window.addEventListener("pointermove", release);
-    window.addEventListener("blur", cancel);
+    window.addEventListener("blur", cancelResize);
     return () => {
+      window.removeEventListener("pointerdown", cancelResize, true);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("lostpointercapture", cancel);
       window.removeEventListener("pointermove", release);
-      window.removeEventListener("blur", cancel);
+      window.removeEventListener("blur", cancelResize);
     };
-  }, [container, panel, remember]);
+  }, [container, panel, remember, cancelResize]);
 
   return (
     <ResizablePanelGroup
       orientation="horizontal"
       elementRef={setContainer}
       className="relative min-h-0 flex-1"
-      onPointerDownCapture={(event) => {
+      onPointerDown={(event) => {
         const size = panel.current?.getSize().inPixels;
-        if (inline && open && event.isPrimary && event.button === 0 && size != null) {
+        // The primitive's document capture listener prevents default and
+        // focuses this group's separator only when it accepts the hit region,
+        // including its enlarged touch target. Content touches are not resizes.
+        const focused = container?.ownerDocument.activeElement;
+        const accepted = event.defaultPrevented && focused?.hasAttribute("data-separator") && focused.parentElement === container;
+        if (inline && open && accepted && event.isPrimary && event.button === 0 && size != null) {
+          activePointer.current = { pointerId: event.pointerId, pointerType: event.pointerType };
           pointerResize.current = { pointerId: event.pointerId, size, available };
           setDragging(true);
         }

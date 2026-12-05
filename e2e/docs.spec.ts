@@ -515,6 +515,55 @@ test("non-resizing separator clicks retain the wide-screen discussion preference
   }
 });
 
+test("cancelled discussion touches release input and the closed document layout", async ({ page, context }) => {
+  const doc = await api.createDoc("Cancelled discussion resize", "# Notes\n\nKeep this document available after cancelling a touch.");
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(doc.title);
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const divider = page.getByRole("separator", { name: "Resize comments" });
+  const body = page.locator("#doc-body");
+  const editor = body.locator('.ProseMirror[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+  const originalEditor = await editor.elementHandle();
+  const cdp = await context.newCDPSession(page);
+  try {
+    // Body scrolling is not an accepted resize. Both cases must finish without
+    // a later mouse move, including after a narrow-screen transition.
+    for (const target of [divider, editor]) {
+      await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+      await divider.press("End");
+      await divider.press("Home");
+      await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(720);
+      const box = await target.boundingBox();
+      if (!box) throw new Error("Expected a visible touch target");
+      const y = box.y + Math.min(100, box.height / 2);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 2, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: box.x + 32, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      await panel.getByRole("button", { name: "Close comments" }).press("Enter");
+      await expect(panel).toHaveCount(0);
+      for (const viewportWidth of [1600, 375, 1600]) {
+        await page.setViewportSize({ width: viewportWidth, height: 1000 });
+        await expect.poll(() => page.locator("#doc-comments").evaluate((el) => el.getBoundingClientRect().width)).toBe(0);
+        await expect.poll(() => body.evaluate((el) => {
+          const available = el.parentElement!.clientWidth;
+          const rail = el.parentElement!.querySelector("[data-separator]")!.getBoundingClientRect().width;
+          return Math.abs(el.getBoundingClientRect().width - (available - rail));
+        })).toBeLessThan(1);
+        await expect(body).not.toHaveCSS("pointer-events", "none");
+        await expect(body.locator("[inert]")).toHaveCount(0);
+      }
+      expect(await originalEditor!.evaluate((el) => el.isConnected)).toBe(true);
+    }
+    await page.reload();
+    await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+    await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(720);
+  } finally {
+    await cdp.detach();
+  }
+});
+
 test("discussion layout includes the resize rail in its minimum width", async ({ page }) => {
   const doc = await api.createDoc("Discussion boundaries", "Keep a usable document column.");
   await page.goto(`/${slug}/docs/${doc.id}`);
