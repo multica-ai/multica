@@ -117,6 +117,15 @@ multica issue comment update <comment-id> --expected-revision 2 --content "회�
 multica issue runs MUL-123
 ```
 
+이전에 읽은 내용을 바탕으로 변경할 때는 `issue get --output json`의 `revision`을 보관하고 `--expected-revision`으로 전달하세요. 오래된 리비전으로 쓰면 변경을 적용하지 않고 `revision_conflict`로 실패합니다. 다시 시도하기 전에 이슈를 다시 읽고 변경 내용을 확인하세요. 읽은 리비전이 7인 경우의 예입니다.
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+이 옵션은 `issue update`, `status`, `assign`, `reorder`, 메타데이터 set/delete, 속성 set/unset, 라벨 add/remove 및 이슈를 정확히 하나만 지정한 `issue batch update`에 사용할 수 있습니다. 결과 리비전이나 구조화된 충돌 정보는 `--output json`으로 확인하세요. 지원하지 않는 서버는 명령을 거부하며, CLI는 보호 없이 다시 시도하지 않습니다. `issue update`에서는 별도 변경을 수행하는 `--attachment` 또는 `--pr-auto-complete`와 함께 사용할 수 없습니다.
+
 긴 설명이나 댓글은 stdin에서 읽어 줄바꿈과 따옴표 처리를 피할 수 있습니다.
 
 ```bash

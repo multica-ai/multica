@@ -117,6 +117,15 @@ multica issue comment update <comment-id> --expected-revision 2 --content "回�
 multica issue runs MUL-123
 ```
 
+以前の読み取り結果に基づいて変更する場合は、`issue get --output json` の `revision` を保持し、`--expected-revision` で渡します。古いリビジョンでの書き込みは `revision_conflict` となり、変更は適用されません。再試行する前にタスクを読み直し、変更内容を確認してください。たとえば、読み取ったリビジョンが 7 の場合：
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+このオプションは `issue update`、`status`、`assign`、`reorder`、メタデータの set/delete、プロパティの set/unset、ラベルの add/remove、およびタスクを 1 件だけ指定した `issue batch update` で使えます。結果のリビジョンや構造化された競合情報には `--output json` を使います。未対応のサーバーはコマンドを拒否し、CLI が保護なしで再試行することはありません。`issue update` では、別の変更を行う `--attachment` や `--pr-auto-complete` と併用できません。
+
 長い説明やコメントは stdin から読み込むと、改行や引用符の扱いに悩まずに済みます:
 
 ```bash

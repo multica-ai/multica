@@ -117,6 +117,15 @@ multica issue comment update <comment-id> --expected-revision 2 --content "Check
 multica issue runs MUL-123
 ```
 
+Quando uma alteração depende de uma leitura anterior, guarde a `revision` de `issue get --output json` e passe-a com `--expected-revision`. Uma gravação desatualizada falha com `revision_conflict` sem aplicar a alteração. Leia a issue novamente e reavalie a alteração antes de tentar de novo. Por exemplo, se a leitura retornou a revisão 7:
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+A opção se aplica a `issue update`, `status`, `assign`, `reorder`, metadata set/delete, property set/unset, label add/remove e `issue batch update` com exatamente uma issue. Use `--output json` para obter a revisão resultante ou o conflito estruturado. Um servidor sem suporte recusa o comando; a CLI nunca tenta novamente sem a proteção. Em `issue update`, não combine a opção com `--attachment` ou `--pr-auto-complete`, que executam alterações separadas.
+
 Leia descrições ou comentários longos a partir do stdin para evitar lidar com quebras de linha e aspas:
 
 ```bash

@@ -117,6 +117,15 @@ multica issue comment update <comment-id> --expected-revision 2 --content "Check
 multica issue runs MUL-123
 ```
 
+When a write depends on an earlier read, retain the `revision` from `issue get --output json` and pass it with `--expected-revision`. A stale write fails with `revision_conflict` without applying the change. Re-read the issue and reconcile the intended change before retrying. For example, if the read returned revision 7:
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+This option applies to `issue update`, `status`, `assign`, `reorder`, metadata set/delete, property set/unset, label add/remove, and `issue batch update` with exactly one issue. Use `--output json` for the resulting revision or structured conflict. An unsupported server refuses the command; the CLI never retries it unconditionally. For `issue update`, do not combine it with `--attachment` or `--pr-auto-complete`, which perform separate mutations.
+
 Read long descriptions or comments from stdin to avoid dealing with newlines and quoting:
 
 ```bash
