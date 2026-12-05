@@ -36,10 +36,6 @@ const CommentContentMaxBytes = 4 * CommentContentMaxChars
 // also bounds how long one change can hold up every other live doc.
 const DocContentMaxChars = IssueDescriptionMaxChars
 
-// DocContentMaxBytes is the most storage a doc within DocContentMaxChars can
-// take: four bytes per code point.
-const DocContentMaxBytes = 4 * DocContentMaxChars
-
 // commentTruncatedMarker ends a system-written comment that was cut down to
 // CommentContentMaxChars.
 const commentTruncatedMarker = "\n\n… (truncated)"
@@ -93,6 +89,15 @@ func CheckDocContent(next, current string) error {
 // the database.
 func DocContentOverLimit(content string) bool {
 	return len(content) > DocContentMaxChars && utf8.RuneCountInString(content) > DocContentMaxChars
+}
+
+// DocEditMaxBytes bounds the text find-and-replace edits may build from a
+// doc's current content before the result is measured: the most UTF-8 any
+// content that could still be saved over it takes, four bytes for each
+// character allowed. A doc from before the limit may be longer than
+// DocContentMaxChars and keep its length in wider characters.
+func DocEditMaxBytes(current string) int {
+	return 4 * max(DocContentMaxChars, utf8.RuneCountInString(current))
 }
 
 // TruncateCommentContent cuts a comment the system writes on its own, such as

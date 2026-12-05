@@ -31,9 +31,6 @@ const EPOCH_KEY = "epoch";
  *  before the limit can still be cut down. A doc from before it that is
  *  longer never loads here: the API writes it directly. */
 export const MAX_CONTENT_CHARS = 65_536;
-/** The most UTF-8 an edit may add before its result is measured: four bytes
- *  per character. It only stops a replace-all from building a huge string. */
-export const MAX_CONTENT_BYTES = 4 * MAX_CONTENT_CHARS;
 const META_MAP = "meta";
 /** A saved Yjs state keeps the id of everything ever typed, so it outgrows
  *  the Markdown it holds. Past both limits it is rebuilt from the Markdown on
@@ -556,7 +553,11 @@ export function tooLarge(state: { persisted: string }, markdown: string): boolea
   return chars > MAX_CONTENT_CHARS && chars > codePoints(state.persisted);
 }
 
-const editBound = (text: string) => Buffer.byteLength(text, "utf8") + MAX_CONTENT_BYTES;
+/** The most UTF-8 an edit of `text` may build before its result is measured:
+ *  four bytes for each character a save over it may have. It only stops a
+ *  replace-all from building a huge string; a description from before the
+ *  limit may keep its length in wider characters. */
+const editBound = (text: string) => 4 * Math.max(MAX_CONTENT_CHARS, codePoints(text));
 
 /** Characters as the API counts them: Unicode code points, not UTF-16 units. */
 function codePoints(text: string): number {

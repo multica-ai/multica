@@ -152,3 +152,54 @@ func TestOversizedDocFromBeforeTheLimitBypassesCollab(t *testing.T) {
 		t.Fatalf("a doc under the limit must be edited through the service: %v", got)
 	}
 }
+
+// A writer still on a revision from before the doc was cut under the limit
+// would hand the service that long revision as its merge base. It is sent
+// back to rebase on the current doc instead, and nothing reaches the service.
+func TestDocWriteBasedOnARevisionOverTheLimitIsAConflict(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	doc := createDocForTest(t)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "# First\n\nCut down"}).Want(http.StatusOK)
+	dbfx.Exec(t, `UPDATE doc_revision SET content = $1 WHERE doc_id = $2 AND revision = 1`, strings.Repeat("<p>x</p>", docMax/8+1), doc.ID)
+
+	var mu sync.Mutex
+	var calls []string
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.URL.Path)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"status":"ok","revision":2}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+
+	body := patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "# First\n\nMine"}).Want(http.StatusConflict).Map()
+	if body["code"] != "revision_conflict" || body["actual_revision"] != float64(2) {
+		t.Fatalf("conflict response = %v", body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 0 {
+		t.Fatalf("a merge base over the limit must not reach the service: %v", calls)
+	}
+}
+
+// A doc from before the limit may be rewritten at the same length, even when
+// the new characters take more bytes.
+func TestOversizedDocKeepsItsLengthInWiderCharacters(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	doc := createDocForTest(t)
+	const stored = 100_000
+	dbfx.Exec(t, `UPDATE doc SET content = $1 WHERE id = $2`, strings.Repeat("a", stored), doc.ID)
+	var updated DocWriteResponse
+	editDoc(t, doc.ID, collab.TextEdit{OldText: "a", NewText: "🙂", ReplaceAll: true}).Want(http.StatusOK).JSON(&updated)
+	if updated.Content != strings.Repeat("🙂", stored) {
+		t.Fatalf("same-length rewrite not applied: %d bytes", len(updated.Content))
+	}
+	// Growing it by one character is still refused.
+	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": updated.Revision, "content": updated.Content + "🙂"}), stored+1)
+}

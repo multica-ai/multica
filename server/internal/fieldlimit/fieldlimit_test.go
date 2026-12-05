@@ -157,3 +157,13 @@ func TestDocContentOverLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestDocEditMaxBytes(t *testing.T) {
+	if got := DocEditMaxBytes("short"); got != 4*DocContentMaxChars {
+		t.Fatalf("under the limit: %d", got)
+	}
+	// A doc from before the limit may keep its length in four-byte characters.
+	if got := DocEditMaxBytes(strings.Repeat("a", 100_000)); got != 400_000 {
+		t.Fatalf("over the limit: %d", got)
+	}
+}

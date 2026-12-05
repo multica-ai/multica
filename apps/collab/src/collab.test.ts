@@ -8,7 +8,7 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protoc
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
-import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
+import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
 import { applyTextEdits } from "./edits";
 import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASON } from "./server";
 import { signTicket, verifyTicket, type Actor } from "./ticket";
@@ -289,7 +289,7 @@ describe("collaboration server", () => {
 
   it("stops a replace-all that would grow past the limit before building the text", () => {
     const huge = { old_text: "a", new_text: "b".repeat(1 << 20), replace_all: true };
-    expect(applyTextEdits("a".repeat(1000), [huge], MAX_CONTENT_BYTES)).toEqual({ ok: false, reason: "too_large", index: 0 });
+    expect(applyTextEdits("a".repeat(1000), [huge], 4 * MAX_CONTENT_CHARS)).toEqual({ ok: false, reason: "too_large", index: 0 });
     expect(applyTextEdits("aaaaaaaaaaaa", [{ old_text: "aaaaaaaaaaaa", new_text: "b" }], 10)).toEqual({ ok: true, text: "b" });
   });
 
@@ -812,6 +812,19 @@ describe("issue descriptions", () => {
     // Refused for a while after, like a live session typed past the limit.
     const edit = await internal("edit", { actor: agent, edits: [{ old_text: "draft", new_text: "ready" }] }, ISSUE_NAME);
     expect(edit.status).toBe(413);
+  });
+
+  // A description from before the limit may be rewritten at the same length
+  // in characters that take more bytes.
+  it("edits a description from before the limit at its length in wider characters", async () => {
+    resetIssue("a".repeat(100_000));
+    const edit = await internal(
+      "edit",
+      { actor: agent, edits: [{ old_text: "a", new_text: "🙂", replace_all: true }] },
+      ISSUE_NAME,
+    );
+    expect(edit.status).toBe(200);
+    expect(fakeIssue.content).toBe("🙂".repeat(100_000));
   });
 
   it("reports an issue that no longer exists as gone", async () => {

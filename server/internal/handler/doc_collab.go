@@ -382,6 +382,13 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 				}
 				return true
 			}
+			// A revision from before the doc was cut under the limit: the
+			// service would parse all of it as the merge base. The writer
+			// rebases on the current doc instead.
+			if fieldlimit.DocContentOverLimit(base) {
+				writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, doc.Revision)
+				return true
+			}
 		} else {
 			writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, doc.Revision)
 			return true
@@ -442,7 +449,7 @@ func (h *Handler) writeCollabResult(w http.ResponseWriter, r *http.Request, wsUU
 // doc limit. The byte bound only stops a replace_all from building a huge
 // string before it can be measured.
 func applyDocEdits(current string, edits []collab.TextEdit) (string, *collab.EditFailure, error) {
-	content, failure := collab.ApplyTextEdits(current, edits, len(current)+fieldlimit.DocContentMaxBytes)
+	content, failure := collab.ApplyTextEdits(current, edits, fieldlimit.DocEditMaxBytes(current))
 	if failure != nil {
 		if failure.Reason == "too_large" {
 			return "", nil, &fieldlimit.TooLongError{Field: "content", Max: fieldlimit.DocContentMaxChars}
