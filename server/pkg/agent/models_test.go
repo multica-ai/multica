@@ -848,7 +848,7 @@ func TestDiscoverOpenCodeModelsFallsBackAfterMetadataTimeout(t *testing.T) {
 		probe   string
 	}{
 		{version: "1.18.31", probe: "models --verbose"},
-		{version: "2.0.26", probe: "api GET"},
+		{version: "2.0.26", probe: "serve --stdio"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			dir := t.TempDir()
@@ -859,7 +859,7 @@ func TestDiscoverOpenCodeModelsFallsBackAfterMetadataTimeout(t *testing.T) {
 case "$1 ${2:-}" in
   '--version ') echo '%s' ;;
   '%s') : > "$MULTICA_TEST_OPENCODE_METADATA_MARKER"; exec sleep 60 ;;
-  'models ') echo 'openai/gpt-4o' ;;
+  'models '|'models --standalone') echo 'openai/gpt-4o' ;;
   *) exit 2 ;;
 esac
 `, tc.version, tc.probe)))
