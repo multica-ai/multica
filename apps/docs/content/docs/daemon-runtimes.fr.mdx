@@ -347,7 +347,7 @@ multica runtime profile unset-path <profile-id>
 
 Modifier un profil n’affecte que les exécutions prises en charge par la suite.
 
-- **Retirer une seule machine.** Vous ne pouvez pas supprimer directement une instance de runtime tant que son profil personnalisé existe. Arrêtez le daemon de la machine retirée pour éviter qu’il ne réenregistre l’instance. Une instance hors ligne peut être nettoyée automatiquement après 7 jours si aucun agent actif ni aucune tâche inachevée n’y est associé. Si un ancien profil conserve une instance sur la machine de la personne qui l’a créé, modifiez le profil et sélectionnez la machine qui doit la conserver.
+- **Retirer une seule machine.** Arrêtez le daemon de la machine retirée. Dès que l’instance est hors ligne, sans agent utilisateur actif ni exécution inachevée, un propriétaire ou administrateur de l’espace de travail peut exécuter `multica runtime delete <runtime-id>` pour supprimer cette instance. Le profil et ses autres instances restent disponibles. Si le daemon redémarre, il peut enregistrer de nouveau l’instance. Une instance hors ligne peut être nettoyée automatiquement après 7 jours si aucun agent actif ni aucune exécution inachevée n’y est associé. Si un ancien profil conserve une instance sur la machine de la personne qui l’a créé, modifiez le profil et sélectionnez la machine qui doit la conserver.
 - **Retirer le profil.** La suppression du profil retire ses runtimes de toutes les machines où ils sont enregistrés. Déplacez d’abord les agents actifs vers des runtimes hors de ce profil, ou archivez ceux que vous retirez. Si vous ne pouvez pas gérer un agent qui bloque la suppression, demandez à son propriétaire de le déplacer ou de l’archiver.
 
 ## Runtime distant Qoder Cloud Agents
