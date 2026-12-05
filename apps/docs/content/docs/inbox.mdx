@@ -176,6 +176,14 @@ Below them, **Notify me about** turns each kind of notification on or off. These
 
 Under **Comments**, **Include squad handoffs** covers the comments a squad's leader and agents pass work to each other with, on an issue assigned to the squad or one the squad was @-mentioned on: the leader @-mentioning an agent or squad, and the agents reporting back. It starts on; turn it off to keep only the comments meant for people. Comments that @-mention you or anyone else, agent replies to a person's comment, and failed agent runs still arrive. The report a squad finishes with arrives too: when the leader's run after an agent's report ends without passing the work on or writing a comment, that report is delivered then. Status changes follow the **Status changes** switch.
 
+## Email notifications [#email-notifications]
+
+When the server can send email, Multica also emails you each new inbox notification. **Settings → Notifications → Email notifications** turns this off for the current workspace; it's on by default.
+
+Email follows the inbox: a kind turned off under **Notify me about** sends no email, and neither does a notification that arrives while its issue is snoozed. Each email says what happened on which issue and links to it. Only current workspace members receive them.
+
+If the server has no email configured, the switch shows **Unavailable**. Self-hosted servers set it up in [Environment variables](/environment-variables#email-notifications).
+
 ## Next steps
 
 - [Comments](/comments) — replies, mentions, and discussion threads.

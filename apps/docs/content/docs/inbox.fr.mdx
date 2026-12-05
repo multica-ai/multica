@@ -176,6 +176,14 @@ En dessous, **Me notifier pour** active ou désactive chaque type de notificatio
 
 Sous **Commentaires**, **Inclure les passations de squad** couvre les commentaires par lesquels le chef d'une squad et ses agents se transmettent le travail, sur une tâche assignée à la squad ou sur laquelle la squad a été @-mentionnée : le chef qui @-mentionne un agent ou une squad, et les agents qui lui rendent compte. Activé par défaut ; désactivez-le pour ne garder que les commentaires destinés à des personnes. Les commentaires qui vous @-mentionnent, vous ou quelqu'un d'autre, les réponses d'agent au commentaire d'une personne, et les exécutions d'agent en échec arrivent toujours. Le compte rendu final de la squad arrive aussi : quand l'exécution du chef qui suit le compte rendu d'un agent se termine sans transmettre le travail ni écrire de commentaire, ce compte rendu est remis à ce moment-là. Les changements de statut suivent l'interrupteur **Changements de statut**.
 
+## Notifications par e-mail [#email-notifications]
+
+Quand le serveur peut envoyer des e-mails, Multica vous envoie aussi chaque nouvelle notification de la boîte de réception par e-mail. **Paramètres → Notifications → Notifications par e-mail** désactive cet envoi pour l'espace de travail actuel ; il est activé par défaut.
+
+L'e-mail suit la boîte de réception : un type désactivé dans **Me notifier pour** n'envoie pas d'e-mail, pas plus qu'une notification arrivée pendant que sa tâche est reportée. Chaque e-mail indique ce qui s'est passé sur quelle tâche et renvoie vers elle. Seuls les membres actuels de l'espace de travail en reçoivent.
+
+Si aucun e-mail n'est configuré sur le serveur, l'interrupteur affiche **Indisponible**. Les serveurs auto-hébergés le configurent dans [Variables d'environnement](/environment-variables#email-notifications).
+
 ## Étapes suivantes
 
 - [Commentaires](/comments) — réponses, mentions et fils de discussion.
