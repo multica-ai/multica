@@ -138,6 +138,8 @@ Em seguida, configure o DNS e faça proxy das portas locais com o Caddy. O Caddy
 
 ```text
 app.example.com {
+    encode zstd gzip
+
     # Encaminha WebSockets do navegador direto para o backend
     @ws path /ws /ws/*
     handle @ws {
@@ -146,13 +148,23 @@ app.example.com {
         }
     }
 
-    # Todo o restante vai para o frontend, que encaminha requisições de API e login
+    # Encaminha requisições de API diretamente para o backend
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /v1/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # Encaminha as demais rotas para o frontend
     handle {
         reverse_proxy 127.0.0.1:3000
     }
 }
 
 api.example.com {
+    encode zstd gzip
     reverse_proxy 127.0.0.1:8080 {
         flush_interval -1
     }
@@ -164,9 +176,15 @@ api.example.com {
 
 ```text
 multica.example.com {
+    encode zstd gzip
+
     # Sonda de conectividade da CLI: `multica setup` faz GET em <server-url>/health e
     # precisa de 200 — versões web antigas não encaminham essa rota, então roteie direto
     handle /health {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /readyz {
         reverse_proxy 127.0.0.1:8080
     }
 
@@ -186,7 +204,16 @@ multica.example.com {
         }
     }
 
-    # Todo o restante vai para o frontend, que encaminha requisições de API e login
+    # Encaminha requisições de API diretamente para o backend
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /v1/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # Encaminha as demais rotas para o frontend
     handle {
         reverse_proxy 127.0.0.1:3000
     }
@@ -196,7 +223,7 @@ multica.example.com {
 </Tab>
 </Tabs>
 
-A **Origem única** (um único domínio, ou um host com uma única porta — comum em servidores pequenos) roteia explicitamente os caminhos críticos do daemon para o backend e deixa o restante com o frontend. Aponte ambas as URLs para ele: `FRONTEND_ORIGIN` e `MULTICA_APP_URL` no `.env`, e depois `--server-url` e `--app-url` em `multica setup self-host`.
+Na configuração de **origem única** (um único domínio, ou um host com uma única porta — comum em servidores pequenos), as rotas de API, verificação de integridade e WebSocket do exemplo vão diretamente para o backend. O frontend atende às demais rotas. Aponte ambas as URLs para essa origem: `FRONTEND_ORIGIN` e `MULTICA_APP_URL` no `.env`, e depois `--server-url` e `--app-url` em `multica setup self-host`.
 
 Depois de editar o `.env`, recrie os contêineres com `up -d` para que a nova configuração entre em vigor:
 
