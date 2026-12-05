@@ -539,6 +539,8 @@ export interface ContextReceiptSource {
   delivery: string;
   path?: string;
   load: ContextReceiptLoad;
+  /** Catalog discovery only; does not establish that the skill body was loaded. */
+  discovery?: "discovered" | "not_discovered" | (string & {});
   verified_version?: string;
   /** Set when this source is a section inside another (e.g. `runtime_brief`). */
   parent?: string;

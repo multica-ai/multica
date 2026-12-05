@@ -239,9 +239,10 @@ func TestCodexExplicitSkillsExecuteCapabilityFallback(t *testing.T) {
 	for _, supported := range []bool{true, false} {
 		t.Run(fmt.Sprintf("supported=%t", supported), func(t *testing.T) {
 			s := testSkillInvocation(t)
+			cwd := t.TempDir()
 			response := `{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found"}}`
 			if supported {
-				catalog, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"data": []any{map[string]any{"skills": []any{map[string]any{"name": s.Skills[0].Name, "path": filepath.Join(s.Skills[0].Directory, "SKILL.md"), "enabled": true}}}}}})
+				catalog, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"data": []any{map[string]any{"cwd": cwd, "skills": []any{map[string]any{"name": s.Skills[0].Name, "path": filepath.Join(s.Skills[0].Directory, "SKILL.md"), "enabled": true}}}}}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -266,7 +267,8 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"skill-thr
 			if err != nil {
 				t.Fatal(err)
 			}
-			session, err := backend.Execute(t.Context(), s.FallbackPrompt(), ExecOptions{SkillInvocation: s, Cwd: t.TempDir(), Timeout: 10 * time.Second, ResumeExpected: true, ResumeContinuityNotice: "History unavailable.\n"})
+			observed := make(chan map[string]string, 1)
+			session, err := backend.Execute(t.Context(), s.FallbackPrompt(), ExecOptions{SkillInvocation: s, Cwd: cwd, Timeout: 10 * time.Second, ResumeExpected: true, ResumeContinuityNotice: "History unavailable.\n", ObserveCodexSkills: func(paths map[string]string) { observed <- paths }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -274,6 +276,16 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"skill-thr
 			}
 			if result := <-session.Result; result.Status != "completed" {
 				t.Fatalf("result=%+v", result)
+			}
+			select {
+			case paths := <-observed:
+				if !supported || paths[filepath.Join(s.Skills[0].Directory, "SKILL.md")] != s.Skills[0].Name {
+					t.Fatalf("unexpected skill discovery: %v", paths)
+				}
+			default:
+				if supported {
+					t.Fatal("selected-skill turn did not report discovery")
+				}
 			}
 			wire, err := os.ReadFile(capture)
 			if err != nil {
