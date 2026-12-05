@@ -194,6 +194,30 @@ Les déploiements situés derrière un proxy inverse doivent lister les plages d
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
+## Co-édition en direct des documents [#live-doc-co-editing]
+
+Les [documents de l'espace de travail](/workspace-docs) s'enregistrent d'eux-mêmes via l'API. Déployez le service optionnel `collab` pour éditer un document à plusieurs en temps réel.
+
+| Variable | Service | Défaut | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | vide | Secret partagé qui signe les tickets d'édition et authentifie le backend et collab entre eux (`openssl rand -hex 32`). Dans `docker-compose.selfhost.yml`, le définir dirige aussi le backend vers `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | vide | Ajoutez `collab` (`COMPOSE_PROFILES=collab`) pour démarrer le service collab |
+| `COLLAB_INTERNAL_URL` | backend | vide (Compose déduit `http://collab:8095` depuis `COLLAB_SECRET`) | Adresse où le backend joint collab ; la co-édition en direct est désactivée dès que cette variable ou `COLLAB_SECRET` est vide |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Adresse d'écoute des callbacks collab de chargement et d'enregistrement. Gardez-la hors des ports publiés et des proxies inverses ; le port public répond `403` sur ces chemins |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `RATE_LIMIT_TRUSTED_PROXIES` derrière un proxy |
+| `MULTICA_API_URL` | collab | requis (Compose définit `http://backend:8096`) | Adresse où collab joint l'écouteur de callbacks du backend |
+| `COLLAB_PORT` | collab | `8095` | Port d'écoute du service collab |
+| `MULTICA_CDN_DOMAIN` | collab | vide | Doit correspondre au domaine CDN renvoyé par le backend (`CLOUDFRONT_DOMAIN` avec S3, ou l'hôte de `LOCAL_UPLOAD_BASE_URL` en stockage local ; vide sinon) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Connexions simultanées qu'une personne ou un agent peut maintenir sur l'ensemble des documents ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documents ouverts simultanément en mémoire pour un espace de travail ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Fraction de la limite de tas Node au-delà de laquelle collab ne charge plus de nouveaux documents ; fixez la limite sous celle du conteneur avec `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 Mio) | Taille maximale d'un message WebSocket accepté, y compris avant authentification |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Période d'inactivité (en ms) avant la réécriture d'un document modifié |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Durée maximale (en ms) pendant laquelle un document édité en continu reste non enregistré |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Dépôt d'image collab ; le tag suit `MULTICA_IMAGE_TAG` |
+
+Exécutez une seule instance de collab : chaque document ouvert vit dans la mémoire de ce processus. Maintenez le service collab et `COLLAB_CALLBACK_ADDR` hors des réseaux publics, et routez `/collab` aux côtés de `/ws` sur votre proxy inverse. Pour la mise en place Compose et Helm, voir [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## Intégrations externes [#external-integrations]
 
 | Intégration | Variable | Description |

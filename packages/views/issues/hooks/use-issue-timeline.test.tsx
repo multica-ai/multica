@@ -12,6 +12,7 @@ const stableHandles = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(async () => ({})),
   deleteMutateAsync: vi.fn(async () => ({})),
   resolveMutateAsync: vi.fn(async () => ({})),
+  pinMutateAsync: vi.fn(async () => ({})),
   toggleMutate: vi.fn(),
 }));
 
@@ -37,6 +38,11 @@ vi.mock("@multica/core/issues/mutations", () => ({
   }),
   useResolveComment: () => ({
     mutateAsync: stableHandles.resolveMutateAsync,
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+  usePinComment: () => ({
+    mutateAsync: stableHandles.pinMutateAsync,
     mutate: vi.fn(),
     isPending: false,
   }),

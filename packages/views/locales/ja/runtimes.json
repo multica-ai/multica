@@ -56,6 +56,7 @@
       "view_commands": "コマンドを表示",
       "owner_you": "あなた",
       "connect": "接続",
+      "runtime_settings": "ランタイム設定",
       "not_connected": "未接続",
       "provided_by": "{{vendor}} 提供",
       "no_matches": "一致するマシンやクラウドサービスはありません"

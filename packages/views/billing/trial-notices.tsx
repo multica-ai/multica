@@ -67,8 +67,9 @@ function formatDate(value: number, locale: string): string {
 export function WorkspaceTrialNotices() {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
-  const trial = useWorkspaceTrial(wsId, enabled);
   const { role, isLoading } = useCurrentMember(wsId);
+  // Guests have no Billing and the server refuses them the summary.
+  const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
   // Who sees what depends on the role, and the notices are recorded as seen
   // per device: wait until the role is known rather than guess "member".
   if (!wsId || isLoading || role === null) return null;

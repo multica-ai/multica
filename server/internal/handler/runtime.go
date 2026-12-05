@@ -1382,6 +1382,9 @@ func (h *Handler) PublishRuntimeTeardown(ctx context.Context, res service.Runtim
 		h.TaskService.BroadcastCancelledTasks(ctx, wsID, res.CancelledTasks)
 	}
 	for _, a := range res.UnboundAgents {
+		if a.Kind == "system" && a.SystemKey.Valid && strings.HasPrefix(a.SystemKey.String, service.OneShotAgentSystemKeyPrefix) {
+			continue
+		}
 		// agent:status is the generic "this agent changed" broadcast the agent
 		// update path already uses; subscribers refresh the row and see
 		// runtime_bound=false. No agent:archived here — nothing was archived.

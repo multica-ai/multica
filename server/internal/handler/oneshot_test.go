@@ -185,6 +185,93 @@ func TestOneShotOwnerOnlyReadAndCancel(t *testing.T) {
 	}
 }
 
+func TestOneShotSharedRuntimeKeepsClaimEventsPrivate(t *testing.T) {
+	runtimeID := oneShotRuntime(t)
+	dbfx.Exec(t, `UPDATE agent_runtime SET visibility='public' WHERE id=$1`, runtimeID)
+	submitter := dbfx.User(t, "One-shot submitter", "oneshot-submitter@example.test")
+	dbfx.Member(t, testWorkspaceID, submitter, "member")
+	other := dbfx.User(t, "One-shot observer", "oneshot-observer@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	var accepted struct {
+		TaskID string `json:"task_id"`
+	}
+	testutil.Call(t, testHandler.CreateOneShotTask, newRequestAs(submitter, "POST", "/api/tasks/oneshot", service.OneShotRunInput{
+		RuntimeID: runtimeID, UserPrompt: "Review the patch.",
+	})).Want(http.StatusAccepted).JSON(&accepted)
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(accepted.TaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM agent WHERE id=$1", task.AgentID)
+	for _, user := range []string{testUserID, other} {
+		req := withChatTestWorkspaceCtx(t, withURLParam(newRequestAs(user, "GET", "/api/tasks/oneshot/"+accepted.TaskID, nil), "taskId", accepted.TaskID))
+		testutil.Call(t, testHandler.GetOneShotRun, req).Want(http.StatusNotFound)
+	}
+
+	var mu sync.Mutex
+	var notifications []events.Event
+	testHandler.Bus.SubscribeAll(func(e events.Event) {
+		encoded, err := json.Marshal(e.Payload)
+		var payload map[string]any
+		if err != nil || json.Unmarshal(encoded, &payload) != nil {
+			return
+		}
+		ours := e.TaskID == accepted.TaskID || payload["task_id"] == accepted.TaskID
+		if agent, ok := payload["agent"].(map[string]any); ok {
+			ours = ours || agent["id"] == uuidToString(task.AgentID)
+		}
+		if ours {
+			mu.Lock()
+			notifications = append(notifications, e)
+			mu.Unlock()
+		}
+	})
+	runtime, err := testHandler.Queries.GetAgentRuntime(t.Context(), parseUUID(runtimeID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := withURLParam(newDaemonTokenRequest("POST", "/claim", nil, testWorkspaceID, runtime.DaemonID.String), "runtimeId", runtimeID)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityOneShotRunsV1)
+	var claimed struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&claimed)
+	if claimed.Task == nil || claimed.Task.ID != accepted.TaskID {
+		t.Fatalf("shared runtime did not claim the submitted run: %+v", claimed)
+	}
+	testutil.Call(t, testHandler.StartTask, daemonTaskRequest(t, "/start", accepted.TaskID, nil)).Want(http.StatusOK)
+	testutil.Call(t, testHandler.CompleteTask, daemonTaskRequest(t, "/complete", accepted.TaskID, TaskCompleteRequest{Output: "Reviewed."})).Want(http.StatusOK)
+
+	runtimePrivacyRequest(t, runtimeID, testUserID, map[string]any{
+		"shared_with": []string{}, "expected_nonowner_agent_ids": []string{uuidToString(task.AgentID)}, "expected_task_ids": []string{},
+	}).Want(http.StatusOK)
+	carrier, err := testHandler.Queries.GetAgent(t.Context(), task.AgentID)
+	if err != nil || carrier.RuntimeID.Valid {
+		t.Fatalf("revocation did not unbind the private carrier: %+v, %v", carrier, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	seen := make(map[string]bool)
+	for _, e := range notifications {
+		if e.Type == protocol.EventAgentStatus {
+			t.Error("internal execution carrier emitted an agent catalog update")
+			continue
+		}
+		if strings.HasPrefix(e.Type, "task:") {
+			seen[e.Type] = true
+			if e.MemberPrivateUserID != submitter {
+				t.Errorf("%s recipient = %q, want submitter", e.Type, e.MemberPrivateUserID)
+			}
+		}
+	}
+	for _, kind := range []string{protocol.EventTaskDispatch, protocol.EventTaskCompleted} {
+		if !seen[kind] {
+			t.Errorf("missing run lifecycle event %s", kind)
+		}
+	}
+}
+
 func TestOneShotOldDaemonDoesNotExecute(t *testing.T) {
 	runtimeID := oneShotRuntime(t)
 	id := submitOneShot(t, service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "review"})

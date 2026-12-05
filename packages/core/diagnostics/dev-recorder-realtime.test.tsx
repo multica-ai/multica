@@ -8,6 +8,7 @@ import { activeSyncCauses, getRealtimeObserver, holdSyncCauses, runWithSyncCause
 import { WSClient } from "../api/ws-client";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
+import { COALESCED_REFRESH_WINDOW_MS } from "../realtime/coalesced-refresh";
 import { useRealtimeSync, type RealtimeSyncStores } from "../realtime/use-realtime-sync";
 import type { WSMessage } from "../types/events";
 import { workspaceKeys } from "../workspace/queries";
@@ -213,10 +214,11 @@ describe("dev recorder: realtime events", () => {
     await vi.advanceTimersByTimeAsync(0);
     const created = { issue: { id: "i1", workspace_id: "ws-1", status: "todo", status_category: "unstarted" } };
     emit({ type: "issue:created", payload: created });
-    await vi.advanceTimersByTimeAsync(0);
+    // Table refreshes from realtime events go through the coalesced window.
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
 
     expect(replayDevEvent(getDevRecording().events[0]!.id)).toBeNull();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     const state = qc.getQueryState(key);
     unsubscribe();
     expect(state).toMatchObject({ status: "success", error: null });

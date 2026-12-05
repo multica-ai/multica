@@ -125,6 +125,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+一条评论最多 65,536 个字符，各种语言按同样的方式计数。`issue comment add` 遇到更长的内容会在发送前直接报错；把很长的日志或导出内容存成文件，用 `--attachment <path>` 附上。
+
 查看某次运行的消息、停止运行或重试：
 
 ```bash

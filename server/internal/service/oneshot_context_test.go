@@ -5,12 +5,43 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const oneShotTestWorkspace = "11111111-1111-4111-8111-111111111111"
 const oneShotTestRuntime = "22222222-2222-4222-8222-222222222222"
 const oneShotTestSkill = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
 const oneShotTestSecondSkill = "33333333-3333-4333-8333-333333333333"
+
+func TestOneShotCarriersDoNotPublishCatalogStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, key string
+		want            int
+	}{
+		{"ordinary agent", "agent", "", 1},
+		{"other system agent", "system", "builder:example", 1},
+		{"one-shot carrier", "system", "oneshot:44444444-4444-4444-8444-444444444444", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := events.New()
+			calls := 0
+			bus.Subscribe(protocol.EventAgentStatus, func(events.Event) { calls++ })
+			svc := &TaskService{Bus: bus}
+			svc.publishAgentStatus(db.Agent{
+				WorkspaceID: pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+				Kind:        tc.kind,
+				SystemKey:   pgtype.Text{String: tc.key, Valid: tc.key != ""},
+			})
+			if calls != tc.want {
+				t.Fatalf("catalog status events = %d, want %d", calls, tc.want)
+			}
+		})
+	}
+}
 
 func TestOneShotContextRoundTrip(t *testing.T) {
 	input := OneShotRunInput{

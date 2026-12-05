@@ -631,7 +631,11 @@
     "loading": "Chargement...",
     "jump_to_latest": "Aller au plus récent",
     "new_comments_one": "{{count}} nouveau commentaire",
-    "new_comments_other": "{{count}} nouveaux commentaires"
+    "new_comments_other": "{{count}} nouveaux commentaires",
+    "quiet_runs_one": "s’est exécuté une fois sans commenter",
+    "quiet_runs_other": "s’est exécuté {{count}} fois sans commenter",
+    "quiet_runs_mixed_one": "{{count}} exécution sans commentaire",
+    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire"
   },
   "activity": {
     "created": "a créé cette tâche",
@@ -733,6 +737,8 @@
     "edit_action": "Modifier",
     "update_failed": "Échec de la mise à jour du commentaire",
     "send_failed": "Échec de l'envoi du commentaire",
+    "too_long": "Un commentaire peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Joignez un texte plus long sous forme de fichier.",
+    "too_large": "Ce commentaire est trop long pour être envoyé. Joignez un texte plus long sous forme de fichier.",
     "posted_partial_trigger_one": "Commentaire publié, mais {{count}} mention n'a pas été déclenchée",
     "posted_partial_trigger_other": "Commentaire publié, mais {{count}} mentions n'ont pas été déclenchées",
     "posted_partial_trigger_named": "Commentaire publié, mais {{name}} n'a pas été déclenché ({{reason}})",
@@ -789,6 +795,17 @@
       "bar_authors_more_other": "{{names}} et {{count}} autres",
       "resolve_failed": "Échec de la résolution du fil",
       "unresolve_failed": "Échec de la réouverture du fil"
+    },
+    "pin": {
+      "pin_action": "Épingler en haut",
+      "unpin_action": "Désépingler",
+      "limit_action": "Limite d'épinglage atteinte ({{max}})",
+      "pinned_marker": "Épinglé",
+      "pinned_by": "Épinglé par {{name}}",
+      "list_label": "Commentaires épinglés",
+      "limit_reached": "Un ticket peut avoir au plus {{max}} commentaires épinglés. Désépinglez-en un d'abord.",
+      "pin_failed": "Impossible d'épingler le commentaire",
+      "unpin_failed": "Impossible de désépingler le commentaire"
     },
     "recipient_steer": "Ajouter à l'exécution en cours",
     "recipient_steer_desc": "{{name}} le lit après l'étape en cours et poursuit la tâche d'origine. Texte uniquement.",

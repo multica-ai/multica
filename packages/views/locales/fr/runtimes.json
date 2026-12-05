@@ -56,6 +56,7 @@
       "view_commands": "Voir les commandes",
       "owner_you": "Vous",
       "connect": "Connecter",
+      "runtime_settings": "Paramètres du runtime",
       "not_connected": "Non connecté",
       "provided_by": "Par {{vendor}}",
       "no_matches": "Aucune machine ni aucun service cloud ne correspond"

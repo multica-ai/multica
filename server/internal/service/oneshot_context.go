@@ -11,6 +11,9 @@ import (
 
 const OneShotContextType = "oneshot"
 
+// OneShotAgentSystemKeyPrefix identifies private execution carriers.
+const OneShotAgentSystemKeyPrefix = "oneshot:"
+
 type OneShotRunInput struct {
 	RuntimeID    string   `json:"runtime_id"`
 	ModelID      string   `json:"model_id,omitempty"`

@@ -16,8 +16,6 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
-const oneShotSystemKeyPrefix = "oneshot:"
-
 type OneShotRunResponse struct {
 	Task  AgentTaskResponse       `json:"task"`
 	Input service.OneShotRunInput `json:"input"`
@@ -146,7 +144,7 @@ func (h *Handler) CreateOneShotTask(w http.ResponseWriter, r *http.Request) {
 		OwnerID: member.UserID, Instructions: strings.Join(ctx.SystemPrompt, "\n\n"),
 		Model:         pgtype.Text{String: ctx.ModelID, Valid: ctx.ModelID != ""},
 		ThinkingLevel: pgtype.Text{String: ctx.Effort, Valid: ctx.Effort != ""},
-		SystemKey:     pgtype.Text{String: oneShotSystemKeyPrefix + uuidToString(taskID), Valid: true},
+		SystemKey:     pgtype.Text{String: service.OneShotAgentSystemKeyPrefix + uuidToString(taskID), Valid: true},
 	})
 	if err != nil {
 		writeError(w, 500, "failed to prepare run")

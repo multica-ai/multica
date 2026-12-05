@@ -19,10 +19,27 @@ import (
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
 // rejectDeniedUser writes the response and returns true when the
-// authenticated user is temporarily disabled or outside
-// ACCESS_ALLOWED_EMAILS. email is the credential's own email claim when it
-// carries one; otherwise the allowlist resolves it from userID.
+// authenticated user's account has been deleted, is temporarily disabled, or
+// is outside ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
+// when it carries one; otherwise the allowlist resolves it from userID.
 func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, authPath string) bool {
+	if err := auth.CheckAccountNotDeleted(r.Context(), userID); err != nil {
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			slog.Info(
+				"auth: deleted account rejected",
+				"path", r.URL.Path,
+				"user_id", userID,
+				"auth_path", authPath,
+			)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(auth.AccountDeletedBody))
+			return true
+		}
+		slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
+		return true
+	}
 	if auth.IsTemporarilyDisabledUser(userID, email) {
 		slog.Warn(
 			"auth: temporarily disabled user rejected",
@@ -131,8 +148,17 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 				hash := auth.HashToken(tokenString)
 				tt, err := queries.GetTaskTokenByHash(r.Context(), hash)
 				if err != nil {
-					slog.Warn("auth: invalid task token", "path", r.URL.Path, "error", err)
-					http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+					if errors.Is(err, pgx.ErrNoRows) {
+						slog.Warn("auth: invalid task token", "path", r.URL.Path, "error", err)
+						http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+						return
+					}
+					if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
+						w.WriteHeader(StatusClientClosedRequest)
+						return
+					}
+					slog.Warn("auth: task token lookup unavailable", "path", r.URL.Path, "error", err)
+					http.Error(w, `{"error":"task token lookup unavailable"}`, http.StatusServiceUnavailable)
 					return
 				}
 				userID := uuidToString(tt.UserID)
