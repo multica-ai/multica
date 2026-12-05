@@ -820,7 +820,6 @@
     "recipient_state_queued": "Na fila",
     "recipient_count_one": "{{count}} agente receberá isso",
     "recipient_count_other": "{{count}} agentes receberão isso",
-    "steer_attachment_notice": "Somente texto pode ser adicionado a uma execução ativa; mensagens com arquivos são tratadas depois que ela terminar.",
     "restart_send": "Parar e enviar",
     "restart_failed": "Não foi possível parar a execução atual. Sua mensagem não foi enviada.",
     "reply_action": "Responder",

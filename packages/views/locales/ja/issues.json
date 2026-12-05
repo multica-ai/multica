@@ -793,7 +793,6 @@
     "recipient_state_starting": "起動中",
     "recipient_state_queued": "待機中",
     "recipient_count_other": "{{count}} 個のエージェントが受け取ります",
-    "steer_attachment_notice": "進行中の実行に追加できるのはテキストのみです。ファイルを含むメッセージは実行終了後に処理されます。",
     "restart_send": "停止して送信",
     "restart_failed": "現在の実行を停止できませんでした。メッセージは送信されていません。",
     "reply_action": "返信",
