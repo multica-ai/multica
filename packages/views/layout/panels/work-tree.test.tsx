@@ -380,6 +380,15 @@ describe("ProjectsSection", () => {
     expect(rowNames()).toEqual(["Desktop", "No project", "Mobile", "Web"]);
   });
 
+  it("says when the display filter hides every project", () => {
+    renderSection([]);
+    expect(screen.getByText("No projects match these filters")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All 4 projects" })).toBeInTheDocument();
+    // The header still offers a new project. The empty-workspace row, which
+    // uses the same label, stays out: these projects are hidden, not missing.
+    expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1);
+  });
+
   it("leaves out No project when its setting is off", () => {
     renderSection(PROJECTS, { showNoProject: false });
     expect(screen.queryByRole("button", { name: "No project" })).toBeNull();

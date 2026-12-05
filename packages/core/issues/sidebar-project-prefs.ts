@@ -5,8 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { parseWithFallback } from "../api/schema";
 import { SidebarProjectPrefsDocSchema, type SidebarProjectPrefsDoc } from "../api/schemas";
-import { PROJECT_STATUS_ORDER } from "../projects/config";
-import type { ProjectStatus } from "../types";
 import {
   issueViewPreferenceOptions,
   useUpdateIssueViewPreference,
@@ -15,6 +13,7 @@ import {
 import {
   DEFAULT_SIDEBAR_ISSUE_SETTINGS,
   DEFAULT_SIDEBAR_PROJECT_SETTINGS,
+  shownSidebarProjectStatuses,
   useSidebarTreeStore,
   type SidebarIssueSettings,
   type SidebarProjectSettings,
@@ -39,9 +38,6 @@ export interface SidebarProjectPrefsPatch {
 
 const EMPTY_DOC: SidebarProjectPrefsDoc = { projects: {}, issues: {}, order: [] };
 
-const isProjectStatus = (status: string): status is ProjectStatus =>
-  (PROJECT_STATUS_ORDER as readonly string[]).includes(status);
-
 function withDefaults<T extends object>(defaults: T, saved: { [K in keyof T]?: T[K] }): T {
   const merged = { ...defaults };
   for (const key of Object.keys(saved) as (keyof T)[]) {
@@ -62,7 +58,10 @@ export function sidebarProjectPrefsFromDoc(doc: Record<string, unknown>): Sideba
   return {
     projectSettings: withDefaults(DEFAULT_SIDEBAR_PROJECT_SETTINGS, {
       ...projects,
-      statuses: projects.statuses?.filter(isProjectStatus),
+      // Missing stays undefined so the default applies. A present list is
+      // normalized: unknown keys drop out, and an empty result becomes the
+      // default set instead of a whitelist that matches nothing.
+      statuses: projects.statuses === undefined ? undefined : shownSidebarProjectStatuses(projects.statuses),
     }),
     issueSettings: withDefaults(DEFAULT_SIDEBAR_ISSUE_SETTINGS, issues),
     projectOrder: order,
