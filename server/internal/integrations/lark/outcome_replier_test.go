@@ -1017,8 +1017,11 @@ func TestLarkOutcomeReplierNeedsBindingAcknowledgesInGroupWhenPrivateSent(t *tes
 	if card.ReplyTarget.MessageID != "om_trigger" {
 		t.Fatalf("acknowledgement should reply to the triggering message; got %+v", card.ReplyTarget)
 	}
-	if !strings.Contains(card.CardJSON, "绑定卡片已发送到你与机器人的私聊") {
+	if !strings.Contains(card.CardJSON, "请查看你与机器人的私聊") {
 		t.Fatalf("acknowledgement should point the user at their private chat: %q", card.CardJSON)
+	}
+	if strings.Contains(card.CardJSON, "绑定") {
+		t.Fatalf("group acknowledgement must not disclose the member's binding status: %q", card.CardJSON)
 	}
 	if strings.Contains(card.CardJSON, "token") {
 		t.Fatalf("group acknowledgement must not leak the binding link: %q", card.CardJSON)
