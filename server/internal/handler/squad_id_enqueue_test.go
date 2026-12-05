@@ -217,3 +217,42 @@ func TestCreateComment_LeaderAgentMentionOnAssignedSquadIssueIsLeaderTask(t *tes
 		})
 	}
 }
+
+func TestCreateComment_PlainReplyToAssignedSquadLeaderKeepsLeaderRole(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	runtimeID := dbfx.Runtime(t, "Squad reply runtime")
+	leaderID := dbfx.Agent(t, "Squad reply leader", runtimeID)
+	squadID := dbfx.Squad(t, "Squad reply", leaderID)
+	issueID := dbfx.Issue(t, "Continue a squad conversation", testutil.Cols{
+		"assignee_type": "squad",
+		"assignee_id":   squadID,
+	})
+
+	rootID := postCommentForTriggerPreviewTest(t, issueID, map[string]any{
+		"content": "[@Leader](mention://agent/" + leaderID + ") please coordinate the review",
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE trigger_comment_id = $1`, rootID)
+
+	replyID := postCommentForTriggerPreviewTest(t, issueID, map[string]any{
+		"content":   "Please continue with verification.",
+		"parent_id": rootID,
+	})
+
+	var taskID, gotSquadID string
+	var isLeader bool
+	dbfx.QueryRow(t, `
+		SELECT id, is_leader_task, COALESCE(squad_id::text, '')
+		FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND trigger_comment_id = $3 AND status = 'queued'
+	`, issueID, leaderID, replyID).Scan(&taskID, &isLeader, &gotSquadID)
+	if !isLeader || gotSquadID != squadID {
+		t.Fatalf("reply task: is_leader_task=%v squad_id=%q, want true / %q", isLeader, gotSquadID, squadID)
+	}
+
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE id = $1`, taskID)
+	testutil.Call(t, testHandler.RecordSquadLeaderEvaluation,
+		evaluationRequest(issueID, leaderID, taskID, "no_action")).Want(http.StatusCreated)
+}
