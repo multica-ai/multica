@@ -312,6 +312,8 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_INTERVAL` | `2h` | 兩輪清理之間的間隔；守護程序啟動約 30 秒後先清理一次 |
 | `MULTICA_GC_TTL` | `24h` | 任務進入 `done` 或 `closed` 分類、或聊天會話歸檔後，再過多久刪除對應執行目錄 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 執行完成後多久刪除受管任務目錄；本地目錄執行只刪除 `codex-home`，保留 daemon 日誌、輸出和外部會話儲存，仍有本地會話記錄的 home 不刪除。`0` 表示關閉此到期清理 |
+| `MULTICA_GC_REQUIRE_PUSHED` | `false` | 刪除整個目錄前，保留含有未忽略的未提交內容，或含有未被遠端追蹤參照涵蓋的本機分支、HEAD 提交的 Git 工作目錄。快取與會話清理策略不變。 |
+| `MULTICA_GC_SUPERSEDED_TASK_TTL` | `0` | 同一 AI 代理、同一任務存在更新的已完成或活動執行時，提前清理受管理的已完成執行。始終要求 Git 工作目錄乾淨、提交已推送，並取得伺服器確認。`0` 表示關閉。 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 找不到歸屬的目錄多久沒有改動後刪除 |
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則適用於未關閉的任務，以及使用受管理工作目錄的未歸檔聊天。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | 按目錄名匹配的可再生成內容，逗號分隔。設定後**替換**預設列表，要保留預設項就一併寫上；含 `/` 或 `\` 的項會被忽略 |

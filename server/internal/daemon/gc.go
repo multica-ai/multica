@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,6 +36,8 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"interval", d.cfg.GCInterval,
 		"ttl", d.cfg.GCTTL,
 		"completed_task_ttl", d.cfg.GCCompletedTaskTTL,
+		"superseded_task_ttl", d.cfg.GCSupersededTaskTTL,
+		"require_pushed", d.cfg.GCRequirePushed,
 		"orphan_ttl", d.cfg.GCOrphanTTL,
 		"artifact_ttl", d.cfg.GCArtifactTTL,
 		"repo_ttl", d.cfg.GCRepoTTL,
@@ -270,33 +273,22 @@ func (d *Daemon) gcWorkspaceIssues(ctx context.Context, workspaceID string, cand
 		return 0
 	}
 
-	issueIDs := make([]string, 0, len(candidates))
-	seen := make(map[string]struct{}, len(candidates))
-	for _, candidate := range candidates {
-		issueID := strings.TrimSpace(candidate.meta.IssueID)
-		if _, ok := seen[issueID]; ok {
-			continue
-		}
-		seen[issueID] = struct{}{}
-		issueIDs = append(issueIDs, issueID)
-	}
-
-	results := make(map[string]IssueGCCheckResult, len(issueIDs))
-	for start := 0; start < len(issueIDs); start += issueGCBatchSize {
+	results := make(map[string]IssueGCCheckResult)
+	for _, batch := range issueGCRequestBatches(candidates, d.cfg.GCSupersededTaskTTL > 0) {
 		if ctx.Err() != nil {
 			break
 		}
-		end := min(start+issueGCBatchSize, len(issueIDs))
-		chunkResults, err := d.client.GetIssueGCChecks(ctx, workspaceID, issueIDs[start:end])
+		chunkResults, err := d.client.GetIssueGCChecks(ctx, workspaceID, batch.issueIDs, batch.taskIDs...)
 		if err != nil {
 			d.logger.Warn("gc: batch issue check failed",
 				"workspace", workspaceID,
-				"count", end-start,
+				"count", len(batch.issueIDs),
 				"error", err,
 			)
 			continue
 		}
 		for issueID, result := range chunkResults {
+			result.SupersededTaskIDs = append(results[issueID].SupersededTaskIDs, result.SupersededTaskIDs...)
 			results[issueID] = result
 		}
 	}
@@ -359,6 +351,15 @@ func (d *Daemon) applyGCActionWithChatMeta(ctx context.Context, taskDir string, 
 	}
 	bytesBefore := stats.bytesReclaimed
 	removedBefore := stats.artifactRemoved
+	if (action == gcActionClean || action == gcActionOrphan) && (d.cfg.GCRequirePushed || removal.requirePushed) {
+		if reason, err := taskGitWorkRetentionReason(ctx, taskDir); reason != "" || err != nil {
+			d.logger.Info("gc: task directory retained to preserve git work", "dir", taskDir, "reason", reason, "error", err)
+			action = gcActionSkip
+			if checkedMeta != nil && d.cfg.GCArtifactTTL > 0 && !checkedMeta.CompletedAt.IsZero() && time.Since(checkedMeta.CompletedAt) > d.cfg.GCArtifactTTL {
+				action = gcActionCleanArtifacts
+			}
+		}
+	}
 	switch action {
 	case gcActionClean, gcActionOrphan:
 		bytes, removed := d.cleanTaskDir(taskDir)
@@ -446,9 +447,10 @@ func recordArtifactCleanup(stats *gcStats, removed int, bytes int64, perPattern 
 }
 
 type gcRemovalDetails struct {
-	reason    string
-	status    string
-	retention time.Duration
+	reason        string
+	status        string
+	retention     time.Duration
+	requirePushed bool
 }
 
 type gcAction int
@@ -657,6 +659,14 @@ func (d *Daemon) gcDecisionIssueResult(taskDir string, meta *execenv.GCMeta, res
 
 	if terminal && time.Since(result.UpdatedAt) > d.cfg.GCTTL {
 		return gcActionClean, gcRemovalDetails{reason: "terminal issue retention expired", status: result.Status, retention: d.cfg.GCTTL}
+	}
+
+	// Earlier reclamation of a superseded run always requires proof that no
+	// checkout contains unpublished work, even when the general gate is off.
+	if d.cfg.GCSupersededTaskTTL > 0 && !meta.LocalDirectory && recognized && meta.TaskID != "" &&
+		!meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > d.cfg.GCSupersededTaskTTL &&
+		slices.Contains(result.SupersededTaskIDs, meta.TaskID) {
+		return gcActionClean, gcRemovalDetails{reason: "superseded task retention expired", status: result.Status, retention: d.cfg.GCSupersededTaskTTL, requirePushed: true}
 	}
 
 	// Operators may opt into a hard retention bound for completed issue-task

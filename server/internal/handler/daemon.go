@@ -6329,11 +6329,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
@@ -7199,14 +7199,16 @@ const (
 
 type batchIssueGCCheckRequest struct {
 	IssueIDs []string `json:"issue_ids"`
+	TaskIDs  []string `json:"task_ids,omitempty"`
 }
 
 type batchIssueGCCheckItem struct {
-	ID        string     `json:"id"`
-	Found     bool       `json:"found"`
-	Status    string     `json:"status,omitempty"`
-	Category  string     `json:"category,omitempty"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	ID                string     `json:"id"`
+	Found             bool       `json:"found"`
+	Status            string     `json:"status,omitempty"`
+	Category          string     `json:"category,omitempty"`
+	UpdatedAt         *time.Time `json:"updated_at,omitempty"`
+	SupersededTaskIDs []string   `json:"superseded_task_ids,omitempty"`
 }
 
 // issueGCWire encodes an issue's lifecycle for both GC check endpoints: the
@@ -7260,6 +7262,19 @@ func (h *Handler) BatchIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too many issue_ids")
 		return
 	}
+	if len(req.TaskIDs) > maxIssueGCBatchSize {
+		writeError(w, http.StatusBadRequest, "too many task_ids")
+		return
+	}
+	parsedTaskIDs := make([]pgtype.UUID, 0, len(req.TaskIDs))
+	for _, taskID := range req.TaskIDs {
+		parsedID, err := util.ParseUUID(taskID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid task_id")
+			return
+		}
+		parsedTaskIDs = append(parsedTaskIDs, parsedID)
+	}
 
 	parsedIDs := make([]pgtype.UUID, 0, len(req.IssueIDs))
 	canonicalIDs := make([]string, 0, len(req.IssueIDs))
@@ -7311,6 +7326,25 @@ func (h *Handler) BatchIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	superseded := make(map[string][]string)
+	if len(parsedTaskIDs) > 0 && len(rows) > 0 {
+		visibleIssueIDs := make([]pgtype.UUID, 0, len(rows))
+		for _, row := range rows {
+			visibleIssueIDs = append(visibleIssueIDs, row.ID)
+		}
+		tasks, err := h.Queries.ListSupersededIssueGCTasks(r.Context(), db.ListSupersededIssueGCTasksParams{
+			WorkspaceID: workspaceUUID, TaskIds: parsedTaskIDs, IssueIds: visibleIssueIDs,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check superseded tasks")
+			return
+		}
+		for _, task := range tasks {
+			issueID := uuidToString(task.IssueID)
+			superseded[issueID] = append(superseded[issueID], uuidToString(task.ID))
+		}
+	}
+
 	// ONE resolver for the whole batch, not a point lookup per row. The
 	// package-level helpers issue a GetIssueStatusEntryByKey for every custom
 	// key they see, so resolving inside this loop cost up to maxIssueGCBatchSize
@@ -7324,6 +7358,7 @@ func (h *Handler) BatchIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 		row, found := rows[canonicalIDs[i]]
 		item := batchIssueGCCheckItem{ID: issueID, Found: found}
 		if found {
+			item.SupersededTaskIDs = superseded[canonicalIDs[i]]
 			// The daemon consumes this purely as a machine signal ("is this
 			// issue terminal, so its workdir can be reclaimed?") and has no
 			// database of its own, so the lifecycle is resolved here.

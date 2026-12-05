@@ -1047,12 +1047,13 @@ type IssueGCStatus struct {
 // outside the requested workspace, preserving the server's anti-enumeration
 // contract. Err is only populated by the legacy per-issue fallback.
 type IssueGCCheckResult struct {
-	ID        string    `json:"id"`
-	Found     bool      `json:"found"`
-	Status    string    `json:"status,omitempty"`
-	Category  string    `json:"category,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
-	Err       error     `json:"-"`
+	ID                string    `json:"id"`
+	Found             bool      `json:"found"`
+	Status            string    `json:"status,omitempty"`
+	Category          string    `json:"category,omitempty"`
+	UpdatedAt         time.Time `json:"updated_at,omitempty"`
+	Err               error     `json:"-"`
+	SupersededTaskIDs []string  `json:"superseded_task_ids,omitempty"`
 }
 
 type issueGCBatchResponse struct {
@@ -1076,7 +1077,7 @@ func isIssueGCBatchUnsupported(err error) bool {
 // first 404 permanently switches this client process to the legacy per-issue
 // endpoint. Other batch failures are returned without fan-out so a transient
 // server problem cannot amplify request volume.
-func (c *Client) GetIssueGCChecks(ctx context.Context, workspaceID string, issueIDs []string) (map[string]IssueGCCheckResult, error) {
+func (c *Client) GetIssueGCChecks(ctx context.Context, workspaceID string, issueIDs []string, taskIDs ...string) (map[string]IssueGCCheckResult, error) {
 	c.issueGCBatchMu.Lock()
 	defer c.issueGCBatchMu.Unlock()
 
@@ -1086,7 +1087,11 @@ func (c *Client) GetIssueGCChecks(ctx context.Context, workspaceID string, issue
 
 	path := fmt.Sprintf("/api/daemon/workspaces/%s/issues/gc-check", workspaceID)
 	var resp issueGCBatchResponse
-	err := c.postJSON(ctx, path, map[string]any{"issue_ids": issueIDs}, &resp)
+	body := map[string]any{"issue_ids": issueIDs}
+	if len(taskIDs) > 0 {
+		body["task_ids"] = taskIDs
+	}
+	err := c.postJSON(ctx, path, body, &resp)
 	if err != nil {
 		if !isIssueGCBatchUnsupported(err) {
 			return nil, err
