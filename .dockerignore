@@ -49,4 +49,7 @@ coverage
 # Repository-only tooling
 /.github/
 /deploy/
-/scripts/
+# The backend image serves the CLI installers from the deployment itself.
+/scripts/*
+!/scripts/install.sh
+!/scripts/install.ps1

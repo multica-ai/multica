@@ -42,6 +42,9 @@ COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
+# Canonical installers, served by the API so self-hosted networks without
+# internet access can add runtimes without reaching GitHub.
+COPY scripts/install.sh scripts/install.ps1 /app/cli-installer/
 COPY docker/entrypoint.sh .
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 
