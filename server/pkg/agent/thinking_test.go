@@ -1092,7 +1092,7 @@ opencode/deepseek-v4
 EOF
   exit 0
 fi
-echo "opencode 9.9.9"
+echo "opencode 1.18.31"
 `
 	writeTestExecutable(t, fake, []byte(script))
 
