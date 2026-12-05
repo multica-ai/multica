@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import {
   History,
   Link as LinkIcon,
@@ -64,6 +64,7 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
+import { DocCommentsLayout } from "./doc-comments-layout";
 import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
@@ -528,7 +529,28 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           </Button>
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <DocCommentsLayout
+        open={commentsOpen}
+        comments={
+          <DocCommentsPanel
+            docId={doc.id}
+            threads={threads}
+            missing={highlights.missing}
+            activeId={activeThread}
+            draft={newAnchor}
+            onActivate={activateThread}
+            onDeactivate={() => setActiveThread(null)}
+            onDraftDone={(id) => {
+              setNewAnchor(null);
+              if (id) setActiveThread(id);
+            }}
+            onClose={() => {
+              setCommentsOpen(false);
+              setNewAnchor(null);
+            }}
+          />
+        }
+      >
       <div
         ref={attachScrollRef}
         data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
@@ -654,30 +676,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           )}
         </div>
       </div>
-      <AnimatePresence initial={false}>
-        {commentsOpen && (
-          <DocCommentsDrawer key="doc-comments-panel" reduceMotion={reduceMotion}>
-            <DocCommentsPanel
-              docId={doc.id}
-              threads={threads}
-              missing={highlights.missing}
-              activeId={activeThread}
-              draft={newAnchor}
-              onActivate={activateThread}
-              onDeactivate={() => setActiveThread(null)}
-              onDraftDone={(id) => {
-                setNewAnchor(null);
-                if (id) setActiveThread(id);
-              }}
-              onClose={() => {
-                setCommentsOpen(false);
-                setNewAnchor(null);
-              }}
-            />
-          </DocCommentsDrawer>
-        )}
-      </AnimatePresence>
-      </div>
+      </DocCommentsLayout>
       <MoveDialog
         target={moving ? { kind: "doc", id: doc.id, title: doc.title } : null}
         onOpenChange={setMoving}
@@ -687,30 +686,6 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         onOpenChange={setDeleting}
       />
     </div>
-  );
-}
-
-function DocCommentsDrawer({
-  reduceMotion,
-  children,
-}: {
-  reduceMotion: boolean;
-  children: React.ReactNode;
-}) {
-  const isPresent = useIsPresent();
-  // The doc column takes its new width in one step and only the drawer moves:
-  // animating the width would lay out the whole doc on every frame. On the way
-  // out the drawer leaves the flow at once and slides off above the doc.
-  return (
-    <motion.div
-      inert={!isPresent}
-      initial={reduceMotion ? false : { x: "100%" }}
-      animate={{ x: 0, transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
-      exit={{ x: "100%", transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
-      className={cn("flex h-full shrink-0", !isPresent && "absolute inset-y-0 right-0")}
-    >
-      {children}
-    </motion.div>
   );
 }
 

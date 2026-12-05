@@ -72,6 +72,7 @@
   "outline": "目次",
   "link_copied": "リンクをコピーしました",
   "comments": {
+    "resize": "コメント欄の幅を変更",
     "title": "コメント",
     "add": "コメント",
     "open": "未解決 {{count}}",

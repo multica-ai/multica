@@ -72,6 +72,7 @@
   "outline": "大綱",
   "link_copied": "連結已複製",
   "comments": {
+    "resize": "調整評論欄寬度",
     "title": "評論",
     "add": "評論",
     "open": "未解決 {{count}}",

@@ -421,6 +421,57 @@ test("Cmd+K finds a doc by words that only appear in its content", async ({ page
   await expect(page).toHaveURL(new RegExp(`/docs/${doc.id}$`));
 });
 
+test("comment width supports mouse and keyboard resizing and survives reopening and navigation", async ({ page }) => {
+  const doc = await api.createDoc("Layout review", "Keep this document beside its discussions.");
+  const next = await api.createDoc("Next review", "Another document with the same reading preference.");
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await docMode(page);
+  const editor = page.locator('.ProseMirror[contenteditable="true"]').first();
+  await editor.fill("Draft text retained while resizing.");
+  const instance = await editor.elementHandle();
+  const toggle = page.getByRole("button", { name: /^Comments\s*\d*$/ });
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const divider = page.getByRole("separator", { name: "Resize comments" });
+  const width = () => panel.evaluate((el) => el.getBoundingClientRect().width);
+  await toggle.click();
+  await expect(divider).toBeVisible();
+  const initial = await width();
+  const handle = await divider.boundingBox();
+  if (!handle) throw new Error("Expected a visible comment divider");
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 100, handle.y + 120, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(initial + 50);
+  await divider.focus();
+  const dragged = await width();
+  await divider.press("ArrowLeft");
+  await expect.poll(width).toBeGreaterThan(dragged);
+  const chosen = await width();
+  await expect(editor).toHaveText("Draft text retained while resizing.");
+  expect(await instance!.evaluate((el) => el.isConnected)).toBe(true);
+
+  await panel.getByRole("button", { name: "Close comments" }).click();
+  await expect(panel).toHaveCount(0);
+  await toggle.click();
+  await expect.poll(width).toBeCloseTo(chosen, 0);
+  await page.reload();
+  await toggle.click();
+  await expect.poll(width).toBeCloseTo(chosen, 0);
+  await page.goto(`/${slug}/docs/${next.id}`);
+  await toggle.click();
+  await expect.poll(width).toBeCloseTo(chosen, 0);
+
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(divider).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Close comments" }).click();
+  await expect(editor).toHaveText("Another document with the same reading preference.");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await toggle.click();
+  await expect.poll(width).toBeCloseTo(chosen, 0);
+});
+
 test("comment on selected text, reply, find it again after reload, resolve and reopen", async ({ page }, info) => {
   const doc = await api.createDoc(
     "Release runbook",

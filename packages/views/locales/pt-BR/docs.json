@@ -72,6 +72,7 @@
   "outline": "Sumário",
   "link_copied": "Link copiado",
   "comments": {
+    "resize": "Redimensionar comentários",
     "title": "Comentários",
     "add": "Comentar",
     "open": "Abertos {{count}}",
