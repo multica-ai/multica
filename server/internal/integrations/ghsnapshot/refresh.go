@@ -641,8 +641,9 @@ func (m *Manager) sweepChecksWatched(ctx context.Context) {
 
 	// The sweep only nominates PRs to refresh, so it may lag primary. A lagging
 	// replica can nominate a PR refreshed moments ago, costing one extra fetch,
-	// or omit a newly watched PR until the next sweep. Each refresh writes its
-	// snapshot on primary against the current head SHA.
+	// or omit a newly watched PR until a sweep after the replica replays the
+	// watch. Each refresh writes its snapshot on primary against the current
+	// head SHA.
 	params := db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan:           tsFromTime(m.now().Add(-m.checksWatchTTL)),
 		AfterInstallationID: after.InstallationID,
