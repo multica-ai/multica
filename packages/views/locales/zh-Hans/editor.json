@@ -262,5 +262,20 @@
   "plain_text": {
     "notice": "内容过长，以纯文本显示。",
     "download": "下载为 .txt"
+  },
+  "question_round": {
+    "title": "问题",
+    "other": "其他答案",
+    "recommendation": "建议：{{answer}}",
+    "decided": "已作出的决定",
+    "question": "问题",
+    "decided_answer": "已决定的答案",
+    "answered": "答案已发送",
+    "superseded": "本轮已被替换",
+    "send": "发送答案",
+    "sending": "正在发送答案...",
+    "incomplete": "请回答所有问题，并填写选中的其他答案。",
+    "too_long": "请缩短答案后再发送。",
+    "send_failed": "无法发送答案，请重试。"
   }
 }

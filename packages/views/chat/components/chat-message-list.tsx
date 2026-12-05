@@ -1,5 +1,6 @@
 "use client";
 
+import { indexQuestionRounds, QuestionScopeContext, useQuestionScope } from "../../rich-content/question-rounds";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
@@ -113,6 +114,7 @@ interface ChatMessageListProps {
   /** Put a follow-up chip's full prompt into the composer instead of sending it. */
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled?: boolean;
+  onSendQuestionAnswers?: (content: string) => Promise<boolean>;
   /**
    * Regenerate the follow-up suggestions for the session's latest assistant
    * turn (the "refresh" affordance, MUL-5149). Only offered on that turn —
@@ -229,6 +231,7 @@ export function ChatMessageList({
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled = false,
+  onSendQuestionAnswers,
   onRegenerateQuickActions,
   quickActionsPendingMessageId = null,
   annotations,
@@ -271,6 +274,23 @@ export function ChatMessageList({
           : undefined;
 
   const pendingTaskId = pendingTask?.task_id ?? null;
+  const questionRounds = useMemo(() => indexQuestionRounds(
+    messages.map((message) => ({
+      id: message.id,
+      content: message.role === "assistant" ? canonicalAnswerText(message, transformContent) : message.content,
+      roundAuthor: onSendQuestionAnswers && message.role === "assistant" && !message.failure_reason
+        && message.message_kind !== "no_response" ? "assistant" : undefined,
+      replyTo: message.role === "user" && message.message_kind !== "wakeup" ? null : undefined,
+    })),
+  ), [messages, onSendQuestionAnswers, transformContent]);
+  const sendQuestionAnswers = useCallback(
+    (_sourceId: string, _roundId: string, content: string) => onSendQuestionAnswers?.(content) ?? Promise.resolve(false),
+    [onSendQuestionAnswers],
+  );
+  const questionScope = useQuestionScope(
+    questionRounds,
+    active && !quickActionsDisabled && onSendQuestionAnswers ? sendQuestionAnswers : undefined,
+  );
   const wakeupsBySourceTask = useWakeupsBySourceTask(wakeups);
   const wakeupById = useMemo(() => new Map((wakeups ?? []).map((w) => [w.id, w])), [wakeups]);
 
@@ -424,6 +444,7 @@ export function ChatMessageList({
       // Chat scrolls inside its own element, so rich blocks must measure
       // "near-viewport" against that element rather than the browser viewport —
       // otherwise a diagram only starts loading once it is already on screen.
+      <QuestionScopeContext.Provider value={questionScope}>
       <RichContentScrollRootProvider scrollRoot={scrollContainerEl}>
       <Virtuoso
         ref={virtuosoRef}
@@ -491,6 +512,7 @@ export function ChatMessageList({
         )}
       />
       </RichContentScrollRootProvider>
+      </QuestionScopeContext.Provider>
       )}
     </div>
     </div>
@@ -766,6 +788,7 @@ function AssistantMessage({
           phase={phase}
           isStreaming={!message}
           settledContent={canonicalAnswer}
+          questionSourceId={message?.id}
           sourceId={sourceId}
         />
       )}
@@ -776,6 +799,7 @@ function AssistantMessage({
           <RichContent
             content={settledContent ?? message.content}
             attachments={message.attachments}
+            questionSourceId={message.id}
             density="compact"
             phase="settled"
             className="leading-relaxed"
@@ -1312,6 +1336,7 @@ function TimelineView({
   attachments,
   phase = "settled",
   settledContent,
+  questionSourceId,
   sourceId,
 }: {
   items: ChatTimelineItem[];
@@ -1319,6 +1344,7 @@ function TimelineView({
   attachments?: import("@multica/core/types").Attachment[];
   phase?: "streaming" | "settled";
   settledContent?: string;
+  questionSourceId?: string;
   sourceId?: string;
 }) {
   if (phase === "settled" && settledContent !== undefined) {
@@ -1340,6 +1366,7 @@ function TimelineView({
           <RichContent
             content={settledContent}
             attachments={attachments}
+            questionSourceId={questionSourceId}
             density="compact"
             phase="settled"
             className="leading-relaxed"

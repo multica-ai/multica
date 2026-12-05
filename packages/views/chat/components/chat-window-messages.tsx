@@ -21,6 +21,7 @@ export function ChatWindowMessages({
   pendingTaskLoading,
   availability,
   onQuickAction,
+  onSendQuestionAnswers,
   onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
@@ -33,6 +34,7 @@ export function ChatWindowMessages({
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
+  onSendQuestionAnswers?: (content: string) => Promise<boolean>;
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
@@ -97,6 +99,7 @@ export function ChatWindowMessages({
           isFetchingOlderMessages={isFetchingNextPage}
           onLoadOlderMessages={() => void fetchNextPage()}
           onQuickAction={onQuickAction}
+          onSendQuestionAnswers={onSendQuestionAnswers}
           onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
           onRegenerateQuickActions={(message) => sessionId

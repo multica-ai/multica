@@ -266,5 +266,20 @@
   "plain_text": {
     "notice": "Demasiado largo para darle formato; se muestra como texto sin formato.",
     "download": "Descargar como .txt"
+  },
+  "question_round": {
+    "title": "Preguntas",
+    "other": "Otra respuesta",
+    "recommendation": "Recomendación: {{answer}}",
+    "decided": "Decisiones tomadas",
+    "question": "Pregunta",
+    "decided_answer": "Respuesta decidida",
+    "answered": "Respuestas enviadas",
+    "superseded": "Ronda reemplazada",
+    "send": "Enviar respuestas",
+    "sending": "Enviando respuestas…",
+    "incomplete": "Responde todas las preguntas y rellena los campos de Otra respuesta seleccionados.",
+    "too_long": "Acorta tus respuestas antes de enviarlas.",
+    "send_failed": "No se pudieron enviar las respuestas. Inténtalo de nuevo."
   }
 }

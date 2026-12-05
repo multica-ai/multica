@@ -1,3 +1,4 @@
+import { questionFenceLanguage, type QuestionFenceLanguage } from "@multica/core/markdown/question-round";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent, Code } from "mdast";
 import { parseFenceTitle } from "../editor/utils/fence-title";
@@ -55,7 +56,7 @@ function collectCodeNodes(node: Root | RootContent, out: Code[]): void {
  * closed and would let a half-written diagram reach Mermaid.
  */
 function endsWithClosingFence(raw: string): boolean {
-  const lines = raw.split("\n");
+  const lines = raw.split(/\r\n?|\n/);
   const openMatch = FENCE_OPEN_RE.exec(lines[0] ?? "");
   // No opener means an indented (4-space) code block. It has no fence to leave
   // dangling, and carries no info string, so it can never dispatch to a rich
@@ -78,6 +79,7 @@ function endsWithClosingFence(raw: string): boolean {
 
 export interface ClosedFence {
   title: string | null;
+  question?: { body: string; language: QuestionFenceLanguage };
 }
 
 /**
@@ -108,7 +110,11 @@ export function computeClosedFences(source: string): Map<number, ClosedFence> {
     const end = node.position?.end.offset;
     if (start == null || end == null) continue;
     if (endsWithClosingFence(source.slice(start, end))) {
-      closed.set(start, { title: parseFenceTitle(node.meta) });
+      const language = questionFenceLanguage(node.lang);
+      closed.set(start, {
+        title: parseFenceTitle(node.meta),
+        ...(language ? { question: { body: node.value, language } } : {}),
+      });
     }
   }
 

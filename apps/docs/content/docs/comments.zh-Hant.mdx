@@ -20,6 +20,10 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 任務裡有兩條以上討論時，Web 和 Desktop 的任務詳情頁右側會出現一列刻度：長刻度是一條討論，短刻度是一條回覆。滑鼠移上去會展開所有討論的提綱，點任意一項跳到對應評論，摺疊起來的已解決討論也能直接跳進去。
 
+在網頁版和桌面版，AI 代理發出的一組結構化問題會顯示在評論中。逐題選取或輸入答案，然後按一下 **傳送答案**。Multica 會將所有答案作為一則回覆發到原評論下，並轉交給 AI 代理。
+
+此卡片也支援 `grill-me` 的 Markdown 格式，以及 AI 代理發出的 `AskUserQuestion` 區塊。
+
 ## 批註評論與任務描述
 
 在 Web 或 Desktop 中，可以選中任意已發表評論裡的文字（包括自己的評論），針對這段文字寫意見：
