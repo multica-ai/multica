@@ -19,6 +19,7 @@ func TestBareCommentMentionDiagnostics(t *testing.T) {
 		{"canonical links", "[@Builder](mention://agent/" + id + ") [@Team](mention://squad/" + id + ")", nil},
 		{"code", "`@inline`\n\n~~~\n@fenced\n~~~\n\n    @indented", nil},
 		{"other links and images", "[@GitHub](https://example.com/@path) ![@alt](image.png) <https://example.com/@path>", nil},
+		{"bare URLs", "see https://example.org/issues?q=@Builder and www.example.org/search?q=@Reviewer", nil},
 		{"email and packages", "name@example.com <name@example.com> @scope/package path/@file", nil},
 		{"escaped text", `\@literal`, nil},
 		{"mixed actionable and prose", "[@Builder](mention://agent/" + id + ") then @Reviewer", []string{"@Reviewer"}},

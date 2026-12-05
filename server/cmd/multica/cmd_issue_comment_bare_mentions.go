@@ -10,16 +10,18 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 )
 
 var bareCommentMention = regexp.MustCompile(`@[\p{L}\p{N}_][\p{L}\p{N}\p{M}_.-]*`)
 
 // This is a prose diagnostic, not name resolution or admission to the server's
-// mention pipeline. Code, links, emails and package/path tokens stay quiet.
+// mention pipeline. Code, links (including bare URLs, which the comment renderer
+// autolinks), emails and package/path tokens stay quiet.
 func warnBareCommentMentions(w io.Writer, content string) {
 	source := []byte(content)
-	doc := goldmark.New().Parser().Parse(text.NewReader(source))
+	doc := goldmark.New(goldmark.WithExtensions(extension.Linkify)).Parser().Parse(text.NewReader(source))
 	seen := make(map[string]bool)
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -47,7 +49,7 @@ func warnBareCommentMentions(w io.Writer, content string) {
 			name := strings.TrimRight(string(source[start:end]), ".")
 			if !seen[name] {
 				seen[name] = true
-				fmt.Fprintf(w, "Warning: %q is plain text, not an actionable mention; use a canonical link such as [@Name](mention://agent/<id>) with the intended target's type and ID.\n", name)
+				fmt.Fprintf(w, "Warning: %q is plain text and did not mention anyone. Only if you meant to notify a member or trigger an agent, use its canonical link, such as [@Name](mention://member/<id>) or [@Name](mention://agent/<id>).\n", name)
 			}
 		}
 		return ast.WalkContinue, nil
