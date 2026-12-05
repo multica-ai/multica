@@ -91,6 +91,38 @@ func TestCreateCommentSteersTheThreadAgentsRunningTurn(t *testing.T) {
 	}
 }
 
+// steer=true (all recipients) discovers each agent's own running turn. A turn
+// that cannot take additional input (no negotiated supplement capability) must
+// not be discovered at all: the comment keeps its deferred trigger instead of
+// resolving a turn the bind would only reject.
+func TestSteerAllSkipsATurnThatCannotTakeInput(t *testing.T) {
+	f := newSupplementFixture(t, "codex", "running", false)
+	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
+		agentMention("Supplement", f.agentID)+" original objective")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	var created CommentResponse
+	body := map[string]any{"content": agentMention("Supplement", f.agentID) + " only fix web", "steer": true}
+	testutil.Call(t, testHandler.CreateComment, withURLParam(
+		newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body), "id", f.issueID),
+	).Want(http.StatusCreated).JSON(&created)
+	if len(created.Supplements) != 0 {
+		t.Fatalf("bound an un-negotiated turn: %+v", created.Supplements)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE comment_id = $1`, created.ID); n != 0 {
+		t.Fatalf("stored %d receipts", n)
+	}
+	// The comment keeps its deferred trigger and becomes the follow-up.
+	completeTaskViaDaemon(t, f.taskID)
+	var trigger string
+	dbfx.QueryRow(t, `SELECT trigger_comment_id FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`,
+		f.issueID, f.taskID).Scan(&trigger)
+	if trigger != created.ID {
+		t.Fatalf("follow-up trigger = %s, want the unsteered comment %s", trigger, created.ID)
+	}
+}
+
 func TestCreateCommentSteerKeepsTheNormalTriggerWhenTheTurnCannotTakeInput(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
