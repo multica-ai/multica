@@ -150,6 +150,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "Language saved on this device, but failed to sync to your account. Other devices may show the previous language."
     },
     "timezone": {
@@ -176,6 +177,11 @@
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
     "comments_title": "Comments & chat",
+    "inbox_title": "Inbox",
+    "inbox_bar": {
+      "title": "Action bar",
+      "hint": "Show status, assignee, snooze and archive under an issue opened in the Inbox. When off, status and assignee move to the header, and shortcuts still work."
+    },
     "region_title": "Language & region",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {
@@ -386,6 +392,9 @@
     "record_aria": "Change shortcut for {{action}}",
     "recording": "Press keys",
     "record_hint": "Esc cancels · Delete clears",
+    "record_sequence_hint": "Press a key, or two in a row for a sequence such as G then I · Esc cancels",
+    "record_then_hint": "Press the second key · ↵ keeps one key · Backspace starts over",
+    "then": "then",
     "unassigned": "Unassigned",
     "no_results": "No matching shortcut actions.",
     "conflict_error": "Already used by {{action}}.",
@@ -396,8 +405,10 @@
     "send_enter_hint": "Shift+Enter inserts a paragraph, continues a list, or adds a code-block newline.",
     "categories": {
       "general": "General",
+      "issue": "Issue",
       "navigation": "Navigation"
     },
+    "issue_scope": "Act on the issue in front of you: the one in a peek, the issues selected in a list, or the open issue.",
     "actions": {
       "openSearch": {
         "label": "Open search",
@@ -454,6 +465,42 @@
       "undoInboxAction": {
         "label": "Undo inbox action",
         "description": "Undo the last archive, snooze or unsubscribe while its toast shows; after that, put back the open notification once it is archived, or what Inbox cleared names."
+      },
+      "setIssueStatus": {
+        "label": "Change status",
+        "description": "Open the status picker."
+      },
+      "assignIssue": {
+        "label": "Assign",
+        "description": "Open the assignee picker."
+      },
+      "setIssuePriority": {
+        "label": "Set priority",
+        "description": "Open the priority picker."
+      },
+      "setIssueLabels": {
+        "label": "Edit labels",
+        "description": "Open the label picker."
+      },
+      "setIssueDueDate": {
+        "label": "Set due date",
+        "description": "Open the due date picker."
+      },
+      "moveIssueToProject": {
+        "label": "Move to project",
+        "description": "Open the project picker."
+      },
+      "runIssueQuickAction": {
+        "label": "Run quick action",
+        "description": "Available on a single issue when quick actions are active."
+      },
+      "replyToIssue": {
+        "label": "Reply",
+        "description": "Focus the open issue's comment box."
+      },
+      "showShortcuts": {
+        "label": "Show keyboard shortcuts",
+        "description": "Open the list of shortcuts, with the current page's first."
       },
       "send": {
         "label": "Send",
@@ -531,6 +578,32 @@
       "zoom_out": "Zoom out",
       "reset_zoom": "Reset zoom",
       "close_dialog": "Close dialog or menu"
+    },
+    "cheatsheet": {
+      "title": "Keyboard shortcuts",
+      "current_page": "current page",
+      "footer_prefix": "Shortcuts are saved on this device. Change them in ",
+      "footer_link": "Settings › Shortcuts",
+      "footer_suffix": ".",
+      "groups": {
+        "inbox": "Inbox",
+        "issue": "Issue",
+        "navigation": "Navigation",
+        "general": "General",
+        "list": "Lists and boards",
+        "editor": "Editor"
+      },
+      "rows": {
+        "list_move": "Move down / up",
+        "list_columns": "Move across board columns",
+        "list_open": "Open",
+        "list_peek": "Preview",
+        "list_select": "Select",
+        "list_extend": "Extend selection",
+        "list_select_all": "Select all",
+        "list_clear": "Clear selection",
+        "editor_leave": "Leave the field"
+      }
     }
   },
   "chat": {
@@ -590,7 +663,6 @@
   },
   "page": {
     "title": "Settings",
-    "my_account": "My account",
     "workspace_fallback": "Workspace",
     "tabs": {
       "profile": "Profile",
@@ -852,7 +924,60 @@
     "save": "Update profile",
     "saving": "Updating...",
     "toast_avatar_failed": "Failed to upload avatar",
-    "toast_profile_failed": "Failed to update profile"
+    "toast_profile_failed": "Failed to update profile",
+    "delete": {
+      "title": "Delete account",
+      "description": "Permanently delete your account and personal data.",
+      "button": "Delete account",
+      "toast_deleted": "Your account has been deleted",
+      "dialog": {
+        "title": "Delete account",
+        "description": "Deletion takes effect immediately and can't be undone.",
+        "loading": "Checking your account...",
+        "load_failed": "Couldn't check whether your account can be deleted.",
+        "retry": "Try again",
+        "list_changed": "The workspaces deleted with your account have changed. Review them and continue again.",
+        "blockers_title": "You can't delete your account yet",
+        "blocker": {
+          "sole_owner": "You're the only owner of {{workspace}}, and it has other members. Make another member an owner, or delete the workspace.",
+          "billing_payer": "You pay for the subscription of {{workspace}}, and it still renews. Cancel it first.",
+          "billing_payer_unavailable": "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
+          "workspace_id": "Workspace ID",
+          "subscription_active": "{{workspace}} would be deleted with your account, but its subscription still renews. Cancel the subscription first.",
+          "billing_check_failed": "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings → Billing (one already set to cancel is fine), then check again. If the check keeps failing, email support@multica.ai.",
+          "check_again": "Check again",
+          "unknown": "Something is blocking the deletion. Try again later.",
+          "open_members": "Members",
+          "open_delete_workspace": "Delete workspace",
+          "open_billing": "Billing"
+        },
+        "to_delete_title": "Deleted with your account",
+        "to_delete_hint": "You're the only member of these workspaces.",
+        "to_leave_title": "Workspaces you'll leave",
+        "to_leave_hint": "What you wrote there stays, shown as \"Deleted user\".",
+        "private_data": "Your private chats, personal authorizations and tokens are deleted.",
+        "sign_out": "You're signed out on every device.",
+        "continue": "Continue",
+        "cancel": "Cancel",
+        "back": "Back",
+        "email_label_prefix": "Type",
+        "email_label_suffix": "to confirm",
+        "email_mismatch": "This isn't your account email.",
+        "code_label": "Verification code",
+        "send_code": "Send code",
+        "resend_code": "Resend code",
+        "resend_in": "Resend in {{seconds}}s",
+        "code_sent": "Code sent to {{email}}.",
+        "code_invalid": "Invalid or expired code.",
+        "send_rate_limited": "A code was sent less than a minute ago. Wait before requesting another.",
+        "too_many_attempts": "Too many wrong codes. Try again later.",
+        "too_many_attempts_until": "Too many wrong codes. Try again after {{time}}.",
+        "send_failed": "Couldn't send the code.",
+        "delete_failed": "Couldn't delete your account.",
+        "submit": "Permanently delete account",
+        "deleting": "Deleting..."
+      }
+    }
   },
   "notifications": {
     "title": "Inbox",
@@ -1036,6 +1161,7 @@
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
+    "toast_delete_subscription_active": "Cancel this workspace's subscription in Billing before deleting it",
     "confirm_cancel": "Cancel",
     "confirm_action": "Leave workspace",
     "context_hint": "Given to every agent in this workspace on every run.",
@@ -1060,8 +1186,6 @@
     "deleting": "Deleting..."
   },
   "labs": {
-    "section_placeholder_title": "No experiments yet",
-    "section_placeholder_description": "Experimental features will appear here as they become available.",
     "toast_failed": "Failed to update setting"
   },
   "github": {
@@ -1152,22 +1276,11 @@
   "lark": {
     "section_title": "Lark",
     "page_description": "Chat with agents in Lark or use /issue to create an issue.",
-    "not_enabled_title": "Lark integration not enabled",
-    "not_enabled_description_prefix": "Set",
-    "not_enabled_description_suffix": "on the server to enable Lark bot installations.",
-    "not_enabled_self_host_hint": "Self-hosters: see the project README for details.",
     "preview_title": "Lark bot installation coming soon",
     "preview_description": "Lark connections aren't enabled on this deployment. Contact your administrator.",
-    "connected_bots": "Connected bots",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "empty_description_prefix": "Open an Agent in this workspace and click",
-    "empty_description_cta": "Connect to Feishu / Lark",
-    "empty_description_suffix": "to install a bot for it.",
-    "revoked_badge": "Revoked",
     "region_feishu": "Feishu",
-    "region_lark": "Lark",
-    "installed_at_label": "Installed {{when}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this Lark bot?",
@@ -1175,42 +1288,12 @@
     "disconnect_confirm_cancel": "Cancel",
     "toast_disconnected": "Disconnected Lark bot",
     "toast_disconnect_failed": "Disconnect failed",
-    "bind_button": "Connect to Feishu / Lark",
-    "bind_button_title": "Bind {{agent}} to a Lark bot",
-    "bind_button_feishu": "Connect Feishu",
-    "bind_button_lark": "Connect Lark",
-    "bind_button_feishu_title": "Connect {{agent}} to a Feishu (China) bot",
-    "bind_button_lark_title": "Connect {{agent}} to a Lark (International) bot",
-    "agent_bot_connected_label": "Connected to Lark",
-    "agent_bot_manage_link": "Manage in Lark",
-    "agent_bot_manage_tooltip": "Open this bot's app page in Lark — manage scopes, edit display name, request additional permissions.",
-    "agent_bot_connected_label_feishu": "Connected to Feishu",
-    "agent_bot_connected_label_lark": "Connected to Lark",
     "agent_bot_manage_link_feishu": "Manage in Feishu",
     "agent_bot_manage_link_lark": "Manage in Lark",
-    "agent_bot_silent_hint": "Bot connected but silent? Check that the app delivers events over the long connection.",
     "agent_bot_silent_hint_link": "Troubleshooting",
-    "agent_bot_manage_tooltip_feishu": "Open this bot's app page in Feishu — manage scopes, edit display name, request additional permissions.",
-    "agent_bot_manage_tooltip_lark": "Open this bot's app page in Lark — manage scopes, edit display name, request additional permissions.",
-    "agent_bot_disconnect_tooltip": "Unbind this Lark bot from the agent. The bot will stop receiving Lark messages.",
-    "install_dialog_title": "Connect to Feishu / Lark",
-    "install_dialog_description": "Scan the QR code with Feishu or Lark to create a bot.",
-    "install_dialog_description_for_agent": "Scan the QR code with Feishu or Lark to create a bot for {{agent}}.",
-    "install_dialog_title_feishu": "Connect to Feishu",
-    "install_dialog_title_lark": "Connect to Lark",
-    "install_dialog_description_feishu": "Scan the QR code with Feishu to create a bot.",
-    "install_dialog_description_lark": "Scan the QR code with Lark to create a bot.",
-    "install_dialog_description_for_agent_feishu": "Scan the QR code with Feishu to create a bot for {{agent}}.",
-    "install_dialog_description_for_agent_lark": "Scan the QR code with Lark to create a bot for {{agent}}.",
     "install_starting": "Preparing QR code...",
-    "install_scan_hint": "Feishu / Lark → Scan → authorize the new bot.",
-    "install_open_link_fallback": "Or tap here to open in Lark",
-    "install_success": "Bot bound. Send it a message in Feishu/Lark to verify reception.",
-    "install_success_toast": "Lark bot installed",
     "install_open_link_fallback_feishu": "Or tap here to open in Feishu",
     "install_open_link_fallback_lark": "Or tap here to open in Lark",
-    "install_success_toast_feishu": "Feishu bot installed",
-    "install_success_toast_lark": "Lark bot installed",
     "install_close": "Close",
     "install_retry": "Scan again",
     "install_poll_retry": "Network blip while checking install status — retrying.",
@@ -1222,30 +1305,15 @@
     "install_error_installer_bind": "Installed the bot, but could not bind your Lark identity. Try again or contact support.",
     "install_error_session_lost": "Install session expired or was lost. Scan again to start over.",
     "install_error_forbidden": "You no longer have permission to install Lark bots in this workspace. Ask a workspace admin to continue.",
-    "install_error_generic": "Install failed. Try again.",
-    "bound_label": "Bound",
-    "inbound_pending": "Bound — awaiting message verification",
-    "inbound_verified": "Message reception verified",
-    "inbound_pending_hint": "Send this bot a message in Feishu/Lark to verify reception. If it does not arrive, check long connection mode, the im.message.receive_v1 subscription, and app publication/approval. Existing bindings may have no recorded verification yet.",
-    "inbound_verified_hint": "This binding received a valid message. This does not confirm ongoing connectivity, agent execution, or replies."
+    "install_error_generic": "Install failed. Try again."
   },
   "slack": {
     "section_title": "Slack",
     "page_description": "Chat with agents in Slack or use /issue to create an issue.",
-    "not_enabled_title": "Slack integration not enabled",
-    "not_enabled_description_prefix": "Set",
-    "not_enabled_description_suffix": "on the server to enable Slack bot installations.",
-    "not_enabled_self_host_hint": "Self-hosters: see the project README for details.",
     "preview_title": "Slack install coming soon",
     "preview_description": "Slack connections aren't configured on this deployment. Contact your administrator.",
-    "connected_bots": "Connected bots",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "empty_description_prefix": "Open an Agent in this workspace and click",
-    "empty_description_cta": "Connect Slack",
-    "empty_description_suffix": "to install a bot for it.",
-    "revoked_badge": "Revoked",
-    "installed_at_label": "Installed {{when}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this Slack bot?",
@@ -1253,29 +1321,14 @@
     "disconnect_confirm_cancel": "Cancel",
     "toast_disconnected": "Disconnected Slack bot",
     "toast_disconnect_failed": "Disconnect failed",
-    "bind_button": "Connect Slack",
-    "bind_button_title": "Connect {{agent}} to a Slack bot",
     "connecting": "Opening Slack...",
-    "connect_failed_toast": "Could not start the Slack install",
-    "agent_bot_connected_label": "Connected to Slack",
-    "agent_bot_disconnect_tooltip": "Unbind this Slack bot from the Agent. The bot will stop receiving Slack messages.",
-    "agent_bot_manage_link": "Open in Slack",
-    "agent_bot_manage_tooltip": "Open this bot's Slack workspace.",
     "byo_dialog_title": "Connect a Slack bot",
-    "byo_video_cta": "Watch the setup walkthrough",
-    "byo_docs_link": "Step-by-step: connect your Multica agent to Slack",
     "byo_bot_token_label": "Bot token (xoxb-)",
-    "byo_app_token_label": "App-level token (xapp-)",
-    "byo_submit": "Connect",
-    "byo_submitting": "Connecting...",
-    "byo_cancel": "Cancel",
-    "byo_success_toast": "Slack bot connected",
-    "byo_failed_toast": "Could not connect the Slack bot"
+    "byo_app_token_label": "App-level token (xapp-)"
   },
   "dingtalk": {
     "section_title": "DingTalk",
     "page_description": "Chat with agents in DingTalk or use /issue to create an issue.",
-    "agent_page_description": "Chat with this agent in DingTalk or use /issue to create an issue.",
     "groups_title": "Recent groups",
     "groups_description": "A group appears after a workspace member links their DingTalk account and @mentions this bot there. Groups active in the last 90 days are shown by default.",
     "groups_loading": "Loading groups...",
@@ -1286,7 +1339,6 @@
     "groups_error": "Could not load DingTalk groups.",
     "groups_retry": "Retry",
     "group_untitled": "Untitled DingTalk group",
-    "groups_count": "{{count}}",
     "conversation_id_label": "DingTalk group conversation ID",
     "group_last_active": "Last active {{time}}",
     "group_mentions_one": "{{count}} mention",
@@ -1301,19 +1353,9 @@
     "bot_identity_unavailable": "Identity unavailable",
     "bot_permission_tooltip_prefix": "In DingTalk Open Platform, grant this bot's app the",
     "bot_permission_tooltip_suffix": "permission, then @mention the bot again in a DingTalk group where it has been added.",
-    "not_enabled_title": "DingTalk integration not enabled",
-    "not_enabled_description_prefix": "Set",
-    "not_enabled_description_suffix": "to enable DingTalk bots.",
-    "not_enabled_self_host_hint": "Self-hosters: see the project README for details.",
-    "connections_title": "Connected bots",
     "deleted_agent": "Deleted Agent",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "empty_description_prefix": "Open an Agent in this workspace and click",
-    "empty_description_cta": "Connect DingTalk",
-    "empty_description_suffix": "to install a bot for it.",
-    "revoked_badge": "Revoked",
-    "installed_at_label": "Installed {{when}}",
     "identity_label": "Linked staff ID: {{identity}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
@@ -1322,19 +1364,9 @@
     "disconnect_confirm_cancel": "Cancel",
     "toast_disconnected": "Disconnected DingTalk bot",
     "toast_disconnect_failed": "Disconnect failed",
-    "bind_button": "Connect DingTalk",
-    "bind_button_title": "Connect {{agent}} to a DingTalk bot",
-    "agent_bot_connected_label": "Connected to DingTalk",
-    "agent_bot_disconnect_tooltip": "Unbind this DingTalk bot from the Agent. The bot will stop receiving DingTalk messages.",
     "byo_dialog_title": "Connect a DingTalk bot",
-    "byo_docs_link": "Step-by-step: connect your Multica agent to DingTalk",
     "byo_appkey_label": "AppKey (Client ID)",
-    "byo_appsecret_label": "AppSecret (Client Secret)",
-    "byo_submit": "Connect",
-    "byo_submitting": "Connecting...",
-    "byo_cancel": "Cancel",
-    "byo_success_toast": "DingTalk bot connected",
-    "byo_failed_toast": "Could not connect the DingTalk bot"
+    "byo_appsecret_label": "AppSecret (Client Secret)"
   },
   "wecom": {
     "section_title": "WeCom",
@@ -1410,21 +1442,11 @@
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",
-    "not_enabled_title": "Telegram integration not enabled",
-    "not_enabled_description_prefix": "Set",
-    "not_enabled_description_suffix": "on the server to enable Telegram bot installations.",
-    "not_enabled_self_host_hint": "Self-hosters: see the project README for details.",
     "preview_title": "Telegram install coming soon",
     "preview_description": "Telegram connections aren't enabled on this deployment. Contact your administrator.",
-    "connected_bots": "Connected bots",
     "loading": "Loading...",
     "load_failed": "Failed to load Telegram installations",
     "empty_title": "No bots connected yet",
-    "empty_description_prefix": "Open an Agent in this workspace and click",
-    "empty_description_cta": "Connect Telegram",
-    "empty_description_suffix": "to install a bot for it.",
-    "revoked_badge": "Revoked",
-    "installed_at_label": "Installed {{when}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this Telegram bot?",
@@ -1432,21 +1454,7 @@
     "disconnect_confirm_cancel": "Cancel",
     "toast_disconnected": "Disconnected Telegram bot",
     "toast_disconnect_failed": "Disconnect failed",
-    "bind_button": "Connect Telegram",
-    "bind_button_title": "Connect {{agent}} to a Telegram bot",
-    "agent_bot_connected_label": "Connected to Telegram",
-    "agent_bot_disconnect_tooltip": "Unbind this Telegram bot from the Agent. The bot will stop receiving Telegram messages.",
-    "agent_bot_manage_link": "Open in Telegram",
-    "agent_bot_manage_tooltip": "Open a chat with this bot in Telegram.",
-    "connect_dialog_title": "Connect a Telegram bot",
-    "connect_dialog_description": "Create a bot with @BotFather in Telegram, then paste its token below. The token is verified live and stored encrypted.",
-    "connect_docs_link": "Step-by-step: connect your Multica agent to Telegram",
-    "bot_token_label": "Bot token",
-    "connect_submit": "Connect",
-    "connect_submitting": "Connecting...",
-    "connect_cancel": "Cancel",
-    "connect_success_toast": "Telegram bot connected",
-    "connect_failed_toast": "Could not connect the Telegram bot"
+    "bot_token_label": "Bot token"
   },
   "repositories": {
     "section_title": "Repositories",
@@ -1456,7 +1464,6 @@
     "add": "Add repository",
     "connect_github": "Connect GitHub",
     "choose_from_github": "Choose from GitHub",
-    "github_not_configured": "GitHub connection is not configured for this deployment.",
     "github_browse_not_configured": "Repository browsing requires GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "Could not connect GitHub. Try again.",
     "github_picker_title": "Choose GitHub repositories",
@@ -1478,10 +1485,8 @@
     "github_import_other": "Add {{count}} repositories",
     "save": "Save",
     "saving": "Saving...",
-    "saved_hint": "All changes saved",
     "empty": "No repositories yet.",
     "edit_aria": "Edit repository",
-    "cancel_aria": "Cancel edit",
     "delete_confirm_title": "Delete repository?",
     "delete_confirm_description": "This repository will be removed from the workspace immediately.",
     "delete_confirm_cancel": "Cancel",
@@ -1656,12 +1661,12 @@
     "toast_member_remove_failed": "Failed to remove member",
     "remove_member_title": "Remove {{name}}?",
     "remove_member_description": "Remove {{name}} from {{workspace}}? They will lose access to this workspace.",
+    "remove_member_seat_note": "Their paid seat stays available to someone else until {{date}} and is no longer billed after that.",
     "confirm_cancel": "Cancel",
     "confirm_action": "Confirm",
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
-    "cannot_demote_last_owner": "Cannot demote the last owner",
     "roles": {
       "owner": {
         "label": "Owner",
@@ -1729,6 +1734,7 @@
     "member_limit_full_description_billing": "The workspace's subscription needs attention. Restore it in Billing to add members, or remove a member first.",
     "open_billing": "Open Billing",
     "guest_free_tag": "Free · no seat",
+    "guest_paid_tag": "Pro and Business",
     "guest_projects_label": "Projects they can access",
     "guest_projects_add": "Add project...",
     "guest_projects_remove": "Remove {{project}}",
@@ -1737,6 +1743,11 @@
     "all_label": "All",
     "guests_label": "Guests",
     "guest_count": "Guests: {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} guests",
+    "guest_limit_full_title": "Guest limit reached",
+    "guest_limit_full_description": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Add seats or upgrade to invite more.",
+    "guest_limit_full_description_no_billing": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Revoke a pending guest invitation or remove a guest to free a slot.",
+    "toast_guest_limit_reached": "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
     "list_separator": ", ",
     "takes_seat": "Takes 1 seat",
     "frees_seat": "Frees a seat",
@@ -1811,7 +1822,6 @@
     "agent_label": "Agent",
     "choose_agent": "Choose an agent",
     "platform_label": "Platform",
-    "region_label": "Region",
     "method_label": "Connection method",
     "feishu": "Feishu (China)",
     "lark": "Lark (International)",
@@ -1867,12 +1877,6 @@
     "rules": "Rules",
     "activity": "Activity",
     "disconnect": "Disconnect",
-    "catalog_title": "Available apps",
-    "catalog_label": "Apps members can add",
-    "catalog_description": "Curated apps come with reviewed default rules. All apps includes every app Multica supports; actions Multica can't classify automatically always ask first. A custom list allows only the apps you pick.",
-    "catalog_all": "All apps",
-    "catalog_curated": "Curated only",
-    "catalog_custom": "Custom list",
     "toast_connected": "Account connected",
     "toast_connect_failed": "Couldn't complete the connection. Please try again.",
     "toast_disconnected": "Disconnected",
@@ -1883,8 +1887,6 @@
     "detail": {
       "team_title": "{{app}} · team account",
       "personal_title": "{{app}} · my account",
-      "rules_description": "What agents may do through this account. An agent's level can only make these stricter.",
-      "rules_read_only": "Only workspace admins can change team account rules.",
       "default": "Default: {{policy}}",
       "activity_empty": "No calls yet.",
       "activity_failed": "Couldn't load activity."
@@ -1992,10 +1994,7 @@
       "cancel": "Cancel",
       "save": "Save list",
       "saved": "App list saved",
-      "edit": "Edit list",
-      "row_label": "Allowed apps",
-      "row_description_one": "{{count}} app allowed",
-      "row_description_other": "{{count}} apps allowed"
+      "edit": "Edit list"
     },
     "saved_access": {
       "account": "Previous action restrictions are still limiting this account.",

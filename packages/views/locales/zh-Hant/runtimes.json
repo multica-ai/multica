@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "執行時",
-    "connect_remote": "新增機器",
     "scope_mine": "我的",
     "scope_all": "全部",
     "live": "實時",
-    "live_tooltip": "實時更新 · 離線檢測 75 秒以內",
     "filter_all": "全部",
-    "filter_all_description": "當前檢視下的所有執行時",
     "empty": {
       "title": "還沒有執行時",
       "hint": "桌面端會自動識別這臺電腦；其他機器可以在這裡新增。"
@@ -32,8 +29,7 @@
       "other_machine": "其他機器或伺服器",
       "other_machine_hint": "在那臺機器上執行兩條命令",
       "cloud_services": "雲服務",
-      "qoder_manage_hint": "已連線 · 管理連線",
-      "cloud_runtime_hint": "建立一臺 Multica 託管的雲節點"
+      "qoder_manage_hint": "已連線 · 管理連線"
     },
     "columns": {
       "name": "名稱",
@@ -60,6 +56,7 @@
       "view_commands": "檢視命令",
       "owner_you": "你",
       "connect": "連線",
+      "runtime_settings": "執行時設定",
       "not_connected": "未連線",
       "provided_by": "由 {{vendor}} 提供",
       "no_matches": "沒有匹配的機器或雲服務"
@@ -85,30 +82,16 @@
       "online": "線上",
       "issues": "異常"
     },
-    "section_local": "本機",
-    "section_remote": "遠端",
-    "section_cloud": "雲端",
     "this_machine": "本機",
-    "local_badge": "本地 · 這臺機器",
-    "pending_custom_runtimes": "待註冊自定義執行時",
     "daemon_title": "守護程序",
-    "busy_count_other": "{{count}} 個忙碌",
-    "no_matches_title": "沒有機器",
-    "no_matches_hint": "沒有機器匹配當前搜尋或篩選。",
-    "select_machine": "選擇一臺機器檢視它的執行時。",
-    "select_runtime": "內建執行時會自動出現。選擇一項檢視設定，或新增自定義命令。",
     "no_runtimes_title": "還沒有註冊執行時",
     "no_runtimes_hint": "啟動或重新連線這臺機器的守護程序。檢測到已安裝的 CLI 後，執行時會自動出現在這裡。",
     "not_found_title": "未找到機器",
     "not_found_hint": "它可能已離線、被移除，或你已無權訪問。",
     "metrics": {
       "runtimes": "執行時",
-      "runtimes_hint_other": "{{count}} 個線上",
       "health": "健康度",
-      "health_clear": "無異常",
-      "health_issues_other": "{{count}} 個異常",
       "workload": "工作負載",
-      "workload_value_idle": "空閒",
       "workload_idle": "全部空閒",
       "workload_hint": "{{running}} 個執行中 · {{queued}} 個排隊中",
       "cli": "CLI",
@@ -280,45 +263,6 @@
     "view_runtime": "檢視執行時",
     "create_agent": "建立 AI 代理"
   },
-  "cloud_runtime": {
-    "action": "雲端執行時",
-    "title": "雲端執行時",
-    "description": "建立雲端執行環境。",
-    "create_title": "新節點",
-    "nodes_title": "雲端節點",
-    "refresh": "重新整理",
-    "nodes_empty": "還沒有云端節點",
-    "nodes_failed": "雲端執行時不可用",
-    "nodes_failed_hint": "無法載入雲端節點，請重試。",
-    "node_fallback_name": "雲端節點",
-    "create": "建立節點",
-    "creating": "建立中...",
-    "cancel": "取消",
-    "toast_created": "雲端節點已建立",
-    "toast_create_failed": "建立雲端節點失敗",
-    "delete": "刪除節點",
-    "delete_confirm": "確定要刪除此雲節點嗎？此操作無法撤銷。",
-    "toast_deleted": "雲節點已刪除",
-    "toast_delete_failed": "刪除雲節點失敗",
-    "fields": {
-      "name": "名稱",
-      "instance_type": "例項規格",
-      "region": "Region",
-      "disk_size": "磁碟大小（GiB）",
-      "image_id": "映像 ID（AMI）",
-      "subnet_id": "Subnet ID",
-      "key_name": "SSH 金鑰對",
-      "bootstrap_pat": "初始化 Token（PAT）"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "例項規格不能為空",
-      "disk_size_invalid": "磁碟大小必須是正整數"
-    }
-  },
   "update": {
     "cli_version_label": "CLI 版本：",
     "version_unknown": "未知",
@@ -370,13 +314,11 @@
     "col_cost": "費用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
-    "cli_managed_badge": "桌面端",
     "row_actions_aria": "行操作",
     "edit_action": "編輯自定義執行時",
     "delete_action": "刪除",
     "delete_profile_action": "從工作區刪除",
     "delete_permission_hint": "只有執行時所有者和工作區管理員可以刪除這個執行時",
-    "delete_admin_hint": "只有執行時所有者和工作區管理員可以刪除執行時。",
     "badge_builtin": "內建",
     "badge_custom": "自定義",
     "badge_registering": "註冊中",
@@ -675,10 +617,6 @@
       "remote": {
         "title": "其他機器，兩條命令",
         "description": "在伺服器或另一臺電腦上裝好 CLI，執行 multica setup 就連上了。"
-      },
-      "cloud": {
-        "title": "或者用雲端節點",
-        "description": "不想自己管機器？建立一臺 Multica 託管的雲節點。"
       }
     },
     "art": {

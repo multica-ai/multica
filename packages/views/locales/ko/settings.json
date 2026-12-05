@@ -149,6 +149,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "이 기기에는 언어가 저장되었지만 계정 동기화에 실패했습니다. 다른 기기에서는 이전 언어가 표시될 수 있습니다."
     },
     "timezone": {
@@ -175,6 +176,11 @@
       "hint": "썸네일로 보면 긴 스레드도 짧게 유지됩니다. 이미지를 클릭하면 원본 크기로 볼 수 있습니다."
     },
     "comments_title": "댓글 및 채팅",
+    "inbox_title": "인박스",
+    "inbox_bar": {
+      "title": "작업 표시줄",
+      "hint": "인박스에서 연 태스크 하단에 상태, 담당자, 다시 알림, 보관을 표시합니다. 끄면 상태와 담당자가 헤더로 이동하고 단축키는 그대로 작동합니다."
+    },
     "region_title": "언어 및 지역",
     "issue_fields_title": "태스크 생성 시 표시할 필드",
     "issue_fields": {
@@ -380,6 +386,9 @@
     "record_aria": "{{action}} 단축키 변경",
     "recording": "키를 누르세요",
     "record_hint": "Esc 취소 · Delete 지우기",
+    "record_sequence_hint": "키를 누르거나, G 다음 I처럼 두 키를 이어서 누르면 시퀀스가 됩니다 · Esc 취소",
+    "record_then_hint": "두 번째 키를 누르세요 · ↵ 한 키만 사용 · Backspace 다시 시작",
+    "then": "다음",
     "unassigned": "지정되지 않음",
     "no_results": "일치하는 단축키 동작이 없습니다.",
     "conflict_error": "이미 {{action}}에서 사용 중입니다.",
@@ -390,8 +399,10 @@
     "send_enter_hint": "Shift+Enter로 단락을 삽입하거나 목록을 이어가고 코드 블록에서 줄을 바꿀 수 있습니다.",
     "categories": {
       "general": "일반",
+      "issue": "태스크",
       "navigation": "탐색"
     },
+    "issue_scope": "눈앞의 태스크에 적용됩니다: 미리보기 중인 태스크, 목록에서 선택한 태스크, 또는 열려 있는 태스크.",
     "actions": {
       "openSearch": {
         "label": "검색 열기",
@@ -448,6 +459,42 @@
       "undoInboxAction": {
         "label": "인박스 작업 실행 취소",
         "description": "토스트가 보이는 동안 마지막 보관, 미루기, 구독 해제를 취소합니다. 토스트가 사라진 뒤에는 열린 알림이 보관되었다면 인박스로 되돌리고, '인박스가 비었습니다' 화면에서는 그곳에 표시된 작업을 취소합니다."
+      },
+      "setIssueStatus": {
+        "label": "상태 변경",
+        "description": "상태 선택을 엽니다."
+      },
+      "assignIssue": {
+        "label": "담당자 지정",
+        "description": "담당자 선택을 엽니다."
+      },
+      "setIssuePriority": {
+        "label": "우선순위 설정",
+        "description": "우선순위 선택을 엽니다."
+      },
+      "setIssueLabels": {
+        "label": "라벨 편집",
+        "description": "라벨 선택을 엽니다."
+      },
+      "setIssueDueDate": {
+        "label": "마감일 설정",
+        "description": "마감일 선택을 엽니다."
+      },
+      "moveIssueToProject": {
+        "label": "프로젝트로 이동",
+        "description": "프로젝트 선택을 엽니다."
+      },
+      "runIssueQuickAction": {
+        "label": "빠른 작업 실행",
+        "description": "활성화된 빠른 작업이 있는 단일 태스크에서 사용할 수 있습니다."
+      },
+      "replyToIssue": {
+        "label": "답글",
+        "description": "열린 태스크의 댓글 입력란에 포커스합니다."
+      },
+      "showShortcuts": {
+        "label": "키보드 단축키 보기",
+        "description": "단축키 목록을 엽니다. 현재 페이지의 단축키가 먼저 나옵니다."
       },
       "send": {
         "label": "보내기",
@@ -525,6 +572,32 @@
       "zoom_out": "축소",
       "reset_zoom": "확대/축소 재설정",
       "close_dialog": "대화상자 또는 메뉴 닫기"
+    },
+    "cheatsheet": {
+      "title": "키보드 단축키",
+      "current_page": "현재 페이지",
+      "footer_prefix": "단축키는 이 기기에 저장됩니다. ",
+      "footer_link": "설정 › 단축키",
+      "footer_suffix": "에서 바꿀 수 있습니다.",
+      "groups": {
+        "inbox": "받은편지함",
+        "issue": "태스크",
+        "navigation": "탐색",
+        "general": "일반",
+        "list": "목록과 보드",
+        "editor": "편집기"
+      },
+      "rows": {
+        "list_move": "아래 / 위로 이동",
+        "list_columns": "보드 열 이동",
+        "list_open": "열기",
+        "list_peek": "미리보기",
+        "list_select": "선택",
+        "list_extend": "선택 확장",
+        "list_select_all": "모두 선택",
+        "list_clear": "선택 해제",
+        "editor_leave": "입력란에서 나가기"
+      }
     }
   },
   "chat": {
@@ -584,7 +657,6 @@
   },
   "page": {
     "title": "설정",
-    "my_account": "내 계정",
     "workspace_fallback": "워크스페이스",
     "tabs": {
       "profile": "프로필",
@@ -842,7 +914,60 @@
     "save": "프로필 업데이트",
     "saving": "업데이트 중...",
     "toast_avatar_failed": "아바타를 업로드하지 못했습니다",
-    "toast_profile_failed": "프로필을 업데이트하지 못했습니다"
+    "toast_profile_failed": "프로필을 업데이트하지 못했습니다",
+    "delete": {
+      "title": "계정 삭제",
+      "description": "계정과 개인 데이터를 영구 삭제합니다.",
+      "button": "계정 삭제",
+      "toast_deleted": "계정이 삭제되었습니다",
+      "dialog": {
+        "title": "계정 삭제",
+        "description": "삭제는 즉시 적용되며 되돌릴 수 없습니다.",
+        "loading": "계정을 확인하는 중...",
+        "load_failed": "계정을 삭제할 수 있는지 확인하지 못했습니다.",
+        "retry": "다시 시도",
+        "list_changed": "계정과 함께 삭제될 워크스페이스가 바뀌었습니다. 다시 확인한 뒤 계속하세요.",
+        "blockers_title": "아직 계정을 삭제할 수 없습니다",
+        "blocker": {
+          "sole_owner": "{{workspace}}의 유일한 소유자이며 다른 멤버가 있습니다. 다른 멤버를 소유자로 지정하거나 워크스페이스를 삭제하세요.",
+          "billing_payer": "{{workspace}} 구독의 결제자이며 구독이 아직 자동 갱신됩니다. 먼저 구독을 취소하세요.",
+          "billing_payer_unavailable": "더 이상 열 수 없는 워크스페이스의 구독을 결제하고 있습니다. 워크스페이스 ID를 support@multica.ai로 보내 구독 취소를 요청하세요.",
+          "workspace_id": "워크스페이스 ID",
+          "subscription_active": "{{workspace}}은(는) 계정과 함께 삭제되지만 구독이 계속 갱신됩니다. 먼저 구독을 취소하세요.",
+          "billing_check_failed": "워크스페이스 구독이 아직 자동 갱신되는지 확인하지 못했습니다. 자동 갱신되는 구독이 있으면 계정을 삭제할 수 없습니다. 있다면 해당 워크스페이스의 '설정 → 결제 및 요금제'에서 취소한 뒤(이미 취소 예약된 구독은 그대로 두어도 됩니다) '다시 확인'을 누르세요. 확인이 계속 실패하면 support@multica.ai로 이메일을 보내세요.",
+          "check_again": "다시 확인",
+          "unknown": "다른 이유로 삭제할 수 없습니다. 잠시 후 다시 시도하세요.",
+          "open_members": "멤버",
+          "open_delete_workspace": "워크스페이스 삭제",
+          "open_billing": "결제 및 요금제"
+        },
+        "to_delete_title": "계정과 함께 삭제",
+        "to_delete_hint": "멤버가 나뿐인 워크스페이스입니다.",
+        "to_leave_title": "나가게 되는 워크스페이스",
+        "to_leave_hint": "그곳에 작성한 내용은 남으며 \"삭제된 사용자\"로 표시됩니다.",
+        "private_data": "비공개 채팅, 개인 인증, 토큰이 삭제됩니다.",
+        "sign_out": "모든 기기에서 로그아웃됩니다.",
+        "continue": "계속",
+        "cancel": "취소",
+        "back": "뒤로",
+        "email_label_prefix": "확인을 위해",
+        "email_label_suffix": "을(를) 입력하세요",
+        "email_mismatch": "계정 이메일과 일치하지 않습니다.",
+        "code_label": "인증 코드",
+        "send_code": "코드 보내기",
+        "resend_code": "코드 다시 보내기",
+        "resend_in": "{{seconds}}초 후 다시 보내기",
+        "code_sent": "{{email}}로 코드를 보냈습니다.",
+        "code_invalid": "코드가 올바르지 않거나 만료되었습니다.",
+        "send_rate_limited": "1분 이내에 이미 코드를 보냈습니다. 잠시 후 다시 요청하세요.",
+        "too_many_attempts": "잘못된 코드를 너무 많이 입력했습니다. 잠시 후 다시 시도하세요.",
+        "too_many_attempts_until": "잘못된 코드를 너무 많이 입력했습니다. {{time}} 이후에 다시 시도하세요.",
+        "send_failed": "코드를 보내지 못했습니다.",
+        "delete_failed": "계정을 삭제하지 못했습니다.",
+        "submit": "계정 영구 삭제",
+        "deleting": "삭제 중..."
+      }
+    }
   },
   "notifications": {
     "title": "인박스",
@@ -1026,6 +1151,7 @@
     "delete_button": "워크스페이스 삭제",
     "deleting": "삭제하는 중...",
     "toast_delete_failed": "워크스페이스를 삭제하지 못했습니다",
+    "toast_delete_subscription_active": "워크스페이스를 삭제하기 전에 결제 및 요금제에서 구독을 취소하세요",
     "confirm_cancel": "취소",
     "confirm_action": "워크스페이스 나가기",
     "context_hint": "이 워크스페이스의 에이전트에게 실행할 때마다 전달됩니다.",
@@ -1050,8 +1176,6 @@
     "deleting": "삭제하는 중..."
   },
   "labs": {
-    "section_placeholder_title": "아직 실험 기능이 없습니다",
-    "section_placeholder_description": "실험적 기능이 출시되면 여기에 표시됩니다.",
     "toast_failed": "설정을 업데이트하지 못했습니다"
   },
   "github": {
@@ -1142,21 +1266,11 @@
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
-    "not_enabled_title": "Telegram 연동이 활성화되지 않았습니다",
-    "not_enabled_description_prefix": "서버에서",
-    "not_enabled_description_suffix": "를 설정하면 Telegram 봇 설치가 활성화됩니다.",
-    "not_enabled_self_host_hint": "셀프 호스팅 사용자는 프로젝트 README를 참고하세요.",
     "preview_title": "Telegram 설치 곧 제공 예정",
     "preview_description": "이 배포 환경에서는 Telegram 연결이 활성화되지 않았습니다. 관리자에게 문의하세요.",
-    "connected_bots": "연결된 봇",
     "loading": "불러오는 중…",
     "load_failed": "Telegram 설치를 불러오지 못했습니다",
     "empty_title": "아직 연결된 봇이 없습니다",
-    "empty_description_prefix": "이 워크스페이스의 에이전트를 열고",
-    "empty_description_cta": "Telegram 연결",
-    "empty_description_suffix": "을 클릭해 봇을 설치하세요.",
-    "revoked_badge": "해지됨",
-    "installed_at_label": "설치일 {{when}}",
     "disconnect": "연결 해제",
     "disconnecting": "해제 중…",
     "disconnect_confirm_title": "이 Telegram 봇의 연결을 해제할까요?",
@@ -1164,21 +1278,7 @@
     "disconnect_confirm_cancel": "취소",
     "toast_disconnected": "Telegram 봇 연결을 해제했습니다",
     "toast_disconnect_failed": "연결 해제에 실패했습니다",
-    "bind_button": "Telegram 연결",
-    "bind_button_title": "{{agent}}을(를) Telegram 봇에 연결",
-    "agent_bot_connected_label": "Telegram에 연결됨",
-    "agent_bot_disconnect_tooltip": "이 에이전트와 Telegram 봇의 바인딩을 해제합니다. 봇은 더 이상 메시지를 수신하지 않습니다.",
-    "agent_bot_manage_link": "Telegram에서 열기",
-    "agent_bot_manage_tooltip": "Telegram에서 이 봇과의 채팅을 엽니다.",
-    "connect_dialog_title": "Telegram 봇 연결",
-    "connect_dialog_description": "Telegram의 @BotFather로 봇을 만든 뒤 아래에 토큰을 붙여넣으세요. 토큰은 즉시 검증되고 암호화되어 저장됩니다.",
-    "connect_docs_link": "단계별 가이드: Multica 에이전트를 Telegram에 연결하기",
-    "bot_token_label": "봇 토큰",
-    "connect_submit": "연결",
-    "connect_submitting": "연결 중…",
-    "connect_cancel": "취소",
-    "connect_success_toast": "Telegram 봇이 연결되었습니다",
-    "connect_failed_toast": "Telegram 봇을 연결할 수 없습니다"
+    "bot_token_label": "봇 토큰"
   },
   "repositories": {
     "section_title": "저장소",
@@ -1188,7 +1288,6 @@
     "add": "저장소 추가",
     "connect_github": "GitHub 연결",
     "choose_from_github": "GitHub에서 선택",
-    "github_not_configured": "이 배포에는 GitHub 연결이 설정되어 있지 않습니다.",
     "github_browse_not_configured": "저장소를 탐색하려면 GITHUB_APP_ID와 GITHUB_APP_PRIVATE_KEY가 필요합니다.",
     "github_connect_failed": "GitHub에 연결하지 못했습니다. 다시 시도해 주세요.",
     "github_picker_title": "GitHub 저장소 선택",
@@ -1209,10 +1308,8 @@
     "github_import_other": "저장소 {{count}}개 추가",
     "save": "저장",
     "saving": "저장하는 중...",
-    "saved_hint": "모든 변경사항 저장됨",
     "empty": "아직 저장소가 없습니다.",
     "edit_aria": "저장소 수정",
-    "cancel_aria": "수정 취소",
     "delete_confirm_title": "저장소를 삭제할까요?",
     "delete_confirm_description": "이 저장소는 워크스페이스에서 즉시 제거됩니다.",
     "delete_confirm_cancel": "취소",
@@ -1383,12 +1480,12 @@
     "toast_member_remove_failed": "멤버를 제거하지 못했습니다",
     "remove_member_title": "{{name}} 님을 제거할까요?",
     "remove_member_description": "{{workspace}}에서 {{name}}님을 제거할까요? 이 워크스페이스에 접근할 수 없게 됩니다.",
+    "remove_member_seat_note": "유료 좌석은 {{date}}까지 다른 사람이 사용할 수 있으며, 그 이후에는 청구되지 않습니다.",
     "confirm_cancel": "취소",
     "confirm_action": "확인",
     "change_role": "역할 변경",
     "remove_action": "워크스페이스에서 제거",
     "cannot_demote_last_owner_title": "먼저 다른 멤버를 소유자로 승격하세요. 워크스페이스에는 최소 한 명의 소유자가 필요합니다.",
-    "cannot_demote_last_owner": "마지막 소유자는 강등할 수 없습니다",
     "roles": {
       "owner": {
         "label": "소유자",
@@ -1456,6 +1553,7 @@
     "member_limit_full_description_billing": "워크스페이스 구독에 조치가 필요합니다. 결제 및 요금제에서 구독을 복구하면 멤버를 추가할 수 있습니다. 먼저 멤버를 제거할 수도 있습니다.",
     "open_billing": "결제 및 요금제 열기",
     "guest_free_tag": "무료 · 좌석 없음",
+    "guest_paid_tag": "Pro 및 Business",
     "guest_projects_label": "접근할 수 있는 프로젝트",
     "guest_projects_add": "프로젝트 추가…",
     "guest_projects_remove": "{{project}} 제거",
@@ -1464,6 +1562,11 @@
     "all_label": "전체",
     "guests_label": "게스트",
     "guest_count": "게스트 {{count}}명",
+    "guest_limit_usage": "게스트 {{used}} / {{limit}}명",
+    "guest_limit_full_title": "게스트 한도에 도달했습니다",
+    "guest_limit_full_description": "이 워크스페이스는 게스트 한도({{limit}}명, 대기 중인 게스트 초대 포함)에 도달했습니다. 더 초대하려면 좌석을 추가하거나 업그레이드하세요.",
+    "guest_limit_full_description_no_billing": "이 워크스페이스는 게스트 한도({{limit}}명, 대기 중인 게스트 초대 포함)에 도달했습니다. 대기 중인 게스트 초대를 취소하거나 게스트를 제거하면 자리가 생깁니다.",
+    "toast_guest_limit_reached": "이 워크스페이스의 게스트 한도에 도달했습니다. 더 추가하려면 좌석을 추가하거나 업그레이드하세요.",
     "list_separator": ", ",
     "takes_seat": "좌석 1개 사용",
     "frees_seat": "좌석 반환",
@@ -1486,22 +1589,11 @@
   "lark": {
     "section_title": "Lark",
     "page_description": "Lark에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
-    "not_enabled_title": "Lark 연동이 비활성화되어 있어요",
-    "not_enabled_description_prefix": "Lark 봇 설치를 활성화하려면 서버에",
-    "not_enabled_description_suffix": "을(를) 설정하세요.",
-    "not_enabled_self_host_hint": "셀프 호스트 운영자: 자세한 내용은 프로젝트 README를 참고하세요.",
     "preview_title": "Lark 봇 설치 곧 출시 예정",
     "preview_description": "이 배포 환경에서는 Lark 연결이 활성화되지 않았습니다. 관리자에게 문의하세요.",
-    "connected_bots": "연결된 봇",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "empty_description_prefix": "이 워크스페이스의 에이전트를 열고",
-    "empty_description_cta": "Feishu / Lark에 연결",
-    "empty_description_suffix": "을(를) 클릭해 봇을 설치하세요.",
-    "revoked_badge": "취소됨",
     "region_feishu": "Feishu",
-    "region_lark": "Lark",
-    "installed_at_label": "{{when}} 설치됨",
     "disconnect": "연결 해제",
     "disconnecting": "연결을 해제하는 중…",
     "disconnect_confirm_title": "이 Lark 봇의 연결을 해제할까요?",
@@ -1509,42 +1601,12 @@
     "disconnect_confirm_cancel": "취소",
     "toast_disconnected": "Lark 봇 연결을 해제했어요",
     "toast_disconnect_failed": "연결 해제에 실패했어요",
-    "bind_button": "Feishu / Lark에 연결",
-    "bind_button_title": "{{agent}}을(를) Lark 봇에 연결",
-    "bind_button_feishu": "Feishu 연결",
-    "bind_button_lark": "Lark 연결",
-    "bind_button_feishu_title": "{{agent}}을(를) Feishu(중국) 봇에 연결",
-    "bind_button_lark_title": "{{agent}}을(를) Lark(글로벌) 봇에 연결",
-    "agent_bot_connected_label": "Lark에 연결됨",
-    "agent_bot_manage_link": "Lark에서 관리",
-    "agent_bot_manage_tooltip": "Lark 개발자 콘솔에서 이 봇의 앱 페이지를 열어 스코프 관리, 이름 변경, 추가 권한 신청을 할 수 있어요.",
-    "agent_bot_connected_label_feishu": "Feishu에 연결됨",
-    "agent_bot_connected_label_lark": "Lark에 연결됨",
     "agent_bot_manage_link_feishu": "Feishu에서 관리",
     "agent_bot_manage_link_lark": "Lark에서 관리",
-    "agent_bot_silent_hint": "연결됐는데 Bot이 응답하지 않나요? 앱의 이벤트 구독 방식이 롱 커넥션인지 확인하세요.",
     "agent_bot_silent_hint_link": "문제 해결",
-    "agent_bot_manage_tooltip_feishu": "Feishu 개발자 콘솔에서 이 봇의 앱 페이지를 열어 스코프 관리, 이름 변경, 추가 권한 신청을 할 수 있어요.",
-    "agent_bot_manage_tooltip_lark": "Lark 개발자 콘솔에서 이 봇의 앱 페이지를 열어 스코프 관리, 이름 변경, 추가 권한 신청을 할 수 있어요.",
-    "agent_bot_disconnect_tooltip": "이 Lark 봇과 에이전트 연결을 해제합니다. 봇은 Lark 메시지 수신을 중단합니다.",
-    "install_dialog_title": "Feishu / Lark에 연결",
-    "install_dialog_description": "휴대폰에서 Lark를 열고 아래 코드를 스캔해 Bot 봇을 만드세요.",
-    "install_dialog_description_for_agent": "Feishu 또는 Lark로 QR 코드를 스캔해 {{agent}}용 봇을 만드세요.",
-    "install_dialog_title_feishu": "Feishu에 연결",
-    "install_dialog_title_lark": "Lark에 연결",
-    "install_dialog_description_feishu": "휴대폰에서 Feishu를 열고 아래 코드를 스캔해 Bot 봇을 만드세요.",
-    "install_dialog_description_lark": "휴대폰에서 Lark를 열고 아래 코드를 스캔해 Bot 봇을 만드세요.",
-    "install_dialog_description_for_agent_feishu": "Feishu로 QR 코드를 스캔해 {{agent}}용 봇을 만드세요.",
-    "install_dialog_description_for_agent_lark": "Lark로 QR 코드를 스캔해 {{agent}}용 봇을 만드세요.",
     "install_starting": "QR 코드를 준비하는 중…",
-    "install_scan_hint": "Lark → 스캔 → 새 Bot를 승인하세요.",
-    "install_open_link_fallback": "또는 여기를 눌러 Lark에서 열기",
-    "install_success": "봇이 등록되었습니다. Feishu/Lark에서 메시지를 보내 수신을 확인하세요.",
-    "install_success_toast": "Lark 봇이 설치되었어요",
     "install_open_link_fallback_feishu": "또는 여기를 눌러 Feishu에서 열기",
     "install_open_link_fallback_lark": "또는 여기를 눌러 Lark에서 열기",
-    "install_success_toast_feishu": "Feishu 봇이 설치되었어요",
-    "install_success_toast_lark": "Lark 봇이 설치되었어요",
     "install_close": "닫기",
     "install_retry": "다시 스캔",
     "install_poll_retry": "설치 상태를 확인하는 중 네트워크가 일시적으로 끊겼어요 — 다시 시도합니다.",
@@ -1556,30 +1618,15 @@
     "install_error_installer_bind": "봇은 설치되었지만 Lark 신원을 연결하지 못했어요. 다시 시도하거나 지원팀에 문의하세요.",
     "install_error_session_lost": "설치 세션이 만료되었거나 유실되었어요. 다시 스캔해 처음부터 진행하세요.",
     "install_error_forbidden": "이 워크스페이스에 Lark 봇을 설치할 권한이 더 이상 없어요. 워크스페이스 관리자에게 문의하세요.",
-    "install_error_generic": "설치에 실패했어요. 다시 시도하세요.",
-    "bound_label": "연결 등록됨",
-    "inbound_pending": "등록됨 · 메시지 확인 대기",
-    "inbound_verified": "메시지 수신 확인됨",
-    "inbound_pending_hint": "Feishu/Lark에서 이 봇에 메시지를 보내 수신을 확인하세요. 도착하지 않으면 지속 연결 모드, im.message.receive_v1 구독, 앱 게시 및 승인 상태를 확인하세요. 기존 연결에는 확인 기록이 없을 수 있습니다.",
-    "inbound_verified_hint": "이번 연결에서 유효한 메시지를 받았습니다. 지속적인 연결, 에이전트 실행 또는 답장 성공을 의미하지는 않습니다."
+    "install_error_generic": "설치에 실패했어요. 다시 시도하세요."
   },
   "slack": {
     "section_title": "Slack",
     "page_description": "Slack에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
-    "not_enabled_title": "Slack 연동이 활성화되지 않았어요",
-    "not_enabled_description_prefix": "서버에서",
-    "not_enabled_description_suffix": "를 설정하면 Slack 봇 설치가 활성화됩니다.",
-    "not_enabled_self_host_hint": "셀프 호스팅: 자세한 내용은 프로젝트 README를 참고하세요.",
     "preview_title": "Slack 설치 곧 지원 예정",
     "preview_description": "이 배포 환경에는 Slack 연결이 설정되지 않았습니다. 관리자에게 문의하세요.",
-    "connected_bots": "연결된 봇",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "empty_description_prefix": "이 워크스페이스의 에이전트를 열고",
-    "empty_description_cta": "Slack 연결",
-    "empty_description_suffix": "을(를) 클릭해 봇을 설치하세요.",
-    "revoked_badge": "해제됨",
-    "installed_at_label": "{{when}}에 설치됨",
     "disconnect": "연결 해제",
     "disconnecting": "연결 해제 중…",
     "disconnect_confirm_title": "이 Slack 봇을 연결 해제할까요?",
@@ -1587,29 +1634,14 @@
     "disconnect_confirm_cancel": "취소",
     "toast_disconnected": "Slack 봇을 연결 해제했어요",
     "toast_disconnect_failed": "연결 해제에 실패했어요",
-    "bind_button": "Slack 연결",
-    "bind_button_title": "{{agent}}을(를) Slack 봇에 연결",
     "connecting": "Slack 여는 중…",
-    "connect_failed_toast": "Slack 설치를 시작할 수 없었어요",
-    "agent_bot_connected_label": "Slack에 연결됨",
-    "agent_bot_disconnect_tooltip": "이 Slack 봇을 에이전트에서 연결 해제합니다. 봇이 Slack 메시지를 받지 않게 됩니다.",
-    "agent_bot_manage_link": "Slack에서 열기",
-    "agent_bot_manage_tooltip": "이 봇의 Slack 워크스페이스를 엽니다.",
     "byo_dialog_title": "Slack 봇 연결",
-    "byo_video_cta": "설정 안내 영상 보기",
-    "byo_docs_link": "Step-by-step: Multica 에이전트를 Slack에 연결하기",
     "byo_bot_token_label": "Bot 토큰(xoxb-)",
-    "byo_app_token_label": "App 레벨 토큰(xapp-)",
-    "byo_submit": "연결",
-    "byo_submitting": "연결 중…",
-    "byo_cancel": "취소",
-    "byo_success_toast": "Slack 봇을 연결했어요",
-    "byo_failed_toast": "Slack 봇을 연결하지 못했어요"
+    "byo_app_token_label": "App 레벨 토큰(xapp-)"
   },
   "dingtalk": {
     "section_title": "DingTalk",
     "page_description": "DingTalk에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
-    "agent_page_description": "DingTalk에서 이 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
     "groups_title": "최근 그룹",
     "groups_description": "워크스페이스 멤버가 DingTalk 계정을 연결하고 그룹에서 이 봇을 @멘션하면 표시됩니다. 기본 목록에는 최근 90일 동안 활동한 그룹만 표시됩니다.",
     "groups_loading": "그룹을 불러오는 중…",
@@ -1620,7 +1652,6 @@
     "groups_error": "DingTalk 그룹을 불러오지 못했습니다.",
     "groups_retry": "다시 시도",
     "group_untitled": "이름 없는 DingTalk 그룹",
-    "groups_count": "{{count}}",
     "conversation_id_label": "DingTalk 그룹 대화 ID",
     "group_last_active": "마지막 활동 {{time}}",
     "group_mentions_other": "멘션 {{count}}회",
@@ -1634,19 +1665,9 @@
     "bot_identity_unavailable": "식별 정보를 불러올 수 없음",
     "bot_permission_tooltip_prefix": "DingTalk Open Platform에서 이 봇의 앱에",
     "bot_permission_tooltip_suffix": "권한을 부여한 다음 이 봇이 추가된 DingTalk 그룹에서 다시 @멘션하세요.",
-    "not_enabled_title": "DingTalk 연동이 활성화되지 않았어요",
-    "not_enabled_description_prefix": "서버에서",
-    "not_enabled_description_suffix": "을(를) 설정하면 DingTalk 봇이 활성화됩니다.",
-    "not_enabled_self_host_hint": "셀프 호스팅: 자세한 내용은 프로젝트 README를 참고하세요.",
-    "connections_title": "연결된 봇",
     "deleted_agent": "삭제된 에이전트",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "empty_description_prefix": "이 워크스페이스의 에이전트를 열고",
-    "empty_description_cta": "DingTalk 연결",
-    "empty_description_suffix": "을(를) 클릭해 봇을 설치하세요.",
-    "revoked_badge": "해제됨",
-    "installed_at_label": "{{when}}에 설치됨",
     "identity_label": "연결된 Staff ID: {{identity}}",
     "disconnect": "연결 해제",
     "disconnecting": "연결 해제 중…",
@@ -1655,19 +1676,9 @@
     "disconnect_confirm_cancel": "취소",
     "toast_disconnected": "DingTalk 봇을 연결 해제했어요",
     "toast_disconnect_failed": "연결 해제에 실패했어요",
-    "bind_button": "DingTalk 연결",
-    "bind_button_title": "{{agent}}을(를) DingTalk 봇에 연결",
-    "agent_bot_connected_label": "DingTalk에 연결됨",
-    "agent_bot_disconnect_tooltip": "이 DingTalk 봇을 에이전트에서 연결 해제합니다. 봇이 DingTalk 메시지를 받지 않게 됩니다.",
     "byo_dialog_title": "DingTalk 봇 연결",
-    "byo_docs_link": "Step-by-step: Multica 에이전트를 DingTalk에 연결하기",
     "byo_appkey_label": "AppKey(client id)",
-    "byo_appsecret_label": "AppSecret(client secret)",
-    "byo_submit": "연결",
-    "byo_submitting": "연결 중…",
-    "byo_cancel": "취소",
-    "byo_success_toast": "DingTalk 봇을 연결했어요",
-    "byo_failed_toast": "DingTalk 봇을 연결하지 못했어요"
+    "byo_appsecret_label": "AppSecret(client secret)"
   },
   "wecom": {
     "section_title": "WeCom",
@@ -1795,7 +1806,6 @@
     "agent_label": "에이전트",
     "choose_agent": "에이전트 선택",
     "platform_label": "플랫폼",
-    "region_label": "지역",
     "method_label": "연결 방식",
     "feishu": "Feishu(중국)",
     "lark": "Lark(국제)",
@@ -1850,12 +1860,6 @@
     "rules": "규칙",
     "activity": "활동",
     "disconnect": "연결 해제",
-    "catalog_title": "사용 가능한 앱",
-    "catalog_label": "멤버가 추가할 수 있는 앱",
-    "catalog_description": "엄선된 앱에는 검토된 기본 규칙이 있습니다. '모든 앱'은 Multica로 연결할 수 있는 모든 앱을 포함하며, Multica가 분류하지 못한 작업은 항상 먼저 확인을 받습니다. 사용자 지정 목록은 선택한 앱만 허용합니다.",
-    "catalog_all": "모든 앱",
-    "catalog_curated": "엄선된 앱만",
-    "catalog_custom": "사용자 지정 목록",
     "toast_connected": "계정이 연결되었습니다",
     "toast_connect_failed": "연결을 완료하지 못했습니다. 다시 시도하세요.",
     "toast_disconnected": "연결이 해제되었습니다",
@@ -1866,8 +1870,6 @@
     "detail": {
       "team_title": "{{app}} · 팀 계정",
       "personal_title": "{{app}} · 내 계정",
-      "rules_description": "에이전트가 이 계정으로 할 수 있는 일입니다. 에이전트 수준은 이 규칙을 더 엄격하게만 만들 수 있습니다.",
-      "rules_read_only": "팀 계정 규칙은 워크스페이스 관리자만 변경할 수 있습니다.",
       "default": "기본값: {{policy}}",
       "activity_empty": "아직 호출이 없습니다.",
       "activity_failed": "활동을 불러오지 못했습니다."
@@ -2002,9 +2004,7 @@
       "cancel": "취소",
       "save": "목록 저장",
       "saved": "앱 목록을 저장했습니다",
-      "edit": "목록 편집",
-      "row_label": "허용된 앱",
-      "row_description_other": "앱 {{count}}개 허용"
+      "edit": "목록 편집"
     },
     "saved_access": {
       "account": "이전 작업 제한이 여전히 이 계정을 제한하고 있습니다.",

@@ -55,7 +55,7 @@ Use this option when your deployment cannot reach the public internet or you alr
 
 STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / implicit TLS) is supported and auto-enables implicit TLS; set `SMTP_TLS=implicit` (aliases `smtps`, `ssl`) to force it on a non-standard port.
 
-> **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and keep `APP_ENV` non-production. The Docker self-host stack pins `APP_ENV=production`, so the shortcut is ignored there. **Never enable a fixed code on a publicly reachable instance.**
+> **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
 ### Google OAuth (Optional)
 
@@ -76,6 +76,7 @@ Changes take effect after restarting the backend / compose stack. The web UI rea
 | `ALLOWED_EMAILS` | Optional comma-separated allowlist of exact email addresses |
 | `DISABLE_WORKSPACE_CREATION` | Set to `true` to make `POST /api/workspaces` return 403 for every caller — users can only join workspaces they were invited to |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | Optional comma-separated list of exact email addresses allowed to create workspaces. When set, everyone else gets 403 from `POST /api/workspaces`. Ignored when `DISABLE_WORKSPACE_CREATION=true` |
+| `ACCESS_ALLOWED_EMAILS` | Optional comma-separated list of accounts allowed to sign in and call the API: exact addresses or `*@domain` wildcards. When set, everyone else gets 403 on every API call |
 
 Changes take effect after restarting the backend / compose stack. The web UI reads `ALLOW_SIGNUP` and `DISABLE_WORKSPACE_CREATION` from `/api/config` at runtime, so no web rebuild is needed.
 
@@ -110,6 +111,22 @@ Things to know:
 - This list is separate from `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, which only control who can sign up.
 
 > Note: setting `ALLOW_SIGNUP=false` enables invite-only account creation. A new user with a live pending workspace invitation can create an account with the invited email; users without an allowlist match or a valid invitation remain blocked. Invitations also permit emails outside configured allowlists when `ALLOW_SIGNUP=true`. Revocation does not delete accounts already created using an invitation or prevent those accounts from signing in. Combine this with `DISABLE_WORKSPACE_CREATION=true` when invitees must join an existing workspace instead of creating their own.
+
+#### Restricting the whole instance to selected accounts
+
+To let only certain people use the instance at all, set `ACCESS_ALLOWED_EMAILS`. Each entry is either an exact address or `*@domain` for every address on that domain:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- Empty (the default) → no restriction.
+- Otherwise, sign-in (verification code and Google) is refused for any other email, and every authenticated API request from any other account returns 403 with code `access_not_allowed`. This covers browser sessions, personal access tokens, daemon tokens, and agent task tokens. A browser that is already signed in is signed out and told the account is not allowed.
+- Bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or agent runs. Queued tasks originated by an excluded account are failed when a daemon picks them up, before they start.
+- WebSocket connections are refused too: a handshake authenticated by the session cookie gets 403, and a client that authenticates in its first message gets an error message and the connection is closed.
+- Unlike `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, it applies to existing accounts too, and an invitation does not bypass it. Removing someone from the list cuts off their API access after a restart. File-download cookies (CloudFront signed cookies, when configured) that were already issued stay valid until they expire.
+- `*@example.com` does not match subdomains such as `dev.example.com`; list them separately. Internationalized domains must be written in their ASCII form (`xn--...`).
+- A malformed entry (for example `example.com` without `*@`, or a domain containing a space) stops the backend from starting.
 
 ### File Storage (Optional)
 
@@ -188,6 +205,7 @@ If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN`
 | `METRICS_ADDR` | empty | Optional Prometheus metrics listener, for example `127.0.0.1:9090` |
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
@@ -213,7 +231,6 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FF_DOCS_V1` | off | Workspace Docs. |
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
 
@@ -225,20 +242,24 @@ With Helm, list flags by key under `backend.config.featureFlags`; each becomes `
 backend:
   config:
     featureFlags:
-      docs_v1: true
       local_search_index: false
 ```
 
 ### Live Doc Co-editing (Optional)
 
-Docs (`FF_DOCS_V1=true`, see [Feature Flags](#feature-flags-optional)) work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|
 | `COLLAB_SECRET` | backend, collab | Shared secret that signs editor tickets and authenticates the backend and collab to each other. Generate with `openssl rand -hex 32`. In `docker-compose.selfhost.yml`, setting it is also what points the backend at the collab service. |
 | `COMPOSE_PROFILES` | Compose | Add `collab` to start the collab service (`COMPOSE_PROFILES=collab`). |
 | `COLLAB_INTERNAL_URL` | backend | Where the backend reaches collab. Compose derives `http://collab:8095` from `COLLAB_SECRET`; set it only when collab runs elsewhere. Live editing is off whenever this or `COLLAB_SECRET` is empty. |
-| `MULTICA_API_URL` | collab | Where collab reaches the backend to load and store docs. Compose sets `http://backend:8080`. |
+| `COLLAB_CALLBACK_ADDR` | backend | Listen address of the backend's collab callbacks, where collab loads and stores docs (default `:8096`). It is separate from the public port so that no reverse proxy or published port reaches it: anyone who can call it with the secret reads and writes every workspace's docs. The public port answers these paths with 403. |
+| `MULTICA_API_URL` | collab | Where collab reaches those callbacks. Compose sets `http://backend:8096`. |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses the same `RATE_LIMIT_TRUSTED_PROXIES` as the rate limiters to find the client IP behind a proxy. |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR`, `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | Live connections one person or agent may hold (default 100), and docs one workspace may keep open at once (default 500). Past either, new joins fall back to saving through the API. |
+| `COLLAB_MAX_HEAP_RATIO` | collab | Share of the Node heap limit past which collab loads no further docs (default 0.8). Set the heap limit below the container's memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>`. |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | Largest WebSocket message accepted, before authentication too (default 8 MiB). |
 | `MULTICA_CDN_DOMAIN` | collab | Must equal the CDN domain the backend reports, so links to uploaded files become the same nodes the editor makes. That is `CLOUDFRONT_DOMAIN` with S3 storage, and the host of `LOCAL_UPLOAD_BASE_URL` with local uploads (empty when that is unset). Compose fills it from `CLOUDFRONT_DOMAIN`. |
 | `MULTICA_COLLAB_IMAGE` | Compose | Image repository; the tag follows `MULTICA_IMAGE_TAG`. |
 
@@ -249,7 +270,7 @@ COLLAB_SECRET=<openssl rand -hex 32>
 COMPOSE_PROFILES=collab
 ```
 
-Set them together. A secret with no running collab service leaves every editor waiting 8 seconds before it falls back to saving through the API. Run exactly one collab instance: each open doc lives in that one process's memory. A reverse proxy needs a `/collab` route next to `/ws` (see [Reverse Proxy](#reverse-proxy)).
+Set them together. A secret with no running collab service leaves every editor waiting 8 seconds before it falls back to saving through the API. Run exactly one collab instance: each open doc lives in that one process's memory. Use a secret of its own for every deployment, and rotate it (restarting backend and collab together) whenever it may have leaked. Keep the collab service and the backend's callback port (`COLLAB_CALLBACK_ADDR`) off any network other than the one they share; the Helm chart can enforce that with `collab.networkPolicy.enabled`. A reverse proxy needs a `/collab` route next to `/ws` (see [Reverse Proxy](#reverse-proxy)).
 
 ### Private CA Certificates (Optional)
 
@@ -343,6 +364,29 @@ Things to know:
   not cover the host name in the URL, is still rejected; fix the certificate
   itself.
 
+### Agent Secret Encryption
+
+Agent environment variables, custom launch arguments and MCP server configs
+often hold API keys. By default they are stored as plain JSON and the backend
+logs a warning at startup.
+
+To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
+live in the `data_encryption_key` table wrapped by a KMS key, and the backend
+unwraps them with `kms:Decrypt`. Set `MULTICA_DATA_KEY_KMS_KEY_ID` to the KMS
+key ARN, add a data key to the table, then encrypt the settings that already
+exist:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets encrypt
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets status
+```
+
+`agent_secrets` prints counts only and is safe to rerun. Once the table holds a
+key or any value is encrypted, the backend refuses to start without the KMS
+configuration. To go back to a release older than this feature, run
+`./agent_secrets decrypt` first. Adding keys, rotation and rollback are
+described in [docs/agent-secret-encryption.md](docs/agent-secret-encryption.md).
+
 ### WeCom frame tracing
 
 | Variable | Default | Description |
@@ -379,14 +423,17 @@ These are configured on each user's machine, not on the server:
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
 
-Browser login callbacks accept only `localhost`, `127.0.0.1`, and RFC 1918
-IPv4 addresses. If route detection selects an unsupported virtual-adapter
-address (for example `198.18.0.1`), login stops before opening the browser.
-When the browser and CLI run on the same machine, retry with
-`multica login --callback-host 127.0.0.1`. For a browser on another LAN machine,
-use `--callback-host <CLI-machine-LAN-IPv4>`; SSH-only machines can use token
-login or the printed SSH tunnel instructions. The login page reports invalid
-callback links instead of treating them as ordinary web sign-ins.
+Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
+`[::1]`) by default. For a browser on another LAN machine, enable
+`ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
+strictly parsed RFC 1918 IPv4 literals) and run
+`multica login --callback-host <CLI-machine-LAN-IPv4>`. If route detection
+selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
+stops before opening the browser. When the browser and CLI run on the same
+machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
+can use token login (`multica login --token`) or the printed SSH tunnel
+instructions. The login page reports invalid callback links instead of treating
+them as ordinary web sign-ins.
 
 Agent-specific overrides:
 

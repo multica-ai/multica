@@ -1,11 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { API_BASE, TestApiClient } from "./fixtures";
+import { TestApiClient } from "./fixtures";
 
 test("a Docs handoff survives reload, opens its issue and stays within its workspace", async ({ page }) => {
-  const config = await fetch(`${API_BASE}/api/config`);
-  expect(config.ok).toBeTruthy();
-  test.skip(!(await config.json()).feature_flags?.docs_v1, "Start the API with FF_DOCS_V1=true.");
-
   const team = new TestApiClient();
   const otherTeam = new TestApiClient();
   const suffix = `${Date.now()}-${test.info().workerIndex}`;
@@ -28,13 +24,18 @@ test("a Docs handoff survives reload, opens its issue and stays within its works
       localStorage.setItem("multica:chat:isOpen", "false");
     }, team.getToken());
     const docs = `/${workspace.slug}/docs`;
-    await page.goto(docs);
-    await page.getByRole("button", { name: "New board", exact: true }).click();
-    await page.getByRole("button", { name: "Insert handoff" }).click();
+    await test.step("Open Docs", () => page.goto(docs));
+    await test.step("Create a board", () => page.getByRole("button", { name: "New board", exact: true }).click());
+    await test.step("Insert the handoff steps", () => page.getByRole("button", { name: "Insert handoff" }).click());
     await page.getByRole("button", { name: "Link issue", exact: true }).click();
-    const picker = page.getByRole("dialog");
+    const picker = page.getByRole("dialog", { name: "Link issue", exact: true });
     await picker.getByRole("combobox").fill("Review");
     const option = picker.getByRole("option").filter({ hasText: title });
+    await expect(option).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).not.toBeVisible();
+    await page.getByRole("button", { name: "Link issue", exact: true }).click();
+    await picker.getByRole("combobox").fill("Review");
     await expect(option).toBeVisible();
     await expect(picker.getByRole("option").filter({ hasText: otherTitle })).toHaveCount(0);
     await option.click();

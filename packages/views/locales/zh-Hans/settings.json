@@ -149,6 +149,7 @@
       "french": "Français",
       "spanish": "Español",
       "russian": "Русский",
+      "portuguese_brazil": "Português (Brasil)",
       "sync_failed": "语言已在本设备保存，但同步到账号失败。其他设备可能仍显示旧语言。"
     },
     "timezone": {
@@ -175,6 +176,11 @@
       "hint": "缩略图让长讨论更紧凑，点击图片可查看原图。"
     },
     "comments_title": "评论与聊天",
+    "inbox_title": "收件箱",
+    "inbox_bar": {
+      "title": "快捷操作栏",
+      "hint": "在收件箱打开的任务底部显示状态、负责人、延后和归档。关闭后，状态和负责人回到页头，快捷键照常可用。"
+    },
     "region_title": "语言与地区",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {
@@ -380,6 +386,9 @@
     "record_aria": "修改\"{{action}}\"的快捷键",
     "recording": "请按键",
     "record_hint": "Esc 取消 · Delete 清除",
+    "record_sequence_hint": "按一个键；连按两个键可设为序列，如 G 然后 I · Esc 取消",
+    "record_then_hint": "按第二个键 · ↵ 只用一个键 · Backspace 重来",
+    "then": "然后",
     "unassigned": "未设置",
     "no_results": "没有匹配的快捷键操作。",
     "conflict_error": "已被\"{{action}}\"使用。",
@@ -390,8 +399,10 @@
     "send_enter_hint": "Shift+Enter 可插入段落、继续列表，或在代码块中换行。",
     "categories": {
       "general": "常规",
+      "issue": "任务",
       "navigation": "导航"
     },
+    "issue_scope": "作用于眼前的任务：预览中的任务、列表中选中的任务，或当前打开的任务。",
     "actions": {
       "openSearch": {
         "label": "打开搜索",
@@ -448,6 +459,42 @@
       "undoInboxAction": {
         "label": "撤销收件箱操作",
         "description": "提示还在时，撤销上一次归档、延后或取消订阅；提示消失后，打开的通知已归档时把它放回收件箱，在\"收件箱已清空\"页撤销页面上写明的操作。"
+      },
+      "setIssueStatus": {
+        "label": "更改状态",
+        "description": "打开状态选择。"
+      },
+      "assignIssue": {
+        "label": "指派负责人",
+        "description": "打开负责人选择。"
+      },
+      "setIssuePriority": {
+        "label": "设置优先级",
+        "description": "打开优先级选择。"
+      },
+      "setIssueLabels": {
+        "label": "编辑标签",
+        "description": "打开标签选择。"
+      },
+      "setIssueDueDate": {
+        "label": "设置截止日期",
+        "description": "打开截止日期选择。"
+      },
+      "moveIssueToProject": {
+        "label": "移动到项目",
+        "description": "打开项目选择。"
+      },
+      "runIssueQuickAction": {
+        "label": "运行快捷操作",
+        "description": "仅在单个任务且有可用的快捷操作时可用。"
+      },
+      "replyToIssue": {
+        "label": "回复",
+        "description": "聚焦当前任务的评论框。"
+      },
+      "showShortcuts": {
+        "label": "显示快捷键",
+        "description": "打开快捷键列表，当前页面相关的排在前面。"
       },
       "send": {
         "label": "发送",
@@ -525,6 +572,32 @@
       "zoom_out": "缩小",
       "reset_zoom": "重置缩放",
       "close_dialog": "关闭对话框或菜单"
+    },
+    "cheatsheet": {
+      "title": "快捷键",
+      "current_page": "当前页面",
+      "footer_prefix": "快捷键仅保存在本设备，可在 ",
+      "footer_link": "设置 › 快捷键",
+      "footer_suffix": " 中修改。",
+      "groups": {
+        "inbox": "收件箱",
+        "issue": "任务",
+        "navigation": "导航",
+        "general": "常规",
+        "list": "列表与看板",
+        "editor": "编辑器"
+      },
+      "rows": {
+        "list_move": "下移 / 上移",
+        "list_columns": "在看板列之间移动",
+        "list_open": "打开",
+        "list_peek": "预览",
+        "list_select": "选中",
+        "list_extend": "扩展选择",
+        "list_select_all": "全选",
+        "list_clear": "取消选择",
+        "editor_leave": "离开输入框"
+      }
     }
   },
   "chat": {
@@ -584,7 +657,6 @@
   },
   "page": {
     "title": "设置",
-    "my_account": "我的账号",
     "workspace_fallback": "工作区",
     "tabs": {
       "profile": "个人资料",
@@ -842,7 +914,60 @@
     "save": "更新资料",
     "saving": "更新中...",
     "toast_avatar_failed": "上传头像失败",
-    "toast_profile_failed": "更新资料失败"
+    "toast_profile_failed": "更新资料失败",
+    "delete": {
+      "title": "删除账号",
+      "description": "永久删除你的账号和个人数据。",
+      "button": "删除账号",
+      "toast_deleted": "账号已删除",
+      "dialog": {
+        "title": "删除账号",
+        "description": "删除立即生效，无法恢复。",
+        "loading": "正在检查账号...",
+        "load_failed": "无法确认账号能否删除。",
+        "retry": "重试",
+        "list_changed": "随账号一起删除的工作区有变化，请重新确认后继续。",
+        "blockers_title": "还不能删除账号",
+        "blocker": {
+          "sole_owner": "你是工作区 {{workspace}} 唯一的所有者，且其中还有其他成员。请先把其他成员设为所有者，或删除这个工作区。",
+          "billing_payer": "你是工作区 {{workspace}} 订阅的付款人，且订阅仍会自动续费。请先取消订阅。",
+          "billing_payer_unavailable": "你还在为一个已无法打开的工作区付费。请把它的工作区 ID 发到 support@multica.ai，由客服帮你取消订阅。",
+          "workspace_id": "工作区 ID",
+          "subscription_active": "工作区 {{workspace}} 会随账号一起删除，但它的订阅仍会续费。请先取消订阅。",
+          "billing_check_failed": "没能确认你的工作区订阅是否还会自动续费，而有会续费的订阅时账号不能删除。如果有，请先到该工作区的\"设置 → 账单与套餐\"取消（已安排取消的不用管），再点\"重新检查\"；如果一直检查失败，请发邮件到 support@multica.ai。",
+          "check_again": "重新检查",
+          "unknown": "有其他原因阻止删除账号，请稍后再试。",
+          "open_members": "成员",
+          "open_delete_workspace": "删除工作区",
+          "open_billing": "账单与套餐"
+        },
+        "to_delete_title": "随账号一起删除",
+        "to_delete_hint": "这些工作区只有你一个成员。",
+        "to_leave_title": "你将退出的工作区",
+        "to_leave_hint": "你在其中留下的内容会保留，显示为\"已注销用户\"。",
+        "private_data": "你的私人对话、个人授权和 token 会被删除。",
+        "sign_out": "所有设备都会退出登录。",
+        "continue": "继续",
+        "cancel": "取消",
+        "back": "返回",
+        "email_label_prefix": "输入",
+        "email_label_suffix": "以确认",
+        "email_mismatch": "这不是你的账号邮箱。",
+        "code_label": "验证码",
+        "send_code": "发送验证码",
+        "resend_code": "重新发送",
+        "resend_in": "{{seconds}} 秒后可重新发送",
+        "code_sent": "验证码已发送至 {{email}}。",
+        "code_invalid": "验证码错误或已过期。",
+        "send_rate_limited": "一分钟内已发送过验证码，请稍后再试。",
+        "too_many_attempts": "验证码输错次数过多，请稍后再试。",
+        "too_many_attempts_until": "验证码输错次数过多，请在 {{time}} 后再试。",
+        "send_failed": "无法发送验证码。",
+        "delete_failed": "无法删除账号。",
+        "submit": "永久删除账号",
+        "deleting": "正在删除..."
+      }
+    }
   },
   "notifications": {
     "title": "收件箱",
@@ -1026,6 +1151,7 @@
     "delete_button": "删除工作区",
     "deleting": "删除中...",
     "toast_delete_failed": "删除工作区失败",
+    "toast_delete_subscription_active": "请先在账单与套餐中取消该工作区的订阅，再删除工作区",
     "confirm_cancel": "取消",
     "confirm_action": "离开工作区",
     "context_hint": "每次运行都会提供给这个工作区里的智能体。",
@@ -1050,8 +1176,6 @@
     "deleting": "删除中..."
   },
   "labs": {
-    "section_placeholder_title": "暂无实验",
-    "section_placeholder_description": "实验性功能推出后会显示在这里。",
     "toast_failed": "更新设置失败"
   },
   "github": {
@@ -1142,22 +1266,11 @@
   "lark": {
     "section_title": "飞书",
     "page_description": "在飞书中与智能体对话，或用 /issue 创建任务。",
-    "not_enabled_title": "未启用飞书集成",
-    "not_enabled_description_prefix": "在服务器上设置",
-    "not_enabled_description_suffix": "才能启用飞书机器人绑定。",
-    "not_enabled_self_host_hint": "自托管用户：详见项目 README。",
     "preview_title": "飞书机器人安装即将上线",
     "preview_description": "此部署尚未启用飞书连接，请联系管理员。",
-    "connected_bots": "已连接的机器人",
     "loading": "加载中...",
     "empty_title": "尚未连接机器人",
-    "empty_description_prefix": "在本工作区打开一个智能体，点击",
-    "empty_description_cta": "连接飞书 / Lark",
-    "empty_description_suffix": "即可为它安装 Bot。",
-    "revoked_badge": "已撤销",
     "region_feishu": "飞书",
-    "region_lark": "Lark",
-    "installed_at_label": "安装于 {{when}}",
     "disconnect": "断开",
     "disconnecting": "断开中...",
     "disconnect_confirm_title": "断开这个飞书 / Lark 机器人？",
@@ -1165,42 +1278,12 @@
     "disconnect_confirm_cancel": "取消",
     "toast_disconnected": "已断开飞书机器人",
     "toast_disconnect_failed": "断开失败",
-    "bind_button": "连接飞书 / Lark",
-    "bind_button_title": "将 {{agent}} 绑定到飞书机器人",
-    "bind_button_feishu": "连接飞书",
-    "bind_button_lark": "连接 Lark",
-    "bind_button_feishu_title": "将 {{agent}} 连接到飞书（中国大陆）机器人",
-    "bind_button_lark_title": "将 {{agent}} 连接到 Lark（国际版）机器人",
-    "agent_bot_connected_label": "已连接到飞书",
-    "agent_bot_manage_link": "在飞书中管理",
-    "agent_bot_manage_tooltip": "打开飞书开发者控制台中该 Bot 的应用页面——管理权限、修改名称、申请新的权限范围。",
-    "agent_bot_connected_label_feishu": "已连接到飞书",
-    "agent_bot_connected_label_lark": "已连接到 Lark",
     "agent_bot_manage_link_feishu": "在飞书中管理",
     "agent_bot_manage_link_lark": "在 Lark 中管理",
-    "agent_bot_silent_hint": "Bot 已连接但不回复？确认应用的事件订阅方式是长连接。",
     "agent_bot_silent_hint_link": "排查指南",
-    "agent_bot_manage_tooltip_feishu": "打开飞书开发者控制台中该 Bot 的应用页面——管理权限、修改名称、申请新的权限范围。",
-    "agent_bot_manage_tooltip_lark": "打开 Lark 开发者控制台中该 Bot 的应用页面——管理权限、修改名称、申请新的权限范围。",
-    "agent_bot_disconnect_tooltip": "将该飞书机器人与智能体解绑，该机器人将停止接收飞书消息。",
-    "install_dialog_title": "连接到飞书 / Lark",
-    "install_dialog_description": "用飞书或 Lark 扫描下方二维码，创建一个机器人。",
-    "install_dialog_description_for_agent": "用飞书或 Lark 扫描下方二维码，为 {{agent}} 创建一个机器人。",
-    "install_dialog_title_feishu": "连接到飞书",
-    "install_dialog_title_lark": "连接到 Lark",
-    "install_dialog_description_feishu": "用飞书扫描下方二维码，创建一个机器人。",
-    "install_dialog_description_lark": "用 Lark 扫描下方二维码，创建一个机器人。",
-    "install_dialog_description_for_agent_feishu": "用飞书扫描下方二维码，为 {{agent}} 创建一个机器人。",
-    "install_dialog_description_for_agent_lark": "用 Lark 扫描下方二维码，为 {{agent}} 创建一个机器人。",
     "install_starting": "正在准备二维码...",
-    "install_scan_hint": "飞书 / Lark → 扫一扫 → 授权新机器人。",
-    "install_open_link_fallback": "或点这里直接在飞书中打开",
-    "install_success": "机器人已绑定。请在飞书/Lark 中发送消息以验证接收。",
-    "install_success_toast": "飞书机器人已安装",
     "install_open_link_fallback_feishu": "或点这里直接在飞书中打开",
     "install_open_link_fallback_lark": "或点这里直接在 Lark 中打开",
-    "install_success_toast_feishu": "飞书机器人已安装",
-    "install_success_toast_lark": "Lark Bot 已安装",
     "install_close": "关闭",
     "install_retry": "重新扫码",
     "install_poll_retry": "网络抖动，正在重试查询安装状态。",
@@ -1212,30 +1295,15 @@
     "install_error_installer_bind": "已安装 Bot，但未能绑定你的飞书身份。请重试或联系管理员。",
     "install_error_session_lost": "安装会话已失效或丢失，请重新扫码。",
     "install_error_forbidden": "你已没有在此工作区安装飞书机器人的权限，请联系工作区管理员。",
-    "install_error_generic": "安装失败，请重试。",
-    "bound_label": "已绑定",
-    "inbound_pending": "已绑定，等待消息验证",
-    "inbound_verified": "消息接收已验证",
-    "inbound_pending_hint": "请在飞书/Lark 中给此机器人发送消息以验证接收。若未收到，请检查长连接模式、im.message.receive_v1 事件订阅以及应用发布和审批状态。已有绑定可能尚无验证记录。",
-    "inbound_verified_hint": "本次绑定已收到有效消息；这不代表持续在线、智能体执行成功或回复成功。"
+    "install_error_generic": "安装失败，请重试。"
   },
   "slack": {
     "section_title": "Slack",
     "page_description": "在 Slack 中与智能体对话，或用 /issue 创建任务。",
-    "not_enabled_title": "Slack 集成未启用",
-    "not_enabled_description_prefix": "在服务器上设置",
-    "not_enabled_description_suffix": "以启用 Slack 机器人安装。",
-    "not_enabled_self_host_hint": "自托管用户：详见项目 README。",
     "preview_title": "Slack 安装即将上线",
     "preview_description": "此部署尚未配置 Slack 连接，请联系管理员。",
-    "connected_bots": "已连接的机器人",
     "loading": "加载中...",
     "empty_title": "尚未连接 Bot",
-    "empty_description_prefix": "在本工作区打开一个智能体，点击",
-    "empty_description_cta": "连接 Slack",
-    "empty_description_suffix": "为其安装机器人。",
-    "revoked_badge": "已撤销",
-    "installed_at_label": "安装于 {{when}}",
     "disconnect": "断开",
     "disconnecting": "断开中...",
     "disconnect_confirm_title": "断开此 Slack 机器人？",
@@ -1243,29 +1311,14 @@
     "disconnect_confirm_cancel": "取消",
     "toast_disconnected": "已断开 Slack 机器人",
     "toast_disconnect_failed": "断开失败",
-    "bind_button": "连接 Slack",
-    "bind_button_title": "把 {{agent}} 连接到 Slack 机器人",
     "connecting": "正在打开 Slack...",
-    "connect_failed_toast": "无法开始 Slack 安装",
-    "agent_bot_connected_label": "已连接到 Slack",
-    "agent_bot_disconnect_tooltip": "将此 Slack 机器人从智能体解绑。机器人将停止接收 Slack 消息。",
-    "agent_bot_manage_link": "在 Slack 中打开",
-    "agent_bot_manage_tooltip": "打开此机器人所在的 Slack 工作区。",
     "byo_dialog_title": "连接 Slack 机器人",
-    "byo_video_cta": "观看配置教程视频",
-    "byo_docs_link": "分步指南：将 Multica 智能体连接到 Slack",
     "byo_bot_token_label": "Bot token（xoxb-）",
-    "byo_app_token_label": "App-level token（xapp-）",
-    "byo_submit": "连接",
-    "byo_submitting": "连接中...",
-    "byo_cancel": "取消",
-    "byo_success_toast": "Slack 机器人已连接",
-    "byo_failed_toast": "无法连接 Slack 机器人"
+    "byo_app_token_label": "App-level token（xapp-）"
   },
   "dingtalk": {
     "section_title": "钉钉",
     "page_description": "在钉钉中与智能体对话，或用 /issue 创建任务。",
-    "agent_page_description": "在钉钉中与此智能体对话，或用 /issue 创建任务。",
     "groups_title": "近期钉群",
     "groups_description": "工作区成员关联钉钉账号并在群内 @ 该机器人后，群会显示在这里。默认展示最近 90 天活跃的群。",
     "groups_loading": "正在加载钉群...",
@@ -1276,7 +1329,6 @@
     "groups_error": "无法加载钉群。",
     "groups_retry": "重试",
     "group_untitled": "未命名钉群",
-    "groups_count": "{{count}}",
     "conversation_id_label": "钉群会话 ID",
     "group_last_active": "最近活跃 {{time}}",
     "group_mentions_other": "被 @ {{count}} 次",
@@ -1290,19 +1342,9 @@
     "bot_identity_unavailable": "身份暂不可用",
     "bot_permission_tooltip_prefix": "请在钉钉开放平台为此机器人的应用开通",
     "bot_permission_tooltip_suffix": "权限，然后在任一已添加该机器人的钉群中重新 @ 它。",
-    "not_enabled_title": "钉钉集成未启用",
-    "not_enabled_description_prefix": "在服务器上设置",
-    "not_enabled_description_suffix": "以启用钉钉机器人安装。",
-    "not_enabled_self_host_hint": "自托管用户：详见项目 README。",
-    "connections_title": "已连接的机器人",
     "deleted_agent": "已删除的智能体",
     "loading": "加载中...",
     "empty_title": "尚未连接机器人",
-    "empty_description_prefix": "在本工作区打开一个智能体，点击",
-    "empty_description_cta": "连接钉钉",
-    "empty_description_suffix": "为其安装机器人。",
-    "revoked_badge": "已撤销",
-    "installed_at_label": "安装于 {{when}}",
     "identity_label": "已关联的 Staff ID：{{identity}}",
     "disconnect": "断开连接",
     "disconnecting": "正在断开...",
@@ -1311,19 +1353,9 @@
     "disconnect_confirm_cancel": "取消",
     "toast_disconnected": "已断开钉钉机器人",
     "toast_disconnect_failed": "断开失败",
-    "bind_button": "连接钉钉",
-    "bind_button_title": "把 {{agent}} 连接到钉钉机器人",
-    "agent_bot_connected_label": "已连接到钉钉",
-    "agent_bot_disconnect_tooltip": "将此钉钉机器人从智能体解绑。机器人将停止接收钉钉消息。",
     "byo_dialog_title": "连接钉钉机器人",
-    "byo_docs_link": "分步指南：将 Multica 智能体连接到钉钉",
     "byo_appkey_label": "AppKey（client id）",
-    "byo_appsecret_label": "AppSecret（client secret）",
-    "byo_submit": "连接",
-    "byo_submitting": "连接中...",
-    "byo_cancel": "取消",
-    "byo_success_toast": "钉钉机器人已连接",
-    "byo_failed_toast": "无法连接钉钉机器人"
+    "byo_appsecret_label": "AppSecret（client secret）"
   },
   "wecom": {
     "section_title": "企业微信",
@@ -1399,21 +1431,11 @@
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中与智能体对话，或用 /issue 创建任务。",
-    "not_enabled_title": "Telegram 集成未启用",
-    "not_enabled_description_prefix": "在服务器上设置",
-    "not_enabled_description_suffix": "以启用 Telegram 机器人安装。",
-    "not_enabled_self_host_hint": "自托管用户：详见项目 README。",
     "preview_title": "Telegram 安装即将上线",
     "preview_description": "此部署尚未启用 Telegram 连接，请联系管理员。",
-    "connected_bots": "已连接的机器人",
     "loading": "加载中...",
     "load_failed": "加载 Telegram 安装失败",
     "empty_title": "尚未连接机器人",
-    "empty_description_prefix": "在本工作区打开一个智能体，点击",
-    "empty_description_cta": "连接 Telegram",
-    "empty_description_suffix": "为其安装机器人。",
-    "revoked_badge": "已撤销",
-    "installed_at_label": "安装于 {{when}}",
     "disconnect": "断开连接",
     "disconnecting": "正在断开...",
     "disconnect_confirm_title": "断开此 Telegram 机器人？",
@@ -1421,21 +1443,7 @@
     "disconnect_confirm_cancel": "取消",
     "toast_disconnected": "已断开 Telegram 机器人",
     "toast_disconnect_failed": "断开失败",
-    "bind_button": "连接 Telegram",
-    "bind_button_title": "将 {{agent}} 连接到 Telegram 机器人",
-    "agent_bot_connected_label": "已连接 Telegram",
-    "agent_bot_disconnect_tooltip": "解除该智能体与 Telegram 机器人的绑定，机器人将停止接收 Telegram 消息。",
-    "agent_bot_manage_link": "在 Telegram 中打开",
-    "agent_bot_manage_tooltip": "在 Telegram 中打开与该机器人的对话。",
-    "connect_dialog_title": "连接 Telegram 机器人",
-    "connect_dialog_description": "在 Telegram 中通过 @BotFather 创建机器人，然后在下方粘贴它的 token。token 会实时校验并加密存储。",
-    "connect_docs_link": "分步指南：将 Multica 智能体连接到 Telegram",
-    "bot_token_label": "机器人 token",
-    "connect_submit": "连接",
-    "connect_submitting": "正在连接...",
-    "connect_cancel": "取消",
-    "connect_success_toast": "已连接 Telegram 机器人",
-    "connect_failed_toast": "连接 Telegram 机器人失败"
+    "bot_token_label": "机器人 token"
   },
   "repositories": {
     "section_title": "代码仓库",
@@ -1445,7 +1453,6 @@
     "add": "添加仓库",
     "connect_github": "连接 GitHub",
     "choose_from_github": "从 GitHub 选择",
-    "github_not_configured": "当前部署尚未配置 GitHub 连接。",
     "github_browse_not_configured": "浏览仓库需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "无法连接 GitHub，请重试。",
     "github_picker_title": "选择 GitHub 仓库",
@@ -1466,10 +1473,8 @@
     "github_import_other": "添加 {{count}} 个仓库",
     "save": "保存",
     "saving": "保存中...",
-    "saved_hint": "所有改动已保存",
     "empty": "暂无仓库。",
     "edit_aria": "编辑仓库",
-    "cancel_aria": "取消编辑",
     "delete_confirm_title": "删除代码仓库？",
     "delete_confirm_description": "此代码仓库将立即从工作区中移除。",
     "delete_confirm_cancel": "取消",
@@ -1640,12 +1645,12 @@
     "toast_member_remove_failed": "移除成员失败",
     "remove_member_title": "确定移除 {{name}}？",
     "remove_member_description": "从 {{workspace}} 中移除 {{name}}？该成员将失去对该工作区的访问权限。",
+    "remove_member_seat_note": "该成员的付费席位在 {{date}} 前仍可给其他人使用，之后不再计费。",
     "confirm_cancel": "取消",
     "confirm_action": "确认",
     "change_role": "更改角色",
     "remove_action": "从工作区移除",
     "cannot_demote_last_owner_title": "请先把另一位成员升级为所有者——工作区必须至少保留一位所有者。",
-    "cannot_demote_last_owner": "不能降级最后一位所有者",
     "roles": {
       "owner": {
         "label": "所有者",
@@ -1713,6 +1718,7 @@
     "member_limit_full_description_billing": "工作区的订阅需要处理。到\"账单与套餐\"恢复订阅后才能加人，也可以先移除一位成员。",
     "open_billing": "打开账单与套餐",
     "guest_free_tag": "免费 · 不占席位",
+    "guest_paid_tag": "Pro 和 Business",
     "guest_projects_label": "可以访问的项目",
     "guest_projects_add": "添加项目...",
     "guest_projects_remove": "移除 {{project}}",
@@ -1721,6 +1727,11 @@
     "all_label": "全部",
     "guests_label": "访客",
     "guest_count": "{{count}} 位访客",
+    "guest_limit_usage": "{{used}} / {{limit}} 位访客",
+    "guest_limit_full_title": "访客数量已达上限",
+    "guest_limit_full_description": "上限为 {{limit}} 位访客（含待接受的访客邀请）。增加席位或升级后可继续邀请。",
+    "guest_limit_full_description_no_billing": "上限为 {{limit}} 位访客（含待接受的访客邀请）。撤回待接受的访客邀请或移除访客后，才能邀请新访客。",
+    "toast_guest_limit_reached": "访客数量已达上限，增加席位或升级后可继续添加访客。",
     "list_separator": "、",
     "takes_seat": "占 1 个席位",
     "frees_seat": "释放 1 个席位",
@@ -1795,7 +1806,6 @@
     "agent_label": "智能体",
     "choose_agent": "选择智能体",
     "platform_label": "平台",
-    "region_label": "区域",
     "method_label": "连接方式",
     "feishu": "飞书（中国大陆）",
     "lark": "Lark（国际版）",
@@ -1850,12 +1860,6 @@
     "rules": "规则",
     "activity": "调用记录",
     "disconnect": "断开",
-    "catalog_title": "可用应用",
-    "catalog_label": "成员可添加的应用",
-    "catalog_description": "精选应用带有审核过的默认规则。\"全部应用\"包含 Multica 支持的所有应用，无法自动分类的操作会先征得同意。\"指定名单\"只允许你选中的应用。",
-    "catalog_all": "全部应用",
-    "catalog_curated": "仅精选",
-    "catalog_custom": "指定名单",
     "toast_connected": "账号已连接",
     "toast_connect_failed": "连接未完成，请重试。",
     "toast_disconnected": "已断开",
@@ -1866,8 +1870,6 @@
     "detail": {
       "team_title": "{{app}} · 团队账号",
       "personal_title": "{{app}} · 我的账号",
-      "rules_description": "智能体可以通过这个账号做什么。智能体的权限级别只会让规则更严格。",
-      "rules_read_only": "只有工作区管理员可以修改团队账号的规则。",
       "default": "默认：{{policy}}",
       "activity_empty": "还没有调用。",
       "activity_failed": "无法加载调用记录。"
@@ -1972,9 +1974,7 @@
       "cancel": "取消",
       "save": "保存名单",
       "saved": "应用名单已保存",
-      "edit": "编辑名单",
-      "row_label": "允许的应用",
-      "row_description_other": "已允许 {{count}} 个应用"
+      "edit": "编辑名单"
     },
     "saved_access": {
       "account": "旧操作限制仍在阻止此账号的部分操作。",

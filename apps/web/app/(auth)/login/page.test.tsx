@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { configStore } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "@multica/views/locales/en/common.json";
 import enAuth from "@multica/views/locales/en/auth.json";
@@ -82,7 +83,7 @@ vi.mock("@multica/core/api", () => ({
     listMyInvitations: mockListMyInvitations,
     verifyCode: vi.fn(),
     setToken: vi.fn(),
-    getMe: vi.fn(),
+    getMe: vi.fn().mockRejectedValue(new Error("unauthenticated")),
     issueCliToken: mockIssueCliToken,
   },
 }));
@@ -92,6 +93,11 @@ import LoginPage from "./page";
 describe("LoginPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    configStore.setState({
+      configStatus: "ready",
+      allowPrivateCliCallback: false,
+      googleClientId: "",
+    });
     searchParamsState.params = new URLSearchParams();
     authStateRef.state.user = null;
     authStateRef.state.isLoading = false;
@@ -121,6 +127,79 @@ describe("LoginPage", () => {
     searchParamsState.params = new URLSearchParams({ cli_callback: "" });
     render(<LoginPage />, { wrapper: createWrapper() });
     expect(screen.getByText("CLI authorization incomplete")).toBeInTheDocument();
+  });
+
+  it.each([
+    "http://10.evil.com/",
+    "http://192.168.attacker.net/",
+    "http://172.16.x.evil.com/",
+    "http://192.168.1.50:9876/callback",
+  ])("blocks disallowed CLI callback %s by default", (cb) => {
+    searchParamsState.params = new URLSearchParams({ cli_callback: cb });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.getByText("CLI authorization incomplete")).toBeInTheDocument();
+  });
+
+  it("waits while configStatus is idle before deciding an RFC 1918 CLI callback", () => {
+    configStore.setState({
+      configStatus: "idle",
+      allowPrivateCliCallback: false,
+    });
+    searchParamsState.params = new URLSearchParams({
+      cli_callback: "http://192.168.1.50:9876/callback",
+    });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
+  });
+
+  it("allows an RFC 1918 CLI callback when allowPrivateCliCallback is enabled", () => {
+    configStore.setState({
+      configStatus: "ready",
+      allowPrivateCliCallback: true,
+    });
+    searchParamsState.params = new URLSearchParams({
+      cli_callback: "http://192.168.1.50:9876/callback",
+    });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("forwards desktop_nonce in the multica:// deep link when already signed in", async () => {
+    searchParamsState.params = new URLSearchParams({
+      platform: "desktop",
+      desktop_nonce: "nonce-xyz-123",
+    });
+    authStateRef.state.user = { id: "u1", email: "test@multica.ai" };
+    mockIssueCliToken.mockImplementation(() =>
+      Promise.resolve({ token: "handoff-jwt" }),
+    );
+
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
+    });
+
+    try {
+      render(<LoginPage />, { wrapper: createWrapper() });
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith(
+          "multica://auth/callback?token=handoff-jwt&nonce=nonce-xyz-123",
+        );
+      });
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
   });
 
   // Shared LoginPage behavior is canonical in

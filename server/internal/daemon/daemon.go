@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net"
@@ -676,6 +677,15 @@ type Daemon struct {
 	// stalling the queued task until the 3-minute TTL.
 	forceRecheckMu       sync.Mutex
 	forceRecheckRuntimes map[string]struct{} // runtime_id -> woken since last claim
+
+	// claimRecoveryMu guards heldTasks and claimRecoveryPending (GH #12028).
+	// heldTasks is every task the poller handed to handleTask that has not
+	// returned yet. claimRecoveryPending is set when a claim may have committed
+	// tasks whose response the daemon never processed; the next claim then
+	// carries the held list so the server redelivers the rest immediately.
+	claimRecoveryMu      sync.Mutex
+	heldTasks            map[string]struct{}
+	claimRecoveryPending bool
 
 	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
 	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -5720,6 +5730,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				taskTarget = "doc:" + t.DocID
 			}
 			d.logger.Info("task received", "task", t.ID, "target", taskTarget)
+			// Held before the next claim can run, so a recovery claim never
+			// asks the server to redeliver a task this process already has.
+			d.holdTask(t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
 			if cache, ok := d.repoCache.(interface{ CancelMaintenance() }); ok {
@@ -5730,6 +5743,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				cache.CancelMaintenance()
 			}
 			go func(t Task, slot int) {
+				defer d.releaseHeldTask(t.ID)
 				defer taskWG.Done()
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
@@ -7069,10 +7083,11 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 // Codex also has a conversation-scoped store for local_directory tasks. A
 // continued worktree may use a new cwd while retaining its branch and rollout.
 // Managed Codex tasks still require the same existing directory.
-// Claude is cwd-keyed and has no conversation-scoped store, but a continued
-// worktree can bring the prior transcript with it: when the transcript has
-// been migrated into this run's encoded projects directory (#9731), the same
-// relaxed rule applies. Everywhere else Claude keeps the strict rule.
+// Claude and native Qoder are cwd-keyed and have no conversation-scoped store,
+// but a continued worktree can bring the prior transcript with it: when
+// migrateWorktreeTranscript has put it into this run's encoded projects
+// directory (#9731, #11816), the same relaxed rule applies. Everywhere else
+// they keep the strict rule.
 // sameExistingDir reports whether two paths name the same existing directory.
 // False when either cannot be stat'd, which is the safe answer for cwd-keyed
 // providers: an absent prior workdir means there is nothing to resume from.
@@ -7099,14 +7114,28 @@ func codexWorktreeResumeEligible(env *execenv.Environment, store string) bool {
 	return env != nil && env.LocalWorktree != nil && env.LocalWorktree.Continued && env.CodexHome != "" && store != ""
 }
 
-// encodeClaudeCwd mirrors Claude Code's on-disk projects directory naming: it
-// flattens the task's cwd by replacing every non-alphanumeric character with a
-// dash, so /home/u/repo resolves to ~/.claude/projects/-home-u-repo. The
-// mapping is lossy (two cwds can flatten to the same name), which is fine —
-// the CLI resolves sessions through the same mapping.
+// piWorktreeResumeEligible permits the backend to move a native Pi session's
+// recorded cwd to this conversation's prepared worktree. The server's session
+// policy has already selected the prior session; unlike Codex, Pi's history is
+// in an independent file and does not require a branch to find its conversation.
+func piWorktreeResumeEligible(provider string, builtin bool, env *execenv.Environment, sessionID string, taskCtx execenv.TaskContextForEnv) bool {
+	if provider != "pi" || !builtin || env == nil || env.LocalWorktree == nil ||
+		(taskCtx.IssueID == "" && taskCtx.ChatSessionID == "") || !agent.IsManagedPiSessionPath(sessionID) {
+		return false
+	}
+	cwd, hasHeader := piSessionRecordedCwd(sessionID)
+	return hasHeader && cwd != ""
+}
+
+// encodeTranscriptCwd mirrors the projects directory naming Claude Code and
+// Qoder share: it flattens the task's cwd by replacing every non-alphanumeric
+// character with a dash, so /home/u/repo resolves to
+// <config-dir>/projects/-home-u-repo. The mapping is lossy (two cwds can
+// flatten to the same name), which is fine — the CLI resolves sessions
+// through the same mapping.
 // Long-path truncation/hashing and Windows drive-letter normalization are not
 // modeled here; paths requiring them may fall back to a fresh session.
-func encodeClaudeCwd(cwd string) string {
+func encodeTranscriptCwd(cwd string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 			return r
@@ -7115,59 +7144,103 @@ func encodeClaudeCwd(cwd string) string {
 	}, cwd)
 }
 
-// migrateClaudeWorktreeTranscript copies the prior session's transcript into
-// this run's encoded projects directory so Claude Code can resolve it from the
-// continued worktree's new cwd (#9731). Claude Code looks sessions up under
-// <config-dir>/projects/<encoded-cwd>/ and only falls back to a global search
-// when the local directory misses; copying the transcript in makes the resume
-// take the primary path instead of depending on that fallback. Idempotent: a
-// transcript already present from an earlier migration is left as-is. Reports
-// whether this run's directory now holds the transcript — anything else
-// (changed cwd outside a continued worktree, missing source, unwritable
-// destination) reports false and the gate keeps the strict same-directory
-// rule. The copy left behind in the prior task's directory is orphaned until
-// the operator or a future GC pass reclaims it.
-func migrateClaudeWorktreeTranscript(env *execenv.Environment, sessionID, envWorkDir, priorWorkDir string, childEnv map[string]string, taskLog *slog.Logger) bool {
+// cwdTranscriptStore locates a CLI's cwd-keyed session transcripts at
+// <configDir(cwd)>/projects/<encodeTranscriptCwd(cwd)>/<session id>.jsonl.
+// The config directory is resolved per cwd because a relative override
+// resolves against each worktree.
+type cwdTranscriptStore struct {
+	provider  string
+	configDir func(cwd string) (string, error)
+}
+
+// worktreeTranscriptStore reports where a provider keeps cwd-keyed
+// transcripts that a continued worktree can carry over. Claude Code (#9731)
+// and the built-in Qoder CLI (#11816) qualify; Qoder CN and custom Qoder
+// commands are not known to share that layout and keep the strict rule.
+// childEnv and customArgs must be what the CLI will launch with, so the
+// migration and the CLI agree on the config directory.
+func worktreeTranscriptStore(provider string, builtin bool, childEnv map[string]string, customArgs []string) (cwdTranscriptStore, bool) {
+	switch {
+	case provider == "claude":
+		return cwdTranscriptStore{provider: provider, configDir: func(cwd string) (string, error) {
+			return agent.ClaudeConfigDir(childEnv, cwd)
+		}}, true
+	case provider == "qoder" && builtin:
+		return cwdTranscriptStore{provider: provider, configDir: func(cwd string) (string, error) {
+			return agent.QoderConfigDir(childEnv, customArgs, cwd)
+		}}, true
+	default:
+		return cwdTranscriptStore{}, false
+	}
+}
+
+// migrateWorktreeTranscript copies the prior session's transcript into this
+// run's encoded projects directory so the CLI can resolve it from the
+// continued worktree's new cwd. Claude Code would otherwise depend on a global
+// search fallback, and Qoder has none.
+//
+// It reports whether this run's directory now holds a non-empty transcript.
+// Anything else — changed cwd outside a continued worktree, a missing or empty
+// source, an unwritable destination — reports false and the gate keeps the
+// strict same-directory rule, which starts a fresh session with the
+// continuity notice rather than resuming an empty conversation. An existing
+// destination is never overwritten: a non-empty one comes from an earlier
+// migration and is reused, an empty one is left alone and reported false.
+// The copy is staged in a temporary file and renamed into place, so an
+// interrupted migration cannot leave a truncated transcript that a later run
+// would resume. The copy left behind in the prior task's directory is orphaned
+// until the operator or a future GC pass reclaims it.
+func migrateWorktreeTranscript(store cwdTranscriptStore, env *execenv.Environment, sessionID, envWorkDir, priorWorkDir string, taskLog *slog.Logger) bool {
 	if env == nil || env.LocalWorktree == nil || !env.LocalWorktree.Continued {
 		return false
 	}
-	if sessionID == "" || priorWorkDir == "" || envWorkDir == "" || priorWorkDir == envWorkDir {
+	// The same directory needs no migration; the gate's strict rule resumes it.
+	if sessionID == "" || priorWorkDir == "" || envWorkDir == "" || sameExistingDir(priorWorkDir, envWorkDir) {
 		return false
 	}
 	if sessionID == "." || sessionID == ".." || strings.ContainsAny(sessionID, "/\\:\x00") {
-		taskLog.Debug("claude: invalid session id for transcript migration")
+		taskLog.Debug(store.provider + ": invalid session id for transcript migration")
 		return false
 	}
-	priorConfigDir, err := agent.ClaudeConfigDir(childEnv, priorWorkDir)
+	priorConfigDir, err := store.configDir(priorWorkDir)
 	if err != nil {
-		taskLog.Debug("claude: cannot resolve prior transcript config directory", "error", err)
+		taskLog.Debug(store.provider+": cannot resolve prior transcript config directory", "error", err)
 		return false
 	}
-	configDir, err := agent.ClaudeConfigDir(childEnv, envWorkDir)
+	configDir, err := store.configDir(envWorkDir)
 	if err != nil {
-		taskLog.Debug("claude: cannot resolve transcript config directory", "error", err)
+		taskLog.Debug(store.provider+": cannot resolve transcript config directory", "error", err)
 		return false
 	}
-	src := filepath.Join(priorConfigDir, "projects", encodeClaudeCwd(priorWorkDir), sessionID+".jsonl")
-	dstDir := filepath.Join(configDir, "projects", encodeClaudeCwd(envWorkDir))
+	src := filepath.Join(priorConfigDir, "projects", encodeTranscriptCwd(priorWorkDir), sessionID+".jsonl")
+	dstDir := filepath.Join(configDir, "projects", encodeTranscriptCwd(envWorkDir))
 	dst := filepath.Join(dstDir, sessionID+".jsonl")
-	if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() {
-		return true
+	if info, err := os.Stat(dst); err == nil {
+		if info.Mode().IsRegular() && info.Size() > 0 {
+			return true
+		}
+		taskLog.Debug(store.provider+": existing transcript is empty or not a regular file", "path", dst)
+		return false
 	}
-	data, err := os.ReadFile(src)
+	in, err := os.Open(src)
 	if err != nil {
-		taskLog.Debug("claude: cannot read prior session transcript", "path", src, "error", err)
+		taskLog.Debug(store.provider+": cannot read prior session transcript", "path", src, "error", err)
+		return false
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		taskLog.Debug(store.provider+": prior session transcript is empty or unreadable", "path", src, "error", err)
 		return false
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		taskLog.Debug("claude: cannot create transcript directory", "path", dstDir, "error", err)
+		taskLog.Debug(store.provider+": cannot create transcript directory", "path", dstDir, "error", err)
 		return false
 	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		taskLog.Debug("claude: cannot write migrated transcript", "path", dst, "error", err)
+	if err := copyFileAtomically(dst, in); err != nil {
+		taskLog.Debug(store.provider+": cannot write migrated transcript", "path", dst, "error", err)
 		return false
 	}
-	taskLog.Info("claude: migrated prior session transcript into the continued worktree cwd",
+	taskLog.Info(store.provider+": migrated prior session transcript into the continued worktree cwd",
 		"session_id", sessionID,
 		"prior_workdir", priorWorkDir,
 		"workdir", envWorkDir,
@@ -7175,7 +7248,30 @@ func migrateClaudeWorktreeTranscript(env *execenv.Environment, sessionID, envWor
 	return true
 }
 
-func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, claudeResumeReady bool, taskLog *slog.Logger) bool {
+// copyFileAtomically streams r into a 0600 temporary file beside dst and
+// renames it into place once it is fully written and synced, so dst is either
+// absent or complete.
+func copyFileAtomically(dst string, r io.Reader) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, r); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
+func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool, taskLog *slog.Logger) bool {
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
 		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
@@ -7183,7 +7279,7 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 		reachable = sessionHomeReachable
 	} else if provider == "codex" && codexWorktreeResumeEligible {
 		reachable = sessionHomeReachable
-	} else if provider == "claude" && claudeResumeReady {
+	} else if transcriptMigrated {
 		reachable = sessionHomeReachable
 	} else {
 		// Compare the directories, not the spelling. Reuse runs in the canonical
@@ -7309,8 +7405,8 @@ func piSessionFilePresent(sessionID string) bool {
 // Note this says nothing about WHICH directory the resumed run will use. Pi
 // adopts the recorded cwd, so a session whose recorded cwd still exists but is
 // not this task's workdir resumes into the older directory. That is a separate
-// defect with a separate fix; this predicate deliberately keeps the existing
-// behaviour there rather than widening a crash fix into a semantic change.
+// case handled by managed worktree relocation before launching native Pi.
+// Other session sources retain this existence-only predicate.
 func piSessionCwdPresent(sessionID string) bool {
 	cwd, ok := piSessionRecordedCwd(sessionID)
 	if !ok || cwd == "" {
@@ -9144,18 +9240,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// agent.Config.BuiltinRuntime: it separates the provider's own discovered
 	// binary from an arbitrary command speaking its protocol. Reused here so
 	// the gate and the backend cannot disagree about which one is running.
-	// Claude's config lookup needs only the inherited environment plus allowed
-	// custom_env; taskMulticaEnvironment below does not override its config or
-	// home variables. Apply the same blocklist as the eventual child env.
-	claudeResumeReady := provider == "claude" && migrateClaudeWorktreeTranscript(
-		env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, sanitizeAgentEnv(agentEnvOverrides), taskLog,
-	)
+	// The transcript config lookup needs only the inherited environment plus
+	// allowed custom_env (and Qoder's custom_args); taskMulticaEnvironment below
+	// does not override config or home variables. Apply the same blocklist as
+	// the eventual child env.
+	transcriptMigrated := false
+	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs); ok {
+		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
+	}
+	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
-		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
+		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
-		claudeResumeReady,
+		transcriptMigrated,
 		taskLog,
 	)
 	// A reachable workdir or continued local worktree is not sufficient for a
@@ -9172,6 +9271,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
 	runtimeBriefWritten := err == nil
 	if err != nil {
+		if execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("write runtime brief rule files: %w", err)
+		}
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)
 	}
 	if env.LocalWorktree != nil {
@@ -9294,6 +9396,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	// In the user's repository, keep the runtime brief's rule files out of
+	// the agent's own `git add -A`. After custom env, which may carry its own
+	// GIT_CONFIG_* entries.
+	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
+		if err := execenv.ExcludeRuntimeRuleFilesFromGit(agentEnv, env.WorkDir, env.RootDir); err != nil {
+			return TaskResult{}, fmt.Errorf("exclude runtime brief rule files from git: %w", err)
+		}
+	}
 	if provider == "reasonix" {
 		reasonixStateHome, err := prepareReasonixTaskStateHome(d.cfg.Profile, task.RuntimeID, task.AgentID)
 		if err != nil {
@@ -9309,7 +9419,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshSessionRoot
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
-	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand)
+	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil)
 	codexShellEnv := agentEnv
 	if provider == "codex" && taskWarmPool != nil {
 		// Ensure Codex's managed shell_environment_policy allowlist permits
@@ -9480,6 +9590,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		RelocatePiSessionCwd:       piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
 		// survived to here, the backend must disclose the loss when the live
@@ -9704,6 +9815,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
 		freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+		if briefErr != nil && execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("rewrite runtime brief rule files for fresh retry: %w", briefErr)
+		}
 		if briefErr != nil {
 			taskLog.Warn("execenv: re-inject cold runtime config for fresh retry failed (non-fatal)", "error", briefErr)
 		} else {
@@ -10249,7 +10363,8 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 // freshSessionMayHelp reports whether restarting the conversation could
 // plausibly fix errText. It answers "is this failure about the session at
 // all?", so every reason with a defined non-session remedy — wait, back off,
-// top up, re-auth, fix the config, install the binary — is excluded. Those
+// top up, re-auth, fix the config, install the binary, change the request — is
+// excluded. Those
 // keep the session pointer so the platform's own retry can resume the
 // truncated conversation.
 //
@@ -10261,6 +10376,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 func freshSessionMayHelp(errText string) bool {
 	switch taskfailure.Classify(errText) {
 	case taskfailure.ReasonAgentProviderNetwork,
+		taskfailure.ReasonAgentProviderContentFilter,
 		taskfailure.ReasonAgentProviderCapacityOrRateLimit,
 		taskfailure.ReasonAgentProviderQuotaLimit,
 		taskfailure.ReasonAgentProviderServerError,
@@ -11766,12 +11882,23 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 }
 
 // selectTaskWarmPool returns the daemon's warm session pool only for built-in
-// runtimes. Custom runtime profile commands (wrappers, version-pinned shims,
-// sandbox launchers) always launch cold so startup wrappers can read per-task
-// variables such as MULTICA_TOKEN and MULTICA_TASK_ID directly from the process
-// environment.
-func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand bool) *agent.WarmSessionPool {
-	if usesCustomProfileCommand {
+// runtimes on durable workdirs. Custom runtime profile commands (wrappers,
+// version-pinned shims, sandbox launchers) always launch cold so startup
+// wrappers can read per-task variables such as MULTICA_TOKEN and
+// MULTICA_TASK_ID directly from the process environment.
+//
+// Worktree-mode local_directory tasks never pool either, and not only because
+// the reuse is impossible: every turn prepares a fresh env root, so the
+// worktree path in the warm fingerprint never matches a continuation turn and
+// the parked process would never be re-acquired anyway. What the parking does
+// do is keep the provider process alive — app-server and MCP subprocesses
+// included — with its working directory inside the worktree that Finalize is
+// about to remove. Unix tolerates removing a tree underneath a process;
+// Windows does not: the unlink of the process's cwd fails with a sharing
+// violation, `git worktree remove --force` errors out, the removal fallback
+// fails too, and the task is failed after its delivery already succeeded.
+func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
+	if usesCustomProfileCommand || worktreeMode {
 		return nil
 	}
 	return pool

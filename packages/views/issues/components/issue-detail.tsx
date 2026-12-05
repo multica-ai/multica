@@ -89,6 +89,7 @@ import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { MAX_PINNED_COMMENTS, selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -114,6 +115,8 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
+import { QuietRunFold } from "./quiet-run-fold";
+import { foldQuietRuns, type QuietRunFold as QuietRunFoldGroup } from "../utils/fold-quiet-runs";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -121,6 +124,7 @@ import { CommentInput } from "./comment-input";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
+import { PinnedComments } from "./pinned-comments";
 import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -520,20 +524,28 @@ type TimelineItem =
   | { kind: "run"; id: string; run: CommentRun; entry?: TimelineEntry }
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
-  | { kind: "activity-group"; id: string; entries: TimelineEntry[] };
+  | { kind: "activity-group"; id: string; entries: TimelineEntry[] }
+  | { kind: "run-fold"; id: string; runs: CommentRun[]; expanded: boolean };
 
-type RawTimelineGroup = {
+type TimelineGroup = {
   type: "comment" | "activities";
   entries: TimelineEntry[];
 } | { type: "run"; run: CommentRun; entry?: TimelineEntry };
 
+type RawTimelineGroup = TimelineGroup | QuietRunFoldGroup<TimelineGroup>;
+
 function flattenGroups(
   groups: ReadonlyArray<RawTimelineGroup>,
   expandedResolved: ReadonlySet<string>,
+  expandedRunFolds: ReadonlySet<string>,
 ): TimelineItem[] {
   const out: TimelineItem[] = [];
   for (const group of groups) {
-    if (group.type === "run") {
+    if (group.type === "run-fold") {
+      const expanded = expandedRunFolds.has(group.id);
+      out.push({ kind: "run-fold", id: group.id, runs: group.runs, expanded });
+      if (expanded) out.push(...flattenGroups(group.groups, expandedResolved, expandedRunFolds));
+    } else if (group.type === "run") {
       out.push({ kind: "run", id: group.entry?.id ?? group.run.task.id, run: group.run, entry: group.entry });
     } else if (group.type === "comment") {
       const entry = group.entries[0]!;
@@ -1104,6 +1116,11 @@ export interface IssueDetailInboxHost {
    * the issue's own actions to keep in it.
    */
   bar: (issueActions: ReactNode) => ReactNode;
+  /**
+   * Turned off in Settings: `bar` still mounts, unseen, for its shortcuts, so
+   * the header carries the issue's actions instead.
+   */
+  barHidden?: boolean;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
 }
@@ -1141,11 +1158,11 @@ interface IssueDetailProps {
    * into view and flashes, replayed by `highlightRequestToken`. */
   highlightAppRequestId?: string;
   /**
-   * Far-left header slot, replacing the mobile sidebar trigger. A host that
-   * embeds this detail one level deep (the inbox, on a phone) passes its own
-   * "back" control here instead of stacking a second 48px bar above us — the
-   * breadcrumb this header already renders names the issue's container, not
-   * the surface the reader arrived from, so only the host can spell that trip.
+   * Far-left header slot, replacing the mobile sidebar trigger. Only the
+   * loaded header falls back to that trigger; the loading and not-found states
+   * draw just this slot, so a host that hands its whole screen to this detail
+   * (the inbox, on a phone) passes the trigger here to keep the nav reachable
+   * in every state.
    */
   leadingAction?: ReactNode;
   /**
@@ -1209,10 +1226,10 @@ export function IssueNotFound({
 }: {
   showBackLink?: boolean;
   /**
-   * Host-supplied way back, mirrored from `IssueDetailProps.leadingAction`. A
-   * host that hands its whole screen to this component (the inbox, on a phone)
-   * has no bar of its own left, so this state has to carry the trip back or
-   * there is none.
+   * Host-supplied leading control, mirrored from `IssueDetailProps.leadingAction`.
+   * A host that hands its whole screen to this component (the inbox, on a
+   * phone) has no bar of its own left, so this state has to carry the nav
+   * trigger or there is none.
    */
   leading?: ReactNode;
   /** Host controls at the end of the bar — the side peek's close button. */
@@ -1338,9 +1355,9 @@ export function IssueDetailSkeleton({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      {/* The way back is real from the first frame, not once the issue lands:
-          a host that gave up its own bar for `leadingAction` has nothing else
-          to offer while this skeleton owns the screen. */}
+      {/* The host's leading control is real from the first frame, not once
+          the issue lands: a host that gave up its own bar for `leadingAction`
+          has nothing else to offer while this skeleton owns the screen. */}
       <DetailStateBar trailing={trailing}>
         {leading ?? (
           inboxItem?.issue_identifier ? (
@@ -1687,6 +1704,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // "show all" choice, and so the choice survives the block losing its
   // trailing position when a new comment lands after it.
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
+  // Quiet-run folds the reader opened. Closed by default; not persisted.
+  const [expandedRunFolds, setExpandedRunFolds] = useState<ReadonlySet<string>>(() => new Set());
+  const setRunFoldExpanded = useCallback((foldId: string, expanded: boolean) => {
+    setExpandedRunFolds((prev) => {
+      if (prev.has(foldId) === expanded) return prev;
+      const next = new Set(prev);
+      if (expanded) next.add(foldId);
+      else next.delete(foldId);
+      return next;
+    });
+  }, []);
   const toggleActivityBlock = useCallback((id: string, currentlyExpanded: boolean) => {
     if (currentlyExpanded) {
       setCollapsedActivityIds((prev) => {
@@ -1825,7 +1853,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const {
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     submitComment, submitReply,
-    editComment, deleteComment, toggleResolveComment, toggleReaction: handleToggleReaction,
+    editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
@@ -1886,6 +1914,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
+  const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
+  const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
+  const handlePinToggle = guest ? undefined : togglePinComment;
 
   // Memoized timeline grouping. Each render rebuilds the per-parent map from
   // the latest timeline, then pre-flattens each thread's reply subtree into a
@@ -1978,7 +2009,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
 
     // Group consecutive activities together so the connector line works
-    const groups: RawTimelineGroup[] = [];
+    const groups: TimelineGroup[] = [];
     for (const entry of coalesced) {
       if ("task" in entry) {
         groups.push({ type: "run", run: entry, entry: entry.hasReply && entry.commentId ? entryById.get(entry.commentId) : undefined });
@@ -1994,16 +2025,24 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
     }
 
-    return { threadReplies, groups };
+    return { threadReplies, groups: foldQuietRuns(groups) };
   }, [displayTimeline, standaloneRuns]);
+  // Which fold, if any, holds each quiet run, so a link to one can open it.
+  const runFoldByTask = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of timelineView.groups) {
+      if (group.type === "run-fold") for (const run of group.runs) map.set(run.task.id, group.id);
+    }
+    return map;
+  }, [timelineView.groups]);
 
   // Flat array consumed by <Virtuoso>. Recomputed when timelineView.groups
   // changes (timeline events) or expandedResolved flips (user toggles a
   // resolved thread). Kept in a useMemo so Virtuoso's data identity is stable
   // across unrelated re-renders.
   const items = useMemo<TimelineItem[]>(
-    () => flattenGroups(timelineView.groups, expandedResolved),
-    [timelineView.groups, expandedResolved],
+    () => flattenGroups(timelineView.groups, expandedResolved, expandedRunFolds),
+    [timelineView.groups, expandedResolved, expandedRunFolds],
   );
 
   // In-page find (Cmd/Ctrl+F). The timeline stays virtualized while the bar is
@@ -2049,15 +2088,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     return null;
   }, [timelineView.groups]);
-  // Squad handoffs say who holds the issue between comments, so their blocks
-  // open by default like the trailing one.
-  const handoffActivityGroupIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const g of timelineView.groups) {
-      if (g.type === "activities" && g.entries.some((e) => e.action === "squad_handoff")) ids.add(g.entries[0]!.id);
-    }
-    return ids;
-  }, [timelineView.groups]);
 
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
@@ -2072,6 +2102,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     return map;
   }, [timelineView.threadReplies]);
+
+  // A deep link to a folded quiet run opens its fold, so the run has a row to land on.
+  const highlightRunFoldId = highlightCommentId ? runFoldByTask.get(highlightCommentId) : undefined;
+  useEffect(() => {
+    if (highlightRunFoldId) setRunFoldExpanded(highlightRunFoldId, true);
+  }, [highlightRunFoldId, setRunFoldExpanded]);
 
   // The anchor a deep-link target renders under. A failed run's notification
   // names its task, but a run that left a reply (its failure notice included)
@@ -2126,7 +2162,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const minimapThreads = useMemo<ThreadMinimapThread[]>(
     () =>
       items.flatMap((it) => {
-        if (it.kind === "activity-group" || !it.entry) return [];
+        if (it.kind === "activity-group" || it.kind === "run-fold" || !it.entry) return [];
         const replies = timelineView.threadReplies.get(it.id) ?? EMPTY_REPLIES;
         const resolution = deriveThreadResolution(it.entry, replies);
         return [
@@ -2168,7 +2204,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         // Mirrors renderItem: only the trailing block opens by default, and it
         // shows its latest entries until the reader asks for older ones.
         activityLines: (itemId) => {
-          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && (itemId === lastActivityGroupId || handoffActivityGroupIds.has(itemId)));
+          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && itemId === lastActivityGroupId);
           if (!expanded) return 0;
           const count = activityCounts.get(itemId) ?? 0;
           return itemId === lastActivityGroupId && !showOlderActivityIds.has(itemId)
@@ -2177,7 +2213,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, handoffActivityGroupIds]);
+    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2358,7 +2394,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const rootId = replyToRoot.get(replyId);
       const index = rootId ? items.findIndex((it) => it.id === rootId) : -1;
       const rootItem = items[index];
-      const root = rootItem && rootItem.kind !== "activity-group" ? rootItem.entry : undefined;
+      const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
       if (!rootId || !root) return;
       const collapse = useCommentCollapseStore.getState();
       if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
@@ -2419,6 +2455,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
   );
+  // A pinned root that is resolved shows as a folded bar, and one the reader
+  // collapsed shows only its header; open it so the jump lands on the comment
+  // itself. A reply's folds are opened by jumpToReply.
+  const jumpToPinnedComment = useCallback(
+    (commentId: string) => {
+      if (!replyToRoot.has(commentId)) {
+        const item = items.find((it) => it.id === commentId);
+        if (item?.kind === "resolved-bar" || (item?.kind === "run" && item.entry?.resolved_at && !expandedResolved.has(commentId))) {
+          toggleResolvedExpand(commentId, true);
+        }
+        const collapse = useCommentCollapseStore.getState();
+        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+      }
+      jumpToMinimapTarget(commentId);
+    },
+    [id, items, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
+  );
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
   const firstNewCommentId = newComments.ids[0];
@@ -2444,6 +2497,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     (taskId: string) => {
       let index = items.findIndex((it) => it.kind === "run" && it.run.task.id === taskId);
       let run = index >= 0 ? (items[index] as Extract<TimelineItem, { kind: "run" }>).run : undefined;
+      const foldId = runFoldByTask.get(taskId);
+      if (!run && foldId) {
+        // Open the fold; the run's row mounts below it, where the landing finds it.
+        setRunFoldExpanded(foldId, true);
+        const foldIndex = items.findIndex((it) => it.id === foldId);
+        if (foldIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: foldIndex, align: "start", offset: -16 });
+        setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+        return;
+      }
       if (!run) {
         for (const [rootId, runs] of commentRuns) {
           run = runs.find((candidate) => candidate.task.id === taskId);
@@ -2455,7 +2517,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       const rootItem = items[index];
       if (!run || !rootItem) return;
-      const root = rootItem.kind !== "activity-group" ? rootItem.entry : undefined;
+      const root = "entry" in rootItem ? rootItem.entry : undefined;
       const headsThread = run.hasReply && run.commentId === rootItem.id;
       if (root && !headsThread) {
         const collapse = useCommentCollapseStore.getState();
@@ -2470,7 +2532,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       setPendingRunJump({ taskId, rootId: rootItem.id, flashId: run.hasReply && run.commentId ? run.commentId : taskId });
     },
-    [id, items, commentRuns, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
+    [id, items, commentRuns, runFoldByTask, setRunFoldExpanded, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
   // Same frame-by-frame landing as a reply jump. A run that has replied may
   // only show as a log button in its comment's header, so align that comment.
@@ -3572,7 +3634,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         </div>
     ),
     // Blockers, the issues this one blocks, and duplicates (MUL-10050).
-    relations: <IssueRelationsSection issue={issue} />,
+    relations: <IssueRelationsSection issue={issue} siblings={parentChildIssues} onUpdate={handleUpdateField} />,
     // Pull requests — unavailable when the workspace disables the PR sidebar
     // (or the GitHub master switch is off). Backend data is kept either
     // way so re-enabling restores the section instantly.
@@ -3646,6 +3708,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onPinToggle: handlePinToggle, pinLimitReached,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
@@ -3686,6 +3749,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onPinToggle={handlePinToggle}
+            pinLimitReached={pinLimitReached}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
@@ -3696,12 +3761,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         </ResolvedToggleReveal>
       );
     }
+    if (item.kind === "run-fold") {
+      return <QuietRunFold runs={item.runs} expanded={item.expanded}
+        onToggle={() => setRunFoldExpanded(item.id, !item.expanded)} />;
+    }
     // activity-group
     const expanded = expandedActivityIds.has(item.id)
       ? true
       : collapsedActivityIds.has(item.id)
         ? false
-        : item.id === lastActivityGroupId || handoffActivityGroupIds.has(item.id);
+        : item.id === lastActivityGroupId;
     const truncateOlder = item.id === lastActivityGroupId;
     const showOlder = showOlderActivityIds.has(item.id);
     return (
@@ -3765,7 +3834,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       isDuplicate={isDuplicateIssue(issue)}
     />
   );
-  const inboxBar = inbox?.bar(inboxIssueActions);
+  const inboxBar = inbox?.bar(inbox.barHidden ? undefined : inboxIssueActions);
+  const inboxBarShown = !!inboxBar && !inbox?.barHidden;
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -3775,7 +3845,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && !inbox && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !guest && (!inbox || inbox.barHidden) && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3845,8 +3915,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already
-                carries them, and the peek shows them as pills under the
-                title. */}
+                carries them unless Settings hides it, and the peek shows
+                them as pills under the title. */}
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
@@ -3936,6 +4006,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             isPeek
               ? "mx-auto w-full px-6 py-5"
               : cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]"),
+            // A sticky box only pins once the content overflows; on a short
+            // issue the column fills the viewport so the composer still sits
+            // at its bottom (see the spacer above the composer).
+            stickyComposer && "flex min-h-full flex-col",
             hideUnalignedLanding && "opacity-0",
             !hideUnalignedLanding &&
               !reduceMotion &&
@@ -4503,6 +4577,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               </div>
             </div>
 
+            <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
+
             <LocalDirectoryHint
               projectId={issue.project_id}
               assignedAgent={issue.assignee_type === "agent"
@@ -4574,8 +4650,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               corners would otherwise leak scrolled text), a 16px gradient
               fade above (exactly the mt-4 gap, so at rest it sits over the
               page background and is invisible), and pb-4 so the card floats
-              off the viewport edge — with -mb-4 giving the padding back to
-              the column's py-8 so the at-rest layout doesn't shift. */}
+              off the viewport edge. The negative bottom margin swallows the
+              column's whole bottom padding, so pb-4 is the only gap below the
+              card at the end of the scroll too — any padding left under a
+              sticky box lifts it off its pinned spot over the last stretch
+              of scroll. */}
           {/* The composer dock: the Inbox's group and "Jump to latest"
               (MUL-8324, MUL-8951) float just above the composer's top edge.
               With the sticky composer the dock rides the composer itself;
@@ -4586,8 +4665,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               (the anchor's or the composer's margin), so it never covers the
               last comment for good. */}
           <IssueAppRequests issueId={id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />
-          {!stickyComposer && (
-            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBar && "mt-14")}>
+          {stickyComposer ? (
+            <div aria-hidden className="grow" />
+          ) : (
+            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
               <ComposerDock className="bottom-0" inboxBar={inboxBar} jump={jumpToLatestButton} />
             </div>
           )}
@@ -4595,9 +4676,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             ref={composerRef}
             data-comment-images={commentImageLayout}
             className={cn(
-              !inboxBar ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
+              !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
-                "sticky bottom-0 z-10 -mb-4 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
+                "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
+              // Mirrors the column's bottom padding; the composer is never sticky below `md`.
+              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--space-xl,2rem)]"),
             )}
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on

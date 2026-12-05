@@ -42,6 +42,7 @@ export default function HandoffBoardCanvas({
   const [elements, setElements] = useState<readonly ExcalidrawElement[]>(initialData.elements ?? []);
   const [selected, setSelected] = useState<string | null>(null);
   const [pickingFor, setPickingFor] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error">("idle");
   const lastSaved = useRef<string | null>(null);
 
@@ -150,7 +151,7 @@ export default function HandoffBoardCanvas({
             {t(($) => $.board.insert_handoff)}
           </Button>
         )}
-        <Button size="sm" variant="outline" disabled={!selected} onClick={() => setPickingFor(selected)}>
+        <Button size="sm" variant="outline" disabled={!selected} onClick={() => { setPickingFor(selected); setPickerOpen(true); }}>
           {t(($) => $.board.link_issue)}
         </Button>
         <Button size="sm" className="ml-auto" disabled={!api || status === "saving"} onClick={save}>
@@ -216,13 +217,14 @@ export default function HandoffBoardCanvas({
       )}
       {pickingFor && (
         <IssuePickerModal
-          open
+          open={pickerOpen}
           title={t(($) => $.board.link_issue)}
           description={t(($) => $.board.pick_issue)}
           excludeIds={excludeIds}
           isSelectable={(issue) => issue.workspace_id === workspaceId}
           onSelect={attachIssue}
-          onOpenChange={(open) => {
+          onOpenChange={setPickerOpen}
+          onOpenChangeComplete={(open) => {
             if (!open) setPickingFor(null);
           }}
         />

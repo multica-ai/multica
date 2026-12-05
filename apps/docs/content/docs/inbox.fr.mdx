@@ -27,6 +27,7 @@ Les notifications courantes incluent :
 - une tâche ou un commentaire que vous avez créé reçoit une réaction ;
 - une exécution d'agent échoue sur une tâche à laquelle vous êtes abonné ;
 - une tâche est créée dans un projet que vous suivez ;
+- tous les [bloqueurs](/issues#relations) d'une tâche qui vous est assignée se terminent (**Les tâches attendues sont terminées**) ;
 - [la création d'une tâche via un agent](/issues#créer-avec-un-agent) aboutit ou échoue ;
 - une automatisation à laquelle vous êtes abonné crée une nouvelle tâche, ou est mise en pause après des échecs consécutifs.
 
@@ -56,7 +57,7 @@ La page de la tâche signale un tel abonnement par **Mises à jour clés**. Son 
 
 ## Les agents et la boîte de réception
 
-Les notifications appartiennent aux membres de l'espace de travail. Un agent peut lire et traiter les notifications du propriétaire du runtime uniquement si le serveur vérifie que ce propriétaire est la personne à l'origine de l'exécution. Cette identité est transmise dans les chaînes de délégation entre agents. La règle couvre toutes les actions de la boîte de réception : la liste active, les archives, la liste reportée, les compteurs de non-lus et toutes les modifications. Les exécutions déclenchées par une autre personne ou sans personne vérifiable, ainsi que les identifiants de nœud cloud sans liaison à une exécution, sont refusés. Les compteurs de non-lus lus par un agent ne couvrent que l'espace de travail de son exécution, jamais les autres espaces du propriétaire. Seules les personnes peuvent supprimer des notifications. Le serveur journalise chaque modification faite par un agent, avec l'agent, l'exécution et la personne pour qui il agissait.
+Les notifications appartiennent aux membres de l'espace de travail. Un agent peut lire et traiter les notifications du propriétaire du runtime uniquement si le serveur vérifie que ce propriétaire est la personne à l'origine de l'exécution. Cette identité est transmise dans les chaînes de délégation entre agents. La règle couvre toutes les actions de la boîte de réception : la liste active, les archives, la liste reportée, les compteurs de non-lus et toutes les modifications. Les exécutions déclenchées par une autre personne ou sans personne vérifiable sont refusées. Les compteurs de non-lus lus par un agent ne couvrent que l'espace de travail de son exécution, jamais les autres espaces du propriétaire. Seules les personnes peuvent supprimer des notifications. Le serveur journalise chaque modification faite par un agent, avec l'agent, l'exécution et la personne pour qui il agissait.
 
 @mentionner un agent dans un commentaire, lui assigner une tâche ou déclencher une automatisation crée directement une exécution ; aucune notification n'est laissée à l'agent. `@all` ne notifie que les membres.
 
@@ -90,7 +91,7 @@ Une exécution d'agent autorisée utilise son identifiant d'exécution pour tout
 
 ## Traiter les notifications
 
-Cliquez sur une ligne pour ouvrir la notification sur la page Boîte de réception, au commentaire dont elle parle. Toutes les notifications s'ouvrent là, y compris celles sans tâche, comme les mises en pause d'automatisation et les résultats de création rapide. La ligne reste en surbrillance tant que la notification est ouverte, et un nouveau clic vous ramène à cet endroit. L'ouvrir la marque comme lue, et la ligne reste dans la liste. Dans l'en-tête de la tâche, **Ouvrir la page de la tâche** (↗) ouvre la tâche sur sa propre page, sans les actions de la boîte de réception ; sur un téléphone, la flèche de retour ramène à la liste.
+Cliquez sur une ligne pour ouvrir la notification sur la page Boîte de réception, au commentaire dont elle parle. Toutes les notifications s'ouvrent là, y compris celles sans tâche, comme les mises en pause d'automatisation et les résultats de création rapide. La ligne reste en surbrillance tant que la notification est ouverte, et un nouveau clic vous ramène à cet endroit. L'ouvrir la marque comme lue, et la ligne reste dans la liste. Dans l'en-tête de la tâche, **Ouvrir la page de la tâche** (↗) ouvre la tâche sur sa propre page, sans les actions de la boîte de réception ; sur un téléphone, le bouton à gauche de l'en-tête ouvre le tiroir pour passer à une autre notification, et revenir en arrière ramène à la liste d'où vous l'avez ouverte.
 
 <InboxDemo />
 
@@ -106,6 +107,8 @@ Un groupe d'actions flotte au-dessus de la zone de commentaire, centré sur la t
 Quand la fenêtre est étroite, les raccourcis s'effacent d'abord, puis les noms ; survolez un bouton pour voir les deux.
 
 La suivante est la ligne suivante que la section affiche avec ses filtres actuels : vous parcourez ainsi la boîte de réception sans revenir à la liste. Appuyez sur `J` et `K` pour passer à la notification suivante ou précédente dans l'onglet actif sans archiver.
+
+Pour masquer cette barre flottante sur l'appareil courant, désactivez **Barre d'actions** dans **Paramètres → Préférences → Boîte de réception** (activée par défaut). Une fois désactivée, le statut et l'assigné de la tâche passent dans l'en-tête et les raccourcis de la boîte de réception (`E`, `H`, `⇧E`, `U`, `Z`) restent actifs.
 
 Sur les onglets **Boîte de réception** et **Archivées**, **Filtrer**, dans le menu ⋯ de la section, restreint la liste par type de notification, date de réception et expéditeur, ou par statut et priorité de la tâche. Tant que des filtres sont actifs, un bouton de filtre avec leur nombre s'affiche dans l'en-tête de la section et permet de les rouvrir ; **Effacer les filtres** les réinitialise.
 
@@ -125,7 +128,7 @@ Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisi
 Tant qu'une tâche est reportée :
 
 - ses nouvelles notifications attendent avec elle et ne comptent pas dans le badge non lu. À son retour, la ligne indique **Report terminé** et le nombre de nouveautés arrivées entre-temps ;
-- elle revient plus tôt si quelqu'un vous mentionne nommément, si elle vous est assignée, si une exécution échoue ou si toutes ses sous-tâches sont terminées. Les mentions `@all` ne la réveillent pas ;
+- elle revient plus tôt si quelqu'un vous mentionne nommément, si elle vous est assignée, si une exécution échoue, si toutes ses sous-tâches sont terminées ou si tous ses bloqueurs se terminent. Les mentions `@all` ne la réveillent pas ;
 - **Tout marquer comme lu** et les actions d'archivage groupé l'ignorent. L'archiver met fin au report, tout comme terminer vous-même la tâche quand **Archiver les tâches que vous traitez** compte la fin de la tâche (c'est le cas par défaut) ;
 - ouvrir directement la page de la tâche ne la marque pas comme lue et ne met pas fin au report. Ouverte depuis l'onglet **Reportés**, son groupe indique quand elle revient. Cliquez sur cette heure pour la faire revenir maintenant (`H`) ou en choisir une autre.
 

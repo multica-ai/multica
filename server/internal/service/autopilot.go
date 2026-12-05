@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issueposition"
@@ -804,6 +807,9 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 
 	title := s.interpolateTemplate(ap, *run, triggerTimezone)
 	description := s.buildIssueDescription(ap, *run, triggerTimezone)
+	if err := fieldlimit.CheckIssueDescription(description.String, ""); err != nil {
+		return fmt.Errorf("autopilot issue description: %w", err)
+	}
 
 	// Refresh the autopilot row at dispatch time so we use the current project
 	// binding instead of any stale snapshot the caller may have cached.
@@ -2088,13 +2094,23 @@ func autopilotTriggerLocation(timezone string) (*time.Location, string) {
 // it understands the actual work. For webhook-sourced runs, also appends
 // a payload section so the agent has the event context inline (otherwise
 // the agent only sees the issue body, never the run's trigger_payload).
+//
+// The three parts share the description limit and are filled in that order:
+// the prompt, the instruction, then the payload section. A part that does not
+// fit in what is left is left out; a prompt longer than the whole limit is cut
+// from the end.
 func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.AutopilotRun, triggerTimezone string) pgtype.Text {
 	triggeredAt := formatAutopilotRunTimestamp(run, triggerTimezone)
+	room := fieldlimit.IssueDescriptionMaxChars
 	var b strings.Builder
-	b.WriteString(ap.Description.String)
-	b.WriteString("\n\n---\n*Autopilot run triggered at ")
-	b.WriteString(triggeredAt)
-	b.WriteString(". After starting work, rename this issue to accurately reflect what you are doing.*")
+	prompt := fitAutopilotPrompt(ap.Description.String, util.UUIDToString(ap.ID), room)
+	b.WriteString(prompt)
+	room -= utf8.RuneCountInString(prompt)
+	instruction := "\n\n---\n*Autopilot run triggered at " + triggeredAt + ". After starting work, rename this issue to accurately reflect what you are doing.*"
+	if n := utf8.RuneCountInString(instruction); n <= room {
+		b.WriteString(instruction)
+		room -= n
+	}
 
 	if run.Source == "webhook" && len(run.TriggerPayload) > 0 {
 		event := "webhook.received"
@@ -2120,14 +2136,57 @@ func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.Autopil
 				payloadJSON = run.TriggerPayload
 			}
 		}
-		b.WriteString("\n\nWebhook event: ")
-		b.WriteString(event)
-		b.WriteString("\n\nWebhook payload:\n```json\n")
-		b.Write(payloadJSON)
-		b.WriteString("\n```")
+		b.WriteString(webhookDescriptionBlock(event, payloadJSON, room))
 	}
 
 	return pgtype.Text{String: b.String(), Valid: true}
+}
+
+// fitAutopilotPrompt fits an autopilot's prompt into budget characters. A
+// prompt saved before prompts had a limit can be longer: it is cut from the
+// end, with a note saying where the whole prompt is.
+func fitAutopilotPrompt(prompt, autopilotID string, budget int) string {
+	if len(prompt) <= budget || utf8.RuneCountInString(prompt) <= budget {
+		return prompt
+	}
+	note := "\n\n… (prompt truncated to fit the issue description; read the whole prompt with `multica autopilot get " + autopilotID + "`)"
+	return firstRunes(prompt, max(budget-utf8.RuneCountInString(note), 0)) + note
+}
+
+// webhookDescriptionBlock renders the webhook section of an issue description
+// within budget characters. The payload is shown as given when it fits,
+// compacted when only that fits, otherwise cut with a note saying how much is
+// shown. Without room for any of the payload and its note, the section is left
+// out. The whole payload stays on the autopilot run either way.
+func webhookDescriptionBlock(event string, payload []byte, budget int) string {
+	head := "\n\nWebhook event: " + event + "\n\nWebhook payload:\n```json\n"
+	const fence = "\n```"
+	room := budget - utf8.RuneCountInString(head) - len(fence)
+	if utf8.RuneCount(payload) <= room {
+		return head + string(payload) + fence
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, payload) == nil {
+		if utf8.RuneCount(compact.Bytes()) <= room {
+			return head + compact.String() + fence
+		}
+		payload = compact.Bytes()
+	}
+	total := utf8.RuneCount(payload)
+	note := func(shown int) string {
+		return fmt.Sprintf("\n… (payload truncated: first %d of %d characters shown)", shown, total)
+	}
+	// note(total) is the longest the note can be.
+	keep := room - utf8.RuneCountInString(note(total))
+	if keep <= 0 {
+		return ""
+	}
+	cut := 0
+	for i := 0; i < keep; i++ {
+		_, size := utf8.DecodeRune(payload[cut:])
+		cut += size
+	}
+	return head + string(payload[:cut]) + note(keep) + fence
 }
 
 func prettifyJSON(raw []byte) ([]byte, error) {

@@ -7,6 +7,7 @@ import { TrialStatus } from "./trial-status";
 
 const h = vi.hoisted(() => ({
   enabled: true,
+  role: "owner" as "owner" | "admin" | "member" | "guest" | null,
   trial: { kind: "none" } as WorkspaceTrialView,
   calls: [] as Array<{ wsId: string; enabled: boolean }>,
 }));
@@ -18,6 +19,9 @@ vi.mock("@multica/core/billing", () => ({
   },
 }));
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => h.enabled }));
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ userId: "u1", role: h.role, member: null, isLoading: false }),
+}));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ settings: () => "/acme/settings" }),
 }));
@@ -55,6 +59,7 @@ function active(daysLeft: number, warning: boolean): WorkspaceTrialView {
 
 beforeEach(() => {
   h.enabled = true;
+  h.role = "owner";
   h.trial = { kind: "none" };
   h.calls = [];
 });
@@ -87,6 +92,29 @@ describe("TrialStatus", () => {
     h.trial = { kind: "ended", plan: "business", endsAt: 0, recent: false, confirmed: true, settledAt: 70_000, settled: true };
     renderStatus();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shows a member the Free plan without asking them to upgrade", () => {
+    h.role = "member";
+    h.trial = { kind: "ended", plan: "business", endsAt: 0, recent: true, confirmed: true, settledAt: 70_000, settled: true };
+    renderStatus();
+
+    const link = screen.getByRole("link", {
+      name: "The Business trial has ended and this workspace is on Free. Open Billing to see the plan.",
+    });
+    expect(link).toHaveTextContent("Free");
+    expect(link).not.toHaveTextContent("Upgrade");
+  });
+
+  it("does not read the trial for a guest or before the role is known", () => {
+    h.role = "guest";
+    const { unmount } = renderStatus();
+    expect(h.calls.at(-1)).toEqual({ wsId: "ws-1", enabled: false });
+    unmount();
+
+    h.role = null;
+    renderStatus();
+    expect(h.calls.at(-1)).toEqual({ wsId: "ws-1", enabled: false });
   });
 
   it("says the trial is ending, not that the workspace is on Free, until Cloud confirms", () => {

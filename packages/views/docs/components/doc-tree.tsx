@@ -1,5 +1,11 @@
 "use client";
-import { useMemo, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useMemo,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -66,6 +72,7 @@ import {
   panelRowStateClass,
 } from "../../layout/panel-nav";
 import { TREE_ROW_BUTTON_CLASS } from "../../layout/panels/sidebar-tree";
+import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import { useCanDeleteDoc } from "./use-can-delete-doc";
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
@@ -74,11 +81,28 @@ type Item =
   | { kind: "doc"; item: DocSummary }
   | { kind: "folder"; item: DocFolder };
 
-/** A row's actions show on hover or focus, as on the other panels' rows. */
+/** A new folder under `parentId`, or a rename of `target`. */
+export type DocNameForm = {
+  kind: "doc" | "folder";
+  parentId: string | null;
+  target?: Item;
+};
+
+type RowMenu = ReturnType<typeof useRowMenu>;
+
 const ROW_ACTION_CLASS = cn(
   TREE_ROW_BUTTON_CLASS,
-  "text-muted-foreground opacity-0 group-hover/row:opacity-100 data-popup-open:bg-surface-selected data-popup-open:text-foreground data-popup-open:opacity-100 disabled:pointer-events-none [@media(pointer:coarse)]:opacity-100",
+  "text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground disabled:pointer-events-none",
 );
+
+/** A row's actions show on hover, keyboard focus or while their menu is open.
+ *  At rest they take no space, so the title runs to the row's end. */
+const ROW_ACTIONS_CLASS =
+  "hidden shrink-0 items-center gap-0.5 group-hover/row:flex group-has-[:focus-visible]/row:flex group-data-menu-open/row:flex [@media(pointer:coarse)]:flex";
+
+/** Marks the row a right-click menu is open on. */
+const ROW_MENU_OPEN_CLASS =
+  "data-menu-open:bg-nav-item-hover data-menu-open:text-nav-item-hover-foreground";
 
 /** Folders a folder cannot move into: itself and everything beneath it. */
 export function folderAndDescendants(
@@ -183,40 +207,13 @@ export function DeleteDocDialog({
   );
 }
 
-export function DocTree() {
+// A new doc opens straight away, untitled; its page puts the caret in the
+// title, so naming it is just typing.
+export function useNewDoc() {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
-  const wsId = useWorkspaceId();
-  const { pathname, push } = useNavigation();
-  const tree = useQuery(docTreeOptions(wsId));
-  const prefetchDoc = usePrefetchDoc();
-  useWarmDocPage(tree.data?.docs[0]?.id);
+  const { push } = useNavigation();
   const createDoc = useCreateDoc();
-  const createFolder = useCreateDocFolder();
-  const renameFolder = useRenameDocFolder();
-  const updateDoc = useUpdateDoc();
-  const moveDoc = useMoveDoc();
-  const moveFolder = useMoveDocFolder();
-  const [dragged, setDragged] = useState<Item | null>(null);
-  // `undefined`: no drop target; `null`: the top level; otherwise a folder id.
-  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
-  const folders = useMemo(() => tree.data?.folders ?? [], [tree.data]);
-  const [form, setForm] = useState<{
-    kind: "doc" | "folder";
-    parentId: string | null;
-    target?: Item;
-  } | null>(null);
-  const [name, setName] = useState("");
-  const [moving, setMoving] = useState<MoveTarget | null>(null);
-  const [deleting, setDeleting] = useState<Item | null>(null);
-  const canDelete = useCanDeleteDoc();
-  const pending =
-    createDoc.isPending ||
-    createFolder.isPending ||
-    renameFolder.isPending ||
-    updateDoc.isPending;
-  // A new doc opens straight away, untitled; its page puts the caret in the
-  // title, so naming it is just typing.
   const newDoc = async (folderId: string | null) => {
     try {
       const doc = await createDoc.mutateAsync({ title: "", folderId });
@@ -227,6 +224,122 @@ export function DocTree() {
       );
     }
   };
+  return { newDoc, pending: createDoc.isPending };
+}
+
+export function DocNameDialog({
+  form,
+  onClose,
+}: {
+  form: DocNameForm | null;
+  onClose: () => void;
+}) {
+  const { t } = useT("docs");
+  const createFolder = useCreateDocFolder();
+  const renameFolder = useRenameDocFolder();
+  const updateDoc = useUpdateDoc();
+  const [name, setName] = useState("");
+  const [openedFor, setOpenedFor] = useState(form);
+  if (form !== openedFor) {
+    setOpenedFor(form);
+    if (form) setName(form.target?.item.title ?? "");
+  }
+  const pending =
+    createFolder.isPending || renameFolder.isPending || updateDoc.isPending;
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form || !name.trim()) return;
+    try {
+      if (form.target?.kind === "doc")
+        await updateDoc.mutateAsync({
+          id: form.target.item.id,
+          title: name.trim(),
+          baseRevision: form.target.item.revision,
+        });
+      else if (form.target?.kind === "folder")
+        await renameFolder.mutateAsync({
+          id: form.target.item.id,
+          title: name.trim(),
+        });
+      else
+        await createFolder.mutateAsync({
+          title: name.trim(),
+          parentId: form.parentId,
+        });
+      onClose();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t(($) => $.errors.save),
+      );
+    }
+  };
+  return (
+    <Dialog
+      open={!!form}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <DialogContent>
+        <form onSubmit={submit}>
+          <DialogHeader>
+            <DialogTitle>
+              {form?.target
+                ? t(($) => $.actions.rename)
+                : form?.kind === "folder"
+                  ? t(($) => $.actions.new_folder)
+                  : t(($) => $.actions.new_doc)}
+            </DialogTitle>
+          </DialogHeader>
+          <label className="my-4 block text-body">
+            {t(($) => $.editor.title_label)}
+            <Input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={form?.kind === "folder" ? 200 : 300}
+            />
+          </label>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onClose}
+            >
+              {t(($) => $.actions.cancel)}
+            </Button>
+            <Button type="submit" disabled={pending || !name.trim()}>
+              {form?.target
+                ? t(($) => $.actions.rename)
+                : t(($) => $.actions.new)}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DocTree() {
+  const { t } = useT("docs");
+  const p = useWorkspacePaths();
+  const wsId = useWorkspaceId();
+  const { pathname } = useNavigation();
+  const tree = useQuery(docTreeOptions(wsId));
+  const prefetchDoc = usePrefetchDoc();
+  useWarmDocPage(tree.data?.docs[0]?.id);
+  const { newDoc, pending: creatingDoc } = useNewDoc();
+  const moveDoc = useMoveDoc();
+  const moveFolder = useMoveDocFolder();
+  const [dragged, setDragged] = useState<Item | null>(null);
+  // `undefined`: no drop target; `null`: the top level; otherwise a folder id.
+  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
+  const folders = useMemo(() => tree.data?.folders ?? [], [tree.data]);
+  const [form, setForm] = useState<DocNameForm | null>(null);
+  const [moving, setMoving] = useState<MoveTarget | null>(null);
+  const [deleting, setDeleting] = useState<Item | null>(null);
+  const canDelete = useCanDeleteDoc();
   const dragProps = (item: Item) => ({
     draggable: true,
     onDragStart: (event: DragEvent) => {
@@ -288,39 +401,10 @@ export function DocTree() {
     kind: "doc" | "folder",
     parentId: string | null,
     target?: Item,
-  ) => {
-    setName(target?.item.title ?? "");
-    setForm({ kind, parentId, target });
-  };
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!form || !name.trim()) return;
-    try {
-      if (form.target?.kind === "doc")
-        await updateDoc.mutateAsync({
-          id: form.target.item.id,
-          title: name.trim(),
-          baseRevision: form.target.item.revision,
-        });
-      else if (form.target?.kind === "folder")
-        await renameFolder.mutateAsync({
-          id: form.target.item.id,
-          title: name.trim(),
-        });
-      else
-        await createFolder.mutateAsync({
-          title: name.trim(),
-          parentId: form.parentId,
-        });
-      setForm(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t(($) => $.errors.save),
-      );
-    }
-  };
-  const menu = (target: Item) => (
-    <DropdownMenu>
+  ) => setForm({ kind, parentId, target });
+  // Right-click opens the same menu at the cursor.
+  const menu = (target: Item, rowMenu: RowMenu) => (
+    <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
       <DropdownMenuTrigger
         render={
           <button
@@ -332,7 +416,10 @@ export function DocTree() {
       >
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align={rowMenu.menu.point ? "start" : "end"}
+        anchor={rowMenu.anchor}
+      >
         {target.kind === "folder" && (
           <>
             <DropdownMenuItem onClick={() => void newDoc(target.item.id)}>
@@ -375,6 +462,9 @@ export function DocTree() {
       </DropdownMenuContent>
     </DropdownMenu>
   );
+  const isEmptyFolder = (id: string) =>
+    !folders.some((f) => f.parentId === id) &&
+    !tree.data?.docs.some((d) => d.folderId === id);
   // Nested rows hang off a connector on the folder icon's centre line
   // (`ml-5`), with their icons on the folder's label column: 1px border + 5px
   // + the row's 12px padding reaches the folder row's 12px + 16px icon + 10px
@@ -394,57 +484,46 @@ export function DocTree() {
             isDropTarget={dropTarget === folder.id}
             dragProps={dragProps({ kind: "folder", item: folder })}
             dropProps={dropProps(folder.id)}
-            actions={
+            actions={(rowMenu) => (
               <>
                 <button
                   type="button"
                   aria-label={t(($) => $.tree.new_doc_in, { title: folder.title })}
                   title={t(($) => $.actions.new_doc)}
                   className={ROW_ACTION_CLASS}
-                  disabled={createDoc.isPending}
+                  disabled={creatingDoc}
                   onClick={() => void newDoc(folder.id)}
                 >
                   <Plus className="size-3.5" />
                 </button>
-                {menu({ kind: "folder", item: folder })}
+                {menu({ kind: "folder", item: folder }, rowMenu)}
               </>
-            }
+            )}
           >
-            {branch(folder.id, new Set([...ancestors, folder.id]))}
+            {isEmptyFolder(folder.id) ? (
+              <p className={cn(PANEL_ROW_CLASS, "text-caption text-faint-foreground")}>
+                {t(($) => $.tree.empty_folder)}
+              </p>
+            ) : (
+              branch(folder.id, new Set([...ancestors, folder.id]))
+            )}
           </DocFolderItem>
         ))}
       {tree.data?.docs
         .filter((d) => d.folderId === parent)
         .map((doc) => {
           const active = pathname === p.docDetail(doc.id);
-          const title = doc.title || t(($) => $.untitled);
           return (
-            <li
+            <DocItem
               key={doc.id}
-              {...dragProps({ kind: "doc", item: doc })}
-              {...dropProps(doc.folderId)}
-              {...panelRowAnchor(active)}
-              className={cn(
-                PANEL_ROW_CLASS,
-                panelRowStateClass(active),
-                "group/row relative",
-              )}
-            >
-              <FileText className="size-4 shrink-0" />
-              <TruncatedTooltip content={title} side="right">
-                {/* Stretched over the row, under its actions, so the whole
-                    row opens the doc. */}
-                <AppLink
-                  href={p.docDetail(doc.id)}
-                  aria-current={active ? "page" : undefined}
-                  {...prefetchDoc(doc.id)}
-                  className="min-w-0 flex-1 truncate outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
-                >
-                  {title}
-                </AppLink>
-              </TruncatedTooltip>
-              {menu({ kind: "doc", item: doc })}
-            </li>
+              href={p.docDetail(doc.id)}
+              title={doc.title || t(($) => $.untitled)}
+              active={active}
+              dragProps={dragProps({ kind: "doc", item: doc })}
+              dropProps={dropProps(doc.folderId)}
+              linkProps={prefetchDoc(doc.id)}
+              actions={(rowMenu) => menu({ kind: "doc", item: doc }, rowMenu)}
+            />
           );
         })}
     </PanelList>
@@ -510,50 +589,7 @@ export function DocTree() {
           )}
         </div>
       </PanelBody>
-      <Dialog
-        open={!!form}
-        onOpenChange={(open) => {
-          if (!open && !pending) setForm(null);
-        }}
-      >
-        <DialogContent>
-          <form onSubmit={submit}>
-            <DialogHeader>
-              <DialogTitle>
-                {form?.target
-                  ? t(($) => $.actions.rename)
-                  : form?.kind === "folder"
-                    ? t(($) => $.actions.new_folder)
-                    : t(($) => $.actions.new_doc)}
-              </DialogTitle>
-            </DialogHeader>
-            <label className="my-4 block text-body">
-              {t(($) => $.editor.title_label)}
-              <Input
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={form?.kind === "folder" ? 200 : 300}
-              />
-            </label>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setForm(null)}
-              >
-                {t(($) => $.actions.cancel)}
-              </Button>
-              <Button type="submit" disabled={pending || !name.trim()}>
-                {form?.target
-                  ? t(($) => $.actions.rename)
-                  : t(($) => $.actions.new)}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <DocNameDialog form={form} onClose={() => setForm(null)} />
       <MoveDialog
         target={moving}
         onOpenChange={(open) => {
@@ -567,6 +603,62 @@ export function DocTree() {
         }}
       />
     </>
+  );
+}
+
+function openRowMenu(rowMenu: RowMenu) {
+  return (event: MouseEvent) => {
+    if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
+  };
+}
+
+function DocItem({
+  href,
+  title,
+  active,
+  dragProps,
+  dropProps,
+  linkProps,
+  actions,
+}: {
+  href: string;
+  title: string;
+  active: boolean;
+  dragProps: Record<string, unknown>;
+  dropProps: Record<string, unknown>;
+  linkProps: Record<string, unknown>;
+  actions: (rowMenu: RowMenu) => ReactNode;
+}) {
+  const rowMenu = useRowMenu();
+  return (
+    <li
+      {...dragProps}
+      {...dropProps}
+      {...panelRowAnchor(active)}
+      data-menu-open={rowMenu.menu.open ? "" : undefined}
+      onContextMenu={openRowMenu(rowMenu)}
+      className={cn(
+        PANEL_ROW_CLASS,
+        panelRowStateClass(active),
+        !active && ROW_MENU_OPEN_CLASS,
+        "group/row relative",
+      )}
+    >
+      <FileText className="size-4 shrink-0" />
+      <TruncatedTooltip content={title} side="right">
+        {/* Stretched over the row, under its actions, so the whole
+            row opens the doc. */}
+        <AppLink
+          href={href}
+          aria-current={active ? "page" : undefined}
+          {...linkProps}
+          className="min-w-0 flex-1 truncate outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
+        >
+          {title}
+        </AppLink>
+      </TruncatedTooltip>
+      <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
+    </li>
   );
 }
 
@@ -584,10 +676,11 @@ function DocFolderItem({
   isDropTarget: boolean;
   dragProps: Record<string, unknown>;
   dropProps: Record<string, unknown>;
-  actions: ReactNode;
+  actions: (rowMenu: RowMenu) => ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
+  const rowMenu = useRowMenu();
 
   return (
     <Collapsible open={open} render={<li />}>
@@ -595,9 +688,12 @@ function DocFolderItem({
         data-doc-folder={folderId}
         {...dragProps}
         {...dropProps}
+        data-menu-open={rowMenu.menu.open ? "" : undefined}
+        onContextMenu={openRowMenu(rowMenu)}
         className={cn(
           PANEL_ROW_CLASS,
           panelRowStateClass(false),
+          ROW_MENU_OPEN_CLASS,
           "group/row relative transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
           isDropTarget && "bg-nav-item-hover ring-1 ring-ring",
         )}
@@ -622,7 +718,7 @@ function DocFolderItem({
             {title}
           </button>
         </TruncatedTooltip>
-        {actions}
+        <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
       </div>
       <CollapsibleContent>
         <div
