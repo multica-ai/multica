@@ -164,6 +164,11 @@ type PatcherQueries interface {
 	ListAttachmentsByChatMessage(ctx context.Context, arg db.ListAttachmentsByChatMessageParams) ([]db.Attachment, error)
 }
 
+type outboundProvenanceQueries interface {
+	RecordChannelOutboundMessage(ctx context.Context, arg db.RecordChannelOutboundMessageParams) error
+	SetChatMessageChannelOutboundProvenanceByTask(ctx context.Context, arg db.SetChatMessageChannelOutboundProvenanceByTaskParams) (int64, error)
+}
+
 // CredentialsResolver decrypts an installation's app_secret for the
 // transport layer. *InstallationService satisfies it directly; tests
 // substitute a fake.
@@ -343,6 +348,7 @@ func (p *Patcher) processEvent(ctx context.Context, e events.Event) error {
 		ChatSessionID: chatSessionID,
 		ID:            delivery.BindingID, InstallationID: delivery.InstallationID,
 		ChannelChatID: delivery.ChannelChatID, ChatType: delivery.ChatType, Config: delivery.Config,
+		RouteRevision: delivery.RouteRevision,
 		LastMessageID: delivery.ChannelMessageID, LastThreadID: delivery.ChannelThreadID,
 		LastSenderID: delivery.ChannelSenderID,
 	}
@@ -386,7 +392,7 @@ func (p *Patcher) processEvent(ctx context.Context, e events.Event) error {
 
 	switch e.Type {
 	case protocol.EventChatDone:
-		return p.sendChatReply(ctx, creds, binding, mentionOpenID(binding), inst.WorkspaceID, e.Payload)
+		return p.sendChatReplyWithTask(ctx, creds, binding, taskID, mentionOpenID(binding), inst.WorkspaceID, e.Payload)
 	case protocol.EventTaskFailed:
 		fields, _ := e.Payload.(map[string]any)
 		if retryPending, _ := fields["retry_pending"].(bool); retryPending {
@@ -505,6 +511,11 @@ func mentionOpenID(binding ChatSessionBinding) string {
 // content BEFORE the mention is attached, so a mention can never flip a plain
 // prose answer onto the card path.
 func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentials, binding ChatSessionBinding, mentionOpenID string, workspaceID pgtype.UUID, payload any) error {
+	taskID, _ := util.ParseUUID(chatDoneTaskID(payload))
+	return p.sendChatReplyWithTask(ctx, creds, binding, taskID, mentionOpenID, workspaceID, payload)
+}
+
+func (p *Patcher) sendChatReplyWithTask(ctx context.Context, creds InstallationCredentials, binding ChatSessionBinding, taskID pgtype.UUID, mentionOpenID string, workspaceID pgtype.UUID, payload any) error {
 	content := chatDoneContent(payload)
 	if topicSendWithoutTrigger(binding) {
 		p.cfg.Logger.Warn("lark: no trigger for a topic-isolated session; skipping reply rather than posting it to the parent group",
@@ -559,7 +570,7 @@ func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentia
 	// threading, and files must land in the same conversation the answer
 	// landed in — not in the topic the answer was bounced out of.
 	var used ReplyTarget
-	var cardID string
+	var sentMsgID string
 	send := func(t ReplyTarget) error {
 		if _, owned := ctx.Value(mediaDeliveryContextKey{}).(*mediaDeliveryOwner); owned {
 			// Metadata lookup and reply fallback can outlive a revocation or
@@ -573,7 +584,7 @@ func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentia
 		used = t
 		if markdown {
 			var err error
-			cardID, err = p.client.SendMarkdownCard(ctx, SendMarkdownCardParams{
+			sentMsgID, err = p.client.SendMarkdownCard(ctx, SendMarkdownCardParams{
 				InstallationID: creds,
 				ChatID:         outboundChatID(binding),
 				Markdown:       prependMarkdownMention(mentionOpenID, content),
@@ -581,7 +592,8 @@ func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentia
 			})
 			return err
 		}
-		_, err := p.client.SendTextMessage(ctx, SendTextParams{
+		var err error
+		sentMsgID, err = p.client.SendTextMessage(ctx, SendTextParams{
 			InstallationID: creds,
 			ChatID:         outboundChatID(binding),
 			Text:           prependTextMention(mentionOpenID, content),
@@ -596,12 +608,13 @@ func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentia
 	if err := sendWithReplyFallback(p.cfg.Logger, op, target, send); err != nil {
 		return err
 	}
+	p.recordOutboundReply(ctx, binding, taskID, sentMsgID)
 	if markdown && p.objects != nil && p.media != nil {
-		if cardID == "" {
+		if sentMsgID == "" {
 			return errors.New("lark reply card identity unconfirmed")
 		}
 		ctx = context.WithValue(ctx, mediaReplyCardContextKey{}, &mediaReplyCard{
-			messageID: cardID, markdown: prependMarkdownMention(mentionOpenID, content),
+			messageID: sentMsgID, markdown: prependMarkdownMention(mentionOpenID, content),
 		})
 	}
 
@@ -612,6 +625,55 @@ func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentia
 	// already delivered, so nothing here can fail the reply.
 	handedOff = p.deliverAttachmentsAsync(ctx, creds, binding, used, workspaceID, payload)
 	return nil
+}
+
+// recordOutboundReply persists the Feishu message ID produced by an assistant
+// reply so later inbound quote/topic enrichment can resolve the bot's own
+// interactive cards back to their original Markdown content and attachments.
+// Best-effort: the reply is already delivered to Feishu, so provenance write
+// errors are logged rather than failing delivery.
+func (p *Patcher) recordOutboundReply(ctx context.Context, binding ChatSessionBinding, taskID pgtype.UUID, messageID string) {
+	if messageID == "" || !binding.InstallationID.Valid {
+		return
+	}
+	pq, ok := p.queries.(outboundProvenanceQueries)
+	if !ok {
+		return
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if binding.ID.Valid {
+		if err := pq.RecordChannelOutboundMessage(recordCtx, db.RecordChannelOutboundMessageParams{
+			OutboundInstallationID: binding.InstallationID,
+			OutboundChannelType:    channelTypeFeishu,
+			OutboundMessageID:      messageID,
+			OutboundBindingID:      binding.ID,
+			OutboundRouteRevision:  binding.RouteRevision,
+			OutboundTaskID:         taskID,
+			OutboundKind:           "task_reply",
+		}); err != nil {
+			p.cfg.Logger.Warn("lark patcher: record outbound message failed",
+				"task_id", uuidString(taskID),
+				"message_id", messageID,
+				"error", err,
+			)
+		}
+	}
+	if taskID.Valid {
+		if _, err := pq.SetChatMessageChannelOutboundProvenanceByTask(recordCtx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
+			ChannelType:    pgtype.Text{String: channelTypeFeishu, Valid: true},
+			InstallationID: binding.InstallationID,
+			ChannelChatID:  pgtype.Text{String: string(outboundChatID(binding)), Valid: true},
+			MessageIds:     []string{messageID},
+			TaskID:         taskID,
+		}); err != nil {
+			p.cfg.Logger.Warn("lark patcher: record assistant outbound provenance failed",
+				"task_id", uuidString(taskID),
+				"message_id", messageID,
+				"error", err,
+			)
+		}
+	}
 }
 
 // outboundChatID recovers the real Lark chat id from the chat binding. The

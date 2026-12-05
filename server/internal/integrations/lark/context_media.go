@@ -63,9 +63,35 @@ func contextMediaLabel(kind channel.MsgType) string {
 
 // Collect at rendering time, after topic filtering, deletion checks and forward
 // truncation, so only context actually selected for this turn is downloaded.
-func (e *inboundEnricher) flattenContextMessage(m LarkMessage, media *contextMedia, resourceMessageID string) string {
+func (e *inboundEnricher) flattenContextMessage(m LarkMessage, media *contextMedia, resourceMessageID string, outbound map[string]OutboundReply) string {
 	if m.Deleted {
 		return "[deleted message]"
+	}
+	if m.MessageType == "interactive" {
+		if reply, ok := outbound[m.MessageID]; ok {
+			parts := make([]string, 0, 1+len(reply.Attachments))
+			if reply.Content != "" {
+				parts = append(parts, reply.Content)
+			}
+			for _, att := range reply.Attachments {
+				text := media.marker(larkMediaResource{
+					messageID: reply.ChatMessageID,
+					key:       att.ID,
+					kind:      storedAttachmentKind(att.ContentType, att.Filename),
+					fetchType: storedMediaFetchType,
+					filename:  att.Filename,
+					mimeType:  att.ContentType,
+					sizeBytes: att.SizeBytes,
+				})
+				if att.Filename != "" {
+					text += " (" + att.Filename + ")"
+				}
+				parts = append(parts, text)
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "\n")
+			}
+		}
 	}
 	messageID := m.MessageID
 	// Forwarded child IDs are not valid resource download owners. Feishu

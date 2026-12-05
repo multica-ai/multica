@@ -83,6 +83,7 @@ type ChatSessionBinding struct {
 	// Config carries the real chat id (larkBindingConfig) when ChannelChatID
 	// is a composite "chat:thread" topic-isolation key; "{}" otherwise.
 	Config        []byte
+	RouteRevision int64
 	CreatedAt     pgtype.Timestamptz
 	LastMessageID pgtype.Text
 	LastThreadID  pgtype.Text
@@ -240,6 +241,7 @@ func chatSessionBindingFromRow(row db.ChannelChatSessionBinding) ChatSessionBind
 		ChannelChatID:  row.ChannelChatID,
 		ChatType:       row.ChatType,
 		Config:         row.Config,
+		RouteRevision:  row.RouteRevision,
 		CreatedAt:      row.CreatedAt,
 		LastMessageID:  row.LastMessageID,
 		LastThreadID:   row.LastThreadID,
