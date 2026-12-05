@@ -73,7 +73,7 @@ func TestPreparationHelperProcess(t *testing.T) {
 		key, value, _ := strings.Cut(kv, "=")
 		os.Setenv(key, value)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := NewPreparationHelperLogger(os.Stderr)
 	if err := RunPreparationHelper(os.Stdin, os.Stdout, logger); err != nil {
 		os.Exit(2)
 	}
