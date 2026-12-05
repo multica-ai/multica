@@ -27,6 +27,8 @@ When the scope is clear, assign directly to the matching [agent](/agents).
 
 Creating a squad requires a name and a leader. The squad leader automatically becomes a member; you can then add more members and fill in role descriptions and squad instructions.
 
+In the member list, a smart agent's availability and last runtime activity reflect your personal runtime configuration. Another member may see a different status. Archived agents and active runs take priority; fixed agents continue to use their bound runtime.
+
 ## Execution flow after assignment
 
 When a non-Backlog issue is assigned to a squad, Multica immediately enqueues a run for the **leader agent** (not for every member). The flow then looks like this:

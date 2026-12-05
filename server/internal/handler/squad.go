@@ -724,12 +724,8 @@ func (h *Handler) ListSquadMemberStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Smart-runtime members have no template runtime; resolve their health
-	// through the caller's personal configuration, the same per-viewer
-	// resolution the agent detail page uses.
-	// An absent caller id (internal probes) resolves NULL: the personal
-	// config join misses and smart members read from the template binding,
-	// exactly like the pre-smart behavior.
+	// Scope the SQL projection to the caller; non-working smart members are
+	// resolved through the full personal configuration chain below.
 	viewerUserID := pgtype.UUID{}
 	if raw := requestUserID(r); raw != "" {
 		viewerUserID = parseUUID(raw)
@@ -767,13 +763,6 @@ func (h *Handler) ListSquadMemberStatus(w http.ResponseWriter, r *http.Request) 
 	// Group rows by member_id while preserving the SQL ORDER BY (squad_member
 	// insertion order). One member may appear in multiple rows when they have
 	// more than one active task.
-	// Smart members whose rows carry no runtime health (no template binding,
-	// no persisted personal config) still have the full resolution chain —
-	// recommended match, personal machine fallback. Collect them and resolve
-	// once per member before deriving statuses, so a ready recommendation
-	// with no persisted row does not read offline.
-	unresolvedSmart := make(map[pgtype.UUID]pgtype.UUID)
-
 	type memberAcc struct {
 		response       SquadMemberStatusResponse
 		archived       bool
@@ -805,10 +794,6 @@ func (h *Handler) ListSquadMemberStatus(w http.ResponseWriter, r *http.Request) 
 
 		if row.MemberType != "agent" {
 			continue
-		}
-
-		if !entry.runtimeStatus.Valid && !entry.archived {
-			unresolvedSmart[row.MemberID] = row.MemberID
 		}
 
 		// Keep waiting_local_directory rows available for issue visibility,
@@ -843,36 +828,33 @@ func (h *Handler) ListSquadMemberStatus(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Run the effective-config chain for unresolved smart members: the
-	// resolved runtime's own heartbeat decides idle/unstable/offline.
-	for _, memberUUID := range unresolvedSmart {
-		agent, err := h.Queries.GetAgent(r.Context(), memberUUID)
-		if err != nil {
-			continue
-		}
-		effective, err := service.ResolveEffectiveRuntimeConfig(r.Context(), h.Queries, agent, viewerUserID)
-		if err != nil || !effective.RuntimeID.Valid {
-			continue
-		}
-		rt, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
-			ID:          effective.RuntimeID,
-			WorkspaceID: squad.WorkspaceID,
-		})
-		if err != nil {
-			continue
-		}
-		if entry := acc[uuidToString(memberUUID)]; entry != nil {
-			entry.runtimeStatus = pgtype.Text{String: rt.Status, Valid: true}
-			entry.runtimeSeenAt = rt.LastSeenAt
-		}
-	}
-
 	resp := SquadMemberStatusListResponse{
 		Members: make([]SquadMemberStatusResponse, 0, len(order)),
 	}
 	for _, id := range order {
 		entry := acc[id]
 		if entry.response.MemberType == "agent" {
+			if !entry.archived && !entry.hasWorkingTask {
+				agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+					ID: parseUUID(id), WorkspaceID: squad.WorkspaceID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					writeError(w, http.StatusInternalServerError, "failed to load squad member runtime")
+					return
+				}
+				if err == nil && !agent.ShareRuntime {
+					runtime, err := h.squadMemberPersonalRuntime(r.Context(), agent, viewerUserID)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to resolve squad member runtime")
+						return
+					}
+					entry.runtimeStatus = pgtype.Text{String: runtime.Status, Valid: runtime.ID.Valid}
+					entry.runtimeSeenAt = runtime.LastSeenAt
+					// Waiting tasks may carry dispatch timestamps from an older
+					// machine. Non-working smart presence belongs to this viewer.
+					entry.latestActiveAt = pgtype.Timestamptz{}
+				}
+			}
 			status := deriveSquadMemberStatus(
 				entry.archived,
 				entry.runtimeStatus,
@@ -895,6 +877,31 @@ func (h *Handler) ListSquadMemberStatus(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// Resolve through the same personal configuration contract as agent details.
+// Offline/model errors still identify a machine whose heartbeat can be shown;
+// missing or revoked machines must not fall back to the template binding.
+func (h *Handler) squadMemberPersonalRuntime(ctx context.Context, agent db.Agent, viewerID pgtype.UUID) (db.AgentRuntime, error) {
+	effective, err := h.runtimeConfigResolver().ResolveEffectiveRuntimeConfig(ctx, agent, viewerID)
+	if err != nil {
+		if _, _, resolution := service.RuntimeConfigResolutionFromError(err); !resolution {
+			return db.AgentRuntime{}, err
+		}
+		if !errors.Is(err, service.ErrEffectiveRuntimeMissing) &&
+			!errors.Is(err, service.ErrEffectiveRuntimeUnavailable) &&
+			!errors.Is(err, service.ErrEffectiveRuntimeOffline) &&
+			!errors.Is(err, service.ErrEffectiveRuntimeModelInvalid) &&
+			!errors.Is(err, pgx.ErrNoRows) {
+			return db.AgentRuntime{}, err
+		}
+	}
+	if !effective.RuntimeID.Valid || effective.ResolutionStatus == service.RuntimeConfigResolutionRuntimeUnavailable {
+		return db.AgentRuntime{}, nil
+	}
+	return h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
+		ID: effective.RuntimeID, WorkspaceID: agent.WorkspaceID,
+	})
 }
 
 func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {

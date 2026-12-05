@@ -82,6 +82,7 @@ export function CurrentRuntimeConfigSection({
     currentConfig?.strategy === "custom";
 
   const cacheRuntimeConfigSummary = (summary: AgentRuntimeConfigSummary) => {
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
     queryClient.setQueryData(
       configKey,
       summary,
