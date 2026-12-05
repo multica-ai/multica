@@ -1557,6 +1557,61 @@ func TestGetIssueUsageReportsUsageCoverage(t *testing.T) {
 	}
 }
 
+// A run the provider refused for quota before producing any model output has
+// no usage to lose, so it counts as reported at zero. Runs that produced output,
+// whose log was cleared, or that failed for another reason stay unreported.
+func TestGetIssueUsageCountsQuotaRefusalWithoutOutputAsZeroUsage(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	var agentID, runtimeID string
+	dbfx.QueryRow(t, `
+		SELECT id, runtime_id FROM agent
+		WHERE workspace_id = $1 AND runtime_id IS NOT NULL
+		LIMIT 1
+	`, testWorkspaceID).Scan(&agentID, &runtimeID)
+	issueID := dbfx.Issue(t, "issue usage quota refusal")
+	quotaFailed := testutil.Cols{
+		"issue_id":       issueID,
+		"runtime_id":     runtimeID,
+		"status":         "failed",
+		"failure_reason": "agent_error.provider_quota_limit",
+		"started_at":     testutil.Raw("now() - interval '2 minutes'"),
+		"completed_at":   testutil.Raw("now() - interval '1 minute'"),
+	}
+
+	// Refused before any output: only the provider's error was recorded.
+	refusedTaskID := dbfx.Task(t, agentID, quotaFailed)
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"task_id": refusedTaskID, "seq": 1, "type": "error", "content": "You've hit your usage limit.",
+	})
+	// Hit the quota after the agent had already produced output.
+	workedTaskID := dbfx.Task(t, agentID, quotaFailed)
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"task_id": workedTaskID, "seq": 1, "type": "tool_use", "tool": "Bash",
+	})
+	// An admin cleared the log, so there is no proof nothing was generated.
+	dbfx.Task(t, agentID, quotaFailed, testutil.Cols{"transcript_purged_at": testutil.Raw("now()")})
+	// A different failure with no output: the usage may still be missing.
+	dbfx.Task(t, agentID, quotaFailed, testutil.Cols{"failure_reason": "agent_error.unknown"})
+
+	req := newRequest("GET", "/api/issues/"+issueID+"/usage", nil)
+	req = withURLParam(req, "id", issueID)
+	var got struct {
+		TaskCount           int32 `json:"task_count"`
+		TerminalTaskCount   int32 `json:"terminal_task_count"`
+		MeteredTaskCount    int32 `json:"metered_task_count"`
+		UnreportedTaskCount int32 `json:"unreported_task_count"`
+	}
+	testutil.Call(t, testHandler.GetIssueUsage, req).Want(http.StatusOK).JSON(&got)
+
+	if got.TaskCount != 0 || got.TerminalTaskCount != 4 || got.MeteredTaskCount != 1 || got.UnreportedTaskCount != 3 {
+		t.Errorf("coverage = legacy:%d terminal:%d metered:%d unreported:%d, want 0/4/1/3",
+			got.TaskCount, got.TerminalTaskCount, got.MeteredTaskCount, got.UnreportedTaskCount)
+	}
+}
+
 func TestGetDaemonWorkspaceRepos_WithDaemonToken(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

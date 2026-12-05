@@ -85,6 +85,10 @@ ORDER BY tu.task_id, tu.model;
 -- Keep the legacy usage aggregates intact, then report coverage over finite
 -- terminal runs separately. A task_usage row is the durable evidence that a
 -- run reported usage even when every token counter is legitimately zero.
+-- A run the provider refused for quota before any model output is metered at
+-- zero: it generated nothing, so no usage is missing. A cleared log cannot
+-- prove that, so such a run stays unreported. Same predicate as
+-- ListDashboardAgentRunTime.
 -- Both passes use the existing issue_id / task_id indexes (migrations 035/032).
 WITH usage AS (
     SELECT
@@ -106,6 +110,14 @@ WITH usage AS (
         COUNT(*)::int AS terminal_task_count,
         COUNT(*) FILTER (WHERE EXISTS (
             SELECT 1 FROM task_usage tu WHERE tu.task_id = atq.id
+        ) OR (
+            atq.failure_reason = 'agent_error.provider_quota_limit'
+            AND atq.transcript_purged_at IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM task_message tm
+                WHERE tm.task_id = atq.id
+                  AND tm.type IN ('text', 'thinking', 'tool_use', 'tool_result')
+            )
         ))::int AS metered_task_count
     FROM agent_task_queue atq
     WHERE atq.issue_id = $1
@@ -296,6 +308,11 @@ ORDER BY DATE(atq.completed_at AT TIME ZONE sqlc.arg('tz')::text) DESC;
 -- See ListDashboardRunTimeDaily for why 'cancelled' belongs in the filter.
 -- metered_task_count uses task_usage row existence, not token totals, so a
 -- provider-reported zero stays distinct from a run that reported nothing.
+-- The one run with no row it counts is a provider quota refusal that produced
+-- no model output (text, thinking or tool messages) and whose log was never
+-- cleared: nothing was generated, so its usage is a known zero rather than
+-- missing. Keep the predicate in step with ListDashboardSquadRunTime and
+-- GetIssueUsageSummary.
 --
 -- No date bucketing, so no @tz — but @since is the viewer's local
 -- start-of-day for the EXACT N-day window (parseExactSinceParamInTZ), so the
@@ -311,6 +328,14 @@ SELECT
     COUNT(*)::int AS task_count,
     COUNT(*) FILTER (WHERE EXISTS (
         SELECT 1 FROM task_usage tu WHERE tu.task_id = atq.id
+    ) OR (
+        atq.failure_reason = 'agent_error.provider_quota_limit'
+        AND atq.transcript_purged_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM task_message tm
+            WHERE tm.task_id = atq.id
+              AND tm.type IN ('text', 'thinking', 'tool_use', 'tool_result')
+        )
     ))::int AS metered_task_count,
     COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
     COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count
@@ -344,6 +369,14 @@ SELECT
     COUNT(*)::int AS task_count,
     COUNT(*) FILTER (WHERE EXISTS (
         SELECT 1 FROM task_usage tu WHERE tu.task_id = atq.id
+    ) OR (
+        atq.failure_reason = 'agent_error.provider_quota_limit'
+        AND atq.transcript_purged_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM task_message tm
+            WHERE tm.task_id = atq.id
+              AND tm.type IN ('text', 'thinking', 'tool_use', 'tool_result')
+        )
     ))::int AS metered_task_count,
     COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
     COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count
