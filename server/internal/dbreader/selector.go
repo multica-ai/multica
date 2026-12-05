@@ -48,6 +48,8 @@ var (
 	BusinessTaskMessages             = Business{label: "task_messages"}
 	BusinessIssueBlockers            = Business{label: "issue_blockers"}
 	BusinessInboxUnreadSummary       = Business{label: "inbox_unread_summary"}
+	BusinessWorkingAgents            = Business{label: "working_agents"}
+	BusinessAgentTaskSnapshot        = Business{label: "agent_task_snapshot"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
