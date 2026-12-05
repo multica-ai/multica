@@ -188,16 +188,16 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			probe.SuppressActiveSelfAssignment(issue.AssigneeID) {
 			return declineRun(dispatch.ReasonAlreadyActive)
 		}
-		// A step entered under the agent's own run queues behind it; one
-		// already queued covers the new step too.
-		if (source == RunSourceStatus || in.EnteredHandoffStep) && s.hasPendingRun(ctx, issue.ID, issue.AssigneeID) {
+		// Workflow handoff admission checks and rebinds a queued run when it writes the queue.
+		if source == RunSourceStatus && !in.EnteredHandoffStep && s.hasPendingRun(ctx, issue.ID, issue.AssigneeID) {
 			return declineRun(dispatch.ReasonCoalesced)
 		}
 		return IssueRunTrigger{
-			IssueID:      issue.ID,
-			AgentID:      issue.AssigneeID,
-			AssigneeType: "agent",
-			Source:       source,
+			IssueID:         issue.ID,
+			AgentID:         issue.AssigneeID,
+			AssigneeType:    "agent",
+			Source:          source,
+			WorkflowHandoff: in.EnteredHandoffStep,
 		}, true
 
 	case "squad":
