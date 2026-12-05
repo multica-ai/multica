@@ -11,6 +11,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteRunFileChangesForTask = `-- name: DeleteRunFileChangesForTask :execrows
+DELETE FROM run_file_change WHERE task_id = $1
+`
+
+// Clearing a run's log deletes its file changes too: the manifest names the
+// files and directory-root bodies are tool output.
+func (q *Queries) DeleteRunFileChangesForTask(ctx context.Context, taskID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRunFileChangesForTask, taskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getRunFileChangeBody = `-- name: GetRunFileChangeBody :one
 SELECT (bodies -> $3::text)::jsonb AS body FROM run_file_change
 WHERE workspace_id = $1 AND task_id = $2
@@ -43,6 +57,20 @@ func (q *Queries) GetRunFileChanges(ctx context.Context, arg GetRunFileChangesPa
 	var manifest []byte
 	err := row.Scan(&manifest)
 	return manifest, err
+}
+
+const lockTaskForRunFileChanges = `-- name: LockTaskForRunFileChanges :one
+SELECT transcript_purged_at FROM agent_task_queue WHERE id = $1 FOR SHARE
+`
+
+// Held by an upload through its commit. Clearing a run's log updates this row,
+// so the two serialize: an upload that locks first commits before the clear
+// deletes its row, and one that locks second sees the clear and drops itself.
+func (q *Queries) LockTaskForRunFileChanges(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lockTaskForRunFileChanges, id)
+	var transcript_purged_at pgtype.Timestamptz
+	err := row.Scan(&transcript_purged_at)
+	return transcript_purged_at, err
 }
 
 const lockWorkspaceForRunFileChanges = `-- name: LockWorkspaceForRunFileChanges :one

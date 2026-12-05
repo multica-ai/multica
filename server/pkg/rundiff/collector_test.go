@@ -2,6 +2,7 @@ package rundiff
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -797,5 +798,30 @@ func TestCollectorCapturesSameSizeEditsWithRacyIndex(t *testing.T) {
 	info, err := os.Stat(index)
 	if err != nil || !info.ModTime().Equal(stamp) {
 		t.Fatalf("collector changed the real index timestamp: %v", err)
+	}
+}
+
+// A secret the agent wrote base64-encoded (`cat .env | base64 > dump.txt`)
+// reaches the captured body through the same redact.Text pipeline as the run
+// log, so the file is flagged redacted and the encoded token is not served.
+func TestCollectorRedactsBase64EncodedSecrets(t *testing.T) {
+	// Assembled at run time so secret scanners do not flag this file.
+	env := "APP_ENV=production\nOPENAI_API_KEY=" + strings.Join([]string{"sk-", "proj", "AbCdEfGhIjKlMnOpQrStUvWx"}, "") + "\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(env))
+	dirRoot := t.TempDir()
+	put(t, dirRoot, "keep.txt", "unchanged\n")
+	c := New(dirRoot)
+	c.Start(context.Background())
+	put(t, dirRoot, "dump.txt", "$ cat .env | base64\n"+encoded+"\n")
+	out := c.Finish(context.Background())
+	if len(out.Files) != 1 {
+		t.Fatalf("files = %+v", out.Files)
+	}
+	f := out.Files[0]
+	if f.Path != "dump.txt" || f.BodyStatus != "redacted" {
+		t.Fatalf("encoded secret not flagged redacted: %+v", f)
+	}
+	if f.After == nil || strings.Contains(*f.After, encoded) {
+		t.Fatalf("encoded secret survived capture: %v", f.After)
 	}
 }

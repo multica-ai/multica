@@ -93,6 +93,25 @@ type Collection struct {
 	// means the collection predates integrity digests and nothing is checked.
 	Digest        string `json:"digest,omitempty"`
 	DigestVersion int    `json:"digest_version,omitempty"`
+	// DetailsHidden marks the restricted view: the agent restricts tool
+	// details and the viewer is not allowed them, so only the counts remain.
+	DetailsHidden bool `json:"details_hidden,omitempty"`
+}
+
+// WithoutDetails is the collection as a viewer who may not read tool details
+// sees it: status, file count and line totals, with no roots, paths, per-file
+// data, cursor or digest.
+func (c Collection) WithoutDetails() Collection {
+	out := Empty(c.CollectionID, c.Status, c.Reason)
+	out.SchemaVersion = c.SchemaVersion
+	out.Scope = c.Scope
+	out.FilesTotal = c.FilesTotal
+	out.TotalsComplete = c.TotalsComplete
+	out.InsertionsTotal = c.InsertionsTotal
+	out.DeletionsTotal = c.DeletionsTotal
+	out.StatsComplete = c.StatsComplete
+	out.DetailsHidden = true
+	return out
 }
 
 func Empty(id, status, reason string) Collection {
