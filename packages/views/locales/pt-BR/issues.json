@@ -827,7 +827,9 @@
     "actions_label": "Ações do comentário",
     "create_issue_from_selection": "Criar subtarefa a partir da seleção",
     "guest_placeholder": "Responder... você pode mencionar membros com @",
-    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles"
+    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles",
+    "trigger_blocked_issue_agent_consecutive_failures": "Execuções automáticas pausadas após três falhas consecutivas. Para retomar, inicie uma execução manual e deixe-a terminar com sucesso.",
+    "trigger_blocked_short_issue_agent_consecutive_failures": "Execuções automáticas pausadas"
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
