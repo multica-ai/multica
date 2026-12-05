@@ -209,13 +209,19 @@ func memberHitsInvocationTargets(targets []db.AgentInvocationTarget, userID stri
 // everything; a regular member sees a public_to agent only when on its
 // allow-list, and never sees other members' private agents.
 func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
+	return memberMayViewAgent(agent.OwnerID, agent.PermissionMode, targets, userID, role)
+}
+
+// memberMayViewAgent is memberAllowedToViewAgent over the only agent columns it
+// reads, for callers that load ListAgentVisibilityRows instead of full rows.
+func memberMayViewAgent(ownerID pgtype.UUID, permissionMode string, targets []db.AgentInvocationTarget, userID, role string) bool {
 	if roleAllowed(role, "owner", "admin") {
 		return true
 	}
-	if uuidToString(agent.OwnerID) == userID {
+	if uuidToString(ownerID) == userID {
 		return true
 	}
-	if agent.PermissionMode != "public_to" {
+	if permissionMode != "public_to" {
 		return false
 	}
 	return memberHitsInvocationTargets(targets, userID)
@@ -365,24 +371,54 @@ func (h *Handler) accessibleAgentIDs(ctx context.Context, workspaceID, actorType
 	if err != nil {
 		return nil, false
 	}
-	agents, err := h.Queries.ListAllAgents(ctx, wsUUID)
+	access, err := h.agentAccess(ctx, wsUUID, actorType, actorID, role)
 	if err != nil {
 		return nil, false
 	}
-	targetsByAgent, ok := h.loadInvocationTargetsByAgent(ctx, agents)
-	if !ok {
-		return nil, false
+	return access.visible, true
+}
+
+// workspaceAgentAccess is one actor's view of a workspace's user agents,
+// archived included.
+type workspaceAgentAccess struct {
+	all     map[string]struct{}
+	visible map[string]struct{}
+}
+
+// agentAccess resolves which of the workspace's user agents the actor may see.
+// Agent actors and workspace owner/admin see all of them, so only a plain
+// member's answer reads invocation targets.
+func (h *Handler) agentAccess(ctx context.Context, workspaceID pgtype.UUID, actorType, actorID, role string) (workspaceAgentAccess, error) {
+	judge := actorType == "member" && !roleAllowed(role, "owner", "admin")
+	agents, err := h.Queries.ListAgentVisibilityRows(ctx, workspaceID)
+	if err != nil {
+		return workspaceAgentAccess{}, err
 	}
-	allowed := make(map[string]struct{}, len(agents))
-	for _, a := range agents {
-		if actorType == "member" {
-			if !memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
-				continue
+	var targetsByAgent map[string][]db.AgentInvocationTarget
+	if judge {
+		// Targets only decide visibility for a public_to agent.
+		ids := make([]pgtype.UUID, 0, len(agents))
+		for _, a := range agents {
+			if a.PermissionMode == "public_to" {
+				ids = append(ids, a.ID)
 			}
 		}
-		allowed[uuidToString(a.ID)] = struct{}{}
+		if targetsByAgent, err = invocationTargetsByAgent(ctx, h.Queries, ids); err != nil {
+			return workspaceAgentAccess{}, err
+		}
 	}
-	return allowed, true
+	access := workspaceAgentAccess{
+		all:     make(map[string]struct{}, len(agents)),
+		visible: make(map[string]struct{}, len(agents)),
+	}
+	for _, a := range agents {
+		id := uuidToString(a.ID)
+		access.all[id] = struct{}{}
+		if !judge || memberMayViewAgent(a.OwnerID, a.PermissionMode, targetsByAgent[id], actorID, role) {
+			access.visible[id] = struct{}{}
+		}
+	}
+	return access, nil
 }
 
 // restrictedAgentIDs returns the ids of agents that EXIST in the workspace but
@@ -452,19 +488,24 @@ func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.
 	for _, a := range agents {
 		ids = append(ids, a.ID)
 	}
-	out := make(map[string][]db.AgentInvocationTarget, len(agents))
+	out, err := invocationTargetsByAgent(ctx, h.Queries, ids)
+	return out, err == nil
+}
+
+func invocationTargetsByAgent(ctx context.Context, q *db.Queries, ids []pgtype.UUID) (map[string][]db.AgentInvocationTarget, error) {
+	out := make(map[string][]db.AgentInvocationTarget, len(ids))
 	if len(ids) == 0 {
-		return out, true
+		return out, nil
 	}
-	rows, err := h.Queries.ListAgentInvocationTargetsByAgentIDs(ctx, ids)
+	rows, err := q.ListAgentInvocationTargetsByAgentIDs(ctx, ids)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	for _, row := range rows {
 		aid := uuidToString(row.AgentID)
 		out[aid] = append(out[aid], row)
 	}
-	return out, true
+	return out, nil
 }
 
 // canEnqueueSquadLeader returns true when the given actor is allowed to

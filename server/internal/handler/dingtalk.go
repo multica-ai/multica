@@ -95,33 +95,11 @@ func (h *Handler) dingtalkAgentVisibility(
 	userID string,
 	member db.Member,
 ) (available map[string]struct{}, visible map[string]struct{}, ok bool) {
-	agents, err := h.Queries.ListAllAgents(ctx, workspaceID)
+	access, err := h.agentAccess(ctx, workspaceID, "member", userID, member.Role)
 	if err != nil {
 		return nil, nil, false
 	}
-	available = make(map[string]struct{}, len(agents))
-	visible = make(map[string]struct{}, len(agents))
-	for _, agent := range agents {
-		agentID := uuidToString(agent.ID)
-		available[agentID] = struct{}{}
-		if roleAllowed(member.Role, "owner", "admin") {
-			visible[agentID] = struct{}{}
-		}
-	}
-	if roleAllowed(member.Role, "owner", "admin") {
-		return available, visible, true
-	}
-	targetsByAgent, loaded := h.loadInvocationTargetsByAgent(ctx, agents)
-	if !loaded {
-		return nil, nil, false
-	}
-	for _, agent := range agents {
-		agentID := uuidToString(agent.ID)
-		if memberAllowedToViewAgent(agent, targetsByAgent[agentID], userID, member.Role) {
-			visible[agentID] = struct{}{}
-		}
-	}
-	return available, visible, true
+	return access.all, access.visible, true
 }
 
 // ListDingTalkInstallations (GET /api/workspaces/{id}/dingtalk/installations) is

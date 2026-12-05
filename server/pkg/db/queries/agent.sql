@@ -8,6 +8,13 @@ SELECT * FROM agent
 WHERE workspace_id = $1 AND kind = 'user'
 ORDER BY created_at ASC;
 
+-- name: ListAgentVisibilityRows :many
+-- The ListAllAgents population (user agents, archived included) with only the
+-- columns an agent visibility check reads. Aggregation and list endpoints run
+-- this check on every request, so it skips the configuration columns.
+SELECT id, owner_id, permission_mode FROM agent
+WHERE workspace_id = $1 AND kind = 'user';
+
 -- name: ListAllAgentsAnyKind :many
 -- Every agent row in the workspace, INCLUDING `kind = 'system'` execution
 -- carriers (agent builder sessions) that ListAllAgents deliberately hides.

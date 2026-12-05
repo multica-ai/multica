@@ -6035,6 +6035,40 @@ func (q *Queries) ListAgentTasks(ctx context.Context, arg ListAgentTasksParams) 
 	return items, nil
 }
 
+const listAgentVisibilityRows = `-- name: ListAgentVisibilityRows :many
+SELECT id, owner_id, permission_mode FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+`
+
+type ListAgentVisibilityRowsRow struct {
+	ID             pgtype.UUID `json:"id"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+	PermissionMode string      `json:"permission_mode"`
+}
+
+// The ListAllAgents population (user agents, archived included) with only the
+// columns an agent visibility check reads. Aggregation and list endpoints run
+// this check on every request, so it skips the configuration columns.
+func (q *Queries) ListAgentVisibilityRows(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentVisibilityRowsRow, error) {
+	rows, err := q.db.Query(ctx, listAgentVisibilityRows, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentVisibilityRowsRow{}
+	for rows.Next() {
+		var i ListAgentVisibilityRowsRow
+		if err := rows.Scan(&i.ID, &i.OwnerID, &i.PermissionMode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgents = `-- name: ListAgents :many
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
