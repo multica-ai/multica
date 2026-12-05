@@ -279,6 +279,8 @@ import type {
   WecomInstallStatusResponse,
   RedeemWecomBindingTokenResponse,
   TelegramInstallation,
+  TelegramMenuSettings,
+  TelegramMenuConfig,
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
@@ -505,6 +507,8 @@ import {
   EMPTY_LIST_LARK_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE,
   TelegramInstallationSchema,
+  TelegramMenuSettingsSchema,
+  EMPTY_TELEGRAM_MENU_SETTINGS,
   ListTelegramInstallationsResponseSchema,
   RedeemTelegramBindingTokenResponseSchema,
   EMPTY_TELEGRAM_INSTALLATION,
@@ -6731,6 +6735,42 @@ export class ApiClient {
     });
   }
 
+  async getTelegramMenu(
+    workspaceId: string,
+    installationId: string,
+  ): Promise<TelegramMenuSettings> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/telegram/installations/${installationId}/menu`,
+    );
+    return parseWithFallback(
+      raw,
+      TelegramMenuSettingsSchema,
+      EMPTY_TELEGRAM_MENU_SETTINGS,
+      {
+        endpoint:
+          "GET /api/workspaces/:id/telegram/installations/:installationId/menu",
+      },
+    );
+  }
+  async updateTelegramMenu(
+    workspaceId: string,
+    installationId: string,
+    body: { menu?: TelegramMenuConfig | null },
+  ): Promise<TelegramMenuSettings> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/telegram/installations/${installationId}/menu`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+    return parseWithFallback(
+      raw,
+      TelegramMenuSettingsSchema,
+      EMPTY_TELEGRAM_MENU_SETTINGS,
+      {
+        endpoint:
+          "PATCH /api/workspaces/:id/telegram/installations/:installationId/menu",
+      },
+    );
+  }
   async deleteTelegramInstallation(workspaceId: string, installationId: string): Promise<void> {
     await this.fetch(`/api/workspaces/${workspaceId}/telegram/installations/${installationId}`, {
       method: "DELETE",

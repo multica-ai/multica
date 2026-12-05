@@ -63,6 +63,14 @@ func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userI
 func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
 	var empty revocationResult
 	demote := guestProjects != nil
+	var menuCleanup func()
+	if h.TelegramInstall != nil {
+		var err error
+		menuCleanup, err = h.TelegramInstall.MemberMenuCleanup(ctx, workspaceID, userID)
+		if err != nil {
+			slog.WarnContext(ctx, "telegram: command cleanup lookup failed; continuing member removal", "error", err)
+		}
+	}
 
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -398,6 +406,10 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 	limitAdmission.record(ctx)
+	if menuCleanup != nil {
+		menuCleanup()
+	}
+
 	// After commit, like publishRevocation: admins are told about what is
 	// still waiting only once the cancellations are final.
 	if h.ConnectedApps != nil {

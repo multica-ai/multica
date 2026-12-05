@@ -123,6 +123,14 @@ Sans stockage objet, le bot répond aux médias en indiquant qu'ils ne sont pas 
 </Accordion>
 </Accordions>
 
+## Menus privés facultatifs
+
+Les propriétaires et administrateurs ouvrent **Menu privé...** dans le menu de gestion de la carte Telegram, sur la page de l’agent. L’éditeur partagé web/bureau permet de modifier et réordonner pages et boutons. Choisissez des membres déjà associés à ce bot ou tous les membres associés. Les membres non associés sont désactivés ; copiez le lien du bot pour leur expliquer comment s’associer. Un membre sélectionné qui se dissocie reste affiché avec un avertissement et perd l’accès.
+
+L’enregistrement synchronise les commandes dans chaque conversation privée. Association, dissociation et départ de l’espace de travail mettent également les commandes à jour. Le renouvellement du token conserve le menu ; changer de bot synchronise le nouveau bot et tente de nettoyer l’ancien. Si Telegram indique `chat not found`, le premier message privé sur la nouvelle connexion relance la synchronisation. Les échecs sont affichés par membre avec une action de relance, sans file persistante et sans bloquer les messages entrants. Les commandes globales et de groupe restent inchangées.
+
+L’API `GET/PATCH /api/workspaces/{id}/telegram/installations/{installationId}/menu` est réservée aux administrateurs humains. `menu: null` supprime le menu ; l’absence du champ préserve la configuration et PATCH `{}` relance la synchronisation. Les réponses ne contiennent ni token ni identifiant Telegram brut. Les boutons soumettent une requête fixe au nom du membre qui clique, sous les contrôles habituels d’autorisation. Les confirmations métier restent à la charge de l’agent et de ses outils. Aucun aperçu de menu n’est inclus.
+
 ## Gérer les connexions
 
 Ouvrez **Paramètres → Messagerie** pour voir les agents connectés, regroupés par plateforme. Sélectionnez un agent pour ouvrir sa section **Messagerie**. Les propriétaires et administrateurs de l'espace de travail peuvent y déconnecter le bot depuis son menu de gestion. La déconnexion arrête le long polling et les réponses sortantes, mais conserve les conversations Multica et les enregistrements d'audit.

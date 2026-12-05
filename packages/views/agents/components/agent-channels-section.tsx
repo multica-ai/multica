@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 
+import { TelegramMenuDialog } from "./telegram-menu-dialog";
 import { docsLocalePrefix } from "../../common/docs-locale";
 import { ObjectSection, ObjectSectionAction } from "../../layout/object-page";
 import { useT, useTimeAgo } from "../../i18n";
@@ -109,7 +110,8 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
         !installed.some((entry) => entry.channel === id),
     );
   const failed = CHANNEL_INTEGRATIONS.filter((id) => queries[id].isError);
-  const visible = installed.length > 0 || canAdd || failed.length > 0 || weixinExpired;
+  const visible =
+    installed.length > 0 || canAdd || failed.length > 0 || weixinExpired;
   useEffect(() => {
     if (visible && (view === "channels" || view === "integrations"))
       sectionRef.current?.scrollIntoView({ block: "start" });
@@ -198,6 +200,7 @@ function AgentChannelRow({
   const timeAgo = useTimeAgo();
   const { channel, installation } = connection;
   const [confirm, setConfirm] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const groups = useQuery({
     ...dingtalkAgentGroupsOptions(
       installation.workspace_id,
@@ -298,6 +301,14 @@ function AgentChannelRow({
               }
             />
             <DropdownMenuContent align="end">
+              {connection.channel === "telegram" ? (
+                <>
+                  <DropdownMenuItem onClick={() => setMenuOpen(true)}>
+                    {t(($) => $.telegram.menu.menu_item)}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
               {connection.channel === "lark" ? (
                 <>
                   {larkManageHref ? (
@@ -333,6 +344,23 @@ function AgentChannelRow({
           </DropdownMenu>
         ) : null}
       </div>
+      {connection.channel === "telegram" &&
+      (connection.installation.menu_page_count ?? 0) > 0 ? (
+        <p className="mt-2 text-caption text-muted-foreground">
+          {t(($) => $.telegram.menu.summary, {
+            count: connection.installation.menu_page_count ?? 0,
+          })}
+        </p>
+      ) : null}
+      {connection.channel === "telegram" && canManage ? (
+        <TelegramMenuDialog
+          workspaceId={installation.workspace_id}
+          installationId={installation.id}
+          botUsername={connection.installation.bot_username}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+        />
+      ) : null}
       {missingChatPermission && canManage ? (
         <p role="status" className="mt-2 text-caption text-muted-foreground">
           {t(($) => $.dingtalk.bot_permission_tooltip_prefix)}{" "}
