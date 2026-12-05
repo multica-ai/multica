@@ -38,6 +38,7 @@ import { SteerAttachmentNotice } from "./steer-attachment-notice";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
+import { registerReplyFocus } from "./composer-focus";
 
 // Types
 
@@ -159,6 +160,12 @@ function ReplyInput({
     previewContent,
   });
   useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
+  const activateRef = useRef(lazy.activate);
+  activateRef.current = lazy.activate;
+  useEffect(() => (draftKey ? registerReplyFocus(draftKey, () => {
+    activateRef.current();
+    composerRef.current?.scrollIntoView({ block: "center" });
+  }) : undefined), [draftKey]);
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });
