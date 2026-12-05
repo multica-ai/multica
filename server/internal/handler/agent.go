@@ -3468,8 +3468,9 @@ func (h *Handler) ListWorkspaceWorkingAgents(w http.ResponseWriter, r *http.Requ
 			writeProjectAccessError(w, r, workspaceID, err)
 			return
 		}
-		// A missing parent is not hidden; the query below finds nothing.
-		if err == nil && !hidden.CanSeeProject(parentProjectID) {
+		// A parent primary no longer has answers empty too: a lagging replica
+		// can still list its children.
+		if err != nil || !hidden.CanSeeProject(parentProjectID) {
 			writeJSON(w, http.StatusOK, []WorkspaceWorkingAgent{})
 			return
 		}

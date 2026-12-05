@@ -164,3 +164,40 @@ func TestAgentTaskSnapshotDoesNotServePurgedOutputFromLaggingReplica(t *testing.
 		t.Fatalf("snapshot run result=%v transcript_purged_at=%v; want the purged run", tasks[i].Result, tasks[i].TranscriptPurgedAt)
 	}
 }
+
+// A replica that has not replayed the deletion of private issues still returns
+// the work on them. Only issues primary confirms visible are named, and a
+// parent primary no longer has answers empty, so a member who cannot see the
+// project learns nothing about them.
+func TestWorkingAgentsFromLaggingReplicaHideDeletedPrivateIssues(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	f := newPrivateProjectFixture(t)
+	child := dbfx.Issue(t, f.marker+" secret child", testutil.Cols{"project_id": f.projectID, "parent_issue_id": f.secretIssue})
+	agentID := createHandlerTestAgent(t, f.marker+"-deleted-worker", []byte("[]"))
+	for _, issueID := range []string{f.secretIssue, child} {
+		dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id":      issueID,
+			"runtime_id":    handlerTestRuntimeID(t),
+			"status":        "running",
+			"dispatched_at": testutil.Raw("now()"),
+			"started_at":    testutil.Raw("now()"),
+		})
+	}
+
+	replica := beginLaggingReplica(t)
+	dbfx.Exec(t, `DELETE FROM issue WHERE id = ANY($1::uuid[])`, []string{f.secretIssue, child})
+
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	if ids, _ := listWorkingAgentIssues(t, &h, f.outsider, agentID); slices.Contains(ids, f.secretIssue) || slices.Contains(ids, child) {
+		t.Errorf("outsider issue_ids = %v; want neither deleted private issue", ids)
+	}
+	req := asUser(newRequest(http.MethodGet, "/api/working-agents?type=issue&parent="+f.secretIssue, nil), f.outsider)
+	var agents []WorkspaceWorkingAgent
+	testutil.Call(t, h.ListWorkspaceWorkingAgents, req).Want(http.StatusOK).JSON(&agents)
+	if len(agents) != 0 {
+		t.Errorf("outsider working agents under the deleted parent = %+v; want none", agents)
+	}
+}
