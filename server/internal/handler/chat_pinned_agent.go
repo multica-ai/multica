@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -19,19 +21,26 @@ type ChatPinnedAgentResponse struct {
 
 // resolveChatAgentAccess returns the set of agent ids the caller may use, or
 // writes an error and returns ok=false. Mirrors ListChatSessions so pins can't
-// surface or target agents the caller has lost access to.
-func (h *Handler) resolveChatAgentAccess(w http.ResponseWriter, r *http.Request, userID, workspaceID string) (map[string]struct{}, bool) {
+// surface or target agents the caller has lost access to. Listing pins may
+// read the replica; pinning reads primary so an agent created or shared
+// moments ago can be pinned at once.
+func (h *Handler) resolveChatAgentAccess(w http.ResponseWriter, r *http.Request, userID, workspaceID string, consistency dbreader.Consistency) (map[string]struct{}, bool) {
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return nil, false
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	allowed, ok := h.accessibleAgentIDs(r.Context(), workspaceID, actorType, actorID, member.Role)
-	if !ok {
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to resolve agent access")
 		return nil, false
 	}
-	return allowed, true
+	access, err := h.agentAccess(r.Context(), consistency, wsUUID, actorType, actorID, member.Role)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve agent access")
+		return nil, false
+	}
+	return access.visible, true
 }
 
 // ListChatPinnedAgents returns the caller's pinned quick-chat agents, ordered.
@@ -43,7 +52,7 @@ func (h *Handler) ListChatPinnedAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
-	allowed, ok := h.resolveChatAgentAccess(w, r, userID, workspaceID)
+	allowed, ok := h.resolveChatAgentAccess(w, r, userID, workspaceID, dbreader.EventualConsistency)
 	if !ok {
 		return
 	}
@@ -89,7 +98,7 @@ func (h *Handler) PinChatAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowed, ok := h.resolveChatAgentAccess(w, r, userID, workspaceID)
+	allowed, ok := h.resolveChatAgentAccess(w, r, userID, workspaceID, dbreader.StrongConsistency)
 	if !ok {
 		return
 	}

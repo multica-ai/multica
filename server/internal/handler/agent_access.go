@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -366,12 +367,17 @@ func (h *Handler) taskFromRequestHeader(r *http.Request) (db.AgentTaskQueue, boo
 // (run counts, activity histograms, task snapshots) that need to filter out
 // private / non-allow-listed agents the member can't access. Returns nil and
 // false on error.
+//
+// For read endpoints only: the set comes from the read replica when one is
+// configured, so for the replication lag an agent created or shared moments
+// ago can be missing from it and one made private moments ago can remain. A
+// write that checks the set reads primary through agentAccess.
 func (h *Handler) accessibleAgentIDs(ctx context.Context, workspaceID, actorType, actorID, role string) (map[string]struct{}, bool) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return nil, false
 	}
-	access, err := h.agentAccess(ctx, wsUUID, actorType, actorID, role)
+	access, err := h.agentAccess(ctx, dbreader.EventualConsistency, wsUUID, actorType, actorID, role)
 	if err != nil {
 		return nil, false
 	}
@@ -387,38 +393,41 @@ type workspaceAgentAccess struct {
 
 // agentAccess resolves which of the workspace's user agents the actor may see.
 // Agent actors and workspace owner/admin see all of them, so only a plain
-// member's answer reads invocation targets.
-func (h *Handler) agentAccess(ctx context.Context, workspaceID pgtype.UUID, actorType, actorID, role string) (workspaceAgentAccess, error) {
+// member's answer reads invocation targets. Both reads go to the same database.
+func (h *Handler) agentAccess(ctx context.Context, consistency dbreader.Consistency, workspaceID pgtype.UUID, actorType, actorID, role string) (workspaceAgentAccess, error) {
 	judge := actorType == "member" && !roleAllowed(role, "owner", "admin")
-	agents, err := h.Queries.ListAgentVisibilityRows(ctx, workspaceID)
-	if err != nil {
-		return workspaceAgentAccess{}, err
-	}
-	var targetsByAgent map[string][]db.AgentInvocationTarget
-	if judge {
-		// Targets only decide visibility for a public_to agent.
-		ids := make([]pgtype.UUID, 0, len(agents))
-		for _, a := range agents {
-			if a.PermissionMode == "public_to" {
-				ids = append(ids, a.ID)
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentAccess, consistency,
+		func(ctx context.Context, q *db.Queries) (workspaceAgentAccess, error) {
+			agents, err := q.ListAgentVisibilityRows(ctx, workspaceID)
+			if err != nil {
+				return workspaceAgentAccess{}, err
 			}
-		}
-		if targetsByAgent, err = invocationTargetsByAgent(ctx, h.Queries, ids); err != nil {
-			return workspaceAgentAccess{}, err
-		}
-	}
-	access := workspaceAgentAccess{
-		all:     make(map[string]struct{}, len(agents)),
-		visible: make(map[string]struct{}, len(agents)),
-	}
-	for _, a := range agents {
-		id := uuidToString(a.ID)
-		access.all[id] = struct{}{}
-		if !judge || memberMayViewAgent(a.OwnerID, a.PermissionMode, targetsByAgent[id], actorID, role) {
-			access.visible[id] = struct{}{}
-		}
-	}
-	return access, nil
+			var targetsByAgent map[string][]db.AgentInvocationTarget
+			if judge {
+				// Targets only decide visibility for a public_to agent.
+				ids := make([]pgtype.UUID, 0, len(agents))
+				for _, a := range agents {
+					if a.PermissionMode == "public_to" {
+						ids = append(ids, a.ID)
+					}
+				}
+				if targetsByAgent, err = invocationTargetsByAgent(ctx, q, ids); err != nil {
+					return workspaceAgentAccess{}, err
+				}
+			}
+			access := workspaceAgentAccess{
+				all:     make(map[string]struct{}, len(agents)),
+				visible: make(map[string]struct{}, len(agents)),
+			}
+			for _, a := range agents {
+				id := uuidToString(a.ID)
+				access.all[id] = struct{}{}
+				if !judge || memberMayViewAgent(a.OwnerID, a.PermissionMode, targetsByAgent[id], actorID, role) {
+					access.visible[id] = struct{}{}
+				}
+			}
+			return access, nil
+		})
 }
 
 // restrictedAgentIDs returns the ids of agents that EXIST in the workspace but

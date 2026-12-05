@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -88,14 +89,15 @@ func dingtalkInstallationToResponse(row db.ChannelInstallation) DingTalkInstalla
 // dingtalkAgentVisibility resolves the Agent side of the Settings inventory in
 // one batch. The available set distinguishes an orphaned installation from an
 // inaccessible Agent for admins. The visible set enforces the same owner / role
-// / invocation-target rules as the Agent list for ordinary members.
+// / invocation-target rules as the Agent list for ordinary members. Both
+// listings that use it are reads, so it may read the replica.
 func (h *Handler) dingtalkAgentVisibility(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
 	userID string,
 	member db.Member,
 ) (available map[string]struct{}, visible map[string]struct{}, ok bool) {
-	access, err := h.agentAccess(ctx, workspaceID, "member", userID, member.Role)
+	access, err := h.agentAccess(ctx, dbreader.EventualConsistency, workspaceID, "member", userID, member.Role)
 	if err != nil {
 		return nil, nil, false
 	}

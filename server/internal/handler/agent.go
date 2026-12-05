@@ -1238,6 +1238,8 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := requestUserID(r)
 
+	// Stays on primary: clients refetch this list right after their own agent
+	// writes, inside the replication lag, and would get the old rows back.
 	var agents []db.Agent
 	var err error
 	if r.URL.Query().Get("include_archived") == "true" {

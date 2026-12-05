@@ -51,6 +51,7 @@ var (
 	BusinessWorkingAgents            = Business{label: "working_agents"}
 	BusinessWakeupDueScan            = Business{label: "wakeup_due_scan"}
 	BusinessGitHubPRChecksSweep      = Business{label: "github_pr_checks_sweep"}
+	BusinessAgentAccess              = Business{label: "agent_access"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
