@@ -47,6 +47,8 @@
     "save_failed": "保存失败 · 重试",
     "retry": "重试",
     "conflict": "{{name}} 已更新文档。草稿已保留，刷新后继续编辑。",
+    "too_long": "文档最多 {{max}} 个字符，当前 {{actual}} 个。缩短之前，修改不会保存。",
+    "too_long_uncounted": "文档最多 {{max}} 个字符。缩短之前，修改不会保存。",
     "reload": "刷新最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未保存的修改",

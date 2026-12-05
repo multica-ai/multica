@@ -282,7 +282,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
-  const { draft, status, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
+  const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   // The live editor appears once its Tiptap instance exists; until then the
   // static copy stands in, so the body never goes blank.
@@ -445,7 +445,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 </Button>
               ) : status === "saving" || (dirty && status === "saved") ? (
                 t(($) => $.editor.saving)
-              ) : status !== "conflict" ? (
+              ) : status === "saved" ? (
                 t(($) => $.editor.saved)
               ) : null}
             </span>
@@ -526,6 +526,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           >
             {t(($) => $.editor.reload)}
           </Button>
+        </div>
+      )}
+      {solo && status === "too_long" && tooLong && (
+        <div role="alert" className="border-b bg-warning/10 px-6 py-2 text-body">
+          {tooLong.actual === undefined
+            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString() })
+            : t(($) => $.editor.too_long, {
+                max: tooLong.max.toLocaleString(),
+                actual: tooLong.actual.toLocaleString(),
+              })}
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">

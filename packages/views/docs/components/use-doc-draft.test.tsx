@@ -292,6 +292,36 @@ it("retains the draft if the navigation flush conflicts and preserves it when re
   });
 });
 
+it("stops saving a doc refused as too long until the next edit", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  vi.mocked(api.updateDoc).mockRejectedValueOnce(
+    new ApiError("too long", 413, "Payload Too Large", {
+      code: "field_too_long",
+      field: "content",
+      max_chars: 65536,
+      actual_chars: 65600,
+    }),
+  );
+  const view = mount();
+  act(() => view.result.current.change({ content: "Long" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(view.result.current.status).toBe("too_long");
+  expect(view.result.current.tooLong).toEqual({ max: 65536, actual: 65600 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(1);
+
+  act(() => view.result.current.change({ content: "Short" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+  expect(view.result.current.status).toBe("saved");
+});
+
 it("does not flush or resurrect drafts after session cleanup", async () => {
   const view = mount();
   act(() => view.result.current.change({ content: "A's draft" }));

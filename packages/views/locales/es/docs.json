@@ -47,6 +47,8 @@
     "save_failed": "Sin guardar · Reintentar",
     "retry": "Reintentar",
     "conflict": "{{name}} actualizó el documento. Tu borrador se conserva. Recarga para continuar.",
+    "too_long": "Un documento puede tener hasta {{max}} caracteres; este tiene {{actual}}. Los cambios no se guardan hasta que lo acortes.",
+    "too_long_uncounted": "Un documento puede tener hasta {{max}} caracteres. Los cambios no se guardan hasta que acortes este.",
     "reload": "Cargar última versión",
     "draft": "Tu borrador guardado",
     "unsaved_changes": "Cambios sin guardar",
