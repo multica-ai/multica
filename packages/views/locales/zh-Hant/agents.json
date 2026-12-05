@@ -955,6 +955,7 @@
     "context_receipt_instruction_file_bytes": "執行說明檔案：{{size}}",
     "context_receipt_skill_package_bytes": "skill 套件：{{size}}",
     "context_receipt_other_file_bytes": "其他檔案：{{size}}",
+    "trigger_oneshot": "API 請求",
     "tool_details_hidden_value": "已隱藏",
     "tool_details_hidden_title": "工具輸入與輸出已隱藏",
     "tool_details_hidden_body": "只有該 AI 代理的所有者和工作區管理員可以查看。",

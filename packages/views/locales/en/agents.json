@@ -984,6 +984,7 @@
     "context_receipt_instruction_file_bytes": "Instruction files: {{size}}",
     "context_receipt_skill_package_bytes": "Skill packages: {{size}}",
     "context_receipt_other_file_bytes": "Other files: {{size}}",
+    "trigger_oneshot": "API request",
     "tool_details_hidden_value": "Hidden",
     "tool_details_hidden_title": "Tool input and output are hidden",
     "tool_details_hidden_body": "Only this agent's owner and workspace admins can see them.",

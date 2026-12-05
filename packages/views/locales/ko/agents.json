@@ -814,6 +814,7 @@
     "context_receipt_instruction_file_bytes": "지침 파일: {{size}}",
     "context_receipt_skill_package_bytes": "스킬 패키지: {{size}}",
     "context_receipt_other_file_bytes": "기타 파일: {{size}}",
+    "trigger_oneshot": "API 요청",
     "tool_details_hidden_value": "숨김",
     "tool_details_hidden_title": "도구 입력과 출력이 숨겨져 있습니다",
     "tool_details_hidden_body": "이 에이전트의 소유자와 워크스페이스 관리자만 볼 수 있습니다.",
