@@ -58,3 +58,22 @@ export function useChatInputFocus(
 
   return { focusRequest, requestInputFocus };
 }
+
+/**
+ * Remembers which focus request the composer has already handled, so the
+ * nonce handed to ChatInput only stays non-zero while it is pending.
+ *
+ * ChatInput can remount under the same owner (the Chat page flips between
+ * list and conversation when narrow, or crosses the wide/narrow breakpoint).
+ * A fresh composer treats any non-zero nonce as new, so without this it would
+ * replay the last request — e.g. pulling focus on a later `?session=` deep
+ * link. Feed the owner's nonce in and pass both results to ChatInput.
+ */
+export function useFocusRequestAck(request: number): {
+  focusRequest: number;
+  onFocusRequestApplied: (request: number) => void;
+} {
+  const [applied, setApplied] = useState(0);
+  const onFocusRequestApplied = useCallback((n: number) => setApplied(n), []);
+  return { focusRequest: request === applied ? 0 : request, onFocusRequestApplied };
+}

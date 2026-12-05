@@ -500,6 +500,87 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
       expect(onSend).not.toHaveBeenCalled();
     });
 
+    it("holds a focus request until the editor has loaded the chat switched to", () => {
+      // Picking chat B from the history asks for focus. While A's upload pins
+      // A's document, focusing would send the user's next keystrokes into A's
+      // draft — the focus has to wait for B's draft to load.
+      store().activeSessionId = "session-a";
+      store().inputDrafts["session-b"] = "B's own words";
+      const onFocusRequestApplied = vi.fn();
+      const { rerender } = render(element({ onFocusRequestApplied }));
+
+      beginUpload("uploading ![](blob:local-preview)");
+      const focus = (editorInstance.current as { commands: { focus: ReturnType<typeof vi.fn> } })
+        .commands.focus;
+      focus.mockClear();
+
+      store().activeSessionId = "session-b";
+      rerender(element({ focusRequest: 1, onFocusRequestApplied }));
+      expect(focus).not.toHaveBeenCalled();
+      expect(onFocusRequestApplied).not.toHaveBeenCalled();
+
+      finishUpload("uploaded ![](/api/attachments/att-1/download)");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(mockSetContent).toHaveBeenCalled();
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(onFocusRequestApplied).toHaveBeenCalledWith(1);
+    });
+
+    it("drops a held focus request once the user leaves the chat it was for", () => {
+      // Pick B while A's upload pins A's document, then archive B: the
+      // auto-advance lands back on A, whose draft the editor already holds.
+      // B's request must not put the caret into A — and must not fire later
+      // either, nor when a `?session=` link moves on to another chat.
+      store().activeSessionId = "session-a";
+      const onFocusRequestApplied = vi.fn();
+      const { rerender } = render(element({ onFocusRequestApplied }));
+
+      beginUpload("uploading ![](blob:local-preview)");
+      const focus = (editorInstance.current as { commands: { focus: ReturnType<typeof vi.fn> } })
+        .commands.focus;
+      focus.mockClear();
+
+      store().activeSessionId = "session-b";
+      rerender(element({ focusRequest: 1, onFocusRequestApplied }));
+      store().activeSessionId = "session-a";
+      rerender(element({ focusRequest: 1, onFocusRequestApplied }));
+
+      expect(focus).not.toHaveBeenCalled();
+      expect(onFocusRequestApplied).toHaveBeenCalledWith(1);
+
+      store().activeSessionId = "session-c";
+      rerender(element({ focusRequest: 1, onFocusRequestApplied }));
+      finishUpload("uploaded ![](/api/attachments/att-1/download)");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it("drops a held focus request when the composer turns disabled before it lands", () => {
+      store().activeSessionId = "session-a";
+      const { rerender } = render(element());
+
+      beginUpload("uploading ![](blob:local-preview)");
+      const focus = (editorInstance.current as { commands: { focus: ReturnType<typeof vi.fn> } })
+        .commands.focus;
+      focus.mockClear();
+
+      store().activeSessionId = "session-b";
+      rerender(element({ focusRequest: 1 }));
+      rerender(element({ focusRequest: 1, disabled: true }));
+      rerender(element({ focusRequest: 1, disabled: false }));
+
+      finishUpload("uploaded ![](/api/attachments/att-1/download)");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(focus).not.toHaveBeenCalled();
+    });
+
     it("loads the target draft once the upload guard clears", () => {
       store().activeSessionId = "session-a";
       store().inputDrafts["session-b"] = "B's own words";

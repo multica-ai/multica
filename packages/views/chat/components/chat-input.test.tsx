@@ -262,6 +262,7 @@ vi.mock("@multica/core/chat", () => {
 });
 
 import { ChatInput } from "./chat-input";
+import { useFocusRequestAck } from "./use-chat-input-focus";
 import { useChatStore } from "@multica/core/chat";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
@@ -620,6 +621,57 @@ describe("ChatInput focusRequest", () => {
   it("does not focus on mount when focusRequest is undefined or 0", () => {
     renderInput();
     expect(editorState.focused).toBe(0);
+  });
+
+  it("skips the focus on a disabled composer but still reports the request handled", () => {
+    // An archived chat (or one the user can no longer send to) keeps an
+    // editable-looking but unsendable composer — don't drop the caret into it.
+    const onFocusRequestApplied = vi.fn();
+    const { rerender } = renderInput({ disabled: true, focusRequest: 0, onFocusRequestApplied });
+
+    rerender(element({ disabled: true, focusRequest: 1, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(0);
+    expect(onFocusRequestApplied).toHaveBeenCalledWith(1);
+
+    // The skipped request is spent: re-enabling the composer must not replay it.
+    rerender(element({ disabled: false, focusRequest: 1, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(0);
+  });
+
+  it("does not replay a handled request when the composer remounts under the same owner", () => {
+    // The Chat page remounts its composer (narrow list ↔ conversation, the
+    // wide/narrow breakpoint) while the page — and its focus nonce — lives on.
+    function Owner({ request, show }: { request: number; show: boolean }) {
+      const inputFocus = useFocusRequestAck(request);
+      return show ? (
+        <ChatInput
+          onSend={vi.fn()}
+          agentName="Multica"
+          focusRequest={inputFocus.focusRequest}
+          onFocusRequestApplied={inputFocus.onFocusRequestApplied}
+        />
+      ) : null;
+    }
+    const wrap = (request: number, show: boolean) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <Owner request={request} show={show} />
+      </I18nProvider>
+    );
+
+    // History pick on a narrow screen: the conversation (and its composer)
+    // mounts in the same commit as the bump — that first focus must still land.
+    const { rerender } = render(wrap(1, true));
+    expect(editorState.focused).toBe(1);
+
+    // Back to the list, then a `?session=` link opens a chat: the composer
+    // mounts again with no new request.
+    rerender(wrap(1, false));
+    rerender(wrap(1, true));
+    expect(editorState.focused).toBe(1);
+
+    // A later explicit request still focuses.
+    rerender(wrap(2, true));
+    expect(editorState.focused).toBe(2);
   });
 });
 
