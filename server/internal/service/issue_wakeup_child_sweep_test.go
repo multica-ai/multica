@@ -27,10 +27,6 @@ func TestChildDoneRecordedByAnyWriterAndSweptOnce(t *testing.T) {
 	parentID := fx.Issue(t, "Parent", testutil.Cols{"status": "in_progress"})
 	childID := fx.Issue(t, "Child", testutil.Cols{"status": "in_progress", "parent_issue_id": parentID})
 	svc := &IssueWakeupService{Tasks: NewTaskService(q, pool, nil, events.New())}
-	// Match child creation's immediate processing before testing a raw status write.
-	if err := svc.ProcessChildEvents(ctx, parseTestUUID(t, parentID)); err != nil {
-		t.Fatal(err)
-	}
 	entries := func() int {
 		t.Helper()
 		return fx.Count(t, `SELECT count(*) FROM activity_log
