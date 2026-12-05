@@ -207,6 +207,7 @@ If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN`
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
+| `LOG_COLOR` | unset | ANSI color in logs: `true` or `false`. Unset colors only when stderr is an interactive terminal. Set `false` when a container runtime allocates a TTY but logs go to a collector, which would otherwise capture escape sequences. |
 
 > **Which source wins depends on the entry point**, and only the alias order above
 > is shared. Docker Compose lets the calling environment outrank `.env`
