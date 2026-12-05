@@ -144,5 +144,17 @@
       "change": "Runbook · 4 passos adicionados",
       "from_comment": "De um comentário"
     }
+  },
+  "board": {
+    "conflict": "Alguém salvou uma versão mais recente. Suas alterações continuam abertas aqui.",
+    "new": "Novo quadro",
+    "title": "Quadro de passagem de trabalho",
+    "insert_handoff": "Inserir etapas de passagem",
+    "prepare": "Preparar o briefing",
+    "review": "Revisar o briefing",
+    "link_issue": "Vincular tarefa",
+    "pick_issue": "Escolha uma tarefa neste workspace",
+    "save": "Salvar quadro",
+    "invalid": "Não foi possível abrir este quadro."
   }
 }
