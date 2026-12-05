@@ -72,6 +72,7 @@
   "outline": "Outline",
   "link_copied": "Link copied",
   "comments": {
+    "resize": "Resize comments",
     "title": "Comments",
     "add": "Comment",
     "open": "Open {{count}}",

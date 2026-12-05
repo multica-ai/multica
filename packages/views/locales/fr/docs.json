@@ -72,6 +72,7 @@
   "outline": "Plan",
   "link_copied": "Lien copié",
   "comments": {
+    "resize": "Redimensionner les commentaires",
     "title": "Commentaires",
     "add": "Commenter",
     "open": "Ouverts {{count}}",

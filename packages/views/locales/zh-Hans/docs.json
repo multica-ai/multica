@@ -72,6 +72,7 @@
   "outline": "大纲",
   "link_copied": "链接已复制",
   "comments": {
+    "resize": "调整评论栏宽度",
     "title": "评论",
     "add": "评论",
     "open": "未解决 {{count}}",

@@ -72,6 +72,7 @@
   "outline": "개요",
   "link_copied": "링크를 복사했습니다",
   "comments": {
+    "resize": "댓글 패널 너비 조절",
     "title": "댓글",
     "add": "댓글",
     "open": "미해결 {{count}}",
