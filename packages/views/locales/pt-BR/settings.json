@@ -1516,7 +1516,8 @@
       "pinned_name": "{{title}} (fixada)",
       "copy_link": "Copiar link",
       "link_copied": "Link copiado",
-      "close_right": "Fechar abas à direita"
+      "close_right": "Fechar abas à direita",
+      "attention": "Atualizada"
     },
     "updates": {
       "title": "Atualizações",
