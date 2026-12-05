@@ -40,6 +40,7 @@ export const REASONS = new Set([
   "invalid_task_identity",
   "runtime_access_denied",
   "runtime_access_revoked",
+  "runtime_disk_full",
 
   // Agent process side — provider.
   "agent_error.provider_auth_or_access",

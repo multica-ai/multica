@@ -1106,3 +1106,43 @@ func TestFormatHealthPID(t *testing.T) {
 		})
 	}
 }
+
+func TestPrintDaemonStatusReportsDiskGuard(t *testing.T) {
+	t.Parallel()
+	const gib = float64(1 << 30)
+	cases := []struct {
+		name string
+		disk map[string]any
+		want []string
+		not  []string
+	}{
+		{"ok", map[string]any{"level": "ok", "free_bytes": 120 * gib, "total_bytes": 500 * gib, "low_threshold_bytes": 10 * gib}, []string{"Disk:", "120.0 GiB free of 500.0 GiB"}, []string{"not claiming"}},
+		{"low", map[string]any{"level": "low", "free_bytes": 8 * gib, "low_threshold_bytes": 10 * gib}, []string{"not claiming new tasks (below 10.0 GiB)"}, nil},
+		{"recovering", map[string]any{"level": "low", "free_bytes": 11 * gib, "low_threshold_bytes": 10 * gib}, []string{"until free space recovers"}, nil},
+		{"critical", map[string]any{"level": "critical", "free_bytes": 0.5 * gib, "critical_threshold_bytes": 1 * gib}, []string{"stopping the largest source"}, nil},
+		{"stale", map[string]any{"level": "ok", "free_bytes": 120 * gib, "stat_failed": true}, []string{"last check failed"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			printDaemonStatusReport(&out, "Daemon", map[string]any{"status": "running", "pid": float64(1), "uptime": "1s", "disk": tc.disk})
+			for _, w := range tc.want {
+				if !strings.Contains(out.String(), w) {
+					t.Errorf("status output = %q, want %q", out.String(), w)
+				}
+			}
+			for _, n := range tc.not {
+				if strings.Contains(out.String(), n) {
+					t.Errorf("status output = %q, want no %q", out.String(), n)
+				}
+			}
+		})
+	}
+
+	var older bytes.Buffer
+	printDaemonStatusReport(&older, "Daemon", map[string]any{"status": "running", "pid": float64(1), "uptime": "1s"})
+	if strings.Contains(older.String(), "Disk") {
+		t.Errorf("status output = %q, want no disk row from a daemon that does not report one", older.String())
+	}
+}

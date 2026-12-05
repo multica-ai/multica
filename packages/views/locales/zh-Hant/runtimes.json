@@ -658,5 +658,12 @@
     "duration_minutes": "{{minutes}} 分鐘",
     "duration_hours": "{{hours}} 小時 {{minutes}} 分",
     "duration_days": "{{days}} 天 {{hours}} 小時"
+  },
+  "disk": {
+    "low": "磁碟空間不足",
+    "critical": "磁碟快滿了",
+    "free": "剩餘 {{size}}",
+    "low_hint": "釋放空間前不再領取新的執行，排隊中的執行會等待。",
+    "critical_hint": "不再領取新的執行，並會停止佔用空間最多的執行。"
   }
 }

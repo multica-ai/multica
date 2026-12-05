@@ -658,5 +658,12 @@
     "duration_minutes": "{{minutes}}분",
     "duration_hours": "{{hours}}시간 {{minutes}}분",
     "duration_days": "{{days}}일 {{hours}}시간"
+  },
+  "disk": {
+    "low": "디스크 공간 부족",
+    "critical": "디스크가 거의 가득 참",
+    "free": "{{size}} 남음",
+    "low_hint": "공간이 확보될 때까지 새 실행을 가져오지 않으며, 대기 중인 실행은 기다립니다.",
+    "critical_hint": "새 실행을 가져오지 않고, 공간을 가장 많이 쓰는 실행을 중지합니다."
   }
 }

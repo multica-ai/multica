@@ -675,5 +675,12 @@
     "duration_minutes": "{{minutes}}m",
     "duration_hours": "{{hours}}h {{minutes}}m",
     "duration_days": "{{days}}d {{hours}}h"
+  },
+  "disk": {
+    "low": "Low disk space",
+    "critical": "Disk almost full",
+    "free": "{{size}} free",
+    "low_hint": "Not taking new runs until space is freed; queued runs wait.",
+    "critical_hint": "Not taking new runs, and stopping the runs that use the most space."
   }
 }

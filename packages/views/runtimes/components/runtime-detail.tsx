@@ -22,6 +22,7 @@ import { memberListOptions, agentListOptions } from "@multica/core/workspace/que
 import {
   deriveRuntimeHealth,
   isRuntimeUsableForUser,
+  readRuntimeDiskPressure,
   runtimeDisplayName,
   runtimeProfileListOptions,
 } from "@multica/core/runtimes";
@@ -52,7 +53,13 @@ import {
 } from "../../layout/object-page";
 import { AppLink, useNavigation } from "../../navigation";
 import { availabilityConfig, workloadConfig } from "../../agents/presence";
-import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
+import {
+  DiskPressureBadge,
+  HealthBadge,
+  HealthIcon,
+  shortDaemonId,
+  useHealthLabel,
+} from "./shared";
 import { ProviderLogo } from "./provider-logo";
 import { UsageSection } from "./usage-section";
 import { RateLimitSection } from "./rate-limit-section";
@@ -117,6 +124,7 @@ export function RuntimeDetail({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const health = deriveRuntimeHealth(runtime, now);
+  const diskPressure = readRuntimeDiskPressure(runtime);
   const ownerMember = runtime.owner_id
     ? members.find((m) => m.user_id === runtime.owner_id) ?? null
     : null;
@@ -212,6 +220,7 @@ export function RuntimeDetail({
             trailing={
               <>
                 <HealthBadge health={health} />
+                {diskPressure && <DiskPressureBadge pressure={diskPressure} />}
                 {!canEditRuntime && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
                     <Lock className="size-3" />
