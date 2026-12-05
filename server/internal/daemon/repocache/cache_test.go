@@ -913,6 +913,11 @@ func TestCreateWorktreeWithIsolatedGitMetadata(t *testing.T) {
 		t.Fatalf("isolated branch %s leaked into shared bare cache", result.BranchName)
 	}
 
+	unavailableCache := barePath + ".unavailable"
+	if err := os.Rename(barePath, unavailableCache); err != nil {
+		t.Fatalf("make shared cache path unavailable: %v", err)
+	}
+
 	if err := os.WriteFile(filepath.Join(result.Path, "isolated.txt"), []byte("writable\n"), 0o644); err != nil {
 		t.Fatalf("write isolated file: %v", err)
 	}
@@ -921,7 +926,7 @@ func TestCreateWorktreeWithIsolatedGitMetadata(t *testing.T) {
 	if got := gitHead(t, result.Path); got == baseCommit {
 		t.Fatal("git commit did not advance isolated checkout")
 	}
-	if got := gitRefCommit(t, barePath, baseRef); got != baseCommit {
+	if got := gitRefCommit(t, unavailableCache, baseRef); got != baseCommit {
 		t.Fatalf("isolated commit mutated shared cache base: got %s, want %s", got, baseCommit)
 	}
 }

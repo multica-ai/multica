@@ -280,6 +280,8 @@ A tabela lista as variáveis que runtimes personalizados podem usar hoje. Ela in
 | `MULTICA_REPO_CHECKOUT_MODE` | Definida como `isolated` apenas em execuções do Codex no Linux e no Windows, para que `multica repo checkout` crie um clone independente com `.git` dentro do diretório de trabalho; não definida nas demais execuções | Informativo |
 | `TMPDIR` | Diretório temporário privado para a execução ativa; também fornecido como `TMP` e `TEMP`, exceto no Windows, onde execuções herdam os caminhos temporários do usuário para o `/tmp` compartilhado do Git Bash; o Claude Code no Windows define `CLAUDE_CODE_TMPDIR` por padrão para o diretório temporário da execução | Informativo |
 
+Um runtime em sandbox sem acesso ao cache compartilhado de repositórios pode solicitar metadados Git locais à tarefa com `multica repo checkout <url> --isolated`. Essa opção pública da CLI independe do provedor e da plataforma; as verificações da credencial da tarefa ativa e do acesso ao repositório continuam valendo. Ela não transforma a indicação interna `MULTICA_REPO_CHECKOUT_MODE` em uma variável de integração estável.
+
 O servidor determina a autoria das requisições feitas com `MULTICA_TOKEN`; escritas como comentários em tarefas são atribuídas ao agente designado e à execução ativa. Para detalhes completos de vínculo, permissões, atribuição, vida útil máxima de 24 horas e comportamento de limpeza do token, veja [Tokens temporários para execuções de agentes](/auth-tokens#temporary-tokens-for-agent-runs).
 
 <Callout type="info">
