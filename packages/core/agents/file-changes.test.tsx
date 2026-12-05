@@ -89,6 +89,14 @@ describe("fileChangeBodyState", () => {
       "purged",
     );
   });
+  it("maps 403 details_hidden onto the hidden state", () => {
+    expect(fileChangeBodyState(relayError(403, "details_hidden"))).toBe(
+      "hidden",
+    );
+    expect(fileChangeBodyState(relayError(500, "details_hidden"))).toBe(
+      "hidden",
+    );
+  });
   it("classifies by the stable error code when the status is rewritten", () => {
     expect(fileChangeBodyState(relayError(500, "runtime_offline"))).toBe(
       "offline",
