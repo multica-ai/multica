@@ -34,7 +34,8 @@ export function DocCommentsLayout({ open, comments, children }: {
   const [available, setAvailable] = useState(0);
   const panel = usePanelRef();
   const pointerResize = useRef<{ pointerId: number; size: number; available: number } | null>(null);
-  const activePointer = useRef<{ pointerId: number; pointerType: string } | null>(null);
+  const activePointer = useRef<{ pointerId: number; pointerType: string; separator: Element } | null>(null);
+  const pointerDown = useRef<PointerEvent | null>(null);
   const [dragging, setDragging] = useState(false);
   const keyboardResize = useRef<number | null>(null);
   const reduceMotion = useReducedMotion();
@@ -78,67 +79,78 @@ export function DocCommentsLayout({ open, comments, children }: {
     pointerResize.current = null;
     keyboardResize.current = null;
     // The primitive has no cancellation API and only ends its document-level
-    // interaction on pointerup (or a later buttons-zero move). Route a cancelled
+    // interaction on pointerup (or a later buttons-zero move). Complete an
     // accepted gesture through that release path before changing constraints.
     // Clear the save candidate first: this release must never persist a clamp.
-    if (pointer && container) {
-      const doc = container.ownerDocument;
+    if (pointer) {
+      const { separator, pointerId, pointerType } = pointer;
+      const doc = separator.ownerDocument;
       const Pointer = doc.defaultView!.PointerEvent;
-      doc.dispatchEvent(new Pointer("pointerup", { ...pointer, button: 0, buttons: 0, bubbles: true }));
-      const separator = container.querySelector("[data-separator]");
-      if (separator?.hasPointerCapture(pointer.pointerId)) separator.releasePointerCapture(pointer.pointerId);
+      doc.dispatchEvent(new Pointer("pointerup", { pointerId, pointerType, button: 0, buttons: 0, bubbles: true }));
+      if (separator.hasPointerCapture(pointerId)) separator.releasePointerCapture(pointerId);
     }
     setDragging(false);
-  }, [container]);
+  }, []);
 
   useLayoutEffect(() => {
     cancelResize();
   }, [available, open, userId, cancelResize]);
-  useLayoutEffect(() => () => cancelResize(), [cancelResize]);
+  useLayoutEffect(() => () => cancelResize(), [container, cancelResize]);
 
-  const remember = useCallback(() => {
+  const remember = useCallback((size = panel.current?.getSize().inPixels) => {
     if (!inline || !open) return;
-    const size = panel.current?.getSize().inPixels;
     if (size == null) return;
     const next = Math.max(DOC_COMMENTS_MIN_WIDTH, Math.min(maximum, Math.round(size)));
     setPreference({ userId, width: next });
     writeDocCommentsWidth(userId, next);
   }, [inline, open, maximum, panel, userId]);
   useEffect(() => {
+    const view = container?.ownerDocument.defaultView;
+    if (!view) return;
+    const matches = (event: PointerEvent) => event.pointerId === activePointer.current?.pointerId
+      && event.pointerType === activePointer.current.pointerType;
     const cancel = (event: PointerEvent) => {
-      if (event.pointerId === activePointer.current?.pointerId) cancelResize();
+      if (matches(event)) cancelResize();
     };
     const finish = (event: PointerEvent) => {
-      if (event.button !== 0 || event.pointerId !== activePointer.current?.pointerId) return;
-      activePointer.current = null;
-      setDragging(false);
+      if (!activePointer.current || (event.pointerType === "mouse" && event.button > 0)) return;
+      // The locked primitive ends on any non-secondary-mouse pointerup,
+      // regardless of its id. Complete our ownership before that global
+      // listener runs; an unrelated release must cancel, never save.
       const gesture = pointerResize.current;
-      if (!gesture || event.pointerId !== gesture.pointerId) return;
-      pointerResize.current = null;
+      const save = matches(event) && event.isTrusted && event.button === 0 && !event.defaultPrevented;
+      const size = panel.current?.getSize().inPixels;
+      cancelResize();
       // Compare actual primitive sizes: rejected gestures, clicks and a drag
       // returning to its starting size must not save a transient viewport clamp.
-      if (container?.clientWidth === gesture.available && panel.current?.getSize().inPixels !== gesture.size) {
-        remember();
+      if (save && gesture && size != null && container.clientWidth === gesture.available && size !== gesture.size) {
+        remember(size);
       }
     };
     const release = (event: PointerEvent) => {
-      if (event.buttons === 0 && event.pointerId === activePointer.current?.pointerId) cancelResize();
+      // It also moves/captures any pointer. Stop a foreign pointer before it
+      // can mutate this gesture's layout or take its capture.
+      if (activePointer.current && (!matches(event) || event.buttons === 0)) cancelResize();
+    };
+    const start = (event: PointerEvent) => {
+      cancelResize();
+      pointerDown.current = event.defaultPrevented || (event.pointerType === "mouse" && event.button > 0) ? null : event;
     };
     // A new press can follow a release outside the window. End the previous
     // gesture before the primitive's document capture listener accepts another.
-    window.addEventListener("pointerdown", cancelResize, true);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("lostpointercapture", cancel);
-    window.addEventListener("pointermove", release);
-    window.addEventListener("blur", cancelResize);
+    view.addEventListener("pointerdown", start, true);
+    view.addEventListener("pointerup", finish, true);
+    view.addEventListener("pointercancel", cancel, true);
+    view.addEventListener("lostpointercapture", cancel, true);
+    view.addEventListener("pointermove", release, true);
+    view.addEventListener("blur", cancelResize);
     return () => {
-      window.removeEventListener("pointerdown", cancelResize, true);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("lostpointercapture", cancel);
-      window.removeEventListener("pointermove", release);
-      window.removeEventListener("blur", cancelResize);
+      view.removeEventListener("pointerdown", start, true);
+      view.removeEventListener("pointerup", finish, true);
+      view.removeEventListener("pointercancel", cancel, true);
+      view.removeEventListener("lostpointercapture", cancel, true);
+      view.removeEventListener("pointermove", release, true);
+      view.removeEventListener("blur", cancelResize);
     };
   }, [container, panel, remember, cancelResize]);
 
@@ -153,10 +165,14 @@ export function DocCommentsLayout({ open, comments, children }: {
         // focuses this group's separator only when it accepts the hit region,
         // including its enlarged touch target. Content touches are not resizes.
         const focused = container?.ownerDocument.activeElement;
-        const accepted = event.defaultPrevented && focused?.hasAttribute("data-separator") && focused.parentElement === container;
-        if (inline && open && accepted && event.isPrimary && event.button === 0 && size != null) {
-          activePointer.current = { pointerId: event.pointerId, pointerType: event.pointerType };
-          pointerResize.current = { pointerId: event.pointerId, size, available };
+        const accepted = pointerDown.current === event.nativeEvent && event.defaultPrevented
+          && focused?.hasAttribute("data-separator") && focused.parentElement === container;
+        pointerDown.current = null;
+        if (inline && open && accepted && focused && size != null) {
+          activePointer.current = { pointerId: event.pointerId, pointerType: event.pointerType, separator: focused };
+          // Cleanup follows primitive acceptance, including secondary touches.
+          // Only a primary, primary-button gesture may change the preference.
+          pointerResize.current = event.isPrimary && event.button === 0 ? { pointerId: event.pointerId, size, available } : null;
           setDragging(true);
         }
       }}
@@ -173,6 +189,7 @@ export function DocCommentsLayout({ open, comments, children }: {
         className="z-30 shrink-0 focus-visible:before:bg-ring focus-visible:after:outline-2 focus-visible:after:outline-ring"
         onKeyDownCapture={(event) => {
           if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+            if (activePointer.current) cancelResize();
             keyboardResize.current ??= panel.current?.getSize().inPixels ?? null;
           }
         }}

@@ -564,6 +564,59 @@ test("cancelled discussion touches release input and the closed document layout"
   }
 });
 
+test("secondary discussion touches release the open document without saving a width", async ({ page, context }) => {
+  const doc = await api.createDoc("Multiple discussion touches", "# Notes\n\nKeep this editor usable after a second finger resizes the discussion.");
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const divider = page.getByRole("separator", { name: "Resize comments" });
+  const body = page.locator("#doc-body");
+  const editor = body.locator('.ProseMirror[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+  const originalEditor = await editor.elementHandle();
+  const cdp = await context.newCDPSession(page);
+  try {
+    // Each termination is real browser touch input. In particular, assert the
+    // open state before closing, moving a mouse, or sending another pointerup.
+    for (const end of ["cancel", "secondary-release", "primary-release"] as const) {
+      await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+      await divider.press("End");
+      await divider.press("Home");
+      await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(720);
+      const documentBox = await editor.boundingBox();
+      const handleBox = await divider.boundingBox();
+      if (!documentBox || !handleBox) throw new Error("Expected visible document and divider");
+      const first = { id: 1, x: documentBox.x + 70, y: documentBox.y + 90 };
+      const second = { id: 2, x: handleBox.x + 2, y: handleBox.y + 150 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] });
+      const moved = { ...second, x: second.x + 30 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [first, moved] });
+      await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(690);
+      await cdp.send("Input.dispatchTouchEvent", end === "cancel"
+        ? { type: "touchCancel", touchPoints: [] }
+        : { type: "touchEnd", touchPoints: end === "secondary-release" ? [first] : [moved] });
+      await page.waitForTimeout(1000);
+      await expect(body).toHaveCSS("pointer-events", "auto");
+      await expect(page.locator("html")).not.toHaveAttribute("data-resizing");
+      await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(720);
+      expect(await originalEditor!.evaluate((el) => el.isConnected)).toBe(true);
+      await editor.focus();
+      await editor.press("ControlOrMeta+End");
+      await editor.pressSequentially(` Usable after ${end}`);
+      await expect(editor).toContainText(`Usable after ${end}`);
+      await panel.getByRole("button", { name: "Close comments" }).press("Enter");
+      await expect(panel).toHaveCount(0);
+      if (end !== "cancel") await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    }
+    await page.reload();
+    await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+    await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBe(720);
+  } finally {
+    await cdp.detach();
+  }
+});
+
 test("discussion layout includes the resize rail in its minimum width", async ({ page }) => {
   const doc = await api.createDoc("Discussion boundaries", "Keep a usable document column.");
   await page.goto(`/${slug}/docs/${doc.id}`);
