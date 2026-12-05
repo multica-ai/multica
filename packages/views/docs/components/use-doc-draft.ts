@@ -145,9 +145,20 @@ export function useDocDraft(doc: Doc, enabled = true) {
         return;
       }
       const refused = docContentTooLong(error);
-      if (refused && alive.current) setTooLong(refused);
+      // Changed while the save was in flight, perhaps shortened: the refusal
+      // is about text that is gone, so what is there now is saved next.
+      const outdated =
+        refused !== null &&
+        useDocDraftStore.getState().draft.entries[key]?.content !== sent.content;
+      if (refused && !outdated && alive.current) setTooLong(refused);
       updateStatus(
-        isDocRevisionConflict(error) ? "conflict" : refused ? "too_long" : "error",
+        isDocRevisionConflict(error)
+          ? "conflict"
+          : outdated
+            ? "saved"
+            : refused
+              ? "too_long"
+              : "error",
       );
       // A doc deleted elsewhere answers 404: refetch so the page says so.
       if (isDocRevisionConflict(error) || isDocNotFound(error))
