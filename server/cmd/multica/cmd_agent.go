@@ -277,12 +277,12 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 	}
 
 	serverURL := resolveServerURL(cmd)
-	workspaceID := resolveWorkspaceID(cmd)
-	if serverURL == "" {
-		return nil, fmt.Errorf("server URL not set: use --server-url flag, MULTICA_SERVER_URL env, or 'multica config set server_url <url>'")
+	u, err := url.Parse(serverURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid server URL: set --server-url, MULTICA_SERVER_URL, or the profile's server_url to an http, https, ws, or wss URL with a host")
 	}
 
-	client := cli.NewAPIClient(serverURL, workspaceID, token)
+	client := cli.NewAPIClient(serverURL, resolveWorkspaceID(cmd), token)
 	// When running inside a daemon task, attribute actions to the agent.
 	if agentID := os.Getenv("MULTICA_AGENT_ID"); agentID != "" {
 		client.AgentID = agentID

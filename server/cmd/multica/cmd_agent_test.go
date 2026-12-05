@@ -597,6 +597,20 @@ func TestResolveToken_AgentContextSkipsConfig(t *testing.T) {
 	})
 }
 
+func TestChatHistoryReportsInvalidServerURL(t *testing.T) {
+	t.Setenv("MULTICA_TOKEN", "mat_test")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-test")
+	for _, base := range []string{"server.example", "ftp://server.example", "https:///missing-host"} {
+		t.Run(base, func(t *testing.T) {
+			t.Setenv("MULTICA_SERVER_URL", base)
+			err := runChatHistory(testCmd(), nil)
+			if message := cli.FormatError(err, false); !strings.Contains(message, "MULTICA_SERVER_URL") {
+				t.Fatalf("expected server URL configuration guidance, got %q", message)
+			}
+		})
+	}
+}
+
 func TestNewAPIClient_AgentContextRequiresTaskToken(t *testing.T) {
 	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:8080")
 	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
