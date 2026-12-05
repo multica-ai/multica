@@ -261,7 +261,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Conectar Git e ferramentas de chat | [GitHub](https://multica.ai/docs/pt-BR/github-integration) · [Git auto-hospedado](https://multica.ai/docs/pt-BR/vcs-integration) · [Canais](https://multica.ai/docs/pt-BR/channels) |
 | Rodar na minha própria infraestrutura | [Auto-hospedagem](SELF_HOSTING.md) · [Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) · [Variáveis de ambiente](https://multica.ai/docs/pt-BR/environment-variables) |
 | Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](CLI_AND_DAEMON.md) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
-| Operar o Multica pelo Codex, Claude Code ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
+| Operar o Multica pelo Codex, Claude Code ou Cursor | [Marketplace de agent skills](#marketplace-de-agent-skills) · [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
 | Comparar o Multica com outras ferramentas | [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linear-jira) · [OpenHands, Devin e Factory](https://multica.ai/docs/pt-BR/compare/openhands-devin-factory) · [Gerenciadores de worktrees](https://multica.ai/docs/pt-BR/compare/worktree-managers) |
 | Descobrir por que um agente travou | [Execuções](https://multica.ai/docs/pt-BR/tasks) · [Solução de problemas](https://multica.ai/docs/pt-BR/troubleshooting) |
 
@@ -269,6 +269,24 @@ A documentação está disponível em [Português (Brasil)](https://multica.ai/d
 [English](https://multica.ai/docs), [简体中文](https://multica.ai/docs/zh),
 [繁體中文](https://multica.ai/docs/zh-Hant), [日本語](https://multica.ai/docs/ja),
 [한국어](https://multica.ai/docs/ko) e [Français](https://multica.ai/docs/fr).
+
+---
+
+## Marketplace de agent skills
+
+Este repositório inclui um plugin de skills independente de agente em
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)
+(`plugins/multica`): operar o Multica pela CLI local, contribuir neste monorepo
+e desenhar ícones da UI do Multica.
+
+```sh
+# Claude Code
+claude plugin marketplace add multica-ai/multica
+claude plugin install multica@multica
+```
+
+Codex: adicione `multica-ai/multica` como marketplace e ative `multica@multica`.
+Detalhes: [`plugins/multica/README.md`](plugins/multica/README.md).
 
 ---
 
