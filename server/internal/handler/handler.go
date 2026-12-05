@@ -34,6 +34,7 @@ import (
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/integrations/jira"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
@@ -470,6 +471,14 @@ type Handler struct {
 	// which keeps plaintext storage (see internal/agentsecret). Wired in
 	// cmd/server/router.go after New.
 	AgentSecrets *agentsecret.Codec
+	// JiraSecretBox encrypts/decrypts per-workspace Jira API tokens at rest.
+	// Nil when MULTICA_JIRA_SECRET_KEY is unset; connect/sync return 503 in
+	// that case so a misconfigured deployment never stores plaintext.
+	JiraSecretBox *secretbox.Box
+	// JiraClient talks to Jira Cloud REST for credential validation and Sync
+	// now. Tests substitute a mock. Wired to jira.NewHTTPClient(nil) in
+	// cmd/server/router.go when the secret box is available.
+	JiraClient jira.Client
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
