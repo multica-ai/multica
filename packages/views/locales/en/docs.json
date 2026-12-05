@@ -40,6 +40,8 @@
     "empty_folder": "Empty folder"
   },
   "editor": {
+    "read": "Read",
+    "edit": "Edit",
     "placeholder": "Write, or type / for commands...",
     "title_label": "Title",
     "saving": "Saving...",

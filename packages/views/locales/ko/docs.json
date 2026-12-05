@@ -40,6 +40,8 @@
     "empty_folder": "빈 폴더"
   },
   "editor": {
+    "read": "읽기",
+    "edit": "편집",
     "placeholder": "입력하거나 /로 명령어...",
     "title_label": "제목",
     "saving": "저장 중...",
