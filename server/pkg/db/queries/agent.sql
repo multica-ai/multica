@@ -409,10 +409,10 @@ LIMIT @page_limit;
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
 -- wait refreshes the runtime used by INSERT. Materialize that locked route once.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -477,10 +477,10 @@ RETURNING *;
 -- issue task up front for crash safety, but keep it inert until attachment
 -- binding settles or the fire_at fallback is promoted by the normal sweeper.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -559,10 +559,10 @@ WHERE id = @id
 -- and accountable; attribution provenance is stamped so this path is not a
 -- NULL-source enqueue bypass (MUL-4302 §2).
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, NULL, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

@@ -2601,10 +2601,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE($33::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE($30::int, 0) > 0 THEN COALESCE($33::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $33::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE($33::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, $2, CASE WHEN COALESCE($30::int, 0) > 0 THEN COALESCE($33::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $33::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2837,10 +2837,10 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 
 const createDeferredChannelIssueTask = `-- name: CreateDeferredChannelIssueTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE($30::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE($27::int, 0) > 0 THEN COALESCE($30::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $30::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE($30::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, $2, CASE WHEN COALESCE($27::int, 0) > 0 THEN COALESCE($30::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $30::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -3335,10 +3335,10 @@ func (q *Queries) CreateManualQuickCreateRetryTask(ctx context.Context, arg Crea
 
 const createQuickCreateTask = `-- name: CreateQuickCreateTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE($18::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE($15::int, 0) > 0 THEN COALESCE($18::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $18::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, NULL, COALESCE($18::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, NULL, CASE WHEN COALESCE($15::int, 0) > 0 THEN COALESCE($18::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $18::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

@@ -179,10 +179,10 @@ SELECT * FROM agent_task_queue WHERE context->>'wakeup_id'= @wakeup_id::text AND
 -- that passes no id still inserts — it just gets a random v4, exactly as before.
 -- The same pattern is used by every INSERT listed in pkg/dbid's write table.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

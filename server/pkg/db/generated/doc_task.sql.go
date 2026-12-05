@@ -225,10 +225,10 @@ func (q *Queries) CancelAgentTasksByDocThread(ctx context.Context, arg CancelAge
 const createDocCommentTask = `-- name: CreateDocCommentTask :one
 
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE($22::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE($20::int, 0) > 0 THEN COALESCE($22::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $22::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = $2
-      AND lock_task_owner_rows(a.id, NULL, COALESCE($22::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, NULL, CASE WHEN COALESCE($20::int, 0) > 0 THEN COALESCE($22::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $22::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

@@ -395,10 +395,10 @@ func (q *Queries) CreateIssueWakeup(ctx context.Context, arg CreateIssueWakeupPa
 
 const createWakeupTask = `-- name: CreateWakeupTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE($30::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE($27::int, 0) > 0 THEN COALESCE($30::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $30::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE($30::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, $2, CASE WHEN COALESCE($27::int, 0) > 0 THEN COALESCE($30::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, $30::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

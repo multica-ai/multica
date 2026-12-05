@@ -8,10 +8,10 @@
 -- already locked the agent row; lock_task_owner_rows locks the workspace and
 -- runtime rows inside this statement and returns false once they are gone.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, NULL, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

@@ -644,10 +644,10 @@ ORDER BY t.id;
 -- accountable + originator_source='unattributed' so the row is still not a
 -- NULL-source bypass (MUL-4302 §2).
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) AS runtime_id
+    SELECT a.id, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id))
+      AND lock_task_owner_rows(a.id, NULL, CASE WHEN COALESCE(sqlc.narg('fallback_index')::int, 0) > 0 THEN COALESCE(sqlc.narg(runtime_id)::uuid, a.runtime_id) ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

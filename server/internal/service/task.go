@@ -5652,7 +5652,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 		slog.Warn("fail task recovery: load parent failed",
 			"task_id", util.UUIDToString(taskID), "error", perr)
-	} else {
+	} else if parent.Status != "completed" && parent.Status != "failed" && parent.Status != "cancelled" {
 		var rerr error
 		recoveryPlan, rerr = s.planTaskFailureRecovery(ctx, parent, failureReason, errMsg, report.NoToolCallsStarted)
 		if rerr != nil {
