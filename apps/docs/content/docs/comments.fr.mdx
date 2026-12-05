@@ -74,6 +74,18 @@ Un fil résolu se replie sur une ligne, et un clic suffit pour tout revoir. Quan
 
 Répondre dans un fil résolu le rouvre automatiquement.
 
+## Épingler des commentaires
+
+Épinglez jusqu'à 3 commentaires par tâche — commentaires principaux ou réponses — pour garder les conclusions clés, décisions ou liens faciles à retrouver sur le Web et sur Desktop.
+
+Ouvrez le menu **Actions du commentaire** (**⋯**) ou faites un clic droit sur le commentaire, puis choisissez **Épingler en haut** (ou **Désépingler** pour le retirer). Une fois 3 commentaires épinglés, l'option est désactivée avec le libellé **Limite d'épinglage atteinte (3)** jusqu'à ce que vous en désépingliez un.
+
+Les commentaires épinglés s'affichent sous forme de liste compacte sous l'en-tête Activité, dans l'ordre des fils. Cliquer sur une ligne vous mène à ce commentaire et le met en évidence, en dépliant automatiquement les fils résolus ou réponses repliées. Chaque commentaire épinglé porte également un marqueur **Épinglé** à côté de son horodatage, avec une infobulle indiquant qui l'a épinglé.
+
+Épingler ou désépingler ne crée aucune entrée d'activité dans la chronologie, n'envoie aucune notification dans la boîte de réception et ne déclenche aucun réveil. Modifier un commentaire conserve son épinglage ; le supprimer le retire. Les invités peuvent voir les commentaires épinglés sur les tâches auxquelles ils ont accès, mais ne peuvent ni épingler ni désépingler.
+
+Depuis la CLI, utilisez `multica issue comment pin <comment-id>` et `multica issue comment unpin <comment-id>`. `multica issue get` renvoie également `pinned_comments` afin que les agents lisent d'abord les conclusions épinglées.
+
 ## Créer une sous-tâche à partir d'un commentaire
 
 Quand une discussion fait apparaître un point qui mérite son propre suivi, détachez-le depuis le commentaire concerné : choisissez **Créer une sous-tâche à partir d'ici** dans le menu **Actions du commentaire**.

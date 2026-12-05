@@ -114,6 +114,8 @@ multica issue assign MUL-123 --to "Backend Agent"
 multica issue comment list MUL-123
 multica issue comment add MUL-123 --content "まず回帰テストを確認してください"
 multica issue comment update <comment-id> --expected-revision 2 --content "回帰テストとリリースノートを確認してください"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
@@ -488,7 +490,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
 | `issue` | `list` | タスクを一覧 | `--status`、`--priority`、`--assignee`、`--project`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
-| | `get <id>` | 単一のタスクを表示 | `--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
+| | `get <id>` | 単一のタスクを表示（`pinned_comments` を含む） | `--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
 | | `create` | タスクを作成 | `--title`（必須）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（繰り返し可；開始前に待つタスクの番号または UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（繰り返し可）、`--property`（繰り返し可）、`--allow-duplicate`（同じタイトルの未完了タスクがあっても作成） |
 | | `update <id>` | タスクのフィールドを更新 | `create` と同系のフィールドに加え `--remove-blocked-by`（繰り返し可；手動のブロック元を解除）、`--description-base-revision`（`issue get` の値；説明が更新済みなら上書きを拒否）、`--position`、`--no-start`、`--duplicate-of` |
 | | `edit-description <id>` | 全文を書き換えずにタスク説明の該当テキストを正確に置換 | `--old` / `--old-file`（必須）、`--new` / `--new-file`（必須）、`--replace-all` |
@@ -502,7 +504,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |
 | | `pull-requests link <id> <pr-url>` | タイトルとブランチにタスクキーがない同期済み PR を関連付け | `unlink` で外した PR の復元にも使えます |
 | | `pull-requests unlink <id> <pr>` | 関連付けた PR を外し、以後自動で関連付けない | `<pr>` は PR の URL、番号、または id |
-| | `comment list/add/update/delete/resolve/unresolve` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクごとに最大 3 件までピン留め可能 |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | タスクのウェイクアップを管理。詳しくは[タスクのウェイクアップ](/issue-wakeups) | `create` / `update`: `--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | 購読者を管理 | `--user`、`--user-id`（省略時は現在のユーザー） |
