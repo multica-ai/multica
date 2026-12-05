@@ -5,6 +5,14 @@ import type { DaemonConfigStatus, DaemonSetupTarget } from "../runtimes/commands
 export type AppConfigLoadStatus = "idle" | "loading" | "ready" | "error";
 
 interface ConfigState {
+  cliInstallCommandUnix: string;
+  cliInstallCommandWindows: string;
+  cliLatestVersion: string | null;
+  setCliReleaseConfig: (config: {
+    installCommandUnix?: string;
+    installCommandWindows?: string;
+    latestVersion?: string | null;
+  }) => void;
   configStatus: AppConfigLoadStatus;
   cdnDomain: string;
   attachmentPublicUrl: string;
@@ -85,6 +93,18 @@ interface ConfigState {
 }
 
 export const configStore = createStore<ConfigState>((set) => ({
+  cliInstallCommandUnix: "",
+  cliInstallCommandWindows: "",
+  cliLatestVersion: "",
+  setCliReleaseConfig: ({
+    installCommandUnix = "",
+    installCommandWindows = "",
+    latestVersion = "",
+  }) => set({
+    cliInstallCommandUnix: installCommandUnix,
+    cliInstallCommandWindows: installCommandWindows,
+    cliLatestVersion: latestVersion,
+  }),
   configStatus: "idle",
   cdnDomain: "",
   attachmentPublicUrl: "",
