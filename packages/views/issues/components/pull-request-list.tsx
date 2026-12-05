@@ -47,6 +47,7 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useT, useTimeAgo } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { StatusIcon } from "./status-icon";
@@ -566,7 +567,11 @@ function VerdictPill({
       )}
     >
       {/* A stale snapshot can't vouch that the checks are still running. */}
-      <Icon className={cn("size-3 shrink-0", pill.spin && !stale ? "motion-safe:animate-spin" : null)} />
+      {pill.spin && !stale ? (
+        <Spinner icon={Icon} aria-hidden className="size-3 motion-reduce:animate-none" />
+      ) : (
+        <Icon className="size-3 shrink-0" />
+      )}
       {pill.label}
     </span>
   );
