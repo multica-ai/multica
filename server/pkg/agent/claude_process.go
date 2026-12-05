@@ -28,8 +28,6 @@ type claudeProcess struct {
 	fingerprint              string
 	sessionID                string
 	cmd                      *exec.Cmd
-	stdin                    io.WriteCloser
-	stdinOnce                sync.Once
 	inputWriter              *claudeInputWriter
 	stdout                   io.ReadCloser
 	stderrBuf                *stderrTail
@@ -53,8 +51,12 @@ type claudeProcess struct {
 
 func (p *claudeProcess) Fingerprint() string { return p.fingerprint }
 
+// Alive reports whether the process can take another turn. Stdin closes as
+// soon as stdout ends, before cmd.Wait returns, so a process with closed stdin
+// counts as dead even while procDone is still open: a warm hit writes its
+// prompt to stdin and would get no answer.
 func (p *claudeProcess) Alive() bool {
-	if p.closed.Load() {
+	if p.closed.Load() || p.inputWriter.Closed() {
 		return false
 	}
 	select {
@@ -89,7 +91,7 @@ func (p *claudeProcess) getErrors() (scanErr, exitErr error) {
 }
 
 func (p *claudeProcess) closeStdin() {
-	p.stdinOnce.Do(func() { _ = p.stdin.Close() })
+	_ = p.inputWriter.Close()
 }
 
 // clearTaskEnv drops the finished turn's credentials from a pooled process's
@@ -277,7 +279,6 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		pooled:        pooled,
 		fingerprint:   fingerprint,
 		cmd:           cmd,
-		stdin:         stdin,
 		inputWriter:   &claudeInputWriter{w: stdin},
 		stdout:        stdout,
 		stderrBuf:     stderrBuf,
