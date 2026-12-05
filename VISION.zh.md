@@ -10,7 +10,7 @@
 
 **让人和 AI 智能体成为一支真正的团队。**
 
-**[English](VISION.md) | 简体中文**
+**[English](VISION.md) | 简体中文 | [Português (Brasil)](VISION.pt-BR.md)**
 
 
 
