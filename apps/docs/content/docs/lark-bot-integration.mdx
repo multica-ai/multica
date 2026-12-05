@@ -78,6 +78,10 @@ Safari stays on the login page after a successful sign-in.
 
 The first line becomes the title and the rest becomes the description. Sending `/issue` alone creates nothing; the Bot replies with the required format instead.
 
+### Group issue replies into topics
+
+Workspace owners and admins can enable **Group replies by issue topic** under **Settings → Workspace → Feishu**. Issues created with `/issue` get one topic in the originating direct or group chat. Replies from the connected agent appear in that topic.
+
 ## Images and files from the agent
 
 When file delivery is enabled, text and supported images attached to an agent’s reply appear together in one Feishu message. Images update that message as they finish uploading; files arrive separately in the same conversation. An image-only reply can use an image message. Supported images are limited to 10 MB; unsupported, larger, or explicitly rejected images are sent as files, up to 30 MB. This requires object storage and the application’s resource upload permission. If delivery fails or cannot be confirmed, the attachments remain available on the reply in Multica. Check the conversation before requesting a resend.
