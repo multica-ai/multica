@@ -74,25 +74,43 @@ export function revealTimelineList(
   return stop;
 }
 
-/** Reveal a nested anchor before aligning it against measured reply content. */
-export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, offset, onMounted, onComplete, onUserCancel,
-}: {
+type TimelineAnchorOptions = {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
   index: number;
-  commentId: string;
-  /** Comment top relative to the viewport; omitted to center comments that fit. */
+  findAnchor: () => HTMLElement | null | undefined;
+  /** When no offset is supplied, start below the sticky bar or center anchors that fit. */
+  align?: "start" | "center";
+  /** Restore a previously saved position relative to the viewport. */
   offset?: number;
+  /** Minimum time the target must stay at the same scroll position. */
+  settleMs?: number;
   onMounted?: () => void;
   onComplete?: () => void;
   /** Called if the user scrolls or interacts before the landing settles. */
   onUserCancel?: () => void;
-}) {
+};
+
+export function scrollToTimelineComment({
+  container, commentId, ...options
+}: Omit<TimelineAnchorOptions, "findAnchor"> & { commentId: string }) {
+  return scrollToTimelineAnchor({
+    ...options,
+    container,
+    findAnchor: () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`),
+  });
+}
+
+/** Reveal a nested anchor before aligning it against measured content. */
+export function scrollToTimelineAnchor({
+  container, virtualizer, index, findAnchor, align = "center", offset, settleMs = 0,
+  onMounted, onComplete, onUserCancel,
+}: TimelineAnchorOptions) {
   let rafId = 0;
   let mountFrames = 0;
   let frames = 0;
   let settledFrames = 0;
+  let stableSince = 0;
   let last = -1;
   let cancelled = false;
   let mounted = false;
@@ -116,18 +134,19 @@ export function scrollToTimelineComment({
   const alignTarget = (el: HTMLElement, reveal = false) => {
     const c = container.getBoundingClientRect();
     const e = el.getBoundingClientRect();
-    const thread = el.closest<HTMLElement>("[data-item-index]") ?? el.parentElement?.closest<HTMLElement>('[id^="comment-"]');
+    const row = el.closest<HTMLElement>("[data-item-index]");
+    const thread = row ?? el.parentElement?.closest<HTMLElement>('[id^="comment-"]');
     const stickyBar = thread?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
     const headerHeight = stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0;
     // Keep a tall comment's beginning visible below its enclosing sticky bar.
     // Centering its full height would put its header above the viewport.
     const centeredOffset = Math.max(16 + headerHeight, (container.clientHeight - e.height) / 2);
-    const viewportOffset = reveal || offset === undefined ? centeredOffset : offset;
+    const alignmentOffset = align === "start" ? 16 + headerHeight : centeredOffset;
+    const viewportOffset = reveal ? alignmentOffset : offset ?? alignmentOffset;
     const target = Math.max(0, container.scrollTop + e.top - c.top - viewportOffset);
-    const row = virtualizer ? el.closest<HTMLElement>("[data-item-index]") : null;
-    if (row) {
-      // Redirect the list's pending size corrections to the nested reply.
-      virtualizer?.scrollToIndex({
+    if (row && virtualizer) {
+      // Redirect the list's pending size corrections to the nested anchor.
+      virtualizer.scrollToIndex({
         index, align: "start", offset: e.top - row.getBoundingClientRect().top - viewportOffset,
       });
     }
@@ -136,7 +155,6 @@ export function scrollToTimelineComment({
     container.scrollTop = target;
     return target;
   };
-  const findAnchor = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();
@@ -147,7 +165,7 @@ export function scrollToTimelineComment({
       return;
     }
     if (!mounted) { mounted = true; onMounted?.(); }
-    const align = () => {
+    const alignFrame = (now: number) => {
       if (cancelled) return;
       // Look the anchor up again every frame. A commit between frames can
       // unmount or replace it (Virtuoso re-ranging rows while a realtime update
@@ -162,15 +180,16 @@ export function scrollToTimelineComment({
       }
       const target = alignTarget(current);
       if (Math.abs(target - last) <= 1) {
-        if (++settledFrames >= 3 || ++frames >= 30) { finish(); return; }
+        settledFrames++;
       } else {
         settledFrames = 0;
-        if (++frames >= 30) { finish(); return; }
+        stableSince = now;
       }
+      if (++frames >= 30 || (settledFrames >= 3 && now - stableSince >= settleMs)) { finish(); return; }
       last = target;
-      rafId = requestAnimationFrame(align);
+      rafId = requestAnimationFrame(alignFrame);
     };
-    rafId = requestAnimationFrame(align);
+    rafId = requestAnimationFrame(alignFrame);
   };
   const queueLanding = () => {
     if (cancelled) return;
