@@ -523,32 +523,42 @@ func TestClaudeResultDrainsPendingControlReplies(t *testing.T) {
 	}
 }
 
-// runFakeClaudeEarlyResultBeforeInit simulates Claude emitting a terminal error
-// result immediately on startup without answering the initialize handshake
-// (e.g. --resume failing before initialize completes).
+// runFakeClaudeEarlyResultBeforeInit emits a terminal error result right after
+// startup without answering initialize, as a rejected --resume does. It then
+// reads stdin until EOF. A prompt written after the result means the daemon
+// kept talking to a process that had already failed; the fake reports that on
+// stderr and exits 9, so it fails both when the write loses the race against
+// the close (file already closed) and when it wins (prompt delivered).
 func runFakeClaudeEarlyResultBeforeInit() {
 	reader := bufio.NewReader(os.Stdin)
-	_, _ = reader.ReadBytes('\n') // consume initialize request
+	_, _ = reader.ReadBytes('\n') // initialize request, never answered
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-early-err"}`)
 	fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"sess-early-err","result":"provider rejected resumed session"}`)
-	// Wait for stdin EOF so the daemon's closeInputAfterControls() runs before exit.
-	_, _ = io.Copy(io.Discard, reader)
-	os.Exit(1)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if bytes.Contains(line, []byte(`"type":"user"`)) {
+			fmt.Fprintln(os.Stderr, "prompt written after the result")
+			os.Exit(9)
+		}
+		if err != nil {
+			os.Exit(1)
+		}
+	}
 }
 
-// runFakeClaudeEarlyExitBeforeInit simulates Claude exiting cleanly/abnormally
-// before answering initialize, without emitting a result frame.
+// runFakeClaudeEarlyExitBeforeInit exits before answering initialize, without
+// a result.
 func runFakeClaudeEarlyExitBeforeInit() {
 	reader := bufio.NewReader(os.Stdin)
-	_, _ = reader.ReadBytes('\n') // consume initialize request
+	_, _ = reader.ReadBytes('\n') // initialize request
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-early-exit"}`)
 	fmt.Fprintln(os.Stderr, "simulated early startup exit")
 	os.Exit(3)
 }
 
-// runFakeClaudePostResultControlRequest simulates Claude emitting a terminal
-// result with no pending controls (so the daemon closes stdin) and then
-// emitting a trailing hook control_request before exiting.
+// runFakeClaudePostResultControlRequest emits a successful result with no
+// pending controls, so the daemon closes stdin, and then a Stop hook
+// control_request that can no longer be answered.
 func runFakeClaudePostResultControlRequest() {
 	reader := bufio.NewReader(os.Stdin)
 	if _, err := reader.ReadBytes('\n'); err != nil {
@@ -560,92 +570,320 @@ func runFakeClaudePostResultControlRequest() {
 	}
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-post-ctrl"}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-post-ctrl","result":"completed answer"}`)
-	// Wait until stdin is actually closed by the daemon's closeInputAfterControls().
-	_, _ = io.Copy(io.Discard, reader)
+	_, _ = io.Copy(io.Discard, reader) // until the daemon closes stdin
 	hook := claudeSupplementHook("Stop", "")
 	hook.RequestID = "late-post-result-hook"
 	_ = json.NewEncoder(os.Stdout).Encode(hook)
-	// Give the daemon's reader goroutine time to process the late control_request.
-	time.Sleep(50 * time.Millisecond)
 }
 
-func TestClaudeEarlyResultBeforeInitPreservesProviderError(t *testing.T) {
+// runFakeClaudeBrokenPipeAfterResult sends a hook whose 1 MiB reply blocks on
+// the full stdin pipe, then a successful result. It then closes its own stdin,
+// so the blocked reply fails with a real broken pipe the daemon did not cause.
+// With CLAUDE_REPLY_GATE it waits for the test to see the result drain first.
+// A pooled turn ends at the result and stops delivering events, so the pooled
+// variant has nothing to observe and waits 200ms instead.
+func runFakeClaudeBrokenPipeAfterResult() {
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		os.Exit(21)
+	}
+	fmt.Println(`{"type":"control_response","response":{"subtype":"success","request_id":"multica-supplement-initialize"}}`)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		os.Exit(22)
+	}
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-broken-pipe"}`)
+	hook := claudeSupplementHook("UserPromptSubmit", "")
+	hook.RequestID = strings.Repeat("a", 1024*1024)
+	if err := json.NewEncoder(os.Stdout).Encode(hook); err != nil {
+		os.Exit(23)
+	}
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-broken-pipe","result":"done"}`)
+	fmt.Println(`{"type":"log","log":{"level":"info","message":"break pipe"}}`)
+	if gate := os.Getenv("CLAUDE_REPLY_GATE"); gate != "" {
+		for {
+			if _, err := os.Stat(gate); err == nil {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	} else {
+		time.Sleep(200 * time.Millisecond)
+	}
+	_ = os.Stdin.Close()
+	// Stay up: exiting would end stdout, and the daemon's own stdin close
+	// could then cut the reply off before the broken pipe does. The daemon
+	// stops the process once the reply fails.
+	time.Sleep(10 * time.Second)
+	os.Exit(0)
+}
+
+func runClaudeFake(t *testing.T, cfg Config, mode string, opts ExecOptions) Result {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
-		"CLAUDE_FAKE_MODE": "early_result_before_init", "IS_SANDBOX": "1",
-	}}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	cfg.ExecutablePath = self
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if cfg.Env == nil {
+		cfg.Env = map[string]string{}
+	}
+	cfg.Env["CLAUDE_FAKE_MODE"] = mode
+	cfg.Env["IS_SANDBOX"] = "1"
+	b := &claudeBackend{cfg: cfg}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
+	session, err := b.Execute(ctx, "prompt", opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range session.Messages {
 	}
-	result := <-session.Result
-	if result.Status != "failed" {
-		t.Fatalf("status = %q, want failed: %+v", result.Status, result)
-	}
-	if !strings.Contains(result.Error, "provider rejected resumed session") {
-		t.Fatalf("error = %q, want original provider error (not file already closed)", result.Error)
-	}
-	if strings.Contains(result.Error, "file already closed") {
-		t.Fatalf("error = %q, must not mask provider error with file already closed", result.Error)
+	return <-session.Result
+}
+
+// A startup failure must be reported as itself on every CLI version, one-shot
+// and on a warm-pool cold start. On CLIs that report command_lifecycle, a
+// result before this turn's command started is normally ignored as stale; one
+// that arrives on a fresh process before the prompt was written cannot be.
+func TestClaudeEarlyResultBeforeInitPreservesProviderError(t *testing.T) {
+	for _, version := range []string{"2.1.205", claudeCommandLifecycleMinVersion} {
+		for _, pooled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("cli=%s/pooled=%t", version, pooled), func(t *testing.T) {
+				cfg := Config{CLIVersion: version}
+				if pooled {
+					pool := NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: 30 * time.Second, MaxIdle: 4, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+					defer pool.Close()
+					cfg.WarmPool = pool
+				}
+				result := runClaudeFake(t, cfg, "early_result_before_init", ExecOptions{
+					Cwd: t.TempDir(), EnableTaskSupplement: true, HandshakeTimeout: 3 * time.Second,
+				})
+				if result.Status != "failed" || !strings.Contains(result.Error, "provider rejected resumed session") {
+					t.Fatalf("result = %+v, want the provider error", result)
+				}
+				for _, masked := range []string{"file already closed", errClaudeInputClosed.Error(), "prompt written after the result"} {
+					if strings.Contains(result.Error, masked) {
+						t.Fatalf("error = %q, must not contain %q", result.Error, masked)
+					}
+				}
+				if pooled && cfg.WarmPool.Len() != 0 {
+					t.Fatalf("failed process was parked")
+				}
+			})
+		}
 	}
 }
 
 func TestClaudeEarlyExitBeforeInitPreservesExitError(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
-		"CLAUDE_FAKE_MODE": "early_exit_before_init", "IS_SANDBOX": "1",
-	}}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range session.Messages {
-	}
-	result := <-session.Result
+	result := runClaudeFake(t, Config{}, "early_exit_before_init", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 3 * time.Second})
 	if result.Status != "failed" {
 		t.Fatalf("status = %q, want failed: %+v", result.Status, result)
 	}
 	if !strings.Contains(result.Error, "exit status 3") || !strings.Contains(result.Error, "simulated early startup exit") {
 		t.Fatalf("error = %q, want exit status 3 and stderr", result.Error)
 	}
-	if strings.Contains(result.Error, "file already closed") {
-		t.Fatalf("error = %q, must not mask exit error with file already closed", result.Error)
+	if strings.Contains(result.Error, "file already closed") || strings.Contains(result.Error, "protocol failed") {
+		t.Fatalf("error = %q, must not report a stdin write", result.Error)
 	}
 }
 
 func TestClaudePostResultControlRequestDoesNotFailCompletedTurn(t *testing.T) {
+	result := runClaudeFake(t, Config{}, "post_result_control_request", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 3 * time.Second})
+	if result.Status != "completed" || result.Output != "completed answer" || result.Error != "" {
+		t.Fatalf("result = %+v, want completed with output", result)
+	}
+}
+
+// A hook reply that fails with a real broken pipe after a successful result
+// cancels the run to unblock the pipe. That internal cancel, and the stop that
+// follows it, are not the outcome: the received result is. Covers one-shot
+// and a warm-pool cold start, where the turn ends at the result.
+func TestClaudeBrokenPipeAfterResultKeepsResult(t *testing.T) {
+	for _, pooled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pooled=%t", pooled), func(t *testing.T) {
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{"CLAUDE_FAKE_MODE": "broken_pipe_after_result", "IS_SANDBOX": "1"}
+			gate := ""
+			if !pooled {
+				gate = filepath.Join(t.TempDir(), "break-pipe")
+				env["CLAUDE_REPLY_GATE"] = gate
+			}
+			cfg := Config{ExecutablePath: self, Logger: slog.Default(), Env: env}
+			var pool *WarmSessionPool
+			if pooled {
+				pool = NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: 30 * time.Second, MaxIdle: 4, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+				defer pool.Close()
+				cfg.WarmPool = pool
+			}
+			b := &claudeBackend{cfg: cfg}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			session, err := b.Execute(ctx, "prompt", ExecOptions{Cwd: t.TempDir(), EnableTaskSupplement: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for msg := range session.Messages {
+				if gate != "" && msg.Content == "break pipe" {
+					if err := os.WriteFile(gate, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			result := <-session.Result
+			if result.Status != "completed" || result.Output != "done" || result.Error != "" {
+				t.Fatalf("result = %+v, want the completed result", result)
+			}
+			if pool != nil && pool.Len() != 0 {
+				t.Fatalf("process with a broken stdin was parked: pool.Len() = %d", pool.Len())
+			}
+		})
+	}
+}
+
+// A parent cancel while a reply is blocked is still reported as a cancel.
+func TestClaudeBrokenPipeAfterResultParentCancelAborts(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	gate := filepath.Join(t.TempDir(), "never")
 	b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), Env: map[string]string{
-		"CLAUDE_FAKE_MODE": "post_result_control_request", "IS_SANDBOX": "1",
+		"CLAUDE_FAKE_MODE": "broken_pipe_after_result", "CLAUDE_REPLY_GATE": gate, "IS_SANDBOX": "1",
 	}}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true, HandshakeTimeout: 2 * time.Second})
+	session, err := b.Execute(ctx, "prompt", ExecOptions{EnableTaskSupplement: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range session.Messages {
+	for msg := range session.Messages {
+		if msg.Content == "break pipe" {
+			cancel()
+		}
 	}
-	result := <-session.Result
-	if result.Status != "completed" || result.Output != "completed answer" {
-		t.Fatalf("result = %+v, want completed with output", result)
+	if result := <-session.Result; result.Status != "aborted" {
+		t.Fatalf("result = %+v, want aborted", result)
 	}
-	if result.Error != "" {
-		t.Fatalf("unexpected error after completed result: %q", result.Error)
+}
+
+// A pooled turn whose reply broke the pipe after its result stops the process
+// in Close, which waits up to 1.5s for it to exit. A caller cancel or a
+// deadline that lands in that wait is still the outcome. The fake breaks the
+// pipe 200ms after its result and stays up, so 900ms lands inside the wait.
+func TestClaudeBrokenPipeAfterResultPooledCleanupCancel(t *testing.T) {
+	const during = 900 * time.Millisecond
+	for _, tc := range []struct {
+		name       string
+		cancelAt   time.Duration
+		deadline   time.Duration
+		runTimeout time.Duration
+		want       string
+	}{
+		{name: "caller_cancel", cancelAt: during, want: "aborted"},
+		{name: "parent_deadline", deadline: during, want: "timeout"},
+		{name: "run_timeout", runTimeout: during, want: "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: 30 * time.Second, MaxIdle: 4, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+			defer pool.Close()
+			b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), WarmPool: pool, Env: map[string]string{
+				"CLAUDE_FAKE_MODE": "broken_pipe_after_result", "IS_SANDBOX": "1",
+			}}}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if tc.deadline > 0 {
+				ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+				defer cancel()
+			}
+			if tc.cancelAt > 0 {
+				timer := time.AfterFunc(tc.cancelAt, cancel)
+				defer timer.Stop()
+			}
+			session, err := b.Execute(ctx, "prompt", ExecOptions{Cwd: t.TempDir(), EnableTaskSupplement: true, Timeout: tc.runTimeout})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != tc.want {
+				t.Fatalf("result = %+v, want %s", result, tc.want)
+			}
+			if result.DurationMs < during.Milliseconds() {
+				t.Fatalf("turn ended after %dms, before the cancel at %v: the case did not reach cleanup", result.DurationMs, during)
+			}
+			if pool.Len() != 0 {
+				t.Fatalf("process was parked: pool.Len() = %d", pool.Len())
+			}
+		})
+	}
+}
+
+func TestClaudeInputWriterClose(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	iw := &claudeInputWriter{w: w}
+
+	// Close must interrupt a write blocked on a full pipe, not wait for it.
+	blocked := make(chan error, 1)
+	go func() {
+		_, err := iw.Write(make([]byte, 1024*1024))
+		blocked <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if err := iw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-blocked:
+		if !errors.Is(err, errClaudeInputClosed) {
+			t.Fatalf("blocked write error = %v, want errClaudeInputClosed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not interrupt the blocked write")
+	}
+	if _, err := iw.Write([]byte("x\n")); !errors.Is(err, errClaudeInputClosed) {
+		t.Fatalf("write after close = %v, want errClaudeInputClosed", err)
+	}
+
+	// A pipe the child closed is a real failure, not the daemon's close.
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w2.Close()
+	_ = r2.Close()
+	if _, err := (&claudeInputWriter{w: w2}).Write([]byte("x\n")); err == nil || errors.Is(err, errClaudeInputClosed) {
+		t.Fatalf("write to a broken pipe = %v, want the pipe error", err)
+	}
+}
+
+// Stdin closes when stdout ends, before cmd.Wait returns. A pooled process in
+// that window must not be handed out.
+func TestClaudeProcessWithClosedStdinIsNotAlive(t *testing.T) {
+	_, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &claudeProcess{inputWriter: &claudeInputWriter{w: w}, procDone: make(chan struct{})}
+	if !proc.Alive() {
+		t.Fatal("running process with open stdin must be alive")
+	}
+	proc.closeStdin()
+	if proc.Alive() {
+		t.Fatal("process with closed stdin must not be alive")
 	}
 }

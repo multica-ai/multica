@@ -76,6 +76,9 @@ func TestMain(m *testing.M) {
 	case "post_result_control_request":
 		runFakeClaudePostResultControlRequest()
 		os.Exit(0)
+	case "broken_pipe_after_result":
+		runFakeClaudeBrokenPipeAfterResult()
+		os.Exit(0)
 	case "supplement":
 		runFakeClaudeSupplement()
 		os.Exit(0)
