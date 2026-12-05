@@ -127,6 +127,7 @@ function viewScopeOf(base: IssueViewHeaderBase): IssueViewScope {
  */
 export function IssueViewHeader({
   controller,
+  renderedViewId,
   base,
   baseMenu,
   baseBadge,
@@ -135,6 +136,7 @@ export function IssueViewHeader({
   trailing,
 }: {
   controller: IssueSurfaceController;
+  renderedViewId: string | null;
   base: IssueViewHeaderBase;
   /** Name-menu items for the page itself, e.g. project actions. */
   baseMenu?: ReactNode;
@@ -214,11 +216,13 @@ export function IssueViewHeader({
   const editViewId = useIssueViewEditStore((s) => s.viewId);
   const stopEdit = useIssueViewEditStore((s) => s.stop);
   useEffect(() => {
-    if (!activeView || editViewId !== activeView.id) return;
+    // The default surface is replaced when the view loads. Only consume the
+    // request in the header that will stay mounted for the saved view.
+    if (!activeView || editViewId !== activeView.id || renderedViewId !== activeView.id) return;
     stopEdit();
     if (needsSetup) setSetupFilterOpen(true);
     else setFilterOpen(true);
-  }, [activeView, editViewId, needsSetup, stopEdit]);
+  }, [activeView, editViewId, needsSetup, renderedViewId, stopEdit]);
   const activeBuiltin = isFilteredBuiltinViewKey(activeView?.id) ? activeView.id : null;
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
   const starId = activeBuiltin

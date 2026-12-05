@@ -64,6 +64,8 @@ import {
 export interface IssueSurfaceRenderContext {
   controller: IssueSurfaceController;
   issues: Issue[];
+  /** The saved view this instance of the issue surface was mounted for. */
+  renderedViewId: string | null;
   /** Whether the viewer may create issues here; false for a guest (MUL-9420). */
   canCreate: boolean;
 }
@@ -190,6 +192,7 @@ export function IssueSurface({
             by data identity, not surfaceKey (view-preference identity). */}
         <IssueSurfaceContent
           key={contentKey}
+          renderedViewId={activeView?.id ?? null}
           scope={effectiveScope}
           modes={modes}
           createDefaults={createDefaults}
@@ -237,6 +240,7 @@ function keepFixedFilters(store: StoreApi<IssueViewState>, baseline: IssueViewBa
 function IssueSurfaceContent({
   scope,
   modes,
+  renderedViewId = null,
   createDefaults,
   allowCreate = true,
   search,
@@ -247,7 +251,7 @@ function IssueSurfaceContent({
   showClientEmpty,
   batchToolbar,
   contentClassName,
-}: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
+}: Omit<IssueSurfaceComponentProps, "surfaceKey"> & { renderedViewId?: string | null }) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
   const guest = useIsGuest(workspaceId);
@@ -291,8 +295,8 @@ function IssueSurfaceContent({
     [clientFilter, controller.swimlaneIssues],
   );
   const renderContext = useMemo(
-    () => ({ controller, issues, canCreate }),
-    [controller, issues, canCreate],
+    () => ({ controller, issues, canCreate, renderedViewId }),
+    [controller, issues, canCreate, renderedViewId],
   );
   const openCreateIssue = useCallback(
     (defaults?: IssueCreateDefaults) => {

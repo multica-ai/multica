@@ -212,8 +212,8 @@ vi.mock("../../issues/surface/issue-surface", () => ({
   IssueSurface: ({
     renderHeader,
   }: {
-    renderHeader?: (ctx: { controller: unknown }) => React.ReactNode;
-  }) => <>{renderHeader?.({ controller: {} })}</>,
+    renderHeader?: (ctx: { controller: unknown; renderedViewId: string | null }) => React.ReactNode;
+  }) => <>{renderHeader?.({ controller: {}, renderedViewId: null })}</>,
 }));
 
 vi.mock("../../issue-views/view-header", () => ({
@@ -402,6 +402,14 @@ describe("ProjectDetail tabs", () => {
     expect(screen.getByTestId("issue-view-header")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Issues/ })).toHaveAttribute("aria-selected", "true");
     expect(useProjectTabStore.getState().lastTab["project-1"]).toBe("issues");
+  });
+
+  it("opens a saved view in Issues even when the project is empty", () => {
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, issue_count: 0, done_count: 0 });
+    renderProjectDetail("view=saved-view-1");
+
+    expect(screen.getByTestId("issue-view-header")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("switches tabs through the URL", async () => {
