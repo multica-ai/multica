@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback, useMemo } from "react";
+import type { CommentRoutingArgs } from "../../issues/components/comment-runtime-originator";
 import {
   useQuery,
   useQueryClient,
@@ -347,10 +348,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   // on success — so a slow send no longer leaves the box full next to an
   // already-posted comment, and a failed send keeps the draft.
   const submitComment = useCallback(
-    async (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]): Promise<string | false> => {
+    async (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], ...routingArgs: CommentRoutingArgs): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
       try {
-        const comment = await createComment({ content, attachmentIds, suppressAgentIds, steerTaskIds });
+        const comment = await createComment({ content, attachmentIds, suppressAgentIds, steerTaskIds, requesterRuntimeAgentIds, runtimeSourceTaskIds });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
@@ -362,8 +364,12 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   );
 
   const submitReply = useCallback(
-    async (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]): Promise<string | false> => {
+    async (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], ...routingArgs: CommentRoutingArgs): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
+      void attachmentIds;
+      void suppressAgentIds;
+      void steerTaskIds;
       try {
         const comment = await createComment({
           content,
@@ -372,6 +378,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           attachmentIds,
           suppressAgentIds,
           steerTaskIds,
+          requesterRuntimeAgentIds,
+          runtimeSourceTaskIds,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
@@ -384,13 +392,16 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   );
 
   const editComment = useCallback(
-    async (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => {
+    async (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string, ...routingArgs: CommentRoutingArgs) => {
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
       const comment = await updateComment({
         commentId,
         content,
         attachmentIds,
         suppressAgentIds,
         contentBase,
+        requesterRuntimeAgentIds,
+        runtimeSourceTaskIds,
       });
       warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
     },
