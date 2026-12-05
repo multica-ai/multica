@@ -100,6 +100,10 @@ Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有�
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity 和 Cursor Agent 还要求运行时不在 Windows 上，并使用守护进程管理的工作目录。对于本地目录资源，无论使用 `in_place` 还是 `worktree` 模式，即使工具已达到最低版本，也无法向当前运行插话。Claude Code 和 Codex 没有这项工作目录限制。
+
+这些工具还需要在工作目录中安装插话钩子：Antigravity 使用 `.agents/hooks.json`，Cursor Agent 使用 `.cursor/hooks.json`。已有的钩子文件可能阻止安装；Multica 会先检查能否安装自己的钩子，再提供插话功能。
+
 其他工具或更低版本不会出现"插话到当前运行"：回复会在当前运行结束后作为新一轮处理，或者你停止当前运行、从头开始。
 
 ## 模型来源

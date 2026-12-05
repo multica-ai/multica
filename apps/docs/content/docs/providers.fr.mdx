@@ -100,6 +100,10 @@ Vous pouvez [ajouter un message à une exécution encore en cours](/mentioning-a
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity et Cursor Agent nécessitent également un runtime hors Windows et un répertoire de travail géré par le daemon. L'ajout de messages à l'exécution en cours n'est pas disponible pour les ressources de type répertoire local, en mode `in_place` comme en mode `worktree`, même si l'outil atteint la version minimale. Claude Code et Codex n'ont pas cette restriction de répertoire de travail.
+
+Ces outils doivent également pouvoir installer leurs hooks dans le répertoire de travail : `.agents/hooks.json` pour Antigravity ou `.cursor/hooks.json` pour Cursor Agent. Un fichier de hooks existant peut l'empêcher ; Multica vérifie si ses hooks peuvent être installés avant de proposer l'ajout de messages à l'exécution en cours.
+
 Avec les autres outils ou des versions plus anciennes, « Ajouter à l'exécution en cours » n'est pas proposé : la réponse est traitée dans une nouvelle exécution après celle en cours, ou vous arrêtez l'exécution en cours pour recommencer.
 
 ## Sources des modèles

@@ -102,6 +102,10 @@ You can [add a message to a run that is still working](/mentioning-agents#steer-
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity and Cursor Agent also require a non-Windows runtime and a daemon-managed working directory. Steering is unavailable for local-directory resources in both `in_place` and `worktree` modes, even when the tool meets the minimum version. Claude Code and Codex do not have this working-directory restriction.
+
+These tools also need to install steering hooks in the working directory: `.agents/hooks.json` for Antigravity or `.cursor/hooks.json` for Cursor Agent. An existing hooks file can prevent this; Multica checks whether its hooks can be installed before offering steering.
+
 With other tools or older versions, **Add to current run** is not offered: a reply is handled in a new run after the current one, or you stop the current run and start over.
 
 ## Model sources
