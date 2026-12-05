@@ -12,17 +12,19 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
-	docTitleMaxLen    = 300
-	docMessageMaxLen  = 500
-	docContentMaxSize = 2 << 20
-	docBodyMaxBytes   = 6 << 20
-	docVersionsMax    = 500
+	docTitleMaxLen   = 300
+	docMessageMaxLen = 500
+	// docBodyMaxBytes still fits a doc saved before fieldlimit.DocContentMaxChars
+	// (up to 2 MB then), so it can be cut down.
+	docBodyMaxBytes = 6 << 20
+	docVersionsMax  = 500
 )
 
 var (
@@ -203,11 +205,9 @@ func validateDocTitle(w http.ResponseWriter, title string) bool {
 	return true
 }
 
+// validateDocContent checks the encoding only. The length limit
+// (fieldlimit.CheckDocContent) depends on the stored content.
 func validateDocContent(w http.ResponseWriter, content string) bool {
-	if len(content) > docContentMaxSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "content must be at most 2 MB")
-		return false
-	}
 	if !utf8.ValidString(content) {
 		writeError(w, http.StatusBadRequest, "content must be valid UTF-8")
 		return false
@@ -312,8 +312,9 @@ func (h *Handler) GetDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents and the CLI read what people have typed so far. Editors in the
-	// app already see it live, and refetch on every save.
-	if h.Collab != nil {
+	// app already see it live, and refetch on every save. A doc over the
+	// limit is never open for live editing.
+	if h.Collab != nil && !fieldlimit.DocContentOverLimit(doc.Content) {
 		actorType, _ := h.resolveActor(r, userID, workspaceID)
 		if actorType == "agent" || r.URL.Query().Get("flush") == "true" {
 			h.flushDocCollab(r.Context(), doc.ID)
@@ -348,6 +349,9 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 	req.Content = sanitizeNullBytes(req.Content)
 	req.Message = sanitizeNullBytes(req.Message)
 	if !validateDocTitle(w, req.Title) || !validateDocContent(w, req.Content) || !validateDocMessage(w, req.Message) {
+		return
+	}
+	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(req.Content, "")) {
 		return
 	}
 
@@ -522,6 +526,9 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		if req.Content != nil {
 			content = *req.Content
 		}
+	}
+	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(content, doc.Content)) {
+		return
 	}
 	if req.Action == "edit" && title == doc.Title && content == doc.Content {
 		writeJSON(w, http.StatusOK, DocResponse{DocSummaryResponse: docToSummary(doc), Content: doc.Content})

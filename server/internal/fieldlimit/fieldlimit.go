@@ -30,6 +30,16 @@ const CommentContentMaxChars = IssueDescriptionMaxChars
 // CommentContentMaxChars can take: four bytes per code point.
 const CommentContentMaxBytes = 4 * CommentContentMaxChars
 
+// DocContentMaxChars caps a workspace doc's Markdown. It is the description
+// limit, counted the same way. Every change to a live doc is computed in the
+// collaboration service, which works through one change at a time, so this
+// also bounds how long one change can hold up every other live doc.
+const DocContentMaxChars = IssueDescriptionMaxChars
+
+// DocContentMaxBytes is the most storage a doc within DocContentMaxChars can
+// take: four bytes per code point.
+const DocContentMaxBytes = 4 * DocContentMaxChars
+
 // commentTruncatedMarker ends a system-written comment that was cut down to
 // CommentContentMaxChars.
 const commentTruncatedMarker = "\n\n… (truncated)"
@@ -69,6 +79,20 @@ func CheckAutopilotPrompt(next, current string) error {
 // current for a new comment.
 func CheckCommentContent(next, current string) error {
 	return checkGrandfathered("content", CommentContentMaxChars, next, current)
+}
+
+// CheckDocContent is CheckIssueDescription for a doc's content. Pass "" as
+// current for a new doc.
+func CheckDocContent(next, current string) error {
+	return checkGrandfathered("content", DocContentMaxChars, next, current)
+}
+
+// DocContentOverLimit reports whether stored doc content is longer than
+// DocContentMaxChars, which only a doc saved before the limit can be. Such a
+// doc is edited without the collaboration service: its writes go straight to
+// the database.
+func DocContentOverLimit(content string) bool {
+	return len(content) > DocContentMaxChars && utf8.RuneCountInString(content) > DocContentMaxChars
 }
 
 // TruncateCommentContent cuts a comment the system writes on its own, such as
