@@ -24,8 +24,13 @@ export const TOO_LARGE_REASON = "content-too-large";
  *  last stored. */
 export const OVERSIZED_REFUSE_MS = 10 * 60_000;
 const EPOCH_KEY = "epoch";
-/** The API refuses to store more Markdown than this (docContentMaxSize). */
+/** The API refuses to store a doc with more Markdown than this
+ *  (docContentMaxSize). */
 export const MAX_CONTENT_BYTES = 2 << 20;
+/** The API refuses an issue description longer than this many characters
+ *  (fieldlimit.IssueDescriptionMaxChars), unless it is no longer than the
+ *  stored one: a description from before the limit can still be cut down. */
+export const MAX_ISSUE_DESCRIPTION_CHARS = 65_536;
 const META_MAP = "meta";
 /** A saved Yjs state keeps the id of everything ever typed, so it outgrows
  *  the Markdown it holds. Past both limits it is rebuilt from the Markdown on
@@ -285,7 +290,7 @@ export class DocumentStore {
             merged = true;
           }
         }
-        if (tooLarge(this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
+        if (tooLarge(state, this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
         this.applyParsed(document, next, serverOrigin(req.actor));
       }
       return this.commit(name, document, state, req, merged);
@@ -309,7 +314,7 @@ export class DocumentStore {
         return { status: "edit_failed", revision: state.revision, content: current, failure };
       }
       const next = this.codec.parse(result.text);
-      if (tooLarge(this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
+      if (tooLarge(state, this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
       this.applyParsed(document, next, serverOrigin(req.actor));
       return this.commit(name, document, state, req, false);
     });
@@ -332,6 +337,9 @@ export class DocumentStore {
   ): Promise<WriteResult> {
     this.showAgentPresence(name, document, req.actor);
     const stored = await this.persist(name, document, req);
+    // The API refused to store it, e.g. over a limit only the API can measure
+    // (it puts back markers the editor drops): nothing was saved.
+    if (state.oversized) return { status: "too_large", revision: stored };
     return {
       status: "ok",
       revision: stored,
@@ -400,7 +408,7 @@ export class DocumentStore {
     const content = this.codec.ydocToMarkdown(document);
     const stateOnly = content === state.persisted && !own;
     if (stateOnly && !state.stateBehind) return state.revision;
-    if (!stateOnly && tooLarge(content)) return this.refuseOversized(name, document, state);
+    if (!stateOnly && tooLarge(state, content)) return this.refuseOversized(name, document, state);
     // Taken now, not cleared after the store: someone typing while it is in
     // flight must be credited in the next one.
     const taken = explicit || stateOnly ? null : state.contributors;
@@ -525,4 +533,19 @@ export class DocumentStore {
   }
 }
 
-const tooLarge = (markdown: string) => Buffer.byteLength(markdown, "utf8") > MAX_CONTENT_BYTES;
+/** Whether the API would refuse to store `markdown` as this document. */
+export function tooLarge(state: { type: DocumentType; persisted: string }, markdown: string): boolean {
+  if (state.type === "doc") return Buffer.byteLength(markdown, "utf8") > MAX_CONTENT_BYTES;
+  // UTF-16 length is at least the character count, so this skips the count
+  // for nearly every write.
+  if (markdown.length <= MAX_ISSUE_DESCRIPTION_CHARS) return false;
+  const chars = codePoints(markdown);
+  return chars > MAX_ISSUE_DESCRIPTION_CHARS && chars > codePoints(state.persisted);
+}
+
+/** Characters as the API counts them: Unicode code points, not UTF-16 units. */
+function codePoints(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i += text.codePointAt(i)! > 0xffff ? 2 : 1) n++;
+  return n;
+}

@@ -22,4 +22,10 @@ describe("requested comment thread", () => {
     expect(mergeCommentThread([live], [comment])[0]).toEqual(live);
     expect(mergeCommentThread([commentToTimelineEntry(comment)], [{ ...comment, revision: 4, content: "Updated chart" }])[0]?.content).toBe("Updated chart");
   });
+
+  it("carries the pin into the timeline entry", () => {
+    expect(commentToTimelineEntry({ ...comment, pinned_at: "2026-02-01T00:00:00Z", pinned_by_type: "agent", pinned_by_id: "a" }))
+      .toMatchObject({ pinned_at: "2026-02-01T00:00:00Z", pinned_by_type: "agent", pinned_by_id: "a" });
+    expect(commentToTimelineEntry(comment).pinned_at).toBeNull();
+  });
 });
