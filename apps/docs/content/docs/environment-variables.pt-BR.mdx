@@ -390,7 +390,7 @@ Toda ferramenta integrada possui uma variável de caminho, `MULTICA_<PREFIX>_PAT
 </Accordion>
 </Accordions>
 
-QwenPaw e MiniMax Code não têm variável de modelo porque o Multica nunca envia um modelo para eles; veja [Comparação de ferramentas de código com IA](/providers#model-sources). O DeepSeek Harness também possui `MULTICA_DSH_PROFILE_BUNDLE` e `MULTICA_DSH_PLUGIN_PATH`, detalhadas na próxima seção.
+QwenPaw e MiniMax Code não têm variável de modelo porque o Multica nunca envia um modelo para eles; veja [Comparação de ferramentas de código com IA](/providers#model-sources). O DeepSeek Harness também possui `MULTICA_DSH_PROFILE_BUNDLE`, `MULTICA_DSH_PLUGIN_PATH` e `MULTICA_DSH_PROBE_TIMEOUT`, detalhadas na próxima seção.
 
 Argumentos padrão para toda a máquina via `MULTICA_<PREFIX>_ARGS` são suportados atualmente para sete ferramentas — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid e QwenPaw — por meio de `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS` e `MULTICA_QWENPAW_ARGS`. Por exemplo:
 
@@ -408,6 +408,8 @@ A ponte do próprio Multica ainda não está em um registro npm público; como e
 A instalação é limitada de propósito: ela roda no máximo uma vez por ciclo de vida do daemon, apenas quando a sondagem informa que o perfil está genuinamente ausente, e uma falha é registrada com a própria saída do gerenciador de pacotes e tentada novamente apenas após um reinício do daemon. Uma sondagem que dá timeout ou responde com uma versão de protocolo não suportada por este daemon é reportada e nunca sobrescrita: o daemon não substitui um perfil colocado lá deliberadamente. Para diagnosticar, busque por `DSH runtime profile` no log do daemon; para desfazer uma instalação, apague `$DSH_HOME/profiles/multica` (padrão `~/.dsh/profiles/multica`).
 
 `MULTICA_DSH_PLUGIN_PATH` sobrescreve o diretório de onde a instalação resolve o pnpm. O DSH Desktop mantém o pnpm ao qual `dsh plugin` encaminha dentro do seu próprio diretório runtime-commands tanto no macOS quanto no Windows, e o daemon o encontra e coloca no início automaticamente, inclusive no layout versionado usado por versões mais novas do Desktop. Você só precisa dessa variável para uma instalação que o daemon não consiga encontrar ou para fazer a instalação usar um pnpm próprio. Defini-la substitui toda a busca: se o diretório não existir, a instalação recai para qualquer pnpm que esteja no `PATH` do daemon, e não para o empacotado. O Linux não possui DSH Desktop, então ali a instalação sempre usa o `PATH`.
+
+`MULTICA_DSH_PROBE_TIMEOUT` define o orçamento de uma execução de `dsh --profile multica --probe` durante o registro do runtime. O padrão é `15s` e o valor é limitado a `5s`–`40s`: o teto mantém uma sondagem dentro da janela de inicialização do próprio daemon, e o piso impede que um valor digitado errado faça todo perfil apenas lento ser relatado como inutilizável. Aumente em uma máquina compartilhada ou limitada por CPU em que o grafo de plugins do perfil não consegue responder dentro do padrão: uma sondagem que esgota o orçamento deixa o runtime não registrado até que uma tentativa posterior funcione.
 
 ### Limpeza de processos em segundo plano do Cursor
 

@@ -384,7 +384,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 </Accordion>
 </Accordions>
 
-QwenPaw와 MiniMax Code에는 Multica가 모델을 전달하지 않으므로 모델 변수가 없습니다. 자세한 내용은 [AI 코딩 도구 비교](/providers#모델-출처)를 참고하세요. DeepSeek Harness에는 `MULTICA_DSH_PROFILE_BUNDLE`과 `MULTICA_DSH_PLUGIN_PATH`도 있으며 다음 섹션에서 설명합니다.
+QwenPaw와 MiniMax Code에는 Multica가 모델을 전달하지 않으므로 모델 변수가 없습니다. 자세한 내용은 [AI 코딩 도구 비교](/providers#모델-출처)를 참고하세요. DeepSeek Harness에는 `MULTICA_DSH_PROFILE_BUNDLE`, `MULTICA_DSH_PLUGIN_PATH`과 `MULTICA_DSH_PROBE_TIMEOUT`도 있으며 다음 섹션에서 설명합니다.
 
 컴퓨터 전체 기본 인수 `MULTICA_<PREFIX>_ARGS`는 현재 Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid, QwenPaw 일곱 도구를 지원합니다. 해당 변수는 `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, `MULTICA_QWENPAW_ARGS`입니다. 예시:
 
@@ -402,6 +402,8 @@ Multica 자체 브리지는 아직 공개 npm 레지스트리에 없으므로 �
 이 설치는 범위를 의도적으로 제한합니다. 실행은 데몬 수명당 최대 한 번, 프로브가 프로필 부재를 확인한 경우에만 수행됩니다. 실패하면 패키지 관리자 자체의 출력을 로그에 남기고 재시도는 데몬을 재시작한 뒤에만 이루어집니다. 프로브가 시간 초과되거나 이 데몬이 다루지 않는 프로토콜 버전을 반환하면 보고만 하고 덮어쓰지 않습니다. 의도적으로 설치된 프로필을 데몬이 덮어쓰는 일은 없습니다. 진단은 데몬 로그에서 `DSH runtime profile`을 검색하세요. 되돌리려면 `$DSH_HOME/profiles/multica`(기본값 `~/.dsh/profiles/multica`)를 삭제합니다.
 
 `MULTICA_DSH_PLUGIN_PATH`는 설치 시 pnpm을 찾을 디렉터리를 덮어씁니다. `dsh plugin`이 전달하는 pnpm은 macOS와 Windows 모두 DSH Desktop 전용 runtime-commands 디렉터리에 있으며, 데몬이 이를 자동으로 찾아 PATH 앞에 추가합니다(최신 Desktop이 쓰는 버전별 구조도 포함). 따라서 이 변수는 데몬이 찾지 못하는 위치에 설치된 경우나 직접 준비한 pnpm을 쓰게 하려는 경우에만 필요합니다. 설정하면 자동 탐색을 완전히 대체하며, 지정한 디렉터리가 없으면 설치는 번들된 pnpm이 아닌 데몬 `PATH`의 pnpm으로 넘어갑니다. Linux에는 DSH Desktop이 없으므로 항상 `PATH`를 사용합니다.
+
+`MULTICA_DSH_PROBE_TIMEOUT`은 런타임 등록 시 `dsh --profile multica --probe` 한 번의 예산을 설정합니다. 기본값은 `15s`이며 `5s`–`40s` 범위로 제한됩니다. 상한은 프로브 하나가 데몬 자체의 시작 창 안에 머물게 하고, 하한은 잘못 입력한 값 때문에 느릴 뿐 정상인 프로필까지 사용할 수 없는 것으로 보고되는 것을 막습니다. 공유 호스트나 CPU가 제한된 호스트에서 프로필의 플러그인 그래프 부팅이 기본 예산 안에 응답하지 못하면 값을 올리세요. 예산을 다 쓴 프로브는 이후 시도가 성공할 때까지 런타임을 미등록 상태로 남깁니다.
 
 ### Cursor 백그라운드 프로세스 정리
 

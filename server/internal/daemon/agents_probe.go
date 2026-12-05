@@ -448,6 +448,10 @@ type dshProbeResult struct {
 	repairSummary string
 }
 
+// dshProbeTimeoutEnv overrides the probe budget for hosts whose DSH plugin
+// graph needs longer than the default to answer `--probe`.
+const dshProbeTimeoutEnv = "MULTICA_DSH_PROBE_TIMEOUT"
+
 // dshProbeTimeout bounds one `--probe`.
 //
 // The healthy path boots a whole DSH process — on a Desktop install that means
@@ -463,7 +467,34 @@ type dshProbeResult struct {
 // produces no frame.
 //
 // A var so tests can shrink it instead of waiting out a real timeout.
-var dshProbeTimeout = 15 * time.Second
+var dshProbeTimeout = dshProbeTimeoutFromEnv()
+
+// dshProbeTimeoutFromEnv resolves that budget from the environment.
+//
+// The default assumes a profile whose plugin graph answers within 45s of boot
+// on a host with a free core. A profile that boots a large graph on a shared
+// machine does not, and "the probe timed out" is then reported as an unusable
+// runtime. The override is clamped rather than trusted: below the floor a typo
+// would turn every slow-but-healthy profile into a timeout, and above the
+// ceiling one probe outlives the startup window it is supposed to fit in.
+func dshProbeTimeoutFromEnv() time.Duration {
+	const (
+		defaultTimeout = 15 * time.Second
+		minTimeout     = 5 * time.Second
+		maxTimeout     = 40 * time.Second
+	)
+	timeout, err := durationFromEnv(dshProbeTimeoutEnv, defaultTimeout)
+	if err != nil {
+		return defaultTimeout
+	}
+	if timeout < minTimeout {
+		return minTimeout
+	}
+	if timeout > maxTimeout {
+		return maxTimeout
+	}
+	return timeout
+}
 
 // parseDshProbeFrame returns the first decodable probe frame in the output.
 func parseDshProbeFrame(output string) (dshProbeFrame, bool) {

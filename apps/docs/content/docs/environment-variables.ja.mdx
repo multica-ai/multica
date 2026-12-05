@@ -384,7 +384,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 </Accordion>
 </Accordions>
 
-QwenPaw と MiniMax Code には、Multica がモデルを渡さないためモデル変数がありません。詳しくは [AI コーディングツール比較](/providers#モデルの取得元)を参照してください。DeepSeek Harness には `MULTICA_DSH_PROFILE_BUNDLE` と `MULTICA_DSH_PLUGIN_PATH` もあり、次のセクションで説明します。
+QwenPaw と MiniMax Code には、Multica がモデルを渡さないためモデル変数がありません。詳しくは [AI コーディングツール比較](/providers#モデルの取得元)を参照してください。DeepSeek Harness には `MULTICA_DSH_PROFILE_BUNDLE`、`MULTICA_DSH_PLUGIN_PATH`、`MULTICA_DSH_PROBE_TIMEOUT` もあり、次のセクションで説明します。
 
 マシン全体のデフォルト引数 `MULTICA_<PREFIX>_ARGS` は、現在 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid、QwenPaw の 7 ツールに対応しています。対応する変数は `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS`、`MULTICA_QWENPAW_ARGS` です。例:
 
@@ -402,6 +402,8 @@ Multica 自身のブリッジはまだ公開 npm レジストリにないため�
 このインストールは範囲を意図的に限定しています。実行はデーモンのライフタイムにつき最大 1 回、プローブがプロファイルの不在を確認できた場合のみです。失敗時はパッケージマネージャー自身の出力をログに記録し、再試行はデーモンの再起動後のみ行います。プローブがタイムアウトした場合や、このデーモンが扱わないプロトコルバージョンを返した場合は報告のみで、上書きインストールは行いません。意図して用意されたプロファイルをデーモンが上書きすることはありません。調査はデーモンログで `DSH runtime profile` を検索してください。取り消す場合は `$DSH_HOME/profiles/multica`（既定は `~/.dsh/profiles/multica`）を削除します。
 
 `MULTICA_DSH_PLUGIN_PATH` はインストール時に pnpm を解決するディレクトリを上書きします。`dsh plugin` が転送する pnpm は macOS でも Windows でも DSH Desktop 独自の runtime-commands ディレクトリに置かれており、デーモンはそれを自動で見つけて PATH の先頭に追加します（新しい Desktop が使うバージョン付きの構成も含みます）。したがってこの変数が必要なのは、デーモンが見つけられない場所にインストールされている場合か、独自の pnpm を使わせたい場合だけです。設定すると自動探索は完全に置き換わり、指定したディレクトリが存在しなければ、インストールは同梱の pnpm ではなくデーモンの `PATH` 上の pnpm にフォールバックします。Linux には DSH Desktop がないため、常に `PATH` が使われます。
+
+`MULTICA_DSH_PROBE_TIMEOUT` は、ランタイム登録時の `dsh --profile multica --probe` 1 回あたりの予算を設定します。既定値は `15s` で、`5s`–`40s` に丸められます。上限は 1 回のプローブをデーモン自身の起動ウィンドウ内に収め、下限は打ち間違いによって「遅いだけの正常なプロファイル」まで使用不可と報告されるのを防ぎます。共有ホストや CPU が制限されたホストで、プロファイルのプラグイングラフの起動が既定の予算内に応答できない場合は引き上げてください。予算を使い切ったプローブでは、その後の試行が成功するまでランタイムは未登録のままになります。
 
 ### Cursor のバックグラウンドプロセスのクリーンアップ
 

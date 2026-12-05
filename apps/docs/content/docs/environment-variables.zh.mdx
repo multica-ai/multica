@@ -384,7 +384,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 </Accordion>
 </Accordions>
 
-QwenPaw 和 MiniMax Code 没有模型变量，因为 Multica 不会向它们传模型，详见 [AI 编程工具对比](/providers#模型来源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，见下一节。
+QwenPaw 和 MiniMax Code 没有模型变量，因为 Multica 不会向它们传模型，详见 [AI 编程工具对比](/providers#模型来源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE`、`MULTICA_DSH_PLUGIN_PATH` 和 `MULTICA_DSH_PROBE_TIMEOUT`，见下一节。
 
 全机默认参数 `MULTICA_<前缀>_ARGS` 目前支持 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid 和 QwenPaw 七款工具，对应变量是 `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS` 和 `MULTICA_QWENPAW_ARGS`。例如：
 
@@ -402,6 +402,8 @@ Multica 自己的桥接还没有发布到公共 npm registry，如何选取值�
 这项安装被刻意限制了范围：每个守护进程生命周期最多执行一次，只在探测确认 profile 确实缺失时执行；失败时会把包管理器自身的输出记入日志，且只有重启守护进程后才会重试。探测超时、或返回本守护进程不支持的协议版本时，只做报告，绝不覆盖安装：守护进程不会覆盖一个明显是刻意装上去的 profile。排查时在守护进程日志中搜索 `DSH runtime profile`；要撤销安装，删除 `$DSH_HOME/profiles/multica`（默认 `~/.dsh/profiles/multica`）。
 
 `MULTICA_DSH_PLUGIN_PATH` 用于覆盖安装时解析 pnpm 的目录。`dsh plugin` 转发到的那个 pnpm 由 DSH Desktop 放在它私有的 runtime-commands 目录里，macOS 和 Windows 都是如此，守护进程会自动找到并加到 PATH 最前，较新版 Desktop 采用的带版本号目录结构也能找到。所以只有守护进程找不到的安装位置、或者你想让安装使用自己的 pnpm 时，才需要这个变量。一旦设置就完全取代自动查找：目录不存在时，安装会退回使用守护进程 `PATH` 上的 pnpm，不会用内置的那个。Linux 上没有 DSH Desktop，安装始终使用 `PATH`。
+
+`MULTICA_DSH_PROBE_TIMEOUT` 设置运行时注册时单次 `dsh --profile multica --probe` 的预算。默认 `15s`，取值被夹在 `5s`–`40s` 之间：上限保证单次探针留在守护进程自身的启动窗口内，下限避免手误写成极小值、把每个只是慢的健康 profile 都判成不可用。在共享或 CPU 受限的机器上，如果启动 profile 的插件图无法在默认预算内应答，就调高它：探针超预算会让该 runtime 保持未注册，直到后续某次尝试成功。
 
 ### Cursor 后台进程清理
 
