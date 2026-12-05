@@ -265,7 +265,7 @@ export function DiffCommentForm({
               flushPendingOnUnmount
               onUpdate={onChange}
               onEnter={save}
-              onSubmit={existing ? save : send}
+              onSubmit={send}
             />
           </div>
           {!canSave ? (
