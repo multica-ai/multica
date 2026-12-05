@@ -3,7 +3,7 @@
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "./../utils/status-label";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -11,6 +11,7 @@ import {
   CornerLeftUp,
   GitPullRequest,
   ListTree,
+  PanelRight,
   Tag,
   UserRound,
   type IconComponent,
@@ -35,6 +36,9 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { LabelChip } from "../../labels/label-chip";
 import { selectIssueTasks } from "../surface/activity";
+import { useIssuePeekActions } from "../surface/peek-context";
+import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useShiftClickChord } from "./issue-peek-button";
 import { descriptionPreview } from "./description-preview";
 import { PriorityIcon } from "./priority-icon";
 import { ProgressRing } from "./progress-ring";
@@ -82,6 +86,10 @@ interface IssueHoverCardProps {
  * until a card opens. Moving a query up into IssueHoverCard would fire one per
  * mention on render. (The chip inside the trigger has its own
  * unresolved-issue fetch; that is independent of this.)
+ *
+ * Inside a peek host the card ends with a Preview action: the visible
+ * counterpart of Shift+Click on the mention, which it names, so the gesture
+ * can be learned from the card.
  */
 export function IssueHoverCard({
   issueId,
@@ -89,15 +97,25 @@ export function IssueHoverCard({
   fallbackLabel,
   delay,
 }: IssueHoverCardProps) {
+  const peek = useIssuePeekActions();
+  // Controlled so the Preview action can dismiss the card it was chosen from.
+  const [open, setOpen] = useState(false);
+  const openPeek = peek
+    ? () => {
+        setOpen(false);
+        peek.open(issueId);
+      }
+    : undefined;
+
   return (
-    <HoverCard>
+    <HoverCard open={open} onOpenChange={setOpen}>
       {/* Rendered as a span, not the trigger's default anchor: the children are
           already an AppLink, and an anchor inside an anchor is invalid. */}
       <HoverCardTrigger delay={delay} render={<span />}>
         {children}
       </HoverCardTrigger>
       <HoverCardContent align="start" className="w-85 max-w-[calc(100vw-1rem)] p-3">
-        <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} />
+        <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} onPeek={openPeek} />
       </HoverCardContent>
     </HoverCard>
   );
@@ -106,9 +124,11 @@ export function IssueHoverCard({
 function IssueHoverCardBody({
   issueId,
   fallbackLabel,
+  onPeek,
 }: {
   issueId: string;
   fallbackLabel?: string;
+  onPeek?: () => void;
 }) {
   const wsId = useWorkspaceId();
   const detail = useQuery(issueDetailOptions(wsId, issueId));
@@ -146,7 +166,7 @@ function IssueHoverCardBody({
     );
   }
 
-  return <IssueHoverCardDetails issue={issue} />;
+  return <IssueHoverCardDetails issue={issue} onPeek={onPeek} />;
 }
 
 /** One `dt`/`dd` pair of the property list. */
@@ -184,7 +204,7 @@ function leadPullRequest(prs: GitHubPullRequest[]): GitHubPullRequest | undefine
  * The loaded card. Split from IssueHoverCardBody so the queries keyed on the
  * issue's own fields (project, parent) mount only after the detail settles.
  */
-function IssueHoverCardDetails({ issue }: { issue: Issue }) {
+function IssueHoverCardDetails({ issue, onPeek }: { issue: Issue; onPeek?: () => void }) {
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
   const locale = useLocale();
@@ -369,6 +389,27 @@ function IssueHoverCardDetails({ issue }: { issue: Issue }) {
           })}
         </span>
       </div>
+
+      {onPeek && <PeekAction onPeek={onPeek} />}
+    </div>
+  );
+}
+
+function PeekAction({ onPeek }: { onPeek: () => void }) {
+  const { t } = useT("issues");
+  const shiftClick = useShiftClickChord();
+
+  return (
+    <div className="-mx-3 -mb-1.5 border-t border-border px-1.5 pt-1.5">
+      <button
+        type="button"
+        onClick={onPeek}
+        className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <PanelRight className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="flex-1 text-left">{t(($) => $.peek.open)}</span>
+        <ShortcutKeycaps shortcut={shiftClick} decorative />
+      </button>
     </div>
   );
 }
