@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -8,7 +9,7 @@ import enCommon from "../../locales/en/common.json";
 import enAgents from "../../locales/en/agents.json";
 import enBilling from "../../locales/en/billing.json";
 import { ApiError } from "@multica/core/api";
-import type { MemberWithUser, WorkspaceFeatures } from "@multica/core/types";
+import type { AgentRuntime, MemberWithUser, WorkspaceFeatures } from "@multica/core/types";
 import { toast } from "sonner";
 
 const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, billing: enBilling } };
@@ -16,6 +17,7 @@ const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, billing: enBi
 const updateAgentSpy = vi.hoisted(() =>
   vi.fn(async (_id: string, _patch: Record<string, unknown>) => ({})),
 );
+const listRuntimes = vi.hoisted(() => vi.fn<() => Promise<AgentRuntime[]>>());
 const archiveSpy = vi.hoisted(() => vi.fn(async () => ({})));
 const restoreSpy = vi.hoisted(() => vi.fn(async () => ({})));
 const featuresSpy = vi.hoisted(() =>
@@ -29,6 +31,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     updateAgent: updateAgentSpy,
+    listRuntimes,
     archiveAgent: archiveSpy,
     restoreAgent: restoreSpy,
     getWorkspaceFeatures: featuresSpy,
@@ -140,6 +143,8 @@ function specificPeople(...ids: string[]) {
 }
 
 beforeEach(() => {
+  listRuntimes.mockResolvedValue([]);
+  vi.mocked(toast.success).mockClear();
   updateAgentSpy.mockClear();
   updateAgentSpy.mockResolvedValue({});
   featuresSpy.mockReset();
@@ -161,7 +166,7 @@ describe("AgentBatchToolbar — action order", () => {
       .map((b) => b.textContent?.trim())
       .filter((text): text is string => !!text);
 
-    expect(actions).toEqual(["Restore", "Set access scope", "Archive"]);
+    expect(actions).toEqual(["Restore", "Set access scope", "Change model", "Change machine", "Archive"]);
   });
 });
 
@@ -392,5 +397,68 @@ describe("AgentBatchToolbar — plan without member access (MUL-9491)", () => {
       expect(toast.error).toHaveBeenCalledWith(enBilling.paid_feature.locked_error),
     );
     await waitFor(() => expect(featuresSpy).toHaveBeenCalledTimes(2));
+  });
+});
+
+async function chooseCustomModel(value: string) {
+  await userEvent.click(screen.getByRole("button", { name: /runtime offline/i }));
+  await userEvent.type(await screen.findByRole("textbox"), value);
+  await userEvent.click(await screen.findByRole("button", { name: `Use "${value}"` }));
+}
+
+function runtime(id: string, overrides: Partial<AgentRuntime> = {}): AgentRuntime {
+  return { id, name: `Codex (${id})`, custom_name: id, daemon_id: id, runtime_mode: "local", metadata: {}, provider: "codex", status: "online", owner_id: "user-1",
+    visibility: "private", ...overrides } as AgentRuntime;
+}
+
+describe("AgentBatchToolbar — execution settings", () => {
+  const withRuntime = (id: string, owner = "user-1", provider = "codex") => ({
+    ...makeRow(id, owner), runtime: runtime("rt-1", { provider, status: "offline" }),
+  });
+
+  it.each(["Change model", "Change machine"])("blocks %s for mixed runtimes", async (action) => {
+    renderToolbar([withRuntime("a"), withRuntime("b", "user-1", "pi")]);
+    await userEvent.click(screen.getByRole("button", { name: action }));
+    expect(await screen.findByText(/select agents with the same runtime type/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(updateAgentSpy).not.toHaveBeenCalled();
+  });
+
+  it("applies a custom model to editable agents and explains each failure", async () => {
+    updateAgentSpy.mockRejectedValueOnce(new Error("Edit denied by server"));
+    renderToolbar([withRuntime("a"), withRuntime("b"), withRuntime("c", "other"), withRuntime("d")]);
+    await userEvent.click(screen.getByRole("button", { name: "Change model" }));
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await chooseCustomModel("custom-v2");
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("2 succeeded, 2 failed", {
+      description: expect.stringMatching(/Agent a.*Edit denied by server[\s\S]*Agent c.*permission/),
+    }));
+    expect(updateAgentSpy.mock.calls).toEqual(["a", "b", "d"].map((id) => [id, { model: "custom-v2" }]));
+  });
+
+  it("offers only usable online targets of the selected type and preserves model settings", async () => {
+    listRuntimes.mockResolvedValue([
+      runtime("Private", { owner_id: "other" }), runtime("Offline", { status: "offline" }),
+      runtime("Pi", { provider: "pi" }), runtime("Shared", { owner_id: "other", shared_with: ["user-1"] }),
+    ]);
+    renderToolbar([withRuntime("a"), withRuntime("b")]);
+    await userEvent.click(screen.getByRole("button", { name: "Change machine" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Runtime · none selected/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "All" }));
+    for (const name of ["Private", "Offline", "Pi"]) expect(screen.queryByText(name)).toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: /Shared/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Codex/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 succeeded, 0 failed"));
+    expect(updateAgentSpy.mock.calls).toEqual(["a", "b"].map((id) => [id, { runtime_id: "Shared" }]));
+  });
+
+  it("clears the choice if the selection changes before saving", async () => {
+    const view = renderToolbar([withRuntime("a")]);
+    await userEvent.click(screen.getByRole("button", { name: "Change model" }));
+    await chooseCustomModel("custom");
+    view.rerenderRows([withRuntime("b")]);
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 });
