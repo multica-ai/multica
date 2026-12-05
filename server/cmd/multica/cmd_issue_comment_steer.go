@@ -124,7 +124,7 @@ func withSteerMentions(content string, targets []steerTarget) string {
 // message or the agent got the normal trigger instead. With --steer-active the
 // server may also steer a recipient that was not listed (its run started after
 // the listing); those are reported by agent id.
-func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]any) {
+func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]any) map[string]bool {
 	fallback := "if the turn ends before reading it, this comment is handled in a follow-up run"
 	if os.Getenv("MULTICA_AGENT_ID") == "" {
 		fallback = "the comment shows whether it was read, and offers a retry if it was not"
@@ -143,8 +143,8 @@ func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]a
 		switch status := strVal(outcome, "status"); status {
 		case "steered":
 			fmt.Fprintf(w, "Steered run %s (%s): added to the running turn, which reads it at its next step; %s.\n", target.TaskID, target.AgentName, fallback)
-		case "blocked":
-			fmt.Fprintf(w, "Not steered run %s (%s): blocked (%s); the agent was not triggered.\n", target.TaskID, target.AgentName, strVal(outcome, "reason_code"))
+		case "blocked", "failed":
+			fmt.Fprintf(w, "Not steered run %s (%s): %s (%s); the agent was not triggered.\n", target.TaskID, target.AgentName, status, strVal(outcome, "reason_code"))
 		case "":
 			fmt.Fprintf(w, "Not steered run %s (%s): the comment did not trigger this agent.\n", target.TaskID, target.AgentName)
 		default:
@@ -156,4 +156,5 @@ func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]a
 			fmt.Fprintf(w, "Steered agent %s: added to its running turn, which reads it at its next step; %s.\n", agentID, fallback)
 		}
 	}
+	return reported
 }

@@ -3177,14 +3177,16 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 }
 
 func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets []steerTarget, result map[string]any, replayed bool) error {
+	var reportedSteerAgents map[string]bool
 	if replayed {
 		// An earlier attempt of this command already posted the comment; the
 		// server returned it without posting again or re-triggering anyone.
 		fmt.Fprintf(os.Stderr, "Comment was already posted to issue %s by an earlier attempt; not posted again.\n", issueDisplay)
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
-		reportSteerOutcomes(os.Stderr, steerTargets, result)
+		reportedSteerAgents = reportSteerOutcomes(os.Stderr, steerTargets, result)
 	}
+	reportCommentTriggerFailures(os.Stderr, result, reportedSteerAgents)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
