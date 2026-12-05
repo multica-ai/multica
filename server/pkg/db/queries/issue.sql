@@ -75,6 +75,25 @@ FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')
   AND id = ANY(sqlc.arg('issue_ids')::uuid[]);
 
+-- name: ListSupersededIssueGCTasks :many
+SELECT previous.id, previous.issue_id
+FROM agent_task_queue previous
+JOIN issue parent_issue ON parent_issue.id = previous.issue_id
+WHERE parent_issue.workspace_id = sqlc.arg('workspace_id')
+  AND previous.id = ANY(sqlc.arg('task_ids')::uuid[])
+  AND previous.issue_id = ANY(sqlc.arg('issue_ids')::uuid[])
+  AND previous.status IN ('completed', 'failed', 'cancelled')
+  AND EXISTS (
+      SELECT 1 FROM agent_task_queue newer
+      WHERE newer.issue_id = previous.issue_id
+        AND newer.agent_id = previous.agent_id
+        AND (newer.created_at, newer.id) > (previous.created_at, previous.id)
+        AND newer.status IN ('completed', 'dispatched', 'running', 'waiting_local_directory')
+        AND (COALESCE(newer.context->>'type', '') = 'triage') =
+            (COALESCE(previous.context->>'type', '') = 'triage')
+  )
+ORDER BY previous.id;
+
 -- name: GetIssueInWorkspace :one
 SELECT * FROM issue
 WHERE id = $1 AND workspace_id = $2;

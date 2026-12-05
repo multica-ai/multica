@@ -1,0 +1,294 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+)
+
+func TestRunGCRequirePushedRetainsUncommittedWork(t *testing.T) {
+	configureGCPreservationTestEnvironment(t)
+	t.Setenv("MULTICA_GC_REQUIRE_PUSHED", "true")
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issues":[{"id":"issue1","found":true,"status":"in_progress","category":"started"}]}`))
+	}))
+	cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: d.cfg.WorkspacesRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GCCompletedTaskTTL = time.Hour
+	cfg.GCArtifactTTL = time.Hour
+	d.cfg = cfg
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+		Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	repo := newPushedGCTestCheckout(t, taskDir, "workdir")
+	file := filepath.Join(repo, "README.md")
+	if err := os.WriteFile(file, []byte("uncommitted work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	artifacts := filepath.Join(repo, "node_modules")
+	if err := os.MkdirAll(artifacts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, "cache"), []byte("regenerable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.runGC(context.Background())
+	got, err := os.ReadFile(file)
+	if err != nil || string(got) != "uncommitted work\n" {
+		t.Fatalf("requested preservation lost work: %q (%v)", got, err)
+	}
+	if _, err := os.Stat(artifacts); !os.IsNotExist(err) {
+		t.Fatalf("preservation blocked eligible artifact cleanup: %v", err)
+	}
+}
+
+func configureGCPreservationTestEnvironment(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("isolating the Git executable uses a symlink")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageFakeAgent(t)
+	gitBin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(gitBin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+gitBin)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+}
+
+func TestRunGCSupersededTTLRequiresPushedWork(t *testing.T) {
+	for _, tc := range []struct {
+		name                                             string
+		dirty, active, omitProof, recent, localDirectory bool
+		malformed, unknownLifecycle                      bool
+	}{
+		{name: "pushed"},
+		{name: "dirty", dirty: true},
+		{name: "active root", active: true},
+		{name: "older server", omitProof: true},
+		{name: "not expired", recent: true},
+		{name: "local directory", localDirectory: true},
+		{name: "malformed proof", malformed: true},
+		{name: "unknown lifecycle", unknownLifecycle: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configureGCPreservationTestEnvironment(t)
+			t.Setenv("MULTICA_GC_REQUIRE_PUSHED", "false")
+			t.Setenv("MULTICA_GC_SUPERSEDED_TASK_TTL", "1h")
+			d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var input struct {
+					TaskIDs []string `json:"task_ids"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.TaskIDs) != 1 || input.TaskIDs[0] != "task1" {
+					t.Errorf("task IDs missing from GC request: %+v, %v", input, err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				item := map[string]any{"id": "issue1", "found": true, "status": "in_progress", "category": "started"}
+				if !tc.omitProof {
+					item["superseded_task_ids"] = []string{"task1"}
+				}
+				if tc.malformed {
+					item["superseded_task_ids"] = false
+				}
+				if tc.unknownLifecycle {
+					item["status"] = "future_status"
+					item["category"] = "future_category"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{item}})
+			}))
+			cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: d.cfg.WorkspacesRoot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.GCCompletedTaskTTL = 0
+			cfg.GCArtifactTTL = 0
+			d.cfg = cfg
+			completed := time.Now().Add(-48 * time.Hour)
+			if tc.recent {
+				completed = time.Now()
+			}
+			taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+				Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: completed, LocalDirectory: tc.localDirectory,
+			})
+			if tc.active {
+				defer d.markActiveEnvRoot(taskDir)()
+			}
+			repo := newPushedGCTestCheckout(t, taskDir, "workdir")
+			if tc.dirty {
+				if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("uncommitted work\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d.runGC(context.Background())
+			_, err = os.Stat(taskDir)
+			retain := tc.dirty || tc.active || tc.omitProof || tc.recent || tc.localDirectory || tc.malformed || tc.unknownLifecycle
+			if retain && err != nil {
+				t.Fatalf("superseded policy lost unpublished work: %v", err)
+			}
+			if !retain && !os.IsNotExist(err) {
+				t.Fatalf("pushed superseded task not reclaimed: %v", err)
+			}
+		})
+	}
+}
+
+func TestRunGCSupersededTasksAcrossBatchBoundary(t *testing.T) {
+	requests := 0
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var input struct {
+			IssueIDs []string `json:"issue_ids"`
+			TaskIDs  []string `json:"task_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+		}
+		if len(input.IssueIDs) != 1 || len(input.TaskIDs) == 0 || len(input.TaskIDs) > issueGCBatchSize {
+			t.Errorf("unbounded or incorrect GC batch: %+v", input)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"issues": []IssueGCCheckResult{{ID: "issue1", Found: true, Status: "in_progress", Category: "started", SupersededTaskIDs: input.TaskIDs}}})
+	}))
+	d.cfg.GCSupersededTaskTTL = time.Hour
+	d.cfg.GCArtifactTTL = 0
+	var first, last string
+	for i := 0; i <= issueGCBatchSize; i++ {
+		taskID := fmt.Sprintf("task%04d", i)
+		dir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", taskID, &execenv.GCMeta{Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: taskID, WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour)})
+		if i == 0 {
+			first = dir
+		}
+		last = dir
+	}
+	d.runGC(context.Background())
+	if requests != 2 {
+		t.Fatalf("requests = %d, want two bounded batches", requests)
+	}
+	for _, dir := range []string{first, last} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("superseded decision lost across batches: %s (%v)", dir, err)
+		}
+	}
+}
+
+func newPushedGCTestCheckout(t *testing.T, taskDir, name string) string {
+	t.Helper()
+	repo := filepath.Join(taskDir, name)
+	if err := os.Rename(createGCGitRepo(t), repo); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	runGitForGC(t, "", "init", "--bare", remote)
+	runGitForGC(t, repo, "remote", "add", "origin", remote)
+	runGitForGC(t, repo, "push", "-u", "origin", "main")
+	return repo
+}
+
+func TestTaskGitWorkRetentionReason(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, string)
+		want   string
+	}{
+		{name: "clean and pushed"},
+		{name: "tracked modification", change: func(t *testing.T, repo string) {
+			if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("new work\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "uncommitted work"},
+		{name: "untracked file", change: func(t *testing.T, repo string) {
+			if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("new work\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "uncommitted work"},
+		{name: "staged work", change: func(t *testing.T, repo string) {
+			runGitForGC(t, repo, "rm", "README.md")
+		}, want: "uncommitted work"},
+		{name: "ignored build output", change: func(t *testing.T, repo string) {
+			if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("build.tmp\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, "build.tmp"), []byte("cache"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "unpushed head", change: func(t *testing.T, repo string) {
+			runGitForGC(t, repo, "commit", "--allow-empty", "-m", "local work")
+		}, want: "unpushed commits"},
+		{name: "unpushed side branch", change: func(t *testing.T, repo string) {
+			runGitForGC(t, repo, "switch", "-c", "local-work")
+			runGitForGC(t, repo, "commit", "--allow-empty", "-m", "local work")
+			runGitForGC(t, repo, "switch", "main")
+		}, want: "unpushed commits"},
+		{name: "unpushed detached head", change: func(t *testing.T, repo string) {
+			runGitForGC(t, repo, "switch", "--detach")
+			runGitForGC(t, repo, "commit", "--allow-empty", "-m", "local work")
+		}, want: "unpushed commits"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			repo := newPushedGCTestCheckout(t, root, "workdir")
+			if tc.change != nil {
+				tc.change(t, repo)
+			}
+			got, err := taskGitWorkRetentionReason(context.Background(), root)
+			if err != nil || got != tc.want {
+				t.Fatalf("retention = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTaskGitWorkRetentionChecksEveryRepository(t *testing.T) {
+	root := t.TempDir()
+	newPushedGCTestCheckout(t, root, "first")
+	second := newPushedGCTestCheckout(t, root, "second")
+	runGitForGC(t, second, "commit", "--allow-empty", "-m", "unpublished work")
+	if reason, err := taskGitWorkRetentionReason(context.Background(), root); err != nil || reason != "unpushed commits" {
+		t.Fatalf("second checkout was not protected: %q, %v", reason, err)
+	}
+}
+
+func TestTaskGitWorkRetentionChecksLinkedWorktrees(t *testing.T) {
+	root := t.TempDir()
+	main := newPushedGCTestCheckout(t, t.TempDir(), "main")
+	linked := filepath.Join(root, "linked")
+	runGitForGC(t, main, "worktree", "add", "-b", "linked-work", linked)
+	if reason, err := taskGitWorkRetentionReason(context.Background(), root); reason != "" || err != nil {
+		t.Fatalf("pushed linked checkout retained: %q, %v", reason, err)
+	}
+	runGitForGC(t, linked, "commit", "--allow-empty", "-m", "unpublished linked work")
+	if reason, err := taskGitWorkRetentionReason(context.Background(), root); reason != "unpushed commits" || err != nil {
+		t.Fatalf("linked checkout work not protected: %q, %v", reason, err)
+	}
+}
+
+func TestTaskGitWorkRetentionFailsClosedOnInvalidRepository(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("not a git directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if reason, err := taskGitWorkRetentionReason(context.Background(), root); reason != "repository status unavailable" || err == nil {
+		t.Fatalf("invalid repository allowed cleanup: %q, %v", reason, err)
+	}
+}

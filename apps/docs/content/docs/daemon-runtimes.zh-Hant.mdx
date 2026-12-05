@@ -202,6 +202,8 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 任務仍未關閉時，執行完成 12 小時後只刪可以重新生成的內容：目錄中的 `node_modules`、`.next`、`.turbo`，以及 `codex-home` 下的四個精確路徑：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。其他檔案（包括 SQLite 資料庫和 WAL 檔案）保留。受管的任務執行目錄預設還會在執行完成 14 天後整體刪除，不論任務是否關閉。
 
+設定 `MULTICA_GC_REQUIRE_PUSHED=true`，可在刪除整個目錄前保護尚未發布的 Git 工作。設定 `MULTICA_GC_SUPERSEDED_TASK_TTL=24h`，可提前清理已被同一 AI 代理、同一任務的更新已完成或活動執行取代的已完成環境；此清理始終要求工作目錄乾淨、提交已推送，並取得伺服器確認。兩項設定預設為 `false` 與 `0`（關閉）。Git 檢查基於遠端追蹤參照離線進行，因此過期參照或與其他 worktree 共用的未發布分支可能導致目錄繼續保留。符合條件的建置產物仍會清理，獨立的快取與會話到期策略不變。
+
 未歸檔的聊天如果使用 Multica 管理的工作目錄，守護程序預設會在最後一次執行結束 12 小時後，按同樣的規則清理可重新生成的內容。清理成功後，守護程序會略過該次執行的重複掃描。後續執行結束並經過相同的等待時間後，就會再次符合清理條件。聊天直接在專案本地目錄執行時，只清理上述精確路徑中的 Codex 快取。
 
 直接執行時，專案的本地目錄就是工作目錄。守護程序清理時會保留這個目錄。執行記錄目錄保留 daemon 日誌和 `output/`。執行完成超過 `MULTICA_GC_COMPLETED_TASK_TTL`（預設 14 天）後，如果會話記錄保存在記錄目錄外，就刪除整個 `codex-home`；仍保存任務本地會話記錄的 home 會保留。將該變數設為 `0` 可關閉 home 到期清理。後續執行會重建 home 並重新連接會話儲存；會話儲存仍遵循下文獨立的保留策略。
