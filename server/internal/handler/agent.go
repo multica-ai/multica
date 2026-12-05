@@ -3646,14 +3646,10 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Presence is a display read that clients refetch after task lifecycle
-	// events, so it reads the replica when one is configured. Agent access and
-	// the redactions below still read primary. A lagging replica can show an
-	// agent's previous workload until the next task event.
-	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTaskSnapshot, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
-			return q.ListWorkspaceAgentTaskSnapshot(ctx, parseUUID(workspaceID))
-		})
+	// Stays on primary: the rows carry each agent's latest run output, which a
+	// lagging replica could still return after an admin purged that run's log,
+	// and the issue menu's Stop action picks its tasks from this snapshot.
+	tasks, err := h.Queries.ListWorkspaceAgentTaskSnapshot(r.Context(), parseUUID(workspaceID))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return

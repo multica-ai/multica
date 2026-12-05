@@ -26,27 +26,32 @@ func listWorkingAgentIssues(t *testing.T, h *Handler, userID, agentID string) (i
 	return nil, false
 }
 
-func findSnapshotTask(t *testing.T, h *Handler, userID, taskID string) (AgentTaskResponse, bool) {
+// beginLaggingReplica returns a read-only snapshot of the test database that
+// stands in for a replica which has not replayed anything written after this
+// call. Its first statement fixes the snapshot.
+func beginLaggingReplica(t *testing.T) pgx.Tx {
 	t.Helper()
-	req := asUser(newRequest(http.MethodGet, "/api/agent-task-snapshot", nil), userID)
-	var tasks []AgentTaskResponse
-	testutil.Call(t, h.ListWorkspaceAgentTaskSnapshot, req).Want(http.StatusOK).JSON(&tasks)
-	i := slices.IndexFunc(tasks, func(task AgentTaskResponse) bool { return task.ID == taskID })
-	if i < 0 {
-		return AgentTaskResponse{}, false
+	ctx := context.Background()
+	replica, err := testPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatalf("begin replica snapshot: %v", err)
 	}
-	return tasks[i], true
+	t.Cleanup(func() { _ = replica.Rollback(context.Background()) })
+	if _, err := replica.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("fix replica snapshot: %v", err)
+	}
+	return replica
 }
 
-// Working-agent presence and the agent task snapshot read the replica when one
-// is configured, and still answer from primary when it is unreachable.
-func TestAgentPresenceReadsFromReplica(t *testing.T) {
+// Working-agent presence reads the replica when one is configured, and still
+// answers from primary when it is unreachable.
+func TestWorkingAgentsReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	agentID := createHandlerTestAgent(t, "ReplicaPresenceAgent", []byte("[]"))
 	issueID := dbfx.Issue(t, "replica presence issue")
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
+	dbfx.Task(t, agentID, testutil.Cols{
 		"runtime_id":    handlerTestRuntimeID(t),
 		"issue_id":      issueID,
 		"status":        "running",
@@ -64,7 +69,7 @@ func TestAgentPresenceReadsFromReplica(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		replica dbreader.ReplicaPool
-		// Roles each presence read is routed to, in order.
+		// Roles the working-agents read is routed to, in order.
 		roles []string
 	}{
 		{name: "replica", replica: recording, roles: []string{"replica"}},
@@ -73,27 +78,16 @@ func TestAgentPresenceReadsFromReplica(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := *testHandler
 			routes := &readRouteRecorder{}
-			// Each endpoint starts with a closed circuit, so its first read on
-			// the replica is not skipped because an earlier endpoint failed.
-			freshSelector := func() { h.ReadSelector = dbreader.New(h.Queries, tc.replica, routes) }
-
-			freshSelector()
+			h.ReadSelector = dbreader.New(h.Queries, tc.replica, routes)
 			if ids, found := listWorkingAgentIssues(t, &h, testUserID, agentID); !found || !slices.Contains(ids, issueID) {
 				t.Fatalf("working agent found=%v issue_ids=%v; want the agent working on %s", found, ids, issueID)
 			}
-			freshSelector()
-			if task, found := findSnapshotTask(t, &h, testUserID, taskID); !found || task.Status != "running" {
-				t.Fatalf("snapshot task found=%v status=%q; want running task %s", found, task.Status, taskID)
-			}
-
 			var want []string
-			for _, business := range []string{"working_agents", "agent_task_snapshot"} {
-				for _, role := range tc.roles {
-					want = append(want, business+"/"+role)
-				}
+			for _, role := range tc.roles {
+				want = append(want, "working_agents/"+role)
 			}
 			got := slices.DeleteFunc(slices.Clone(routes.routes), func(route string) bool {
-				return !strings.HasPrefix(route, "working_agents/") && !strings.HasPrefix(route, "agent_task_snapshot/")
+				return !strings.HasPrefix(route, "working_agents/")
 			})
 			if !slices.Equal(got, want) {
 				t.Fatalf("routes = %v, want %v", got, want)
@@ -101,57 +95,72 @@ func TestAgentPresenceReadsFromReplica(t *testing.T) {
 		})
 	}
 
-	ran := recording.ran()
-	for _, name := range []string{"ListWorkspaceWorkingAgents", "ListWorkspaceAgentTaskSnapshot"} {
-		if !slices.Contains(ran, name) {
-			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
-		}
+	if !slices.Contains(recording.ran(), "ListWorkspaceWorkingAgents") {
+		t.Errorf("ListWorkspaceWorkingAgents did not run on the replica; replica ran %v", recording.ran())
 	}
 }
 
 // A replica that has not replayed an issue's move into a private project still
-// returns the run on it. Project access is resolved on primary, so a member
-// who cannot see the project gets neither the issue nor the run's content.
-func TestAgentPresenceFromLaggingReplicaHidesPrivateProjectIssue(t *testing.T) {
+// returns the agent's work on it. Project access is resolved on primary, so a
+// member who cannot see the project does not get the issue.
+func TestWorkingAgentsFromLaggingReplicaHidePrivateProjectIssue(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
 	f := newPrivateProjectFixture(t)
 	agentID := createHandlerTestAgent(t, f.marker+"-replica-worker", []byte("[]"))
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
+	dbfx.Task(t, agentID, testutil.Cols{
 		"issue_id":      f.publicIssue,
 		"runtime_id":    handlerTestRuntimeID(t),
 		"status":        "running",
 		"dispatched_at": testutil.Raw("now()"),
 		"started_at":    testutil.Raw("now()"),
-		"result":        testutil.Raw(`'{"output":"secret result"}'::jsonb`),
 	})
 
-	// A snapshot taken before the move stands in for the lagging replica. Its
-	// first statement fixes the snapshot.
-	replica, err := testPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		t.Fatalf("begin replica snapshot: %v", err)
-	}
-	t.Cleanup(func() { _ = replica.Rollback(context.Background()) })
-	if _, err := replica.Exec(ctx, "SELECT 1"); err != nil {
-		t.Fatalf("fix replica snapshot: %v", err)
-	}
+	replica := beginLaggingReplica(t)
 	dbfx.Exec(t, `UPDATE issue SET project_id = $1 WHERE id = $2`, f.projectID, f.publicIssue)
 
 	h := *testHandler
 	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
-
 	if ids, found := listWorkingAgentIssues(t, &h, f.outsider, agentID); !found || slices.Contains(ids, f.publicIssue) {
 		t.Errorf("outsider working agent found=%v issue_ids=%v; want the agent without the moved issue", found, ids)
 	}
 	if ids, found := listWorkingAgentIssues(t, &h, f.insider, agentID); !found || !slices.Contains(ids, f.publicIssue) {
 		t.Errorf("insider working agent found=%v issue_ids=%v; want the moved issue", found, ids)
 	}
-	task, found := findSnapshotTask(t, &h, f.outsider, taskID)
-	if !found || !task.Restricted || task.Result != nil || task.IssueID != "" {
-		t.Errorf("outsider snapshot task found=%v restricted=%v result=%v issue=%q; want a redacted run",
-			found, task.Restricted, task.Result, task.IssueID)
+}
+
+// The agent task snapshot carries each agent's latest run output, so it must
+// not be served by a replica that has not replayed the purge of that output.
+func TestAgentTaskSnapshotDoesNotServePurgedOutputFromLaggingReplica(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	agentID := createHandlerTestAgent(t, "ReplicaSnapshotPurgeAgent", []byte("[]"))
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":   handlerTestRuntimeID(t),
+		"status":       "completed",
+		"completed_at": testutil.Raw("now()"),
+		"result":       testutil.Raw(`'{"output":"purged output"}'::jsonb`),
+	})
+
+	replica := beginLaggingReplica(t)
+	dbfx.Exec(t, `
+		UPDATE agent_task_queue
+		SET transcript_purged_at = now(), transcript_purged_by = $2, result = result - 'output'
+		WHERE id = $1
+	`, taskID, testUserID)
+
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	var tasks []AgentTaskResponse
+	testutil.Call(t, h.ListWorkspaceAgentTaskSnapshot, newRequest(http.MethodGet, "/api/agent-task-snapshot", nil)).
+		Want(http.StatusOK).JSON(&tasks)
+	i := slices.IndexFunc(tasks, func(task AgentTaskResponse) bool { return task.ID == taskID })
+	if i < 0 {
+		t.Fatalf("run %s missing from the snapshot of %d tasks", taskID, len(tasks))
+	}
+	if result, _ := tasks[i].Result.(map[string]any); result["output"] != nil || tasks[i].TranscriptPurgedAt == nil {
+		t.Fatalf("snapshot run result=%v transcript_purged_at=%v; want the purged run", tasks[i].Result, tasks[i].TranscriptPurgedAt)
 	}
 }
