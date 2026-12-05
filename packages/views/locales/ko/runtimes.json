@@ -486,6 +486,8 @@
     "region": "리전",
     "region_global": "글로벌(qoder.com)",
     "region_cn": "중국(qoder.com.cn)",
+    "region_custom": "사용자 지정",
+    "custom_endpoint": "API 기본 URL",
     "region_hint": "PAT를 만든 사이트를 선택하세요. PAT는 해당 리전에서만 사용할 수 있습니다.",
     "keep_secret": "Leave blank to keep the saved token",
     "repositories": "GitHub authorization",

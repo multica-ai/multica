@@ -518,6 +518,8 @@
     "region": "Регион",
     "region_global": "Международный (qoder.com)",
     "region_cn": "Китай (qoder.com.cn)",
+    "region_custom": "Другой",
+    "custom_endpoint": "Базовый URL API",
     "region_hint": "Выберите сайт, на котором создали PAT: токен работает только в своём регионе.",
     "keep_secret": "Оставьте пустым, чтобы сохранить прежний токен",
     "repositories": "Авторизация GitHub",
