@@ -1,8 +1,11 @@
 "use client";
 
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "../utils/status-label";
 import { useMemo, type ReactNode } from "react";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Bot,
   CalendarClock,
@@ -37,6 +40,7 @@ import {
   type IssueDateFilter,
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import {
   actorFilterKey,
   type IssueViewBaseline,
@@ -46,13 +50,14 @@ import {
   advancedFilterSignature,
   countAdvancedConditions,
 } from "@multica/core/issues/stores/filter-tree";
-import { DUE_DATE_LABEL_KEY, RELATION_LABEL_KEY } from "./filter-field-options";
+import { DATE_PRESET_LABEL_KEY, DUE_DATE_LABEL_KEY, RELATION_LABEL_KEY } from "./filter-field-options";
 import { usePropertyValueName } from "./property-filter-options";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useProjectStatusLabels } from "../../projects/components/labels";
 import { useT } from "../../i18n";
+import { paletteColor } from "@multica/core/appearance";
 
 /** One rendered chip: a dimension with its selected values summarised. */
 export interface FilterChip {
@@ -91,7 +96,7 @@ export function summarize(names: (string | undefined)[]): string {
 
 const CHIP_ICON_CLASS = "size-3 shrink-0 text-muted-foreground";
 
-export { RELATION_LABEL_KEY };
+export { DATE_PRESET_LABEL_KEY, RELATION_LABEL_KEY };
 
 /** Overlapping value icons, following the runtime-list stack pattern: each
  *  icon sits on an opaque wrapper so the one underneath cannot show through. */
@@ -194,7 +199,7 @@ function DotStack({ colors }: { colors: string[] }) {
         <span
           key={i}
           className="size-2.5 rounded-full"
-          style={{ backgroundColor: color }}
+          style={{ backgroundColor: paletteColor(color) }}
         />
       ))}
     </IconStack>
@@ -252,7 +257,9 @@ export function useFilterChips(
     dueDateFilters.length > 0 ||
     advancedFilter !== null ||
     Object.values(propertyFilters).some((selected) => selected.length > 0);
-  const showDateChip = !!onDateFilterChange && !!dateFilter;
+  // A date the view saves is part of the view, like its other conditions.
+  const showDateChip =
+    !!onDateFilterChange && !!dateFilter && !sameIssueDateFilter(dateFilter, baseline?.date ?? null);
 
   const enabled = hasStoreFilters;
   const { data: workspaceProperties = [] } = useQuery({
@@ -326,6 +333,7 @@ export function useFilterChips(
       agentRunningFilter: s.agentRunningFilter,
       agentIdleFilter: s.agentIdleFilter,
       unreadFilter: s.unreadFilter,
+      dateFilter: s.dateFilter,
     };
     switch (dimension) {
       case "status":
@@ -665,18 +673,19 @@ export function useFilterChips(
       icon: <CalendarDays className={CHIP_ICON_CLASS} />,
       label: fieldLabel,
       value:
-        dateFilter.from === dateFilter.to
-          ? short(dateFilter.from)
-          : `${short(dateFilter.from)} - ${short(dateFilter.to)}`,
-      onRemove: () => onDateFilterChange?.(null),
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? short(dateFilter.from)
+            : `${short(dateFilter.from)} - ${short(dateFilter.to)}`,
+      onRemove: () => onDateFilterChange?.(baseline?.date ?? null),
     });
   }
 
   const clearAll = () => {
     if (baseline) {
-      // Back to exactly the view's own conditions.
+      // Back to exactly the view's own conditions, its date included.
       store.getState().resetFiltersTo(baseline.raw);
-      onDateFilterChange?.(null);
       return;
     }
     store.getState().clearFilters();
@@ -776,35 +785,62 @@ export function FilterChipsBar({
   viewBaseline?: IssueViewBaseline;
 }) {
   const { t } = useT("issues");
+  const reduceMotion = useReducedMotion();
   const { chips, hasAny, clearAll } = useFilterChips(dateFilter, onDateFilterChange, viewBaseline);
 
-  if (!hasAny) return null;
-
   return (
-    <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
-      {chips.map((chip) => (
-        <ChipSpan key={chip.key} chip={chip} />
-      ))}
-      <span className="ml-auto flex items-center gap-1.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={clearAll}
-          className="h-6 px-2 text-caption text-muted-foreground"
+    <AnimatePresence initial={false}>
+      {hasAny && (
+        <motion.div
+          key="filter-chips-bar"
+          initial={reduceMotion ? false : { opacity: 0, height: 0, marginBottom: 0, overflow: "hidden" }}
+          animate={{
+            opacity: 1,
+            height: "auto",
+            marginBottom: 8,
+            transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+            transitionEnd: { overflow: "visible" },
+          }}
+          exit={
+            reduceMotion
+              ? { opacity: 0, transition: { duration: 0 } }
+              : {
+                  opacity: 0,
+                  height: 0,
+                  marginBottom: 0,
+                  overflow: "hidden",
+                  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+                }
+          }
+          className="mx-4 shrink-0"
         >
-          {t(($) => $.filters.chip_clear)}
-        </Button>
-        {onSave && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onSave}
-            className="h-6 px-2 text-caption"
-          >
-            {saveLabel ?? t(($) => $.filters.chip_save)}
-          </Button>
-        )}
-      </span>
-    </div>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
+            {chips.map((chip) => (
+              <ChipSpan key={chip.key} chip={chip} />
+            ))}
+            <span className="ml-auto flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAll}
+                className="h-6 px-2 text-caption text-muted-foreground"
+              >
+                {t(($) => $.filters.chip_clear)}
+              </Button>
+              {onSave && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onSave}
+                  className="h-6 px-2 text-caption"
+                >
+                  {saveLabel ?? t(($) => $.filters.chip_save)}
+                </Button>
+              )}
+            </span>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

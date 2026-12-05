@@ -11,6 +11,7 @@ import (
 	"net/smtp"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -33,6 +34,19 @@ type EmailService struct {
 	smtpTLSInsecure bool
 	smtpTLSImplicit bool
 	smtpEHLOName    string
+
+	codeSenderMu  sync.RWMutex
+	codeSender    func(to, code string) error
+	accountSender func(OutboundEmail) error
+}
+
+// SetVerificationCodeSender installs an optional override for verification code
+// delivery (intended for tests to capture generated codes without persisting
+// plaintext in the database or logging them to stdout). Passing nil clears it.
+func (s *EmailService) SetVerificationCodeSender(fn func(to, code string) error) {
+	s.codeSenderMu.Lock()
+	s.codeSender = fn
+	s.codeSenderMu.Unlock()
 }
 
 type smtpAuthClient interface {
@@ -336,8 +350,18 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 
 // SendVerificationCode sends a one-time login code. The code is server-generated
 // (6-digit numeric) so no user-controlled text reaches the email body here.
-// Delivery priority: SMTP relay → Resend API → DEV stdout.
+// Delivery priority: test override → SMTP relay → Resend API → stdout fallback
+// (when no email backend is configured, preserving single-machine self-host
+// log-based first sign-in; production deployments configure SMTP or Resend so
+// this fallback is never reached).
 func (s *EmailService) SendVerificationCode(to, code string) error {
+	s.codeSenderMu.RLock()
+	sender := s.codeSender
+	s.codeSenderMu.RUnlock()
+	if sender != nil {
+		return sender(to, code)
+	}
+
 	body := fmt.Sprintf(
 		`<div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
 			<h2>Your verification code</h2>
@@ -405,7 +429,7 @@ func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL strin
 				<p style="margin: 24px 0;">
 					<a href="%s" style="display: inline-block; padding: 12px 24px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 500;">Accept invitation</a>
 				</p>
-				<p style="color: #666; font-size: 14px;">You'll need to log in to accept or decline the invitation.</p>
+				<p style="color: #666; font-size: 14px;">You'll need to sign in to accept or decline the invitation.</p>
 			</div>`, safeWorkspace, safeInviter, safeWorkspace, inviteURL),
 	}
 }

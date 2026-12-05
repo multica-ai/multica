@@ -1,0 +1,108 @@
+---
+title: Atribuir tarefas a agentes
+description: Coloque um agente no comando de uma tarefa e decida se ele deve começar a trabalhar imediatamente.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { AssignDemo } from "@/components/demos/assign-demo";
+
+Quando uma frente de trabalho precisa de um agente responsável ao longo do tempo, atribua a tarefa a ele. O agente lê a descrição e a discussão da tarefa, faz o trabalho usando sua própria configuração e suas skills, e registra o progresso e os resultados de volta na mesma tarefa.
+
+Quando você só precisa que o agente resolva um pedido específico sem mudar o responsável, use uma [@-menção em um comentário](/mentioning-agents).
+
+## Atribuir e iniciar uma execução
+
+<Steps>
+<Step>
+
+Abra uma tarefa e clique em **Responsável**.
+
+</Step>
+<Step>
+
+Escolha um agente ou um squad.
+
+</Step>
+<Step>
+
+Revise o agente que está prestes a iniciar na caixa de confirmação e clique em **Confirmar atribuição**.
+
+</Step>
+</Steps>
+
+<AssignDemo />
+
+Tudo o que o agente precisa saber para esse trabalho deve ficar na descrição e na discussão da tarefa, ou na descrição do projeto e nas instruções do agente.
+
+Quando você atribui a um squad, o squad se torna o responsável da tarefa e o líder do squad começa primeiro. Ele decide se repassa partes do trabalho a outros membros, de acordo com o modo de operação do squad.
+
+## Execução após a atribuição
+
+O Multica cria uma [execução](/tasks) para o agente. Assim que um runtime online assume a execução, ele aciona a ferramenta de código com IA naquela máquina; progresso, comentários e resultados passam a aparecer na tarefa.
+
+Se o runtime estiver temporariamente offline, a execução aguarda na fila; uma execução fica vinculada ao seu runtime e nunca migra para outra máquina.
+
+Durante a execução, o agente pode:
+
+- ler a descrição, os campos e os comentários da tarefa;
+- usar suas skills vinculadas, servidores MCP e o contexto do projeto;
+- ler arquivos, rodar comandos e fazer alterações no diretório de trabalho local;
+- publicar comentários e atualizar o status da tarefa.
+
+O que ele pode efetivamente fazer continua limitado pela configuração do agente, pelo ambiente do runtime e pela sua permissão para executá-lo.
+
+Os agentes atualizam o status da tarefa conforme o trabalho progride. Por padrão, movem a tarefa para **Em andamento** (`in_progress`) quando começam e para **Em revisão** (`in_review`) quando entregam. Quando um projeto usa um fluxo de trabalho, eles seguem suas etapas e instruções de repasse. O término de uma execução não conclui a tarefa por si só; responder a uma pergunta não significa que o trabalho da tarefa terminou.
+
+Para projetos que repassam trabalho repetidamente entre pessoas ou agentes, use um [fluxo de trabalho](/workflows) para organizar os repasses. Para salvar um pedido que você envia com frequência sem mudar o responsável, use uma [ação rápida](/quick-actions).
+
+## Atribuir sem iniciar
+
+A opção **Ainda não iniciar** na caixa de confirmação salva o responsável sem criar uma execução desta vez. Use-a para definir quem será o dono da tarefa primeiro e começar somente quando o contexto ou as dependências estiverem prontos.
+
+O status `backlog` (Backlog) também não inicia uma execução na atribuição. A execução só ocorre depois que você tira a tarefa de `backlog`, ou quando pede algo ao responsável em um comentário posterior.
+
+Quando a tarefa já tem um agente ou squad como responsável, tirá-la de `backlog` abre a mesma caixa de confirmação, porque essa mudança de status é o que inicia a execução. Ela oferece a mesma opção **Ainda não iniciar**, que altera o status sem despertar o agente. A caixa aparece para qualquer destino diferente do próprio `backlog` e de status na categoria `done` (Concluído) ou `closed` (Fechado).
+
+Apenas o status fixo `backlog` funciona assim. Um [status personalizado](/issues#custom-statuses) na categoria `unstarted` **não** estaciona o trabalho: atribuir um agente a uma tarefa nesse status inicia uma execução imediatamente. Tarefas que já estão em `done` (Concluído) ou `cancelled` (Cancelado) também iniciam uma execução imediatamente ao serem atribuídas ou reatribuídas a um agente.
+
+Uma tarefa com [bloqueios](/issues#relations) não concluídos (bloqueios manuais ou etapas anteriores de subtarefas) também adia o início da execução após a atribuição até que todos os bloqueios atinjam um status `done` ou `closed` (incluindo `cancelled`) ou sejam removidos, iniciando automaticamente em seguida — a menos que a tarefa esteja em `backlog`.
+
+## Permissões de atribuição
+
+Quem pode atribuir um agente é definido pelo Acesso dele:
+
+- **Somente eu**: apenas o proprietário do agente pode executá-lo;
+- **Pessoas específicas**: o proprietário e os membros listados podem executá-lo;
+- **Todo o espaço de trabalho**: qualquer membro do espaço de trabalho pode executá-lo.
+
+Proprietários e administradores do espaço de trabalho podem gerenciar agentes, mas conseguir visualizar um agente não significa poder executá-lo. O seletor de responsável não lista agentes que você não pode executar. Consulte [Agentes](/agents#permissions-and-access) para ver as regras completas.
+
+## Alterar ou remover o responsável
+
+Trocar o responsável para outro agente inicia uma nova execução para o novo responsável; escolher um membro apenas altera o responsável e não aciona nenhuma ferramenta de código com IA. Remover o responsável também não cria execução.
+
+<Callout type="warning">
+Alterar ou remover um responsável normalmente não interrompe uma execução já em andamento. Pare-a no log de execução quando necessário. Durante um [repasse de fluxo de trabalho](/workflows), a caixa de confirmação também permite parar ou cancelar a execução do agente anterior ao mover a tarefa.
+</Callout>
+
+## Usar pela CLI
+
+```bash
+multica issue assign MUL-42 --to "Agent name"
+multica issue assign MUL-42 --to-id <agent-uuid> --no-start
+multica issue status MUL-42 in_progress --no-start
+multica issue assign MUL-42 --unassign
+```
+
+Em scripts, use `--to-id <uuid>` para evitar corresponder ao objeto errado com o mesmo nome. Consulte os UUIDs com `multica agent list --output json` ou `multica workspace member list --output json`.
+
+Use `--no-start` quando a atribuição servir apenas para registrar a responsabilidade sem criar uma nova execução — por exemplo, quando o mesmo agente já está cuidando da tarefa em outra execução. A mesma flag existe em `issue update` e `issue status`. Se um fluxo que altera apenas a responsabilidade mudar tanto a atribuição quanto o status, passe a flag nos dois comandos; suprimir o disparo na atribuição não suprime uma execução disparada por uma mudança de status posterior.
+
+Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em `backlog` ou o agente não tem runtime — o comando informa o motivo em `stderr`. Ao passar `--no-start`, ele só exibe uma nota em `stderr` se a flag realmente suprimiu uma execução que a alteração teria iniciado (como uma transferência de fluxo de trabalho para um agente), mantendo os demais casos silenciosos. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
+
+## Próximos passos
+
+- [@-mencionar agentes em comentários](/mentioning-agents) — resolva uma nova dúvida sem trocar o responsável.
+- [Execuções](/tasks) — regras de fila, novas tentativas e parada.
+- [Squads](/squads) — coloque um líder para coordenar vários agentes.

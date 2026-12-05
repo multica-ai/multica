@@ -35,6 +35,21 @@ const (
 	// makes those endpoints answer 404, so clients stop syncing and search
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
+	// IssueDescriptionLive lets people and agents edit an issue's description
+	// together in real time (MUL-9778), on the collaboration service Docs use.
+	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
+	// service is configured. It is a GLOBAL switch. Turning it off sends
+	// editors back to saving through the API; sessions already open still
+	// save what was typed.
+	IssueDescriptionLive = "issue_description_live"
+	// DashboardHistory365d offers the 365-day range on the workspace dashboard
+	// (MUL-9490). On by default; FF_DASHBOARD_HISTORY_365D=off hides the range
+	// again if the year-long dashboard queries turn out too slow for a
+	// deployment. It only hides the range in the client; the plan's history
+	// limit is enforced on the server either way. Clients treat a missing key
+	// as off, so a newer client never offers 365 days to a server that would
+	// read days=371 as the default 30.
+	DashboardHistory365d = "dashboard_history_365d"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -53,6 +68,11 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
+	// docsCompat is no longer a release flag: Docs launched for everyone.
+	// Keep publishing the key as enabled so installed desktop clients, which
+	// gate the Docs space on this config decision and default to false, show
+	// it too.
+	docsCompat = "docs_v1"
 )
 
 var frontendPublicFlags = []string{
@@ -81,14 +101,24 @@ func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bo
 	return flags.IsEnabled(ctx, LocalSearchIndex, true)
 }
 
+func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IssueDescriptionLive, false)
+}
+
+func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	out := make(map[string]bool, len(frontendPublicFlags)+4)
+	out := make(map[string]bool, len(frontendPublicFlags)+6)
 	for _, key := range frontendPublicFlags {
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
+	out[DashboardHistory365d] = DashboardHistory365dEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
 	out[projectWorkflowsCompat] = true
+	out[docsCompat] = true
 	return out
 }

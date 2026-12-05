@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issueposition"
@@ -134,7 +137,7 @@ func (s *AutopilotService) DispatchAutopilot(
 	// dropped.
 	// webhookDeliveryID is invalid here — durable webhook deliveries admit through
 	// AdmitAutopilotWebhookDelivery instead of this entry point.
-	run, _, err := s.dispatchAutopilot(ctx, autopilot, triggerID, source, payload, pgtype.Timestamptz{}, pgtype.UUID{}, pgtype.UUID{}, source+":"+newAutopilotIdempotencyKey())
+	run, _, err := s.dispatchAutopilot(ctx, autopilot, triggerID, source, payload, pgtype.Timestamptz{}, pgtype.UUID{}, pgtype.UUID{}, source+":"+newAutopilotIdempotencyKey(), meteredRun)
 	return run, err
 }
 
@@ -159,11 +162,23 @@ func (s *AutopilotService) DispatchAutopilotManual(
 	payload []byte,
 	actorUserID pgtype.UUID,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
-	return s.DispatchAutopilotManualWithKey(ctx, autopilot, triggerID, payload, actorUserID, newAutopilotIdempotencyKey())
+	return s.DispatchAutopilotManualWithKey(ctx, autopilot, triggerID, payload, actorUserID, newAutopilotIdempotencyKey(), ManualRunStartedByMember)
 }
 
+// ManualRunStarter is who pressed "run now". A run a member starts directly is
+// not metered against the workspace's autopilot run quota. A run an agent starts
+// on a member's behalf is metered, because an agent can repeat the call with
+// nobody watching.
+type ManualRunStarter int
+
+const (
+	ManualRunStartedByMember ManualRunStarter = iota
+	ManualRunStartedByAgent
+)
+
 // DispatchAutopilotManualWithKey preserves a caller-supplied request key so
-// retrying the same HTTP request cannot reserve or execute twice.
+// retrying the same HTTP request cannot reserve or execute twice, whether or not
+// the run is metered.
 func (s *AutopilotService) DispatchAutopilotManualWithKey(
 	ctx context.Context,
 	autopilot db.Autopilot,
@@ -171,12 +186,17 @@ func (s *AutopilotService) DispatchAutopilotManualWithKey(
 	payload []byte,
 	actorUserID pgtype.UUID,
 	idempotencyKey string,
+	startedBy ManualRunStarter,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
 	// The manual path is the one surface that shows a per-run outcome to a human,
 	// so it returns the typed reason code decided at the admission source. No
 	// webhook delivery on the manual path.
 	key := "manual:" + util.UUIDToString(autopilot.ID) + ":" + idempotencyKey
-	return s.dispatchAutopilot(ctx, autopilot, triggerID, "manual", payload, pgtype.Timestamptz{}, pgtype.UUID{}, actorUserID, key)
+	metering := meteredRun
+	if startedBy == ManualRunStartedByMember {
+		metering = unmeteredRun
+	}
+	return s.dispatchAutopilot(ctx, autopilot, triggerID, "manual", payload, pgtype.Timestamptz{}, pgtype.UUID{}, actorUserID, key, metering)
 }
 
 // AdmitAutopilotWebhookDelivery creates or reuses the idempotent run for a
@@ -225,6 +245,25 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 			)
 		}
 		return run, nil
+	}
+
+	if autopilot.ExecutionMode == "create_issue" {
+		run, err := s.Queries.ResumeFailedWebhookIssueDelivery(ctx, deliveryID)
+		if err == nil {
+			return &run, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("resume failed webhook delivery: %w", err)
+		}
+		// A concurrent admission may have moved the original run onto this
+		// delivery while we were looking it up. Reuse it before reserving quota.
+		existing, err := s.Queries.GetAutopilotRunByWebhookDelivery(ctx, deliveryID)
+		if err == nil {
+			return &existing, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("reload resumed webhook run: %w", err)
+		}
 	}
 
 	initialStatus := "issue_created"
@@ -290,10 +329,8 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 		return nil, err
 	}
 	if isAutopilotRunComplete(*run) {
-		if autopilot.ExecutionMode == "create_issue" && run.IssueID.Valid {
-			if repairErr := s.ensureWebhookCreateIssueTask(ctx, autopilot, *run); repairErr != nil {
-				return run, repairErr
-			}
+		if autopilot.ExecutionMode == "create_issue" {
+			return run, s.ensureWebhookCreateIssueTask(ctx, autopilot, *run)
 		}
 		return run, nil
 	}
@@ -322,6 +359,9 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 // moved downstream; otherwise enqueue exactly the same assignee path used by
 // the original dispatch.
 func (s *AutopilotService) ensureWebhookCreateIssueTask(ctx context.Context, autopilot db.Autopilot, run db.AutopilotRun) error {
+	if !run.IssueID.Valid {
+		return nil
+	}
 	hasTasks, err := s.Queries.HasTaskForIssue(ctx, run.IssueID)
 	if err != nil {
 		return fmt.Errorf("dispatch for webhook delivery: inspect issue tasks: %w", err)
@@ -362,19 +402,22 @@ func (s *AutopilotService) ensureWebhookCreateIssueTask(ctx context.Context, aut
 	if !runnable {
 		return nil
 	}
+	var task db.AgentTaskQueue
 	if autopilot.AssigneeType == "squad" {
-		leader, _, err := s.resolveAutopilotLeader(ctx, autopilot)
-		if err != nil {
-			return fmt.Errorf("dispatch for webhook delivery: resolve squad leader: %w", err)
+		leader, _, resolveErr := s.resolveAutopilotLeader(ctx, autopilot)
+		if resolveErr != nil {
+			return fmt.Errorf("dispatch for webhook delivery: resolve squad leader: %w", resolveErr)
 		}
-		task, err := s.TaskSvc.EnqueueTaskForSquadLeader(ctx, issue, leader.ID, autopilot.AssigneeID, pgtype.UUID{}, OriginDerived)
-		if err != nil {
-			return fmt.Errorf("dispatch for webhook delivery: repair squad task: %w", err)
+		if !s.autopilotAdmitInvoke(ctx, autopilot, leader, pgtype.UUID{}, run.TriggerID) {
+			return fmt.Errorf("not allowed to invoke private squad leader")
 		}
-		s.linkDispatchTask(ctx, &run, task)
+		task, err = s.TaskSvc.EnqueueTaskForSquadLeader(ctx, issue, leader.ID, autopilot.AssigneeID, pgtype.UUID{}, OriginDerived)
+	} else {
+		task, err = s.TaskSvc.EnqueueTaskForIssue(ctx, issue)
+	}
+	if errors.Is(err, ErrDuplicatePendingTask) {
 		return nil
 	}
-	task, err := s.TaskSvc.EnqueueTaskForIssue(ctx, issue)
 	if err != nil {
 		return fmt.Errorf("dispatch for webhook delivery: repair issue task: %w", err)
 	}
@@ -512,7 +555,7 @@ func (s *AutopilotService) DispatchAutopilotForPlan(
 	// principal (trigger_owner, MUL-6951), and has no human surface for a per-run reason
 	// code, so it is dropped. No webhook delivery on the scheduled-plan path.
 	key := "schedule:" + util.UUIDToString(triggerID) + ":" + plannedAt.UTC().Format(time.RFC3339Nano)
-	run, _, err := s.dispatchAutopilot(ctx, autopilot, triggerID, source, payload, plannedTS, pgtype.UUID{}, pgtype.UUID{}, key)
+	run, _, err := s.dispatchAutopilot(ctx, autopilot, triggerID, source, payload, plannedTS, pgtype.UUID{}, pgtype.UUID{}, key, meteredRun)
 	return run, err
 }
 
@@ -566,6 +609,7 @@ func (s *AutopilotService) dispatchAutopilot(
 	webhookDeliveryID pgtype.UUID,
 	actorUserID pgtype.UUID,
 	idempotencyKey string,
+	metering autopilotRunMetering,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
 	if reason, code, skip := s.shouldSkipDispatch(ctx, autopilot, actorUserID, triggerID); skip {
 		run, err := s.recordSkippedRun(ctx, autopilot, triggerID, source, payload, plannedAt, webhookDeliveryID, reason)
@@ -578,7 +622,11 @@ func (s *AutopilotService) dispatchAutopilot(
 		initialStatus = "running"
 	}
 
-	run, reused, err := s.createAutopilotRunWithQuota(ctx, autopilot.WorkspaceID, source, idempotencyKey, db.CreateAutopilotRunParams{
+	createRun := s.createAutopilotRunWithQuota
+	if metering == unmeteredRun {
+		createRun = s.createUnmeteredAutopilotRun
+	}
+	run, reused, err := createRun(ctx, autopilot.WorkspaceID, source, idempotencyKey, db.CreateAutopilotRunParams{
 		ID:                dbid.NewV7(),
 		AutopilotID:       autopilot.ID,
 		TriggerID:         triggerID,
@@ -635,6 +683,12 @@ func (s *AutopilotService) dispatchAutopilotRun(
 		// fails with it, which is how one drifted workspace wedges a board.
 		if err != nil && healIssueCounterAfterCollision(ctx, s.Queries, autopilot.WorkspaceID, err) {
 			err = s.dispatchCreateIssue(ctx, autopilot, run, triggerTimezone, actorUserID)
+		}
+		if errors.Is(err, errWebhookRunAlreadyDispatched) {
+			return run, "", s.ensureWebhookCreateIssueTask(ctx, autopilot, *run)
+		}
+		if run.WebhookDeliveryID.Valid && errors.Is(err, ErrDuplicatePendingTask) {
+			err = nil // The recovery worker already enqueued this issue's task.
 		}
 		if err != nil {
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
@@ -743,8 +797,6 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 	if err != nil {
 		return fmt.Errorf("resolve leader: %w", err)
 	}
-	issueCountPolicy := ResolveIssueCountPolicy(ctx, s.Entitlements, ap.WorkspaceID)
-
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -755,6 +807,9 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 
 	title := s.interpolateTemplate(ap, *run, triggerTimezone)
 	description := s.buildIssueDescription(ap, *run, triggerTimezone)
+	if err := fieldlimit.CheckIssueDescription(description.String, ""); err != nil {
+		return fmt.Errorf("autopilot issue description: %w", err)
+	}
 
 	// Refresh the autopilot row at dispatch time so we use the current project
 	// binding instead of any stale snapshot the caller may have cached.
@@ -767,7 +822,21 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 	}
 	projectID := currentAutopilot.ProjectID
 
-	if duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
+	if run.WebhookDeliveryID.Valid {
+		// A reclaimed delivery can overlap its previous worker. Serialize on
+		// the run so both workers observe the same committed issue link.
+		if err := qtx.LockIssueDuplicateKey(ctx, util.UUIDToString(run.ID)); err != nil {
+			return fmt.Errorf("lock webhook run: %w", err)
+		}
+		current, err := qtx.GetAutopilotRun(ctx, run.ID)
+		if err != nil {
+			return fmt.Errorf("reload webhook run: %w", err)
+		}
+		if isAutopilotRunComplete(current) {
+			*run = current
+			return errWebhookRunAlreadyDispatched
+		}
+	} else if duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
 		ctx, qtx, ap.WorkspaceID, ap.ID, projectID, title, autopilotRecentDuplicateWindow,
 	); err != nil {
 		return fmt.Errorf("recent duplicate guard: %w", err)
@@ -775,16 +844,9 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 		return &errDispatchSkipped{reason: "recent duplicate autopilot issue: " + util.UUIDToString(duplicate.ID), code: dispatch.ReasonAlreadyActive}
 	}
 
-	issueNumber, err := AllocateIssueNumber(ctx, qtx, ap.WorkspaceID, issueCountPolicy)
+	issueNumber, err := qtx.IncrementIssueCounter(ctx, ap.WorkspaceID)
 	if err != nil {
-		var limitErr *IssueLimitReachedError
-		if errors.As(err, &limitErr) {
-			return &errDispatchSkipped{
-				reason: "workspace has reached its issue limit",
-				code:   dispatch.ReasonIssueLimitReached,
-			}
-		}
-		return fmt.Errorf("allocate issue number: %w", err)
+		return fmt.Errorf("increment issue counter: %w", err)
 	}
 
 	newPosition, err := issueposition.NextTopPosition(ctx, tx, ap.WorkspaceID, "todo")
@@ -932,11 +994,9 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 	return nil
 }
 
-// notifyAutopilotSubscribersOnCreate writes an inbox_item for each template
-// subscriber of an autopilot-created issue and broadcasts an inbox:new event
-// so the recipient's inbox updates in real time. Mirrors the inbox payload
-// shape from notification_listeners.go so the WS consumer sees the same fields
-// the listener-driven path produces. Failures are logged, not propagated:
+// notifyAutopilotSubscribersOnCreate delivers an inbox_item to each template
+// subscriber of an autopilot-created issue, so the recipient's inbox updates
+// in real time. Failures are logged, not propagated:
 // the issue and its subscriber rows are already committed, and an inbox-write
 // hiccup must not bubble up as a dispatch failure.
 func (s *AutopilotService) notifyAutopilotSubscribersOnCreate(
@@ -960,19 +1020,22 @@ func (s *AutopilotService) notifyAutopilotSubscribersOnCreate(
 		if sub.UserType != "member" {
 			continue
 		}
-		item, inserted, err := inbox.CreateIfEligible(ctx, s.Queries, db.CreateInboxItemParams{
-			ID:            dbid.NewV7(),
-			WorkspaceID:   ap.WorkspaceID,
-			RecipientType: "member",
-			RecipientID:   sub.UserID,
-			Type:          "issue_subscribed",
-			Severity:      "info",
-			IssueID:       issue.ID,
-			Title:         issue.Title,
-			Body:          pgtype.Text{},
-			ActorType:     pgtype.Text{String: "agent", Valid: true},
-			ActorID:       leaderID,
-			Details:       details,
+		_, _, err := inbox.Deliver(ctx, s.Queries, s.Bus, inbox.Notification{
+			Params: db.CreateInboxItemParams{
+				ID:            dbid.NewV7(),
+				WorkspaceID:   ap.WorkspaceID,
+				RecipientType: "member",
+				RecipientID:   sub.UserID,
+				Type:          "issue_subscribed",
+				Severity:      "info",
+				IssueID:       issue.ID,
+				Title:         issue.Title,
+				Body:          pgtype.Text{},
+				ActorType:     pgtype.Text{String: "agent", Valid: true},
+				ActorID:       leaderID,
+				Details:       details,
+			},
+			IssueStatus: &issue.Status,
 		})
 		if err != nil {
 			slog.Error("autopilot subscriber inbox write failed",
@@ -981,39 +1044,11 @@ func (s *AutopilotService) notifyAutopilotSubscribersOnCreate(
 				"recipient_id", util.UUIDToString(sub.UserID),
 				"error", err,
 			)
-			continue
 		}
-		if !inserted {
-			continue
-		}
-		s.Bus.Publish(events.Event{
-			Type:        protocol.EventInboxNew,
-			WorkspaceID: util.UUIDToString(ap.WorkspaceID),
-			ActorType:   "agent",
-			ActorID:     util.UUIDToString(leaderID),
-			Payload: map[string]any{
-				"item": map[string]any{
-					"id":             util.UUIDToString(item.ID),
-					"workspace_id":   util.UUIDToString(item.WorkspaceID),
-					"recipient_type": item.RecipientType,
-					"recipient_id":   util.UUIDToString(item.RecipientID),
-					"type":           item.Type,
-					"severity":       item.Severity,
-					"issue_id":       util.UUIDToPtr(item.IssueID),
-					"issue_status":   issue.Status,
-					"title":          item.Title,
-					"body":           util.TextToPtr(item.Body),
-					"read":           item.Read,
-					"archived":       item.Archived,
-					"created_at":     util.TimestampToString(item.CreatedAt),
-					"actor_type":     util.TextToPtr(item.ActorType),
-					"actor_id":       util.UUIDToPtr(item.ActorID),
-					"details":        json.RawMessage(item.Details),
-				},
-			},
-		})
 	}
 }
+
+var errWebhookRunAlreadyDispatched = errors.New("webhook run already dispatched")
 
 // errDispatchSkipped wraps a readiness failure encountered after the
 // admission gate has already passed. dispatchRunOnly returns this when a
@@ -2059,13 +2094,23 @@ func autopilotTriggerLocation(timezone string) (*time.Location, string) {
 // it understands the actual work. For webhook-sourced runs, also appends
 // a payload section so the agent has the event context inline (otherwise
 // the agent only sees the issue body, never the run's trigger_payload).
+//
+// The three parts share the description limit and are filled in that order:
+// the prompt, the instruction, then the payload section. A part that does not
+// fit in what is left is left out; a prompt longer than the whole limit is cut
+// from the end.
 func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.AutopilotRun, triggerTimezone string) pgtype.Text {
 	triggeredAt := formatAutopilotRunTimestamp(run, triggerTimezone)
+	room := fieldlimit.IssueDescriptionMaxChars
 	var b strings.Builder
-	b.WriteString(ap.Description.String)
-	b.WriteString("\n\n---\n*Autopilot run triggered at ")
-	b.WriteString(triggeredAt)
-	b.WriteString(". After starting work, rename this issue to accurately reflect what you are doing.*")
+	prompt := fitAutopilotPrompt(ap.Description.String, util.UUIDToString(ap.ID), room)
+	b.WriteString(prompt)
+	room -= utf8.RuneCountInString(prompt)
+	instruction := "\n\n---\n*Autopilot run triggered at " + triggeredAt + ". After starting work, rename this issue to accurately reflect what you are doing.*"
+	if n := utf8.RuneCountInString(instruction); n <= room {
+		b.WriteString(instruction)
+		room -= n
+	}
 
 	if run.Source == "webhook" && len(run.TriggerPayload) > 0 {
 		event := "webhook.received"
@@ -2091,14 +2136,57 @@ func (s *AutopilotService) buildIssueDescription(ap db.Autopilot, run db.Autopil
 				payloadJSON = run.TriggerPayload
 			}
 		}
-		b.WriteString("\n\nWebhook event: ")
-		b.WriteString(event)
-		b.WriteString("\n\nWebhook payload:\n```json\n")
-		b.Write(payloadJSON)
-		b.WriteString("\n```")
+		b.WriteString(webhookDescriptionBlock(event, payloadJSON, room))
 	}
 
 	return pgtype.Text{String: b.String(), Valid: true}
+}
+
+// fitAutopilotPrompt fits an autopilot's prompt into budget characters. A
+// prompt saved before prompts had a limit can be longer: it is cut from the
+// end, with a note saying where the whole prompt is.
+func fitAutopilotPrompt(prompt, autopilotID string, budget int) string {
+	if len(prompt) <= budget || utf8.RuneCountInString(prompt) <= budget {
+		return prompt
+	}
+	note := "\n\n… (prompt truncated to fit the issue description; read the whole prompt with `multica autopilot get " + autopilotID + "`)"
+	return firstRunes(prompt, max(budget-utf8.RuneCountInString(note), 0)) + note
+}
+
+// webhookDescriptionBlock renders the webhook section of an issue description
+// within budget characters. The payload is shown as given when it fits,
+// compacted when only that fits, otherwise cut with a note saying how much is
+// shown. Without room for any of the payload and its note, the section is left
+// out. The whole payload stays on the autopilot run either way.
+func webhookDescriptionBlock(event string, payload []byte, budget int) string {
+	head := "\n\nWebhook event: " + event + "\n\nWebhook payload:\n```json\n"
+	const fence = "\n```"
+	room := budget - utf8.RuneCountInString(head) - len(fence)
+	if utf8.RuneCount(payload) <= room {
+		return head + string(payload) + fence
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, payload) == nil {
+		if utf8.RuneCount(compact.Bytes()) <= room {
+			return head + compact.String() + fence
+		}
+		payload = compact.Bytes()
+	}
+	total := utf8.RuneCount(payload)
+	note := func(shown int) string {
+		return fmt.Sprintf("\n… (payload truncated: first %d of %d characters shown)", shown, total)
+	}
+	// note(total) is the longest the note can be.
+	keep := room - utf8.RuneCountInString(note(total))
+	if keep <= 0 {
+		return ""
+	}
+	cut := 0
+	for i := 0; i < keep; i++ {
+		_, size := utf8.DecodeRune(payload[cut:])
+		cut += size
+	}
+	return head + string(payload[:cut]) + note(keep) + fence
 }
 
 func prettifyJSON(raw []byte) ([]byte, error) {
