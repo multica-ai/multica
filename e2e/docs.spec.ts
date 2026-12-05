@@ -472,6 +472,72 @@ test("comment width supports mouse and keyboard resizing and survives reopening 
   await expect.poll(width).toBeCloseTo(chosen, 0);
 });
 
+test("non-resizing separator clicks retain the wide-screen discussion preference", async ({ page }) => {
+  const doc = await api.createDoc("Discussion preference", "Keep my reading width.");
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(doc.title);
+  await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const divider = page.getByRole("separator", { name: "Resize comments" });
+  const width = () => panel.evaluate((el) => el.getBoundingClientRect().width);
+
+  for (const button of ["right", "left"] as const) {
+    await divider.press("End");
+    await divider.press("Home");
+    await expect.poll(width).toBe(720);
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect.poll(width).toBeLessThan(720);
+    await divider.click({ button });
+    await page.keyboard.press("Escape");
+    await divider.press("Home");
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect.poll(width).toBe(720);
+  }
+
+  // Both a smaller inline layout and a switch to the overlay can interrupt
+  // a drag. Neither should turn a viewport clamp into the reading preference.
+  for (const viewportWidth of [1250, 700]) {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect.poll(width).toBeLessThan(720);
+    const handle = await divider.boundingBox();
+    if (!handle) throw new Error("Expected a visible comment divider");
+    const initial = await width();
+    await page.mouse.move(handle.x + 2, handle.y + 120);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 27, handle.y + 120, { steps: 5 });
+    await expect.poll(width).toBeLessThan(initial);
+    await page.setViewportSize({ width: viewportWidth, height: 900 });
+    if (viewportWidth === 700) await expect(divider).toHaveCount(0);
+    await page.mouse.up();
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect.poll(width).toBe(720);
+  }
+});
+
+test("discussion layout includes the resize rail in its minimum width", async ({ page }) => {
+  const doc = await api.createDoc("Discussion boundaries", "Keep a usable document column.");
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(doc.title);
+  await page.getByRole("button", { name: /^Comments(?: \d+)?$/ }).click();
+  const group = page.locator("#doc-body").locator("..");
+  const divider = page.getByRole("separator", { name: "Resize comments" });
+  for (const available of [844, 843, 842, 841, 840, 839, 844]) {
+    const previous = await group.evaluate((el) => el.clientWidth);
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: viewport.width + available - previous, height: viewport.height });
+    await expect.poll(() => group.evaluate((el) => el.clientWidth)).toBe(available);
+    if (available >= 844) {
+      await expect(divider).toBeVisible();
+      await expect.poll(() => page.locator("#doc-body").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(480);
+      await expect.poll(() => page.getByRole("complementary", { name: "Comments" }).evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(360);
+    } else {
+      await expect(divider).toHaveCount(0);
+      await expect(page.locator("#doc-body > [inert]")).toHaveCount(1);
+    }
+  }
+});
+
 test("comment on selected text, reply, find it again after reload, resolve and reopen", async ({ page }, info) => {
   const doc = await api.createDoc(
     "Release runbook",

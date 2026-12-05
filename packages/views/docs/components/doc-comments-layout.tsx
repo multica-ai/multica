@@ -17,6 +17,7 @@ import { useT } from "../../i18n";
 // Leave a usable reading column (including its horizontal padding) beside
 // the minimum comment panel. Below that, comments overlay the document.
 const MIN_DOCUMENT_WIDTH = 480;
+const RESIZE_RAIL_WIDTH = 4;
 
 export function DocCommentsLayout({ open, comments, children }: {
   open: boolean;
@@ -32,7 +33,9 @@ export function DocCommentsLayout({ open, comments, children }: {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [available, setAvailable] = useState(0);
   const panel = usePanelRef();
-  const pointerResizing = useRef(false);
+  const pointerResize = useRef<{ pointerId: number; size: number; available: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const keyboardResize = useRef<number | null>(null);
   const reduceMotion = useReducedMotion();
 
   useLayoutEffect(() => {
@@ -44,9 +47,12 @@ export function DocCommentsLayout({ open, comments, children }: {
     return () => observer.disconnect();
   }, [container]);
 
-  const inline = available >= MIN_DOCUMENT_WIDTH + DOC_COMMENTS_MIN_WIDTH;
-  const maximum = inline ? Math.min(DOC_COMMENTS_MAX_WIDTH, available - MIN_DOCUMENT_WIDTH) : 0;
+  const inline = available >= MIN_DOCUMENT_WIDTH + DOC_COMMENTS_MIN_WIDTH + RESIZE_RAIL_WIDTH;
+  const maximum = inline ? Math.min(DOC_COMMENTS_MAX_WIDTH, available - MIN_DOCUMENT_WIDTH - RESIZE_RAIL_WIDTH) : 0;
   const width = inline ? Math.min(preference.width, maximum) : Math.min(preference.width, available || preference.width);
+  // Do not re-register the primitive's panels while its document-level drag
+  // still refers to them. Apply an overlay/closed constraint after release.
+  const constrained = dragging || (inline && open);
   const previousMaximum = useRef(maximum);
   useLayoutEffect(() => {
     // Viewport changes and open/close only change the displayed layout.
@@ -64,6 +70,11 @@ export function DocCommentsLayout({ open, comments, children }: {
     return () => cancelAnimationFrame(frame);
   }, [inline, open, width, maximum, panel]);
 
+  useLayoutEffect(() => {
+    pointerResize.current = null;
+    keyboardResize.current = null;
+  }, [available, open, userId]);
+
   const remember = useCallback(() => {
     if (!inline || !open) return;
     const size = panel.current?.getSize().inPixels;
@@ -73,22 +84,53 @@ export function DocCommentsLayout({ open, comments, children }: {
     writeDocCommentsWidth(userId, next);
   }, [inline, open, maximum, panel, userId]);
   useEffect(() => {
-    const finish = () => {
-      if (!pointerResizing.current) return;
-      pointerResizing.current = false;
-      remember();
+    const cancel = () => {
+      pointerResize.current = null;
+      keyboardResize.current = null;
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      setDragging(false);
+      const gesture = pointerResize.current;
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      pointerResize.current = null;
+      // Compare actual primitive sizes: rejected gestures, clicks and a drag
+      // returning to its starting size must not save a transient viewport clamp.
+      if (container?.clientWidth === gesture.available && panel.current?.getSize().inPixels !== gesture.size) {
+        remember();
+      }
+    };
+    const release = (event: PointerEvent) => {
+      // A cancelled touch or release outside the window is also completed by
+      // the primitive when the next pointer move has no buttons held.
+      if (event.buttons === 0) { cancel(); setDragging(false); }
     };
     window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointermove", release);
+    window.addEventListener("blur", cancel);
     return () => {
       window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointermove", release);
+      window.removeEventListener("blur", cancel);
     };
-  }, [remember]);
+  }, [container, panel, remember]);
 
   return (
-    <ResizablePanelGroup orientation="horizontal" elementRef={setContainer} className="relative min-h-0 flex-1">
-      <ResizablePanel id="doc-body" minSize={inline && open ? MIN_DOCUMENT_WIDTH : 0} style={{ overflow: "hidden" }}>
+    <ResizablePanelGroup
+      orientation="horizontal"
+      elementRef={setContainer}
+      className="relative min-h-0 flex-1"
+      onPointerDownCapture={(event) => {
+        const size = panel.current?.getSize().inPixels;
+        if (inline && open && event.isPrimary && event.button === 0 && size != null) {
+          pointerResize.current = { pointerId: event.pointerId, size, available };
+          setDragging(true);
+        }
+      }}
+    >
+      <ResizablePanel id="doc-body" minSize={constrained ? MIN_DOCUMENT_WIDTH : 0} style={{ overflow: "hidden" }}>
         <div className="flex h-full min-h-0 flex-col" inert={open && !inline}>{children}</div>
       </ResizablePanel>
       <ResizableHandle
@@ -96,19 +138,29 @@ export function DocCommentsLayout({ open, comments, children }: {
         disabled={!inline || !open}
         // Retain the rail's space while closed so hiding it does not cause
         // a second document reflow before the panel releases its width.
-        style={{ display: inline ? undefined : "none", visibility: open ? "visible" : "hidden" }}
-        className="z-30 w-1 shrink-0 focus-visible:before:bg-ring focus-visible:after:outline-2 focus-visible:after:outline-ring"
-        onPointerDownCapture={() => { pointerResizing.current = true; }}
-        onKeyUp={(event) => {
-          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) remember();
+        style={{ width: RESIZE_RAIL_WIDTH, display: inline ? undefined : "none", visibility: open ? "visible" : "hidden" }}
+        className="z-30 shrink-0 focus-visible:before:bg-ring focus-visible:after:outline-2 focus-visible:after:outline-ring"
+        onKeyDownCapture={(event) => {
+          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+            keyboardResize.current ??= panel.current?.getSize().inPixels ?? null;
+          }
         }}
+        onKeyUp={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          const size = keyboardResize.current;
+          keyboardResize.current = null;
+          if (size != null && size !== panel.current?.getSize().inPixels) remember();
+        }}
+        onBlur={() => { keyboardResize.current = null; }}
       />
       <ResizablePanel
         id="doc-comments"
         panelRef={panel}
         defaultSize={0}
-        minSize={inline && open ? DOC_COMMENTS_MIN_WIDTH : 0}
-        maxSize={maximum}
+        minSize={constrained ? DOC_COMMENTS_MIN_WIDTH : 0}
+        // The document minimum already limits the available width. Keep the
+        // cap stable so viewport changes do not re-register an active drag.
+        maxSize={inline || dragging ? DOC_COMMENTS_MAX_WIDTH : 0}
         groupResizeBehavior="preserve-pixel-size"
         style={{ overflow: "visible" }}
       >
