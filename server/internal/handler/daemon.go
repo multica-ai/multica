@@ -7268,9 +7268,8 @@ func (h *Handler) BatchIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	parsedTaskIDs := make([]pgtype.UUID, 0, len(req.TaskIDs))
 	for _, taskID := range req.TaskIDs {
-		parsedID, err := util.ParseUUID(taskID)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid task_id")
+		parsedID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
+		if !ok {
 			return
 		}
 		parsedTaskIDs = append(parsedTaskIDs, parsedID)
