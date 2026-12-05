@@ -1807,6 +1807,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// is only a fallback, so it must never replace a JSON-RPC usage sample.
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
 		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
+		var quotaRefusedModel string
+		if attempt == 1 && finalStatus == "failed" && len(usageMap) == 0 && finalOutput == "" && c.quotaRefusedBeforeWork.Load() {
+			quotaRefusedModel = opts.Model
+			if quotaRefusedModel == "" {
+				quotaRefusedModel = "unknown"
+			}
+		}
 
 		resCh <- Result{
 			Status:                       finalStatus,
@@ -1815,6 +1822,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			SessionID:                    threadID,
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
+			QuotaRefusedModel:            quotaRefusedModel,
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
@@ -2457,6 +2465,11 @@ type codexClient struct {
 
 	notificationProtocol string // "unknown", "legacy", "raw"
 	turnCompleted        bool
+	// The stdout reader tracks the current turn and publishes the refusal
+	// only when it receives the terminal notification.
+	turnQuotaRefused       bool
+	turnMayHaveModelWork   bool
+	quotaRefusedBeforeWork atomic.Bool
 
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
@@ -2530,7 +2543,7 @@ func (g *codexTurnNotificationGate) accept(method string, params map[string]any)
 		}
 		turnID := extractNestedString(params, "turn", "id")
 		return g.turnID == "" || turnID == "" || turnID == g.turnID
-	case method == "thread/status/changed" || strings.HasPrefix(method, "item/"):
+	case method == "thread/status/changed" || method == "error" || strings.HasPrefix(method, "item/"):
 		if !g.started {
 			return true
 		}
@@ -3552,13 +3565,17 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// The update_plan tool reports only through this notification, never
 		// as a thread item.
 		turnID, _ := params["turnId"].(string)
-		if active := c.activeTurnID(); c.onToolActivity != nil &&
-			(turnID == "" || active == "" || turnID == active) {
-			c.onToolActivity("", true)
+		if active := c.activeTurnID(); turnID == "" || active == "" || turnID == active {
+			c.turnMayHaveModelWork = true
+			if c.onToolActivity != nil {
+				c.onToolActivity("", true)
+			}
 		}
 
 	case "thread/tokenUsage/updated":
 		c.updateThreadTokenUsage(params)
+	case "thread/compacted":
+		c.turnMayHaveModelWork = true
 
 	case "turn/started":
 		if turnID := extractNestedString(params, "turn", "id"); turnID != "" {
@@ -3594,7 +3611,19 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// Extract usage from turn/completed if present (e.g. params.turn.usage).
 		if turn, ok := params["turn"].(map[string]any); ok {
 			c.extractUsageFromMap(turn)
+			if kind := extractNestedString(turn, "error", "codexErrorInfo"); kind != "" {
+				c.turnQuotaRefused = kind == "usageLimitExceeded"
+			}
+			items, _ := turn["items"].([]any)
+			for _, raw := range items {
+				item, _ := raw.(map[string]any)
+				if item["type"] != "userMessage" {
+					c.turnMayHaveModelWork = true
+					break
+				}
+			}
 		}
+		c.quotaRefusedBeforeWork.Store(!aborted && c.turnQuotaRefused && !c.turnMayHaveModelWork)
 
 		// Some cancellation and transport-failure paths do not emit an
 		// item/completed snapshot. Flush the aggregate of every complete delta
@@ -3610,6 +3639,11 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// transient reconnect attempts; only capture terminal errors so we
 		// don't stomp on a real failure later with a retry placeholder.
 		willRetry, _ := params["willRetry"].(bool)
+		if willRetry {
+			c.turnMayHaveModelWork = true
+		} else {
+			c.turnQuotaRefused = extractNestedString(params, "error", "codexErrorInfo") == "usageLimitExceeded"
+		}
 		errMsg := extractNestedString(params, "error", "message")
 		if errMsg == "" {
 			errMsg = extractNestedString(params, "message")
@@ -3799,6 +3833,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 	item, _ := params["item"].(map[string]any)
 	itemType, _ := item["type"].(string)
 	itemID, _ := item["id"].(string)
+	if itemType != "userMessage" {
+		c.turnMayHaveModelWork = true
+	}
 	if method == "item/agentMessage/delta" {
 		// Unlike item/started and item/completed, the real app-server delta
 		// schema is flat: {threadId, turnId, itemId, delta}.

@@ -19,6 +19,12 @@ DO UPDATE SET
     credits_micros = EXCLUDED.credits_micros,
     updated_at = now();
 
+-- name: InsertTaskQuotaRefusalUsage :exec
+-- A replay of a refusal must preserve usage already reported for the model.
+INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks)
+VALUES ($1, $2, $3, 0, 0, 0, 0, 0)
+ON CONFLICT (task_id, provider, model) DO NOTHING;
+
 -- name: GetTaskUsage :many
 SELECT * FROM task_usage
 WHERE task_id = $1

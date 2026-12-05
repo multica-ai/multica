@@ -333,6 +333,7 @@ type TaskUsageEntry struct {
 	// server then leaves the column NULL and the client estimates from the
 	// pricing table instead. See agent.TokenUsage.CostUSDTicks.
 	CostUSDTicks int64 `json:"cost_usd_ticks,omitempty"`
+	QuotaRefused bool  `json:"quota_refused,omitempty"`
 }
 
 // TaskResult is the outcome of executing a task.
