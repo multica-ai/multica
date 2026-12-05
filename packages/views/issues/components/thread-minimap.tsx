@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AnimatePresence, usePresence } from "motion/react";
+import type { Nodes } from "mdast";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
 import { CheckCircle2, ChevronRight } from "@multica/ui/icons";
 import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
@@ -145,27 +149,39 @@ export function waveScale(distancePx: number): number {
  */
 const PREVIEW_TITLE_MAX = 200;
 const PREVIEW_BODY_MAX = 300;
+const previewParser = unified().use(remarkParse).use(remarkGfm);
+
+function previewText(node: Nodes): string {
+  switch (node.type) {
+    case "text":
+    case "inlineCode":
+      return node.value;
+    case "image":
+    case "imageReference":
+      return node.alt ?? "";
+    case "code":
+    case "html":
+      return "";
+    case "break":
+      return "\n";
+    default:
+      if (!("children" in node)) return "";
+      return node.children.map(previewText).join(
+        ["root", "blockquote", "list", "listItem", "table", "tableRow"].includes(node.type) ? "\n" : "",
+      );
+  }
+}
 
 /**
  * Flatten comment markdown into a plain-text preview: `title` is the first
  * non-empty line (bold in the card), `body` is the remaining lines joined
- * into one muted excerpt. Mirrors the chat list's `toPreview` flattening
- * (fences dropped, md tokens stripped) but keeps the first-line/body split
- * the minimap card renders.
+ * into one muted excerpt. Read parsed text so escaped punctuation is decoded
+ * once and never treated as Markdown syntax. Code blocks stay out of excerpts.
  */
 export function commentPreview(markdown: string): { title: string; body: string } {
-  const lines = markdown
-    .replace(/```[\s\S]*?```/g, " ")
+  const lines = previewText(previewParser.parse(markdown))
     .split(/\r?\n/)
-    .map((line) =>
-      line
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/^\s*(?:[-+*]|\d+[.)])\s+/, "")
-        .replace(/[#*`>~]/g, "")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
+    .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   return {
     title: (lines[0] ?? "").slice(0, PREVIEW_TITLE_MAX),
