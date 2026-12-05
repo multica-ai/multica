@@ -102,6 +102,10 @@ Você pode [adicionar uma mensagem a uma execução que ainda está trabalhando]
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity e Cursor Agent também exigem um runtime fora do Windows e um diretório de trabalho gerenciado pelo daemon. A adição de mensagens à execução em andamento não está disponível para recursos de diretório local, tanto no modo `in_place` quanto no modo `worktree`, mesmo que a ferramenta atenda à versão mínima. Claude Code e Codex não têm essa restrição de diretório de trabalho.
+
+Essas ferramentas também precisam instalar hooks no diretório de trabalho para receber mensagens durante a execução: `.agents/hooks.json` para Antigravity ou `.cursor/hooks.json` para Cursor Agent. Um arquivo de hooks existente pode impedir isso; o Multica verifica se seus hooks podem ser instalados antes de oferecer esse recurso.
+
 Em outras ferramentas ou versões anteriores, **Adicionar à execução atual** não é oferecido: uma resposta é tratada em uma nova execução após a atual, ou você interrompe a execução atual e começa novamente.
 
 ## Fontes de modelos [#model-sources]
