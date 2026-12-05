@@ -127,6 +127,8 @@ API 서비스를 다시 시작합니다.
 
 Google Console과 `GOOGLE_REDIRECT_URI`의 주소는 프로토콜, 포트, 마지막 슬래시까지 완전히 같아야 합니다. 설정이 적용되면 로그인 페이지에 Google 로그인 버튼이 표시됩니다. 프런트엔드 이미지를 다시 빌드할 필요는 없습니다.
 
+Google 로그인만 허용하고 이메일 인증 코드를 완전히 비활성화하려면 `DISABLE_EMAIL_LOGIN=true`도 설정하고 API 서비스를 다시 시작하세요. 이 옵션을 켜면 `POST /api/auth/send-code`와 `POST /api/auth/verify-code`가 `403`을 반환하고 로그인 페이지에서 이메일 폼이 숨겨집니다.
+
 ## 가입 범위 제어
 
 세 변수가 새 계정을 만들 수 있는지 함께 결정합니다.

@@ -176,6 +176,11 @@ backend:
     # [::1]) by default. Set true only on a trusted LAN when the browser and
     # CLI run on different machines and use RFC 1918 IPv4 callback addresses.
     allowPrivateCliCallback: false
+    # Set true to disable email verification-code sign-in (POST /auth/send-code
+    # and POST /auth/verify-code return 403) and hide the email login form.
+    # Configure another sign-in provider (such as Google OAuth) before enabling
+    # this.
+    disableEmailLogin: false
     # Self-host gate (#3433): set true to make POST /api/workspaces 403 for
     # every caller. Bootstrap the workspace with this false, then flip to
     # true so users can only join via invitation.
