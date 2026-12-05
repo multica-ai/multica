@@ -25,6 +25,9 @@ interface ConfigState {
   // must be hidden. Defaults to false so unknown / older servers behave like
   // the managed-cloud case.
   workspaceCreationDisabled: boolean;
+  // TOTP 2FA support flag. Defaults to false so older servers that don't
+  // advertise this field degrade gracefully (no TOTP UI shown).
+  totpSupported: boolean;
   // Self-host-only gate for the Git provider integration (Forgejo / Gitea /
   // GitLab). When false the whole Settings → Integrations "Git providers"
   // section is hidden. Defaults to false so unknown / older servers and the
@@ -66,6 +69,7 @@ interface ConfigState {
     googleClientId?: string;
     allowPrivateCliCallback?: boolean;
     workspaceCreationDisabled?: boolean;
+    totpSupported?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
   setDaemonConfig: (config: {
@@ -97,6 +101,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   daemonConfigStatus: "loading",
   daemonSetupTarget: "unknown",
   workspaceCreationDisabled: false,
+  totpSupported: false,
   vcsIntegrationAvailable: false,
   featureFlags: {},
   serverVersion: "",
@@ -114,6 +119,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     googleClientId = "",
     allowPrivateCliCallback = false,
     workspaceCreationDisabled = false,
+    totpSupported = false,
     vcsIntegrationAvailable = false,
   }) =>
     set({
@@ -121,6 +127,7 @@ export const configStore = createStore<ConfigState>((set) => ({
       googleClientId,
       allowPrivateCliCallback,
       workspaceCreationDisabled,
+      totpSupported,
       vcsIntegrationAvailable,
     }),
   setDaemonConfig: ({
