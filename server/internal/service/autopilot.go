@@ -1131,10 +1131,16 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "workspace fail-closed: no accountable human for autopilot run"), code: dispatch.ReasonAttributionBlocked}
 	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(autopilotAttr)
+	cand, fbReason := s.TaskSvc.ResolveEnqueueCandidate(ctx, s.Queries, agent)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
 		ID:             dbid.NewV7(),
 		AgentID:        agent.ID,
-		RuntimeID:      agent.RuntimeID,
+		RuntimeID:      cand.RuntimeID,
+		Model:          pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:  pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:    pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:  pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason: pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		Priority:       0,
 		AutopilotRunID: run.ID,
 		// Snapshot the autopilot title so task rows self-describe later

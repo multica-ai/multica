@@ -174,7 +174,9 @@
     "rename_title": "Renommer l'agent",
     "rename_required": "Le nom est obligatoire",
     "description_placeholder": "Que fait cet agent ?",
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "section_fallback": "Runtimes de secours",
+    "fallback_description": "Bascule automatiquement par ordre de priorité si le runtime ou modèle principal est hors ligne ou en erreur."
   },
   "overview": {
     "attention_queued_one": "{{count}} exécution est en attente car le runtime est indisponible.",
@@ -1108,5 +1110,23 @@
   "lifecycle": {
     "danger_zone": "Zone de danger",
     "restore_label": "Restaurer l'agent"
+  },
+  "fallback": {
+    "add": "Ajouter un secours",
+    "empty": "Aucun runtime de secours configuré.",
+    "max_reached": "Jusqu'à {{max}} runtimes de secours",
+    "priority_label": "Secours #{{index}}",
+    "runtime_label": "Runtime",
+    "model_label": "Modèle",
+    "move_up": "Monter",
+    "move_down": "Descendre",
+    "remove": "Supprimer le secours",
+    "duplicate_error": "Configuration dupliquée ou identique au runtime principal.",
+    "status_online": "En ligne",
+    "status_offline": "Hors ligne",
+    "badge_label": "Secours #{{index}}",
+    "reason_primary_unavailable": "Runtime principal indisponible",
+    "reason_primary_cooling_down": "Principal en refroidissement après erreur",
+    "tooltip_switched": "Basculé automatiquement : {{reason}}"
   }
 }

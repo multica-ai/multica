@@ -80,10 +80,19 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		forceFresh = generation.PendingFresh
 	}
 
+	cand, fbReason := s.ResolveEnqueueCandidate(ctx, qtx, agent)
+	if cand.RuntimeID != agent.RuntimeID {
+		forceFresh = true
+	}
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              session.AgentID,
-		RuntimeID:            agent.RuntimeID,
+		RuntimeID:            cand.RuntimeID,
+		Model:                pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""},
+		ThinkingLevel:        pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""},
+		ServiceTier:          pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""},
+		FallbackIndex:        pgtype.Int4{Int32: cand.Index, Valid: true},
+		FallbackReason:       pgtype.Text{String: fbReason, Valid: fbReason != ""},
 		Priority:             2,
 		ChatSessionID:        session.ID,
 		InitiatorUserID:      w.RequesterID,

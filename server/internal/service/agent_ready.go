@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -148,7 +149,24 @@ func AgentReadiness(ctx context.Context, lookup RuntimeLookup, agent db.Agent) (
 	if err != nil {
 		return AgentVerdict{}, err
 	}
-	return runtimeVerdict(rt, agent), nil
+	verdict := runtimeVerdict(rt, agent)
+	if verdict.Ready() {
+		return verdict, nil
+	}
+	chain := BuildCandidateChain(agent)
+	if len(chain) > 1 {
+		if byID, ferr := loadAgentCandidateRuntimes(ctx, lookup, agent); ferr == nil {
+			for _, cand := range chain[1:] {
+				if !cand.RuntimeID.Valid {
+					continue
+				}
+				if fbRt, ok := byID[util.UUIDToString(cand.RuntimeID)]; ok && runtimeVerdict(fbRt, agent).Ready() {
+					return AgentVerdict{Availability: AgentAvailable}, nil
+				}
+			}
+		}
+	}
+	return verdict, nil
 }
 
 // runtimeVerdict combines runtime health with the ownership binding that
