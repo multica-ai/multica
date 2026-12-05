@@ -681,3 +681,42 @@ func TestTOTPLogin_RespectsAccessAllowlist(t *testing.T) {
 		t.Fatalf("a refused sign-in set %d cookies", len(cookies))
 	}
 }
+
+// A deleted account cannot sign in with TOTP, even while a request still
+// carries its old address (deleted_at set before the email is replaced).
+func TestTOTPLogin_RejectsDeletedAccount(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no DB available")
+	}
+	withRealTOTPService(t)
+	userID, email, secret := enrollTOTPUser(t)
+
+	if _, err := testPool.Exec(context.Background(), `UPDATE "user" SET deleted_at = now() WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	next := totpCodeAt(t, secret, time.Now().Add(30*time.Second))
+	resp := testutil.Call(t, testHandler.TOTPLogin, totpLoginRequest(email, next)).Want(http.StatusBadRequest)
+	if cookies := resp.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("a refused sign-in set %d cookies", len(cookies))
+	}
+}
+
+// The tombstone clears TOTP state along with the other personal fields.
+func TestTombstoneUser_ClearsTOTPState(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no DB available")
+	}
+	withRealTOTPService(t)
+	userID, _, _ := enrollTOTPUser(t)
+
+	u, err := testHandler.Queries.TombstoneUser(context.Background(), parseUUID(userID))
+	if err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	if u.TotpSecretEncrypted != nil || u.TotpEnabledAt.Valid || u.TotpLastUsedStep.Valid ||
+		u.TotpFailedAttempts != 0 || u.TotpLockedUntil.Valid {
+		t.Fatalf("tombstone kept TOTP state: secret=%v enabled=%v step=%v failed=%d locked=%v",
+			u.TotpSecretEncrypted != nil, u.TotpEnabledAt.Valid, u.TotpLastUsedStep.Valid,
+			u.TotpFailedAttempts, u.TotpLockedUntil.Valid)
+	}
+}

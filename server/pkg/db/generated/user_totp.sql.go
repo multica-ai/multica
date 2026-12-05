@@ -135,6 +135,7 @@ SELECT id, totp_secret_encrypted, totp_locked_until
 FROM "user"
 WHERE email = $1
   AND totp_enabled_at IS NOT NULL
+  AND deleted_at IS NULL
 `
 
 type GetUserTOTPSecretByEmailRow struct {

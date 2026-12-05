@@ -60,7 +60,8 @@ WHERE id = $1;
 SELECT id, totp_secret_encrypted, totp_locked_until
 FROM "user"
 WHERE email = $1
-  AND totp_enabled_at IS NOT NULL;
+  AND totp_enabled_at IS NOT NULL
+  AND deleted_at IS NULL;
 
 -- name: ConsumeUserTOTPStep :execrows
 -- Accepts a verified code: succeeds only for the secret the code was checked
