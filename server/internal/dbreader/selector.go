@@ -49,6 +49,7 @@ var (
 	BusinessIssueBlockers            = Business{label: "issue_blockers"}
 	BusinessInboxUnreadSummary       = Business{label: "inbox_unread_summary"}
 	BusinessWorkingAgents            = Business{label: "working_agents"}
+	BusinessWakeupDueScan            = Business{label: "wakeup_due_scan"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 
