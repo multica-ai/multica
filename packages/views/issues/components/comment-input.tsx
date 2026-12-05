@@ -38,6 +38,7 @@ import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { registerComposerFocus } from "./composer-focus";
+import { useDraftSentElsewhere } from "./use-draft-sent-elsewhere";
 
 interface CommentInputProps {
   issueId: string;
@@ -104,6 +105,12 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     hasAttachments,
     steerByDefault: steerTopLevelByDefault,
     resetKey: issueId,
+  });
+  useDraftSentElsewhere(draftKey, editorRef, () => {
+    editorRef.current?.clearContent();
+    setContent("");
+    setIsEmpty(true);
+    resetRecipients();
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
 
