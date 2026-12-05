@@ -841,7 +841,7 @@ multica issue comment list <issue-id> --recent 10 \
 multica issue comment list <issue-id> --thread <comment-id> --tail 30 \
     --since <RFC3339-timestamp>
 
-# Add a comment
+# Add a comment (at most 65,536 characters; attach longer content with --attachment)
 multica issue comment add <issue-id> --content "Looks good, merging now"
 
 # Reply to a specific comment
@@ -859,6 +859,10 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # Inside an agent run, the CLI derives this key automatically from the run,
 # issue, parent, content, steer flags, and attachments.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
+
+# Pin or unpin a comment (at most 3 per issue; returned as pinned_comments by issue get)
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
 
 # Delete a comment
 multica issue comment delete <comment-id>
