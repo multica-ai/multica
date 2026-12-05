@@ -21,6 +21,16 @@ const (
 // https://code.claude.com/docs/en/hooks#add-context-for-claude
 var claudeSupplementEvents = []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}
 
+// claudeHookCallbackInput is the subset of a hook_callback control_request's
+// input the daemon reads. Claude Code passes tool_name/tool_input on
+// PreToolUse; callback_id itself rides at the request's top level.
+type claudeHookCallbackInput struct {
+	Event     string         `json:"hook_event_name"`
+	AgentID   string         `json:"agent_id"`
+	ToolName  string         `json:"tool_name"`
+	ToolInput map[string]any `json:"tool_input"`
+}
+
 // Claude has no conditional, current-turn-only user input request. SDK hooks
 // instead insert context while the provider is waiting at a turn boundary.
 // A Stop hook with pending input continues the same loop; an empty Stop closes
@@ -192,46 +202,110 @@ func (s *claudeSupplementSession) end() {
 	}
 }
 
-// prepareHook claims pending input synchronously, but leaves pipe I/O to the
-// caller's writer goroutine so stdout can keep draining under backpressure.
-func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Writer) error, bool) {
+// parseClaudeHookCallback decodes a control_request that carries a hook
+// callback. ok is false for every other control_request shape.
+func parseClaudeHookCallback(msg claudeSDKMessage) (input claudeHookCallbackInput, callbackID string, ok bool) {
 	var req struct {
 		Subtype    string `json:"subtype"`
 		CallbackID string `json:"callback_id"`
-		Input      struct {
-			Event   string `json:"hook_event_name"`
-			AgentID string `json:"agent_id"`
-		} `json:"input"`
+		Input      claudeHookCallbackInput
 	}
-	if json.Unmarshal(msg.Request, &req) != nil || req.Subtype != "hook_callback" {
+	if err := json.Unmarshal(msg.Request, &req); err != nil || req.Subtype != "hook_callback" {
+		return claudeHookCallbackInput{}, "", false
+	}
+	return req.Input, req.CallbackID, true
+}
+
+const claudeSupplementCallbackPrefix = "multica-supplement-"
+
+// claudeBackgroundDenyReason tells the model WHY the call was denied and what
+// to do instead — Claude Code surfaces the reason as the tool result (verified
+// against CLI 2.1.329: the model retries in the foreground).
+const claudeBackgroundDenyReason = "Multica-managed runs require foreground execution: background tasks outlive the turn and their results are lost. Re-run this tool with run_in_background set to false."
+
+// claudeToolInputRunsBackground reports whether a tool_use input asks to run
+// detached. Claude Code's Bash and Agent tools share the run_in_background
+// boolean (verified against CLI 2.1.329).
+func claudeToolInputRunsBackground(input map[string]any) bool {
+	if input == nil {
+		return false
+	}
+	runInBackground, ok := input["run_in_background"].(bool)
+	return ok && runInBackground
+}
+
+// claudeDenyBackgroundToolReply builds the PreToolUse hook response that
+// denies one tool call. permissionDecision:"deny" is the Claude Code hook
+// contract for blocking a tool before it starts; the CLI turns the reason
+// into the tool result so the model can adapt (verified against CLI 2.1.329
+// under --permission-mode bypassPermissions).
+func claudeDenyBackgroundToolReply(requestID string) func(io.Writer) error {
+	frame := map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response": map[string]any{
+				"hookSpecificOutput": map[string]any{
+					"hookEventName":            "PreToolUse",
+					"permissionDecision":       "deny",
+					"permissionDecisionReason": claudeBackgroundDenyReason,
+				},
+			},
+		},
+	}
+	return func(w io.Writer) error { return writeClaudeFrame(w, frame) }
+}
+
+// claudeEmptyHookReply answers a hook callback with the empty response —
+// allow the action, attach no context. It is the correct shape for any
+// callback this run cannot service with content.
+func claudeEmptyHookReply(requestID string) func(io.Writer) error {
+	frame := map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response":   map[string]any{},
+		},
+	}
+	return func(w io.Writer) error { return writeClaudeFrame(w, frame) }
+}
+
+// prepareHook claims pending input synchronously, but leaves pipe I/O to the
+// caller's writer goroutine so stdout can keep draining under backpressure.
+func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Writer) error, bool) {
+	input, callbackID, ok := parseClaudeHookCallback(msg)
+	if !ok {
 		return nil, false
 	}
+
 	output := map[string]any{}
 	s.mu.Lock()
 	// Hook registrations are inherited by subagents. Only the main loop may
 	// consume instructions addressed to this Multica task.
-	owned := slices.Contains(claudeSupplementEvents, req.Input.Event) && req.CallbackID == "multica-supplement-"+req.Input.Event
+	owned := slices.Contains(claudeSupplementEvents, input.Event) && callbackID == claudeSupplementCallbackPrefix+input.Event
 	var delivered []*claudeSupplementInput
-	if owned && req.Input.AgentID == "" && msg.ParentToolUseID == "" && !s.ended && s.ctx.Err() == nil {
+	if owned && input.AgentID == "" && msg.ParentToolUseID == "" && !s.ended && s.ctx.Err() == nil {
 		s.started = true
 		var texts []string
-		for _, input := range s.pending {
-			if err := input.ctx.Err(); err != nil {
-				input.done <- err
+		for _, pending := range s.pending {
+			if err := pending.ctx.Err(); err != nil {
+				pending.done <- err
 				continue
 			}
-			delivered = append(delivered, input)
-			input.writing = true
-			texts = append(texts, input.text)
+			delivered = append(delivered, pending)
+			pending.writing = true
+			texts = append(texts, pending.text)
 		}
 		s.pending = nil
-		s.active = req.Input.Event != "Stop" || len(delivered) > 0
+		s.active = input.Event != "Stop" || len(delivered) > 0
 		if len(delivered) > 0 {
 			text := strings.Join(texts, "\n\n")
-			if req.Input.Event == "Stop" {
+			if input.Event == "Stop" {
 				output = map[string]any{"decision": "block", "reason": text}
 			} else {
-				output["hookSpecificOutput"] = map[string]any{"hookEventName": req.Input.Event, "additionalContext": text}
+				output["hookSpecificOutput"] = map[string]any{"hookEventName": input.Event, "additionalContext": text}
 			}
 		}
 	}
@@ -242,8 +316,8 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 	s.mu.Unlock()
 	return func(w io.Writer) error {
 		err := writeClaudeFrame(w, frame)
-		for _, input := range delivered {
-			input.done <- err
+		for _, pending := range delivered {
+			pending.done <- err
 		}
 		return err
 	}, true
