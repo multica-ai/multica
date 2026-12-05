@@ -275,6 +275,44 @@ describe("staleTimeFor", () => {
 });
 
 describe("runtimeModelsOptions", () => {
+  it("retains thinking levels after an incomplete refresh and accepts a later verified catalog", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = runtimeModelsKeys.forRuntime("rt-1");
+    const complete: RuntimeModelsResult = {
+      models: [{
+        id: "acme/reasoner",
+        label: "Reasoner",
+        thinking: {
+          supported_levels: ["low", "medium", "high", "max"].map(value => ({ value, label: value })),
+        },
+      }],
+      unavailableModels: [],
+      supported: true,
+    };
+    client.setQueryData(key, complete);
+    initiateListModels.mockResolvedValue(request({
+      status: "failed",
+      error: "OpenCode model discovery is incomplete",
+    }));
+    try {
+      await expect(refreshRuntimeModels(client, "rt-1")).rejects.toThrow("incomplete");
+      expect(client.getQueryData(key)).toEqual(complete);
+      expect(client.getQueryState(key)?.status).toBe("error");
+      // A verified no-variants result must still replace the old catalog.
+      initiateListModels.mockResolvedValue(request({
+        status: "completed",
+        models: [{ id: "acme/plain", label: "Plain" }],
+      }));
+      await refreshRuntimeModels(client, "rt-1");
+      expect(client.getQueryData<RuntimeModelsResult>(key)?.models).toEqual([
+        { id: "acme/plain", label: "Plain" },
+      ]);
+      expect(client.getQueryState(key)?.status).toBe("success");
+    } finally {
+      client.clear();
+    }
+  });
+
   it("keeps unused entries long enough to render instantly on return", () => {
     const options = runtimeModelsOptions("rt-1");
     expect(options.gcTime).toBeGreaterThanOrEqual(LIVE_MODELS_STALE_TIME_MS);
