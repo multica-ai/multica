@@ -114,6 +114,22 @@ API サービスを再起動した後、エージェントの**メッセージ�
 - **Bot が実行しない**: エージェントがアーカイブされていないことと、使用する[ランタイム](/daemon-runtimes)がオンラインであることを確認します。
 - **Bot がまったく応答しない**: アプリは長時間接続でイベントを送信する必要があります。Multica に webhook の受信 URL はありません。Feishu/Lark の開発者コンソールで **イベントとコールバック → イベント設定** を開き、購読方法がリクエスト URL ではなく長時間接続になっていること、`im.message.receive_v1` が購読されていること、その設定を含むバージョンが公開済み（テナントで審査が必要な場合は承認済み）であることを確認します。リクエスト URL に設定されたアプリも接続自体は成功し**最初のメッセージを待機中**と表示されますが、メッセージは 1 件も届きません。
 
+### セルフホストの Bot が途中から応答しなくなった場合
+
+[セルフホストのクイックスタート](/self-host-quickstart)と同じ Compose プロジェクトと設定を使います。Docker エンジンが停止していれば、起動してから `docker compose -f docker-compose.selfhost.yml up -d` で既存のサービスを立ち上げます。Bot の連携設定と暗号鍵は引き継ぎます。API のポートを変更している場合は `8080` を置き換えてください。
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz
+docker compose -f docker-compose.selfhost.yml logs --since 10m backend
+```
+
+`close 3003: ping timeout` は、Feishu または Lark がハートビートのタイムアウトで接続を閉じたことを示します。`lark ws connector: remote ping timeout` で、合意した ping 間隔と、取得できていれば最後の ping の送信成功時点および最後の pong の受信時点からの経過時間を確認します。ホストやネットワークが中断した時刻と照合してください。
+
+`channel engine: lease renewal error` に続いて `channel engine: lease lost` が記録され、理由が `last confirmed lease expired` の場合は、バックエンドが期限内にデータベースのリースを更新できず接続を閉じています。その時刻のバックエンドの準備状態と PostgreSQL の稼働状況を確認します。
+
+Bot の設定画面の状態には、以前のメッセージの受信実績が反映されます。復旧後に新しい `lark ws connector: connected` が記録されたことを確認し、Bot に新しいダイレクトメッセージを送って返信を確認します。ログを共有する際は認証情報、接続先 URL、識別子を取り除いてください。
+
 ## 次のステップ
 
 - [チャット連携](/channels) — プラットフォームの比較、セッションの分離、アカウント連携

@@ -114,6 +114,22 @@ Reinicie o servidor de API e depois conecte o bot na seção **Mensageria** do a
 - **O bot não executa**: verifique se o agente está arquivado e se o [runtime](/daemon-runtimes) usado por ele está online.
 - **O bot nunca responde**: o app precisa enviar eventos por conexão longa; o Multica não possui endpoint de webhook. No console de desenvolvedor do Feishu/Lark, abra **Events & Callbacks → Event Configuration** e confirme se o método de assinatura é a conexão longa em vez de uma URL de solicitação, se `im.message.receive_v1` está assinado e se a versão do app com essa configuração foi publicada (e aprovada, quando o tenant revisa publicações). Um app configurado com URL de solicitação ainda completa o vínculo, exibe **Aguardando a primeira mensagem** e silenciosamente não recebe nada.
 
+### Um bot auto-hospedado parou de responder
+
+Use o projeto Compose e a configuração do [guia de auto-hospedagem](/self-host-quickstart). Se o Docker estiver parado, inicie o motor e execute `docker compose -f docker-compose.selfhost.yml up -d` para subir os serviços existentes. Mantenha o vínculo do bot e a chave de criptografia. Substitua `8080` pela porta configurada da API, se necessário.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz
+docker compose -f docker-compose.selfhost.yml logs --since 10m backend
+```
+
+O código `close 3003: ping timeout` indica que o Feishu ou Lark encerrou a conexão por tempo limite de heartbeat. O registro `lark ws connector: remote ping timeout` mostra o intervalo negociado e, quando disponíveis, os tempos desde o último ping enviado com sucesso e o último pong recebido. Compare esses horários com interrupções do host ou da rede.
+
+Se `channel engine: lease renewal error` for seguido de `channel engine: lease lost` com o motivo `last confirmed lease expired`, o backend encerrou a conexão porque o prazo para renovar a concessão no banco de dados expirou. Verifique a prontidão do backend e a disponibilidade do PostgreSQL naquele momento.
+
+O estado de configuração do bot registra uma mensagem recebida anteriormente. Procure uma nova entrada `lark ws connector: connected` e envie uma nova mensagem direta ao bot para confirmar que ele responde. Remova credenciais, URLs de conexão e identificadores antes de compartilhar os logs.
+
 ## Próximos passos
 
 - [Integrações de chat](/channels) — comparação entre plataformas, isolamento de sessões e mecânica de vínculo de conta.
