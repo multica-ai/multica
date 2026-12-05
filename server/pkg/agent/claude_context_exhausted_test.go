@@ -272,7 +272,7 @@ func TestClaudeExecuteKeepsCompletedTerminalReason(t *testing.T) {
 	script := "#!/bin/sh\n" +
 		"IFS= read -r _\n" +
 		`echo '{"type":"system","subtype":"init","session_id":"sess-ok"}'` + "\n" +
-		`echo '{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","session_id":"sess-ok","result":"Fixed the redirect and pushed."}'` + "\n"
+		`echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed the redirect and pushed."}]}}' && echo '{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","session_id":"sess-ok","result":"Fixed the redirect and pushed."}'` + "\n"
 	writeTestExecutable(t, fakePath, []byte(script))
 
 	backend, err := New("claude", Config{
