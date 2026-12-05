@@ -177,6 +177,23 @@ describe("selection to reply", () => {
     expect(useCommentDraftStore.getState().getAnnotations("new:issue")).toHaveLength(0);
   });
 
+  // crypto.randomUUID is absent over plain HTTP. Selecting text on a
+  // self-hosted http:// page threw before the note field opened.
+  it("opens the note where crypto.randomUUID is unavailable", async () => {
+    const realCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => realCrypto.getRandomValues(bytes),
+    });
+    try {
+      const { container } = renderWithI18n(<Fixture />);
+      selectText(container);
+      fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+      expect(await screen.findByRole("textbox", { name: "Comment" })).toBeInTheDocument();
+    } finally {
+      vi.stubGlobal("crypto", realCrypto);
+    }
+  });
+
   it.each([false, true])("removes a saved annotation at its source and preserves the rest of the draft (description: %s)", async (description) => {
     const draftKey = description ? "new:issue" as const : key;
     const sourceId = description ? "description:issue" : "root";

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AnimatePresence } from "motion/react";
 import { MessageSquarePlus } from "@multica/ui/icons";
 import { toast } from "sonner";
-import { isImeComposing } from "@multica/core/utils";
+import { createSafeId, isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
@@ -292,7 +292,9 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
     setSelection(captured);
     const next = duplicate ?? {
-      id: crypto.randomUUID(), sourceCommentId, sourceActorName: source.name,
+      // randomUUID is absent over plain HTTP. Self-hosted pages opened by IP
+      // hit that, and the selection action threw before a note could be written.
+      id: createSafeId(), sourceCommentId, sourceActorName: source.name,
       sourceRevision: source.revision, quote, start, prefix, suffix, note: "",
     };
     pendingFocusId.current = next.id;
