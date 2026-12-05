@@ -195,10 +195,11 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 			}
 			q := db.New(fixture.pool)
 			params := db.ReclaimStaleDispatchedTaskForRuntimeParams{
-				RuntimeID:         fixture.runtimeID,
-				PrepareLeaseSecs:  60,
-				ClaimRecoverySecs: 30,
-				RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+				RuntimeID:          fixture.runtimeID,
+				PrepareLeaseSecs:   60,
+				ClaimRecoverySecs:  30,
+				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			}
 			reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, params)
 			if !tt.wantReclaim {
@@ -224,11 +225,12 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				t.Fatalf("reset stale dispatch: %v", err)
 			}
 			batch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
-				RuntimeIds:        []pgtype.UUID{fixture.runtimeID},
-				PrepareLeaseSecs:  60,
-				ClaimRecoverySecs: 30,
-				RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
-				MaxTasks:          10,
+				RuntimeIds:         []pgtype.UUID{fixture.runtimeID},
+				PrepareLeaseSecs:   60,
+				ClaimRecoverySecs:  30,
+				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
+				MaxTasks:           10,
 			})
 			if err != nil {
 				t.Fatalf("batch reclaim: %v", err)

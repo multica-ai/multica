@@ -302,6 +302,38 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.14.1",
+        date: "2026-12-04",
+        title: "Delete your own account, fold runs that left no comment, and steadier task delivery to daemons",
+        changes: [],
+        features: [
+          "Delete your account from Settings → Profile on web and desktop. On servers connected to Multica Cloud, this needs Cloud's pre-deletion check to be available.",
+          "Consecutive runs that left no comment fold into one line in an Issue; click it to see them.",
+          "Open a runtime's settings from the ⋯ menu on its machine's row in the Runtimes list.",
+          "Turn off the Inbox action bar in Settings → Preferences; Inbox shortcuts keep working.",
+        ],
+        improvements: [
+          "Searching a full Issue key returns just that Issue at once, and tables and sidebars refresh less often.",
+          "The Inbox, Issue lists, comments, chat, run history, and agent status are lighter on the server.",
+          "Issue descriptions, comments, and Autopilot prompts are limited to 65,536 characters, and longer existing text can still be shortened. Self-hosted servers running the collab service should update it before the API.",
+          "Empty Docs pages and folders let you start a doc right there, and a failed load can be retried.",
+          "Agents follow squad handoff modes, project progress, and mention rules more closely, and CLI help lists doc and environment commands.",
+        ],
+        fixes: [
+          "Tasks lost on their way to a daemon are delivered again instead of staying stuck. Update the daemon for immediate redelivery.",
+          "Deleting a workspace no longer stalls, even a large one, and its attachments are removed.",
+          "Comment-triggered runs no longer trip Azure OpenAI content filters, and runs a provider blocks say so without retrying.",
+          "Brief server errors no longer make the CLI or a running agent treat its token as invalid.",
+          "OpenCode retries automatically when Bun briefly drops its connection.",
+          "Lark no longer sends a failure card while a task is still being retried.",
+          "The Inbox shows an Issue's new title right after a rename, on web, desktop, mobile, and in the CLI.",
+          "Switching back to a Docs tab on desktop keeps your reading position.",
+          "Chat keeps its follow-up suggestions when the model writes extra text after them.",
+          "On Windows, daemon autostart says where to add agent CLI paths so the daemon finds them after sign-in.",
+          "Plugin requests with ambiguous paths are refused, so permission checks match the route that handles them.",
+        ],
+      },
+      {
         version: "0.14.0",
         date: "2026-12-02",
         title: "Workspace Docs for every workspace, Issues you can drive from the keyboard, and Brazilian Portuguese",
