@@ -343,7 +343,13 @@ describe("ProjectsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "No project" }));
     expect(useSidebarTreeStore.getState().expanded).toEqual([NO_PROJECT_SIDEBAR_SOURCE]);
     expect(screen.getByRole("button", { name: "No project" })).toHaveAttribute("aria-expanded", "true");
-    expect(document.querySelector(`[data-sidebar-list="${NO_PROJECT_SIDEBAR_SOURCE}"]`)).not.toBeNull();
+    const link = screen.getByRole("link", { name: "View all" });
+    expect(link.closest("ul")).toHaveAttribute("data-sidebar-list", NO_PROJECT_SIDEBAR_SOURCE);
+    expect(link).toHaveAttribute("href", "/acme/issues?view=no_project");
+    link.focus();
+    fireEvent.keyDown(link, { key: "ArrowLeft" });
+    expect(screen.getByRole("button", { name: "No project" })).toHaveFocus();
+    expect(useSidebarTreeStore.getState().expanded).toEqual([]);
   });
 
   it("counts the open issues outside every project", () => {

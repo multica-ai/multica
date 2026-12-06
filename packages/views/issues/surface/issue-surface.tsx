@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { IssueViewState } from "@multica/core/issues/stores/view-store";
-import type { IssueViewBaseline } from "@multica/core/issue-views/baseline";
+import { advancedFilterUsesField, withoutAdvancedFilterFields } from "@multica/core/issues/stores/filter-tree";
+import { fixesNoProject, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
 import { AlertTriangle, FilterX, ListTodo, Plus } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -220,6 +221,19 @@ function keepFixedFilters(store: StoreApi<IssueViewState>, baseline: IssueViewBa
   if (baseline.agentRunning && (!state.agentRunningFilter || state.agentIdleFilter)) {
     Object.assign(patch, { agentRunningFilter: true, agentIdleFilter: false });
   }
+  if (fixesNoProject(baseline)) {
+    if (!state.includeNoProject) patch.includeNoProject = true;
+    if (state.projectFilters.length) patch.projectFilters = [];
+    if (state.negatedFilters.includes("project")) {
+      patch.negatedFilters = state.negatedFilters.filter((field) => field !== "project");
+    }
+    // Entering advanced mode moves simple values into the editable tree.
+    // Keep the fixed project predicate outside any user-authored OR group.
+    if (state.advancedFilter && advancedFilterUsesField(state.advancedFilter, "project")) {
+      patch.advancedFilter = withoutAdvancedFilterFields(state.advancedFilter, ["project"])
+        ?? { ...state.advancedFilter, children: [] };
+    }
+  }
   const relations = baseline.raw.relationFilters;
   if (
     relations.length > 0 &&
@@ -229,7 +243,7 @@ function keepFixedFilters(store: StoreApi<IssueViewState>, baseline: IssueViewBa
     patch.relationFilters = [...relations];
   }
   if (relations.length > 0 && state.negatedFilters.includes("relation")) {
-    patch.negatedFilters = state.negatedFilters.filter((dimension) => dimension !== "relation");
+    patch.negatedFilters = (patch.negatedFilters ?? state.negatedFilters).filter((dimension) => dimension !== "relation");
   }
   if (Object.keys(patch).length > 0) store.setState(patch);
 }
