@@ -444,28 +444,42 @@ func checkDirReadWrite(dir string) error {
 	return nil
 }
 
-// LocalPathLocker serialises agent tasks that share the same on-disk path.
-// The lock is owned for the entire lifetime of a task (claim → context
-// write → agent execution → result report), not just the agent execution
-// window, because the context files and skill scratch directories the
-// daemon writes at task-prepare time can race with a sibling task on the
-// same path.
+// LocalPathLocker coordinates agent tasks that share the same on-disk path.
 //
-// Implementation: per-key sync.Mutex inside a map guarded by mu. When a
-// task can't take the lock immediately, the waiter blocks on the per-key
-// Mutex itself — that gives FIFO-ish behaviour from the Go scheduler
-// (sufficient for our load; the issue body asks for a wait queue, not a
-// strict-priority queue). Holder bookkeeping (current holder task id) is
-// surfaced via Holder so callers can build a UI-friendly wait_reason.
+// In-place tasks take an exclusive lock (Acquire) for the entire lifetime of
+// the task (claim → context write → agent execution → result report), because
+// the context files, skill scratch directories, and agent edits mutate the
+// user's tree directly.
+//
+// Worktree snapshot preparation only reads the user's tree into a private
+// index inside the task's env root, so it takes a shared lock (AcquireShared)
+// for the snapshot window alone. Multiple worktree snapshots can overlap
+// concurrently while still serialising cleanly behind any exclusive in-place
+// holder (and blocking a subsequent in-place task until active snapshots
+// finish).
+//
+// Implementation: per-key FIFO wait queue guarded by a mutex. Contiguous
+// shared waiters wake together, while an exclusive waiter forms a barrier so
+// neither mode can starve the other. Cancellation removes the waiter from the
+// queue synchronously without spawning cleanup goroutines.
 type LocalPathLocker struct {
 	mu    sync.Mutex
 	locks map[string]*pathLockEntry
 }
 
+type pathLockWaiter struct {
+	exclusive bool
+	taskID    string
+	ready     chan struct{}
+}
+
 type pathLockEntry struct {
-	mu       sync.Mutex // serialises holders for this key
-	mu2      sync.Mutex // guards holderID under contention
-	holderID string     // current owner, for UI hints; empty when free
+	mu            sync.Mutex
+	exclusive     bool
+	exclusiveID   string
+	sharedCount   int
+	sharedHolders []string // active shared holder task IDs in acquisition order
+	waiters       []*pathLockWaiter
 }
 
 // NewLocalPathLocker returns an empty locker. Safe for concurrent use.
@@ -473,7 +487,7 @@ func NewLocalPathLocker() *LocalPathLocker {
 	return &LocalPathLocker{locks: make(map[string]*pathLockEntry)}
 }
 
-// Holder returns the task id currently holding the lock for realPath, or
+// Holder returns a task id currently holding the lock for realPath, or
 // "" if no task holds it. Used to populate the wait_reason hint the daemon
 // posts to the server when it parks a task — the UI then shows "waiting for
 // <path> (held by task <short id>)".
@@ -484,16 +498,79 @@ func (l *LocalPathLocker) Holder(realPath string) string {
 	if !ok {
 		return ""
 	}
-	entry.mu2.Lock()
-	defer entry.mu2.Unlock()
-	return entry.holderID
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	return entry.holderLocked()
 }
 
-// Acquire takes the lock for realPath on behalf of taskID. If the lock is
-// already held, onWait is invoked (synchronously, before this goroutine
-// blocks) with the current holder id so callers can flip the task into the
-// server-side waiting_local_directory state. onWait may be nil for callers
-// that don't need the side effect.
+func (e *pathLockEntry) holderLocked() string {
+	if e.exclusive {
+		return e.exclusiveID
+	}
+	if len(e.sharedHolders) > 0 {
+		return e.sharedHolders[0]
+	}
+	return ""
+}
+
+func (e *pathLockEntry) removeSharedHolderLocked(taskID string) {
+	for i, id := range e.sharedHolders {
+		if id == taskID {
+			e.sharedHolders = append(e.sharedHolders[:i], e.sharedHolders[i+1:]...)
+			return
+		}
+	}
+}
+
+func (e *pathLockEntry) releaseLocked(taskID string, exclusive bool) {
+	if exclusive {
+		e.exclusive = false
+		e.exclusiveID = ""
+	} else {
+		e.sharedCount--
+		e.removeSharedHolderLocked(taskID)
+	}
+	e.wakeWaitersLocked()
+}
+
+func (e *pathLockEntry) wakeWaitersLocked() {
+	for len(e.waiters) > 0 {
+		head := e.waiters[0]
+		if head.exclusive {
+			if e.exclusive || e.sharedCount > 0 {
+				return
+			}
+			e.waiters = e.waiters[1:]
+			e.exclusive = true
+			e.exclusiveID = head.taskID
+			close(head.ready)
+			return
+		}
+		if e.exclusive {
+			return
+		}
+		e.waiters = e.waiters[1:]
+		e.sharedCount++
+		e.sharedHolders = append(e.sharedHolders, head.taskID)
+		close(head.ready)
+	}
+}
+
+func (e *pathLockEntry) removeWaiterLocked(target *pathLockWaiter) bool {
+	for i, w := range e.waiters {
+		if w == target {
+			e.waiters = append(e.waiters[:i], e.waiters[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// Acquire takes the exclusive lock for realPath on behalf of taskID. If the
+// lock is already held (exclusively or shared), onWait is invoked
+// (synchronously, before this goroutine blocks) with a current holder id so
+// callers can flip the task into the server-side waiting_local_directory state.
+// onWait may be nil for callers that don't need the side effect.
 //
 // Returns a release func that the caller must invoke (typically deferred)
 // to free the lock. The release is idempotent.
@@ -501,6 +578,17 @@ func (l *LocalPathLocker) Holder(realPath string) string {
 // Acquire returns ctx.Err() without transferring ownership if cancellation
 // is observed before granting the lock, including on the uncontended path.
 func (l *LocalPathLocker) Acquire(ctx context.Context, realPath, taskID string, onWait func(holder string)) (func(), error) {
+	return l.acquire(ctx, realPath, taskID, true, onWait)
+}
+
+// AcquireShared takes a shared lock for realPath on behalf of taskID. Multiple
+// shared holders can hold realPath concurrently, while exclusive holders (and
+// exclusive waiters ahead in the queue) block shared acquisition.
+func (l *LocalPathLocker) AcquireShared(ctx context.Context, realPath, taskID string, onWait func(holder string)) (func(), error) {
+	return l.acquire(ctx, realPath, taskID, false, onWait)
+}
+
+func (l *LocalPathLocker) acquire(ctx context.Context, realPath, taskID string, exclusive bool, onWait func(holder string)) (func(), error) {
 	if realPath == "" {
 		return nil, errors.New("local_directory: realpath required for lock")
 	}
@@ -519,51 +607,65 @@ func (l *LocalPathLocker) Acquire(ctx context.Context, realPath, taskID string, 
 	}
 	l.mu.Unlock()
 
-	adopt := func() (func(), error) {
-		// Both the lock and cancellation can become ready during a handoff.
-		if err := ctx.Err(); err != nil {
-			entry.mu.Unlock()
-			return nil, err
-		}
-		entry.mu2.Lock()
-		entry.holderID = taskID
-		entry.mu2.Unlock()
-		return l.releaser(realPath, entry), nil
+	entry.mu.Lock()
+	canGrant := false
+	if exclusive {
+		canGrant = !entry.exclusive && entry.sharedCount == 0 && len(entry.waiters) == 0
+	} else {
+		canGrant = !entry.exclusive && len(entry.waiters) == 0
 	}
-	// Try the fast path first — no allocation, no waiter goroutine.
-	if entry.mu.TryLock() {
-		return adopt()
+	if canGrant {
+		if exclusive {
+			entry.exclusive = true
+			entry.exclusiveID = taskID
+		} else {
+			entry.sharedCount++
+			entry.sharedHolders = append(entry.sharedHolders, taskID)
+		}
+		entry.mu.Unlock()
+		return l.releaser(realPath, entry, taskID, exclusive), nil
 	}
 
-	// Slow path: somebody else holds the lock. Fire onWait once with the
-	// current holder so the daemon can stamp the server-side wait state,
-	// then block until either we win the lock or ctx is cancelled.
+	// Slow path: enqueue before releasing entry.mu so a concurrent unlock
+	// during onWait wakes this waiter rather than slipping past it.
+	holder := entry.holderLocked()
+	waiter := &pathLockWaiter{
+		exclusive: exclusive,
+		taskID:    taskID,
+		ready:     make(chan struct{}),
+	}
+	entry.waiters = append(entry.waiters, waiter)
+	entry.mu.Unlock()
+
 	if onWait != nil {
-		entry.mu2.Lock()
-		holder := entry.holderID
-		entry.mu2.Unlock()
 		onWait(holder)
 	}
 
-	acquired := make(chan struct{})
-	go func() {
-		entry.mu.Lock()
-		close(acquired)
-	}()
-
 	select {
-	case <-acquired:
-		return adopt()
-	case <-ctx.Done():
-		// We lost the wait — the goroutine above will still complete and
-		// take the lock. Spin off a clean-up goroutine that releases it
-		// the moment the acquire returns so a future caller isn't stuck
-		// behind a phantom holder. The bookkeeping is best-effort: no
-		// holder id is set, since this task never owned the lock.
-		go func() {
-			<-acquired
+	case <-waiter.ready:
+		// Both the lock and cancellation can become ready during a handoff.
+		if err := ctx.Err(); err != nil {
+			entry.mu.Lock()
+			entry.releaseLocked(taskID, exclusive)
 			entry.mu.Unlock()
-		}()
+			return nil, err
+		}
+		return l.releaser(realPath, entry, taskID, exclusive), nil
+	case <-ctx.Done():
+		entry.mu.Lock()
+		select {
+		case <-waiter.ready:
+			// Ownership was already handed off to this waiter before we acquired
+			// entry.mu; release it so subsequent waiters are not stranded.
+			entry.releaseLocked(taskID, exclusive)
+		default:
+			if entry.removeWaiterLocked(waiter) {
+				// Removing an exclusive waiter at the head of the queue can unblock
+				// shared waiters behind it.
+				entry.wakeWaitersLocked()
+			}
+		}
+		entry.mu.Unlock()
 		return nil, ctx.Err()
 	}
 }
@@ -571,20 +673,19 @@ func (l *LocalPathLocker) Acquire(ctx context.Context, realPath, taskID string, 
 // releaser returns the unlock callback. Idempotent via a once flag so a
 // deferred release is safe even when the caller has already explicitly
 // released after task completion.
-func (l *LocalPathLocker) releaser(realPath string, entry *pathLockEntry) func() {
+func (l *LocalPathLocker) releaser(realPath string, entry *pathLockEntry, taskID string, exclusive bool) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			entry.mu2.Lock()
-			entry.holderID = ""
-			entry.mu2.Unlock()
+			entry.mu.Lock()
+			entry.releaseLocked(taskID, exclusive)
 			entry.mu.Unlock()
 			// We deliberately keep the entry in the map even when nothing
 			// is queued. The cost is one *pathLockEntry per distinct path
 			// the daemon has ever served, which is bounded by the number
 			// of local_directory project resources a workspace has — tiny
 			// in practice. Pruning would race with a sibling caller that
-			// just looked up the same entry and is about to TryLock.
+			// just looked up the same entry and is about to lock it.
 			_ = realPath
 		})
 	}

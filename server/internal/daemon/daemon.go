@@ -6211,7 +6211,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		}
 	}()
 
-	result, err := d.runner.run(runCtx, task, provider, slot.index, taskLog)
+	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -8488,7 +8488,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
 
-	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+	// Bind the prepare-lease extender to ctx rather than prepareCtx so a
+	// worktree task parked behind an in_place holder keeps extending its
+	// server-side lease even when the wait exceeds taskPrepareTimeout.
+	// stopPrepareLease is still called via defer and explicitly at StartTask.
+	stopPrepareLease := d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
 	defer stopPrepareLease()
 
 	if err := d.ensureTaskSkillBundles(prepareCtx, &task); err != nil {
@@ -8940,40 +8944,56 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
+			if err := prepareCtx.Err(); err != nil {
+				return TaskResult{}, err
+			}
 			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
-			// Take the per-path mutex for the snapshot alone, then hand it
-			// straight back — long enough to read a consistent tree, short
-			// enough that worktree tasks still overlap for the run itself.
+			// Take a shared lock for the snapshot alone, then hand it straight
+			// back — long enough to read a consistent tree while letting
+			// sibling worktree snapshots overlap and still serialising behind
+			// any exclusive in_place holder.
 			//
-			// A worktree task skips this lock for its execution, but the
-			// snapshot is the one moment it READS the user's directory, and the
-			// same real path can be attached to another project as an in_place
-			// resource (each project may attach it once, so several can).
-			// Snapshotting underneath a running in_place task would capture a
-			// half-written tree plus that task's in-flight sidecars.
-			//
-			// The wait gets the same visibility plumbing as the in-place
-			// acquire in acquireLocalDirectoryLockIfNeeded, because the holder
-			// can be an in-place task that runs for hours: without the status
-			// update the user sees a bare "preparing" with no hint the task is
-			// queued behind the directory, and without the poller a task the
-			// user cancels keeps its daemon slot pinned until the prepare
-			// timeout — the run-phase cancellation watcher only starts after
-			// launch. The prepare-lease extender is already running for this
-			// whole phase, so only status, accounting, and cancellation are
-			// mirrored here.
-			waitCtx, waitCancel := context.WithCancel(prepareCtx)
+			// A worktree task skips the exclusive path lock for execution, but
+			// the snapshot is the one moment it READS the user's directory, and
+			// an in_place task on the same real path can run for tens of
+			// minutes. Waiting inside prepareCtx would fail the worktree task
+			// at taskPrepareTimeout (5m) and burn its retries while holding an
+			// execution slot. Park outside prepareCtx instead: disarm the
+			// pre-wait prepare deadline on contention, release the execution
+			// slot while parked, keep the server-side prepare lease alive, and
+			// start a fresh prepare deadline once the shared snapshot lock and
+			// execution slot are acquired.
+			waitCtx, waitCancel := context.WithCancel(ctx)
 			defer waitCancel()
 			pollInterval := d.cancelPollInterval
 			if pollInterval == 0 {
 				pollInterval = 5 * time.Second
 			}
-			// LocalPathLocker invokes onWait synchronously, in this goroutine,
-			// at most once per Acquire — see the in-place call site.
-			waitCounted := false
-			release, lockErr := d.localPathLocks.Acquire(waitCtx, localAssignment.RealPath, task.ID, func(holder string) {
+			slotLease := taskSlotLeaseFromContext(ctx)
+			var (
+				watcherOnce sync.Once
+				waitCounted bool
+				release     func()
+				lockErr     error
+			)
+			onWait := func(holder string) {
+				// Retrying the path after capacity becomes available can
+				// contend again. Keep one wait lifecycle while returning the
+				// slot on every conflict.
+				if waitCounted {
+					if slotLease != nil {
+						slotLease.release()
+					}
+					return
+				}
+				// Disarm the pre-wait prepare timeout so a long in_place run
+				// never converts a parked wait into errTaskPrepareTimeout.
+				cancelPrepare()
 				d.resourceWaitTasks.Add(1)
 				waitCounted = true
+				if slotLease != nil {
+					slotLease.release()
+				}
 				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
 				if holder != "" {
 					reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
@@ -8985,21 +9005,58 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 					// show the explicit "waiting" badge.
 					taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
 				}
-				cancelled := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
-				go func() {
-					select {
-					case <-cancelled:
-						waitCancel()
-					case <-waitCtx.Done():
-					}
-				}()
-			})
+				watcherOnce.Do(func() {
+					cancelled := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
+					go func() {
+						select {
+						case <-cancelled:
+							waitCancel()
+						case <-waitCtx.Done():
+						}
+					}()
+				})
+			}
+			for {
+				release, lockErr = d.localPathLocks.AcquireShared(waitCtx, localAssignment.RealPath, task.ID, onWait)
+				if lockErr != nil {
+					break
+				}
+				if slotLease == nil {
+					break
+				}
+				acquired, acquireErr := slotLease.tryAcquire(waitCtx)
+				if acquireErr != nil {
+					release()
+					release = nil
+					lockErr = acquireErr
+					break
+				}
+				if acquired {
+					slot = slotLease.index
+					break
+				}
+				// Never hold the path lock while blocking on execution capacity.
+				release()
+				release = nil
+				taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
+				if lockErr = slotLease.acquire(waitCtx); lockErr != nil {
+					break
+				}
+			}
 			if waitCounted {
 				d.resourceWaitTasks.Add(-1)
 			}
 			if lockErr != nil {
 				return TaskResult{}, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
 					localAssignment.AbsPath, lockErr)
+			}
+			if waitCounted {
+				// Start a fresh prepare budget now that the snapshot lock and
+				// execution capacity are actually held.
+				var freshCancel context.CancelFunc
+				prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
+				defer freshCancel()
+				cancelPrepare = freshCancel
 			}
 			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
 			release()
