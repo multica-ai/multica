@@ -753,8 +753,9 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		usageSquadID = resolveIssueOriginSquadID(ctx, q, issue, agent.ID)
 	}
 	contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_system": w.SystemRule.String})
+	cand, fbReason := s.Tasks.ResolveEnqueueCandidate(ctx, q, agent)
 	task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
-		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
+		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: cand.RuntimeID, Model: pgtype.Text{String: cand.Model, Valid: cand.Index > 0 && cand.Model != ""}, ThinkingLevel: pgtype.Text{String: cand.ThinkingLevel, Valid: cand.Index > 0 && cand.ThinkingLevel != ""}, ServiceTier: pgtype.Text{String: cand.ServiceTier, Valid: cand.Index > 0 && cand.ServiceTier != ""}, FallbackIndex: pgtype.Int4{Int32: cand.Index, Valid: true}, FallbackReason: pgtype.Text{String: fbReason, Valid: fbReason != ""}, IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
 		TriggerSummary: pgtype.Text{String: systemTriggerSummary(w), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true},
 		IsLeaderTask: pgtype.Bool{Bool: current.Type == "squad", Valid: current.Type == "squad"}, SquadID: current.SquadID, UsageSquadID: usageSquadID,
 		OriginatorUserID: attr.UserID, AccountableUserID: attr.AccountableUserID, OriginatorSource: source, DelegatedFromTaskID: delegatedFrom,

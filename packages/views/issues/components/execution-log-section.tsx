@@ -41,6 +41,7 @@ import { canRetryRun, RetryRunButton } from "./retry-run-button";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-labels";
 import { WakeupRunLabel } from "./wakeup-source-chip";
+import { TaskFallbackBadge } from "./task-fallback-badge";
 
 // Sidebar summary: total spend in the header, active runs and recent history.
 // Totals, charts and full history live in the Runs dialog.
@@ -418,12 +419,14 @@ export function ActiveTaskRow({
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {triggerText}
+          <TaskFallbackBadge task={task} />
           <TaskCommentCoverage task={task} />
           <span className="sr-only">{t(($) => $.execution_log.jump_to_run)}</span>
         </button>
       ) : (
         <>
           {triggerText}
+          <TaskFallbackBadge task={task} />
           <TaskCommentCoverage task={task} />
         </>
       )}
@@ -579,6 +582,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
           ) : (
             <TriggerText text={trigger} emphasis />
           )}
+          <TaskFallbackBadge task={task} />
           <TaskCommentCoverage task={task} />
           <RowStatus title={statusTitle} wrap={!!usage?.credits.size}>
             <TaskStatusIcon status={task.status} />

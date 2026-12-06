@@ -2522,6 +2522,11 @@ export const AgentTaskSchema = z.object({
   doc_thread_id: z.string().optional().catch(undefined),
   parent_task_id: z.string().optional(),
   attempt: z.number().optional(),
+  model: z.string().nullable().optional().catch(undefined),
+  thinking_level: z.string().nullable().optional().catch(undefined),
+  service_tier: z.string().nullable().optional().catch(undefined),
+  fallback_index: z.number().optional().catch(undefined),
+  fallback_reason: z.string().optional().catch(undefined),
   trigger_comment_id: z.string().optional(),
   // Coverage is additive display metadata. A mixed-version or partially
   // upgraded server must not make one malformed optional field erase the

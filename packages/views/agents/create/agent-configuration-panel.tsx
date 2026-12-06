@@ -36,6 +36,7 @@ import { QoderAgentSelect } from "../components/qoder-agent-select";
 import { RuntimePicker } from "../components/runtime-picker";
 import { SkillMultiSelect } from "../components/skill-multi-select";
 import { ConversationStartersEditor } from "../components/conversation-starters-editor";
+import { FallbackRuntimesEditor } from "../components/fallback-runtimes-editor";
 
 const PERMISSION_SCOPES: AgentPermissionScope[] = [
   "private",
@@ -291,6 +292,28 @@ export function AgentConfigurationPanel({
             disabled={runtimeLocked}
             onChange={onChange}
           />
+          <div className="border-t">
+            <div className="px-4 pt-3">
+              <div className="text-body font-medium">
+                {t(($) => $.inspector.section_fallback)}
+              </div>
+              <p className="text-caption text-muted-foreground">
+                {t(($) => $.inspector.fallback_description)}
+              </p>
+            </div>
+            <FallbackRuntimesEditor
+              value={draft.fallbackRuntimes ?? []}
+              primaryRuntimeId={draft.runtimeId}
+              primaryModel={draft.model}
+              primaryThinkingLevel={draft.thinkingLevel}
+              primaryServiceTier={draft.serviceTier}
+              runtimes={runtimes}
+              members={members}
+              currentUserId={currentUserId}
+              canEdit={!runtimeLocked}
+              onChange={(next) => set("fallbackRuntimes", next)}
+            />
+          </div>
         </SettingsCard>
       </SettingsSection>
 

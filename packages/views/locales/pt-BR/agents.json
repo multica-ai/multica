@@ -174,7 +174,9 @@
     "rename_title": "Renomear agente",
     "rename_required": "O nome é obrigatório",
     "description_placeholder": "O que este agente faz?",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "section_fallback": "Runtimes de contingência",
+    "fallback_description": "Alterna automaticamente por prioridade quando o runtime ou modelo principal estiver offline ou falhar."
   },
   "overview": {
     "attention_queued_one": "{{count}} execução está na fila enquanto o runtime está indisponível.",
@@ -1108,5 +1110,23 @@
   "lifecycle": {
     "danger_zone": "Zona de perigo",
     "restore_label": "Restaurar agente"
+  },
+  "fallback": {
+    "add": "Adicionar contingência",
+    "empty": "Nenhum runtime de contingência configurado.",
+    "max_reached": "Até {{max}} runtimes de contingência",
+    "priority_label": "Contingência #{{index}}",
+    "runtime_label": "Runtime",
+    "model_label": "Modelo",
+    "move_up": "Mover para cima",
+    "move_down": "Mover para baixo",
+    "remove": "Remover contingência",
+    "duplicate_error": "Configuração duplicada ou igual ao runtime principal.",
+    "status_online": "Online",
+    "status_offline": "Offline",
+    "badge_label": "Contingência #{{index}}",
+    "reason_primary_unavailable": "Runtime principal indisponível",
+    "reason_primary_cooling_down": "Principal em espera após erro",
+    "tooltip_switched": "Alternado automaticamente: {{reason}}"
   }
 }

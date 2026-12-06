@@ -6,6 +6,7 @@ import type {
   AgentPermissionScope,
   AgentConversationStarter,
   CreateAgentRequest,
+  FallbackRuntimeConfig,
   RuntimeDevice,
 } from "../types";
 import {
@@ -43,6 +44,8 @@ export interface AgentDraft {
   memberIds: Set<string>;
   /** Team grants are not editable in this form yet, but duplicates must preserve them. */
   teamIds: Set<string>;
+  /** Ordered fallback runtime/model chain (optional on minimal test literals). */
+  fallbackRuntimes?: FallbackRuntimeConfig[];
 }
 
 export const EMPTY_AGENT_DRAFT: AgentDraft = {
@@ -211,6 +214,7 @@ export function buildDuplicateDraft(
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
     skillIds: new Set(source.skills.map((skill) => skill.id)),
+    fallbackRuntimes: (source.fallback_runtimes ?? []).map((item) => ({ ...item })),
     ...deriveDuplicateAccess(source, options.canAddInvocationMembers ?? true),
   };
 }
@@ -259,6 +263,11 @@ export function buildCreateAgentRequest(options: {
       : {}),
     avatar_url: draft.avatarUrl ?? undefined,
     runtime_id: runtimeId,
+    ...((draft.fallbackRuntimes?.length ?? 0) > 0
+      ? {
+          fallback_runtimes: draft.fallbackRuntimes!.filter((item) => Boolean(item.runtime_id)),
+        }
+      : {}),
     ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
     model: draft.model.trim() || undefined,
     thinking_level: draft.thinkingLevel.trim() || undefined,
