@@ -113,6 +113,11 @@ fi
 kill_switch_env="$tmp_dir/.env.kill-switch"
 sed 's/^# FF_LOCAL_SEARCH_INDEX=off$/FF_LOCAL_SEARCH_INDEX=off/' "$tmp_env" >"$kill_switch_env"
 require_env "$(backend_flags "$kill_switch_env")" 'FF_LOCAL_SEARCH_INDEX=off'
+# Plugins stay off until plugins_v1 is on, so the flag has to reach the backend
+# from .env just as the MULTICA_PLUGIN_* settings do.
+plugins_env="$tmp_dir/.env.plugins"
+sed 's/^# FF_PLUGINS_V1=true$/FF_PLUGINS_V1=true/' "$tmp_env" >"$plugins_env"
+require_env "$(backend_flags "$plugins_env")" 'FF_PLUGINS_V1=true'
 collab_config="$(env -u COLLAB_SECRET -u COLLAB_INTERNAL_URL -u COMPOSE_PROFILES -u FF_ISSUE_DESCRIPTION_LIVE \
   docker compose --env-file "$collab_env" -f docker-compose.selfhost.yml config --format json)"
 node -e '
