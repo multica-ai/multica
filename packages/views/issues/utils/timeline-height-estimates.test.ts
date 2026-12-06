@@ -14,7 +14,7 @@ function comment(id: string, content: string, overrides: Partial<TimelineEntry> 
   return { id, type: "comment", actor_type: "member", actor_id: "user", created_at: "2026-09-07T00:00:00Z", content, ...overrides };
 }
 const OPEN: TimelineFolds = { expandedResolved: new Set(), collapsed: new Set() };
-const options = { charsPerLine: 80, activityLines: () => 0 };
+const options = { charsPerLine: 80 };
 
 describe("estimateMarkdownHeight", () => {
   it("wraps prose at the column width", () => {
@@ -46,21 +46,14 @@ describe("estimateTimelineItemHeights", () => {
   const reply = comment("reply", long, { parent_id: root.id, created_at: "2026-09-07T00:01:00Z" });
   const replies = new Map([[root.id, [reply]]]);
 
-  it("sizes a thread by its content and an activity line as a line", () => {
+  it("sizes a thread by its content and a quiet-run fold as one line", () => {
     const items: TimelineRowItem[] = [
-      { kind: "activity-group", id: "activity" },
+      { kind: "run-fold", id: "fold" },
       { kind: "comment", id: root.id, entry: root },
     ];
-    const [activity, thread] = estimateTimelineItemHeights(items, replies, new Map(), OPEN, options);
-    expect(activity).toBeLessThan(50);
+    const [fold, thread] = estimateTimelineItemHeights(items, replies, new Map(), OPEN, options);
+    expect(fold).toBeLessThan(50);
     expect(thread).toBeGreaterThan(40 * 30);
-  });
-
-  it("grows an open activity block with its lines", () => {
-    const items: TimelineRowItem[] = [{ kind: "activity-group", id: "activity" }];
-    const [collapsed] = estimateTimelineItemHeights(items, new Map(), new Map(), OPEN, options);
-    const [open] = estimateTimelineItemHeights(items, new Map(), new Map(), OPEN, { ...options, activityLines: () => 5 });
-    expect(open).toBeGreaterThan(collapsed! + 100);
   });
 
   it("sizes a folded thread by what stays on screen", () => {

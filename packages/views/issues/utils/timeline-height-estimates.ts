@@ -34,8 +34,7 @@ const COLUMN_INSET = 98;
 /** Body width at which the reading column stops growing. */
 const MAX_BODY_WIDTH = 800;
 
-const ACTIVITY_LINE = 30;
-const ACTIVITY_ENTRY = 28;
+const FOLDED_RUN = 30;
 const RESOLVED_BAR = 56;
 const COLLAPSED_THREAD = 70;
 const THREAD_FRAME = 30;
@@ -98,15 +97,13 @@ export function estimateTimelineItemHeights(
   folds: TimelineFolds,
   options: {
     charsPerLine: number;
-    /** Lines an activity block shows; 0 when it is folded to its count. */
-    activityLines: (itemId: string) => number;
   },
 ): number[] {
   return items.map((item) => {
     const content = timelineRowContent(item, threadReplies, commentRuns, folds);
     switch (content.shape) {
-      case "activity":
-        return ACTIVITY_LINE + options.activityLines(item.id) * ACTIVITY_ENTRY;
+      case "run-fold":
+        return FOLDED_RUN;
       case "resolved-bar":
         return RESOLVED_BAR;
       case "collapsed-thread":

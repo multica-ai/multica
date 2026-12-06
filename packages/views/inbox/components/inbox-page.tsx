@@ -1102,18 +1102,13 @@ export function InboxPage() {
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
-    barHidden: !barVisible,
-    bar: (issueActions) => (
-      <InboxBarVisibility hidden={!barVisible}>
-        {isArchivedView && detailItem ? (
-          <InboxArchivedBar
-            onRestore={() => handleUnarchive(detailItem.id)}
-            more={<InboxSettledMoreMenu issueId={issueId} />}
-          />
-        ) : (
-          <IssueInboxBar issueId={issueId} issueActions={issueActions} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
-        )}
-      </InboxBarVisibility>
+    shortcuts: isArchivedView && detailItem ? (
+      <InboxArchivedBar
+        onRestore={() => handleUnarchive(detailItem.id)}
+        more={<InboxSettledMoreMenu issueId={issueId} />}
+      />
+    ) : (
+      <IssueInboxBar issueId={issueId} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
     ),
   });
 

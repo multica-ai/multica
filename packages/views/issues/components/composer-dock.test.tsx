@@ -33,18 +33,18 @@ describe("JumpToLatestButton", () => {
 });
 
 describe("ComposerDock", () => {
-  it("centres the Inbox's group and keeps Jump to latest in the same row", () => {
+  it("keeps the shortcut host invisible beside Jump to latest", () => {
     const { container } = render(
       <ComposerDock
         className="bottom-full"
-        inboxBar={<div role="toolbar">group</div>}
+        shortcuts={<div role="toolbar">group</div>}
         jump={<JumpToLatestButton key="jump" onClick={() => {}} label="Jump to latest" />}
       />,
     );
 
     const dock = container.querySelector<HTMLElement>("[data-composer-dock]")!;
     expect(dock).toHaveClass("@container/inbox-bar", "justify-center", "bottom-full");
-    expect(dock).toContainElement(screen.getByRole("toolbar"));
+    expect(screen.getByText("group").closest(".invisible")).not.toBeNull();
     expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
   });
 

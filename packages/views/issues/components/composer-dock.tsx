@@ -9,22 +9,15 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
-/** The gap between the dock and the composer's top edge, in px. */
-export const COMPOSER_DOCK_GAP = 12;
 const JUMP_COUNT_CAP = 9;
 
-/**
- * What floats over the end of the timeline, just above the composer: the
- * Inbox's group centred (`inboxBar`) and Jump to latest at the right edge,
- * on one line. Neither takes layout. The row is the `@container/inbox-bar`
- * the group's labels give way to, so they collapse before the two can meet.
- */
+/** Anchors Jump to latest and any keyboard-triggered Inbox menu above the composer. */
 export function ComposerDock({
-  inboxBar,
+  shortcuts,
   jump,
   className,
 }: {
-  inboxBar?: ReactNode;
+  shortcuts?: ReactNode;
   jump: ReactNode;
   /** Where the row sits: over the sticky composer, or pinned to the viewport bottom. */
   className: string;
@@ -37,7 +30,7 @@ export function ComposerDock({
         className,
       )}
     >
-      {inboxBar && <div className="flex min-w-0 max-w-[calc(100%-6rem)] justify-center">{inboxBar}</div>}
+      {shortcuts && <div className="invisible absolute">{shortcuts}</div>}
       <AnimatePresence initial={false}>{jump}</AnimatePresence>
     </div>
   );

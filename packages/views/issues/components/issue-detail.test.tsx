@@ -2,9 +2,8 @@ import { forwardRef, useEffect, useRef, useState, useImperativeHandle } from "re
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AgentTask, Attachment, InboxItem, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
+import type { AgentTask, Attachment, InboxItem, Issue, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
-import { issueStatusKeys } from "@multica/core/issue-statuses";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
@@ -758,28 +757,6 @@ function createTestQueryClient() {
 
 function renderIssueDetail(issueId = "issue-1") {
   const queryClient = createTestQueryClient();
-  return render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <QueryClientProvider client={queryClient}>
-        <IssueDetail issueId={issueId} />
-      </QueryClientProvider>
-    </I18nProvider>,
-  );
-}
-
-/**
- * Renders with the workspace status catalog already in cache, so custom
- * statuses resolve to their real name, category and color. Seeding the query
- * (rather than stubbing the hook) keeps the shipped resolvers in the path; the
- * generous staleTime on the catalog query means it is never refetched. Every
- * other test runs without it — the cold-catalog case. (MUL-6243)
- */
-function renderIssueDetailWithStatusCatalog(
-  entries: IssueStatusEntry[],
-  issueId = "issue-1",
-) {
-  const queryClient = createTestQueryClient();
-  queryClient.setQueryData(issueStatusKeys.list("ws-1"), { statuses: entries });
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
@@ -1592,8 +1569,7 @@ describe("IssueDetail (shared)", () => {
       details: null,
     };
     function renderWithArchive(
-      onArchive: () => void = () => {},
-      { item = inboxItem as InboxItem | null, barHidden = false } = {},
+      item: InboxItem | null = inboxItem,
     ) {
       const queryClient = createTestQueryClient();
       return render(
@@ -1603,13 +1579,7 @@ describe("IssueDetail (shared)", () => {
               issueId="issue-1"
               inbox={{
                 item: item ?? undefined,
-                barHidden,
-                bar: (issueActions) =>
-                  item ? (
-                    <InboxOpenBar issueActions={issueActions}>
-                      <InboxArchiveButton onClick={onArchive} />
-                    </InboxOpenBar>
-                  ) : null,
+                shortcuts: item && <InboxOpenBar><InboxArchiveButton onClick={() => {}} /></InboxOpenBar>,
               }}
             />
           </QueryClientProvider>
@@ -1649,62 +1619,19 @@ describe("IssueDetail (shared)", () => {
       expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
     });
 
-    it("floats the notification's actions above the composer, after the issue's own", async () => {
+    it.each([false, true])("keeps the composer clear of Inbox actions (mobile: %s)", async (mobile) => {
+      mockViewport.isMobile = mobile;
       const { container } = renderWithArchive();
-
-      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
-      expect(archive.closest("header")).toBeNull();
-      const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
-      expect(bar.closest("[data-composer-dock]")).not.toBeNull();
-      expect(within(bar).queryByText(enInbox.labels.commented)).toBeNull();
-      expect(within(bar).getByText(enIssues.status.in_progress)).toBeInTheDocument();
-      expect(container.querySelector("header")).not.toHaveTextContent(enInbox.context_menu.archive);
-      expect(screen.queryByRole("button", { name: "Mark as done" })).not.toBeInTheDocument();
-    });
-
-    it("moves the issue's actions into the header when Settings hides the floating group", async () => {
-      const { container } = renderWithArchive(() => {}, { barHidden: true });
-
-      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
-      const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
-      expect(within(bar).queryByText(enIssues.status.in_progress)).toBeNull();
-      // The Inbox opens the detail with the properties sidebar closed.
-      fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
-      const headerActions = await waitFor(() => {
-        const el = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]');
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
-    });
-
-    it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
-      mockViewport.isMobile = true;
-      const { container } = renderWithArchive();
-
-      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
-      const anchor = archive.closest("[data-composer-dock]")!.parentElement!;
-      const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
-      // The group sits on the anchor, which keeps the room above it (mt-14)
-      // and stops just short of the composer (mt-3); pinned, it holds off the
-      // viewport bottom.
-      expect(anchor).toHaveClass("sticky", "h-0", "mt-14");
-      expect(anchor.nextElementSibling).toBe(composer);
-      expect(composer).toHaveClass("mt-3");
-      expect(composer).not.toHaveClass("sticky");
-    });
-
-    it("archives the notification without changing the issue's status", async () => {
-      const onArchive = vi.fn();
-      renderWithArchive(onArchive);
-
-      fireEvent.click(await screen.findByRole("button", { name: enInbox.context_menu.archive }));
-      expect(onArchive).toHaveBeenCalledTimes(1);
-      expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+      await screen.findByRole("button", { name: enCommon.more_actions });
+      const bar = container.querySelector("[data-inbox-bar]");
+      expect(bar).toBeInTheDocument();
+      expect(bar!.closest(".invisible")).not.toBeNull();
+      expect(bar).not.toHaveTextContent(enIssues.status.in_progress);
+      expect(container.querySelector("[data-mc='comment-composer']")?.parentElement).toHaveClass("mt-4");
     });
 
     it("shows no bar for a notification already archived", async () => {
-      renderWithArchive(() => {}, { item: null });
+      renderWithArchive(null);
 
       await screen.findByRole("button", { name: enCommon.more_actions });
       expect(screen.queryByRole("button", { name: enInbox.context_menu.archive })).not.toBeInTheDocument();
@@ -2611,7 +2538,7 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-15T00:00:00Z",
     });
 
-    it("names the requester in the created entry and under the creator", async () => {
+    it("names the requester under the creator", async () => {
       mockApiObj.getIssue.mockResolvedValue({
         ...mockIssue,
         creator_type: "agent",
@@ -2622,8 +2549,7 @@ describe("IssueDetail (shared)", () => {
 
       renderIssueDetail();
 
-      expect(await screen.findByText("created this issue on behalf of Test User")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).toHaveTextContent(/^Created by Claude Agent for Test User · Jan 1[45]$/);
+      expect(await screen.findByTestId("issue-sidebar-footer")).toHaveTextContent(/^Created by Claude Agent for Test User · Jan 1[45]$/);
       expect(screen.queryByText("Requested by")).not.toBeInTheDocument();
     });
 
@@ -2642,8 +2568,7 @@ describe("IssueDetail (shared)", () => {
 
       renderIssueDetail();
 
-      expect(await screen.findByText("created this issue")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).not.toHaveTextContent(" for ");
+      expect(await screen.findByTestId("issue-sidebar-footer")).not.toHaveTextContent(" for ");
       expect(screen.queryByText("Requested by")).not.toBeInTheDocument();
     });
 
@@ -2658,455 +2583,27 @@ describe("IssueDetail (shared)", () => {
 
       renderIssueDetail();
 
-      expect(await screen.findByText("created this issue on behalf of Unknown")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).toHaveTextContent("for Unknown");
+      expect(await screen.findByTestId("issue-sidebar-footer")).toHaveTextContent("for Unknown");
     });
   });
 
-  it("collapses non-trailing activity blocks and expands the last one by default", async () => {
-    // Timeline shape:
-    //   [activities: status_changed, priority_changed] ← block A (older)
-    //   [comment-1]
-    //   [activities: due_date_changed]                  ← block B (latest)
-    // Block A should be collapsed; block B should be expanded.
+  it("shows messages without inserting rows for status changes or completed runs", async () => {
+    const root = { ...mockTimeline[0]!, id: "chat-root", parent_id: null, content: "Talking it through" };
+    const activity = { type: "activity", actor_type: "agent", actor_id: "agent-1", created_at: root.created_at };
+    mockApiObj.listTasksByIssue.mockResolvedValue([]);
     mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-1",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "status_changed",
-        details: { from: "todo", to: "in_progress" },
-        created_at: "2026-01-16T00:00:00Z",
-      },
-      {
-        type: "activity",
-        id: "act-2",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "priority_changed",
-        details: { from: "low", to: "high" },
-        created_at: "2026-01-16T01:00:00Z",
-      },
-      {
-        type: "comment",
-        id: "comment-1",
-        actor_type: "member",
-        actor_id: "user-1",
-        content: "Talking it through",
-        parent_id: null,
-        created_at: "2026-01-17T00:00:00Z",
-        updated_at: "2026-01-17T00:00:00Z",
-        comment_type: "comment",
-      },
-      {
-        type: "activity",
-        id: "act-3",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "due_date_changed",
-        details: { to: "2026-02-01T00:00:00Z" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-    ] as TimelineEntry[]);
-
-    renderIssueDetail();
-
-    // Latest block (single activity) is expanded — its rendered text is visible.
-    await waitFor(() => {
-      expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
-    });
-
-    // Older block is collapsed: shows the summary, hides the individual entries.
-    expect(screen.getByText("2 activities")).toBeInTheDocument();
-    expect(screen.queryByText(/changed status/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/changed priority/i)).not.toBeInTheDocument();
-
-    // Clicking the summary expands the older block.
-    fireEvent.click(screen.getByText("2 activities"));
-    await waitFor(() => {
-      expect(screen.getByText(/changed status/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
-  });
-
-  it("keeps a non-trailing block collapsed even when it holds a squad handoff", async () => {
-    // A handoff is posted as a comment that names the next owner, and the
-    // header shows who holds the issue now, so an older block with a handoff
-    // folds like any other (#11908).
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-handoff",
-        actor_type: "agent",
-        actor_id: "agent-1",
-        action: "squad_handoff",
-        details: { kind: "member", to_type: "member", to_id: "user-1" },
-        created_at: "2026-01-16T00:00:00Z",
-      },
-      {
-        type: "activity",
-        id: "act-status",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "status_changed",
-        details: { from: "todo", to: "in_progress" },
-        created_at: "2026-01-16T01:00:00Z",
-      },
-      {
-        type: "comment",
-        id: "comment-1",
-        actor_type: "member",
-        actor_id: "user-1",
-        content: "Talking it through",
-        parent_id: null,
-        created_at: "2026-01-17T00:00:00Z",
-        updated_at: "2026-01-17T00:00:00Z",
-        comment_type: "comment",
-      },
-      {
-        type: "activity",
-        id: "act-due",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "due_date_changed",
-        details: { to: "2026-02-01T00:00:00Z" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-    ] as TimelineEntry[]);
-
-    renderIssueDetail();
-
-    await waitFor(() => {
-      expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText("2 activities")).toBeInTheDocument();
-    expect(screen.queryByText(/handed off to/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("2 activities"));
-    await waitFor(() => {
-      expect(screen.getByText(/handed off to/i)).toBeInTheDocument();
-    });
-  });
-
-  // Duplicate marks (MUL-7349) name another issue; the identifier is a link
-  // to it, and a mark removed because its original was deleted is plain text.
-  it("links a duplicate mark to the issue it names", async () => {
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-dup-marked",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "duplicate_marked",
-        details: { original_id: "issue-9", original_identifier: "MUL-9" },
-        created_at: "2026-01-16T00:00:00Z",
-      },
-      {
-        type: "activity",
-        id: "act-dup-unmarked",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "duplicate_unmarked",
-        details: { original_id: "issue-8", original_identifier: "MUL-8", reason: "original_deleted" },
-        created_at: "2026-01-16T00:00:30Z",
-      },
-      {
-        type: "activity",
-        id: "act-dup-reopened",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "duplicate_unmarked",
-        details: { original_id: "issue-9", original_identifier: "MUL-9", to: "todo" },
-        created_at: "2026-01-16T00:01:00Z",
-      },
+      { ...activity, id: "status", action: "status_changed", details: { from: "todo", to: "in_progress" } },
+      root,
+      ...Array.from({ length: 20 }, (_, i) => ({ ...activity, id: `done-${i}`, action: "task_completed" })),
+      { ...root, id: "chat-reply", parent_id: root.id, content: "Ready to review" },
     ]);
-    renderIssueDetail();
 
-    const links = await screen.findAllByRole("link", { name: "MUL-9" });
-    expect(links[0]?.getAttribute("href")).toBe("/test/issues/issue-9");
-    expect(screen.getByText(/^marked this issue as a duplicate of/i)).toBeInTheDocument();
-    expect(screen.getByText(/removed the duplicate mark \(MUL-8 was deleted\)/i)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "MUL-8" })).not.toBeInTheDocument();
-    // Reopening replaces the status row, so the unmarked row says where it went.
-    expect(screen.getByText(/and moved it to Todo/i)).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "MUL-9" })).toHaveLength(2);
-  });
+    const { container } = renderIssueDetail();
 
-  // MUL-7429: an automatic status change says why, and the per-issue switch
-  // shows on the timeline.
-  it("explains PR merge automation activity", async () => {
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-pr-done",
-        actor_type: "system",
-        actor_id: null,
-        action: "status_changed",
-        details: { from: "in_progress", to: "done", source: "pr_automation", pull_requests: "#12, #19" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-      {
-        type: "activity",
-        id: "act-pr-off",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "pr_auto_complete_changed",
-        details: { disabled: true },
-        created_at: "2026-01-18T01:00:00Z",
-      },
-    ] as unknown as TimelineEntry[]);
-
-    renderIssueDetail();
-
-    await waitFor(() => {
-      expect(screen.getByText(/after every linked PR merged \(#12, #19\)/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/set this issue to keep its status when PRs merge/i)).toBeInTheDocument();
-  });
-
-  // MUL-7680: the child-done system rule's comment is the woken agent's
-  // instruction; people read one timeline line that can reveal it.
-  it("renders activity rows with unknown status values without crashing", async () => {
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-unknown-status",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "status_changed",
-        details: { from: "todo", to: "mystery_status" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-    ] as TimelineEntry[]);
-
-    renderIssueDetail();
-
-    await waitFor(() => {
-      expect(screen.getByText(/from Todo to mystery_status/i)).toBeInTheDocument();
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // MUL-6413 — the activity glyph is per CATEGORY, so a move into a custom
-  // status drew the icon of the built-in it sits beside: "In Review → Awaiting
-  // Response" repainted identically and read as though nothing had moved.
-  // Colour is what carries a custom status's own identity.
-  // -------------------------------------------------------------------------
-
-  const IN_REVIEW_BUILT_IN: IssueStatusEntry = {
-    id: "in_review",
-    workspace_id: "ws-1",
-    key: "in_review",
-    name: "In Review",
-    description: "",
-    category: "started",
-    color: "#8b5cf6",
-    is_system: true,
-    position: 0,
-    archived_at: null,
-    created_at: "",
-    updated_at: "",
-  };
-
-  const AWAITING_RESPONSE: IssueStatusEntry = {
-    ...IN_REVIEW_BUILT_IN,
-    id: "awaiting_response",
-    key: "awaiting_response",
-    name: "Awaiting Response",
-    color: "#ff0000",
-    is_system: false,
-    position: 1,
-  };
-
-  function statusChangeIcon(to: string): SVGElement {
-    const row = screen.getByText(new RegExp(`to ${to}$`, "i")).closest("div")
-      ?.parentElement;
-    const icon = row?.querySelector("svg");
-    if (!icon) throw new Error(`no status glyph for the "${to}" activity row`);
-    return icon;
-  }
-
-  it("paints a status-change activity in the custom status's own colour", async () => {
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-custom-status",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "status_changed",
-        details: { from: "in_review", to: "awaiting_response" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-    ] as TimelineEntry[]);
-
-    renderIssueDetailWithStatusCatalog([IN_REVIEW_BUILT_IN, AWAITING_RESPONSE]);
-
-    await waitFor(() => {
-      expect(
-        screen.getByText(/from In Review to Awaiting Response/i),
-      ).toBeInTheDocument();
-    });
-    expect(statusChangeIcon("Awaiting Response").style.color).toBe("var(--palette-red, #ff0000)");
-  });
-
-  it("leaves a built-in status-change activity on its semantic token colour", async () => {
-    // The catalog seeds a colour for the built-ins too, but those are theme
-    // tokens in the UI — painting the seeded hex would hard-code one theme.
-    mockApiObj.listTimeline.mockResolvedValue([
-      {
-        type: "activity",
-        id: "act-built-in-status",
-        actor_type: "member",
-        actor_id: "user-1",
-        action: "status_changed",
-        details: { from: "in_progress", to: "in_review" },
-        created_at: "2026-01-18T00:00:00Z",
-      },
-    ] as TimelineEntry[]);
-
-    renderIssueDetailWithStatusCatalog([IN_REVIEW_BUILT_IN, AWAITING_RESPONSE]);
-
-    await waitFor(() => {
-      expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument();
-    });
-    const icon = statusChangeIcon("In Review");
-    expect(icon.style.color).toBe("");
-    expect(icon.getAttribute("class")).toContain("text-status-in-review");
-  });
-
-  it("truncates the trailing activity block to the most recent 8 entries with a show-more toggle", async () => {
-    // 10 activities, all in the trailing block (no comment after them, so it's
-    // the trailing block by definition). Alternating action types so the
-    // 2-minute coalesce window never merges consecutive entries — we end up
-    // with 10 distinct rows.
-    const trailingBlock: TimelineEntry[] = [
-      { type: "activity", id: "act-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-01-18T00:00:00Z" },
-      { type: "activity", id: "act-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "medium" }, created_at: "2026-01-18T00:01:00Z" },
-      { type: "activity", id: "act-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-01-18T00:02:00Z" },
-      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "medium", to: "high" }, created_at: "2026-01-18T00:03:00Z" },
-      { type: "activity", id: "act-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_review", to: "done" }, created_at: "2026-01-18T00:04:00Z" },
-      { type: "activity", id: "act-6", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "high", to: "urgent" }, created_at: "2026-01-18T00:05:00Z" },
-      { type: "activity", id: "act-7", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "done", to: "blocked" }, created_at: "2026-01-18T00:06:00Z" },
-      { type: "activity", id: "act-8", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "urgent", to: "low" }, created_at: "2026-01-18T00:07:00Z" },
-      { type: "activity", id: "act-9", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "blocked", to: "todo" }, created_at: "2026-01-18T00:08:00Z" },
-      { type: "activity", id: "act-10", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" }, created_at: "2026-01-18T00:09:00Z" },
-    ] as TimelineEntry[];
-    mockApiObj.listTimeline.mockResolvedValue(trailingBlock);
-
-    renderIssueDetail();
-
-    // In the truncated default state the "N activities" collapse header
-    // stays hidden — the "Show N more" link is the only control we want
-    // to expose for a glance at recent activity.
-    await waitFor(() => {
-      expect(screen.getByText("Show 2 more activities")).toBeInTheDocument();
-    });
-    expect(screen.queryByText("10 activities")).not.toBeInTheDocument();
-
-    // Only the 8 most recent entries (act-3..act-10) are rendered by default.
-    // act-1 and act-2 are folded behind the show-more line.
-    expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument(); // act-3
-    expect(screen.getByText(/set due date to/i)).toBeInTheDocument(); // act-10
-    expect(screen.queryByText(/from Todo to In Progress/i)).not.toBeInTheDocument(); // act-1
-    expect(screen.queryByText(/from Low to Medium/i)).not.toBeInTheDocument(); // act-2
-
-    // Clicking the toggle reveals the older entries in place and brings the
-    // full "N activities" header back (so the user can fold the block).
-    fireEvent.click(screen.getByText("Show 2 more activities"));
-    await waitFor(() => {
-      expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/from Low to Medium/i)).toBeInTheDocument();
-    expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
-    expect(screen.getByText("10 activities")).toBeInTheDocument();
-    expect(screen.queryByText(/Show \d+ more activit/i)).not.toBeInTheDocument();
-  });
-
-  it("does not show the show-more toggle when the trailing block has 8 or fewer entries", async () => {
-    const trailingBlock: TimelineEntry[] = [
-      { type: "activity", id: "act-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-01-18T00:00:00Z" },
-      { type: "activity", id: "act-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "high" }, created_at: "2026-01-18T00:01:00Z" },
-      { type: "activity", id: "act-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-01-18T00:02:00Z" },
-      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "high", to: "urgent" }, created_at: "2026-01-18T00:03:00Z" },
-      { type: "activity", id: "act-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_review", to: "done" }, created_at: "2026-01-18T00:04:00Z" },
-      { type: "activity", id: "act-6", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "urgent", to: "low" }, created_at: "2026-01-18T00:05:00Z" },
-      { type: "activity", id: "act-7", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "done", to: "blocked" }, created_at: "2026-01-18T00:06:00Z" },
-      { type: "activity", id: "act-8", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" }, created_at: "2026-01-18T00:07:00Z" },
-    ] as TimelineEntry[];
-    mockApiObj.listTimeline.mockResolvedValue(trailingBlock);
-
-    renderIssueDetail();
-
-    await waitFor(() => {
-      expect(screen.getByText("8 activities")).toBeInTheDocument();
-    });
-    // Every one of the 8 entries should be visible — the trailing block fits
-    // exactly within the limit, so no "Show N more activities" line appears.
-    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Low to High/i)).toBeInTheDocument();
-    expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument();
-    expect(screen.getByText(/from High to Urgent/i)).toBeInTheDocument();
-    expect(screen.getByText(/from In Review to Done/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Urgent to Low/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Done to Blocked/i)).toBeInTheDocument();
-    expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Show \d+ more activit/i)).not.toBeInTheDocument();
-  });
-
-  it("expanding a non-trailing block shows every entry — only the trailing block truncates older ones", async () => {
-    // Non-trailing block (10 activities) + comment + trailing block (1 activity).
-    // Manually expanding the older block must reveal all 10 entries — the
-    // truncate-to-8 rule applies only to the trailing block.
-    const timeline: TimelineEntry[] = [
-      { type: "activity", id: "old-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "backlog", to: "todo" }, created_at: "2026-01-16T00:00:00Z" },
-      { type: "activity", id: "old-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "none", to: "low" }, created_at: "2026-01-16T00:01:00Z" },
-      { type: "activity", id: "old-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-01-16T00:02:00Z" },
-      { type: "activity", id: "old-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "medium" }, created_at: "2026-01-16T00:03:00Z" },
-      { type: "activity", id: "old-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-01-16T00:04:00Z" },
-      { type: "activity", id: "old-6", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "medium", to: "high" }, created_at: "2026-01-16T00:05:00Z" },
-      { type: "activity", id: "old-7", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_review", to: "done" }, created_at: "2026-01-16T00:06:00Z" },
-      { type: "activity", id: "old-8", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "high", to: "urgent" }, created_at: "2026-01-16T00:07:00Z" },
-      { type: "activity", id: "old-9", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "done", to: "blocked" }, created_at: "2026-01-16T00:08:00Z" },
-      { type: "activity", id: "old-10", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "urgent", to: "low" }, created_at: "2026-01-16T00:09:00Z" },
-      {
-        type: "comment", id: "comment-mid", actor_type: "member", actor_id: "user-1",
-        content: "Splitting the blocks", parent_id: null,
-        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z",
-        comment_type: "comment",
-      },
-      { type: "activity", id: "last-1", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" }, created_at: "2026-01-18T00:00:00Z" },
-    ] as TimelineEntry[];
-    mockApiObj.listTimeline.mockResolvedValue(timeline);
-
-    renderIssueDetail();
-
-    // The older block defaults to collapsed; its summary reports 10.
-    await waitFor(() => {
-      expect(screen.getByText("10 activities")).toBeInTheDocument();
-    });
-    // None of the older entries are rendered before expansion.
-    expect(screen.queryByText(/from Backlog to Todo/i)).not.toBeInTheDocument();
-
-    // Expand the older block by clicking its summary line.
-    fireEvent.click(screen.getByText("10 activities"));
-
-    // Every one of the 10 entries should now be visible — even though the
-    // block has more than 8 entries, the truncate-to-8 rule does not apply
-    // to non-trailing blocks, so no "Show N more activities" line appears.
-    await waitFor(() => {
-      expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/from No priority to Low/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Low to Medium/i)).toBeInTheDocument();
-    expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Medium to High/i)).toBeInTheDocument();
-    expect(screen.getByText(/from In Review to Done/i)).toBeInTheDocument();
-    expect(screen.getByText(/from High to Urgent/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Done to Blocked/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Urgent to Low/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Show \d+ more activit/i)).not.toBeInTheDocument();
+    await screen.findByText("Talking it through");
+    await screen.findByText("Ready to review");
+    expect(container.querySelectorAll("[data-item-index]")).toHaveLength(1);
+    expect(screen.queryByText(/completed a run|more activities/i)).toBeNull();
   });
 
   it("does not mount offscreen reply bodies in a long discussion", async () => {

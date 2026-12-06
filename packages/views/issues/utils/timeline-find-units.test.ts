@@ -34,7 +34,7 @@ describe("buildTimelineFindUnits", () => {
   it("lists every comment and run output the timeline shows, in reading order", () => {
     const items: TimelineRowItem[] = [
       { kind: "comment", id: root.id, entry: root },
-      { kind: "activity-group", id: "activity" },
+      { kind: "run-fold", id: "fold" },
       { kind: "run", id: standalone.task.id, run: standalone },
     ];
 

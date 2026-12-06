@@ -14,7 +14,6 @@ export type TimelineRowItem =
   | { kind: "run"; id: string; run: CommentRun; entry?: TimelineEntry }
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
-  | { kind: "activity-group"; id: string }
   | { kind: "run-fold"; id: string };
 
 /** What the reader has folded: resolved threads they opened, threads they collapsed. */
@@ -39,7 +38,7 @@ export interface TimelineRowBody {
  * screen.
  */
 export type TimelineRowContent =
-  | { shape: "activity" }
+  | { shape: "run-fold" }
   | { shape: "resolved-bar" }
   | { shape: "collapsed-thread" }
   | { shape: "thread"; bodies: TimelineRowBody[] }
@@ -95,7 +94,7 @@ export function timelineRowContent(
   folds: TimelineFolds,
 ): TimelineRowContent {
   // A quiet-run fold is one activity-sized line; quiet runs have no body to find.
-  if (item.kind === "activity-group" || item.kind === "run-fold") return { shape: "activity" };
+  if (item.kind === "run-fold") return { shape: "run-fold" };
   if (item.kind === "resolved-bar") return { shape: "resolved-bar" };
   if (item.kind === "comment") return threadContent(item.id, item.entry, threadReplies, commentRuns, folds);
   const reply = item.entry;
