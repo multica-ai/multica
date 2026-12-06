@@ -4,6 +4,7 @@ import type { ChatMessage } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
 import {
   canonicalAnswerText,
+  countProcessSteps,
   extractCopyText,
   splitTimeline,
 } from "./copy-text";
@@ -20,11 +21,20 @@ const thinking = (seq: number, content = "..."): ChatTimelineItem => ({
   content,
 });
 
-const tool = (seq: number, name = "Read"): ChatTimelineItem => ({
+const tool = (seq: number, name = "Read", callId?: string): ChatTimelineItem => ({
   seq,
   type: "tool_use",
   tool: name,
   input: { path: "/x" },
+  ...(callId ? { callId } : {}),
+});
+
+const toolResult = (seq: number, name = "Read", callId?: string): ChatTimelineItem => ({
+  seq,
+  type: "tool_result",
+  tool: name,
+  output: "ok",
+  ...(callId ? { callId } : {}),
 });
 
 const message = (content: string): ChatMessage => ({
@@ -119,5 +129,46 @@ describe("extractCopyText", () => {
 
   it("returns empty text for an attachment-only row", () => {
     expect(extractCopyText(message(""), [])).toBe("");
+  });
+});
+
+describe("countProcessSteps", () => {
+  it("folds a tool call and its result into one step", () => {
+    expect(countProcessSteps([tool(1, "Bash"), toolResult(2, "Bash")])).toBe(1);
+  });
+
+  it("pairs by call id when tools interleave", () => {
+    const items = [
+      tool(1, "Read", "a"),
+      tool(2, "Bash", "b"),
+      toolResult(3, "Bash", "b"),
+      toolResult(4, "Read", "a"),
+    ];
+    expect(countProcessSteps(items)).toBe(2);
+  });
+
+  it("counts thinking, in-flight calls, and unmatched results separately", () => {
+    const items = [
+      thinking(1),
+      tool(2, "Read"),
+      toolResult(3, "Read"),
+      tool(4, "Bash"),
+      toolResult(5, "Write"),
+    ];
+    // thinking + paired Read + in-flight Bash + orphan Write result
+    expect(countProcessSteps(items)).toBe(4);
+  });
+
+  it("matches the task-transcript count on a long run", () => {
+    const items: ChatTimelineItem[] = [];
+    let seq = 1;
+    for (let i = 0; i < 25; i++) items.push(thinking(seq++));
+    for (let i = 0; i < 40; i++) {
+      const id = "call-" + String(i);
+      items.push(tool(seq++, "Read", id));
+      items.push(toolResult(seq++, "Read", id));
+    }
+    // 25 thinking + 40 calls (not 25 + 80 raw rows)
+    expect(countProcessSteps(items)).toBe(65);
   });
 });
