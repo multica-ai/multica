@@ -69,8 +69,8 @@ var docCreateCmd = &cobra.Command{
 	Long: "Create a new document in the workspace knowledge base (SSOT).\n\n" +
 		"Workspace docs hold enduring team references people come back to — runbooks, policies, " +
 		"templates, or living docs a workflow reads by ID. Do not create a doc as a default home for " +
-		"task-scoped research reports, analyses, drafts, or checklists; deliver those on the issue " +
-		"with `multica issue comment add --attachment <name>.md` instead.\n\n" +
+		"task-scoped research reports, analyses, drafts, or checklists; deliver those in your " +
+		"comment on the issue instead.\n\n" +
 		"Only create a doc when the user or task instructions (issue, comment, or autopilot prompt) " +
 		"explicitly ask for one. Check `multica doc list` or `multica doc search` " +
 		"first so you do not duplicate an existing doc, and pass --folder when an appropriate folder " +

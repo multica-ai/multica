@@ -392,9 +392,21 @@ issue wait for another (`--blocked-by`) lives in `references/dependencies.md`.
 
 Where content goes decides how it shows:
 
-- **In the body, rendered in place** — a fenced ` ```html ` or ` ```mermaid ` block in the comment content. It renders inside the comment with a title bar (Preview / Source, fullscreen, copy) and takes its content's height; anything taller than 480px collapses behind "Show all". Name it with `title="..."` on the fence line. HTML runs in a scripts-only sandbox (no cookies, storage or parent access; CDN `<script src>` works).
-- **An attached file** — `--attachment <path>`. Every non-image file shows as a file card in the comment and collects in the issue's **Deliverables** sidebar (re-uploading the same filename creates a new version). Attached `.md` files open in a full-page Markdown reader — use `--attachment report.md` (with a concise summary in the comment) for long research reports, analyses, drafts, or checklists instead of creating a workspace doc. **HTML included**: an uploaded `report.html` is a deliverable to open in the viewer, not an inline chart.
-- **An attached image at a specific spot** — reference the attached path in the body, e.g. `![Option A](./a.png)` with `--attachment ./a.png` in the same call. The CLI rewrites that link to the uploaded file before posting, so the image shows right there instead of at the end. Code spans and blocks are left alone.
+- **In the body, rendered in place** — a fenced ` ```html ` or ` ```mermaid `
+  block in the comment content. It renders inside the comment with a title
+  bar (Preview / Source, fullscreen, copy) and takes its content's height;
+  anything taller than 480px collapses behind "Show all". Name it with
+  `title="..."` on the fence line. HTML runs in a scripts-only sandbox (no
+  cookies, storage or parent access; CDN `<script src>` works).
+- **An attached file** — `--attachment <path>`. Every non-image file shows as
+  a file card that opens in the viewer, **HTML included**: an uploaded
+  `report.html` is a deliverable to open, not an inline chart. Use it for
+  something the reader keeps or downloads.
+- **An attached image at a specific spot** — reference the attached path in
+  the body, e.g. `![Option A](./a.png)` with `--attachment ./a.png` in the same
+  call. The CLI rewrites that link to the uploaded file before posting, so the
+  image shows right there instead of at the end. Code spans and blocks are left
+  alone.
 
 For HTML that follows light / dark mode, style it with `var(--background)`,
 `var(--foreground)`, `var(--muted)`, `var(--muted-foreground)`, `var(--border)`,

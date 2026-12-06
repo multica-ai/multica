@@ -95,21 +95,24 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
 			}
 		}
-		// Long-deliverable Markdown attachment guidance applies on issues
-		// regardless of DocsEnabled.
-		if !strings.Contains(out, "`--attachment <name>.md`") {
-			t.Errorf("DocsEnabled=%v: issue Output section missing Markdown attachment deliverable guidance\n---\n%s", enabled, out)
+		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
+			t.Errorf("DocsEnabled=%v: issue Docs boundary points at the comment = %v\n---\n%s", enabled, got, out)
+		}
+		// MUL-10694: long deliverables stay in the comment body, where they
+		// can be annotated and searched, not in a `.md` attachment.
+		if strings.Contains(out, "<name>.md") {
+			t.Errorf("DocsEnabled=%v: issue brief routes long output to a Markdown attachment\n---\n%s", enabled, out)
 		}
 	}
 
 	// Run-only autopilot Output is text-only: its Docs boundary must stay
-	// present without telling the agent to pass --attachment on an issue.
+	// present without pointing the agent at an issue comment.
 	apOut := buildMetaSkillContent("claude", TaskContextForEnv{AutopilotRunID: "run-1", DocsEnabled: true})
 	if !strings.Contains(apOut, "Workspace Docs are the shared knowledge base (SSOT)") {
 		t.Errorf("run-only autopilot brief missing Docs SSOT boundary\n---\n%s", apOut)
 	}
-	if strings.Contains(apOut, "deliver those on the issue instead") {
-		t.Errorf("run-only autopilot brief must not suggest issue --attachment delivery\n---\n%s", apOut)
+	if strings.Contains(apOut, "on the issue instead") {
+		t.Errorf("run-only autopilot brief must not suggest issue delivery\n---\n%s", apOut)
 	}
 }
 
