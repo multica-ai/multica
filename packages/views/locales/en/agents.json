@@ -1,4 +1,15 @@
 {
+  "batch_execution": {
+    "model": "Change model",
+    "machine": "Change machine",
+    "no_targets": "No online machines you can use have this runtime type.",
+    "load_failed": "Could not load machines. Close and reopen to retry.",
+    "mixed": "Select agents with the same runtime type. Unbound agents must be configured individually.",
+    "denied": "You do not have permission to edit this agent.",
+    "archived": "Restore this agent before editing it.",
+    "selected": "Selected agents: {{count}}",
+    "result": "{{succeeded}} succeeded, {{failed}} failed"
+  },
   "page": {
     "title": "Agents",
     "new_agent": "New agent",

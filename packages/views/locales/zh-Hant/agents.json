@@ -1,4 +1,15 @@
 {
+  "batch_execution": {
+    "model": "更換模型",
+    "machine": "更換機器",
+    "no_targets": "沒有可用的同類型線上機器。",
+    "load_failed": "無法載入機器清單，請關閉視窗後再試一次。",
+    "mixed": "請選取執行時類型相同的 AI 代理。尚未綁定執行時的 AI 代理需要個別設定。",
+    "denied": "你沒有編輯此 AI 代理的權限。",
+    "archived": "請先還原此 AI 代理再編輯。",
+    "selected": "已選 AI 代理數：{{count}}",
+    "result": "成功 {{succeeded}} 個，失敗 {{failed}} 個"
+  },
   "page": {
     "title": "AI 代理",
     "new_agent": "新建 AI 代理",
