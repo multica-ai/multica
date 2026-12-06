@@ -13,6 +13,7 @@ import type { ReplyInputHandle } from "./reply-input";
 import { CommentInput } from "./comment-input";
 import { InlineCommentRun } from "./inline-comment-run";
 import type { CommentRun } from "./comment-runs";
+import { TopicSourceHeading, topicSourceClassName } from "./topic-source";
 import { collectThreadReplies } from "./thread-utils";
 
 const topicColumn = `${READING_COLUMN} px-6 md:px-[var(--space-xl,2rem)]`;
@@ -98,12 +99,9 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
               };
               return (
                 <article key={entry.id} id={`topic-message-${entry.id}`} className={index === 0
-                  ? "min-w-0 rounded-xl border border-info/30 border-l-4 border-l-info [--topic-source-surface:color-mix(in_srgb,var(--background)_93%,var(--info))] bg-[var(--topic-source-surface)] pb-2 [&_.sticky.bg-background]:bg-[var(--topic-source-surface)]"
+                  ? topicSourceClassName
                   : "-mx-4 min-w-0 max-md:-mx-3"}>
-                  {index === 0 && <h2 className="flex items-center gap-2 rounded-tr-xl border-b border-info/20 bg-info/10 px-4 py-2 text-body font-semibold text-foreground max-md:px-3">
-                    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-info text-background"><MessageSquare aria-hidden className="size-3.5" /></span>
-                    {t(($) => $.comment.topic_source_message)}
-                  </h2>}
+                  {index === 0 && <TopicSourceHeading />}
                   {index === 1 && <div className="my-3 flex items-center gap-3 px-4 max-md:px-3 text-caption text-muted-foreground">
                     <span>{t(($) => $.comment.reply_count, { count: messages.length - 1 })}</span>
                     <span aria-hidden className="h-px flex-1 bg-border" />

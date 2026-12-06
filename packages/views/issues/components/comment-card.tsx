@@ -61,6 +61,7 @@ import {
 import { useCommentCollapseStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
+import { TopicSourceHeading, topicSourceClassName } from "./topic-source";
 import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -985,12 +986,13 @@ export function CommentRow({
       ref={scopeRef}
       data-comment-block
       tabIndex={-1} onPointerUp={focusTouchedComment}
-      className="pb-3"
+      className={topicCount > 0 ? topicSourceClassName : "pb-3"}
       onContextMenu={(e) => {
         if (edit.editing || !shouldOpenRowMenu(e, { deferToContent: true })) return;
         rowMenu.openAtPointer(e);
       }}
     >
+      {topicCount > 0 && <TopicSourceHeading />}
       {/* Header pins to the timeline's scroll parent within this reply's own
           row box, so a LONG reply keeps its
           author visible while you scroll its body, then releases once
@@ -1588,7 +1590,7 @@ function CommentCardImpl({
           data-comment-block
           tabIndex={-1}
           onPointerUp={focusTouchedComment}
-          className={cn("transition-colors duration-700", isHighlighted && highlightedCommentBackgroundClass)}
+          className={cn("transition-colors duration-700", topicCount > 0 && topicSourceClassName, isHighlighted && highlightedCommentBackgroundClass)}
           // Same right-click as a reply's; only while the thread is open, since
           // the menu lives in the open comment.
           onContextMenu={(e) => {
@@ -1596,6 +1598,7 @@ function CommentCardImpl({
             rowMenu.openAtPointer(e);
           }}
         >
+          {topicCount > 0 && <TopicSourceHeading />}
           {/* Keep the author aligned with replies; thread controls sit on the right. */}
           <StickyHeaderShell
             sticky={stickyHeader}

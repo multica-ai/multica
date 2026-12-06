@@ -1893,6 +1893,9 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByText("Second")).toBeNull();
     expect(screen.queryByText("Third")).toBeNull();
     const memberMessage = screen.getByText(member.content).closest<HTMLElement>("[data-comment-block]")!;
+    const sourceHeading = screen.getByRole("heading", { name: "Original topic message", level: 2 });
+    expect(sourceHeading.closest("[data-comment-block]")).toContainElement(count);
+    expect(memberMessage).not.toContainElement(sourceHeading);
     expect(within(memberMessage).queryByRole("button", { name: "Start topic" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start topic" })).toBeNull();
     fireEvent.click(count);
