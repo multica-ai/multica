@@ -1,5 +1,5 @@
 CREATE TABLE issue_workflow_entry (
-    issue_id uuid PRIMARY KEY REFERENCES issue(id) ON DELETE CASCADE,
+    issue_id uuid PRIMARY KEY,
     revision bigint NOT NULL
 );
 
