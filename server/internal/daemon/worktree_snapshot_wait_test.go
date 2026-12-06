@@ -17,142 +17,10 @@ import (
 	"time"
 )
 
-func TestLocalPathLockerSharedConcurrentAndExclusiveBarrier(t *testing.T) {
-	t.Parallel()
-	locker := NewLocalPathLocker()
-	const path = "/repo/shared"
-
-	// Multiple shared holders (worktree snapshots) overlap concurrently.
-	relS1, err := locker.AcquireShared(context.Background(), path, "wt-1", nil)
-	if err != nil {
-		t.Fatalf("first AcquireShared failed: %v", err)
-	}
-	if got := locker.Holder(path); got != "wt-1" {
-		t.Fatalf("Holder = %q, want wt-1", got)
-	}
-	relS2, err := locker.AcquireShared(context.Background(), path, "wt-2", nil)
-	if err != nil {
-		t.Fatalf("second AcquireShared blocked behind first shared holder: %v", err)
-	}
-
-	// An exclusive waiter (in_place task) blocks until both shared holders release.
-	exWaiting := make(chan string, 1)
-	exAcquired := make(chan func(), 1)
-	exCtx, exCancel := context.WithCancel(context.Background())
-	defer exCancel()
-	go func() {
-		rel, acqErr := locker.Acquire(exCtx, path, "in-place-1", func(holder string) {
-			exWaiting <- holder
-		})
-		if acqErr != nil {
-			exAcquired <- nil
-			return
-		}
-		exAcquired <- rel
-	}()
-
-	select {
-	case holder := <-exWaiting:
-		if holder != "wt-1" {
-			t.Fatalf("exclusive onWait holder = %q, want wt-1", holder)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("exclusive Acquire did not park behind shared holders")
-	}
-
-	// A shared caller queued behind an exclusive waiter waits (no writer starvation),
-	// and unblocks immediately if the exclusive waiter is cancelled.
-	s3Waiting := make(chan struct{}, 1)
-	s3Acquired := make(chan func(), 1)
-	go func() {
-		rel, acqErr := locker.AcquireShared(context.Background(), path, "wt-3", func(string) {
-			s3Waiting <- struct{}{}
-		})
-		if acqErr != nil {
-			s3Acquired <- nil
-			return
-		}
-		s3Acquired <- rel
-	}()
-
-	select {
-	case <-s3Waiting:
-	case <-time.After(2 * time.Second):
-		t.Fatal("shared waiter behind exclusive waiter did not park")
-	}
-
-	// Cancelling the queued exclusive waiter unblocks wt-3 immediately while wt-1/wt-2 still hold shared.
-	exCancel()
-	if rel := <-exAcquired; rel != nil {
-		rel()
-		t.Fatal("cancelled exclusive waiter unexpectedly acquired lock")
-	}
-	var relS3 func()
-	select {
-	case relS3 = <-s3Acquired:
-		if relS3 == nil {
-			t.Fatal("wt-3 failed to acquire shared lock after exclusive waiter cancelled")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("wt-3 did not wake after exclusive waiter cancelled")
-	}
-
-	relS1()
-	relS2()
-	relS3()
-	if got := locker.Holder(path); got != "" {
-		t.Fatalf("Holder after all shared releases = %q, want empty", got)
-	}
-
-	// While an exclusive holder owns the path, multiple shared callers park and
-	// wake together once the exclusive holder releases.
-	relEx, err := locker.Acquire(context.Background(), path, "in-place-2", nil)
-	if err != nil {
-		t.Fatalf("exclusive Acquire on free path failed: %v", err)
-	}
-	var parked atomic.Int32
-	allParked := make(chan struct{})
-	sharedDone := make(chan func(), 2)
-	for _, id := range []string{"wt-a", "wt-b"} {
-		id := id
-		go func() {
-			rel, acqErr := locker.AcquireShared(context.Background(), path, id, func(holder string) {
-				if holder == "in-place-2" && parked.Add(1) == 2 {
-					close(allParked)
-				}
-			})
-			if acqErr != nil {
-				sharedDone <- nil
-				return
-			}
-			sharedDone <- rel
-		}()
-	}
-
-	select {
-	case <-allParked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("shared callers did not park behind exclusive holder")
-	}
-
-	relEx()
-
-	rels := make([]func(), 0, 2)
-	for i := 0; i < 2; i++ {
-		select {
-		case rel := <-sharedDone:
-			if rel == nil {
-				t.Fatal("queued shared caller failed to acquire after exclusive release")
-			}
-			rels = append(rels, rel)
-		case <-time.After(2 * time.Second):
-			t.Fatal("queued shared callers did not wake together on exclusive release")
-		}
-	}
-	for _, rel := range rels {
-		rel()
-	}
-}
+const (
+	minWorktreeWaitTestBudget = 500 * time.Millisecond
+	maxWorktreeWaitTestBudget = 8 * time.Second
+)
 
 func TestRunTask_WorktreeSnapshotWaitDoesNotHitPrepareTimeout(t *testing.T) {
 	t.Parallel()
@@ -171,7 +39,22 @@ printf '%s\n' '{"type":"system","session_id":"session-wt-wait"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-wt-wait","result":"done"}'
 `))
 
+	for budget := minWorktreeWaitTestBudget; ; budget *= 2 {
+		if runWorktreeSnapshotWaitPastDeadlineAttempt(t, repo, realRepo, fakeBin, budget) {
+			return
+		}
+		if budget >= maxWorktreeWaitTestBudget {
+			t.Fatalf("worktree task never reached waiting_local_directory even with %s prepare budget", budget)
+		}
+	}
+}
+
+func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, repo, realRepo, fakeBin string, budget time.Duration) bool {
+	t.Helper()
+
+	const leaseRefresh = 25 * time.Millisecond
 	waiting := make(chan struct{})
+	leaseTick := make(chan struct{}, 1)
 	var waitOnce sync.Once
 	var leaseExtensions atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,12 +65,16 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 			_, _ = w.Write([]byte(`{}`))
 		case strings.HasSuffix(r.URL.Path, "/prepare-lease"):
 			leaseExtensions.Add(1)
+			select {
+			case leaseTick <- struct{}{}:
+			default:
+			}
 			_, _ = w.Write([]byte(`{}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
 	}))
-	t.Cleanup(srv.Close)
+	defer srv.Close()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	d := &Daemon{
@@ -196,8 +83,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		localPathLocks:      NewLocalPathLocker(),
 		workspaces:          make(map[string]*workspaceState),
 		activeEnvRoots:      make(map[string]int),
-		taskPrepareTimeout:  2500 * time.Millisecond,
-		prepareLeaseRefresh: 100 * time.Millisecond,
+		taskPrepareTimeout:  budget,
+		prepareLeaseRefresh: leaseRefresh,
 		cancelPollInterval:  time.Hour,
 		cfg: Config{
 			DaemonID:       "daemon-wt-wait",
@@ -208,12 +95,13 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		},
 	}
 
-	// Simulate a long-running in_place task holding the exclusive directory lock.
 	releaseInPlace, err := d.localPathLocks.Acquire(context.Background(), realRepo, "in-place-holder", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer releaseInPlace()
+	var releaseOnce sync.Once
+	releaseHolder := func() { releaseOnce.Do(releaseInPlace) }
+	defer releaseHolder()
 
 	ref, err := json.Marshal(localDirectoryRef{
 		LocalPath:     repo,
@@ -239,14 +127,20 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		}},
 	}
 
-	slots := newTaskSlotSemaphore(1)
-	slotLease := newTaskSlotLease(slots, <-slots, nil)
+	// Provision two slots and hold the second slot so we can verify that the
+	// parked task releases its original slot, waits for capacity when the
+	// directory unlocks, and resumes on a different reacquired slot.
+	slots := newTaskSlotSemaphore(2)
+	initialSlot := <-slots
+	replacementSlot := <-slots
+	slotLease := newTaskSlotLease(slots, initialSlot, nil)
 
 	type runOutcome struct {
 		res TaskResult
 		err error
 	}
 	done := make(chan runOutcome, 1)
+	startedAt := time.Now()
 	go func() {
 		defer slotLease.release()
 		ctx := withTaskSlotLease(context.Background(), slotLease)
@@ -256,21 +150,50 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 
 	select {
 	case <-waiting:
-	case <-time.After(3 * time.Second):
+	case out := <-done:
+		if errors.Is(out.err, errTaskPrepareTimeout) {
+			return false
+		}
+		t.Fatalf("worktree task exited before waiting_local_directory: res=%+v err=%v", out.res, out.err)
+	case <-time.After(budget + 3*time.Second):
 		t.Fatal("worktree task did not park in waiting_local_directory")
 	}
 
 	// Parked worktree task must release its execution slot so sibling work can run.
-	var borrowedSlot int
+	var releasedSlot int
 	select {
-	case borrowedSlot = <-slots:
+	case releasedSlot = <-slots:
 	case <-time.After(2 * time.Second):
 		t.Fatal("parked worktree task did not release its execution slot")
 	}
+	if releasedSlot != initialSlot {
+		t.Fatalf("released slot = %d, want %d", releasedSlot, initialSlot)
+	}
 
-	// Hold the in_place lock past taskPrepareTimeout (2.5s) so the prepare
-	// deadline would have fired if the snapshot wait counted against it.
-	time.Sleep(2700 * time.Millisecond)
+	// Hold the in_place lock past the original taskPrepareTimeout deadline.
+	if rem := time.Until(startedAt.Add(budget + 2*leaseRefresh)); rem > 0 {
+		time.Sleep(rem)
+	}
+
+	// Drain any pre-deadline lease tick, then assert that the lease continues
+	// renewing after the original prepare deadline has passed.
+	leasesAfterDeadlineStart := leaseExtensions.Load()
+	select {
+	case <-leaseTick:
+	default:
+	}
+	deadlineWait := time.NewTimer(2 * time.Second)
+	defer deadlineWait.Stop()
+	for leaseExtensions.Load() <= leasesAfterDeadlineStart {
+		select {
+		case <-leaseTick:
+		case out := <-done:
+			t.Fatalf("worktree task exited while parked past prepare deadline: res=%+v err=%v", out.res, out.err)
+		case <-deadlineWait.C:
+			t.Fatalf("prepare lease stopped renewing after original prepare deadline (%s); total renewals=%d",
+				budget, leaseExtensions.Load())
+		}
+	}
 
 	select {
 	case out := <-done:
@@ -278,9 +201,10 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	default:
 	}
 
-	// Return capacity and release the in_place holder.
-	slots <- borrowedSlot
-	releaseInPlace()
+	// Release the in_place holder while no execution slot is free, then return
+	// only replacementSlot so the task must resume on that reacquired slot.
+	releaseHolder()
+	slots <- replacementSlot
 
 	select {
 	case out := <-done:
@@ -294,18 +218,26 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		t.Fatal("worktree task did not complete after in_place holder released")
 	}
 
+	if slotLease.index != replacementSlot {
+		t.Fatalf("resumed slot index = %d, want reacquired slot %d", slotLease.index, replacementSlot)
+	}
 	if got := d.resourceWaitTasks.Load(); got != 0 {
 		t.Fatalf("resourceWaitTasks = %d, want 0", got)
 	}
-	if got := leaseExtensions.Load(); got == 0 {
-		t.Fatal("expected prepare-lease extender to keep running during snapshot wait")
-	}
+	// replacementSlot was returned by slotLease.release(); we still hold releasedSlot.
 	if got := len(slots); got != 1 {
 		t.Fatalf("free slots after completion = %d, want 1", got)
 	}
+	if got := <-slots; got != replacementSlot {
+		t.Fatalf("returned slot = %d, want %d", got, replacementSlot)
+	}
+	slots <- releasedSlot
+	slots <- replacementSlot
+	return true
 }
 
 func TestRunTask_WorktreeSnapshotWaitCancelledDoesNotReportPrepareTimeout(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
 	}
@@ -317,26 +249,50 @@ func TestRunTask_WorktreeSnapshotWaitCancelledDoesNotReportPrepareTimeout(t *tes
 	fakeBin := filepath.Join(t.TempDir(), "claude")
 	writeTestExecutable(t, fakeBin, []byte("#!/bin/sh\nexit 0\n"))
 
+	for budget := minWorktreeWaitTestBudget; ; budget *= 2 {
+		if runWorktreeSnapshotWaitCancelAttempt(t, repo, realRepo, fakeBin, budget) {
+			return
+		}
+		if budget >= maxWorktreeWaitTestBudget {
+			t.Fatalf("worktree task never reached waiting_local_directory even with %s prepare budget", budget)
+		}
+	}
+}
+
+func runWorktreeSnapshotWaitCancelAttempt(t *testing.T, repo, realRepo, fakeBin string, budget time.Duration) bool {
+	t.Helper()
+
+	const leaseRefresh = 25 * time.Millisecond
 	waiting := make(chan struct{})
+	leaseTick := make(chan struct{}, 1)
 	var waitOnce sync.Once
+	var leaseExtensions atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/wait-local-directory") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/wait-local-directory"):
 			waitOnce.Do(func() { close(waiting) })
+		case strings.HasSuffix(r.URL.Path, "/prepare-lease"):
+			leaseExtensions.Add(1)
+			select {
+			case leaseTick <- struct{}{}:
+			default:
+			}
 		}
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	t.Cleanup(srv.Close)
+	defer srv.Close()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	d := &Daemon{
-		client:             NewClient(srv.URL),
-		logger:             logger,
-		localPathLocks:     NewLocalPathLocker(),
-		workspaces:         make(map[string]*workspaceState),
-		activeEnvRoots:     make(map[string]int),
-		taskPrepareTimeout: 150 * time.Millisecond,
-		cancelPollInterval: time.Hour,
+		client:              NewClient(srv.URL),
+		logger:              logger,
+		localPathLocks:      NewLocalPathLocker(),
+		workspaces:          make(map[string]*workspaceState),
+		activeEnvRoots:      make(map[string]int),
+		taskPrepareTimeout:  budget,
+		prepareLeaseRefresh: leaseRefresh,
+		cancelPollInterval:  time.Hour,
 		cfg: Config{
 			DaemonID:       "daemon-wt-cancel",
 			WorkspacesRoot: t.TempDir(),
@@ -376,22 +332,62 @@ func TestRunTask_WorktreeSnapshotWaitCancelledDoesNotReportPrepareTimeout(t *tes
 		}},
 	}
 
+	slots := newTaskSlotSemaphore(1)
+	slotLease := newTaskSlotLease(slots, <-slots, nil)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
+	startedAt := time.Now()
 	go func() {
-		_, runErr := d.runTask(ctx, task, "claude", 0, logger)
+		defer slotLease.release()
+		_, runErr := d.runTask(withTaskSlotLease(ctx, slotLease), task, "claude", slotLease.index, logger)
 		done <- runErr
 	}()
 
+	// Wait deterministically until the task has enqueued on the path lock and
+	// reported waiting_local_directory before advancing past the deadline.
 	select {
 	case <-waiting:
-	case <-time.After(3 * time.Second):
+	case runErr := <-done:
+		if errors.Is(runErr, errTaskPrepareTimeout) {
+			return false
+		}
+		t.Fatalf("worktree task exited before waiting_local_directory: %v", runErr)
+	case <-time.After(budget + 3*time.Second):
 		t.Fatal("worktree task did not park in waiting_local_directory")
 	}
 
-	// Wait past taskPrepareTimeout, then cancel parent ctx.
-	time.Sleep(250 * time.Millisecond)
+	// Confirm the parked task released its slot while enqueued on the lock.
+	select {
+	case releasedSlot := <-slots:
+		slots <- releasedSlot
+	case <-time.After(2 * time.Second):
+		t.Fatal("parked worktree task did not release its execution slot")
+	}
+
+	// Advance past the original taskPrepareTimeout and confirm lease renewal
+	// continues while parked, then cancel.
+	if rem := time.Until(startedAt.Add(budget + 2*leaseRefresh)); rem > 0 {
+		time.Sleep(rem)
+	}
+	leasesAtDeadline := leaseExtensions.Load()
+	select {
+	case <-leaseTick:
+	default:
+	}
+	deadlineWait := time.NewTimer(2 * time.Second)
+	defer deadlineWait.Stop()
+	for leaseExtensions.Load() <= leasesAtDeadline {
+		select {
+		case <-leaseTick:
+		case runErr := <-done:
+			t.Fatalf("worktree task exited before cancel: %v", runErr)
+		case <-deadlineWait.C:
+			t.Fatalf("prepare lease stopped renewing after original prepare deadline (%s)", budget)
+		}
+	}
+
 	cancel()
 
 	select {
@@ -408,5 +404,131 @@ func TestRunTask_WorktreeSnapshotWaitCancelledDoesNotReportPrepareTimeout(t *tes
 
 	if got := d.resourceWaitTasks.Load(); got != 0 {
 		t.Fatalf("resourceWaitTasks = %d, want 0", got)
+	}
+	if got := len(slots); got != 1 {
+		t.Fatalf("free slots after cancel = %d, want 1", got)
+	}
+	return true
+}
+
+func TestHandleTask_WorktreeSnapshotWaitServerCancelUsesSinglePoller(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	repo := createDaemonTestRepo(t)
+	realRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeBin, []byte("#!/bin/sh\nexit 0\n"))
+
+	waiting := make(chan struct{})
+	var waitOnce sync.Once
+	var cancelledOnServer atomic.Bool
+	var failCalls atomic.Int32
+	var cancelAckCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/wait-local-directory"):
+			waitOnce.Do(func() { close(waiting) })
+			_, _ = w.Write([]byte(`{}`))
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			status := "waiting_local_directory"
+			if cancelledOnServer.Load() {
+				status = "cancelled"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
+			cancelAckCalls.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		case strings.HasSuffix(r.URL.Path, "/fail"):
+			failCalls.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	d := New(Config{
+		DaemonID:       "daemon-wt-server-cancel",
+		WorkspacesRoot: t.TempDir(),
+		AgentTimeout:   5 * time.Second,
+		ServerBaseURL:  srv.URL,
+		Agents:         map[string]AgentEntry{"claude": {Path: fakeBin}},
+	}, logger)
+	d.runtimeIndex["runtime-wt-server-cancel"] = Runtime{ID: "runtime-wt-server-cancel", Provider: "claude"}
+	d.taskPrepareTimeout = 5 * time.Second
+	d.prepareLeaseRefresh = 25 * time.Millisecond
+	d.cancelPollInterval = 25 * time.Millisecond
+
+	releaseInPlace, err := d.localPathLocks.Acquire(context.Background(), realRepo, "in-place-holder", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseInPlace()
+
+	ref, err := json.Marshal(localDirectoryRef{
+		LocalPath:     repo,
+		DaemonID:      d.cfg.DaemonID,
+		ExecutionMode: localDirectoryModeWorktree,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := Task{
+		ID:              "task-wt-server-cancel",
+		WorkspaceID:     "ws-wt-server-cancel",
+		IssueID:         "issue-wt-server-cancel",
+		IssueIdentifier: "MUL-12129",
+		RuntimeID:       "runtime-wt-server-cancel",
+		AgentID:         "agent-wt-server-cancel",
+		AuthToken:       "mat_wt_server_cancel_test",
+		Agent:           &AgentData{ID: "agent-wt-server-cancel", Name: "wt-agent"},
+		ProjectResources: []ProjectResourceData{{
+			ID:           "repo-wt-server-cancel",
+			ResourceType: localDirectoryResourceType,
+			ResourceRef:  ref,
+		}},
+	}
+
+	slots := newTaskSlotSemaphore(1)
+	slotLease := newTaskSlotLease(slots, <-slots, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.handleTask(context.Background(), task, slotLease)
+	}()
+
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worktree task did not park in waiting_local_directory")
+	}
+
+	cancelledOnServer.Store(true)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handleTask did not abort parked worktree wait after server cancellation")
+	}
+
+	if got := failCalls.Load(); got != 0 {
+		t.Fatalf("FailTask calls = %d, want 0 (spurious failure reported on cancel)", got)
+	}
+	if got := cancelAckCalls.Load(); got != 1 {
+		t.Fatalf("AckTaskCancelled calls = %d, want 1", got)
+	}
+	if got := d.resourceWaitTasks.Load(); got != 0 {
+		t.Fatalf("resourceWaitTasks = %d, want 0", got)
+	}
+	if got := len(slots); got != 1 {
+		t.Fatalf("free slots after server cancel = %d, want 1", got)
 	}
 }
