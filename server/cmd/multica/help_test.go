@@ -28,3 +28,18 @@ func TestHelpRendersLongOnEveryCommand(t *testing.T) {
 	}
 	walk(rootCmd)
 }
+
+// The root help template lists only grouped commands, so a top-level command
+// without a GroupID is silently missing from `multica --help` (doc and
+// environment once were). Every available top-level command must be listed.
+func TestRootHelpListsEveryCommand(t *testing.T) {
+	help := renderHelp(t, rootCmd)
+	for _, c := range rootCmd.Commands() {
+		if !c.IsAvailableCommand() {
+			continue
+		}
+		if !strings.Contains(help, "  "+c.Name()+":") {
+			t.Errorf("multica --help does not list %q; set its GroupID in main.go", c.Name())
+		}
+	}
+}

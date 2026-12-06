@@ -639,14 +639,23 @@ func (m *Manager) sweepChecksWatched(ctx context.Context) {
 	after := m.checksWatchAfter
 	m.mu.Unlock()
 
-	rows, err := m.queries.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
+	// The sweep only nominates PRs to refresh, so it may lag primary. A lagging
+	// replica can nominate a PR refreshed moments ago, costing one extra fetch,
+	// or omit a newly watched PR until a sweep after the replica replays the
+	// watch. Each refresh writes its snapshot on primary against the current
+	// head SHA.
+	params := db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan:           tsFromTime(m.now().Add(-m.checksWatchTTL)),
 		AfterInstallationID: after.InstallationID,
 		AfterRepoOwner:      after.Owner,
 		AfterRepoName:       after.Repo,
 		AfterPrNumber:       after.Number,
 		MaxRows:             m.sweepMaxRows,
-	})
+	}
+	rows, err := dbreader.Read(ctx, m.readSelector, dbreader.BusinessGitHubPRChecksSweep, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListStaleChecksWatchedGitHubPRsRow, error) {
+			return q.ListStaleChecksWatchedGitHubPRs(ctx, params)
+		})
 	if err != nil {
 		slog.Warn("ghsnapshot: checks-watch sweep query failed", "err", err.Error())
 		return

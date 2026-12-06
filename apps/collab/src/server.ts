@@ -1,5 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { getHeapStatistics } from "node:v8";
 import { type Connection, isTransactionOrigin, Server } from "@hocuspocus/server";
 import type { DocumentCodec } from "@multica/views/editor/schema/codec";
 import { CollabApi, type DocumentType } from "./api";
@@ -8,30 +9,61 @@ import {
   DocumentStore,
   documentEpoch,
   parseDocumentName,
+  REAUTHENTICATE_CLOSE_CODE,
+  REAUTHENTICATE_REASON,
   RESET_CLOSE_CODE,
+  TOO_LARGE_REASON,
   type EditRequest,
   type WriteRequest,
   type WriteResult,
 } from "./documents";
-import { verifyTicket, type Actor } from "./ticket";
+import { verifyTicket, type Actor, type Ticket } from "./ticket";
+
+export { REAUTHENTICATE_REASON, TOO_LARGE_REASON };
 
 export interface ConnectionContext {
   actor: Actor;
   workspaceId: string;
+  /** Tells this connection apart from the same person's others. */
+  connectionId: string;
   /** The document epoch this client's local copy came from, if it has one. */
   epoch?: string;
   /** When the last ticket this connection showed expires, in ms. */
   expiresAt: number;
+  /** When the ticket this connection last showed was minted, in ms. A
+   *  revocation that closes for good applies to tickets minted before it,
+   *  including the one of a connection still joining when it arrived. */
+  issuedAt: number;
   /** Set once the connection is asked for a fresh ticket: when it is closed
    *  unless one arrives. */
   dueBy?: number;
 }
 
-/** Close reason for a connection that did not show a fresh ticket in time.
- *  The client joins again with a new one, which the API only mints for
- *  someone still allowed in. */
-export const REAUTHENTICATE_REASON = "reauthenticate";
-const REAUTHENTICATE_CLOSE_CODE = 4401;
+/** Refusal reason for a join the service has no room for right now. The
+ *  client does not retry; its page saves without live editing. */
+export const BUSY_REASON = "busy";
+
+/** How long a revalidation turns away tickets minted before it: longer than
+ *  a ticket lives (server/internal/handler/doc_collab.go docCollabTicketTTL). */
+const REVOCATION_KEEP_MS = 10 * 60_000;
+
+/** How long an admitted join counts against capacity at most before its
+ *  connection opens, should nothing report that it ended. */
+const JOIN_HOLD_MS = 60_000;
+
+/** Awareness client ids one connection may speak for; a tab uses one. */
+const MAX_AWARENESS_IDS = 4;
+
+/** A join admitted by onAuthenticate whose connection is not open yet:
+ *  that waits for the document to load, a round trip to the API. */
+interface Join {
+  actor: string;
+  workspaceId: string;
+  name: string;
+  until: number;
+}
+
+const actorKey = (actor: Pick<Actor, "type" | "id">) => `${actor.type}:${actor.id}`;
 
 /** A connection stays only as long as its ticket: tickets are minted after
  *  the API checks access, so asking for fresh ones is how a connection keeps
@@ -60,10 +92,36 @@ export interface RevalidateRequest {
   document?: string;
   /** Only connections to documents of this type. */
   type?: DocumentType;
+  /** When the change happened, in ms on the API's clock. Tickets the API
+   *  minted before it no longer prove access, including one a client is
+   *  about to join with. */
+  not_before?: number;
+  /** Close the matching connections now instead of asking for a fresh
+   *  ticket: the access is gone for good (a deleted account), so no ticket
+   *  could keep them, and the grace period would only let them keep
+   *  editing. */
+  close?: boolean;
+}
+
+interface Revocation {
+  req: RevalidateRequest;
+  notBefore: number;
+  until: number;
 }
 
 const reauthenticate = (message: string) =>
   Object.assign(new Error(message), { code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+
+/** A join refused with `reason`; the client hears it as the refusal reason. */
+const refuse = (message: string, reason: string) => Object.assign(new Error(message), { reason });
+
+function affects(req: RevalidateRequest, workspaceId: string, actor: Actor, name: string): boolean {
+  if (workspaceId !== req.workspace_id) return false;
+  if (req.actor && (actor.type !== req.actor.type || actor.id !== req.actor.id)) return false;
+  if (req.document && name !== req.document) return false;
+  if (req.type && parseDocumentName(name)?.type !== req.type) return false;
+  return true;
+}
 
 export interface Logger {
   info(msg: string, fields?: Record<string, unknown>): void;
@@ -91,6 +149,69 @@ export function createCollabServer(
 ) {
   const api = new CollabApi(config.apiUrl, config.secret);
   const store = new DocumentStore(api, codec, log);
+  const revocations: Revocation[] = [];
+  /** Per document, which connection each awareness client id belongs to. */
+  const awarenessOwners = new Map<string, Map<number, string>>();
+  /** How many awareness client ids each connection holds. */
+  const awarenessClaims = new Map<string, number>();
+  /** By connection id. */
+  const joining = new Map<string, Join>();
+
+  function pruneRevocations(now: number) {
+    while (revocations.length && revocations[0]!.until <= now) revocations.shift();
+  }
+
+  function revoked(ticket: Ticket, name: string, now = Date.now()): boolean {
+    pruneRevocations(now);
+    return revocations.some(
+      (r) => ticket.issuedAt < r.notBefore && affects(r.req, ticket.workspaceId, ticket.actor, name),
+    );
+  }
+
+  /** Whether a revocation that closes for good covers this connection. It
+   *  is checked again once a join finishes and on every message, because
+   *  revalidate only reaches connections that are already open. */
+  function closedForGood(context: ConnectionContext, name: string, now = Date.now()): boolean {
+    pruneRevocations(now);
+    return revocations.some(
+      (r) => r.req.close === true && context.issuedAt < r.notBefore && affects(r.req, context.workspaceId, context.actor, name),
+    );
+  }
+
+  /** Refuses a join the service has no room for, counting joins admitted
+   *  but still waiting for their document. Documents already open or
+   *  loading keep taking joins; only loading another one is refused. */
+  function checkCapacity(ticket: Ticket, name: string, now = Date.now()) {
+    const actor = actorKey(ticket.actor);
+    let held = 0;
+    for (const [, connection] of connections()) {
+      const other = connection.context?.actor;
+      if (other && actorKey(other) === actor) held++;
+    }
+    const loading = new Set<string>();
+    for (const [id, join] of joining) {
+      if (join.until <= now) {
+        joining.delete(id);
+        continue;
+      }
+      if (join.actor === actor) held++;
+      if (join.workspaceId === ticket.workspaceId && !store.holds(join.name)) loading.add(join.name);
+    }
+    if (held >= config.maxConnectionsPerActor) {
+      log.warn("connection refused: too many for one actor", { actor, held });
+      throw refuse("too many live connections", BUSY_REASON);
+    }
+    if (store.holds(name) || server.hocuspocus.documents.has(name) || loading.has(name)) return;
+    if (store.documentsIn(ticket.workspaceId) + loading.size >= config.maxDocumentsPerWorkspace) {
+      log.warn("connection refused: workspace holds too many live documents", { workspace_id: ticket.workspaceId });
+      throw refuse("too many live documents in this workspace", BUSY_REASON);
+    }
+    const heap = getHeapStatistics();
+    if (heap.used_heap_size > config.maxHeapRatio * heap.heap_size_limit) {
+      log.warn("connection refused: memory is short", { used: heap.used_heap_size, limit: heap.heap_size_limit });
+      throw refuse("live editing is short of memory", BUSY_REASON);
+    }
+  }
 
   const server = new Server<ConnectionContext>({
     port: config.port,
@@ -100,14 +221,44 @@ export function createCollabServer(
     // Keep the doc warm for the debounce window after the last editor leaves,
     // so a quick reconnect does not reload it.
     unloadImmediately: false,
+    // Applies before authentication too.
+    websocketOptions: { maxPayload: config.maxMessageBytes },
 
     async onAuthenticate({ token, documentName, connectionConfig }) {
       const { ticket, epoch } = parseToken(token);
       const verified = verifyTicket(ticket, config.secret);
       if (verified.document !== documentName) throw new Error("ticket is for another document");
       if (!parseDocumentName(documentName)) throw new Error("unknown document");
+      // Minted before access changed: the client asks for a new ticket.
+      if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
+      if (store.isOversized(documentName)) throw refuse("document is too large to edit live", TOO_LARGE_REASON);
+      // Nothing is awaited from the check to the hold, so joins arriving
+      // together each see the ones admitted before them.
+      checkCapacity(verified, documentName);
+      const connectionId = randomUUID();
+      joining.set(connectionId, {
+        actor: actorKey(verified.actor),
+        workspaceId: verified.workspaceId,
+        name: documentName,
+        until: Date.now() + JOIN_HOLD_MS,
+      });
       if (verified.readOnly) connectionConfig.readOnly = true;
-      return { actor: verified.actor, workspaceId: verified.workspaceId, epoch, expiresAt: verified.expiresAt * 1000 };
+      return {
+        actor: verified.actor,
+        workspaceId: verified.workspaceId,
+        connectionId,
+        epoch,
+        expiresAt: verified.expiresAt * 1000,
+        issuedAt: verified.issuedAt,
+      };
+    },
+
+    async connected({ context, connection, documentName }) {
+      if (context?.connectionId) joining.delete(context.connectionId);
+      // Revoked for good while its document was loading.
+      if (context && closedForGood(context, documentName)) {
+        connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+      }
     },
 
     // A fresh ticket the client sent when asked (see checkAccess). Thrown
@@ -128,22 +279,75 @@ export function createCollabServer(
       ) {
         throw reauthenticate("ticket is for another connection");
       }
+      if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
       if (verified.readOnly) connection.readOnly = true;
       context.expiresAt = verified.expiresAt * 1000;
+      context.issuedAt = verified.issuedAt;
       context.dueBy = undefined;
     },
 
     async onLoadDocument({ documentName }) {
-      return store.load(documentName);
+      try {
+        return await store.load(documentName);
+      } catch (error) {
+        // Every join waiting for this load fails with it.
+        for (const [id, join] of joining) if (join.name === documentName) joining.delete(id);
+        throw error;
+      }
     },
 
-    async beforeHandleMessage({ context, document }) {
+    async beforeHandleMessage({ context, document, documentName }) {
+      if (context && closedForGood(context, documentName)) throw reauthenticate("access revoked");
       if (context.epoch && context.epoch !== documentEpoch(document)) {
         throw Object.assign(new Error("document was rebuilt"), {
           code: RESET_CLOSE_CODE,
           reason: "document-reset",
         });
       }
+    },
+
+    // Presence is what clients say about themselves, relayed to everyone in
+    // the document. Who they are comes from their ticket instead, and a
+    // client may only speak for awareness client ids it was first to use, a
+    // few at most, so it cannot pose as someone else or remove their caret.
+    async beforeHandleAwareness({ context, document, documentName, states, removedClients }) {
+      if (!context?.connectionId) return;
+      const { connectionId } = context;
+      let owners = awarenessOwners.get(documentName);
+      if (!owners) awarenessOwners.set(documentName, (owners = new Map()));
+      const claim = (clientId: number) => {
+        if (clientId === document.awareness.clientID) return false;
+        const owner = owners.get(clientId);
+        if (owner !== undefined) return owner === connectionId;
+        const claimed = awarenessClaims.get(connectionId) ?? 0;
+        if (claimed >= MAX_AWARENESS_IDS) return false;
+        owners.set(clientId, connectionId);
+        awarenessClaims.set(connectionId, claimed + 1);
+        return true;
+      };
+      for (const [clientId, state] of states) {
+        if (!claim(clientId)) {
+          states.delete(clientId);
+          continue;
+        }
+        if ("user" in state) {
+          const user = typeof state.user === "object" && state.user !== null ? state.user : {};
+          state.user = { ...user, id: context.actor.id, name: context.actor.name, kind: context.actor.type };
+        }
+      }
+      for (const clientId of removedClients) {
+        if (owners.get(clientId) !== connectionId) removedClients.delete(clientId);
+      }
+    },
+
+    async onDisconnect({ documentName, context }) {
+      if (!context?.connectionId) return;
+      joining.delete(context.connectionId);
+      awarenessClaims.delete(context.connectionId);
+      const owners = awarenessOwners.get(documentName);
+      if (!owners) return;
+      for (const [clientId, owner] of owners) if (owner === context.connectionId) owners.delete(clientId);
+      if (owners.size === 0) awarenessOwners.delete(documentName);
     },
 
     async onChange({ documentName, transactionOrigin, context }) {
@@ -158,6 +362,7 @@ export function createCollabServer(
 
     async afterUnloadDocument({ documentName }) {
       store.forget(documentName);
+      awarenessOwners.delete(documentName);
     },
 
     async onDestroy() {
@@ -207,15 +412,19 @@ export function createCollabServer(
    *  ticket within the grace period or be disconnected. Those still allowed
    *  in get one without noticing. */
   function revalidate(req: RevalidateRequest): number {
-    const dueBy = Date.now() + timing.revalidateGraceMs;
+    const now = Date.now();
+    const dueBy = now + timing.revalidateGraceMs;
+    pruneRevocations(now);
+    revocations.push({ req, notBefore: req.not_before ?? now, until: now + REVOCATION_KEEP_MS });
     let asked = 0;
     for (const [name, connection] of connections()) {
       const context = connection.context;
-      if (!context?.expiresAt || context.workspaceId !== req.workspace_id) continue;
-      if (req.actor && (context.actor.type !== req.actor.type || context.actor.id !== req.actor.id)) continue;
-      if (req.document && name !== req.document) continue;
-      if (req.type && parseDocumentName(name)?.type !== req.type) continue;
-      requestTicket(connection, dueBy);
+      if (!context?.expiresAt || !affects(req, context.workspaceId, context.actor, name)) continue;
+      if (req.close) {
+        connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+      } else {
+        requestTicket(connection, dueBy);
+      }
       asked++;
     }
     return asked;
@@ -244,6 +453,12 @@ export function createCollabServer(
       }
       if (typeof body?.workspace_id !== "string" || !body.workspace_id) {
         return send(response, 400, { error: "workspace_id is required" });
+      }
+      if (body.not_before !== undefined && !Number.isFinite(body.not_before)) {
+        return send(response, 400, { error: "not_before must be a number" });
+      }
+      if (body.close !== undefined && typeof body.close !== "boolean") {
+        return send(response, 400, { error: "close must be a boolean" });
       }
       const asked = revalidate(body);
       log.info("revalidating connections", { ...body, asked });

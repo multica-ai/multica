@@ -9,6 +9,7 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
       token: () => Promise<string>;
       onSynced: (e: { state: boolean }) => void;
       onClose: (e: { event: { reason: string } }) => void;
+      onAuthenticationFailed: (e: { reason: string }) => void;
     };
     destroyed: boolean;
     tokensSent: number;
@@ -18,7 +19,10 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
   sockets: [] as Array<{ destroyed: boolean }>,
 }));
 
-vi.mock("@multica/core/api", () => ({ api: apiMock }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: apiMock,
+}));
 vi.mock("@hocuspocus/provider", () => {
   class HocuspocusProviderWebsocket {
     status = "disconnected";
@@ -200,6 +204,20 @@ describe("prefetchDocLive", () => {
     expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(2);
   });
 
+  it("edits a doc too long for live editing solo, without turning other docs solo", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(prefetchDocLive(url, docId, "u1")).resolves.toEqual({ enabled: false });
+    expect(peekDocLive(url, docId, "u1")).toEqual({ enabled: false });
+    expect(liveEditingOff.has(url)).toBe(false);
+    // The answer is kept like any other: opening the doc does not ask again.
+    await prefetchDocLive(url, docId, "u1");
+    expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(1);
+  });
+
   it("forgets a failed request so the next one retries", async () => {
     const { url, docId } = ids();
     apiMock.createDocCollabTicket.mockRejectedValueOnce(new Error("offline"));
@@ -333,6 +351,24 @@ describe("doc sessions", () => {
     expect(providers).toHaveLength(1);
     provider.config.onSynced({ state: true });
     expect(session.getState().synced).toBe(true);
+    releaseDocSession(session, { discard: true });
+  });
+
+  it("joins again with a fresh ticket when a join is refused for a stale one, and only then", async () => {
+    vi.useFakeTimers();
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+
+    provider.config.onAuthenticationFailed({ reason: "busy" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(provider.tokensSent).toBe(0);
+
+    apiMock.createDocCollabTicket.mockResolvedValueOnce(ticket(docId, { token: "fresh" }));
+    provider.config.onAuthenticationFailed({ reason: "reauthenticate" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([provider.tokensSent, provider.syncs]).toEqual([1, 1]);
+    expect(JSON.parse(await provider.config.token()).ticket).toBe("fresh");
     releaseDocSession(session, { discard: true });
   });
 

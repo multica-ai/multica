@@ -105,7 +105,10 @@
       "unit_price_month": "{{price}} par siège humain / mois",
       "unit_price_year_monthly": "{{price}} par siège humain / mois, facturé annuellement",
       "unit_price_year": "{{price}} par siège humain / an",
-      "price_at_checkout": "Les membres humains actifs sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
+      "launch_discount_badge": "-{{percent}} %",
+      "launch_discount_first_year": "-{{percent}} % la première année pour un abonnement annuel souscrit avant le {{date}}",
+      "launch_discount_yearly": "-{{percent}} % pour un abonnement annuel souscrit avant le {{date}}",
+      "price_at_checkout": "Les membres humains actifs et les invitations en attente sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
@@ -114,9 +117,8 @@
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
-        "business_apps": "Comptes d'applications d'équipe et règles d'approbation",
-        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
-        "business_reports": "Rapports d'utilisation et de coût par membre"
+        "business_apps": "Comptes d'applications d'équipe",
+        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois"
       }
     },
     "management": {
@@ -205,6 +207,7 @@
       "seats_after": "Sièges après l'achat",
       "charge_today": "Montant estimé à payer aujourd'hui",
       "next_invoice": "Prochain renouvellement estimé",
+      "renewal_note": "Le renouvellement ne facture que les sièges occupés à ce moment par les membres et les invitations en attente ; les sièges inoccupés ne sont pas renouvelés.",
       "tax_notice": "Stripe détermine les taxes, les crédits et les détails définitifs de la facture. Les sièges deviennent disponibles après la confirmation de la mise à jour de l'abonnement par Stripe.",
       "confirm_one": "Ajouter {{count}} siège",
       "confirm_other": "Ajouter {{count}} sièges",
@@ -247,7 +250,9 @@
     },
     "confirm": {
       "title": "Continuer vers Stripe Checkout ?",
-      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Sièges : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "description_members": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "pending": "Les invitations en attente occupent aussi un siège payant ({{pending}} actuellement).",
       "held_invite": "Un siège payant supplémentaire est inclus pour l'invitation à {{email}}. Une fois le paiement effectué, envoyez-la depuis Facturation."
     },
     "held_invite": {
@@ -299,6 +304,7 @@
       "free": "Free",
       "upgrade": "Mettre à niveau",
       "ended_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour mettre à niveau.",
+      "ended_member_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour voir le forfait.",
       "ending": "se termine",
       "ending_label": "L'essai Business se termine. Ouvrir la facturation."
     },
@@ -357,6 +363,34 @@
         "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Pro ou Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "Un prix par membre. Agents et runtimes illimités.",
+    "intro": "Multica Cloud propose désormais trois offres : Free, Pro et Business. Les agents, les runtimes et les exécutions que vous lancez vous-même sont illimités dans toutes les offres.",
+    "trial_title_one": "{{workspace}} peut essayer Business gratuitement pendant {{count}} jour",
+    "trial_title_other": "{{workspace}} peut essayer Business gratuitement pendant {{count}} jours",
+    "trial_title_without_name_one": "Cet espace de travail peut essayer Business gratuitement pendant {{count}} jour",
+    "trial_title_without_name_other": "Cet espace de travail peut essayer Business gratuitement pendant {{count}} jours",
+    "trial_body": "Aucune carte requise. Projets privés, accès par membre et comptes d’applications d’équipe sont disponibles dès le premier jour.",
+    "unchanged_title": "Rien ne change aujourd’hui",
+    "unchanged_body": "Pour l’instant, les limites sont seulement comptées, jamais appliquées.",
+    "enforced_title": "Les limites de Free s’appliquent",
+    "enforced_body": "Au-delà d’une limite de Free appliquée, plus rien ne peut être ajouté jusqu’à la mise à niveau de l’espace de travail.",
+    "discount_title_first_year": "Offre de lancement : -{{percent}} % la première année",
+    "discount_title_yearly": "Offre de lancement : -{{percent}} %",
+    "discount_body": "Souscrivez Pro ou Business en annuel avant le {{date}}.",
+    "view_plans": "Voir les offres",
+    "later": "Plus tard",
+    "start": "Essayer Business",
+    "started_one": "Votre essai Business de {{count}} jour a commencé",
+    "started_other": "Votre essai Business de {{count}} jours a commencé",
+    "unavailable_title": "Cet espace de travail ne peut pas démarrer d’essai",
+    "unavailable_body": "Il a déjà eu un essai, ou il a une offre payante.",
+    "failed": "L’essai n’a pas pu démarrer. Réessayez.",
+    "card_title": "Essayer Business gratuitement",
+    "card_description_one": "{{count}} jour de Business sans carte. L’espace de travail revient à Free à la fin de l’essai.",
+    "card_description_other": "{{count}} jours de Business sans carte. L’espace de travail revient à Free à la fin de l’essai."
   },
   "storage_limit": {
     "title": "{{filename}} n'a pas été importé",

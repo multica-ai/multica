@@ -34,7 +34,6 @@
     "placeholder_named": "給 {{name}} 發訊息…",
     "placeholder_default": "輸入訊息…",
     "send_tooltip": "傳送",
-    "queue_send_tooltip": "排隊傳送",
     "stop_tooltip": "停止",
     "send_failed_toast": "傳送訊息失敗",
     "send_blocked_toast": "訊息未傳送——你已沒有該 AI 代理的使用權限",
@@ -84,6 +83,7 @@
       "environment_prepare_failed": "執行 AI 代理的那臺機器沒能把這次執行準備好，任務沒有啟動。下方的原始錯誤會說明是哪一步失敗——常見的是磁碟空間、權限、目錄仍被佔用，或本地配置讀不出來。與 AI 代理和模型廠商無關。",
       "local_directory_missing": "這個專案關聯的本地資料夾在執行 AI 代理的那臺機器上已不存在，任務沒有啟動。恢復這個資料夾後再試；如果要換一個資料夾，需要在那臺機器的桌面端開啟專案，在「資源」中移除舊資料夾，再透過「新增 → 本地資料夾...」重新關聯，瀏覽器裡無法選擇資料夾。",
       "provider_network": "與模型服務的連線中斷，回覆沒能完成。檢查網路後重試。",
+      "provider_content_filter": "模型服務的內容過濾攔截了這次執行。同樣的請求重試大概率還會被攔，換個說法，或檢查服務商的內容過濾設定。",
       "provider_auth_or_access": "服務商拒絕了該 AI 代理的憑證或存取權限。請檢查 API Key 或帳號狀態——可能已過期或權限已失效。",
       "provider_quota_limit": "AI 代理的模型帳號額度已用盡。充值或更換帳號後再試。",
       "provider_capacity_or_rate_limit": "模型服務繁忙或觸發了限流。稍後再試。",
@@ -103,7 +103,9 @@
     "quick_actions_heading": "後續提問",
     "quick_actions_aria": "後續提問建議",
     "quick_actions_regenerate": "重新生成建議",
-    "quick_actions_regenerate_failed": "無法重新生成建議，請重試。"
+    "quick_actions_regenerate_failed": "無法重新生成建議，請重試。",
+    "quick_actions_edit": "編輯",
+    "quick_actions_send": "傳送"
   },
   "session_history": {
     "untitled": "無標題",
@@ -124,16 +126,12 @@
     },
     "stop_dialog": {
       "title": "停止這次執行？",
-      "description_with_title": "這會取消 \"{{title}}\" 裡的當前 AI 代理執行。已產生的內容會保留在對話裡。",
-      "description_default": "這會取消當前 AI 代理執行。已產生的內容會保留在對話裡。",
       "cancel": "繼續執行",
       "confirm": "停止執行",
       "confirming": "停止中..."
     },
     "delete_dialog": {
       "title": "刪除對話",
-      "description_with_title": "\"{{title}}\" 及其訊息會被永久刪除，無法撤銷。",
-      "description_default": "此對話及其訊息將被永久刪除，且無法復原。",
       "cancel": "取消",
       "confirm": "刪除",
       "confirming": "刪除中..."
@@ -162,13 +160,7 @@
   },
   "empty_state": {
     "first_time_title": "和你的 AI 代理對話",
-    "first_time_intro": "✨ 它們瞭解你的工作區——",
-    "first_time_pillars": "任務、專案、skill",
-    "first_time_pillars_suffix": "。",
     "first_time_actions": "讓它做一份總結、規劃你的一天，或交給它一個小任務。",
-    "returning_title_named": "你好，我是 {{name}}",
-    "returning_title_default": "歡迎使用 Multica",
-    "returning_subtitle": "試試問",
     "chat_with_named": "與 {{name}} 對話"
   },
   "conversation_starters": {
@@ -248,7 +240,6 @@
     "you_prefix": "你：",
     "no_messages": "還沒有訊息",
     "no_response_preview": "無文字回覆",
-    "quick_agents": "常用 AI 代理",
     "add": "新增",
     "waiting": "等待回覆",
     "pin": "置頂",

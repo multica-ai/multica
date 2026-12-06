@@ -14,7 +14,7 @@ import (
 const createServiceAccountUser = `-- name: CreateServiceAccountUser :one
 INSERT INTO "user" (name, email, kind)
 VALUES ($1, 'service-' || gen_random_uuid() || '@' || $2 || '.multica.service', 'service')
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, kind
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, kind, deleted_at
 `
 
 type CreateServiceAccountUserParams struct {
@@ -47,6 +47,7 @@ func (q *Queries) CreateServiceAccountUser(ctx context.Context, arg CreateServic
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.Kind,
+		&i.DeletedAt,
 	)
 	return i, err
 }

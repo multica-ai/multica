@@ -8,6 +8,7 @@ describe("prefixLocale", () => {
     expect(prefixLocale("/workspaces", "ko")).toBe("/ko/workspaces");
     expect(prefixLocale("/workspaces", "ja")).toBe("/ja/workspaces");
     expect(prefixLocale("/workspaces", "fr")).toBe("/fr/workspaces");
+    expect(prefixLocale("/workspaces", "pt-BR")).toBe("/pt-BR/workspaces");
     expect(prefixLocale("/agents-create", "zh")).toBe("/zh/agents-create");
   });
 
@@ -36,6 +37,7 @@ describe("prefixLocale", () => {
     expect(prefixLocale("/ko/workspaces", "zh")).toBe("/ko/workspaces");
     expect(prefixLocale("/ja/workspaces", "zh")).toBe("/ja/workspaces");
     expect(prefixLocale("/fr/workspaces", "zh")).toBe("/fr/workspaces");
+    expect(prefixLocale("/pt-BR/workspaces", "pt-BR")).toBe("/pt-BR/workspaces");
   });
 
   it("leaves external URLs alone", () => {

@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 還需要選擇一種郵件服務，否則驗證碼和邀請只會寫入服務端日誌。
 
 <Callout type="warning">
-`JWT_SECRET` 在生產環境為必填：當 `APP_ENV=production` 時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
+除白名單開發/測試環境（`development`、`dev`、`local`、`test`）外，`JWT_SECRET` 均為必填：當 `APP_ENV` 為空、`production`、`prod`、`staging` 或其他任何值時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
 </Callout>
 
 ## API 與資料庫
@@ -42,7 +42,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 啟動期間單次資料庫連線的兜底超時；pgx 原生 `connect_timeout`、`PGCONNECT_TIMEOUT` 或 service 配置優先 |
 | `PORT` | `8080` | API 監聽埠 |
 | `JWT_SECRET` | 生產環境必填 | 登入 JWT、部分簽名流程使用的金鑰；生產環境對空值或已知佔位值拒絕啟動 |
-| `APP_ENV` | 空 | 生產環境設為 `production` |
+| `APP_ENV` | 空（按生產處理） | 僅 `development`、`dev`、`local`、`test` 允許開發回退（預設 `JWT_SECRET` 與固定驗證碼）；為空或其他任何值（含 `production`、`prod`、`staging`）均按生產處理 |
 | `AUTH_TOKEN_TTL` | `720h`（30 天） | 瀏覽器 JWT 與 cookie 有效期；接受 Go duration 或正整數秒數。會話會滑動續期：剩餘有效期過半後，持續使用的會話會被續期而不是到期。低於 `60s` 的取值會按 `60s` 處理 |
 | `LOG_LEVEL` | 應用預設 | 日誌級別 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到終止訊號後，開始優雅退出前等待多久 |
@@ -54,6 +54,18 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 主庫與從庫的連線上限彼此獨立，需要按全部 API 程序的連線數總和預留 PostgreSQL 叢集連線額度。從庫連線預設五分鐘回收一次，以便在提升後重新校驗只讀狀態。從庫連線失敗時，基礎設施會透明回退主庫並短暫開啟被動熔斷器，不會增加後臺資料庫探測。應用不保證從庫資料的最大陳舊時間；請在資料庫層監控複製延遲，一致性敏感的讀取繼續走主庫。
 
+### 金鑰加密與程序加固 [#secret-encryption]
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | 空（從 `JWT_SECRET` 派生） | 可選的專用金鑰，用於計算信箱驗證碼的 HMAC-SHA256 摘要；未設定時透過 HKDF-SHA256 從 `JWT_SECRET` 派生域隔離的 32 位元組金鑰 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 輪詢 `data_encryption_key` 表以載入新增金鑰的 Go 時長（最小 `1m`） |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可讀取密文，用於回滾時的寫入模式 |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | 設為 `true` 可關閉 Linux 啟動程序加固（禁用 core dump 並將程序標記為不可轉儲）；僅限除錯使用 |
+
+新增 KMS 封裝的資料金鑰、輪換、上線與回滾步驟（`./agent_secrets encrypt|reencrypt|decrypt|status`）見倉庫中的 `docs/agent-secret-encryption.md`。
+
 ## 對外地址與瀏覽器訪問
 
 | 變數 | 預設值 | 說明 |
@@ -62,9 +74,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 使用者可訪問的 Web 地址；CLI 登入和帳號繫結連結使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公網 API 地址；用於 webhook URL 和執行時連線說明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 程序寫入 `multica setup self-host` 命令的服務端地址；守護程序訪問 API 的地址與公網 webhook 地址不同時設定 |
-| `CORS_ALLOWED_ORIGINS` | 空 | 額外允許的 HTTP origin，逗號分隔 |
-| `ALLOWED_ORIGINS` | 回退到 CORS / 前端地址 | WebSocket origin 白名單，逗號分隔 |
+| `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允許的瀏覽器 origin，逗號分隔；同時用於 HTTP CORS 和 WebSocket origin 校驗。設定後會取代 `FRONTEND_ORIGIN`，需要把前端地址一起寫進去 |
 | `COOKIE_DOMAIN` | 空 | 前後端不同 host 且瀏覽器直接訪問 API 域時必須設定；單域部署保持為空 |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自託管區域網部署可設為 `true`，在回環地址（`localhost`、`127.0.0.1`、`[::1]`）之外額外允許嚴格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作為瀏覽器 CLI 登入回呼主機。Web 應用執行時從 `/api/config` 讀取，修改後重啟後端即可，無需重建前端 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` 會由無需認證的 `/api/config` 介面返回，客戶端可以讀取。請將它視為公開配置，切勿填入憑據、令牌或其他金鑰。
@@ -117,7 +129,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `ALLOWED_EMAIL_DOMAINS` | 空 | 允許註冊的信箱網域，逗號分隔 |
 | `DISABLE_WORKSPACE_CREATION` | `false` | 禁止所有使用者新建工作區；沒有 owner/admin 例外 |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | 允許新建工作區的完整信箱地址，逗號分隔。設定後其他使用者新建會返回 403。`DISABLE_WORKSPACE_CREATION=true` 優先。不授予訪問其他工作區的權限 |
-| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 非 production 環境使用的固定 6 位測試驗證碼 |
+| `ACCESS_ALLOWED_EMAILS` | 空 | 允許登入和呼叫 API 的帳號，逗號分隔：完整信箱（`alice@example.com`）或整個網域（`*@example.com`）。設定後其他帳號的所有請求返回 403，既有帳號和受邀使用者也不例外。條目格式錯誤時後端無法啟動 |
+| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 位測試驗證碼；僅當 `APP_ENV` 為 `development`、`dev`、`local` 或 `test` 時生效 |
 
 白名單的準確判斷順序見[登入與註冊](/auth-setup#註冊範圍控制)。
 
@@ -175,9 +188,33 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
-認證限流需要配置 `REDIS_URL`；未配置時，啟動日誌會提示認證限流已關閉。邀請限流在沒有 Redis 時仍使用程序記憶體，配置 Redis 後則在多個副本間共享額度。如果已配置的 Redis 臨時不可用，認證限流仍選擇放行，而邀請建立會返回可重試的 `503`，不會在失去防護時傳送郵件。
+未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
-## 外部整合
+## 文件即時協同編輯 [#live-doc-co-editing]
+
+[知識庫](/workspace-docs)預設透過 API 自動儲存。部署可選的 `collab` 服務後，多位成員可以即時共同編輯同一份文件。
+
+| 變數 | 服務 | 預設值 | 說明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | 簽發編輯器票據並供後端與 collab 雙向驗證的共享密鑰（`openssl rand -hex 32`）。在 `docker-compose.selfhost.yml` 中，設定它也會讓後端指向 `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以啟動 collab 服務 |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose 在設定 `COLLAB_SECRET` 時推導為 `http://collab:8095`） | 後端連線到 collab 的位址；此項或 `COLLAB_SECRET` 任一為空時關閉即時協同編輯 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 後端提供給 collab 讀取和儲存文件的回呼監聽位址。不要對外開放連接埠或經反向代理轉發；公開監聽連接埠對這些路徑回傳 `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
+| `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 單一人員或 AI 代理跨文件可同時保持的即時連線上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 單一工作區可同時常駐在記憶體中的文件上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | 超過此 Node 堆積上限比例後不再載入新文件；建議透過 `NODE_OPTIONS=--max-old-space-size=<MB>` 將堆積上限設於容器記憶體上限之下 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 允許接收的最大 WebSocket 訊息（包含驗證前訊息） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 文件變更後靜默多少毫秒寫回後端 |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 持續編輯時文件最長未寫回間隔（毫秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 映像檔儲存庫；標籤跟隨 `MULTICA_IMAGE_TAG` |
+
+collab 只能執行單一執行個體：每份開啟的文件狀態都存放在該程序的記憶體中。不要將 collab 服務或 `COLLAB_CALLBACK_ADDR` 暴露於公開網路，並在反向代理中與 `/ws` 並列轉發 `/collab`。Compose 與 Helm 完整設定見 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+
+## 外部整合 [#external-integrations]
 
 | 整合 | 變數 | 說明 |
 |---|---|---|
@@ -189,12 +226,17 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | 飛書 | `MULTICA_LARK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 編碼的 32 位元組 token 加密金鑰 |
+| 釘釘 | `MULTICA_DINGTALK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
+| 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
 | 自託管 Git | `MULTICA_VCS_SECRET_KEY` | base64 編碼的 32 位元組加密金鑰（`openssl rand -base64 32`）；未配置時該功能整體不可用 |
+| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
 | 主題商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他倉庫的 `index.json`，例如官方倉庫的 fork；見 [主題與外觀](/themes#自託管) |
+
+如需在不中斷已有連線的情況下輪換整合金鑰，先將新金鑰寫入 `MULTICA_<NAME>_SECRET_KEY`、舊金鑰寫入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 並部署，隨後執行 `server/cmd/rekey_secrets` 重新加密存量資料（步驟見 `server/cmd/rekey_secrets/README.md`），待校驗命令以退出碼 0 完成後再移除 `*_PREVIOUS`。
 
 不配置 `GITHUB_APP_ID` 和私鑰時，PR 仍會正常關聯、映象，並在合併後改狀態，但卡片上不顯示 CI 與可合併狀態，"從 GitHub 選擇"倉庫入口也會禁用。
 
