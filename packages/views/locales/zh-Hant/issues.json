@@ -782,7 +782,7 @@
       "unpin_failed": "取消置頂失敗"
     },
     "recipient_steer": "插話到當前執行",
-    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
+    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。",
     "recipient_after_run": "本輪結束後開始",
     "recipient_after_run_desc": "不打斷當前執行，結束後作為新一輪處理。",
     "recipient_restart": "停止並重新開始",

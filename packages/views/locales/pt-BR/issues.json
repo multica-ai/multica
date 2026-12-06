@@ -808,7 +808,7 @@
       "unpin_failed": "Falha ao desafixar o comentário"
     },
     "recipient_steer": "Adicionar à execução atual",
-    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original. Somente texto.",
+    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original.",
     "recipient_after_run": "Iniciar após esta execução",
     "recipient_after_run_desc": "Não interrompe a execução atual; é tratada em uma nova execução depois.",
     "recipient_restart": "Parar e recomeçar",
