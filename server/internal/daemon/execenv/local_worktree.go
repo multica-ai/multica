@@ -363,17 +363,18 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// add`, and the branch decision, which has to see a branch that another task
 	// is creating at the same moment. The lock is cross-process because every
 	// prepare runs in its own helper process (#7434).
-	unlock, err := lockGitRoot(gitRoot, logger)
+	lease, err := lockGitRoot(gitRoot, gitSection{TaskID: params.TaskID, Op: "prepare"}, logger)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	defer lease.unlock()
 
 	if _, statErr := os.Stat(worktreePath); statErr == nil {
 		// Prepare wipes and recreates envRoot, so an existing worktree path
 		// means a stale registration in the user's repo pointing here. Remove
 		// both rather than failing the task.
 		removeLocalWorktreeDir(gitRoot, worktreePath, logger)
+		lease.mark("remove_stale_worktree")
 	}
 
 	// Self-heal registrations orphaned by a crashed daemon: their env roots are
@@ -384,6 +385,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 			"git_root", gitRoot, "output", out, "error", pruneErr)
 	}
 	pruneOrphanedStateRefs(gitRoot, logger)
+	lease.mark("prune")
 
 	headSHA, err := runGitTrimmed(gitRoot, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -398,6 +400,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	if err := checkUntrackedReplayable(gitRoot, logger); err != nil {
 		return nil, err
 	}
+	lease.mark("check_untracked")
 
 	// The commit describing the user's directory as this task sees it — their
 	// tracked edits and their untracked files in one tree. Everything below
@@ -412,12 +415,14 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		return nil, fmt.Errorf("execenv: could not capture the uncommitted changes in %q, "+
 			"so the worktree would not match what you have on disk: %w", gitRoot, err)
 	}
+	lease.mark("snapshot")
 
 	plan := resolveTaskBranch(gitRoot, params, headSHA, logger)
 	actualBranch, createdBranch, err := addLocalWorktree(gitRoot, worktreePath, plan, params.TaskID)
 	if err != nil {
 		return nil, err
 	}
+	lease.mark("worktree_add")
 
 	wt := &LocalWorktree{
 		GitRoot:       gitRoot,
@@ -461,6 +466,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		rollback()
 		return nil, replayErr
 	}
+	lease.mark("replay")
 	wt.ReplayConflicts = replay.conflicts
 	// An unresolved merge means the branch does not carry this turn's snapshot
 	// yet; only a commit after the agent resolves can put it there.
@@ -515,6 +521,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 			logger.Warn("execenv: could not record the task branch before the run (non-fatal; Finalize records the delivered tip)",
 				"branch", wt.Branch, "error", err)
 		}
+		lease.mark("baseline")
 	}
 
 	// Note on keeping sidecars out of the delivered branch: we deliberately do
@@ -580,7 +587,7 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 			err, w.Path, w.GitRoot)
 	}
 
-	unlock, err := lockGitRoot(w.GitRoot, logger)
+	lease, err := lockGitRoot(w.GitRoot, gitSection{TaskID: w.taskID, Op: "finalize"}, logger)
 	if err != nil {
 		// Nothing has been committed or removed yet, so the agent's work is
 		// still sitting in the worktree. Report it as preserved rather than
@@ -590,7 +597,7 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 		return outcome, fmt.Errorf("could not lock %q to finalize branch %s: %w; "+
 			"the work is preserved in the worktree at %s", w.GitRoot, w.Branch, err, w.Path)
 	}
-	defer unlock()
+	defer lease.unlock()
 
 	// Something before the commit went wrong in a way that would make the
 	// delivered branch misleading. Commit nothing and keep the worktree: the
@@ -752,8 +759,11 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 				w.Branch, recErr, w.Path, w.GitRoot)
 		}
 	}
+	lease.mark("commit")
 
-	if removeErr := removeLocalWorktreeDir(w.GitRoot, w.Path, logger); removeErr != nil {
+	removeErr := removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
+	lease.mark("remove_worktree")
+	if removeErr != nil {
 		outcome.PreservedPath = w.Path
 		return outcome, fmt.Errorf(
 			"could not remove finalized worktree for branch %s: %w; the task worktree remains at %s",
@@ -794,7 +804,7 @@ func (w *LocalWorktree) Discard(logger *slog.Logger) {
 		}
 		return
 	}
-	unlock, err := lockGitRoot(w.GitRoot, logger)
+	lease, err := lockGitRoot(w.GitRoot, gitSection{TaskID: w.taskID, Op: "discard"}, logger)
 	if err != nil {
 		// Best-effort by contract: every step below only logs on failure. The
 		// registration this leaves behind is pruned by the next prepare on
@@ -805,7 +815,7 @@ func (w *LocalWorktree) Discard(logger *slog.Logger) {
 		}
 		return
 	}
-	defer unlock()
+	defer lease.unlock()
 	removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
 	// Same rule as every other teardown: a branch this prepare did not create
 	// belongs to the turns before it and outlives this task.
