@@ -59,15 +59,15 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
   const live = active && (trailing || counts.pending > 0);
   const latest = rows[rows.length - 1]!;
   const elapsed = live && latest.outcome === "pending" && latest.step.startedAt ? formatDuration(latest.step.startedAt, now) : "";
+  const allDecided = counts.success + counts.failed === rows.length;
   const totals = [
-    !live && t(($) => $.inline_run.command_success, { n: counts.success }),
-    (!live || counts.failed > 0) && t(($) => $.inline_run.command_failed, { n: counts.failed }),
+    !live && (counts.success > 0 || allDecided) && t(($) => $.inline_run.command_success, { n: counts.success }),
+    (counts.failed > 0 || (!live && allDecided)) && t(($) => $.inline_run.command_failed, { n: counts.failed }),
     counts.interrupted > 0 && t(($) => $.inline_run.command_interrupted, { n: counts.interrupted }),
-    !live && counts.unknown > 0 && t(($) => $.inline_run.command_unknown, { n: counts.unknown }),
   ].filter(Boolean).join(" · ");
   const labels = {
     success: t(($) => $.inline_run.success_label), failed: t(($) => $.inline_run.failed_label),
-    pending: t(($) => $.inline_run.pending_label), unknown: t(($) => $.inline_run.unknown_label),
+    pending: t(($) => $.inline_run.pending_label), unknown: null,
     interrupted: t(($) => $.inline_run.interrupted_label),
   };
   return <details data-command-run={live ? "live" : "settled"} onToggle={event => setOpen(event.currentTarget.open)} className="min-w-0 text-label text-muted-foreground">
@@ -91,7 +91,7 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
         <summary className="flex min-w-0 cursor-pointer items-start gap-2 py-1">
           <code className="min-w-0 flex-1 break-all text-caption">{command}</code>
           {step.durationMs !== undefined && <span className="shrink-0 text-caption">{formatStepDuration(step.durationMs)}</span>}
-          <span className={cn("shrink-0 text-caption", outcome === "failed" && "text-destructive")}>{labels[outcome]}</span>
+          {labels[outcome] && <span className={cn("shrink-0 text-caption", outcome === "failed" && "text-destructive")}>{labels[outcome]}</span>}
         </summary>
         <div className="min-w-0 space-y-1 overflow-hidden pl-2">
           {step.call && <StepBody item={step.call} />}

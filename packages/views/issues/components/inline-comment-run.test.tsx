@@ -123,7 +123,8 @@ describe("InlineCommentRun", () => {
     rerender({ ...current, status: "cancelled", completed_at: "2026-09-07T00:01:23Z" });
     const settled = (await screen.findByText("Commands run · 4")).closest("summary");
     expect(settled).toBe(summary);
-    expect(summary).toHaveTextContent("1 succeeded · 1 failed · 1 interrupted · 1 unknown");
+    expect(summary).toHaveTextContent("1 succeeded · 1 failed · 1 interrupted");
+    expect(summary).not.toHaveTextContent(/unknown/i);
     expect(summary).not.toHaveTextContent("pnpm dev");
     fireEvent.click(summary);
     expect((await screen.findByText("pnpm dev")).closest("summary")).toHaveTextContent("Interrupted");
@@ -136,8 +137,12 @@ describe("InlineCommentRun", () => {
     fireEvent.click(screen.getByRole("button", { name: "Worked for 14s" }));
     expect(await screen.findByText(/^Started /)).toBeVisible();
     expect(screen.getByText(/^Finished /)).toBeVisible();
-    fireEvent.click((await screen.findByText("Commands run · 1")).closest("summary")!);
-    expect(await screen.findByText("pnpm test")).toBeVisible();
+    const summary = (await screen.findByText("Commands run · 1")).closest("summary")!;
+    expect(summary).not.toHaveTextContent(/succeeded|failed|unknown/i);
+    fireEvent.click(summary);
+    const command = await screen.findByText("pnpm test");
+    expect(command.closest("summary")).not.toHaveTextContent(/succeeded|failed|unknown/i);
+    expect(command).toBeVisible();
   });
 
   it("interleaves Markdown with expandable calls until the published answer arrives", async () => {

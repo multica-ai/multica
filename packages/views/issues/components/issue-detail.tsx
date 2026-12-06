@@ -15,7 +15,7 @@ import { AnimatePresence } from "motion/react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { AppLink, useBackOrReplace } from "../../navigation";
+import { AppLink, useBackOrReplace, useNavigation } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
 import {
@@ -863,6 +863,7 @@ export interface IssueDetailInboxHost {
 }
 
 interface IssueDetailProps {
+  topicId?: string;
   issueId: string;
   onDelete?: () => void;
   /**
@@ -1155,7 +1156,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
@@ -1538,7 +1539,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     submitComment, submitReply,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
-  } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
+  } = useIssueTimeline(id, user?.id, topicId ?? activeDeliverableJump?.commentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -1598,7 +1599,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
-  const [topicId, setTopicId] = useState<string | null>(null);
+  const { push, replace } = useNavigation();
+  const issuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
+  const openTopic = useCallback((commentId: string) => {
+    push(`${issuePath}?topic=${encodeURIComponent(commentId)}`);
+  }, [issuePath, push]);
   const latestCommentId = useMemo(() => displayTimeline.findLast((e) => e.type === "comment" && !isDeletedComment(e))?.id, [displayTimeline]);
   const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
   const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
@@ -2056,6 +2061,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
   );
+  const jumpFromQuote = useCallback((commentId: string) => {
+    if (document.getElementById(`comment-${commentId}`)) jumpToComment(commentId);
+    else jumpToMinimapTarget(commentId);
+  }, [jumpToComment, jumpToMinimapTarget]);
+
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
   // itself. A reply's folds are opened by jumpToReply.
@@ -3291,6 +3301,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // a native `<a href="#comment-...">` anchor. A run that left no comment is
   // addressed by its task id, which the sidebar's unread link lands on.
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
+    const targetRoot = pendingReplyJump?.rootId ?? pendingRunJump?.rootId ?? (highlightRootId !== highlightTargetId ? highlightRootId : undefined);
+    const compactReplies = !find.open && targetRoot !== item.id && !expandedResolved.has(item.id)
+      && !(highlightedId && replyToRoot.get(highlightedId) === item.id);
     const latestInThread = latestCommentId && (replyToRoot.get(latestCommentId) ?? latestCommentId) === item.id ? latestCommentId : undefined;
     if (item.kind === "run") {
       const reply = item.entry;
@@ -3300,13 +3313,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
           commentProps={reply ? {
-            onOpenTopic: setTopicId, latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
+            onOpenTopic: openTopic, compactReplies, latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
             onPinToggle: handlePinToggle, pinLimitReached,
-            onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
+            onCopyLink: actions.copyCommentLink, onJumpToComment: jumpFromQuote,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
             highlightedCommentId: highlightedId,
@@ -3331,7 +3344,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
           <CommentCard
-            onOpenTopic={setTopicId}
+            onOpenTopic={openTopic}
+            compactReplies={compactReplies}
             latestCommentId={latestInThread}
             issueId={id}
             replyScrollParent={scrollContainerEl}
@@ -3351,7 +3365,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onPinToggle={handlePinToggle}
             pinLimitReached={pinLimitReached}
             onCopyLink={actions.copyCommentLink}
-            onJumpToComment={jumpToComment}
+            onJumpToComment={jumpFromQuote}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
             expandedResolvedIds={expandedResolved}
             onResolvedExpandChange={toggleResolvedExpand}
@@ -4307,9 +4321,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     >
       <AttachmentVersionsProvider files={deliverableFiles}>
         {layout}
-        {topic && user && !isDeletedComment(topic) && <IssueTopic key={topic.id}
-          issueId={id} identifier={issue.identifier} source={topic} repliesByParent={timelineView.repliesByParent}
-          userId={user.id} onReply={submitReply} onClose={() => setTopicId(null)} />}
       </AttachmentVersionsProvider>
       {openDeliverable && (
         <OpenDeliverableOnLoad
@@ -4332,6 +4343,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       />
     </PreviewSequenceProvider>
   );
+
+  if (topicId) {
+    const returnToChat = () => replace(`${issuePath}#comment-${encodeURIComponent(replyToRoot.get(topicId) ?? topicId)}`);
+    if (timelineLoading) return <IssueDetailSkeleton />;
+    if (!topic || isDeletedComment(topic) || !user) {
+      return <section className="flex flex-1 flex-col items-center justify-center gap-3">
+        <p>{t(($) => $.detail.load_failed)}</p>
+        <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
+      </section>;
+    }
+    return withPreview(<IssueTopic key={topic.id} issueId={id} identifier={issue.identifier}
+      source={topic} repliesByParent={timelineView.repliesByParent}
+      runs={commentRuns.get(replyToRoot.get(topic.id) ?? topic.id) ?? EMPTY_COMMENT_RUNS}
+      userId={user.id} onReply={submitReply} onClose={returnToChat} />);
+  }
 
   // The peek has no room for the properties sidebar: its core properties are
   // the pills under the title, and the rest is one click away on the page.

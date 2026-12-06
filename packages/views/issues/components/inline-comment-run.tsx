@@ -477,7 +477,6 @@ function InlineStep({ row, live, formatText, chatTurn = false }: { row: TraceRow
         {pending ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-info motion-reduce:animate-none" />
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 truncate", !(chatTurn && grouped) && "flex-1", error && "text-destructive")}>{summary}</span>
-        {chatTurn && grouped && row.steps.every((step) => step.result) && <Check aria-hidden className="size-3 text-muted-foreground" />}
         {chatTurn && call && row.durationMs !== undefined && <span className="shrink-0 text-caption tabular-nums">{formatStepDuration(row.durationMs)}</span>}
         {((grouped && !chatTurn) || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
           {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}

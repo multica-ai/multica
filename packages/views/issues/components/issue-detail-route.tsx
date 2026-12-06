@@ -94,7 +94,9 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
 
-  useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
+  const topicId = navigation.searchParams.get("topic") || undefined;
+  const suffix = topicId ? `?topic=${encodeURIComponent(topicId)}${highlight.hash}` : highlight.hash;
+  useCanonicalIssueUrl(routeId, issue?.identifier, suffix, deliverable);
   // A UUID or differently-cased address is about to be rewritten, which mounts
   // a new page (a new route segment on web). Landing here would scroll a page
   // that is about to go, and record the landing as done for the next one.
@@ -134,6 +136,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     <IssuePeekHost key={canonicalId}>
       <IssueDetail
         issueId={canonicalId}
+        topicId={topicId}
         skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         highlightCommentId={landsHere ? highlight.commentId : undefined}

@@ -122,6 +122,7 @@ function StickyHeaderShell({
 // Types
 
 interface CommentCardProps {
+  compactReplies?: boolean;
   onOpenTopic?: (commentId: string) => void;
   latestCommentId?: string;
   issueId: string;
@@ -1254,6 +1255,7 @@ function AgentRunCommentImpl({ hasReplies, onFocusReply, onAttach, run, standalo
 // Provenance still lives on `quick_action_id`; it is data, not decoration.
 
 function CommentCardImpl({
+  compactReplies = false,
   onOpenTopic,
   latestCommentId,
   issueId,
@@ -1491,7 +1493,13 @@ function CommentCardImpl({
     : visibleReplies;
   // Replies and run slots in the order they happened (MUL-7628). Folded, the
   // resolution stays visible along with any run that has not replied yet.
-  const threadRows = orderVisibleThreadRows(entry, allNestedReplies, runs, replyFolded ? replyResolutionId : null);
+  const orderedRows = orderVisibleThreadRows(entry, allNestedReplies, runs, replyFolded ? replyResolutionId : null);
+
+  const showPreview = compactReplies && !!onOpenTopic && !deleted && !replyFolded && replyCount > 2;
+  const previewIds = new Set(visibleReplies.slice(-2).map(reply => reply.id));
+  const threadRows = showPreview ? orderedRows.filter(row =>
+    "run" in row ? !row.reply || previewIds.has(row.reply.id) : previewIds.has(row.id),
+  ) : orderedRows;
 
   // Long threads mount replies on demand: many rows, or few rows carrying a
   // lot of Markdown (MUL-9409). Short threads render inline, but through the
@@ -1818,6 +1826,10 @@ function CommentCardImpl({
                   {t(($) => $.comment.resolve.collapse)}
                 </button>
               )}
+              {showPreview && <Button variant="ghost" size="sm" className="mx-3 w-fit text-muted-foreground"
+                onClick={() => onOpenTopic(entry.id)}>
+                <MessageSquare aria-hidden />{t(($) => $.comment.reply_count, { count: replyCount })}
+              </Button>}
               {/* Replies — chronological; the resolution keeps its place with a badge */}
               {renderRows()}
 

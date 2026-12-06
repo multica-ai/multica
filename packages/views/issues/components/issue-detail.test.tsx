@@ -755,12 +755,12 @@ function createTestQueryClient() {
   });
 }
 
-function renderIssueDetail(issueId = "issue-1") {
+function renderIssueDetail(issueId = "issue-1", topicId?: string) {
   const queryClient = createTestQueryClient();
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
-        <IssueDetail issueId={issueId} />
+        <IssueDetail issueId={issueId} topicId={topicId} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -1880,22 +1880,25 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
 
-  it("opens a conversation for the selected nested message and returns to the group", async () => {
+  it("previews two recent replies in the group and opens the full conversation on its own page", async () => {
     const root = mockTimeline[0]!;
-    const reply = { ...mockTimeline[1]!, parent_id: root.id };
-    mockApiObj.listTimeline.mockResolvedValue([root, reply]);
-    renderIssueDetail();
+    const replies = ["First", "Second", "Third"].map((text, index) => ({
+      ...mockTimeline[1]!, id: `reply-${index}`, parent_id: root.id, content: text,
+    }));
+    mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+    const group = renderIssueDetail();
+    const count = await screen.findByRole("button", { name: "3 replies" });
+    expect(screen.queryByText("First")).toBeNull();
+    expect(screen.getByText("Second")).toBeVisible();
+    expect(screen.getByText("Third")).toBeVisible();
+    fireEvent.click(count);
+    expect(settingsPush).toHaveBeenCalledWith(expect.stringContaining(`?topic=${root.id}`));
+    group.unmount();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Start topic" }));
-    let topic = await screen.findByRole("dialog", { name: "Topic" });
-    expect(within(topic).getByText(reply.content!)).toBeVisible();
-    expect(within(topic).queryByText(root.content!)).toBeNull();
-    fireEvent.click(within(topic).getByRole("button", { name: "Back to chat" }));
-
-    fireEvent.click(await screen.findByRole("button", { name: "Open topic" }));
-    topic = await screen.findByRole("dialog", { name: "Topic" });
-    expect(within(topic).getByText(root.content!)).toBeVisible();
-    expect(within(topic).getByText(reply.content!)).toBeVisible();
+    renderIssueDetail("issue-1", root.id);
+    const topic = await screen.findByRole("region", { name: "Topic" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    for (const entry of [root, ...replies]) expect(within(topic).getByText(entry.content!)).toBeVisible();
   });
 
   it("places one coalesced queued block after the batch's latest reply", async () => {
@@ -2073,9 +2076,9 @@ describe("IssueDetail (shared)", () => {
     }
     expect(within(slots[0] as HTMLElement).getByRole("button", { name: /Working|Worked for|View activity/ })).toBeInTheDocument();
     expect(within(slots[0] as HTMLElement).getByRole("button", { name: /elapsed|Worked for/ })).toHaveAttribute("aria-expanded", "true");
-    // Answers land at their own time, after the requests; the queued run
-    // stays with its request.
-    expect(threadRow(thirdRow!).nextElementSibling).toBe(threadRow(slots[2]!));
+    // The requests have rolled out of the preview; the queued run still
+    // precedes the two newer answers.
+    expect(thirdRow).not.toBeInTheDocument();
     expect(threadRow(slots[2]!).nextElementSibling).toBe(threadRow(slots[0]!));
     expect(threadRow(slots[0]!).nextElementSibling).toBe(threadRow(slots[1]!));
     expect(container.querySelector(`[data-run-slot-id="${tasks[2]!.id}"]`)).toBe(slots[2]);
@@ -2124,14 +2127,14 @@ describe("IssueDetail (shared)", () => {
     const { container } = renderIssueDetail();
 
     await screen.findByText("Review complete");
-    const order = ["ask-elon", "ask-steve", "steve-fixed", "elon-review", "follow-up"].map((id) => `comment-${id}`);
+    const order = ["elon-review", "follow-up"].map((id) => `comment-${id}`);
     expect(Array.from(container.querySelectorAll("[id]"), (element) => element.id).filter((id) => order.includes(id)))
       .toEqual(order);
     const review = container.querySelector("#comment-elon-review") as HTMLElement;
     const quote = within(review).getByRole("button", { name: "Replying to Test User: Review the code" });
-    expect(within(container.querySelector("#comment-steve-fixed") as HTMLElement).queryByText(/Replying to/)).toBeNull();
+    expect(container.querySelector("#comment-steve-fixed")).toBeNull();
     fireEvent.click(quote);
-    expect(container.querySelector("#comment-ask-elon")?.className).toContain(highlightedCommentBackgroundClass);
+    await waitFor(() => expect(container.querySelector("#comment-ask-elon")?.className).toContain(highlightedCommentBackgroundClass));
   });
 
   it.each(["failed", "cancelled"] as const)("keeps a %s run outside the user reply that triggered it", async (status) => {
@@ -2643,7 +2646,7 @@ describe("IssueDetail (shared)", () => {
     mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
     mockApiObj.listTasksByIssue.mockResolvedValue([]);
     try {
-      renderIssueDetail();
+      renderIssueDetailWithHighlight("offscreen-reply-1");
       await screen.findByText("Long discussion root");
       expect(document.getElementById("comment-offscreen-reply-199")).not.toBeNull();
       expect(screen.queryByText("Offscreen body 199")).toBeNull();
@@ -4437,13 +4440,15 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-17T00:00:01Z", trigger_comment_id: "confirm", delivered_comment_ids: ["confirm"],
     }]);
 
-    const { container } = renderIssueDetail();
+    const { container } = renderIssueDetail("issue-1", "confirm");
     await screen.findByText("Step 2 done");
     await screen.findByText("Step 3 done");
 
-    const rendered = Array.from(container.querySelectorAll("[id^='comment-']")).map((el) => el.id)
-      .filter((id) => ["comment-confirm", "comment-step2", "comment-aside", "comment-step3"].includes(id));
-    expect(rendered).toEqual(["comment-confirm", "comment-step2", "comment-aside", "comment-step3"]);
+    const messages = container.querySelectorAll("article");
+    expect(messages).toHaveLength(4);
+    ["Confirmed", "Step 2 done", "Check the tests too", "Step 3 done"].forEach((content, index) => {
+      expect(messages[index]).toHaveTextContent(content);
+    });
   });
 
   // MUL-10549: a babysitter's scheduled checks that leave no comment fold
