@@ -30,7 +30,9 @@ export function MyIssuesPage() {
           }}
           modes={["board", "list", "table", "swimlane"]}
           batchToolbar="list"
-          renderHeader={({ controller }) => <IssueViewHeader controller={controller} base={MY_BASE} />}
+          renderHeader={({ controller, renderedViewId }) => (
+            <IssueViewHeader controller={controller} renderedViewId={renderedViewId} base={MY_BASE} />
+          )}
           renderEmpty={({ controller, canCreate }) => (
             <CollectionPageState
               icon={CircleUser}

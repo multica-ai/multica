@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   unstar: vi.fn(),
   open: vi.fn(),
   create: vi.fn(),
+  edit: vi.fn(),
+  rename: vi.fn(),
   canManage: vi.fn(() => true),
   setVisibility: vi.fn(),
 }));
@@ -58,6 +60,8 @@ vi.mock("./use-view-actions", () => ({
     setVisibility: mocks.setVisibility,
     open: mocks.open,
     create: mocks.create,
+    edit: mocks.edit,
+    rename: mocks.rename,
     duplicate: vi.fn(),
     remove: vi.fn(),
     copyLink: vi.fn(),
@@ -113,6 +117,8 @@ beforeEach(() => {
   mocks.unstar.mockReset();
   mocks.open.mockReset();
   mocks.create.mockReset();
+  mocks.edit.mockReset();
+  mocks.rename.mockReset();
   mocks.canManage.mockReturnValue(true);
   mocks.setVisibility.mockReset();
   useActiveIssueViewStore.setState({ active: {} });
@@ -161,6 +167,49 @@ describe("AllViewsPage", () => {
     );
   });
 
+  it("renames a saved view in its row without opening it", async () => {
+    const user = userEvent.setup();
+    const { push } = renderPage();
+    const trigger = screen.getByRole("button", { name: "Actions for Needs review" });
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = screen.getByRole("textbox", { name: "Rename" });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Needs review");
+    await user.clear(input);
+    await user.type(input, "Ready for review{Enter}");
+
+    expect(mocks.rename).toHaveBeenCalledExactlyOnceWith(mocks.views[0], "Ready for review");
+    expect(screen.queryByRole("textbox", { name: "Rename" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("returns focus to the row menu when an inline rename is cancelled", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const trigger = screen.getByRole("button", { name: "Actions for Needs review" });
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await user.type(screen.getByRole("textbox", { name: "Rename" }), "Discarded{Escape}");
+
+    expect(mocks.rename).not.toHaveBeenCalled();
+    expect(screen.getByText("Needs review")).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("opens the existing filter editor from the row context menu", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    fireEvent.contextMenu(screen.getByText("Needs review"));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit view" }));
+
+    expect(mocks.edit).toHaveBeenCalledExactlyOnceWith(mocks.views[0]);
+  });
+
   it("shares a project view from its row menu without opening it", async () => {
     const projectView = view("project-view", "Project review", {
       scope_type: "project",
@@ -189,6 +238,10 @@ describe("AllViewsPage", () => {
     await user.click(screen.getByRole("button", { name: "Actions for Needs review" }));
     expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Visible to/ })).not.toBeInTheDocument();
+    if (kind === "unmanaged") {
+      expect(screen.queryByRole("menuitem", { name: "Edit view" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeInTheDocument();
+    }
   });
 
   it("stars and unstars without opening the view", async () => {

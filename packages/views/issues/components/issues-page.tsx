@@ -22,7 +22,9 @@ export function IssuesPage() {
         scope={{ type: "workspace", actorKind: scope }}
         modes={["board", "list", "table", "swimlane"]}
         batchToolbar="list"
-        renderHeader={({ controller }) => <IssueViewHeader controller={controller} base={WORKSPACE_BASE} />}
+        renderHeader={({ controller, renderedViewId }) => (
+          <IssueViewHeader controller={controller} renderedViewId={renderedViewId} base={WORKSPACE_BASE} />
+        )}
         renderEmpty={({ controller, canCreate }) => (
           <CollectionPageState
             icon={ListTodo}

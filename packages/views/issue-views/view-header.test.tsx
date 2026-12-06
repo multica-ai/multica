@@ -91,11 +91,16 @@ function savedView(definition: Partial<Pick<IssueView, "query" | "display">> = {
   } as unknown as IssueView;
 }
 
-function renderHeader(kind: "workspace" | "my", store: string, adapter = adapterFor("/acme/issues")) {
+function renderHeader(
+  kind: "workspace" | "my",
+  store: string,
+  adapter = adapterFor("/acme/issues"),
+  renderedViewId = active.view?.id ?? null,
+) {
   return renderWithI18n(
     <NavigationProvider value={adapter}>
       <ViewStoreProvider store={getIssueSurfaceViewStore(store)}>
-        <IssueViewHeader controller={controller} base={{ kind }} />
+        <IssueViewHeader controller={controller} renderedViewId={renderedViewId} base={{ kind }} />
       </ViewStoreProvider>
     </NavigationProvider>,
   );
@@ -216,6 +221,20 @@ describe("IssueViewHeader setup of a new view", () => {
 });
 
 describe("IssueViewHeader edit from elsewhere", () => {
+  it("keeps the edit request until the saved view's surface is mounted", () => {
+    active.view = savedView({ query: { labelFilters: ["bug"] } });
+    useIssueViewEditStore.setState({ viewId: "view-1" });
+    const { unmount } = renderHeader("workspace", "header-edit-default", undefined, null);
+
+    expect(screen.queryByRole("menu", { name: "Filter menu" })).toBeNull();
+    expect(useIssueViewEditStore.getState().viewId).toBe("view-1");
+    unmount();
+
+    renderHeader("workspace", "header-edit-mounted");
+    expect(screen.getByRole("menu", { name: "Filter menu" })).toBeInTheDocument();
+    expect(useIssueViewEditStore.getState().viewId).toBeNull();
+  });
+
   it("opens the filter menu of the view asked to be edited, once", () => {
     active.view = savedView({ query: { labelFilters: ["bug"] } });
     useIssueViewEditStore.setState({ viewId: "view-1" });
