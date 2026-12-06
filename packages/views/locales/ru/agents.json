@@ -1042,6 +1042,7 @@
     "context_receipt_instruction_file_bytes": "Файлы инструкций: {{size}}",
     "context_receipt_skill_package_bytes": "Пакеты навыков: {{size}}",
     "context_receipt_other_file_bytes": "Другие файлы: {{size}}",
+    "trigger_oneshot": "Запрос API",
     "tool_details_hidden_value": "Скрыто",
     "tool_details_hidden_title": "Входные и выходные данные инструмента скрыты",
     "tool_details_hidden_body": "Их видят только владелец этого агента и администраторы рабочего пространства.",

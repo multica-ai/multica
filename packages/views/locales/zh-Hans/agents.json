@@ -955,6 +955,7 @@
     "context_receipt_instruction_file_bytes": "指令文件：{{size}}",
     "context_receipt_skill_package_bytes": "skill 包：{{size}}",
     "context_receipt_other_file_bytes": "其他文件：{{size}}",
+    "trigger_oneshot": "API 请求",
     "tool_details_hidden_value": "已隐藏",
     "tool_details_hidden_title": "工具输入与输出已隐藏",
     "tool_details_hidden_body": "只有该智能体的所有者和工作区管理员可以查看。",
