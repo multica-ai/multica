@@ -114,6 +114,8 @@ multica issue assign MUL-123 --to "Backend Agent"
 multica issue comment list MUL-123
 multica issue comment add MUL-123 --content "Vérifiez d'abord les tests de régression"
 multica issue comment update <comment-id> --expected-revision 2 --content "Vérifiez les tests de régression et les notes de version"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
@@ -496,7 +498,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | Commande | Sous-commande | Rôle | Options principales |
 | --- | --- | --- | --- |
 | `issue` | `list` | Lister les tâches | `--status`, `--priority`, `--assignee`, `--project`, `--blocked` (uniquement les tâches qui attendent des bloqueurs non terminés ou des étapes précédentes), `--updated-since` / `--updated-until` (bornes RFC3339 à fournir ensemble), `--metadata` (répétable), `--property` (répétable, `"Name=Value"` ou une comparaison comme `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` ; `__none__` correspond à une valeur non définie), `--limit`, `--offset`, `--sort` (y compris `property:<name-or-id>`), `--full-id`, `--resolve-properties` (JSON uniquement ; lignes avec les noms de propriété, d'option et de membre à côté des ID enregistrés), `--fields` (JSON uniquement ; champs à conserver, séparés par des virgules) |
-| | `get <id>` | Afficher une tâche | `--resolve-properties` (JSON uniquement ; lignes avec les noms de propriété, d'option et de membre à côté des ID enregistrés) |
+| | `get <id>` | Afficher une tâche (inclut `pinned_comments`) | `--resolve-properties` (JSON uniquement ; lignes avec les noms de propriété, d'option et de membre à côté des ID enregistrés) |
 | | `create` | Créer une tâche | `--title` (obligatoire), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (répétable ; clé ou UUID de la tâche à attendre avant de démarrer), `--project`, `--start-date`, `--due-date`, `--attachment` (répétable), `--property` (répétable), `--allow-duplicate` (crée même si une tâche ouverte porte le même titre) |
 | | `update <id>` | Mettre à jour les champs d'une tâche | Mêmes champs que `create`, plus `--remove-blocked-by` (répétable ; retire un bloqueur manuel), `--description-base-revision` (issu de `issue get` ; refuse d'écraser une description modifiée entre-temps), `--position`, `--no-start`, `--duplicate-of` |
 | | `edit-description <id>` | Remplacer un texte exact dans la description d'une tâche sans tout réécrire | `--old` / `--old-file` (obligatoire), `--new` / `--new-file` (obligatoire), `--replace-all` |
@@ -510,7 +512,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |
 | | `pull-requests unlink <id> <pr>` | Retirer une PR associée sans qu'elle soit réassociée automatiquement | `<pr>` : URL, numéro ou id de la PR |
-| | `comment list/add/update/delete/resolve/unresolve` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : jusqu'à 3 commentaires épinglés par tâche |
 | | `timeline <id>` | Lister l'activité et les commentaires dans l'ordre chronologique | `--action` (répétable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gérer les réveils de tâche ; voir [Réveils de tâche](/issue-wakeups) | `create` / `update` : `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, conditions `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file` ; `checkin` : `--note` |
 | | `subscriber list/add/remove <issue-id>` | Gérer les abonnés | `--user`, `--user-id` (par défaut, l'utilisateur actuel) |
