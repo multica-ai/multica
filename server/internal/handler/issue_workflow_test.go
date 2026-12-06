@@ -1284,7 +1284,9 @@ func taskWorkflowStep(t *testing.T, taskID string) string {
 // run for it is queued although the agent is still running.
 func TestSameAgentNextStepQueuesARun(t *testing.T) {
 	seedTestCatalog(t)
-	agentID := seededReadyAgentID(t)
+	// Promotion needs a fresh runtime heartbeat, even late in the full suite.
+	runtimeID := dbfx.Runtime(t, "Same-agent workflow runtime")
+	agentID := dbfx.Agent(t, "Same-agent workflow handler", runtimeID)
 	projectID := deliveryProject(t, "Workflow same agent project", agentID)
 	setColumnHandoff(t, projectID, "in_review", handToAgent(agentID, "Review your own PR.")).Want(http.StatusOK)
 	issueID := dbfx.Issue(t, "same agent twice", testutil.Cols{"project_id": projectID, "status": "todo"})
