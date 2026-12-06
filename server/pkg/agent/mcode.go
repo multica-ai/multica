@@ -31,12 +31,11 @@ var mcodeBlockedArgs = map[string]blockedArgMode{
 // MiniMax Code owns its Runtime, Session, permission, and questionnaire loops;
 // this adapter only maps the shared ACP stream into Multica's Backend contract.
 //
-// The current public ACP surface deliberately declares loadSession:false and
-// does not expose session-scoped model selection. Resume therefore returns a
-// typed rejection so the daemon can retry on a fresh session, and model choice
-// stays managed by MiniMax Code. If a later version advertises loadSession,
-// the standard session/load path below begins working without a compatibility
-// guess or a version-string gate.
+// The current public ACP surface deliberately declares loadSession:false.
+// Resume therefore returns a typed rejection so the daemon can retry on a
+// fresh session. If a later version advertises loadSession, the standard
+// session/load path below begins working without a compatibility guess or a
+// version-string gate.
 type mcodeBackend struct {
 	cfg Config
 }
@@ -233,6 +232,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			cwd = "."
 		}
 
+		var sessionOptions json.RawMessage
 		if opts.ResumeSessionID != "" {
 			if !mcodeLoadSessionSupported(initResult) {
 				finalStatus = "failed"
@@ -275,6 +275,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 			sessionID, _ = resolveResumedSessionID(opts.ResumeSessionID, result)
+			sessionOptions = result
 		} else {
 			if err := mcodeWaitForSessionStartup(runCtx); err != nil {
 				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/new", err)
@@ -291,6 +292,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 			sessionID = extractACPSessionID(result)
+			sessionOptions = result
 			if sessionID == "" {
 				resCh <- Result{
 					Status:     "failed",
@@ -305,6 +307,42 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		if opts.SystemPrompt != "" {
 			b.cfg.Logger.Debug("mcode ignoring ExecOptions.SystemPrompt; using cwd-scoped AGENTS.md", "cwd", opts.Cwd)
 		}
+		// A model switch rewrites the session's config options, and MCode's
+		// effort option depends on the model, so the switch response is what
+		// describes the session from here on.
+		stateIsCurrent := true
+		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
+			// A model id from another runtime was never a choice for MCode — an
+			// agent moved here, or a stale manual entry — so the session keeps
+			// the CLI default instead of failing on a value nobody meant here.
+			b.cfg.Logger.Warn("mcode ignoring a model id that is not a MCode model value; using the CLI default", "model", opts.Model)
+		} else if opts.Model != "" {
+			switched, err := c.request(runCtx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID,
+				"configId":  "model",
+				"value":     opts.Model,
+			})
+			if err != nil {
+				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/set_config_option", err)
+				if finalStatus == "failed" {
+					// The member picked this model, so name it and say how to
+					// recover rather than surfacing a raw RPC error.
+					finalError = fmt.Sprintf("mcode rejected model %q: %v; pick another model or clear it to use the CLI default", opts.Model, err)
+				}
+				if setupFailureWithholdsSessionID(opts) {
+					sessionID = ""
+				}
+				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+				return
+			}
+			if hasACPConfigOptions(switched) {
+				sessionOptions = switched
+			} else {
+				stateIsCurrent = false
+			}
+		}
+		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
+			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
 		streamingCurrentTurn.Store(true)
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
@@ -364,6 +402,13 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}()
 
 	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+}
+
+// looksLikeMcodeModelID reports whether a model string can be a MCode model
+// config value. Those are `m:<provider>:<model>:v:<variant>`; anything else
+// belongs to another runtime.
+func looksLikeMcodeModelID(model string) bool {
+	return strings.HasPrefix(model, "m:")
 }
 
 func mcodeLoadSessionSupported(result json.RawMessage) bool {
