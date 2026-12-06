@@ -55,6 +55,40 @@ func TestRunAttachmentDownloadInterruptedBodyPreservesTarget(t *testing.T) {
 	}
 }
 
+func TestRunAttachmentDownloadAbove100MiB(t *testing.T) {
+	const size = (100 << 20) + 1
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(source, size); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/download" {
+			http.ServeFile(w, r, source)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"filename": "large.bin", "download_url": "/download"})
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	outputDir := t.TempDir()
+	cmd := newAttachmentDownloadTestCmd()
+	_ = cmd.Flags().Set("output-dir", outputDir)
+	if _, err := captureStdout(t, func() error { return runAttachmentDownload(cmd, []string{"large"}) }); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(outputDir, "large.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != size {
+		t.Fatalf("downloaded %d bytes, want %d", info.Size(), size)
+	}
+}
+
 func newAttachmentDownloadTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "download"}
 	cmd.Flags().StringP("output-dir", "o", ".", "")

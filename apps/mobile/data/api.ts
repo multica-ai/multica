@@ -163,10 +163,6 @@ export interface FileAsset {
   type: string;
 }
 
-/** Web mirrors this from `packages/core/constants/upload.ts`. Mobile keeps
- *  its own copy per the `mirror, don't import` rule in apps/mobile/CLAUDE.md. */
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
-
 /** Hard ceiling for every HTTP request. Mobile-specific because iOS may
  *  suspend a backgrounded network task without ever resolving/rejecting
  *  the JS-side fetch promise (facebook/react-native#35384). Without this
@@ -1408,6 +1404,5 @@ class ApiClient {
   }
 }
 
-export { MAX_FILE_SIZE };
 
 export const api = new ApiClient();

@@ -2,21 +2,9 @@ package handler
 
 import "net/http"
 
-const maxUploadSize = 100 << 20 // 100 MiB per file
+// ParseMultipartForm spools files above this memory budget to temporary disk.
+const uploadFormMemory = 4 << 20
 
-// File contents have their own limit; multipart boundaries and metadata
-// need extra room within the whole-request cap.
-const maxUploadBodySize = maxUploadSize + (1 << 20)
-
-func parseUploadForm(w http.ResponseWriter, r *http.Request) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodySize)
-	if err := r.ParseMultipartForm(maxUploadSize); err != nil {
-		return err
-	}
-	for _, header := range r.MultipartForm.File["file"] {
-		if header.Size > maxUploadSize {
-			return &http.MaxBytesError{Limit: maxUploadSize}
-		}
-	}
-	return nil
+func parseUploadForm(r *http.Request) error {
+	return r.ParseMultipartForm(uploadFormMemory)
 }

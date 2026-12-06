@@ -47,7 +47,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Keyboard, Pressable, TextInput, View } from "react-native";
+import { Keyboard, Pressable, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -55,7 +55,7 @@ import { router, type Href } from "expo-router";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { api, MAX_FILE_SIZE } from "@/data/api";
+import { api } from "@/data/api";
 import { useMentionDraftStore } from "@/data/stores/mention-draft-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { composerActions } from "@/lib/composer-actions";
@@ -379,13 +379,6 @@ export function MessageComposer({
     if (picker.canceled) return;
     const picked = picker.assets[0];
     if (!picked) return;
-    if (picked.fileSize != null && picked.fileSize > MAX_FILE_SIZE) {
-      Alert.alert(
-        t("composer.file_too_large_title"),
-        t("composer.file_too_large_message"),
-      );
-      return;
-    }
     const filename = picked.fileName ?? `image-${Date.now()}.jpg`;
     const mimeType = picked.mimeType ?? "image/jpeg";
     const localId = makeLocalId();
@@ -405,7 +398,7 @@ export function MessageComposer({
       name: filename,
       type: mimeType,
     });
-  }, [startUpload, t]);
+  }, [startUpload]);
 
   const onFilePress = useCallback(async () => {
     const picker = await DocumentPicker.getDocumentAsync({
@@ -415,13 +408,6 @@ export function MessageComposer({
     if (picker.canceled) return;
     const picked = picker.assets[0];
     if (!picked) return;
-    if (picked.size != null && picked.size > MAX_FILE_SIZE) {
-      Alert.alert(
-        t("composer.file_too_large_title"),
-        t("composer.file_too_large_message"),
-      );
-      return;
-    }
     const mimeType = picked.mimeType ?? "application/octet-stream";
     const localId = makeLocalId();
     setAttachments((prev) => [
@@ -440,7 +426,7 @@ export function MessageComposer({
       name: picked.name,
       type: mimeType,
     });
-  }, [startUpload, t]);
+  }, [startUpload]);
 
   const onRemoveAttachment = useCallback((localId: string) => {
     setAttachments((prev) => prev.filter((it) => it.localId !== localId));

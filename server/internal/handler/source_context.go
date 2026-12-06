@@ -27,7 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-type sourceContextStreamUploader interface {
+type streamUploader interface {
 	UploadStream(ctx context.Context, key string, reader io.Reader, sizeBytes int64, contentType string, filename string) (string, error)
 }
 
@@ -648,7 +648,7 @@ func (h *Handler) cloneSourceContext(ctx context.Context, workspaceID, userID, c
 		capture, err := service.PrepareSourceContextCapture(build, contextID, workspaceID, userID, time.Now(), nil)
 		return capture, nil, err
 	}
-	uploader, ok := h.Storage.(sourceContextStreamUploader)
+	uploader, ok := h.Storage.(streamUploader)
 	if h.Storage == nil || !ok {
 		return service.SourceContextCapture{}, nil, errors.New("storage does not support streaming upload")
 	}

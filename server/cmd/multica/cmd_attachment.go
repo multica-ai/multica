@@ -157,12 +157,6 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 		filename = args[0]
 	}
 
-	// Download the file content.
-	data, err := client.DownloadFile(ctx, downloadURL)
-	if err != nil {
-		return fmt.Errorf("download file: %w", err)
-	}
-
 	// Write to the output directory, creating it if needed so `-o` works
 	// against a directory that does not exist yet (the help example's
 	// `-o ./attachments` in a clean workdir).
@@ -174,7 +168,19 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	}
 	destPath := filepath.Join(outputDir, filename)
 
-	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(destPath), ".multica-download-*")
+	if err != nil {
+		return fmt.Errorf("create download file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if err := client.DownloadFileTo(ctx, downloadURL, tmp); err != nil {
+		tmp.Close()
+		return fmt.Errorf("download file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close download file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), destPath); err != nil {
 		return fmt.Errorf("write file: %w", err)
 	}
 

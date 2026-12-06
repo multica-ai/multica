@@ -408,14 +408,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 
 	workspaceID := h.resolveWorkspaceID(r)
 
-	err := parseUploadForm(w, r)
+	err := parseUploadForm(r)
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
 	if err != nil {
 		var sizeErr *http.MaxBytesError
 		if errors.As(err, &sizeErr) {
-			writeError(w, http.StatusRequestEntityTooLarge, "file exceeds the 100 MiB upload limit")
+			writeError(w, http.StatusRequestEntityTooLarge, "upload request exceeds the server limit")
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid multipart form")
 		}
@@ -447,9 +447,9 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := io.ReadAll(file)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to read file")
+	uploader, ok := h.Storage.(streamUploader)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "storage cannot stream uploads")
 		return
 	}
 
@@ -485,7 +485,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			UploaderID:   parseUUID(uploaderID),
 			Filename:     header.Filename,
 			ContentType:  contentType,
-			SizeBytes:    int64(len(data)),
+			SizeBytes:    header.Size,
 		}
 
 		if issueID := r.FormValue("issue_id"); issueID != "" {
@@ -613,11 +613,20 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if dimensions, ok := imagemetadata.Dimensions(data); ok {
+		// Read only the header for optional display metadata.
+		var imageHeader []byte
+		if strings.HasPrefix(http.DetectContentType(buf[:n]), "image/") {
+			imageHeader, err = io.ReadAll(io.NewSectionReader(file, 0, 1<<20))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "failed to read image header")
+				return
+			}
+		}
+		if dimensions, ok := imagemetadata.Dimensions(imageHeader); ok {
 			params.Width = pgtype.Int4{Int32: dimensions.Width, Valid: true}
 			params.Height = pgtype.Int4{Int32: dimensions.Height, Valid: true}
 		}
-		link, err := h.Storage.Upload(r.Context(), key, data, contentType, header.Filename)
+		link, err := uploader.UploadStream(r.Context(), key, file, header.Size, contentType, header.Filename)
 		if err != nil {
 			if writeRequestCancellation(w, r, err) {
 				return
@@ -702,7 +711,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// No workspace context (e.g. avatar upload) — upload directly.
-	link, err := h.Storage.Upload(r.Context(), key, data, contentType, header.Filename)
+	link, err := uploader.UploadStream(r.Context(), key, file, header.Size, contentType, header.Filename)
 	if err != nil {
 		if writeRequestCancellation(w, r, err) {
 			return

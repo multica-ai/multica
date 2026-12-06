@@ -21,7 +21,7 @@ import { Alert } from "react-native";
 import { isStorageLimitReached } from "@/lib/upload-error";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { api, MAX_FILE_SIZE, type FileAsset } from "@/data/api";
+import { api, type FileAsset } from "@/data/api";
 import { useT } from "@/lib/i18n";
 
 export interface FileAttachResult {
@@ -53,13 +53,6 @@ export function useFileAttach() {
       asset: PickedAsset,
       ctx?: UploadContext,
     ): Promise<FileAttachResult | null> => {
-      if (asset.size != null && asset.size > MAX_FILE_SIZE) {
-        Alert.alert(
-          t("upload.file_too_large_title"),
-          t("upload.file_too_large_message"),
-        );
-        return null;
-      }
       setUploading(true);
       try {
         const attachment = await api.uploadFile(asset, ctx);

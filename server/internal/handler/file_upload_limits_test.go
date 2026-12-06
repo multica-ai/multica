@@ -23,13 +23,9 @@ func TestParseUploadFormSizeLimits(t *testing.T) {
 		name         string
 		size         int64
 		metadataSize int
-		wantLimit    int64
 	}{
 		{name: "above Next proxy default", size: 11 << 20},
-		{name: "below file limit", size: maxUploadSize - 1},
-		{name: "exact file limit with metadata", size: maxUploadSize, metadataSize: 1024},
-		{name: "one byte above file limit", size: maxUploadSize + 1, wantLimit: maxUploadSize},
-		{name: "request body limit", size: maxUploadSize, metadataSize: 2 << 20, wantLimit: maxUploadBodySize},
+		{name: "former limit exceeded", size: (100 << 20) + 1, metadataSize: 1024},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var envelope bytes.Buffer
@@ -47,16 +43,9 @@ func TestParseUploadFormSizeLimits(t *testing.T) {
 			body := io.MultiReader(bytes.NewReader(envelope.Bytes()[:prefixLen]), io.LimitReader(uploadZeroReader{}, tc.size), bytes.NewReader(envelope.Bytes()[prefixLen:]))
 			req := httptest.NewRequest(http.MethodPost, "/api/upload-file", body)
 			req.Header.Set("Content-Type", writer.FormDataContentType())
-			err := parseUploadForm(httptest.NewRecorder(), req)
+			err := parseUploadForm(req)
 			if req.MultipartForm != nil {
 				defer req.MultipartForm.RemoveAll()
-			}
-			if tc.wantLimit != 0 {
-				var limitErr *http.MaxBytesError
-				if !errors.As(err, &limitErr) || limitErr.Limit != tc.wantLimit {
-					t.Fatalf("error = %v, want MaxBytesError with limit %d", err, tc.wantLimit)
-				}
-				return
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -79,7 +68,7 @@ func TestParseUploadFormSizeLimits(t *testing.T) {
 func TestParseUploadFormMalformed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/upload-file", strings.NewReader("broken multipart"))
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=test")
-	err := parseUploadForm(httptest.NewRecorder(), req)
+	err := parseUploadForm(req)
 	var limitErr *http.MaxBytesError
 	if err == nil || errors.As(err, &limitErr) {
 		t.Fatalf("expected a malformed multipart error, got %v", err)
