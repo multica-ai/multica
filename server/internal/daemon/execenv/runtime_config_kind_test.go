@@ -76,20 +76,29 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
-// TestBuildMetaSkillContentTeachesIssueSearch pins that issue and chat briefs
-// both say when to search instead of list, and how to treat cancelled issues.
+// TestBuildMetaSkillContentTeachesIssueSearch pins that every brief that can
+// cite an issue says to search by topic and how to treat cancelled issues, in
+// a rules segment: Antigravity writes those as always-on rule files and loads
+// the Available Commands reference only on demand.
 func TestBuildMetaSkillContentTeachesIssueSearch(t *testing.T) {
 	t.Parallel()
 
 	fixtures := map[string]TaskContextForEnv{
-		"issue": {IssueID: "issue-1"},
-		"chat":  {ChatSessionID: "chat-1"},
+		"issue":       {IssueID: "issue-1"},
+		"doc-comment": {DocID: "doc-1"},
+		"chat":        {ChatSessionID: "chat-1"},
 	}
 	for name, ctx := range fixtures {
-		out := buildMetaSkillContent("claude", ctx)
+		_, segments := buildMetaSkillSegments("antigravity", ctx)
+		var rules strings.Builder
+		for _, segment := range segments {
+			if segment.kind == briefSegmentRules {
+				rules.WriteString(segment.text)
+			}
+		}
 		for _, want := range []string{"`multica issue search <query>", cancelledIssueReferenceRule} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%s brief is missing %q\n---\n%s", name, want, out)
+			if !strings.Contains(rules.String(), want) {
+				t.Errorf("%s brief rules segments are missing %q\n---\n%s", name, want, rules.String())
 			}
 		}
 	}

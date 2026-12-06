@@ -342,15 +342,20 @@ const sharedStashRule = "Managed checkouts of one repo share a single `git stash
 // leaves the original's duplicates list empty.
 const duplicateOfCommandLine = "- `multica issue status <id> cancelled --duplicate-of <original>` — mark a duplicate so the original lists it; a plain cancel leaves no link.\n"
 
-// cancelledIssueReferenceRule is shared by the issue and chat briefs: both can
-// surface cancelled issues through `issue get` or `--include-closed`, and an
+// cancelledIssueReferenceRule is shared by every brief that can cite an issue:
+// `issue get` and `--include-closed` still surface cancelled issues, and an
 // agent that cites one as related work presents abandoned work as live.
 const cancelledIssueReferenceRule = "A cancelled issue is abandoned work: do not cite it as live, related or delivered work, and when you do mention one, say it was cancelled."
+
+// issueReferenceRule rides in ## Mentions rather than ## Available Commands:
+// Antigravity loads the command reference only on demand, so a rule there
+// never reaches its always-on rules (MUL-10466).
+const issueReferenceRule = "Before citing an issue as related or earlier work, find it by topic with `multica issue search <query>` and check its `status`. " + cancelledIssueReferenceRule + "\n\n"
 
 // issueSearchCommandLine says when to search rather than list: without it the
 // brief taught no topic lookup, so agents paged through `issue list` and
 // picked up cancelled issues as related work.
-const issueSearchCommandLine = "- `multica issue search <query> [--include-closed] [--project <id>] --output json` — find issues by topic in titles, descriptions and comments. Use it before creating an issue, to check that one does not already exist, and when looking for related or earlier work; use `issue list` to filter by status, assignee or project. Search leaves out done and cancelled issues unless you pass `--include-closed`; `issue list` hides cancelled ones unless you pass `--include-closed` or `--status`. " + cancelledIssueReferenceRule + "\n"
+const issueSearchCommandLine = "- `multica issue search <query> [--include-closed] [--project <id>] --output json` — find issues by topic in titles, descriptions and comments. Use it before creating an issue, to check that one does not already exist, and when looking for related or earlier work; use `issue list` to filter by status, assignee or project. Search leaves out done and cancelled issues unless you pass `--include-closed`; `issue list` hides cancelled ones unless you pass `--include-closed` or `--status`.\n"
 
 // briefStatusCategoryOrder groups the briefing catalog by internal lifecycle,
 // matching ListIssueStatusEntries. User-facing columns still use status keys.
@@ -984,6 +989,7 @@ func writeMentions(b *strings.Builder, docsEnabled bool) {
 	// notified are the discussion's earlier writers (NotifyDocComment). The
 	// cost asymmetry line is what breaks the ambiguous middle.
 	b.WriteString("A mention pulls someone into work they are not doing yet: escalate to a human owner, hand another agent a concrete new sub-task, loop someone in because the user asked. It is not needed merely to notify — followers already see your comment, and completion notifications are platform-owned. Nor is it how a name is written — crediting a decision or citing someone's earlier point is prose about them, not work for them; the link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent enqueues a paid run whose only possible reply is another courtesy; a missed mention costs one follow-up ask, a stray one costs a run. Silence ends conversations.\n\n")
+	b.WriteString(issueReferenceRule)
 }
 
 // writeAttachments emits the Attachments pointer.
