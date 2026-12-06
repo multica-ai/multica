@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -893,23 +892,9 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	version, _ := detectCLIVersion(metadataCtx, runtimeCmd)
 	parsed, versionErr := parseSemver(version)
 	var models []Model
-	if versionErr == nil && parsed.Major >= 2 {
-		// Use a private server so profile environment and cwd are inherited and
-		// discovery does not start a resident service. An explicitly selected
-		// server in the runtime prefix must still win.
-		if directory, err := os.Getwd(); err == nil {
-			query := url.Values{"location[directory]": {directory}}
-			args := []string{"api", "GET", "/api/model?" + query.Encode()}
-			server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
-			if server == "" && !standalone {
-				args = append(args, "--standalone")
-			}
-			cmd := runtimeCmd.exec(metadataCtx, args...)
-			hideAgentWindow(cmd)
-			if out, err := outputOwned(cmd, runtimeCmd.logger); err == nil {
-				models = parseOpenCodeV2Models(out)
-			}
-		}
+	isV2 := versionErr == nil && parsed.Major >= 2
+	if isV2 {
+		models = discoverOpenCodeV2Metadata(metadataCtx, runtimeCmd)
 	} else {
 		cmd := runtimeCmd.exec(metadataCtx, "models", "--verbose")
 		hideAgentWindow(cmd)
@@ -926,16 +911,20 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	// A timed-out metadata probe must not expire the plain listing.
 	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
 	defer cancelFallback()
-	cmd := runtimeCmd.exec(fallbackCtx, "models")
+	args := []string{"models"}
+	if isV2 {
+		args = opencodeDiscoveryConnectionArgs(runtimeCmd, args)
+	}
+	cmd := runtimeCmd.exec(fallbackCtx, args...)
 	hideAgentWindow(cmd)
 	out, _ := outputOwned(cmd, runtimeCmd.logger)
 	models = parseOpenCodeModels(string(out))
 	if len(models) == 0 {
-		return Catalog{Models: []Model{}}, nil
+		return Catalog{Models: []Model{}, Fallback: isV2 || metadataTimedOut}, nil
 	}
-	// After a timeout, the plain IDs can populate the picker but cannot
-	// validate saved variants or replace an existing complete catalog.
-	return Catalog{Models: models, Fallback: metadataTimedOut}, nil
+	// V2 plain IDs never describe capabilities, regardless of whether the
+	// metadata probe timed out, failed, or returned an empty snapshot.
+	return Catalog{Models: models, Fallback: isV2 || metadataTimedOut}, nil
 }
 
 // OpenCode 2.x GET /api/model returns Location.response(Model.Info[]): an

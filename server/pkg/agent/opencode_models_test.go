@@ -3,13 +3,19 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -26,9 +32,12 @@ func TestDiscoverOpenCodeV2Models(t *testing.T) {
 	}
 	fake := filepath.Join(t.TempDir(), "opencode")
 	writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = --server ] && shift 2
 case "$1" in
  --version) echo 'opencode v2.0.32' ;;
- api) cat <<'JSON'
+ api)
+ case "$3" in /api/plugin*) echo '{"data":[{"state":{"status":"active"}}]}'; exit 0 ;; esac
+ cat <<'JSON'
 %s
 JSON
  ;;
@@ -42,7 +51,7 @@ JSON
  *) exit 1 ;;
 esac
 `, fixture)))
-	catalog, err := ListModels(t.Context(), "opencode", Command{Path: fake})
+	catalog, err := ListModels(t.Context(), "opencode", NewCommand(fake, []string{"--server", "http://selected.invalid"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +150,7 @@ func TestDiscoverOpenCodeModelContractsAndFallback(t *testing.T) {
 		{"unknown version keeps v1", "nightly", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"version probe fails keeps v1", "", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"v1 partial output", "1.18.31", "", "1", "partial", "--version\nmodels --verbose\n", true},
-		{"v2 malformed", "opencode v2.0.32", "{broken", "0", "", "--version\napi\nmodels\n", false},
-		{"v2 empty", "opencode v2.0.32", `{"location":{"directory":"/tmp"},"data":[]}`, "0", "", "--version\napi\nmodels\n", false},
-		{"v2 failure", "opencode v2.0.32", `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`, "1", "", "--version\napi\nmodels\n", false},
+		{"v2 server failure", "opencode v2.4.3", "", "1", "", "--version\nmodels --standalone\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -183,6 +190,15 @@ esac
 				(models[0].Thinking != nil) != tc.wantThinking {
 				t.Fatalf("models = %+v, err = %v", models, err)
 			}
+			if strings.HasPrefix(tc.name, "v2 ") && !catalog.Fallback {
+				t.Fatal("metadata failure returned authoritative IDs; saved thinking levels would be dropped")
+			}
+			if strings.HasPrefix(tc.name, "v2 ") {
+				_, err := CheckThinkingLevelWith(func() (Catalog, error) { return catalog, nil }, "opencode", "p/m", "max")
+				if !errors.Is(err, errUnverifiedCatalog) {
+					t.Fatalf("saved selection was treated as unsupported: %v", err)
+				}
+			}
 			raw, err := os.ReadFile(trace)
 			if err != nil || string(raw) != tc.wantCalls {
 				t.Fatalf("calls = %q, want %q (err=%v)", raw, tc.wantCalls, err)
@@ -195,7 +211,7 @@ func TestDiscoverOpenCodeV2ModelsPreservesProfileAndLocation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture")
 	}
-	for _, connection := range [][]string{nil, {"--server", "http://localhost:4567"}, {"--server=http://localhost:4567"}, {"--standalone"}} {
+	for _, connection := range [][]string{{"--server", "http://localhost:4567"}, {"--server=http://localhost:4567"}} {
 		t.Run(strings.Join(connection, " "), func(t *testing.T) {
 			dir := t.TempDir()
 			trace := filepath.Join(dir, "trace")
@@ -212,6 +228,7 @@ esac
 [ "$OPENCODE_TEST_PROFILE" = profile-environment ] || exit 1
 if [ "$1" = "--version" ]; then echo 'opencode v2.0.32'; exit 0; fi
 [ "$1" = api ] || exit 1
+case "$3" in /api/plugin*) echo '{"data":[{"state":{"status":"active"}}]}'; exit 0 ;; esac
 printf '%s\n' "$@" > "$OPENCODE_TEST_TRACE"
 echo '{"location":{"directory":"/unused"},"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}'
 `))
@@ -248,7 +265,7 @@ func TestDiscoverOpenCodeV2ModelsDeadline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture")
 	}
-	for _, hangAt := range []string{"version", "api"} {
+	for _, hangAt := range []string{"version", "server"} {
 		t.Run(hangAt, func(t *testing.T) {
 			fake := filepath.Join(t.TempDir(), "opencode")
 			writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
@@ -294,5 +311,190 @@ echo 'p/m'
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("canceled discovery started a subprocess or marker check failed: %v", err)
+	}
+}
+
+// FIXME(test-integration): Exercises CLI ownership, delayed HTTP metadata and
+// saved-value validation together; a parser-only test cannot catch this regression.
+func TestDiscoverOpenCodeV2ColdPlugins(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	for _, standalone := range []bool{false, true} {
+		t.Run(fmt.Sprint(standalone), func(t *testing.T) {
+			dir := t.TempDir()
+			var requests, plugins atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("location[directory]") != dir {
+					t.Errorf("wrong location: %s", r.URL)
+					w.WriteHeader(400)
+					return
+				}
+				user, pass, ok := r.BasicAuth()
+				if !ok || user != "opencode" || len(pass) != 64 {
+					t.Error("missing private credential")
+					w.WriteHeader(401)
+					return
+				}
+				if r.URL.Path == "/api/plugin" {
+					if plugins.Add(1) == 1 {
+						fmt.Fprint(w, `{"data":[]}`)
+						return
+					}
+					fmt.Fprint(w, `{"data":[{"state":{"status":"active"}}]}`)
+					return
+				}
+				switch requests.Add(1) {
+				case 1:
+					fmt.Fprint(w, `{"data":[]}`)
+				case 2:
+					w.WriteHeader(503)
+				default:
+					fmt.Fprint(w, `{"data":[{"providerID":"fixture","id":"reasoner","variants":[{"id":"low"},{"id":"medium"},{"id":"high"},{"id":"max"}]},{"providerID":"fixture","id":"plain","variants":[]}]}`)
+				}
+			}))
+			defer server.Close()
+			fake := filepath.Join(dir, "opencode")
+			writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = profile ] && [ "$2" = isolated ] || exit 1
+shift 2
+[ "$1" = --standalone ] && shift
+case "$1" in
+--version) echo 'opencode v2.4.3' ;;
+api) echo '{"data":[]}' ;;
+serve)
+ [ "$PWD" = '%s' ] || exit 1
+ echo started >> '%s/starts'
+ echo '{"url":"%s"}'
+ cat >/dev/null
+ echo closed > '%s/closed'
+ ;;
+models) echo fixture/reasoner ;;
+*) exit 1 ;;
+esac
+`, dir, dir, server.URL, dir)))
+			prefix := []string{"profile", "isolated"}
+			if standalone {
+				prefix = append(prefix, "--standalone")
+			}
+			command := NewCommand(fake, prefix)
+			command.probeDir = dir
+			catalog, err := discoverOpenCodeModelsWithin(t.Context(), command, 3*time.Second)
+			if err != nil || !catalog.Verified() || len(catalog.Models) != 2 || catalog.Models[0].Thinking == nil {
+				t.Fatalf("cold plugin variants lost: %+v, %v", catalog, err)
+			}
+			levels := catalog.Models[0].Thinking.SupportedLevels
+			values := make([]string, 0, len(levels))
+			for _, level := range levels {
+				values = append(values, level.Value)
+			}
+			if !reflect.DeepEqual(values, []string{"low", "medium", "high", "max"}) || catalog.Models[1].Thinking != nil {
+				t.Fatalf("wrong capabilities: %+v", catalog.Models)
+			}
+			for _, name := range []string{"starts", "closed"} {
+				raw, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || strings.Count(string(raw), "\n") != 1 {
+					t.Fatalf("service lease %s: %q, %v", name, raw, err)
+				}
+			}
+			if !reflect.DeepEqual(command.Prefix, prefix) {
+				t.Fatal("runtime prefix mutated")
+			}
+		})
+	}
+}
+
+// FIXME(test-integration): CLI fixture verifies retry identity and bounded failure.
+func TestDiscoverOpenCodeV2ExplicitServerRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "wrapper")
+	writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = profile ] && [ "$2" = isolated ] || exit 1
+shift 2
+[ "$1" = --server ] && [ "$2" = http://selected.invalid ] || exit 1
+shift 2
+case "$1" in
+--version) echo 'opencode v2.4.3' ;;
+api)
+ case "$3" in /api/plugin*) echo '{"data":[{"state":{"status":"active"}}]}'; exit 0 ;; esac
+ if [ ! -e '%s/ready' ]; then touch '%s/ready'; echo '{"data":[]}'; else echo '{"data":[{"providerID":"p","id":"m","variants":[{"id":"max"}]}]}'; fi ;;
+*) exit 1 ;;
+esac
+`, dir, dir)))
+	catalog, err := discoverOpenCodeModelsWithin(t.Context(), NewCommand(fake, []string{"profile", "isolated", "--server", "http://selected.invalid"}), 2*time.Second)
+	if err != nil || !catalog.Verified() || catalog.Models[0].Thinking == nil {
+		t.Fatalf("selected server lost: %+v, %v", catalog, err)
+	}
+}
+
+// FIXME(test-integration): A private service must not survive the probe deadline.
+func TestDiscoverOpenCodeV2PrivateDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	dir := t.TempDir()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); fmt.Fprint(w, `{"data":[]}`) }))
+	defer server.Close()
+	fake := filepath.Join(dir, "opencode")
+	writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+case "$1" in
+--version) echo 'opencode v2.4.3' ;;
+api) echo '{"data":[]}' ;;
+serve) echo $$ > '%s/pid'; echo '{"url":"%s"}'; cat >/dev/null ;;
+models) echo p/m ;;
+esac
+`, dir, server.URL)))
+	start := time.Now()
+	catalog, err := discoverOpenCodeModelsWithin(t.Context(), Command{Path: fake}, time.Second)
+	if err != nil || !catalog.Fallback || len(catalog.Models) != 1 || requests.Load() == 0 {
+		t.Fatalf("bad incomplete result: %+v, %v requests=%d", catalog, err, requests.Load())
+	}
+	if time.Since(start) > 4*time.Second {
+		t.Fatal("private service exceeded deadline")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := os.FindProcess(pid)
+	if err == nil && process.Signal(syscall.Signal(0)) == nil {
+		t.Fatalf("private service %d survived discovery", pid)
+	}
+
+}
+
+func TestPollOpenCodeModelsRejectsIncompleteMetadata(t *testing.T) {
+	for _, tc := range []struct{ name, plugins, models string }{
+		{"empty plugins", `{"data":[]}`, ``},
+		{"failed plugin", `{"data":[{"state":{"status":"failed"}}]}`, ``},
+		{"malformed plugins", `not-json`, ``},
+		{"malformed models", `{"data":[{"state":{"status":"active"}}]}`, `{broken`},
+		{"empty models", `{"data":[{"state":{"status":"active"}}]}`, `{"data":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := pollOpenCodeModels(ctx, "location%5Bdirectory%5D=test", func(path string) ([]byte, error) {
+				if strings.HasPrefix(path, "/api/plugin?") {
+					if tc.models == "" {
+						cancel()
+					}
+					return []byte(tc.plugins), nil
+				}
+				cancel()
+				return []byte(tc.models), nil
+			})
+			if len(result) != 0 {
+				t.Fatalf("incomplete metadata became authoritative: %+v", result)
+			}
+		})
 	}
 }
