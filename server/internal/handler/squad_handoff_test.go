@@ -166,6 +166,19 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 		}
 	})
 
+	t.Run("a handoff whose named member cannot run goes back to the leader", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.memberB)
+		f.postAsMemberA(t, handoffMention("agent", "Reviewer", f.memberB)+" please review the PR")
+		if f.queuedTasks(t, f.memberB) != 0 || f.queuedTasks(t, f.leaderID) != 1 {
+			t.Fatal("a handoff no named member can take must reach the leader")
+		}
+		got := f.handoffs(t)
+		if len(got) != 1 || got[0]["kind"] != "leader" || got[0]["to_id"] != f.leaderID || got[0]["reason"] != "" {
+			t.Fatalf("handoff records = %+v", got)
+		}
+	})
+
 	t.Run("mentioning the leader is recorded and ends the round", func(t *testing.T) {
 		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
 		f.seedMemberHandoff(t, f.memberA, f.memberB)
