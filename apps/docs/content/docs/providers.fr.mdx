@@ -1,12 +1,12 @@
 ---
 title: "Comparatif des outils de codage IA"
-description: "Les 31 outils de codage IA pris en charge par Multica, dont Claude Code, Codex, Cursor et Copilot, et leurs différences en matière de détection, de modèles, de MCP, de sessions, de réorientation et de skills."
+description: "Les 32 outils de codage IA pris en charge par Multica, dont Claude Code, Codex, Cursor et Copilot, et leurs différences en matière de détection, de modèles, de MCP, de sessions, de réorientation et de skills."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica prend en charge 31 outils de codage IA. Il ne remplace pas l'outil que vous utilisez : un runtime invoque l'outil déjà installé et connecté sur l'ordinateur, puis renvoie la progression et les résultats dans la tâche. Si vous utilisez déjà l'un de ces outils, vous pouvez généralement le garder. Si vous n'avez pas encore choisi, regardez quatre points :
+Multica prend en charge 32 outils de codage IA. Il ne remplace pas l'outil que vous utilisez : un runtime invoque l'outil déjà installé et connecté sur l'ordinateur, puis renvoie la progression et les résultats dans la tâche. Si vous utilisez déjà l'un de ces outils, vous pouvez généralement le garder. Si vous n'avez pas encore choisi, regardez quatre points :
 
 - s'il est déjà installé sur l'ordinateur ;
 - quels modèles votre compte peut utiliser ;
@@ -37,6 +37,7 @@ Les étapes d'installation se trouvent dans [Installer les outils de codage IA](
 | MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
+| Doubao | `doubao` | ✓ | ✓ | ✓ | `.doubao/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
 | OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
 | Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
@@ -63,6 +64,7 @@ Pour Amp, le champ du modèle sélectionne un **mode** Amp, comme `high`, et non
 
 Amp exige aussi `AMP_API_KEY` dans l’environnement du daemon ou de l’agent ; une connexion interactive enregistrée ne suffit pas.
 
+Le serveur ACP de Doubao n'annonce que le transport MCP stdio ; les entrées de serveur HTTP/SSE ne lui sont donc pas transmises.
 « MCP géré par Multica » signifie que vous pouvez définir des serveurs MCP dans la configuration de l'agent et que Multica les transmet à l'outil avant une exécution. Cette colonne indique seulement si Multica peut s'en charger, pas si l'outil dispose d'autres moyens de configurer MCP.
 
 Pour les outils marqués — dans « Modèle choisi dans Multica », le modèle se choisit dans la configuration propre à l'outil ; voir [Sources des modèles](#sources-des-modèles).
