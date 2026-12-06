@@ -13,7 +13,7 @@
     "tool_returned": "已收到工具结果",
     "drafting": "正在撰写回复…",
     "commands": "已运行 {{count}} 条命令",
-    "commands_running": "运行中 · {{n}} 条命令",
+    "commands_running": "正在运行 {{n}} 条命令",
     "command_success": "{{n}} 成功",
     "command_failed": "{{n}} 失败",
     "command_interrupted": "{{n}} 中断",

@@ -138,7 +138,10 @@ describe("InlineCommentRun", () => {
     result("first", JSON.stringify({ success: { exitCode: 0, stdout: "build finished" } }));
     flush();
     fireEvent.click(summary);
-    expect((await screen.findByText("Succeeded")).closest("summary")).toHaveTextContent("pnpm build");
+    const line = (await screen.findByText("Exit code 0")).closest("summary")!;
+    expect(line).toHaveTextContent("pnpm build");
+    fireEvent.click(line);
+    expect(await screen.findByText("build finished")).toBeVisible();
     fireEvent.click(summary);
     expect(summary).toHaveTextContent("Running · 2");
     expect(summary).toHaveTextContent("pnpm test");
@@ -156,7 +159,7 @@ describe("InlineCommentRun", () => {
     expect(settled).not.toHaveTextContent(/unknown/i);
     expect(settled).not.toHaveTextContent("pnpm dev");
     fireEvent.click(settled);
-    expect((await screen.findByText("pnpm dev")).closest("summary")).toHaveTextContent("Interrupted");
+    expect((await screen.findByText("pnpm dev")).parentElement).toHaveTextContent("Interrupted");
   });
 
   it("expands the finished run from its elapsed time and loads its activity on demand", async () => {
@@ -170,7 +173,7 @@ describe("InlineCommentRun", () => {
     expect(summary).not.toHaveTextContent(/succeeded|failed|unknown/i);
     fireEvent.click(summary);
     const command = await screen.findByText("pnpm test");
-    expect(command.closest("summary")).not.toHaveTextContent(/succeeded|failed|unknown/i);
+    expect(command.parentElement).not.toHaveTextContent(/succeeded|failed|unknown/i);
     expect(command).toBeVisible();
   });
 

@@ -1872,7 +1872,7 @@ describe("IssueDetail (shared)", () => {
     if (logButton.getAttribute("aria-expanded") !== "true") fireEvent.click(logButton);
     const batch = (await within(replyRow as HTMLElement).findByText("Commands run · 1")).closest("details")!;
     if (!batch.open) fireEvent.click(batch.querySelector("summary")!);
-    await within(batch).findByText("pnpm test", { selector: "summary code" });
+    await within(batch).findByText("pnpm test", { selector: "code" });
     expect(body).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(replyRow.querySelector("[data-comment-footer]")).toHaveAttribute("data-latest");

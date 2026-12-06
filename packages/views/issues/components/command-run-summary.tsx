@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight, Terminal } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { formatStepDuration, type TraceCallStep } from "../../common/task-transcript/build-steps";
 import { redactSecrets } from "../../common/task-transcript/redact";
@@ -16,25 +16,34 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-// Cursor stores the typed shell result envelope, including its exit code.
-// Other providers can return arbitrary stdout, including JSON written by a command.
-function commandOutcome(step: TraceCallStep, active: boolean, cancelled: boolean): Outcome {
-  if (!step.result) return cancelled ? "interrupted" : active ? "pending" : "unknown";
-  if (step.tool !== "shell") return "unknown";
+interface CommandResult {
+  outcome: Outcome;
+  exitCode?: number;
+  output: string;
+}
+
+// Only the shell adapter uses the Cursor envelope. JSON from other commands is stdout.
+function commandResult(step: TraceCallStep, active: boolean, cancelled: boolean): CommandResult {
+  if (!step.result) return { outcome: cancelled ? "interrupted" : active ? "pending" : "unknown", output: "" };
   const output = unwrapToolOutput(step.result.output ?? "");
-  if (output.trimStart().startsWith("{")) {
+  if (step.tool === "shell" && output.trimStart().startsWith("{")) {
     try {
       const envelope: unknown = JSON.parse(output);
       if (record(envelope) && envelope.isBackground !== true) {
         const result = envelope.success;
-        if (record(result) && Number.isInteger(result.exitCode)) {
-          return result.exitCode === 0 && !result.signal ? "success" : "failed";
+        if (record(result) && typeof result.exitCode === "number" && Number.isSafeInteger(result.exitCode)) {
+          const streams = [result.stdout, result.stderr].filter((value): value is string => typeof value === "string");
+          return {
+            outcome: result.exitCode === 0 && !result.signal ? "success" : "failed",
+            exitCode: result.exitCode,
+            output: streams.length ? streams.filter(Boolean).join("\n") : output,
+          };
         }
-        if (record(envelope.failure)) return "failed";
+        if (record(envelope.failure)) return { outcome: "failed", output };
       }
     } catch { /* Older and truncated records may only have plain output. */ }
   }
-  return "unknown";
+  return { outcome: "unknown", output };
 }
 
 export function CommandRunSummary({ steps, active, trailing, cancelled, now, formatText }: {
@@ -46,13 +55,15 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
   formatText: (value: string) => string;
 }) {
   const { t } = useT("issues");
+  const locale = useLocale();
+  const milliseconds = useMemo(() => new Intl.NumberFormat(locale, { style: "unit", unit: "millisecond", unitDisplay: "short" }), [locale]);
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(12);
   const rows = useMemo(() => steps.map(step => {
     const input = step.call?.input;
     const key = commandInputKey(input);
     const command = key ? input?.[key] : step.tool;
-    return { step, command: redactSecrets(formatText(String(command))), outcome: commandOutcome(step, active, cancelled) };
+    return { step, command: redactSecrets(formatText(String(command))), ...commandResult(step, active, cancelled) };
   }), [steps, active, cancelled, formatText]);
   const counts = { success: 0, failed: 0, interrupted: 0, unknown: 0, pending: 0 };
   for (const row of rows) counts[row.outcome]++;
@@ -77,7 +88,7 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
         {live ? t(($) => $.inline_run.commands_running, { n: rows.length }) : t(($) => $.inline_run.commands, { count: rows.length })}
       </span>
       {totals && <span title={totals} className="min-w-0 truncate text-caption tabular-nums">· {totals}</span>}
-      {live && <span className="min-w-0 flex-1 truncate font-mono text-caption" title={latest.command}>
+      {live && <span className="min-w-0 flex-1 truncate text-label" title={latest.command}>
         {latest.command}
       </span>}
       {elapsed && <span className="shrink-0 text-caption tabular-nums">{elapsed}</span>}
@@ -87,17 +98,34 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
       {rows.length > limit && <button type="button" className="py-1 text-caption" onClick={() => setLimit(limit + 12)}>
         {t(($) => $.inline_run.show_earlier, { count: rows.length - limit })}
       </button>}
-      {rows.slice(-limit).map(({ step, command, outcome }) => <details key={step.seq}>
-        <summary className="flex min-w-0 cursor-pointer items-start gap-2 py-1">
-          <code className="min-w-0 flex-1 break-all text-caption">{command}</code>
-          {step.durationMs !== undefined && <span className="shrink-0 text-caption">{formatStepDuration(step.durationMs)}</span>}
-          {labels[outcome] && <span className={cn("shrink-0 text-caption", outcome === "failed" && "text-destructive")}>{labels[outcome]}</span>}
-        </summary>
-        <div className="min-w-0 space-y-1 overflow-hidden pl-2">
-          {step.call && <StepBody item={step.call} />}
-          {step.result && <StepBody item={step.result} />}
-        </div>
-      </details>)}
+      {rows.slice(-limit).map(({ step, command, outcome, exitCode, output }) => {
+        const duration = step.durationMs;
+        const hasOutput = output.trim().length > 0 || step.result?.output_truncated;
+        const longCommand = command.includes("\n") || command.length > 80;
+        const showInput = longCommand || Object.keys(step.call?.input ?? {}).length > 1;
+        const expandable = hasOutput || showInput;
+        const rowClass = "flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1 text-body";
+        const line = <>
+          <Terminal aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <code className="min-w-0 flex-1 truncate font-sans text-foreground" title={command}>{command}</code>
+          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-caption tabular-nums">
+            {exitCode !== undefined && <span className={cn(outcome === "failed" && "text-destructive")}>{t(($) => $.environments.exit_code, { code: exitCode })}</span>}
+            {(exitCode === undefined || (outcome === "failed" && exitCode === 0)) && labels[outcome] && <span className={cn(outcome === "failed" && "text-destructive")}>{labels[outcome]}</span>}
+            {duration !== undefined && <span>{duration < 1000 ? milliseconds.format(duration) : formatStepDuration(duration)}</span>}
+          </span>
+          {expandable && <ChevronRight aria-hidden className="size-3.5 shrink-0 group-open/command:rotate-90" />}
+        </>;
+        if (!expandable) return <div key={step.seq} className={rowClass}>{line}</div>;
+        return <details key={step.seq} className="group/command min-w-0">
+          <summary className={cn(rowClass, "cursor-pointer list-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden")}>{line}</summary>
+          <div className="my-1 ml-6 space-y-1.5">
+            {showInput && step.call && <div className="max-h-64 overflow-auto rounded-lg border bg-muted/40"><StepBody item={step.call} /></div>}
+            {hasOutput && step.result && <div className="max-h-64 overflow-auto rounded-lg border bg-muted/40">
+              <StepBody item={{ ...step.result, output }} />
+            </div>}
+          </div>
+        </details>;
+      })}
     </div>}
   </details>;
 }
