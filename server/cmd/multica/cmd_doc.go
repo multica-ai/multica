@@ -71,7 +71,8 @@ var docCreateCmd = &cobra.Command{
 		"templates, or living docs a workflow reads by ID. Do not create a doc as a default home for " +
 		"task-scoped research reports, analyses, drafts, or checklists; deliver those on the issue " +
 		"with `multica issue comment add --attachment <name>.md` instead.\n\n" +
-		"Only create a doc when explicitly asked. Check `multica doc list` or `multica doc search` " +
+		"Only create a doc when the user or task instructions (issue, comment, or autopilot prompt) " +
+		"explicitly ask for one. Check `multica doc list` or `multica doc search` " +
 		"first so you do not duplicate an existing doc, and pass --folder when an appropriate folder " +
 		"exists rather than leaving it at the top level.",
 	RunE: runDocCreate,
@@ -178,7 +179,7 @@ var docFolderCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a doc folder",
 	Long: "Create a folder in the workspace knowledge base.\n\n" +
-		"Check `multica doc folder list` first, and only create a new folder when explicitly asked.",
+		"Check `multica doc folder list` first, and only create a new folder when the user or task instructions explicitly ask for one.",
 	RunE: runDocFolderCreate,
 }
 

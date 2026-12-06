@@ -14,10 +14,11 @@ issue: summarize the conclusions in your comment and attach the full Markdown
 via `--attachment <name>.md` so it lands in the issue's Deliverables with
 versioning and full Markdown preview.
 
-- **Create a new doc (`doc create`)** only when the user explicitly asks to
-  create a workspace doc. Run `doc list` or `doc search` first so you do not
-  duplicate an existing doc, and place it in an appropriate folder when one
-  exists rather than dumping it at the top level.
+- **Create a new doc (`doc create`)** only when the user or task instructions
+  (issue, comment, or autopilot prompt) explicitly ask to create a workspace
+  doc. Run `doc list` or `doc search` first so you do not duplicate an existing
+  doc, and place it in an appropriate folder when one exists rather than dumping
+  it at the top level.
 - **Read and maintain existing docs (`doc get`, `doc edit`, `doc update`)**
   whenever a task, comment, or autopilot points to an existing doc.
 

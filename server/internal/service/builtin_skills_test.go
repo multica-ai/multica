@@ -769,7 +769,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"## When to create a doc",
 				"Do not use Docs as a default destination for task output",
 				"`--attachment <name>.md`",
-				"only when the user explicitly asks to\n  create a workspace doc",
+				"only when the user or task instructions\n  (issue, comment, or autopilot prompt) explicitly ask to create a workspace\n  doc",
 				"Moves and folder commands do not take it",
 				"Prefer `doc edit` for a\ntargeted change",
 				"never retry the same body with a newer revision",

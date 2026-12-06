@@ -86,10 +86,10 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", DocsEnabled: enabled})
 		for _, line := range []string{
-			"`multica doc list|search|get|edit|update|history|restore|comment`",
+			"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
 			"mention://doc/<doc-id>",
 			"Workspace Docs are the shared knowledge base (SSOT)",
-			"Only run `multica doc create` when the user explicitly asks to create a doc",
+			"Only run `multica doc create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask to create a doc",
 		} {
 			if got := strings.Contains(out, line); got != enabled {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
@@ -100,6 +100,16 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 		if !strings.Contains(out, "`--attachment <name>.md`") {
 			t.Errorf("DocsEnabled=%v: issue Output section missing Markdown attachment deliverable guidance\n---\n%s", enabled, out)
 		}
+	}
+
+	// Run-only autopilot Output is text-only: its Docs boundary must stay
+	// present without telling the agent to pass --attachment on an issue.
+	apOut := buildMetaSkillContent("claude", TaskContextForEnv{AutopilotRunID: "run-1", DocsEnabled: true})
+	if !strings.Contains(apOut, "Workspace Docs are the shared knowledge base (SSOT)") {
+		t.Errorf("run-only autopilot brief missing Docs SSOT boundary\n---\n%s", apOut)
+	}
+	if strings.Contains(apOut, "deliver those on the issue instead") {
+		t.Errorf("run-only autopilot brief must not suggest issue --attachment delivery\n---\n%s", apOut)
 	}
 }
 
