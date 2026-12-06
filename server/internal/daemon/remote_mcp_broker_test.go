@@ -47,7 +47,7 @@ func TestRemoteMCPProxyFiltersToolsAndInjectsCredential(t *testing.T) {
 	fixture := remotemcptest.NewServer()
 	defer fixture.Close()
 	schema := json.RawMessage(`{"type":"object","properties":{}}`)
-	canonical, err := canonicalRemoteMCPJSON(schema)
+	canonical, err := remotemcp.CanonicalInputSchema(schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestRemoteMCPProxyFiltersToolsAndInjectsCredential(t *testing.T) {
 		t.Fatalf("tools/list did not preserve reviewed description: %s", response.Body.String())
 	}
 
-	writeSchema, err := canonicalRemoteMCPJSON(json.RawMessage(`{
+	writeSchema, err := remotemcp.CanonicalInputSchema(json.RawMessage(`{
 		"type":"object",
 		"required":["value"],
 		"properties":{"value":{"type":"string"}}
@@ -192,7 +192,7 @@ func TestRemoteMCPProviderMatrixAndConfigMerge(t *testing.T) {
 
 func TestRemoteMCPProxyFiltersMultiLineAndNotificationPrefixedSSEToolsList(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","properties":{}}`)
-	canonical, err := canonicalRemoteMCPJSON(schema)
+	canonical, err := remotemcp.CanonicalInputSchema(schema)
 	if err != nil {
 		t.Fatal(err)
 	}

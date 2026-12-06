@@ -258,7 +258,7 @@ func Discover(ctx context.Context, rawEndpoint string, allowedHosts, protocolVer
 			return nil, "", errors.New("remote MCP returned an invalid or duplicate tool name")
 		}
 		seen[tool.Name] = true
-		canonical, err := canonicalJSON(tool.InputSchema)
+		canonical, err := CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, "", fmt.Errorf("tool %q input schema: %w", tool.Name, err)
 		}
@@ -545,7 +545,9 @@ func sameJSONRPCID(a, b json.RawMessage) bool {
 	}
 }
 
-func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
+// CanonicalInputSchema is the one normalization approval digests are computed
+// over; discovery and the daemon broker must share it. Omitted means any object.
+func CanonicalInputSchema(raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{"type":"object"}`)
 	}
@@ -560,7 +562,7 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 func ToolSetDigest(tools []Tool) (string, error) {
 	copyTools := append([]Tool(nil), tools...)
 	for i := range copyTools {
-		canonical, err := canonicalJSON(copyTools[i].InputSchema)
+		canonical, err := CanonicalInputSchema(copyTools[i].InputSchema)
 		if err != nil {
 			return "", fmt.Errorf("tool %q input schema: %w", copyTools[i].Name, err)
 		}

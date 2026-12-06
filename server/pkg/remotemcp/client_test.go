@@ -127,7 +127,7 @@ func TestContainsProtocolVersion(t *testing.T) {
 func TestToolSetDigestIgnoresInputSchemaObjectKeyOrder(t *testing.T) {
 	firstSchema := json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"number"}}}`)
 	secondSchema := json.RawMessage(`{"properties":{"count":{"type":"number"},"query":{"type":"string"}},"type":"object"}`)
-	canonical, err := canonicalJSON(firstSchema)
+	canonical, err := CanonicalInputSchema(firstSchema)
 	if err != nil {
 		t.Fatal(err)
 	}

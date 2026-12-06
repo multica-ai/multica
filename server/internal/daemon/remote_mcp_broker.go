@@ -400,7 +400,7 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	}
 	byName := make(map[string]json.RawMessage, len(tools))
 	for _, tool := range tools {
-		canonical, err := canonicalRemoteMCPJSON(tool.InputSchema)
+		canonical, err := remotemcp.CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -421,18 +421,6 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	result["tools"], _ = json.Marshal(filtered)
 	response["result"], _ = json.Marshal(result)
 	return json.Marshal(response)
-}
-
-func canonicalRemoteMCPJSON(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		raw = json.RawMessage(`{"type":"object"}`)
-	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, err
-	}
-	canonical, err := json.Marshal(value)
-	return json.RawMessage(canonical), err
 }
 
 func writeRemoteMCPError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
