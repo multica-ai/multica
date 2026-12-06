@@ -2,9 +2,9 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Agent, AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime, RuntimeLocalSkillSummary } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
@@ -123,6 +123,7 @@ function renderSkillsTab(
   agentOverrides: Partial<Agent> = {},
   runtime: AgentRuntime | null = null,
   currentUserId: string | null = "user-1",
+  canEdit = true,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -139,6 +140,7 @@ function renderSkillsTab(
           agent={{ ...agent, ...agentOverrides }}
           runtime={runtime}
           currentUserId={currentUserId}
+          canEdit={canEdit}
         />
       </QueryClientProvider>
     </I18nProvider>,
@@ -292,6 +294,164 @@ describe("SkillsTab", () => {
     ).not.toBeChecked();
   });
 
+  describe("inherited skill navigation", () => {
+    function skill(
+      key: string,
+      name: string,
+      description: string,
+      plugin?: string,
+    ): RuntimeLocalSkillSummary {
+      return {
+        key,
+        name,
+        description,
+        plugin,
+        provider: "codex",
+        root: plugin ? "plugin" : "provider",
+        source_path: name,
+        file_count: 1,
+        can_disable: true,
+      };
+    }
+
+    const skills = [
+      skill("release", "Zulu", "Release checklist", "none"),
+      skill("map", "Atlas", "Team atlas", "Toolbox"),
+      skill("draft", "Draft", "Standalone draft"),
+      skill("map", "Atlas", "Release atlas", "none"),
+    ];
+
+    beforeEach(() => {
+      mockRuntimeCapabilities.mockResolvedValue({ supported: true, skills });
+    });
+
+    async function select(
+      user: ReturnType<typeof userEvent.setup>,
+      label: string,
+      option: string,
+    ) {
+      await user.click(screen.getByRole("combobox", { name: label }));
+      await user.click(await screen.findByRole("option", { name: option }));
+    }
+
+    it("combines search, plugin and switch state for a read-only viewer", async () => {
+      const user = userEvent.setup();
+      renderSkillsTab(
+        {
+          skills: [{ id: "assigned", name: "Workspace guide", description: "Shared guide" }],
+          disabled_runtime_skills: [
+            {
+              runtime_id: onlineRuntime.id,
+              provider: "codex",
+              root: "plugin",
+              key: "map",
+              plugin: "none",
+            },
+          ],
+        },
+        onlineRuntime,
+        "user-1",
+        false,
+      );
+
+      const search = await screen.findByRole("searchbox");
+      await user.type(search, "  tOoLbOx  ");
+      expect(screen.getByRole("status")).toHaveTextContent("1 of 4");
+      expect(screen.getByText("Team atlas")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(search).toHaveFocus();
+      await user.type(search, "  aTLaS  ");
+      expect(screen.getByRole("status")).toHaveTextContent("2 of 4");
+      await select(user, "State", "Off");
+      await waitFor(() => expect(screen.getByText("Release atlas")).toBeVisible());
+      expect(screen.queryByText("Team atlas")).not.toBeInTheDocument();
+      await select(user, "Plugin", "none");
+      expect(screen.getByRole("status")).toHaveTextContent("1 of 4");
+      await select(user, "State", "On");
+      await waitFor(() => expect(screen.getByText("No matching skills")).toBeVisible());
+      expect(screen.getByRole("status")).toHaveTextContent("0 of 4");
+      expect(screen.getByText("Workspace guide")).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Reset" }));
+      expect(search).toHaveValue("");
+      expect(screen.getByRole("status")).toHaveTextContent("4 of 4");
+      await select(user, "Plugin", "No plugin");
+      expect(screen.getByRole("status")).toHaveTextContent("1 of 4");
+      await waitFor(() => expect(screen.getByText("Standalone draft")).toBeVisible());
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+      expect(mockSetAgentRuntimeSkillEnabled).not.toHaveBeenCalled();
+      expect(mockRuntimeCapabilities).toHaveBeenCalledTimes(1);
+    });
+
+    it("preserves discovery order and sorts equal names stably", async () => {
+      const user = userEvent.setup();
+      renderSkillsTab({}, onlineRuntime);
+      await screen.findByRole("list");
+      const descriptions = () =>
+        screen
+          .getAllByText((text) => skills.some((row) => row.description === text))
+          .map((item) => item.textContent);
+      const discoveryOrder = [
+        "Release checklist",
+        "Team atlas",
+        "Standalone draft",
+        "Release atlas",
+      ];
+      expect(descriptions()).toEqual(discoveryOrder);
+      await select(user, "Sort", "Name");
+      expect(descriptions()).toEqual([
+        "Team atlas",
+        "Release atlas",
+        "Standalone draft",
+        "Release checklist",
+      ]);
+      await select(user, "Sort", "Plugin, then name");
+      expect(descriptions()).toEqual([
+        "Standalone draft",
+        "Release atlas",
+        "Release checklist",
+        "Team atlas",
+      ]);
+      await select(user, "Sort", "Runtime order");
+      expect(descriptions()).toEqual(discoveryOrder);
+    });
+
+    it("opens and toggles the selected plugin's copy of a same-name skill", async () => {
+      const user = userEvent.setup();
+      renderSkillsTab({}, onlineRuntime);
+      const search = await screen.findByRole("searchbox");
+      await select(user, "Plugin", "Toolbox");
+      await user.type(search, "absent");
+      await user.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(screen.getByRole("status")).toHaveTextContent("1 of 4");
+      await user.click(screen.getByRole("button", { name: /Atlas.*Team atlas/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Atlas" });
+      expect(within(dialog).getByText("Toolbox")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await user.click(await screen.findByRole("switch", { name: "Toggle inherited Atlas" }));
+      expect(mockSetAgentRuntimeSkillEnabled).toHaveBeenCalledWith("agent-1", {
+        runtime_id: "runtime-1",
+        root: "plugin",
+        key: "map",
+        name: "Atlas",
+        plugin: "Toolbox",
+        enabled: false,
+      });
+    });
+
+    it("falls back to all plugins when rediscovery removes the selected plugin", async () => {
+      const user = userEvent.setup();
+      renderSkillsTab({}, onlineRuntime);
+      await screen.findByRole("searchbox");
+      await select(user, "Plugin", "Toolbox");
+      expect(screen.getByRole("status")).toHaveTextContent("1 of 4");
+      mockRuntimeCapabilities.mockResolvedValue({ supported: true, skills: [skills[2]] });
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(screen.getByText("Standalone draft")).toBeVisible());
+      expect(screen.getByRole("combobox", { name: "Plugin" })).toHaveTextContent("All plugins");
+    });
+  });
+
   it("shows a permission notice when capability discovery is forbidden", async () => {
     mockRuntimeCapabilities.mockRejectedValue(
       new ApiError("insufficient permissions", 403, "Forbidden"),
@@ -314,6 +474,7 @@ describe("SkillsTab", () => {
         "You don't have permission to view this runtime's skills.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(mockRuntimeCapabilities).not.toHaveBeenCalled();
   });
 
