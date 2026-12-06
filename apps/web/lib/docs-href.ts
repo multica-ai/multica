@@ -7,5 +7,6 @@ export function docsHrefForLocale(locale: SupportedLocale): string {
   if (locale === "ja") return "/docs/ja";
   if (locale === "fr") return "/docs/fr";
   if (locale === "pt-BR") return "/docs/pt-BR";
+  if (locale === "id") return "/docs/id";
   return "/docs";
 }

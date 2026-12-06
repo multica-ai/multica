@@ -1,0 +1,27 @@
+{
+  "page": {
+    "breadcrumb": "Tugas Saya",
+    "workspace_fallback": "Ruang Kerja",
+    "empty_title": "Belum ada tugas",
+    "empty_description": "Tugas yang diberikan kepada Anda, dibuat oleh Anda, atau melibatkan agent dan squad Anda akan muncul di sini."
+  },
+  "header": {
+    "scope": {
+      "all_label": "Semua",
+      "agents_description": "Tugas yang diberikan kepada agent dan squad saya"
+    },
+    "issue_count_other": "{{count}} tugas",
+    "grouping": "Pengelompokan",
+    "group_status": "Status",
+    "group_assignee": "Penerima Tugas",
+    "ordering": "Urutan",
+    "ascending": "Menaik",
+    "descending": "Menurun",
+    "view_board": "Tampilan papan",
+    "view_label": "Tampilan",
+    "sort_manual": "Manual"
+  },
+  "errors": {
+    "move_failed": "Gagal memindahkan tugas"
+  }
+}
