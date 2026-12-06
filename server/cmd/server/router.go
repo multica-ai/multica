@@ -2052,6 +2052,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
+					// Service accounts (MUL-9163): workspace-scoped machine
+					// identities. Minting and revoking their credentials is
+					// an owner/admin action; the identity itself acts as a
+					// regular member of this one workspace.
+					r.Route("/service-accounts", func(r chi.Router) {
+						r.Post("/", h.CreateServiceAccount)
+						r.Get("/", h.ListServiceAccounts)
+						r.Post("/{accountId}/tokens", h.CreateServiceAccountToken)
+						r.Delete("/tokens/{tokenId}", h.RevokeServiceAccountToken)
+					})
 					// Custom runtime profile mutations (admin-only).
 					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
 					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
@@ -3125,22 +3135,26 @@ type patResolver struct {
 func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, bool) {
 	hash := auth.HashToken(token)
 
-	if userID, ok := pr.cache.Get(ctx, hash); ok {
-		return userID, true
+	if patAuth, ok := pr.cache.Get(ctx, hash); ok {
+		return patAuth.UserID, true
 	}
 
-	pat, err := pr.queries.GetPersonalAccessTokenByHash(ctx, hash)
+	pat, err := pr.queries.GetPersonalAccessTokenByHashWithKind(ctx, hash)
 	if err != nil {
 		return "", false
 	}
 
 	userID := util.UUIDToString(pat.UserID)
+	patAuth := auth.PATAuth{
+		UserID:    userID,
+		IsService: pat.UserKind == auth.ServiceUserKind,
+	}
 
 	var expiresAt time.Time
 	if pat.ExpiresAt.Valid {
 		expiresAt = pat.ExpiresAt.Time
 	}
-	pr.cache.Set(ctx, hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
+	pr.cache.Set(ctx, hash, patAuth, auth.TTLForExpiry(time.Now(), expiresAt))
 
 	// Cache miss = first WS auth in this TTL window. Refresh last_used_at;
 	// subsequent connects within the window skip the write.
