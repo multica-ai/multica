@@ -353,6 +353,14 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverGrokModels(callCtx, runtimeCmd)
 		})
+	case "doubao":
+		// Doubao CLI is ACP-native (`doubao acp serve`); its model catalog is
+		// returned by session/new. Enumerate it on demand. There is no static
+		// fallback: Doubao model ids are account/region specific, so an
+		// invented list would be worse than leaving manual entry available.
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverDoubaoModels(callCtx, runtimeCmd))
+		})
 	case "dim":
 		// Dim (dimcode) is ACP-native (`dim acp`); its model catalog is
 		// advertised by session/new under models.availableModels. Enumeration
@@ -2819,6 +2827,227 @@ func discoverGrokModels(ctx context.Context, runtimeCmd Command) (Catalog, error
 		}
 	}
 	return Catalog{Models: models}, nil
+}
+
+// discoverDoubaoModels enumerates the Doubao catalog through two channels.
+// The primary channel is the ACP handshake (`doubao acp serve` → session/new),
+// which is what the runtime itself uses. Doubao authenticates out of band
+// (`doubao login`) and advertises an empty authMethods list, so no
+// authenticate step is performed (selectAuthMethod is nil).
+//
+// ACP session/new does not always carry a model catalog (or the per-model
+// effort lists) across Doubao builds and account configurations. When it
+// returns nothing — or fails outright — discovery falls back to
+// `doubao model list --output-format json`, which the official CLI documents
+// and which returns ids, labels, per-model efforts and a default. That keeps
+// the picker and the pre-launch thinking-level guard working instead of
+// degrading to manual entry. There is still no static catalog: Doubao model
+// ids are account and region specific, so a baked-in list would offer ids this
+// account cannot run.
+func discoverDoubaoModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	models, acpErr := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
+		defaultBin:   "doubao",
+		clientName:   "multica-model-discovery",
+		tmpdirPrefix: "multica-doubao-discovery-",
+		acpArgs:      []string{"acp", "serve", "--permission-mode", "bypass_permissions"},
+		annotate:     annotateDoubaoThinkingFromACP,
+		strictErrors: true,
+	})
+	if acpErr != nil {
+		slog.Debug("doubao ACP model discovery failed; trying `doubao model list`", "error", acpErr)
+	}
+	if len(models) == 0 {
+		cliModels, cliErr := discoverDoubaoModelsFromCLI(ctx, runtimeCmd)
+		if cliErr != nil {
+			if acpErr != nil {
+				return nil, fmt.Errorf("%w; `doubao model list` fallback also failed: %v", acpErr, cliErr)
+			}
+			return nil, cliErr
+		}
+		return cliModels, nil
+	}
+	for i := range models {
+		if models[i].Provider == "" {
+			models[i].Provider = "doubao"
+		}
+	}
+	enrichDoubaoThinkingFromCLI(ctx, runtimeCmd, models)
+	return models, nil
+}
+
+// doubaoModelListTimeout bounds the `doubao model list` fallback. It is short
+// on purpose: discovery is best-effort, and the command is a local read on the
+// installed CLI (measured ~1s on 2.39.2).
+const doubaoModelListTimeout = 20 * time.Second
+
+// discoverDoubaoModelsFromCLI runs `doubao model list --output-format json`,
+// the CLI's documented non-interactive catalog command. Doubao prints one
+// `[cli-chat] {...}` log line per lifecycle event before the result, so the
+// parser scans for the result envelope rather than unmarshalling the whole
+// stream.
+func discoverDoubaoModelsFromCLI(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	if runtimeCmd.Path == "" {
+		runtimeCmd.Path = "doubao"
+	}
+	if _, err := exec.LookPath(runtimeCmd.Path); err != nil {
+		return nil, fmt.Errorf("doubao model discovery: %w", err)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, doubaoModelListTimeout)
+	defer cancel()
+	cmd := runtimeCmd.exec(runCtx, "model", "list", "--output-format", "json")
+	hideAgentWindow(cmd)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	stdout, err := outputOwned(cmd, runtimeCmd.logger)
+	if err != nil {
+		return nil, fmt.Errorf("doubao model list --output-format json: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return parseDoubaoModelList(stdout)
+}
+
+// parseDoubaoModelList reads the result envelope produced by
+// `doubao model list --output-format json`:
+//
+//	{"type":"result","subtype":"success","is_error":false,
+//	 "result":{"type":"model_list","models":[
+//	   {"id":"9249040386","name":"GPT 6.2 Sol","is_default":true,
+//	    "efforts":["low","medium","high","xhigh","max"],"default_effort":"high"}]}}
+//
+// The ids are opaque per-account strings, so they are persisted unchanged.
+// `efforts` becomes Model.Thinking, which is what lets the daemon reject an
+// effort the selected model does not advertise and fall back to the CLI
+// default (see CheckThinkingLevelWith).
+func parseDoubaoModelList(data []byte) ([]Model, error) {
+	type modelEntry struct {
+		ID            string   `json:"id"`
+		Name          string   `json:"name"`
+		IsDefault     bool     `json:"is_default"`
+		Efforts       []string `json:"efforts"`
+		DefaultEffort string   `json:"default_effort"`
+	}
+	type resultEnvelope struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+		IsError bool   `json:"is_error"`
+		Result  struct {
+			Type   string       `json:"type"`
+			Models []modelEntry `json:"models"`
+		} `json:"result"`
+	}
+
+	var entries []modelEntry
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var envelope resultEnvelope
+		if err := json.Unmarshal([]byte(line), &envelope); err != nil {
+			continue
+		}
+		if envelope.Type != "result" || envelope.Result.Type != "model_list" {
+			continue
+		}
+		if envelope.IsError || envelope.Result.Models == nil {
+			return nil, fmt.Errorf("doubao model list reported an error (%s)", strings.TrimSpace(envelope.Subtype))
+		}
+		entries = envelope.Result.Models
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("doubao model list returned no models")
+	}
+
+	models := make([]Model, 0, len(entries))
+	for _, entry := range entries {
+		if entry.ID == "" {
+			continue
+		}
+		label := entry.Name
+		if label == "" {
+			label = entry.ID
+		}
+		model := Model{ID: entry.ID, Label: label, Provider: "doubao", Default: entry.IsDefault}
+		if len(entry.Efforts) > 0 {
+			levels := make([]ThinkingLevel, 0, len(entry.Efforts))
+			for _, effort := range entry.Efforts {
+				levels = append(levels, ThinkingLevel{Value: effort, Label: doubaoEffortLabel(effort)})
+			}
+			model.Thinking = &ModelThinking{SupportedLevels: levels, DefaultLevel: entry.DefaultEffort}
+		}
+		models = append(models, model)
+	}
+	if len(models) == 0 {
+		return nil, errors.New("doubao model list returned no usable models")
+	}
+	return models, nil
+}
+
+// doubaoEffortLabel is display copy for an effort token; the value itself is
+// passed to `--effort` unchanged.
+func doubaoEffortLabel(effort string) string {
+	switch effort {
+	case "low":
+		return "Low"
+	case "medium":
+		return "Medium"
+	case "high":
+		return "High"
+	case "xhigh":
+		return "Extra high"
+	case "max":
+		return "Max"
+	default:
+		return effort
+	}
+}
+
+// enrichDoubaoThinkingFromCLI fills effort catalogs the ACP handshake did not
+// advertise. Doubao's ACP `_meta` shape is not part of the protocol, so a
+// session/new that lists models without effort metadata would otherwise make
+// the daemon reject every saved effort ("does not advertise thinking-level
+// control"). The CLI catalog is the authoritative source for those lists; a
+// failure here is non-fatal and leaves the picker hidden as before.
+func enrichDoubaoThinkingFromCLI(ctx context.Context, runtimeCmd Command, models []Model) {
+	needs := false
+	for i := range models {
+		if models[i].Thinking == nil {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return
+	}
+	cliModels, err := discoverDoubaoModelsFromCLI(ctx, runtimeCmd)
+	if err != nil {
+		slog.Debug("doubao effort enrichment via model list failed", "error", err)
+		return
+	}
+	thinkingByID := make(map[string]*ModelThinking, len(cliModels))
+	for _, m := range cliModels {
+		if m.Thinking != nil {
+			thinkingByID[m.ID] = m.Thinking
+		}
+	}
+	for i := range models {
+		if models[i].Thinking != nil {
+			continue
+		}
+		if thinking, ok := thinkingByID[models[i].ID]; ok {
+			models[i].Thinking = thinking
+		}
+	}
+}
+
+// annotateDoubaoThinkingFromACP fills in each model's effort catalog from the
+// runtime's `_meta` block on its session/new entry. ACP does not standardise
+// this block, so the parser is shared with grok (`supportsReasoningEffort` /
+// `reasoningEfforts`) — the shape xAI documents. Models whose entry does not
+// advertise it keep Thinking nil, which hides the picker instead of offering
+// levels the CLI may reject. If a Doubao build uses a different field name,
+// capture one session/new response and add a parser here.
+func annotateDoubaoThinkingFromACP(models []Model, sessionResult json.RawMessage) {
+	annotateGrokThinkingFromACP(models, sessionResult)
 }
 
 // grokStaticModels is the offline fallback catalog for the Grok Build CLI.
