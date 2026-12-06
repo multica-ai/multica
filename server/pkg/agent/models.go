@@ -333,9 +333,12 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
 	case "mcode":
-		// MCode's ACP server does not expose session-scoped model selection or
-		// a model catalog. The configured MCode runtime owns the model choice.
-		return Catalog{Models: []Model{}}, nil
+		// MCode advertises its catalog as the `model` config option in
+		// session/new, which the shared ACP parser reads. A runtime that
+		// advertises none degrades to the empty catalog and manual entry.
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverMcodeModels(callCtx, runtimeCmd))
+		})
 	case "muse":
 		// Meta Muse Code advertises its catalog over MSP model/list, a
 		// session-free query, and applies the pick through session/start
@@ -491,15 +494,14 @@ func QualifyModelID(catalog Catalog, model string) (string, bool) {
 // in splitZcodeModelSelection.
 func ModelSelectionSupported(providerType string) bool {
 	switch providerType {
-	case "qwenpaw", "mcode", "zeroclaw", "museapp":
+	case "qwenpaw", "zeroclaw", "museapp":
 		// QwenPaw's `session/set_model` persists to agent.json at the agent
 		// scope, not the session scope. Calling it would mutate the user's
 		// shared, persistent agent config. Model override is therefore
 		// unsupported — the runtime uses whatever model is configured in
 		// the agent profile. If QwenPaw makes model selection session-scoped
-		// upstream, this can be reverted to `true`. MCode similarly exposes no
-		// model option through ACP, so its runtime configuration remains the
-		// source of truth. ZeroClaw goes further: `session/set_model` is not in
+		// upstream, this can be reverted to `true`.
+		// ZeroClaw goes further: `session/set_model` is not in
 		// its ACP dispatch table at all (0.8.4 answers -32601) and no handler
 		// reads a model param, so the model comes from the ZeroClaw agent
 		// profile (`agents.<alias>.model_provider`) and nothing Multica sends
@@ -782,6 +784,82 @@ func discoverTraecliModels(ctx context.Context, runtimeCmd Command) ([]Model, er
 		tmpdirPrefix: "multica-traecli-discovery-",
 		acpArgs:      []string{"acp", "serve", "--yolo"},
 	})
+}
+
+// discoverMcodeModels spins up a throwaway `mcode acp` process and reads the
+// catalog MCode advertises as the `model` config option in session/new.
+func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	models, err := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
+		defaultBin:   "mcode",
+		clientName:   "multica-model-discovery",
+		tmpdirPrefix: "multica-mcode-discovery-",
+		parseModels:  parseMcodeModels,
+		annotate:     annotateACPThinkingForSessionModel,
+		enrich:       probeMcodeModelEffort,
+	})
+	// MCode ids are composite (`m:<provider>:<model>:v:<variant>`), so the
+	// shared parser's `provider:` prefix read would group every entry under
+	// "m". Leave them ungrouped.
+	for i := range models {
+		models[i].Provider = ""
+	}
+	return models, err
+}
+
+// probeMcodeModelEffort reads each non-default model's own effort catalog by
+// switching the throwaway session's `model` config option. MCode has no
+// session/set_model, so the shared probeACPModelEffort cannot reach it. A
+// variant the runtime refuses, or one that advertises no effort option, keeps a
+// nil catalog rather than borrowing a sibling's levels.
+func probeMcodeModelEffort(ctx context.Context, request acpRequestFn, models []Model, sessionResult json.RawMessage) {
+	sessionID := extractACPSessionID(sessionResult)
+	if sessionID == "" || !hasACPConfigOptions(sessionResult) {
+		return
+	}
+	for i := range models {
+		if models[i].Default || ctx.Err() != nil {
+			continue
+		}
+		switched, err := request(ctx, "session/set_config_option", map[string]any{
+			"sessionId": sessionID,
+			"configId":  "model",
+			"value":     models[i].ID,
+		})
+		if err != nil {
+			continue
+		}
+		models[i].Thinking = acpModelThinking(switched)
+	}
+}
+
+// parseMcodeModels drops the non-thinking variant MCode advertises for every
+// model. Its config value is `m:<provider>:<model>:v:<variant>` with an
+// empty variant for the non-thinking one, which MCode rejects outright for the
+// models whose thinking config forces thinking on; reasoning is driven through
+// the thinkingEffort option instead, so only thinking variants are offered.
+func parseMcodeModels(raw json.RawMessage) ([]Model, error) {
+	advertised := parseACPSessionNewModels(raw)
+	if advertised == nil {
+		return nil, nil
+	}
+	models := make([]Model, 0, len(advertised))
+	for _, model := range advertised {
+		if mcodeModelValueIsThinking(model.ID) {
+			// Only thinking variants are offered, so the variant suffix MCode
+			// appends to its display name carries no information.
+			model.Label = strings.TrimSuffix(model.Label, " · thinking")
+			models = append(models, model)
+		}
+	}
+	return models, nil
+}
+
+// mcodeModelValueIsThinking reports whether a MCode model config value carries
+// a variant. Provider and model ids are percent-encoded, so the colons that
+// separate the segments are unambiguous.
+func mcodeModelValueIsThinking(id string) bool {
+	parts := strings.Split(id, ":")
+	return len(parts) < 5 || parts[3] != "v" || parts[4] != ""
 }
 
 // cursorStaticModels is a minimal fallback used when

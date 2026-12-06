@@ -145,7 +145,7 @@ Devin 通过 `devin acp` 在本机运行，不是云端 Devin VM。先运行 `de
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-安装受支持的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），并运行 `npm install --global @minimax-ai/code@latest`。全局 npm 安装会把 `mcode` 放进 npm 的全局可执行目录；`command -v mcode` 或 `Get-Command mcode` 找不到它时，把该目录加入 `PATH`。然后运行 `mcode login`。模型由 MiniMax Code 管理，Multica 无法通过 ACP 覆盖。
+安装受支持的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），并运行 `npm install --global @minimax-ai/code@latest`。全局 npm 安装会把 `mcode` 放进 npm 的全局可执行目录；`command -v mcode` 或 `Get-Command mcode` 找不到它时，把该目录加入 `PATH`。然后运行 `mcode login`。Multica 从 MiniMax Code 自己的模型目录里选择模型并应用。
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
