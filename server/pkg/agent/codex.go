@@ -58,7 +58,10 @@ const (
 	// healthy turns the watchdog killed. 60s clears that evidence with margin
 	// while keeping the fast-fail value (MUL-5542).
 	defaultCodexFirstTurnNoProgressTimeout = 60 * time.Second
-	defaultCodexHandshakeTimeout           = 30 * time.Second
+	// "waiting for network" reconnects carry no retry count, so the number of
+	// first-turn window restarts is bounded here.
+	codexFirstTurnReconnectRearmLimit = 5
+	defaultCodexHandshakeTimeout      = 30 * time.Second
 	// defaultCodexTurnInterruptTimeout gives app-server a short, bounded window to
 	// finish an interrupted turn and report its final token usage before the
 	// process is torn down. This mirrors the native Codex stop flow without
@@ -1552,7 +1555,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		lastSemanticActivity := time.Now()
 		lastSemanticActivityDescription := "turn/start"
 		// lastReconnect is the latest reconnect reason since the last progress.
-		// Reconnects never postpone a watchdog; they only explain its timeout.
+		// Reconnects never reset the semantic timer. Before first progress, a
+		// few restart the first-turn window: each is a fresh stream attempt.
 		lastReconnect := ""
 		semanticTimer := time.NewTimer(semanticInactivityTimeout)
 		defer semanticTimer.Stop()
@@ -1564,6 +1568,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		var firstTurnNoProgressTimer *time.Timer
 		var firstTurnNoProgressTimerC <-chan time.Time
 		firstTurnProgressObserved := false
+		firstTurnArmedAt := time.Now()
+		firstTurnRearmsLeft := codexFirstTurnReconnectRearms(firstTurnNoProgressTimeout, semanticInactivityTimeout)
+		firstTurnRearmed := false
 		if waitingForTurn {
 			firstTurnNoProgressTimer = time.NewTimer(firstTurnNoProgressTimeout)
 			firstTurnNoProgressTimerC = firstTurnNoProgressTimer.C
@@ -1592,6 +1599,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			case event := <-semanticActivityCh:
 				if event.reconnect != "" {
 					lastReconnect = event.reconnect
+					if firstTurnNoProgressTimerC != nil && firstTurnRearmsLeft > 0 {
+						firstTurnRearmsLeft--
+						firstTurnRearmed = true
+						resetTimer(firstTurnNoProgressTimer, firstTurnNoProgressTimeout)
+					}
 					break
 				}
 				activity := event.activity
@@ -1617,9 +1629,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				finishFirstItemWait("no_progress_timeout")
 				finalStatus = "timeout"
 				turnID := c.activeTurnID()
+				waited := firstTurnNoProgressTimeout
+				if firstTurnRearmed {
+					waited = time.Since(firstTurnArmedAt).Round(time.Millisecond)
+				}
 				timeoutDiagnostic = codexTimeoutDiagnostic{
 					Kind:          codexTimeoutFirstTurnNoProgress,
-					Timeout:       firstTurnNoProgressTimeout,
+					Timeout:       waited,
 					LastActivity:  lastSemanticActivityDescription,
 					LastReconnect: lastReconnect,
 					ThreadID:      threadID,
@@ -1631,6 +1647,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					"thread_id", threadID,
 					"turn_id", turnID,
 					"timeout", firstTurnNoProgressTimeout.String(),
+					"waited", waited.String(),
 					"last_activity", lastSemanticActivityDescription,
 					"last_reconnect", lastReconnect,
 				)
@@ -2140,6 +2157,15 @@ func codexFirstTurnNoProgressTimeout(semanticInactivityTimeout, configured time.
 		return semanticInactivityTimeout
 	}
 	return scaled
+}
+
+// codexFirstTurnReconnectRearms is 0 when the restart budget would reach the
+// semantic timeout, which would reclassify the failure and skip the catalog retry.
+func codexFirstTurnReconnectRearms(window, semanticInactivityTimeout time.Duration) int {
+	if semanticInactivityTimeout > 0 && window*(codexFirstTurnReconnectRearmLimit+1) >= semanticInactivityTimeout {
+		return 0
+	}
+	return codexFirstTurnReconnectRearmLimit
 }
 
 func isCodexFirstTurnProgressActivity(activity string) bool {
