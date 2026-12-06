@@ -33,6 +33,8 @@ export type ShortcutActionId =
   | "voiceInput"
   | "goBack"
   | "goForward"
+  | "jumpToIssueTop"
+  | "jumpToIssueLatest"
   | "goInbox"
   | "goChat"
   | "goMyIssues"
@@ -237,6 +239,17 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   { id: "goRuntimes", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goSkills", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goSettings", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  // The issue timeline's own jumps, as in Vim: G then G to the top, Shift+G to
+  // the latest entry. They ride the G-sequence machinery like the pages above
+  // and claim their keys only while Vim mode is on (Settings → Preferences),
+  // which `GlobalShortcuts` checks at press time.
+  { id: "jumpToIssueTop", category: "navigation", defaultShortcut: go("G"), allowInEditable: false },
+  {
+    id: "jumpToIssueLatest",
+    category: "navigation",
+    defaultShortcut: createShortcutChord("G", { shift: true }),
+    allowInEditable: false,
+  },
 ] as const;
 
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(

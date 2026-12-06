@@ -596,6 +596,15 @@ describe("shortcut sequences", () => {
     }
   });
 
+  it("binds the issue timeline jumps: G then G to the top, Shift+G to the latest", () => {
+    expect(SHORTCUT_ACTION_BY_ID.jumpToIssueTop.defaultShortcut).toEqual(seq("G", "G"));
+    const latest = SHORTCUT_ACTION_BY_ID.jumpToIssueLatest.defaultShortcut!;
+    expect(latest).toEqual(createShortcutChord("G", { shift: true }));
+    expect(shortcutMatchesEvent(latest, keyEvent("G", { shiftKey: true }))).toBe(true);
+    // A bare G belongs to the page sequences and is no jump to the latest.
+    expect(shortcutMatchesEvent(latest, keyEvent("g"))).toBe(false);
+  });
+
   it("compares both keys", () => {
     expect(shortcutChordEquals(seq("G", "I"), seq("G", "I"))).toBe(true);
     expect(shortcutChordEquals(seq("G", "I"), seq("G", "M"))).toBe(false);
@@ -638,5 +647,7 @@ describe("shortcut sequences", () => {
     expect(canStartShortcutSequence("goInbox", createShortcutChord("G", { shift: true }))).toBe(false);
     expect(canStartShortcutSequence("goInbox", createShortcutChord("Enter"))).toBe(false);
     expect(canStartShortcutSequence("createIssue", createShortcutChord("G"))).toBe(false);
+    expect(canStartShortcutSequence("jumpToIssueTop", createShortcutChord("G"))).toBe(true);
+    expect(canStartShortcutSequence("setIssueStatus", createShortcutChord("G"))).toBe(false);
   });
 });
