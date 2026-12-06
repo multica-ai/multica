@@ -468,7 +468,7 @@ func orderByClause(t *testing.T, query string) string {
 // (tier 1) would still beat an in_progress title-contains match (tier 3).
 func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 	query := buildSearchQueryForTest(t, "login bug", []string{"login", "bug"}, 0, false, true)
-	if !strings.Contains(query, "CASE WHEN im.status = 'cancelled' AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
+	if !strings.Contains(query, "CASE WHEN (im.status = 'cancelled' OR im.status IN (SELECT s.key FROM issue_status s WHERE s.workspace_id = $4 AND s.category = 'closed')) AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
 		t.Fatalf("ranked candidates have no cancelled demotion:\n%s", query)
 	}
 
@@ -494,7 +494,7 @@ func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 // hide the row they asked for.
 func TestBuildSearchQuery_CancelledDirectHitExempt(t *testing.T) {
 	textOnly := buildSearchQueryForTest(t, "ship it", []string{"ship", "it"}, 0, false, true)
-	if !strings.Contains(textOnly, "im.status = 'cancelled' AND NOT (im.title_exact)") {
+	if !strings.Contains(textOnly, "s.category = 'closed')) AND NOT (im.title_exact)") {
 		t.Errorf("exact-title hit is not exempt from the cancelled demotion:\n%s", textOnly)
 	}
 	if strings.Contains(textOnly, "number_exact") {
