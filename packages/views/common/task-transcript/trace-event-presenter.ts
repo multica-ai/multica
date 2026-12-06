@@ -527,19 +527,18 @@ function readFileMutation(input: Record<string, unknown>): FileMutation | null {
  * operation (`view`, `create`) on a `path`, so a call that targets a file
  * is not a command — the precedence the summary gives `path` over `command`.
  */
+export function commandInputKey(input: Record<string, unknown> | undefined): "command" | "cmd" | undefined {
+  if (!input || typeof input.path === "string" || typeof input.file_path === "string") return;
+  return (["command", "cmd"] as const).find(key => typeof input[key] === "string" && input[key].trim().length > 0);
+}
+
 export function readCommandInput(
   input: Record<string, unknown> | undefined,
 ): { command: string; params: string | null } | null {
-  if (!input) return null;
-  if (typeof input.path === "string" || typeof input.file_path === "string") return null;
-  for (const key of ["command", "cmd"]) {
-    const command = input[key];
-    if (typeof command !== "string" || command.trim().length === 0) continue;
-    const { [key]: _, ...rest } = input;
-    const params = Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : null;
-    return { command, params };
-  }
-  return null;
+  const key = commandInputKey(input);
+  if (!input || !key) return null;
+  const { [key]: command, ...rest } = input;
+  return { command: command as string, params: Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : null };
 }
 
 /**

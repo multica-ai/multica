@@ -72,16 +72,52 @@ describe("InlineCommentRun", () => {
     ]);
     setup(task(), false, "inline", true);
     fireEvent.click(screen.getByRole("button", { name: /Working/ }));
-    const batch = (await screen.findByText("Commands run · 2")).closest("summary")!;
+    const batch = (await screen.findByText("Running · 2")).closest("summary")!;
     const reason = screen.getByRole("alert");
     expect(reason).toHaveTextContent("Build interrupted");
     expect(batch.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText("pnpm build")).toBeNull();
+    expect(screen.getByText("pnpm build")).toBeVisible();
     fireEvent.click(batch);
-    const command = (await screen.findByText("pnpm build")).closest("summary")!;
+    const command = (await screen.findByText("pnpm build", { selector: "code" })).closest("summary")!;
     expect(command).toHaveTextContent("2.0s");
     fireEvent.click(command);
-    expect(await screen.findByText("Build output")).toBeVisible();
+    expect(await screen.findByText("Build output", { selector: "[data-testid=step-body]" })).toBeVisible();
+  });
+
+  it("keeps one summary across new commands and results, counts only known outcomes and separates interrupted calls", async () => {
+    const events: TaskMessagePayload[] = [];
+    function use(command: string, callId: string) {
+      events.push({ task_id: id, issue_id: "issue", seq: events.length + 1, type: "tool_use", tool: "shell", call_id: callId, input: { command } });
+    }
+    function result(callId: string, output: string) {
+      events.push({ task_id: id, issue_id: "issue", seq: events.length + 1, type: "tool_result", tool: "shell", call_id: callId, output });
+    }
+    use("pnpm build", "first");
+    vi.mocked(api.listTaskMessages).mockResolvedValue([...events]);
+    const current = task();
+    const { client, rerender } = setup(current, false, "inline", true);
+    const summary = (await screen.findByText("Running · 1")).closest("summary")!;
+    const flush = () => act(() => client.setQueryData(chatKeys.taskMessages(id), [...events]));
+    use("pnpm test", "second");
+    result("second", JSON.stringify({ success: { exitCode: 1, stderr: "starting\nAssertion failed" } }));
+    flush();
+    await waitFor(() => expect(summary).toHaveTextContent("Running · 2"));
+    expect(summary).toHaveTextContent("1 failed");
+    expect(summary).toHaveTextContent("Assertion failed");
+    expect(summary).not.toHaveTextContent("starting");
+    result("first", JSON.stringify({ success: { exitCode: 0, stdout: "build finished" } }));
+    use("pnpm lint", "third");
+    result("third", "No exit status in this recording");
+    use("pnpm dev", "fourth");
+    flush();
+    vi.mocked(api.listTaskMessages).mockResolvedValue([...events]);
+    rerender({ ...current, status: "cancelled", completed_at: "2026-09-07T00:01:23Z" });
+    const settled = (await screen.findByText("Commands run · 4")).closest("summary");
+    expect(settled).toBe(summary);
+    expect(summary).toHaveTextContent("1 succeeded · 1 failed · 1 interrupted · 1 unknown");
+    expect(summary).not.toHaveTextContent("pnpm dev");
+    fireEvent.click(summary);
+    expect((await screen.findByText("pnpm dev")).closest("summary")).toHaveTextContent("Interrupted");
   });
 
   it("expands the finished run from its elapsed time and loads its activity on demand", async () => {
@@ -91,6 +127,7 @@ describe("InlineCommentRun", () => {
     fireEvent.click(screen.getByRole("button", { name: "Worked for 14s" }));
     expect(await screen.findByText(/^Started /)).toBeVisible();
     expect(screen.getByText(/^Finished /)).toBeVisible();
+    fireEvent.click((await screen.findByText("Commands run · 1")).closest("summary")!);
     expect(await screen.findByText("pnpm test")).toBeVisible();
   });
 
@@ -105,7 +142,8 @@ describe("InlineCommentRun", () => {
     fireEvent.click(screen.getByRole("button", { name: /Working/ }));
     const before = await screen.findByText("Checking navigation.");
     const after = screen.getByText("Navigation works.", { selector: "strong" });
-    const call = screen.getByText("pnpm test").closest("summary")!;
+    fireEvent.click(screen.getByText("Commands run · 1").closest("summary")!);
+    const call = (await screen.findByText("pnpm test", { selector: "code" })).closest("summary")!;
     expect(before.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(call.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(call, { detail: 0 });
@@ -308,6 +346,7 @@ describe("InlineCommentRun", () => {
     await screen.findByRole("alert");
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click((await screen.findByText("Commands run · 1")).closest("summary")!);
     expect(await screen.findByText("pnpm test")).toBeVisible();
   });
 

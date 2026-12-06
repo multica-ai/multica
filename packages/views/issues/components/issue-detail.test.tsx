@@ -1870,7 +1870,9 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(within(run as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
     expect(within(run as HTMLElement).getByRole("button", { name: /Worked for/ })).toBe(logButton);
     if (logButton.getAttribute("aria-expanded") !== "true") fireEvent.click(logButton);
-    await within(replyRow as HTMLElement).findByText("pnpm test");
+    const batch = (await within(replyRow as HTMLElement).findByText("Commands run · 1")).closest("details")!;
+    if (!batch.open) fireEvent.click(batch.querySelector("summary")!);
+    await within(batch).findByText("pnpm test", { selector: "summary code" });
     expect(body).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(replyRow.querySelector("[data-comment-footer]")).toHaveAttribute("data-latest");

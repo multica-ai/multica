@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, Square, Terminal } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -23,7 +23,7 @@ import { StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, formatStepDuration, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
-import { readCommandInput, traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
+import { commandInputKey, traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { runOutputKey } from "../utils/timeline-row-content";
 import { ReadonlyContent } from "../../editor";
@@ -36,6 +36,7 @@ import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
 import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun } from "./comment-runs";
 
+import { CommandRunSummary } from "./command-run-summary";
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
 
 function thinkingPreview(content: string | undefined, formatText: (text: string) => string): string {
@@ -51,12 +52,12 @@ export function AgentTurnBadge() {
 }
 
 export function useInlineCommentRunState() {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState<boolean>();
   const regionId = useId();
   return { expanded, setExpanded, regionId };
 }
 
-export type InlineCommentRunState = { expanded: boolean; setExpanded: (open: boolean) => void; regionId: string };
+export type InlineCommentRunState = { expanded: boolean | undefined; setExpanded: (open: boolean) => void; regionId: string };
 
 export function PlacedInlineCommentRun({ presentation = "inline", ...props }: Parameters<typeof InlineCommentRun>[0]) {
   // A live reply compacts its run into the comment header.
@@ -166,14 +167,18 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const active = isActiveCommentRun(task);
   const localViewState = useInlineCommentRunState();
   const state = viewState ?? localViewState;
-  const { expanded, setExpanded, regionId } = state;
+  const { expanded = false, setExpanded, regionId } = state;
   const disclosure = useRunDisclosureMotion(expanded);
   const [now, setNow] = useState(Date.now);
   const [visibleCount, setVisibleCount] = useState(12);
   const animationVisibility = useRunAnimationVisibility<HTMLDivElement>();
   const retry = useRetryIssueRun(task.issue_id);
   // Live turns fetch immediately. Historical turns load on demand.
-  const loadTranscript = task.status === "running" || (presentation === "inline" && expanded);
+  const observedLive = useRef<string | null>(null);
+  useEffect(() => {
+    if (task.status === "running") observedLive.current = task.id;
+  }, [task.id, task.status]);
+  const loadTranscript = task.status === "running" || (presentation === "inline" && (expanded || observedLive.current === task.id));
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
@@ -238,7 +243,11 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       <RunActivitySummary summary={summary} /></> : activityLabel}
     <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
   </button>;
-  const activityDetails = (liveTurn || expanded) && (
+  // Keep a batch already observed live in view when the task settles. Historical
+  // transcripts still load on demand when the reader opens the elapsed time.
+  const hasCachedCommands = state.expanded !== false && chatTurn && timeline.some(item => "row" in item &&
+    isGroupRow(item.row) && commandStep(item.row.steps[0]!));
+  const activityDetails = (liveTurn || expanded || hasCachedCommands) && (
     <div ref={disclosure.contentRef} id={regionId} className={cn("mt-2 min-w-0", liveTurn ? "space-y-2" : "space-y-1")}>
       {expanded && <div className="flex flex-wrap gap-x-3 text-caption tabular-nums text-muted-foreground">
         {Number.isFinite(Date.parse(start)) && <span>{t(($) => $.inline_run.time_from, { time: new Date(start).toLocaleString(locale) })}</span>}
@@ -251,9 +260,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       {expanded && timeline.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
         onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: timeline.length - visibleCount })}</button>}
       {timeline.slice(-visibleCount).map((item) => {
-        if ("steer" in item) return <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
+        if ("steer" in item) return (liveTurn || expanded) && <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
         const { row } = item;
-        if (chatTurn && row.kind === "error") {
+        if ((liveTurn || expanded) && chatTurn && row.kind === "error") {
           return <p key={row.seq} role="alert" className="min-w-0 whitespace-pre-wrap break-words text-label text-destructive">{redactSecrets(formatText(row.item.content || t(($) => $.inline_run.error)))}</p>;
         }
         if (liveTurn && row.kind === "text") {
@@ -262,13 +271,18 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <RichContent density="compact" phase="streaming" content={redactSecrets(formatText(row.item.content))} />
           </div>;
         }
+        if (chatTurn && isGroupRow(row) && commandStep(row.steps[0]!)) {
+          if (state.expanded === false) return null;
+          return <CommandRunSummary key={row.seq} steps={row.steps} active={task.status === "running"}
+            trailing={item === timeline.at(-1) && !hasReply} cancelled={cancelled} now={now} formatText={formatText} />;
+        }
         if (!expanded) return null;
         return <InlineStep key={row.seq} row={row} live={active} formatText={formatText} chatTurn={chatTurn} />;
       })}
     </div>
   );
   if (replyActivityOnly) {
-    return expanded ? <div className="my-2 min-w-0 border-l border-border pl-3">{activityDetails}</div> : null;
+    return activityDetails ? <div className="my-2 min-w-0">{activityDetails}</div> : null;
   }
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-label text-muted-foreground" data-run-id={task.id}>
@@ -372,23 +386,29 @@ function rowStartedAt(row: TraceRow): number {
 // step folds away with them.
 type TurnEvent = { row: TraceRow } | { steer: DeliveredSteer };
 
-// A message or delivered steer divides command batches, even between two calls to the same tool.
+function commandStep(step: TraceCallStep): boolean {
+  return !callDetailsHidden(step) && commandInputKey(step.call?.input) !== undefined;
+}
+
+// Give a batch the first call's key even when it still contains only one command.
 function groupTurnCalls(events: TurnEvent[]): TurnEvent[] {
   const grouped: TurnEvent[] = [];
   for (const event of events) {
-    const previous = grouped.at(-1);
-    if ("row" in event && isCallStep(event.row) && previous && "row" in previous) {
-      const row = previous.row;
-      if (isGroupRow(row)) {
-        row.steps.push(event.row);
-        continue;
-      }
-      if (isCallStep(row)) {
-        previous.row = { kind: "group", seq: row.seq, tool: row.tool, steps: [row, event.row] };
-        continue;
-      }
+    if (!("row" in event) || !isCallStep(event.row)) {
+      grouped.push(event);
+      continue;
     }
-    grouped.push("row" in event ? { row: event.row } : event);
+    const call = event.row;
+    const command = commandStep(call);
+    const previous = grouped.at(-1);
+    const prior = previous && "row" in previous ? previous.row : undefined;
+    if (prior && isGroupRow(prior) && commandStep(prior.steps[0]!) === command) {
+      prior.steps.push(call);
+    } else if (prior && isCallStep(prior) && !command && previous && "row" in previous) {
+      previous.row = { kind: "group", seq: prior.seq, tool: prior.tool, steps: [prior, call] };
+    } else {
+      grouped.push({ row: command ? { kind: "group", seq: call.seq, tool: call.tool, steps: [call] } : call });
+    }
   }
   return grouped;
 }
@@ -445,9 +465,7 @@ function InlineStep({ row, live, formatText, chatTurn = false }: { row: TraceRow
     : "";
   const summary = call
     ? toolSummary || row.tool
-    : grouped && chatTurn ? row.steps.every((step) => !callDetailsHidden(step) && readCommandInput(step.call?.input))
-      ? t(($) => $.inline_run.commands, { count: row.steps.length })
-      : tAgents(($) => $.transcript.group_calls, { count: row.steps.length })
+    : grouped && chatTurn ? tAgents(($) => $.transcript.group_calls, { count: row.steps.length })
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
     : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)

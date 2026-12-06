@@ -1397,18 +1397,13 @@ function CommentCardImpl({
   // below says how the run ended, so the raw body and its button are dropped.
   const noticeRun = runs.find((run) => run.hasReply && run.commentId === entry.id && isRunFailureNotice(entry, run.task));
   const disclosurePrefix = useId();
-  const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedRuns, setExpandedRuns] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const renderRuns = (commentId: string, presentation: "inline" | "header" = "inline") => runs.filter((run) => run.commentId === commentId && run.hasReply
     && (!run.anchorCommentId || run.anchorCommentId === commentId || replyFolded))
     .map((run) => <PlacedInlineCommentRun key={run.task.id} run={run} presentation={presentation}
       viewState={run.commentId === entry.id && runViewState ? runViewState : {
-        expanded: expandedRuns.has(run.task.id), regionId: `${disclosurePrefix}-${run.task.id}`,
-        setExpanded: (open: boolean) => setExpandedRuns((prev) => {
-          const next = new Set(prev);
-          if (open) next.add(run.task.id);
-          else next.delete(run.task.id);
-          return next;
-        }),
+        expanded: expandedRuns.get(run.task.id), regionId: `${disclosurePrefix}-${run.task.id}`,
+        setExpanded: (open: boolean) => setExpandedRuns(prev => new Map(prev).set(run.task.id, open)),
       }} replacesFailureNotice={run === noticeRun} />);
 
   // A run slot renders the run's latest comment, or its activity until it
