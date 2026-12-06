@@ -319,7 +319,9 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	var responseBody []byte
-	if rpcRequest.Method == "tools/list" {
+	isSSE := strings.HasPrefix(strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Type"))), "text/event-stream")
+	decodedSSE := len(bytes.TrimSpace(rpcRequest.ID)) > 0 && isSSE
+	if rpcRequest.Method == "tools/list" || decodedSSE {
 		// Decode while reading: an SSE stream may stay open after the response.
 		responseBody, err = remotemcp.ReadResponse(response, rpcRequest.ID)
 	} else {
@@ -345,6 +347,8 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 			writeRemoteMCPError(w, rpcRequest.ID, -32004, "Remote MCP tool schema changed and requires review")
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+	} else if decodedSSE {
 		w.Header().Set("Content-Type", "application/json")
 	} else if contentType := response.Header.Get("Content-Type"); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -420,6 +424,9 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 }
 
 func canonicalRemoteMCPJSON(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{"type":"object"}`)
+	}
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
