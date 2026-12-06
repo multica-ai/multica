@@ -816,7 +816,6 @@
     "restart_failed": "現在の実行を停止できませんでした。メッセージは送信されていません。",
     "start_topic": "スレッドを開始",
     "open_topic": "スレッドを開く",
-    "issue_details": "課題の詳細",
     "topic_title": "スレッド",
     "back_to_chat": "チャットに戻る",
     "topic_placeholder": "スレッドにメッセージを送信…",

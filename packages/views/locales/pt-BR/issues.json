@@ -843,7 +843,6 @@
     "restart_failed": "Não foi possível parar a execução atual. Sua mensagem não foi enviada.",
     "start_topic": "Iniciar conversa",
     "open_topic": "Abrir conversa",
-    "issue_details": "Detalhes da tarefa",
     "topic_title": "Conversa",
     "back_to_chat": "Voltar ao chat",
     "topic_placeholder": "Enviar mensagem nesta conversa…",

@@ -826,7 +826,6 @@
     "restart_failed": "No se ha podido detener la ejecución actual. Tu mensaje no se envió.",
     "start_topic": "Iniciar hilo",
     "open_topic": "Abrir hilo",
-    "issue_details": "Detalles de la incidencia",
     "topic_title": "Hilo",
     "back_to_chat": "Volver al chat",
     "topic_placeholder": "Escribe en este hilo…",
