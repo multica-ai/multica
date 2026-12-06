@@ -525,3 +525,88 @@ func TestClaudeResultDrainsPendingControlReplies(t *testing.T) {
 		})
 	}
 }
+
+// claudeBackgroundGuardHook builds a PreToolUse hook_callback with the given
+// tool input, the shape Claude Code 2.1.329 sends under bypassPermissions.
+func claudeBackgroundGuardHook(tool string, toolInput map[string]any) claudeSDKMessage {
+	request, _ := json.Marshal(map[string]any{
+		"subtype":     "hook_callback",
+		"callback_id": "multica-supplement-PreToolUse",
+		"input": map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       tool,
+			"tool_input":      toolInput,
+		},
+	})
+	return claudeSDKMessage{Type: "control_request", RequestID: "req-guard", Request: request}
+}
+
+// The PreToolUse background guard is the structural defence for
+// bypassPermissions (GH #11810): run_in_background never reaches the permission
+// channel there, but PreToolUse callbacks still arrive, so the daemon denies
+// the launch before it starts. Verified against the real CLI: the deny reason
+// becomes the tool result and the model retries in the foreground.
+func TestClaudeTurnDeniesBackgroundToolViaPreToolUseHook(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	turn := &claudeTurn{
+		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		controlErrors: make(chan error, 1),
+		cancel:        func() {},
+	}
+
+	turn.handleMessage(claudeBackgroundGuardHook("Bash", map[string]any{
+		"command": "sleep 60", "run_in_background": true,
+	}))
+	turn.controlWrites.Wait()
+
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	respInner := resp["response"].(map[string]any)
+	if respInner["request_id"] != "req-guard" {
+		t.Fatalf("expected request_id req-guard, got %v", respInner["request_id"])
+	}
+	inner := respInner["response"].(map[string]any)
+	hookOut := inner["hookSpecificOutput"].(map[string]any)
+	if hookOut["permissionDecision"] != "deny" {
+		t.Fatalf("expected permissionDecision deny, got %v", hookOut["permissionDecision"])
+	}
+	if hookOut["hookEventName"] != "PreToolUse" {
+		t.Fatalf("expected hookEventName PreToolUse, got %v", hookOut["hookEventName"])
+	}
+}
+
+// A foreground tool call must pass the guard untouched — the reply stays the
+// empty hook response (allow, no context), never a deny.
+func TestClaudeTurnAllowsForegroundToolViaPreToolUseHook(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	turn := &claudeTurn{
+		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		controlErrors: make(chan error, 1),
+		cancel:        func() {},
+	}
+
+	turn.handleMessage(claudeBackgroundGuardHook("Bash", map[string]any{
+		"command": "sleep 60", "run_in_background": false,
+	}))
+	turn.controlWrites.Wait()
+
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	inner := resp["response"].(map[string]any)["response"].(map[string]any)
+	if _, blocked := inner["hookSpecificOutput"]; blocked {
+		t.Fatalf("foreground call must not be denied, got %v", inner)
+	}
+	if behavior, ok := inner["behavior"]; ok {
+		t.Fatalf("hook callback must not get a permission-shaped reply, got behavior=%v", behavior)
+	}
+}
