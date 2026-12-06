@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { useQuery } from "@tanstack/react-query";
 import { renderWithI18n } from "../../test/i18n";
+import { IssuePeekActionsContext, type IssuePeekActions } from "../surface/peek-context";
 import { IssueHoverCard } from "./issue-hover-card";
 
 vi.mock("@tanstack/react-query", () => ({
@@ -581,6 +582,38 @@ describe("IssueHoverCard", () => {
 
     expect(screen.queryByTestId("issue-hover-card-skeleton")).not.toBeInTheDocument();
     expect(screen.getByText("MUL-7")).toBeInTheDocument();
+  });
+
+  it("offers no Preview action outside a peek host", async () => {
+    await openCard();
+
+    expect(screen.queryByRole("button", { name: /Preview/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the side peek from its Preview action and closes itself", async () => {
+    const peek: IssuePeekActions = {
+      open: vi.fn(),
+      toggle: vi.fn(),
+      close: vi.fn(),
+      publishColumns: vi.fn(),
+    };
+    const user = userEvent.setup();
+    renderWithI18n(
+      <IssuePeekActionsContext.Provider value={peek}>
+        <IssueHoverCard issueId="issue-1" delay={0}>
+          <span>MUL-3405</span>
+        </IssueHoverCard>
+      </IssuePeekActionsContext.Provider>,
+    );
+    await user.hover(screen.getByText("MUL-3405"));
+
+    const action = await screen.findByRole("button", { name: /Preview/ });
+    // The action names the gesture it stands for.
+    expect(within(action).getByText("Click")).toBeInTheDocument();
+    await user.click(action);
+
+    expect(peek.open).toHaveBeenCalledWith("issue-1");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Preview/ })).not.toBeInTheDocument());
   });
 
   it("replaces the skeleton with the not-found state when the query settles with no issue", async () => {
