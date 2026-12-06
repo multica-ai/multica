@@ -81,7 +81,7 @@ const highlightedCommentBackgroundClass =
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
 
-const ownMessageBubble = "ml-auto w-fit max-w-[88%] break-words rounded-2xl rounded-tr-md border border-border/60 bg-muted/60 px-3.5 py-2";
+const ownMessageBubble = "ml-auto w-fit max-w-full break-words rounded-2xl rounded-tr-md border border-border/60 bg-muted/60 px-3.5 py-2";
 
 function StickyHeaderShell({
   className,
@@ -798,7 +798,8 @@ function PinnedMarker({ entry }: { entry: TimelineEntry }) {
   );
 }
 
-function CommentFooter({ latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onOpenTopic, hasReplies, onAttach }: {
+function CommentFooter({ memberMessage, latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onOpenTopic, hasReplies, onAttach }: {
+  memberMessage: boolean;
   latest: boolean;
   editing: boolean;
   reactionOpen: boolean;
@@ -852,7 +853,7 @@ function CommentFooter({ latest, editing, reactionOpen, setReactionOpen, rowMenu
         <MenuActionGroups groups={menuGroups} primitives={dropdownPrimitives} />
       </DropdownMenuContent>
     </DropdownMenu>
-    {onAttach && !editing && <FileUploadButton className="ml-auto" size="sm" multiple onSelect={onAttach} />}
+    {onAttach && !editing && <FileUploadButton className={memberMessage ? undefined : "ml-auto"} size="sm" multiple onSelect={onAttach} />}
   </div>;
 }
 
@@ -1024,6 +1025,7 @@ export function CommentRow({
       {replyTo && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 pb-1.5">{replyTo}</div>}
 
       <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>
+      <div className={isOwn && !edit.editing ? "own-message-layout" : "contents"}>
       {edit.editing ? (
         <div
           {...edit.dropZoneProps}
@@ -1136,13 +1138,14 @@ export function CommentRow({
         getActorName={getActorName}
         className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
       />}
-      <div className="px-4 max-md:px-3">
-        <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
+      <div data-footer-container className={isOwn && !edit.editing ? "mr-4 max-md:mr-3" : "px-4 max-md:px-3"}>
+        <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
           reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
           finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
           onOpenTopic={currentUserId && onOpenTopic && (entry.actor_type === "agent" || hasReplies) ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
         <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
           onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies} />
+      </div>
       </div>
     </div>
   );
@@ -1666,7 +1669,7 @@ function CommentCardImpl({
             `[id^="comment-"]` ancestor to a comment id, so a reading anchor
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
-          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className="px-4 max-md:px-3 pb-3">
+          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className={cn("px-4 max-md:px-3 pb-3", isOwn && !edit.editing && "own-message-layout")}>
             <div className="min-w-0">{renderRuns(entry.id)}</div>
             {edit.editing ? (
               <div
@@ -1780,7 +1783,7 @@ function CommentCardImpl({
               getActorName={getActorName}
               className="mt-1.5 pl-8 max-md:pl-0"
             />}
-            <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
+            <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
               reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
               finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
               onOpenTopic={currentUserId && onOpenTopic && !deleted && (entry.actor_type === "agent" || replyCount > 0) ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />

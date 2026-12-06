@@ -502,6 +502,21 @@ html[data-resizing] [data-right-sidebar-panel] {
   transition: none;
 }
 
+/* Own messages sit on the right. Size the action column to the bubble or,
+ * for a very short message, the toolbar. Attachments and runs keep the full row. */
+.own-message-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(88%);
+}
+
+.own-message-layout > * {
+  grid-column: 1 / -1;
+}
+
+.own-message-layout > :is([data-comment-content], [data-comment-footer], [data-footer-container]) {
+  grid-column: 2;
+}
+
 /* Each block owns only its own author/body, excluding nested replies.
  * Keep space reserved and keyboard access intact when mouse actions fade out.
  * Portaled menus hold their trigger visible even after focus leaves the block. */
