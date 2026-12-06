@@ -22,7 +22,7 @@ These have sensible defaults and only need to be set when tuning a large or cons
 |----------|-------------|---------|
 | `DATABASE_MAX_CONNS` | pgxpool max connections per pod. `pod_count × DATABASE_MAX_CONNS` should stay well below the Postgres `max_connections` ceiling. With a connection pooler (PgBouncer / RDS Proxy / Supavisor) in front, this can be raised significantly. | `25` |
 | `DATABASE_MIN_CONNS` | pgxpool warm baseline connections per pod. Auto-clamped to `DATABASE_MAX_CONNS`. | `5` |
-| `DATABASE_REPLICA_URL` | Optional PostgreSQL read-only replica connection string. New connections are validated as read-only. Eligible eventual-consistency read paths (dashboard, issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica; consistency-sensitive reads and writes stay on primary. | - |
+| `DATABASE_REPLICA_URL` | Optional PostgreSQL read-only replica connection string. New connections are validated as read-only. Eligible eventual-consistency read paths (issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica; consistency-sensitive reads and writes stay on primary. | - |
 | `DATABASE_REPLICA_MAX_CONNS` | Maximum replica connections per pod. This budget is independent of `DATABASE_MAX_CONNS`. | `10` |
 | `DATABASE_REPLICA_MIN_CONNS` | Warm replica connections per pod. | `0` |
 
