@@ -281,6 +281,8 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 | `MULTICA_REPO_CHECKOUT_MODE` | 只在 Linux 和 Windows 的 Codex 运行中设为 `isolated`，让 `multica repo checkout` 生成 `.git` 在工作目录内的独立克隆；其他运行不设置 | 仅供参考 |
 | `TMPDIR` | 当前 task 的私有临时目录；也会以 `TMP` 和 `TEMP` 提供，但在 Windows 上 task 会继承用户临时路径以维持 Git Bash 的共享 `/tmp`；Windows 上的 Claude Code 会将 `CLAUDE_CODE_TMPDIR` 默认设为 task 临时目录 | 仅供参考 |
 
+无法访问共享仓库缓存的沙箱运行时，可以通过 `multica repo checkout <url> --isolated` 请求 task 内独立的 Git 元数据。这个公开 CLI 选项不受 provider 或平台限制；当前 task 凭证和仓库访问权限仍会照常校验。内部提示 `MULTICA_REPO_CHECKOUT_MODE` 不会因此成为稳定的集成变量。
+
 使用 `MULTICA_TOKEN` 发起请求时，作者身份由服务端决定；任务评论等写入操作会归属到被指派的智能体和当前 task。令牌的完整绑定关系、权限、归属方式、最长 24 小时的有效期和清理规则见[智能体执行的临时令牌](/auth-tokens#智能体执行的临时令牌)。
 
 <Callout type="info">

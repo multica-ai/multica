@@ -40,6 +40,8 @@ O campo `ref` de um recurso define a branch, tag ou commit que checkouts futuros
 
 Para um repositório gerenciado, o agente inicia no diretório de trabalho da tarefa. O comando `multica repo checkout` normalmente cria um subdiretório para o repositório e imprime seu caminho. Execute a partir desse caminho os comandos que precisam estar na raiz do repositório. Se o próprio processo do agente precisar iniciar na raiz e você controlar o computador do runtime, anexe um checkout existente como diretório local. Tanto `in_place` quanto `worktree` iniciam o agente na raiz de um repositório; prefira `worktree` em repositórios git para manter as execuções isoladas e paralelas. Consulte [Como as execuções compartilham o diretório](#how-runs-share-the-directory).
 
+Para uma sandbox sem acesso ao cache compartilhado de repositórios do daemon, use `multica repo checkout <url> --isolated`. Os metadados Git ficam no diretório `.git` do checkout, portanto o runtime não precisa montar o cache. Isso não implica `--fresh`. Um checkout vinculado protegido pelas regras normais de preservação pode continuar vinculado; se necessário, use outro diretório dentro do diretório de trabalho da tarefa.
+
 Se o subdiretório de destino do repositório já contiver outro repositório ou arquivos residuais e o checkout relatar conflito de caminho, execute `multica repo checkout` a partir de outro diretório dentro do mesmo diretório de trabalho da tarefa. Mantenha o diretório original até verificar se há trabalho seu que precisa ser preservado.
 
 ## Adicionar um diretório local
