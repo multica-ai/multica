@@ -73,6 +73,16 @@ the user has not asked for a specific mutation, propose it instead of making it.
 Custom statuses do not inherit built-in automation behavior. For status side
 effects and API field meanings, read `references/issues.md`.
 
+**Search by topic, list by filter, and treat cancelled issues as abandoned.**
+`issue search <query>` matches titles, descriptions and comments: use it before
+creating an issue, to check that one does not already exist, and when looking
+for related or earlier work. It leaves out done and cancelled issues unless you
+pass `--include-closed`. `issue list` filters by status, assignee, project and
+properties, and hides cancelled issues (and custom closed statuses) unless you
+pass `--include-closed` or name them with `--status`. Never cite a cancelled
+issue as live, related or delivered work; when you mention one, as a duplicate
+or a dropped approach, say it was cancelled.
+
 **Comment reads stay bounded.** Scan the threads cheaply
 (`--roots-only --summary --compact`), then expand only what matters
 (`--thread <thread-id> --tail 30`). Never one unbounded pull — a wide read on a

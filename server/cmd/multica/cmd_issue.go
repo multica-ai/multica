@@ -230,6 +230,9 @@ var issueListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List issues in the workspace",
 	Long: "List issues in the workspace.\n\n" +
+		"Cancelled issues (and custom statuses in the closed category) are hidden\n" +
+		"unless you pass --include-closed or name them with --status. Done issues\n" +
+		"are listed. To find issues about a topic, use `multica issue search`.\n\n" +
 		"--property filters by a custom property, one member per flag. \"Name=Value\" is\n" +
 		"equality; the value is an option name or id (select, multi_select), true or\n" +
 		"false (checkbox), a member name, email or id (actor types), one list entry\n" +
@@ -551,6 +554,9 @@ var issueSearchCmd = &cobra.Command{
 	Long: "Search issues in the current workspace. The query matches issue titles,\n" +
 		"descriptions, and comment bodies, so a conclusion that only lives in a\n" +
 		"comment thread is still findable.\n\n" +
+		"Done and cancelled issues are left out unless you pass --include-closed;\n" +
+		"with it, cancelled issues rank below live ones unless the query is their\n" +
+		"exact title or identifier.\n\n" +
 		"A bare number or an identifier-shaped query (\"412\", \"AGE-412\") matches\n" +
 		"the issue with that number. The prefix is not validated, and number\n" +
 		"matches rank first, so pasting an identifier from another tracker can\n" +
@@ -578,6 +584,11 @@ var validIssuePriorities = []string{
 // issueListMaxPageSize mirrors the page clamp in the server's ListIssues
 // handler; the two must move together.
 const issueListMaxPageSize = 100
+
+// issueListDefaultStatusCategories is every lifecycle category except closed:
+// cancelled work is abandoned, so an unfiltered list should not present it
+// next to live and finished work.
+const issueListDefaultStatusCategories = "unstarted,started,done"
 
 // validIssueSortColumns are the sort keys `issue list --sort` accepts. They
 // mirror the server's ListIssues handler. "position" is the default and is
@@ -694,7 +705,8 @@ func init() {
 	issueListCmd.Flags().String("output", "table", "Output format: table or json")
 	issueListCmd.Flags().Bool("blocked", false, "Only issues still waiting on unfinished blockers (issues added with --blocked-by, or earlier stages)")
 	issueListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
-	issueListCmd.Flags().String("status", "", "Filter by status")
+	issueListCmd.Flags().String("status", "", "Filter by status (comma-separated keys; overrides the default that hides cancelled issues)")
+	issueListCmd.Flags().Bool("include-closed", false, "Include cancelled issues (and custom closed statuses), which are hidden by default")
 	issueListCmd.Flags().String("priority", "", "Filter by priority")
 	issueListCmd.Flags().String("assignee", "", "Filter by assignee name (member, agent, or squad; fuzzy match)")
 	issueListCmd.Flags().String("assignee-id", "", "Filter by assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
@@ -941,6 +953,11 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	}
 	if v, _ := cmd.Flags().GetString("status"); v != "" {
 		params.Set("status", v)
+	} else if includeClosed, _ := cmd.Flags().GetBool("include-closed"); !includeClosed {
+		// Categories rather than a status list, so the server also hides custom
+		// closed-category statuses. A server that predates status_category
+		// ignores it and returns every issue, as before.
+		params.Set("status_category", issueListDefaultStatusCategories)
 	}
 	if v, _ := cmd.Flags().GetString("priority"); v != "" {
 		params.Set("priority", v)

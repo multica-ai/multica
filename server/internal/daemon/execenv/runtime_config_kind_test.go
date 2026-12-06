@@ -76,6 +76,25 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
+// TestBuildMetaSkillContentTeachesIssueSearch pins that issue and chat briefs
+// both say when to search instead of list, and how to treat cancelled issues.
+func TestBuildMetaSkillContentTeachesIssueSearch(t *testing.T) {
+	t.Parallel()
+
+	fixtures := map[string]TaskContextForEnv{
+		"issue": {IssueID: "issue-1"},
+		"chat":  {ChatSessionID: "chat-1"},
+	}
+	for name, ctx := range fixtures {
+		out := buildMetaSkillContent("claude", ctx)
+		for _, want := range []string{"`multica issue search <query>", cancelledIssueReferenceRule} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s brief is missing %q\n---\n%s", name, want, out)
+			}
+		}
+	}
+}
+
 // TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command
 // and the mention://doc form reach the brief only when the claim says the
 // server serves Docs, so an older server with Docs off never points agents at

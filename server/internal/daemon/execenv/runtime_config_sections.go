@@ -284,6 +284,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
 	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
+	b.WriteString(issueSearchCommandLine)
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
@@ -340,6 +341,16 @@ const sharedStashRule = "Managed checkouts of one repo share a single `git stash
 // agents cancel duplicates with a plain status change plus a comment, which
 // leaves the original's duplicates list empty.
 const duplicateOfCommandLine = "- `multica issue status <id> cancelled --duplicate-of <original>` — mark a duplicate so the original lists it; a plain cancel leaves no link.\n"
+
+// cancelledIssueReferenceRule is shared by the issue and chat briefs: both can
+// surface cancelled issues through `issue get` or `--include-closed`, and an
+// agent that cites one as related work presents abandoned work as live.
+const cancelledIssueReferenceRule = "A cancelled issue is abandoned work: do not cite it as live, related or delivered work, and when you do mention one, say it was cancelled."
+
+// issueSearchCommandLine says when to search rather than list: without it the
+// brief taught no topic lookup, so agents paged through `issue list` and
+// picked up cancelled issues as related work.
+const issueSearchCommandLine = "- `multica issue search <query> [--include-closed] [--project <id>] --output json` — find issues by topic in titles, descriptions and comments. Use it before creating an issue, to check that one does not already exist, and when looking for related or earlier work; use `issue list` to filter by status, assignee or project. Search leaves out done and cancelled issues unless you pass `--include-closed`; `issue list` hides cancelled ones unless you pass `--include-closed` or `--status`. " + cancelledIssueReferenceRule + "\n"
 
 // briefStatusCategoryOrder groups the briefing catalog by internal lifecycle,
 // matching ListIssueStatusEntries. User-facing columns still use status keys.
@@ -644,7 +655,7 @@ func writeWorkflowChat(b *strings.Builder) {
 	b.WriteString("**You are in chat mode.**\n\n")
 	b.WriteString("- Respond conversationally and helpfully to the user's message\n")
 	b.WriteString("- You have full access to the `multica` CLI to look up issues, workspace info, members, agents, etc.\n")
-	b.WriteString("- If asked about issues, use `multica issue list --output json` or `multica issue get <id> --output json`\n")
+	b.WriteString("- If asked about issues, use `multica issue search <query> --output json` to find them by topic, `multica issue list --output json` to filter by status, assignee or project, and `multica issue get <id> --output json` for one issue. " + cancelledIssueReferenceRule + "\n")
 	b.WriteString("- If asked about the workspace, use `multica workspace get --output json`\n")
 	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
 	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
