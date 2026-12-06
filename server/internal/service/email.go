@@ -354,7 +354,7 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 // (when no email backend is configured, preserving single-machine self-host
 // log-based first sign-in; production deployments configure SMTP or Resend so
 // this fallback is never reached).
-func (s *EmailService) SendVerificationCode(to, code string) error {
+func (s *EmailService) SendVerificationCode(to, code, language string) error {
 	s.codeSenderMu.RLock()
 	sender := s.codeSender
 	s.codeSenderMu.RUnlock()
@@ -362,16 +362,17 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 		return sender(to, code)
 	}
 
+	copy := authEmailLocale(language)
 	body := fmt.Sprintf(
 		`<div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
-			<h2>Your verification code</h2>
+			<h2>%s</h2>
 			<p style="font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 24px 0;">%s</p>
-			<p>This code expires in 10 minutes.</p>
-			<p style="color: #666; font-size: 14px;">If you didn't request this code, you can safely ignore this email.</p>
-		</div>`, code)
+			<p>%s</p>
+			<p style="color: #666; font-size: 14px;">%s</p>
+		</div>`, copy.codeTitle, code, copy.codeExpiry, copy.codeIgnore)
 
 	if s.smtpHost != "" {
-		return s.sendSMTP(to, "Your Multica verification code", body)
+		return s.sendSMTP(to, copy.codeSubject, body)
 	}
 	if s.client == nil {
 		fmt.Printf("[DEV] Verification code for %s: %s\n", to, code)
@@ -380,7 +381,7 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 	params := &resend.SendEmailRequest{
 		From:    s.fromEmail,
 		To:      []string{to},
-		Subject: "Your Multica verification code",
+		Subject: copy.codeSubject,
 		Html:    body,
 	}
 	_, err := s.client.Emails.Send(params)
@@ -389,7 +390,7 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 
 // SendInvitationEmail notifies the invitee that they have been invited to a workspace.
 // invitationID is included in the URL so the email deep-links to /invite/{id}.
-func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invitationID string) error {
+func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invitationID, language string) error {
 	appURL := strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	if appURL == "" {
 		appURL = "https://multica.ai"
@@ -397,14 +398,14 @@ func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invit
 	inviteURL := fmt.Sprintf("%s/invite/%s", appURL, invitationID)
 
 	if s.smtpHost != "" {
-		params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
+		params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL, language)
 		return s.sendSMTP(to, params.Subject, params.Html)
 	}
 	if s.client == nil {
 		fmt.Printf("[DEV] Invitation email to %s: %s invited you to %s — %s\n", to, inviterName, workspaceName, inviteURL)
 		return nil
 	}
-	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
+	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL, language)
 	_, err := s.client.Emails.Send(params)
 	return err
 }
@@ -412,25 +413,26 @@ func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invit
 // buildInvitationParams assembles the email request for an invitation.
 // Separated from SendInvitationEmail so the sanitization behavior is unit-testable
 // without needing to mock the Resend SDK or an SMTP server.
-func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL string) *resend.SendEmailRequest {
+func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL, language string) *resend.SendEmailRequest {
 	safeWorkspace := html.EscapeString(workspaceName)
 	safeInviter := html.EscapeString(inviterName)
 	subjectInviter := sanitizeSubjectField(inviterName)
 	subjectWorkspace := sanitizeSubjectField(workspaceName)
+	copy := authEmailLocale(language)
 
 	return &resend.SendEmailRequest{
 		From:    from,
 		To:      []string{to},
-		Subject: fmt.Sprintf("%s invited you to %s on Multica", subjectInviter, subjectWorkspace),
+		Subject: fmt.Sprintf(copy.inviteSubject, subjectInviter, subjectWorkspace),
 		Html: fmt.Sprintf(
 			`<div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
-				<h2>You're invited to join %s</h2>
-				<p><strong>%s</strong> invited you to collaborate in the <strong>%s</strong> workspace on Multica.</p>
+				<h2>%s</h2>
+				<p>%s</p>
 				<p style="margin: 24px 0;">
-					<a href="%s" style="display: inline-block; padding: 12px 24px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 500;">Accept invitation</a>
+					<a href="%s" style="display: inline-block; padding: 12px 24px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 500;">%s</a>
 				</p>
-				<p style="color: #666; font-size: 14px;">You'll need to sign in to accept or decline the invitation.</p>
-			</div>`, safeWorkspace, safeInviter, safeWorkspace, inviteURL),
+				<p style="color: #666; font-size: 14px;">%s</p>
+			</div>`, fmt.Sprintf(copy.inviteTitle, safeWorkspace), fmt.Sprintf(copy.inviteIntro, safeInviter, safeWorkspace), inviteURL, copy.inviteAction, copy.inviteSignIn),
 	}
 }
 
