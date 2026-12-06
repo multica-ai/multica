@@ -74,6 +74,8 @@ var runtimeDeleteCmd = &cobra.Command{
 	Use:   "delete <runtime-id>",
 	Short: "Delete a runtime from the workspace",
 	Long: "Delete a runtime registration from the workspace.\n\n" +
+		"A workspace owner or admin can retire an offline custom instance once it has no active agents or unfinished runs. " +
+		"Use the default command for this single-instance operation.\n\n" +
 		"By default this refuses when active agents are still bound to the runtime. " +
 		"Pass --cascade to unbind those agents, cancel their queued or active runs, and delete the runtime. " +
 		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.",
@@ -237,9 +239,15 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
+	deletePath := "/api/runtimes/" + runtimeID
+	cascade, _ := cmd.Flags().GetBool("cascade")
+	if cascade {
+		deletePath += "?cascade_preflight=true"
+	}
+
 	var conflict runtimeDeleteConflictPayload
 	hadConflict := false
-	err = client.DeleteJSONWithConflict(ctx, "/api/runtimes/"+runtimeID, func(body io.Reader) error {
+	err = client.DeleteJSONWithConflict(ctx, deletePath, func(body io.Reader) error {
 		hadConflict = true
 		return readRuntimeDeleteConflict(body, &conflict)
 	})
@@ -256,7 +264,6 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	cascade, _ := cmd.Flags().GetBool("cascade")
 	if !cascade {
 		return fmt.Errorf(
 			"delete runtime: runtime has active agents bound to it (%s); rebind them to another runtime first, or rerun with --cascade to unbind them and delete the runtime (the agents and their history are kept)",
