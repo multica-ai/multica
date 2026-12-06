@@ -449,6 +449,7 @@
   },
   "peek": {
     "panel_label": "タスクのプレビュー",
+    "resize": "タスクプレビューの幅を調整",
     "previous": "前のタスク",
     "next": "次のタスク",
     "open_full_page": "ページ全体で開く",

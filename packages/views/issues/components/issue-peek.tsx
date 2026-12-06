@@ -1,11 +1,24 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronDown, ChevronUp, Maximize2, X } from "@multica/ui/icons";
+import { ChevronDown, ChevronUp, Maximize2, PanelRight, X } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import {
   Tooltip,
   TooltipContent,
@@ -29,9 +42,10 @@ import { isImeComposing } from "@multica/core/utils";
 import { AppLink } from "../../navigation";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { WindowTitleBarProvider } from "../../platform/window-title-bar";
-import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ActionShortcutKeycaps, ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
-import { IssueDetail } from "./issue-detail";
+import { IssueDetail, type IssueDetailSidebarControls } from "./issue-detail";
+import { IssueLinkProvider } from "../issue-link-context";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -51,6 +65,23 @@ import {
 const NEXT_KEY = createShortcutChord("J");
 const PREV_KEY = createShortcutChord("K");
 const CLOSE_KEY = createShortcutChord("Escape");
+const PEEK_LAYOUT_ID = "multica_issue_peek_layout";
+const DEFAULT_PEEK_WIDTH_CLOSED = 520;
+const DEFAULT_PEEK_WIDTH_OPEN = 780;
+const MIN_PEEK_WIDTH_CLOSED = 360;
+const MIN_PEEK_WIDTH_OPEN = 620;
+const PEEK_RESIZE_STEP = 32;
+
+type PeekWidthMode = "closed" | "open";
+type PeekWidths = Record<PeekWidthMode, number | null>;
+
+function clampPeekWidth(width: number, mode: PeekWidthMode, maxWidth: number): number {
+  const minWidth = Math.min(
+    mode === "open" ? MIN_PEEK_WIDTH_OPEN : MIN_PEEK_WIDTH_CLOSED,
+    maxWidth,
+  );
+  return Math.max(minWidth, Math.min(maxWidth, width));
+}
 
 type Step = "prevId" | "nextId" | "leftId" | "rightId";
 // Vim keys work wherever focus is not in a text field; the arrows mirror them
@@ -75,9 +106,25 @@ const ARROW_STEPS: Record<string, Step> = {
  * Besides a focused card's own Space (see DraggableBoardCard), Space peeks the
  * issue under the pointer, so mouse users need not Tab to it first.
  */
-export function IssuePeekHost({ children }: { children: ReactNode }) {
+export function IssuePeekHost({
+  children,
+  linkIssues = false,
+}: {
+  children: ReactNode;
+  /** Route issue links in `children` to this host's peek instead of their default navigation. */
+  linkIssues?: boolean;
+}) {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
+  const [hasRoomForSidebar, setHasRoomForSidebar] = useState(true);
+  const [peekWidths, setPeekWidths] = useState<PeekWidths>({ closed: null, open: null });
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  const commitPeekWidth = useCallback((mode: PeekWidthMode, width: number) => {
+    setPeekWidths((current) =>
+      current[mode] === width ? current : { ...current, [mode]: width },
+    );
+  }, []);
 
   const actions = useMemo<IssuePeekActions>(
     () => ({
@@ -133,6 +180,19 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
       return null;
     });
   }, []);
+  const issueLink = useMemo(() => ({ onOpenIssue: actions.open }), [actions]);
+
+  // A peek inside a narrow host (the floating chat window) cannot fit the
+  // properties sidebar beside its content, so do not offer a toggle there.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const update = () => setHasRoomForSidebar(host.clientWidth >= 640);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
 
   // Tracked from pointer events rather than queried with `:hover`, so the
   // card under a stationary pointer is known without a layout read.
@@ -154,12 +214,13 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [actions]);
 
-  return (
+  const host = (
     <IssuePeekActionsContext.Provider value={actions}>
       <IssuePeekIdContext.Provider value={openId}>
         <IssuePeekPositionContext.Provider value={position}>
           <IssuePeekColumnsContext.Provider value={columns}>
           <div
+            ref={hostRef}
             data-peek-open={openId ? "" : undefined}
             className="group/peek relative flex min-h-0 flex-1 flex-col [--issue-peek-width:520px]"
             onPointerOver={(event) => {
@@ -177,7 +238,14 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
                 opening and closing the panel does. */}
             <AnimatePresence initial={false}>
               {openId && (
-                <IssuePeekPanel key="issue-peek" issueId={openId} onDelete={handleDelete} />
+                <IssuePeekPanel
+                  key="issue-peek"
+                  issueId={openId}
+                  onDelete={handleDelete}
+                  allowSidebar={hasRoomForSidebar}
+                  widths={peekWidths}
+                  onWidthChange={commitPeekWidth}
+                />
               )}
             </AnimatePresence>
           </div>
@@ -185,6 +253,11 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
         </IssuePeekPositionContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
+  );
+  return linkIssues ? (
+    <IssueLinkProvider value={issueLink}>{host}</IssueLinkProvider>
+  ) : (
+    host
   );
 }
 
@@ -194,23 +267,121 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
 const IssuePeekPanel = memo(function IssuePeekPanel({
   issueId,
   onDelete,
+  allowSidebar,
+  widths,
+  onWidthChange,
 }: {
   issueId: string;
   onDelete: (issueId: string) => void;
+  allowSidebar: boolean;
+  widths: PeekWidths;
+  onWidthChange: (mode: PeekWidthMode, width: number) => void;
 }) {
   const { t } = useT("issues");
+  const isMobile = useIsMobile();
   const panelRef = useRef<HTMLElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   // False while the exit animation plays: the closing panel no longer takes
   // clicks or keys, so the board is usable the moment the peek is dismissed.
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const handleDelete = useCallback(() => onDelete(issueId), [onDelete, issueId]);
+  const widthMode: PeekWidthMode = sidebarOpen ? "open" : "closed";
+  const panelWidth =
+    widths[widthMode] ??
+    (widthMode === "open" ? DEFAULT_PEEK_WIDTH_OPEN : DEFAULT_PEEK_WIDTH_CLOSED);
+  const panelStyle = { "--issue-peek-width": `${panelWidth}px` } as CSSProperties;
+
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
+
+  const handleSidebarOpenChange = useCallback((open: boolean) => {
+    setSidebarOpen(open);
+  }, []);
+
+  const startResize = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const panel = panelRef.current;
+      if (!panel || event.button !== 0 || event.isPrimary === false) return;
+      event.preventDefault();
+      resizeCleanupRef.current?.();
+
+      const pointerId = event.pointerId;
+      const startX = event.clientX;
+      const startWidth = panel.getBoundingClientRect().width;
+      const maxWidth = Math.max(
+        240,
+        (panel.parentElement?.clientWidth || window.innerWidth) - 16,
+      );
+      let latestWidth = Math.round(startWidth);
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const finish = (commit: boolean) => {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("blur", onBlur);
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        if (commit) onWidthChange(widthMode, latestWidth);
+        else panel.style.setProperty("--issue-peek-width", `${panelWidth}px`);
+        resizeCleanupRef.current = null;
+      };
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        latestWidth = Math.round(
+          clampPeekWidth(
+            startWidth - (moveEvent.clientX - startX),
+            widthMode,
+            maxWidth,
+          ),
+        );
+        panel.style.setProperty("--issue-peek-width", `${latestWidth}px`);
+      };
+      const onUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId === pointerId) finish(true);
+      };
+      const onCancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId === pointerId) finish(false);
+      };
+      const onBlur = () => finish(false);
+
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onCancel);
+      window.addEventListener("blur", onBlur);
+      resizeCleanupRef.current = () => finish(false);
+    },
+    [onWidthChange, panelWidth, widthMode],
+  );
+
+  const resizeWithKeyboard = useCallback(
+    (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const maxWidth = Math.max(
+        240,
+        (panelRef.current?.parentElement?.clientWidth || window.innerWidth) - 16,
+      );
+      const step = event.shiftKey ? PEEK_RESIZE_STEP * 3 : PEEK_RESIZE_STEP;
+      const delta = event.key === "ArrowLeft" ? step : -step;
+      onWidthChange(
+        widthMode,
+        Math.round(clampPeekWidth(panelWidth + delta, widthMode, maxWidth)),
+      );
+    },
+    [onWidthChange, panelWidth, widthMode],
+  );
 
   return (
     <motion.aside
       ref={panelRef}
       aria-label={t(($) => $.peek.panel_label)}
       data-issue-peek=""
+      style={panelStyle}
       className={cn(
         "absolute right-2 top-2 z-30 flex w-[min(var(--issue-peek-width),calc(100%-1rem))] flex-col overflow-hidden",
         "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
@@ -238,6 +409,21 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       }}
     >
       {isPresent && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
+      {!isMobile && (
+        <button
+          type="button"
+          aria-label={t(($) => $.peek.resize)}
+          data-peek-resize=""
+          onPointerDown={startResize}
+          onKeyDown={resizeWithKeyboard}
+          className={cn(
+            "absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize touch-none select-none bg-transparent",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "after:pointer-events-none after:absolute after:top-1/2 after:left-px after:h-10 after:w-0.5 after:-translate-y-1/2 after:rounded-full after:bg-border after:opacity-60 after:transition-opacity",
+            "hover:after:opacity-100 focus-visible:after:opacity-100",
+          )}
+        />
+      )}
       <WindowTitleBarProvider value={null}>
         <ErrorBoundary
           resetKeys={[issueId]}
@@ -259,8 +445,16 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             issueId={issueId}
             variant="peek"
             defaultSidebarOpen={false}
+            layoutId={PEEK_LAYOUT_ID}
+            sidebarEnabled={allowSidebar}
             leadingAction={<IssuePeekNav />}
-            trailingActions={<IssuePeekTrailingActions issueId={issueId} />}
+            trailingActions={(controls) => (
+              <IssuePeekTrailingActions
+                issueId={issueId}
+                sidebar={controls}
+                onSidebarOpenChange={handleSidebarOpenChange}
+              />
+            )}
             onDelete={handleDelete}
           />
         </ErrorBoundary>
@@ -478,11 +672,48 @@ function IssuePeekNav() {
   );
 }
 
-function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
+function IssuePeekTrailingActions({
+  issueId,
+  sidebar,
+  onSidebarOpenChange,
+}: {
+  issueId: string;
+  sidebar?: IssueDetailSidebarControls;
+  onSidebarOpenChange?: (open: boolean) => void;
+}) {
   const { t } = useT("issues");
   const actions = useIssuePeekActions()!;
   const paths = useWorkspacePaths();
   const issueRef = useIssueRouteRef(useWorkspaceId(), issueId);
+  const sidebarAvailableOpen = !!sidebar?.available && sidebar.open;
+
+  useEffect(() => {
+    onSidebarOpenChange?.(sidebarAvailableOpen);
+  }, [onSidebarOpenChange, sidebarAvailableOpen]);
+
+  const sidebarToggle = sidebar?.available ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant={sidebar.open ? "secondary" : "ghost"}
+            size="icon-sm"
+            className={sidebar.open ? "" : "text-muted-foreground"}
+            aria-label={t(($) => $.detail.sidebar_tooltip)}
+            onClick={sidebar.toggle}
+          />
+        }
+      >
+        <PanelRight />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {t(($) => $.detail.sidebar_tooltip)}
+        <span className="ml-1.5 inline-flex">
+          <ActionShortcutKeycaps action="toggleRightSidebar" />
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  ) : null;
 
   return (
     <>
@@ -500,6 +731,7 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
         </TooltipTrigger>
         <TooltipContent side="bottom">{t(($) => $.peek.open_full_page)}</TooltipContent>
       </Tooltip>
+      {sidebarToggle}
       <Tooltip>
         <TooltipTrigger
           render={

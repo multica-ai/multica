@@ -12,6 +12,7 @@ import {
   useIssuePeekActions,
   type IssuePeekColumns,
 } from "../surface/peek-context";
+import { useIssueLinkContext } from "../issue-link-context";
 import { IssuePeekHost } from "./issue-peek";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
@@ -46,15 +47,25 @@ vi.mock("./issue-detail", () => ({
     issueId: string;
     variant: string;
     leadingAction: ReactNode;
-    trailingActions: ReactNode;
+    trailingActions:
+      | ReactNode
+      | ((controls: {
+          open: boolean;
+          available: boolean;
+          toggle: () => void;
+        }) => ReactNode);
     onDelete: () => void;
   }) => {
     if (issueId === "boom") throw new Error("Could not render this issue");
+    const resolvedTrailingActions =
+      typeof trailingActions === "function"
+        ? trailingActions({ open: false, available: true, toggle: () => {} })
+        : trailingActions;
     return (
     <div data-testid="detail" data-variant={variant}>
       {issueId}
       {leadingAction}
-      {trailingActions}
+      {resolvedTrailingActions}
       <button type="button" onClick={onDelete}>
         delete
       </button>
@@ -111,6 +122,16 @@ function FakeCard({ id }: { id: string }) {
   );
 }
 
+function FakeIssueLink({ id }: { id: string }) {
+  const issueLink = useIssueLinkContext();
+  if (!issueLink) return null;
+  return (
+    <button type="button" onClick={() => issueLink.onOpenIssue(id)}>
+      {`link ${id}`}
+    </button>
+  );
+}
+
 let qc: QueryClient;
 
 function renderHost(columns: IssuePeekColumns = COLUMNS) {
@@ -125,6 +146,18 @@ function renderHost(columns: IssuePeekColumns = COLUMNS) {
   );
   const result = renderWithI18n(ui(columns));
   return { ...result, setColumns: (cols: IssuePeekColumns) => result.rerender(ui(cols)) };
+}
+
+function renderLinkedHost() {
+  return renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <NavigationProvider value={navigation}>
+        <IssuePeekHost linkIssues>
+          <FakeIssueLink id="i-2" />
+        </IssuePeekHost>
+      </NavigationProvider>
+    </QueryClientProvider>,
+  );
 }
 
 const panel = () => screen.queryByRole("complementary", { name: "Issue preview" });
@@ -152,6 +185,44 @@ describe("IssuePeekHost", () => {
     expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
     expect(screen.getByText("card i-2")).toHaveAttribute("data-peeked");
     expect(screen.getByText("card i-1")).not.toHaveAttribute("data-peeked");
+  });
+
+  it("puts the right-sidebar toggle before the close button in the peek header", () => {
+    renderHost();
+    openCard("i-1");
+
+    const sidebar = screen.getByRole("button", { name: "Toggle right sidebar" });
+    const close = screen.getByRole("button", { name: "Close preview" });
+    expect(
+      sidebar.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("resizes the peek from its left edge with the keyboard", () => {
+    renderHost();
+    openCard("i-1");
+
+    const peek = panel()!;
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("520px");
+
+    const resize = screen.getByRole("button", { name: "Resize issue preview" });
+    fireEvent.keyDown(resize, { key: "ArrowLeft" });
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("552px");
+
+    fireEvent.keyDown(resize, { key: "ArrowRight" });
+    expect(peek.style.getPropertyValue("--issue-peek-width")).toBe("520px");
+  });
+
+  it("opens issue links in the side peek, without a dialog or backdrop", () => {
+    renderLinkedHost();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "link i-2" }));
+
+    expect(panel()).not.toBeNull();
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-variant", "peek");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
   });
 
   it("switches to another card, and closes when the peeked card is toggled again", async () => {

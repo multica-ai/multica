@@ -8,6 +8,7 @@ import { IssueHoverCard } from "./issue-hover-card";
 import { useT } from "../../i18n";
 import { useCurrentIssueRenderContext } from "../current-issue-render-context";
 import { useIssuePeekActions } from "../surface/peek-context";
+import { useIssueLinkContext } from "../issue-link-context";
 import {
   IssueContextMenuProvider,
   useOpenIssueContextMenu,
@@ -77,6 +78,7 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
   const p = useWorkspacePaths();
   const currentIssue = useCurrentIssueRenderContext();
   const peek = useIssuePeekActions();
+  const issueLink = useIssueLinkContext();
   const issue = useChipIssue(issueId);
   const openMenu = useOpenIssueContextMenu();
   const currentIdentifier =
@@ -108,11 +110,24 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
           : undefined
       }
       onClick={
-        peek
+        peek || issueLink
           ? (event) => {
-              if (!isPeekClick(event)) return;
-              event.preventDefault();
-              peek.toggle(issueId);
+              if (peek && isPeekClick(event)) {
+                event.preventDefault();
+                peek.toggle(issueId);
+                return;
+              }
+              if (
+                issueLink &&
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                issueLink.onOpenIssue(issueId);
+              }
             }
           : undefined
       }
