@@ -35,7 +35,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `DATABASE_MAX_CONNS` | `25` | Número máximo de conexões com o banco por processo da API |
 | `DATABASE_MIN_CONNS` | `5` | Número mínimo de conexões mantidas por cada processo da API |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | Teto de `work_mem` do PostgreSQL em MB para cada nó do plano de busca; defina entre `1` e `64` para reduzir ou `0` para manter o padrão do banco/sessão |
-| `DATABASE_REPLICA_URL` | vazio | String de conexão opcional de réplica somente leitura do PostgreSQL; novas conexões são validadas como somente leitura, enquanto fluxos de negócio precisam optar explicitamente no código por leituras com consistência eventual |
+| `DATABASE_REPLICA_URL` | vazio | String de conexão opcional de réplica somente leitura do PostgreSQL; novas conexões são validadas como somente leitura, e caminhos de leitura elegíveis com consistência eventual (listas/busca/comentários/bloqueadores de tarefas, leituras da caixa de entrada, histórico e presença de agentes/execuções, listas de sessões de chat e varreduras selecionadas em segundo plano) são roteados para a réplica enquanto as demais leituras permanecem no primário |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Número máximo de conexões com a réplica por processo da API |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Número mínimo de conexões com a réplica mantidas por cada processo da API |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Orçamento de retentativas no nível do contêiner compartilhado entre migração e inicialização da API; defina `0` para uma tentativa fail-fast por fase |
