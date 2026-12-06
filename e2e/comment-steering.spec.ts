@@ -172,7 +172,7 @@ test("a comment with an attachment steers the running turn", async () => {
       `${process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`}/api/issues/${issue.id}/comments`,
       {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-Workspace-Slug": workspace.slug },
         body: JSON.stringify({
           content: `[@Lambda](mention://agent/${agentId}) the footer is off by 4px — see the shot`,
           attachment_ids: [attachmentId],
