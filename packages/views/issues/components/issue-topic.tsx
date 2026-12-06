@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Issue, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { Button } from "@multica/ui/components/ui/button";
@@ -13,6 +13,7 @@ import type { ReplyInputHandle } from "./reply-input";
 import { CommentInput } from "./comment-input";
 import { InlineCommentRun } from "./inline-comment-run";
 import type { CommentRun } from "./comment-runs";
+import { useFollowPostedMessage } from "./use-follow-posted-message";
 import { TopicSourceHeading, topicSourceClassName } from "./topic-source";
 import { collectThreadReplies } from "./thread-utils";
 
@@ -57,6 +58,11 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
   useEffect(() => {
     if (target) document.getElementById(`topic-message-${target}`)?.scrollIntoView({ block: "center" });
   }, [target]);
+  const content = useRef<HTMLDivElement>(null);
+  const pinTopic = useCallback(() => {
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [list]);
+  const followAfterSend = useFollowPostedMessage(list, content, pinTopic, source.id);
   const follow = useRef(false);
   useEffect(() => {
     const el = list;
@@ -85,7 +91,7 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
             const el = e.currentTarget;
             follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
           }}>
-          <div className={`${topicColumn} pb-4 pt-3 sm:pt-5`}>
+          <div ref={content} className={`${topicColumn} pb-4 pt-3 sm:pt-5`}>
             {messages.map((entry, index) => {
               const entryRuns = runsByMessage.get(entry.id) ?? [];
               const published = entryRuns.find(run => run.hasReply);
@@ -125,7 +131,7 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
           onSubmit={(...args) => onReply(source.id, ...args)}
           onAccepted={() => {
             follow.current = true;
-            if (list) list.scrollTop = list.scrollHeight;
+            followAfterSend();
           }} />
       </div>
     </section>

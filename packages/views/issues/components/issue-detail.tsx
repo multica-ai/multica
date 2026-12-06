@@ -102,6 +102,7 @@ import { IssueProjectPicker } from "../../projects/components/issue-project-pick
 import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
+import { useFollowPostedMessage } from "./use-follow-posted-message";
 import { IssueTopic } from "./issue-topic";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
@@ -1390,9 +1391,6 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
   const writeViewState = useViewStateWriter();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const [pendingPostedCommentId, setPendingPostedCommentId] = useState<string | null>(null);
-  const scrollToTimelineBottom = useCallback((commentId: string) => {
-    setPendingPostedCommentId(commentId);
-  }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   // User preference: pin the bottom comment bar to the scroll viewport. Off
   // below `md` regardless of the preference — see the hook.
@@ -1862,6 +1860,19 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
   // unrendered for a frame, and that frame must not read as "away".
   const timelineItemCountRef = useRef(items.length);
   timelineItemCountRef.current = items.length;
+  const pinGroupChat = useCallback(() => {
+    if (!timelineItemCountRef.current) return;
+    virtuosoRef.current?.scrollToIndex({
+      index: timelineItemCountRef.current - 1,
+      align: "end",
+      offset: stickyComposer ? composerRef.current?.offsetHeight ?? 0 : 0,
+    });
+  }, [stickyComposer]);
+  const followGroupChat = useFollowPostedMessage(scrollContainerEl, virtualTimelineRef, pinGroupChat, id);
+  const scrollToTimelineBottom = useCallback((commentId: string) => {
+    if (groupChat) followGroupChat();
+    else setPendingPostedCommentId(commentId);
+  }, [groupChat, followGroupChat]);
   const [timelineTail, setTimelineTail] = useState({ issueId: id, pending: false });
   const handleTimelineRangeChanged = useCallback((range: ListRange) => {
     const pending = range.endIndex < timelineItemCountRef.current - 1;
