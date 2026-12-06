@@ -21,6 +21,10 @@ type assistantTurn struct {
 	// the backend cannot tell whether the model delivered its answer inside
 	// that event, so an earlier fallback must not outlive it.
 	understood bool
+	// launchIntents, on the claude backend only, records each tool_use call's
+	// background intent (keyed by tool_use_id) so a later tool_result text can
+	// be checked against what the call actually asked for.
+	launchIntents map[string]*claudeToolLaunchIntent
 }
 
 // resolveFallback returns the empty-result fallback after this turn, given the

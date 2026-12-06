@@ -251,7 +251,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		sawResult := turn.sawResult
 		resultIsError := turn.resultIsError
 		terminalReasonError := turn.terminalReasonError
-		sawAsyncLaunch := turn.sawAsyncLaunch
+		backgroundLaunched := turn.background.launched
+		backgroundUnread := turn.background.outstanding()
 		sessionID := turn.sessionID
 		lastAssistantText := turn.lastAssistantText
 		finalResultText := turn.finalResultText
@@ -289,7 +290,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			sawResult &&
 			!resultIsError &&
 			terminalReasonError == "" &&
-			!sawAsyncLaunch &&
+			backgroundUnread == 0 &&
 			!cancelledOrTimedOut &&
 			writeErr == nil &&
 			scanErr == nil &&
@@ -307,7 +308,11 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			// stdin EOF instead of blocking for the error result grace window.
 			// A one-shot process has already exited; this releases its temp files.
 			proc.Close()
-			scanErr, exitErr = proc.getErrors()
+			// Closing a process with background work still running kills its
+			// group; that exit is ours, and the guard below reports the cause.
+			if backgroundUnread == 0 {
+				scanErr, exitErr = proc.getErrors()
+			}
 		}
 
 		duration := time.Since(startTime)
@@ -323,8 +328,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		completionGuardError := ""
-		if sawAsyncLaunch {
-			completionGuardError = "claude launched an async background task; Multica-managed runs require foreground execution"
+		if backgroundUnread > 0 {
+			completionGuardError = fmt.Sprintf("claude ended its turn with %d background task(s) whose results it never read; a Multica-managed run ends with its turn, so those results were discarded. Wait for background results before ending the turn", backgroundUnread)
 		}
 		finalStatus, finalOutput, finalError := finalizeStreamResult(
 			"claude",
@@ -343,6 +348,26 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			},
 			completionGuardError,
 		)
+
+		// A terminal result with no assistant activity at all means the turn
+		// never started, so the result text is the CLI's own diagnostics —
+		// never a model answer (GH #11810: a UserPromptSubmit hook rejection
+		// on resume surfaces as "UserPromptSubmit operation blocked by hook",
+		// 1.2 KB of prose with zero assistant events, and reporting completed
+		// shipped those diagnostics as the task's output). Report failed with
+		// the diagnostics and the dropped prompt as clues. A turn that produced
+		// no text but DID run keeps the pre-existing empty-output contract
+		// (GH #6462); a slash-command prompt keeps the empty-reply semantics of
+		// #11830 (/compact legitimately completes with no assistant events) —
+		// this only fires when a natural-language prompt's model never spoke
+		// and never called a tool.
+		if finalStatus == "completed" && !claudePromptIsSlashCommand(prompt) && assistantEventCount == 0 && toolUseCount == 0 {
+			finalStatus = "failed"
+			finalOutput = ""
+			finalError = "claude finished without the model ever starting a turn (0 assistant events, 0 tool uses); " +
+				"its result text is CLI diagnostics, not model output — result: " + claudePromptClue(finalResultText) +
+				"; the prompt was likely dropped by a failed hook — dropped prompt: " + claudePromptClue(prompt)
+		}
 
 		// Attach the stderr tail to any non-empty failure message; callers
 		// upstream surface this as the task's error field, which is the only
@@ -375,6 +400,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			"warm_hit", warmHit,
 			"parked", parked,
 			"status", finalStatus,
+			"background_launched", backgroundLaunched,
+			"background_unread", backgroundUnread,
 			"duration", duration.Round(time.Millisecond).String(),
 		)
 
@@ -451,19 +478,22 @@ type claudeTurn struct {
 	// turn's answer when the CLI reports that command's lifecycle, or another
 	// command started first. Once the own command starts, every result
 	// counts, whatever other commands do meanwhile (folded in, cancelled).
-	otherCommandStarted      bool
-	ownLifecycleReported     bool
-	ownCommandStarted        bool
-	lastAssistantText        string
-	finalResultText          string
-	sawResult                bool
-	resultIsError            bool
-	terminalReasonError      string
-	sawRefusalNoFallback     bool
-	sessionID                string
-	lastUsageResult          *claudeSDKMessage
-	lastRawModelUsage        map[string]TokenUsage
-	sawAsyncLaunch           bool
+	otherCommandStarted  bool
+	ownLifecycleReported bool
+	ownCommandStarted    bool
+	lastAssistantText    string
+	finalResultText      string
+	sawResult            bool
+	resultIsError        bool
+	terminalReasonError  string
+	sawRefusalNoFallback bool
+	sessionID            string
+	lastUsageResult      *claudeSDKMessage
+	lastRawModelUsage    map[string]TokenUsage
+	background           claudeBackgroundTasks
+	// toolLaunchIntents maps each tool_use call to its background intent so
+	// a tool_result text ack can be checked against what the call asked for.
+	toolLaunchIntents        map[string]*claudeToolLaunchIntent
 	usage                    map[string]TokenUsage
 	seenUsage                map[string]struct{}
 	eventCount               int
@@ -484,8 +514,17 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "assistant":
 		t.assistantEventCount++
+		if msg.ParentToolUseID == "" {
+			t.background.assistant()
+		}
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
+		for id, intent := range turn.launchIntents {
+			if t.toolLaunchIntents == nil {
+				t.toolLaunchIntents = make(map[string]*claudeToolLaunchIntent, 4)
+			}
+			t.toolLaunchIntents[id] = intent
+		}
 		if !turn.understood {
 			t.unreadableAssistantCount++
 		}
@@ -493,8 +532,16 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "user":
 		t.coalescer.flushAll()
-		if t.backend.handleUser(msg, t.msgCh) {
-			t.sawAsyncLaunch = true
+		legacyAsync := t.backend.handleUser(msg, t.msgCh, t.toolLaunchIntents)
+		// A subagent's tool results and launches are its own; the turn only
+		// answers for what its main thread started and read.
+		if msg.ParentToolUseID == "" {
+			t.background.collect()
+			if id, ok := claudeBackgroundLaunchID(msg.ToolUseResult); ok {
+				t.background.start(id)
+			} else if legacyAsync {
+				t.background.start("")
+			}
 		}
 		t.mu.Unlock()
 	case "rate_limit_event":
@@ -512,6 +559,14 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		// the main thread's own result says how the turn ended.
 		if msg.Subtype == claudeSubtypeModelRefusalNoFallback && msg.ParentToolUseID == "" {
 			t.sawRefusalNoFallback = true
+		}
+		switch msg.Subtype {
+		case "task_started":
+			if msg.IsBackgrounded && !msg.OwnedBySubagent {
+				t.background.start(msg.TaskID)
+			}
+		case "task_notification":
+			t.background.finish(msg.TaskID)
 		}
 		sid := t.sessionID
 		t.mu.Unlock()
@@ -534,6 +589,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "result":
 		t.coalescer.flushAll()
+		t.background.result()
 		if !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
 			t.mu.Unlock()
 			t.backend.cfg.Logger.Info("claude: ignoring result of a command this turn did not send",
@@ -601,8 +657,33 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		supplements := t.supplements
 		t.mu.Unlock()
 		var reply func(io.Writer) error
-		if supplements != nil {
+		hookInput, hookCallbackID, isHookCallback := parseClaudeHookCallback(msg)
+		// Structural background guard: run_in_background skips the permission
+		// channel under bypassPermissions, so PreToolUse — which IS still
+		// delivered under bypassPermissions (verified against CLI 2.1.329,
+		// GH #11810) — is the one place a launch can be denied before it
+		// starts. Deny wins over supplement delivery at the same boundary;
+		// the pending supplement stays queued for the next one.
+		if isHookCallback &&
+			hookInput.Event == "PreToolUse" &&
+			hookCallbackID == claudeSupplementCallbackPrefix+"PreToolUse" &&
+			hookInput.AgentID == "" && msg.ParentToolUseID == "" &&
+			claudeToolInputRunsBackground(hookInput.ToolInput) {
+			t.backend.cfg.Logger.Warn("claude: denied background tool launch via PreToolUse hook",
+				"tool", hookInput.ToolName,
+			)
+			reply = claudeDenyBackgroundToolReply(msg.RequestID)
+		}
+		if reply == nil && supplements != nil {
 			reply, _ = supplements.prepareHook(msg)
+		}
+		if reply == nil && isHookCallback {
+			// A hook callback with no supplement session (or one this run did
+			// not register) still needs a HOOK-shaped reply. Falling through to
+			// handleControlRequest would answer with a permission payload the
+			// CLI reads as an invalid hook response and waits out its callback
+			// timeout on.
+			reply = claudeEmptyHookReply(msg.RequestID)
 		}
 		t.controlMu.Lock()
 		t.pendingControls++
@@ -734,6 +815,16 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 			if block.Input != nil {
 				_ = json.Unmarshal(block.Input, &input)
 			}
+			if turn.launchIntents == nil {
+				turn.launchIntents = make(map[string]*claudeToolLaunchIntent, 4)
+			}
+			intent := &claudeToolLaunchIntent{tool: block.Name}
+			if input != nil {
+				if bg, ok := input["run_in_background"].(bool); ok {
+					intent.runInBackground = &bg
+				}
+			}
+			turn.launchIntents[block.ID] = intent
 			trySend(ch, Message{
 				Type:   MessageToolUse,
 				Tool:   block.Name,
@@ -918,7 +1009,7 @@ func (c *claudeStreamCoalescer) resetMessage() {
 	c.lastThinkFlush = time.Time{}
 }
 
-func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool {
+func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message, launchIntents map[string]*claudeToolLaunchIntent) bool {
 	var content claudeMessageContent
 	if err := json.Unmarshal(msg.Message, &content); err != nil {
 		return false
@@ -930,7 +1021,7 @@ func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool
 			resultStr := ""
 			if block.Content != nil {
 				resultStr = string(block.Content)
-				if claudeToolResultHasAsyncLaunch(block.Content) {
+				if claudeToolResultHasAsyncLaunch(block.Content, launchIntents[block.ToolUseID]) {
 					sawAsyncLaunch = true
 				}
 			}
@@ -996,7 +1087,149 @@ func forceClaudeToolInputForeground(input map[string]any) bool {
 	return false
 }
 
-func claudeToolResultHasAsyncLaunch(raw json.RawMessage) bool {
+// claudeBackgroundTasks tracks the work a turn started in the background (an
+// Agent or Bash call with run_in_background) until the turn has read its
+// result.
+//
+// Claude Code ends its turn with a result while that work keeps running, then
+// starts a turn of its own once the work completes. A Multica-managed run ends
+// at the first result, so a result the turn never read is lost: the run is
+// over, and a pooled process would spend tokens on it while parked (GH
+// #11810). Work whose result the turn read is ordinary tool use.
+//
+// Reading the completion notice is not observable directly. Claude sends its
+// next request as soon as a tool result comes back and attaches queued notices
+// to it, so a notice followed by another main-thread tool result was read; one
+// that arrives after the last tool result was not, even when it precedes the
+// turn's final message (that request was already in flight). A one-shot
+// process also reads them in the turn Claude starts after its result to
+// deliver them.
+type claudeBackgroundTasks struct {
+	// state holds each named task's progress. A notice can be read before the
+	// tool result that names the launch, so a known id is never restarted.
+	state   map[string]claudeBackgroundState
+	unnamed bool
+	// launched counts every launch this turn started, named or not. An
+	// unnamed launch (a plain-text ack or the legacy JSON shape — no id to
+	// track) can never be matched to a notification, so it stays outstanding
+	// until the run ends.
+	launched    int
+	afterResult bool
+}
+
+type claudeBackgroundState int
+
+const (
+	claudeBackgroundRunning claudeBackgroundState = iota
+	claudeBackgroundNotified
+	claudeBackgroundCollected
+)
+
+// start records a background launch. An empty id comes from a launch the
+// daemon detected without a task id (a plain-text ack or the legacy JSON
+// shape); it can never be matched to a notice, so it stays outstanding.
+func (b *claudeBackgroundTasks) start(id string) {
+	if id == "" {
+		b.unnamed = true
+		b.launched++
+		return
+	}
+	if _, seen := b.state[id]; seen {
+		return
+	}
+	if b.state == nil {
+		b.state = make(map[string]claudeBackgroundState)
+	}
+	b.state[id] = claudeBackgroundRunning
+	b.launched++
+}
+
+// finish records a task_notification. Notices also arrive for a subagent's
+// foreground tools, which were never started here.
+func (b *claudeBackgroundTasks) finish(id string) {
+	if st, seen := b.state[id]; seen && st == claudeBackgroundRunning {
+		b.state[id] = claudeBackgroundNotified
+	}
+}
+
+// result records the end of a model turn. A one-shot process keeps streaming
+// after it: Claude starts a turn of its own to deliver notices that arrive
+// later, and that turn's first message has read them.
+func (b *claudeBackgroundTasks) result() {
+	b.afterResult = true
+}
+
+// assistant records a main-thread assistant message.
+func (b *claudeBackgroundTasks) assistant() {
+	if b.afterResult {
+		b.afterResult = false
+		b.collect()
+	}
+}
+
+// collect marks every notice received so far as read; call it on each
+// main-thread tool result.
+func (b *claudeBackgroundTasks) collect() {
+	for id, st := range b.state {
+		if st == claudeBackgroundNotified {
+			b.state[id] = claudeBackgroundCollected
+		}
+	}
+}
+
+// outstanding counts the launches whose result the turn has not read.
+func (b *claudeBackgroundTasks) outstanding() int {
+	n := 0
+	for _, st := range b.state {
+		if st != claudeBackgroundCollected {
+			n++
+		}
+	}
+	if b.unnamed {
+		n++
+	}
+	return n
+}
+
+// claudeBackgroundLaunchID reads a user event's tool_use_result, the
+// structured result Claude Code sends next to message.content. A background
+// Agent reports status "async_launched" with its agentId; a background Bash
+// reports its backgroundTaskId. Both ids match the task_id of the later
+// task_notification.
+func claudeBackgroundLaunchID(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var result struct {
+		Status           string `json:"status"`
+		AgentID          string `json:"agentId"`
+		BackgroundTaskID string `json:"backgroundTaskId"`
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return "", false
+	}
+	switch {
+	case result.Status == "async_launched":
+		return result.AgentID, true
+	case result.BackgroundTaskID != "":
+		return result.BackgroundTaskID, true
+	}
+	return "", false
+}
+
+// claudeToolLaunchIntent records what one tool_use call asked for, keyed by
+// its tool_use_id. A plain-text launch ack is only trusted against this
+// intent: a foreground Bash merely ECHOING "Command running in background
+// with ID: …" (GH #11810) must not read as a launch.
+type claudeToolLaunchIntent struct {
+	tool string
+	// runInBackground is nil when the input omitted the field. The default
+	// differs per tool: Bash defaults to foreground, the Agent tool to
+	// background.
+	runInBackground *bool
+}
+
+func claudeToolResultHasAsyncLaunch(raw json.RawMessage, intent *claudeToolLaunchIntent) bool {
 	if len(raw) == 0 {
 		return false
 	}
@@ -1005,23 +1238,82 @@ func claudeToolResultHasAsyncLaunch(raw json.RawMessage) bool {
 		return false
 	}
 	switch v := value.(type) {
+	case string:
+		return claudeLaunchAckMatchesIntent(claudeAsyncLaunchAckKind(v), intent)
 	case map[string]any:
 		if claudeMapHasAsyncLaunchStatus(v) {
 			return true
 		}
 		if content, ok := v["content"].([]any); ok {
-			return claudeArrayHasAsyncLaunchStatus(content)
+			return claudeArrayHasAsyncLaunchStatus(content, intent)
 		}
 	case []any:
-		return claudeArrayHasAsyncLaunchStatus(v)
+		return claudeArrayHasAsyncLaunchStatus(v, intent)
 	}
 	return false
 }
 
-func claudeArrayHasAsyncLaunchStatus(values []any) bool {
+// claudeAsyncLaunchAckKind classifies plain tool-result text as one of the
+// CLI's background launch acks, verified against Claude Code 2.1.329: Bash
+// returns "Command running in background with ID: …" and the Agent tool
+// returns "Async agent launched successfully. …". It returns "" for anything
+// else — including a foreground command that merely PRINTS such a line, so
+// the text alone is never the verdict.
+func claudeAsyncLaunchAckKind(text string) string {
+	if strings.Contains(text, "Command running in background with ID") {
+		return "bash"
+	}
+	if strings.Contains(text, "Async agent launched successfully") {
+		return "agent"
+	}
+	return ""
+}
+
+// claudeLaunchAckMatchesIntent accepts a launch ack only when the recorded
+// tool_use intent agrees. With no recorded intent for the call (the
+// assistant tool_use event never reached us — protocol drift, a dropped
+// event) the ack alone decides fail-closed: missing a real launch is how a
+// GH #11810 run faked completion. A KNOWN-foreground intent is positive
+// evidence no task went background and exempts the result — Bash with
+// run_in_background absent or false, or a non-tool tool name (a Bash printf
+// carrying the Agent ack, and vice versa).
+func claudeLaunchAckMatchesIntent(kind string, intent *claudeToolLaunchIntent) bool {
+	if kind == "" {
+		return false
+	}
+	if intent == nil {
+		return true
+	}
+	switch kind {
+	case "bash":
+		if intent.tool != "" && intent.tool != "Bash" {
+			return false
+		}
+		// Bash runs foreground unless explicitly backgrounded.
+		return intent.runInBackground != nil && *intent.runInBackground
+	case "agent":
+		if intent.tool != "" && intent.tool != "Agent" && intent.tool != "Task" {
+			return false
+		}
+		// The Agent tool defaults to background; only an explicit opt-out
+		// makes its launch ack implausible.
+		return intent.runInBackground == nil || *intent.runInBackground
+	}
+	return false
+}
+
+func claudeArrayHasAsyncLaunchStatus(values []any, intent *claudeToolLaunchIntent) bool {
 	for _, value := range values {
-		if item, ok := value.(map[string]any); ok && claudeMapHasAsyncLaunchStatus(item) {
-			return true
+		if item, ok := value.(map[string]any); ok {
+			if claudeMapHasAsyncLaunchStatus(item) {
+				return true
+			}
+			if item["type"] == "text" {
+				if text, ok := item["text"].(string); ok &&
+					claudeLaunchAckMatchesIntent(claudeAsyncLaunchAckKind(text), intent) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -1060,6 +1352,14 @@ type claudeSDKMessage struct {
 	// log fields
 	Log *claudeLogEntry `json:"log,omitempty"`
 
+	// user fields: the tool's structured result, sent next to message.content
+	ToolUseResult json.RawMessage `json:"tool_use_result,omitempty"`
+
+	// system task lifecycle fields (task_started, task_notification)
+	TaskID          string `json:"task_id,omitempty"`
+	IsBackgrounded  bool   `json:"is_backgrounded,omitempty"`
+	OwnedBySubagent bool   `json:"owned_by_subagent,omitempty"`
+
 	// rate_limit_event fields
 	RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
 
@@ -1079,6 +1379,32 @@ type claudeSDKMessage struct {
 type claudeLogEntry struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
+}
+
+// claudePromptIsSlashCommand reports whether the run's prompt is a CLI slash
+// command rather than a natural-language task. A slash command can
+// legitimately return an empty result with no assistant activity (/compact
+// after its own command started, GH #11830), which must stay completed; a
+// natural-language prompt that ends with zero assistant events and zero tool
+// uses never ran at all.
+func claudePromptIsSlashCommand(prompt string) bool {
+	return strings.HasPrefix(strings.TrimSpace(prompt), "/")
+}
+
+// claudePromptClue reduces the turn's prompt to a bounded single-line clue for
+// an error message. The task error field is the only place users see a failed
+// run, and its reader is the prompt's own author, so echoing a bounded prefix
+// tells them WHICH message was dropped. Whitespace collapses so a multiline
+// prompt cannot flood the field; the cap is runes, not bytes, so a CJK prompt
+// is never cut mid-character.
+func claudePromptClue(prompt string) string {
+	const claudePromptClueMaxRunes = 200
+	compact := strings.Join(strings.Fields(prompt), " ")
+	runes := []rune(compact)
+	if len(runes) > claudePromptClueMaxRunes {
+		return string(runes[:claudePromptClueMaxRunes]) + "…"
+	}
+	return compact
 }
 
 type claudeMessageContent struct {
