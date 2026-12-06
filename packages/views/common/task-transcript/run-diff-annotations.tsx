@@ -35,7 +35,7 @@ import { contentReferencesAttachment, type AgentTask } from "@multica/core/types
 import { useOptionalNavigation } from "../../navigation/context";
 import { useT } from "../../i18n";
 import { CommentTriggerChips } from "../../issues/components/comment-trigger-chips";
-import type { AnnotationSendControls } from "../../issues/components/annotation-composer";
+import { annotationsWithPending, type AnnotationSendControls } from "../../issues/components/annotation-composer";
 import {
   commentTriggerPreviewSignature,
   useCommentTriggerPreview,
@@ -54,6 +54,8 @@ export interface RunAnnotationTarget {
   agentName: string;
   /** The thread's opening line, for the "Reply to … in …" label. */
   threadLabel?: string;
+  /** The viewer, shown as the author of their pending notes. */
+  viewerId?: string;
 }
 
 /** The run's own result comment if it posted one, otherwise the comment that triggered it. */
@@ -95,8 +97,9 @@ export function useRunAnnotationTarget(task: AgentTask, agentName: string, enabl
   const root = thread.data?.find((comment) => !comment.parent_id);
   return useMemo(() => {
     if (!active) return null;
+    const viewerId = userId ?? undefined;
     if (!replyCommentId) {
-      return { issueId, taskId: task.id, draftKey: `new:${issueId}` as const, agentName };
+      return { issueId, taskId: task.id, draftKey: `new:${issueId}` as const, agentName, viewerId };
     }
     if (!root) return null;
     return {
@@ -106,8 +109,9 @@ export function useRunAnnotationTarget(task: AgentTask, agentName: string, enabl
       replyCommentId,
       agentName,
       threadLabel: threadLabelOf(root.content),
+      viewerId,
     };
-  }, [active, issueId, task.id, replyCommentId, root, agentName]);
+  }, [active, issueId, task.id, replyCommentId, root, agentName, userId]);
 }
 
 export interface RunAnnotationsValue {
@@ -122,6 +126,8 @@ export interface RunAnnotationsValue {
   /** Asks a file card to scroll to and edit one of its notes. */
   editRequest: { id: string; seq: number } | null;
   requestEdit: (id: string) => void;
+  /** The note being written, so the recipient preview counts it before it is added. */
+  setPendingNote: (annotation: ReplyAnnotation | null) => void;
 }
 
 const RunAnnotationsContext = createContext<RunAnnotationsValue | null>(null);
@@ -146,7 +152,11 @@ const NEVER_STEER = () => false;
  * annotations clear together; on failure the draft stays and the toast offers
  * a retry.
  */
-export function useRunAnnotationSend(target: RunAnnotationTarget, onViewReply?: (commentId: string) => void): RunAnnotationSend {
+export function useRunAnnotationSend(
+  target: RunAnnotationTarget,
+  onViewReply?: (commentId: string) => void,
+  pending?: ReplyAnnotation | null,
+): RunAnnotationSend {
   const { t } = useT("issues");
   const key = target?.draftKey ?? ("new:" as CommentDraftKey);
   const issueId = target?.issueId ?? "";
@@ -154,10 +164,11 @@ export function useRunAnnotationSend(target: RunAnnotationTarget, onViewReply?: 
   const annotations = useCommentDraftStore((s) => (target ? s.getAnnotations(key) : EMPTY_REPLY_ANNOTATIONS));
   const draftTarget = useCommentDraftStore((s) => (target ? s.drafts[key]?.replyTarget?.commentId : undefined));
   const parentId = draftTarget ?? target?.replyCommentId;
-  const composed = useMemo(
-    () => (hasReplyIntent(content, annotations) ? composeAnnotatedReply(content, annotations) : ""),
-    [content, annotations],
-  );
+  // Preview what will be sent, including a note still being written.
+  const composed = useMemo(() => {
+    const all = annotationsWithPending(annotations, pending ?? undefined);
+    return hasReplyIntent(content, all) ? composeAnnotatedReply(content, all) : "";
+  }, [content, annotations, pending]);
   const preview = useCommentTriggerPreview({ issueId, parentId, content: composed });
   const { recipients, routing, setAction, reset } = useRecipientActions({
     issueId,
@@ -284,7 +295,8 @@ function useRunAnnotationsValue(
   onViewReply?: (commentId: string) => void,
 ): RunAnnotationsValue {
   const annotations = useCommentDraftStore((s) => s.getAnnotations(target.draftKey));
-  const send = useRunAnnotationSend(target, onViewReply);
+  const [pendingNote, setPendingNote] = useState<ReplyAnnotation | null>(null);
+  const send = useRunAnnotationSend(target, onViewReply, pendingNote);
   const [editRequest, setEditRequest] = useState<{ id: string; seq: number } | null>(null);
   const requestEdit = useCallback((id: string) => setEditRequest((current) => ({ id, seq: (current?.seq ?? 0) + 1 })), []);
   return useMemo(
@@ -296,6 +308,7 @@ function useRunAnnotationsValue(
       send,
       editRequest,
       requestEdit,
+      setPendingNote,
     }),
     [target, annotations, multiRoot, send, editRequest, requestEdit],
   );
