@@ -121,6 +121,8 @@ In the demo below, a run assigned while the computer is offline waits in the que
 
 Detailed states and retry rules are in [Runs](/tasks).
 
+On macOS, the local daemon prevents idle system sleep while any task is running and releases the assertion when the last task finishes. The display can still turn off. Closing the lid or choosing Sleep can still suspend the Mac.
+
 ## Concurrency limits
 
 One daemon executes at most 20 runs at a time by default; each agent at most 6. Effective concurrency is the smaller of the two.
