@@ -270,3 +270,34 @@ func TestReadSSEResponseReportsMissingMatchingResponse(t *testing.T) {
 		t.Fatalf("readSSEResponse error = %v, want no matching response", err)
 	}
 }
+
+func TestReadSSEResponseFindsResponseInBatchOnOpenStream(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	go func() {
+		_, _ = io.WriteString(writer, "data: [{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}},"+
+			"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}, {\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"ok\":true}}]\n\n")
+	}()
+	done := make(chan struct{})
+	var raw []byte
+	var err error
+	go func() {
+		raw, err = readSSEResponse(reader, json.RawMessage("4"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("readSSEResponse waited for more data after a batch holding the response")
+	}
+	if err != nil || string(raw) != `{"jsonrpc":"2.0","id":4,"result":{"ok":true}}` {
+		t.Fatalf("readSSEResponse = %q, %v", raw, err)
+	}
+}
+
+func TestReadSSEResponseReportsBatchWithoutMatchingResponse(t *testing.T) {
+	_, err := readSSEResponse(strings.NewReader("data: [{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}]\n\n"), json.RawMessage("1"))
+	if err == nil || !strings.Contains(err.Error(), "no matching JSON-RPC response") {
+		t.Fatalf("readSSEResponse error = %v, want no matching response", err)
+	}
+}

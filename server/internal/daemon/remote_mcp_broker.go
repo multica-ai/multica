@@ -262,7 +262,8 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	var rpcRequest remoteMCPRequest
-	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" {
+	// A null id could match any response on a shared SSE stream; MCP forbids it.
+	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" || bytes.Equal(bytes.TrimSpace(rpcRequest.ID), []byte("null")) {
 		writeRemoteMCPError(w, rpcRequest.ID, -32600, "Remote MCP request is invalid")
 		return
 	}
@@ -324,6 +325,9 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 	if rpcRequest.Method == "tools/list" || decodedSSE {
 		// Decode while reading: an SSE stream may stay open after the response.
 		responseBody, err = remotemcp.ReadResponse(response, rpcRequest.ID)
+		if err == nil && !json.Valid(responseBody) {
+			err = errors.New("remote MCP response is not JSON")
+		}
 	} else {
 		responseBody, err = io.ReadAll(io.LimitReader(response.Body, remotemcp.MaxResponseBytes+1))
 		if err == nil && len(responseBody) > remotemcp.MaxResponseBytes {

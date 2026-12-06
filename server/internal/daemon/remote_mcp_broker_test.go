@@ -344,3 +344,46 @@ func TestRemoteMCPProxyDecodesKeepOpenSSEResponsesForInitializeAndToolCalls(t *t
 		})
 	}
 }
+
+func TestRemoteMCPProxyRejectsNullRequestID(t *testing.T) {
+	called := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	}))
+	defer upstream.Close()
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":null,"method":"ping"}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	if called || !strings.Contains(response.Body.String(), `"code":-32600`) {
+		t.Fatalf("called=%v body=%s", called, response.Body.String())
+	}
+}
+
+func TestRemoteMCPProxyRejectsNonJSONSSEResponse(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: not json\n\n")
+	}))
+	defer upstream.Close()
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	body := response.Body.String()
+	if !strings.Contains(body, `"code":-32000`) || strings.Contains(body, "not json") {
+		t.Fatalf("body=%s", body)
+	}
+}
