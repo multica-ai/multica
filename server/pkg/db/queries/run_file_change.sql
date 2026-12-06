@@ -19,3 +19,14 @@ SELECT manifest FROM run_file_change WHERE workspace_id = $1 AND task_id = $2;
 -- name: GetRunFileChangeBody :one
 SELECT (bodies -> sqlc.arg(file_id)::text)::jsonb AS body FROM run_file_change
 WHERE workspace_id = $1 AND task_id = $2;
+
+-- name: LockTaskForRunFileChanges :one
+-- Held by an upload through its commit. Clearing a run's log updates this row,
+-- so the two serialize: an upload that locks first commits before the clear
+-- deletes its row, and one that locks second sees the clear and drops itself.
+SELECT transcript_purged_at FROM agent_task_queue WHERE id = $1 FOR SHARE;
+
+-- name: DeleteRunFileChangesForTask :execrows
+-- Clearing a run's log deletes its file changes too: the manifest names the
+-- files and directory-root bodies are tool output.
+DELETE FROM run_file_change WHERE task_id = $1;
