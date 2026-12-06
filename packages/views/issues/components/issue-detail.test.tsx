@@ -1906,9 +1906,9 @@ describe("IssueDetail (shared)", () => {
     const topic = await screen.findByRole("region", { name: "Topic" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(topic.querySelector('[data-mc="comment-composer"]')).toBeInTheDocument();
-    const header = topic.querySelector("header")!;
-    expect(within(header).getByText(mockIssue.identifier)).toBeVisible();
-    expect(within(header).getByText(mockIssue.title)).toBeVisible();
+    const header = topic.closest('[data-mc="issue-detail"]')!.querySelector<HTMLElement>('[data-mc="page-header"]')!;
+    const issueLink = within(header).getByRole("link", { name: `${mockIssue.identifier} ${mockIssue.title}` });
+    expect(issueLink.getAttribute("href")).toMatch(`#comment-${root.id}`);
     expect(within(header).getByRole("heading", { name: "Topic" })).toBeVisible();
     expect(within(topic).queryByText(mockIssue.description!)).toBeNull();
     expect(topic).toHaveAttribute("data-comment-images", "compact");

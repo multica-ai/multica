@@ -1914,13 +1914,11 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
   });
   const attachScrollContainer = useCallback(
     (el: HTMLDivElement | null) => {
-      // The peek has no sidebar, so it must not claim the toggle shortcut.
-      rightSidebarShortcutTargetRef.current = isPeek ? null : el;
       setScrollContainerEl(el);
       setScrollContainerWidth(el?.clientWidth ?? 0);
       restoreScrollRef(el);
     },
-    [isPeek, restoreScrollRef],
+    [restoreScrollRef],
   );
   useEffect(() => {
     const container = scrollContainerEl;
@@ -3465,9 +3463,36 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
 
   const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
 
+  let headerIssueHref = issuePath;
+  let topicContent: ReactNode;
+  if (topicId) {
+    if (timelineLoading) return <IssueDetailSkeleton />;
+    const topic = topics.byId.get(topicId);
+    const sourceId = topics.topicOwner.get(topicId) ?? topicId;
+    headerIssueHref = `${issuePath}#comment-${encodeURIComponent(sourceId)}`;
+    topicContent = topic && user ? (
+      <ImageThumbnailsProvider enabled>
+        <IssueTopic key={topic.id} issueId={id}
+          source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
+          runs={allRuns.get(replyToRoot.get(sourceId) ?? sourceId) ?? EMPTY_COMMENT_RUNS}
+          actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
+            onCreateSubIssue: guest ? undefined : openCommentSubIssue,
+            onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,
+            onPinToggle: handlePinToggle, pinLimitReached, onResolveToggle: handleResolveToggle }}
+          userId={user.id} canAttach={!guest} onReply={submitReply} />
+      </ImageThumbnailsProvider>
+    ) : (
+      <section className="flex flex-1 flex-col items-center justify-center gap-3">
+        <p>{t(($) => $.detail.load_failed)}</p>
+        <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
+      </section>
+    );
+  }
+
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
     <div
+      ref={isPeek ? undefined : rightSidebarShortcutTargetRef}
       data-mc="issue-detail"
       data-status={issue.status}
       data-priority={issue.priority}
@@ -3496,13 +3521,10 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
           className="@container/issue-header"
           leading={leadingAction}
           segments={breadcrumbSegments}
-          leaf={
-            // The header shares its line with the actions, so a long title is
-            // cut off; hover (or focus) reveals it for the whole header width.
-            // Below the trigger, since the header sits at the top of the page.
+          leaf={<>
             <TruncatedTooltip content={headerLeafLabel} side="bottom">
               <AppLink
-                href={paths.issueDetail(issueRouteRef(issue))}
+                href={headerIssueHref}
                 className="flex min-w-0 transition-opacity hover:opacity-80"
               >
                 <span className="truncate font-medium text-foreground">
@@ -3510,7 +3532,8 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
                 </span>
               </AppLink>
             </TruncatedTooltip>
-          }
+            {topicId && <h1 className="shrink-0 text-body font-medium text-muted-foreground">{t(($) => $.comment.topic_title)}</h1>}
+          </>}
           actions={
             <>
             {/* What is happening on the issue right now, left of the actions:
@@ -3527,7 +3550,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
                     onJump={jumpToCollaborator}
                   />
                 )}
-                <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
+                <IssueAgentHeaderChip issueId={id} onJumpToRun={topicId ? taskId => push(`${issuePath}#comment-${encodeURIComponent(taskId)}`) : jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
             {/* With the properties sidebar closed, its most used controls
@@ -3599,6 +3622,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
           }
         />
 
+        {topicContent ?? <>
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
             macOS with a mouse or "always show", Windows, Linux — the global
             `scrollbar-width: thin` carves ~11px off the right side only, so the
@@ -4345,6 +4369,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
             className="absolute bottom-0 right-3 top-12"
           />
         )}
+        </>}
       </div>
     </CurrentIssueRenderContextProvider>
   );
@@ -4354,7 +4379,6 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
   // description's files, the timeline's and the sidebar's deliverables all
   // open into one sequence. The versions provider lets each comment's file
   // cards mark a re-uploaded file `v2`.
-  const topic = topicId ? topics.byId.get(topicId) : undefined;
   const withPreview = (layout: ReactNode) => (
     <PreviewSequenceProvider
       items={previewSequence}
@@ -4387,29 +4411,6 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
       />
     </PreviewSequenceProvider>
   );
-
-  if (topicId) {
-    const sourceId = topics.topicOwner.get(topicId) ?? topicId;
-    const rootId = replyToRoot.get(sourceId) ?? sourceId;
-    const returnToChat = () => replace(`${issuePath}#comment-${encodeURIComponent(sourceId)}`);
-    if (timelineLoading) return <IssueDetailSkeleton />;
-    if (!topic || !user) {
-      return <section className="flex flex-1 flex-col items-center justify-center gap-3">
-        <p>{t(($) => $.detail.load_failed)}</p>
-        <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
-      </section>;
-    }
-    return withPreview(<ImageThumbnailsProvider enabled>
-      <IssueTopic key={topic.id} issue={issue}
-        source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
-        runs={allRuns.get(rootId) ?? EMPTY_COMMENT_RUNS}
-        actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
-          onCreateSubIssue: guest ? undefined : openCommentSubIssue,
-          onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,
-          onPinToggle: handlePinToggle, pinLimitReached, onResolveToggle: handleResolveToggle }}
-        userId={user.id} canAttach={!guest} onReply={submitReply} onClose={returnToChat} />
-    </ImageThumbnailsProvider>);
-  }
 
   // The peek has no room for the properties sidebar: its core properties are
   // the pills under the title, and the rest is one click away on the page.

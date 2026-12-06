@@ -1,10 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Issue, TimelineEntry } from "@multica/core/types";
+import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { Button } from "@multica/ui/components/ui/button";
-import { ArrowLeft, ChevronRight, MessageSquare } from "@multica/ui/icons";
 import { READING_COLUMN } from "../../layout/reading-column";
 import { ThreadMinimap } from "./thread-minimap";
 import { useT } from "../../i18n";
@@ -22,8 +20,8 @@ const topicColumn = `${READING_COLUMN} px-6 md:px-[var(--space-xl,2rem)]`;
 type MessageActions = Pick<CommentCardProps, "canModerate" | "onEdit" | "onDelete" | "onToggleReaction"
   | "onCreateSubIssue" | "onCopyLink" | "onPinToggle" | "pinLimitReached" | "onResolveToggle">;
 
-export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, userId, canAttach, actions, onReply, onClose }: {
-  issue: Pick<Issue, "id" | "identifier" | "title">;
+export function IssueTopic({ issueId, source, repliesByParent, highlightId, runs, userId, canAttach, actions, onReply }: {
+  issueId: string;
   source: TimelineEntry;
   highlightId?: string | null;
   repliesByParent: Map<string, TimelineEntry[]>;
@@ -32,10 +30,8 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
   canAttach: boolean;
   actions: MessageActions;
   onReply: CommentCardProps["onReply"];
-  onClose: () => void;
 }) {
   const { t } = useT("issues");
-  const issueId = issue.id;
   const composer = useRef<ReplyInputHandle>(null);
   const messages = useMemo(() => [
     source, ...collectThreadReplies(source.id, repliesByParent).filter(entry => !isDeletedComment(entry)),
@@ -51,8 +47,8 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
     }
     return byMessage;
   }, [runs]);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [source.id]);
+  const region = useRef<HTMLElement>(null);
+  useEffect(() => { region.current?.focus({ preventScroll: true }); }, [source.id]);
   const [list, setList] = useState<HTMLDivElement | null>(null);
   const target = messages.find(entry => entry.id === highlightId)?.id;
   useEffect(() => {
@@ -72,19 +68,7 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
   }, [list, messages.length]);
 
   return (
-    <section data-comment-images="compact" aria-label={t(($) => $.comment.topic_title)} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="shrink-0 border-b">
-        <div className={`${topicColumn} flex h-[54px] items-center gap-2 sm:h-[66px] sm:gap-3`}>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={t(($) => $.comment.back_to_chat)}
-            title={t(($) => $.comment.back_to_chat)} onClick={onClose}><ArrowLeft aria-hidden /></Button>
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-caption font-semibold tabular-nums text-muted-foreground">{issue.identifier}</span>
-          <span title={issue.title} className="min-w-0 truncate text-body font-medium">{issue.title}</span>
-          <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <h1 ref={heading} tabIndex={-1} className="flex shrink-0 items-center gap-1.5 text-body font-semibold outline-none">
-            <MessageSquare aria-hidden className="size-4 text-info" />{t(($) => $.comment.topic_title)}
-          </h1>
-        </div>
-      </header>
+    <section ref={region} tabIndex={-1} data-comment-images="compact" aria-label={t(($) => $.comment.topic_title)} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none">
       <div className="relative flex min-h-0 flex-1">
         <div ref={setList} className="min-h-0 min-w-0 flex-1 overflow-y-auto"
           onScroll={e => {
