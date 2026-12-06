@@ -67,6 +67,7 @@ import {
 } from "./machine-cli-section";
 import { isQoderLocator, QoderDetailPage } from "./qoder-detail-page";
 import {
+  DiskPressureBadge,
   HealthIcon,
   ProviderIconStack,
   machineIcon,
@@ -346,10 +347,17 @@ export function RuntimeDetailPage({
             media={<ObjectIconMark icon={Icon} />}
             title={machine.title}
             trailing={
-              machine.isCurrent ? (
-                <span className="shrink-0 rounded-xs bg-foreground px-1.5 py-0.5 text-micro font-medium text-background">
-                  {t(($) => $.machine.this_machine)}
-                </span>
+              machine.isCurrent || machine.diskPressure ? (
+                <>
+                  {machine.isCurrent && (
+                    <span className="shrink-0 rounded-xs bg-foreground px-1.5 py-0.5 text-micro font-medium text-background">
+                      {t(($) => $.machine.this_machine)}
+                    </span>
+                  )}
+                  {machine.diskPressure && (
+                    <DiskPressureBadge pressure={machine.diskPressure} />
+                  )}
+                </>
               ) : null
             }
             description={summary}

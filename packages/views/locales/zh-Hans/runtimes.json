@@ -658,5 +658,12 @@
     "duration_minutes": "{{minutes}} 分钟",
     "duration_hours": "{{hours}} 小时 {{minutes}} 分",
     "duration_days": "{{days}} 天 {{hours}} 小时"
+  },
+  "disk": {
+    "low": "磁盘空间不足",
+    "critical": "磁盘快满了",
+    "free": "剩余 {{size}}",
+    "low_hint": "释放空间前不再领取新的运行，排队中的运行会等待。",
+    "critical_hint": "不再领取新的运行，并会停止占用空间最多的运行。"
   }
 }

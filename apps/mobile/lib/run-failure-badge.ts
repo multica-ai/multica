@@ -34,6 +34,7 @@ export const FAILURE_BADGE_REASONS = new Set([
   "runtime_cli_timeout",
   "environment_prepare_failed",
   "runtime_access_denied",
+  "runtime_disk_full",
   "local_directory_missing",
 
   "agent_error.provider_auth_or_access",

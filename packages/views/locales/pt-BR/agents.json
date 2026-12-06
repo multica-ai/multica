@@ -1009,6 +1009,7 @@
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",
       "runtime_access_denied": "Este agente não pode executar no seu runtime privado e não pôde responder. Torne o runtime público ou vincule/copie o agente para um runtime que o proprietário possa usar.",
+      "runtime_disk_full": "Disco do runtime cheio",
       "invalid_task_identity": "Incompatibilidade de identidade da execução",
       "agent_error_provider_auth_or_access": "Falha na autenticação do provedor",
       "agent_error_provider_quota_limit": "Cota do provedor esgotada",
