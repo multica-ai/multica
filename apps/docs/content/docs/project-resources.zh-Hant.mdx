@@ -139,6 +139,8 @@ AI 代理看到什麼、你拿回什麼：
 
 同一個任務上有兩次執行重疊時，後一個會從前一個的成果分叉到 `agent/<agent>/<issue>-<task>`，因為 git 規定一個分支只能有一棵 worktree。
 
+Codex 完成唯讀執行後，在同一任務下追問時，只要代理仍使用同一執行環境和本機目錄，且上次的對話記錄仍在，就可以在新的工作樹中接續對話。
+
 </Accordion>
 <Accordion title="提交到本地 HEAD 的改動和未提交的改動分開處理" id="committed-head-changes-stay-separate">
 
