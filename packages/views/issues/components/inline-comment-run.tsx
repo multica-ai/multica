@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, Square, Terminal } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -192,11 +192,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const animationVisibility = useRunAnimationVisibility<HTMLDivElement>();
   const retry = useRetryIssueRun(task.issue_id);
   // Live turns fetch immediately. Historical turns load on demand.
-  const observedLive = useRef<string | null>(null);
-  useEffect(() => {
-    if (task.status === "running") observedLive.current = task.id;
-  }, [task.id, task.status]);
-  const loadTranscript = task.status === "running" || (presentation === "inline" && (expanded || observedLive.current === task.id));
+  const loadTranscript = task.status === "running" || (presentation === "inline" && expanded);
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
@@ -265,11 +261,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       <RunActivitySummary summary={summary} /></> : activityLabel}
     <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
   </button>;
-  // Keep a batch already observed live in view when the task settles. Historical
-  // transcripts still load on demand when the reader opens the elapsed time.
-  const hasCachedCommands = state.expanded !== false && chatTurn && timeline.some(item => "row" in item &&
-    isGroupRow(item.row) && commandStep(item.row.steps[0]!));
-  const activityDetails = (liveTurn || expanded || hasCachedCommands) && (
+  const activityDetails = (liveTurn || expanded) && (
     <div ref={disclosure.contentRef} id={regionId} className={cn("mt-2 min-w-0", liveTurn ? "space-y-2" : "space-y-1")}>
       {expanded && <div className="flex flex-wrap gap-x-3 text-caption tabular-nums text-muted-foreground">
         {Number.isFinite(Date.parse(start)) && <span>{t(($) => $.inline_run.time_from, { time: new Date(start).toLocaleString(locale) })}</span>}
@@ -282,9 +274,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       {expanded && timeline.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
         onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: timeline.length - visibleCount })}</button>}
       {timeline.slice(-visibleCount).map((item) => {
-        if ("steer" in item) return (liveTurn || expanded) && <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
+        if ("steer" in item) return <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
         const { row } = item;
-        if ((liveTurn || expanded) && chatTurn && row.kind === "error") {
+        if (chatTurn && row.kind === "error") {
           return <p key={row.seq} role="alert" className="min-w-0 whitespace-pre-wrap break-words text-label text-destructive">{redactSecrets(formatText(row.item.content || t(($) => $.inline_run.error)))}</p>;
         }
         if (liveTurn && row.kind === "text") {

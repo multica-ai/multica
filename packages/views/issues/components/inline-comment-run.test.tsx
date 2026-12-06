@@ -149,12 +149,13 @@ describe("InlineCommentRun", () => {
     flush();
     vi.mocked(api.listTaskMessages).mockResolvedValue([...events]);
     rerender({ ...current, status: "cancelled", completed_at: "2026-09-07T00:01:23Z" });
-    const settled = (await screen.findByText("Commands run · 4")).closest("summary");
-    expect(settled).toBe(summary);
-    expect(summary).toHaveTextContent("1 succeeded · 1 failed · 1 interrupted");
-    expect(summary).not.toHaveTextContent(/unknown/i);
-    expect(summary).not.toHaveTextContent("pnpm dev");
-    fireEvent.click(summary);
+    expect(summary).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    const settled = (await screen.findByText("Commands run · 4")).closest("summary")!;
+    expect(settled).toHaveTextContent("1 succeeded · 1 failed · 1 interrupted");
+    expect(settled).not.toHaveTextContent(/unknown/i);
+    expect(settled).not.toHaveTextContent("pnpm dev");
+    fireEvent.click(settled);
     expect((await screen.findByText("pnpm dev")).closest("summary")).toHaveTextContent("Interrupted");
   });
 
@@ -171,6 +172,24 @@ describe("InlineCommentRun", () => {
     const command = await screen.findByText("pnpm test");
     expect(command.closest("summary")).not.toHaveTextContent(/succeeded|failed|unknown/i);
     expect(command).toBeVisible();
+  });
+
+  it("keeps cached command groups behind the elapsed-time disclosure on a published reply", async () => {
+    const transcript: TaskMessagePayload[] = [
+      ...messages,
+      { task_id: id, issue_id: "issue", seq: 3, type: "text", content: "Checking the build." },
+      { task_id: id, issue_id: "issue", seq: 4, type: "tool_use", tool: "shell", input: { command: "pnpm build" } },
+    ];
+    vi.mocked(api.listTaskMessages).mockResolvedValue(transcript);
+    const { client } = setup(task({ status: "completed", completed_at: "2026-09-07T00:00:14Z" }), true, "header");
+    act(() => client.setQueryData(chatKeys.taskMessages(id), transcript));
+    const elapsed = screen.getByRole("button", { name: "Worked for 14s" });
+    expect(elapsed).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByText("Commands run · 1")).toHaveLength(0);
+    fireEvent.click(elapsed);
+    expect(await screen.findAllByText("Commands run · 1")).toHaveLength(2);
+    fireEvent.click(elapsed);
+    expect(screen.queryAllByText("Commands run · 1")).toHaveLength(0);
   });
 
   it("interleaves Markdown with expandable calls until the published answer arrives", async () => {
