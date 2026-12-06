@@ -228,3 +228,55 @@ func TestChunkMarkdownWithFirstBudgetPreservesUTF8AtTinyBudgets(t *testing.T) {
 		}
 	}
 }
+
+func TestChunkMarkdown_CodeFenceLineStaysWithinBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "short language tag",
+			body: "```go\n" + strings.Repeat("x", markdownContentByteBudget-1) + "\n```\n",
+		},
+		{
+			name: "max language tag",
+			body: "```" + strings.Repeat("a", maxMarkdownFenceInfoBytes-3) + "\n" + strings.Repeat("x", markdownContentByteBudget-10) + "\n```\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks := chunkMarkdown(tc.body)
+			for i, chunk := range chunks {
+				if len(chunk) > markdownByteBudget {
+					t.Errorf("chunk %d exceeds budget: %d > %d", i, len(chunk), markdownByteBudget)
+				}
+				if fences := strings.Count(chunk, "```"); fences%2 != 0 {
+					t.Errorf("chunk %d has unbalanced code fences (%d)", i, fences)
+				}
+			}
+		})
+	}
+}
+
+func TestQuotePreview_InvalidUTF8DoesNotPanic(t *testing.T) {
+	body := strings.Repeat("\x80", quotePreviewByteBudget+10)
+	got := quotePreview(body)
+	if len(got) > quotePreviewByteBudget {
+		t.Fatalf("quotePreview exceeded budget: %d > %d", len(got), quotePreviewByteBudget)
+	}
+}
+
+func TestChunkMarkdown_InvalidUTF8MakesProgress(t *testing.T) {
+	body := strings.Repeat("\x80", markdownByteBudget+10)
+	chunks := chunkMarkdown(body)
+	if len(chunks) < 2 {
+		t.Fatalf("expected multiple chunks, got %d", len(chunks))
+	}
+	for i, chunk := range chunks {
+		if len(chunk) > markdownByteBudget {
+			t.Errorf("chunk %d exceeds budget: %d > %d", i, len(chunk), markdownByteBudget)
+		}
+	}
+	if strings.Join(chunks, "") != body {
+		t.Error("rejoined chunks must preserve original bytes")
+	}
+}
