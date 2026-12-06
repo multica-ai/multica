@@ -548,6 +548,10 @@ export function useUpdateIssue(issueId: string) {
           description_base: _descriptionBase,
           title_base: _titleBase,
           expected_revision: _expectedRevision,
+          // Request-side blocker IDs are not the read model's IssueBlocker[]
+          // shape; leave the cached arrays alone until the server settles.
+          blocked_by: _blockedBy,
+          remove_blocked_by: _removeBlockedBy,
           ...optimisticPatch
         } = patch;
         qc.setQueryData<Issue>(key, {

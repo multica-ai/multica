@@ -48,6 +48,7 @@ const PRIORITY_LABEL: Record<IssuePriority, string> = {
 const TYPE_LABEL: Record<InboxItemType, string> = {
   issue_assigned: "Assigned",
   issue_subscribed: "Subscribed",
+  issue_created: "New issue",
   unassigned: "Unassigned",
   assignee_changed: "Reassigned",
   status_changed: "Status changed",
@@ -56,6 +57,8 @@ const TYPE_LABEL: Record<InboxItemType, string> = {
   due_date_changed: "Due date changed",
   new_comment: "New comment",
   mentioned: "Mentioned",
+  doc_comment: "New comment on a doc",
+  doc_mentioned: "Mentioned in a doc",
   review_requested: "Review requested",
   task_completed: "Task completed",
   task_failed: "Task failed",
@@ -67,7 +70,14 @@ const TYPE_LABEL: Record<InboxItemType, string> = {
   quick_create_unconfirmed: "Quick-create needs a check",
   autopilot_paused: "Autopilot paused",
   autopilot_quota_exceeded: "Autopilot run limit reached",
+  app_tool_calls_quota_exceeded: "App call limit reached",
   children_done: "Sub-issues finished",
+  blockers_done: "Waiting tasks ended",
+  project_owner_joined: "Owner joined project",
+  app_action_requested: "Needs your confirmation",
+  app_action_reminder: "Confirmation expiring soon",
+  app_connect_requested: "Connect an app",
+  app_action_result: "App action result",
 };
 
 // due_date is a calendar day — format timezone-safely (no offset day shift).
