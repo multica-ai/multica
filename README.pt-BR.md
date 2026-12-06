@@ -100,7 +100,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
   <img src="docs/assets/readme/team.webp" alt="Página de um agente no Multica: Builder está online trabalhando em uma tarefa, ao lado de suas execuções recentes, runtime e taxa de sucesso" width="100%">
 </p>
 
-- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode e mais.
+- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-32) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode e mais.
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
@@ -167,7 +167,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 Auto-hospedar para uso interno na sua organização é gratuito sob a [licença](#licença).
 
 O único pré-requisito: a máquina que vai rodar os agentes precisa ter pelo menos uma
-[CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Claude Code,
+[CLI de agente suportada](#clis-de-agentes-suportadas-32) instalada e autenticada — Claude Code,
 Codex, Cursor e companhia. O Multica controla essas ferramentas; ele não as empacota.
 
 <details>
@@ -214,10 +214,10 @@ Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-qu
 
 ---
 
-## CLIs de agentes suportadas (31)
+## CLIs de agentes suportadas (32)
 
 O Multica não empacota um modelo próprio. Ele controla as CLIs de agentes que você já tem instaladas
-e autenticadas — 31 delas — então trocar de provedor é mudar uma opção em um menu, não uma migração.
+e autenticadas — 32 delas — então trocar de provedor é mudar uma opção em um menu, não uma migração.
 O daemon detecta todas as CLIs suportadas na máquina, e diferentes agentes no mesmo espaço de
 trabalho podem usar CLIs diferentes.
 
@@ -238,7 +238,7 @@ trabalho podem usar CLIs diferentes.
 | Huawei Cloud CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | | |
+| ZCode | `zcode` / ZCode Desktop | Tomcat | `tomcat` |
 
 A Gemini CLI não é suportada; ela foi removida das ferramentas integradas.
 
@@ -304,7 +304,7 @@ A documentação está disponível em [Português (Brasil)](https://multica.ai/d
 | Mobile | Expo / React Native (iPhone e iPad) |
 | Backend | Go (Chi router, sqlc, gorilla/websocket) |
 | Banco de dados | PostgreSQL 17 (`pgcrypto` + `pg_trgm`) |
-| Runtime de agente | Daemon local executando qualquer [CLI de agente suportada](#clis-de-agentes-suportadas-31) |
+| Runtime de agente | Daemon local executando qualquer [CLI de agente suportada](#clis-de-agentes-suportadas-32) |
 
 ---
 
