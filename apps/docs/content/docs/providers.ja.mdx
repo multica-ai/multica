@@ -1,12 +1,12 @@
 ---
 title: AI コーディングツール比較
-description: Multica が対応する 31 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
+description: Multica が対応する 32 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica は 31 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
+Multica は 32 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
 
 - コンピューターにすでにインストールされているか
 - アカウントでどのモデルを利用できるか
@@ -37,6 +37,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 | MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
+| Doubao | `doubao` | ✓ | ✓ | ✓ | `.doubao/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
 | OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
 | Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
@@ -63,6 +64,7 @@ Amp のモデル欄では、基盤モデルの ID ではなく `high` などの 
 
 Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も必要で、保存済みの対話型ログインだけでは実行できません。
 
+Doubao の ACP サーバーは stdio の MCP トランスポートのみを通知するため、HTTP/SSE のサーバー項目は転送されません。
 「Multica による MCP 管理」とは、エージェント設定に MCP server を入力し、Multica が実行前にその設定を対応ツールへ渡せることを意味します。この列が示すのは Multica が代わりに設定できるかどうかで、ツール自体にほかの MCP 設定方法があるかどうかではありません。
 
 「Multica でのモデル選択」が — のツールは、ツール自身の設定でモデルを選びます。[モデルの取得元](#モデルの取得元)を参照してください。
