@@ -80,7 +80,16 @@ fi
   assembleHap \
   --no-daemon)
 
-HAP=$(ls "$HARMONY_DIR"/entry/build/default/outputs/default/entry-default-unsigned.hap)
+# Prefer the signed HAP: physical devices reject unsigned bundles
+# (9568320 no signature file). The unsigned file still exists alongside
+# whenever signingConfigs is populated, so pick the signed one first and
+# fall back for emulator-only checkouts without signing configs.
+HAP_DIR="$HARMONY_DIR/entry/build/default/outputs/default"
+if [ -f "$HAP_DIR/entry-default-signed.hap" ]; then
+  HAP="$HAP_DIR/entry-default-signed.hap"
+else
+  HAP="$HAP_DIR/entry-default-unsigned.hap"
+fi
 "$HDC" install -r "$HAP"
 
 # The device-side Metro client always targets localhost:8081; map it to this
