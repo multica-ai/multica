@@ -114,6 +114,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { indexQuestionRounds, QuestionScopeContext, useQuestionScope } from "../../rich-content/question-rounds";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { QuietRunFold } from "./quiet-run-fold";
 import { foldQuietRuns, type QuietRunFold as QuietRunFoldGroup } from "../utils/fold-quiet-runs";
@@ -1855,6 +1856,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     submitComment, submitReply,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
+
+  const questionRounds = useMemo(() => indexQuestionRounds(
+    timeline.filter((entry) => entry.type === "comment" && !entry.deleted_at).map((entry) => ({
+      id: entry.id,
+      content: entry.content ?? "",
+      roundAuthor: entry.actor_type === "agent" ? entry.actor_id : undefined,
+      replyTo: entry.actor_type === "member" ? entry.parent_id ?? null : undefined,
+    })),
+    true,
+  ), [timeline]);
+  const sendQuestionAnswers = useCallback(
+    (sourceId: string, roundId: string, content: string) => submitReply(
+      sourceId, content, undefined, undefined, undefined, `multica-question:${sourceId}:${roundId}`,
+    ),
+    [submitReply],
+  );
+  const questionScope = useQuestionScope(questionRounds, user?.id && !guest ? sendQuestionAnswers : undefined);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -4612,6 +4630,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
+                  <QuestionScopeContext.Provider value={questionScope}>
                   <div ref={virtualTimelineRef} className="mt-4">
                     <Virtuoso
                       key={`${wsId}:${id}`}
@@ -4633,6 +4652,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       itemContent={renderItem}
                     />
                   </div>
+                  </QuestionScopeContext.Provider>
                 </ImageThumbnailsProvider>
               )
             )}

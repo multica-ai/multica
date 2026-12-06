@@ -77,10 +77,12 @@ import { remarkRepairCjkStrongTrailingWhitespace } from "./cjk-emphasis";
 import {
   CodeBlockShell,
   RichFenceBlock,
+  QuestionFenceBlock,
   StaticCodeBody,
   isRichFenceLanguage,
   shouldUpgradeFence,
 } from "./rich-code-block";
+import { QuestionScopeContext, QuestionSourceContext } from "./question-rounds";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
@@ -385,7 +387,7 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
  * diagram or preview iframe.
  */
 function RichCode({ className, children, node, ...props }: RichCodeProps) {
-  const language = /language-(\w+)/.exec(className || "")?.[1];
+  const language = /(?:^|\s)language-([\w-]+)(?:\s|$)/.exec(className || "")?.[1];
   const isBlock = isMultiLineNode(node);
   const fence = useClosedFence(nodeStartOffset(node));
 
@@ -424,7 +426,7 @@ function readFencedCodeChild(children: ReactNode): {
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
     // Whole class token only: `language-htmlbars` must not read as `html`.
-    language: /(?:^|\s)language-(\w+)(?:\s|$)/.exec(child.props.className ?? "")?.[1],
+    language: /(?:^|\s)language-([\w-]+)(?:\s|$)/.exec(child.props.className ?? "")?.[1],
     offset: nodeStartOffset(child.props.node),
   };
 }
@@ -438,16 +440,16 @@ function readFencedCodeChild(children: ReactNode): {
  */
 function RichPre({ children }: RichPreProps) {
   const { language, offset } = readFencedCodeChild(children);
-  const isFenceClosed = useClosedFence(offset) != null;
+  const fence = useClosedFence(offset);
 
   // Upgraded fences escape the <pre><code> envelope entirely. An OPEN
   // mermaid/html fence deliberately falls through to the normal code shell, so
   // a half-streamed diagram reads as ordinary source with copy chrome.
-  if (shouldUpgradeFence(language, isFenceClosed)) {
+  if (shouldUpgradeFence(language, fence != null)) {
     return <>{children}</>;
   }
 
-  return (
+  const fallback = (
     <CodeBlockShell
       language={language}
       code={getTextContent(children).replace(/\n$/, "")}
@@ -455,6 +457,9 @@ function RichPre({ children }: RichPreProps) {
       {children}
     </CodeBlockShell>
   );
+  return fence?.question
+    ? <QuestionFenceBlock body={fence.question.body} fallback={fallback} />
+    : fallback;
 }
 
 // The components map is module-level and static: it never depends on density,
@@ -596,10 +601,10 @@ export interface RichContentProps {
   /** CSS density only — never changes the semantic DOM. */
   density?: RichContentDensity;
   /**
-   * Streaming lifecycle. Does not gate fence upgrades (closedness does); it
-   * exists so surfaces can express that content is still arriving.
+   * Streaming lifecycle. Question cards require a settled source message.
    */
   phase?: RichContentPhase;
+  questionSourceId?: string;
   className?: string;
 }
 
@@ -654,7 +659,7 @@ function PlainTextContent(props: RichContentProps) {
 }
 
 function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, phase = "settled" } = props;
+  const { content, attachments, questionSourceId, phase = "settled" } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -664,11 +669,14 @@ function MarkdownContent(props: RichContentProps) {
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
   const settled = phase === "settled";
+  const questionScope = useContext(QuestionScopeContext);
+  const questionSource = settled && questionSourceId ? questionScope?.rounds.get(questionSourceId) : undefined;
+  const displayContent = questionSource?.sourceContent === content ? questionSource.displayContent ?? content : content;
   const { processed, closedFences, element } = useMemo(
-    () => (settled ? cachedRenderMarkdown : renderMarkdown)(content, cdnDomain),
-    [content, cdnDomain, settled],
+    () => (settled ? cachedRenderMarkdown : renderMarkdown)(displayContent, cdnDomain),
+    [displayContent, cdnDomain, settled],
   );
-  const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
+  const tableSource = useMemo(() => ({ source: displayContent, rendered: processed }), [displayContent, processed]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
@@ -694,7 +702,9 @@ function MarkdownContent(props: RichContentProps) {
   return (
     <AttachmentDownloadProvider attachments={attachments}>
       <div ref={wrapperRef} {...contentWrapperProps(props)}>
-        {markdown}
+        <QuestionSourceContext.Provider value={settled ? questionSourceId : undefined}>
+          {markdown}
+        </QuestionSourceContext.Provider>
         <LinkHoverCard {...hover} />
       </div>
     </AttachmentDownloadProvider>
