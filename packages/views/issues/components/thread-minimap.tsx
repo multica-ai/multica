@@ -198,12 +198,20 @@ export interface ThreadMinimapThread {
   resolutionReplyId: string | null;
 }
 
-interface ThreadMinimapProps {
+type ThreadMinimapProps = ({
+  /** Chronological topic messages; the originating message is first. */
+  topicMessages: readonly TimelineEntry[];
+  description?: never;
+  subIssues?: never;
+  threads?: never;
+} | {
+  topicMessages?: never;
   /** The issue title + description section; always the first destination. */
   description: { targetId: string; title: string; onJump: () => void };
   /** The sub-issues overview; omitted when the issue has no children. */
   subIssues?: { targetId: string; done: number; total: number; onJump: () => void };
   threads: ThreadMinimapThread[];
+}) & {
   /** The issue detail scroll container; null until its callback ref populates. */
   scrollContainerEl: HTMLElement | null;
   /** Called with a thread root id or a reply id. */
@@ -238,7 +246,8 @@ type MinimapItem =
   | MinimapSectionItem<"description">
   | MinimapSectionItem<"subIssues">
   | MinimapCommentItem<"thread">
-  | MinimapCommentItem<"reply">;
+  | MinimapCommentItem<"reply">
+  | { kind: "topicMessage"; id: string; anchorId: string; entry: TimelineEntry; shortTick: boolean };
 
 function isThreadFolded(thread: ThreadMinimapThread, expandedResolvedIds: ReadonlySet<string>) {
   return thread.resolved && thread.replies.length > 0 && !expandedResolvedIds.has(thread.id);
@@ -271,6 +280,13 @@ function buildItems(
   return items;
 }
 
+function topicItems(messages: readonly TimelineEntry[]): MinimapItem[] {
+  return messages.map((entry, index) => ({
+    kind: "topicMessage", id: entry.id, anchorId: `topic-message-${entry.id}`, entry,
+    shortTick: index > 0 && entry.parent_id !== messages[0]?.id,
+  }));
+}
+
 const EMPTY_PREVIEW = { title: "", body: "" };
 
 // useVisibleAnchorIds — "which rail destinations are on screen right now"
@@ -295,7 +311,7 @@ function sameIdSet(a: Set<string>, b: Set<string>): boolean {
 }
 
 function useVisibleAnchorIds(
-  anchorIds: readonly string[],
+  ranges: readonly { startId: string; endId: string }[],
   scrollContainerEl: HTMLElement | null,
 ): Set<string> {
   const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
@@ -309,11 +325,11 @@ function useVisibleAnchorIds(
       raf = 0;
       const rect = container.getBoundingClientRect();
       const next = new Set<string>();
-      for (const id of anchorIds) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        if (r.bottom > rect.top && r.top < rect.bottom) next.add(id);
+      for (const { startId, endId } of ranges) {
+        const start = document.getElementById(startId)?.getBoundingClientRect();
+        if (!start || start.top >= rect.bottom) continue;
+        const end = endId === startId ? start : document.getElementById(endId)?.getBoundingClientRect();
+        if (end && end.bottom > rect.top) next.add(startId);
       }
       setVisibleIds((prev) => (sameIdSet(prev, next) ? prev : next));
     };
@@ -333,7 +349,7 @@ function useVisibleAnchorIds(
       ro.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [anchorIds, scrollContainerEl]);
+  }, [ranges, scrollContainerEl]);
 
   return visibleIds;
 }
@@ -413,6 +429,7 @@ function MinimapTick({
 }
 
 export function ThreadMinimap({
+  topicMessages,
   description,
   subIssues,
   threads,
@@ -433,11 +450,11 @@ export function ThreadMinimap({
       return next;
     });
   }, []);
-  const descriptionId = description.targetId;
+  const descriptionId = description?.targetId;
   const subIssuesId = subIssues?.targetId;
   const items = useMemo(
-    () => buildItems(descriptionId, subIssuesId, threads, expandedResolvedIds),
-    [descriptionId, subIssuesId, threads, expandedResolvedIds],
+    () => topicMessages ? topicItems(topicMessages) : buildItems(descriptionId!, subIssuesId, threads!, expandedResolvedIds),
+    [topicMessages, descriptionId, subIssuesId, threads, expandedResolvedIds],
   );
   const indexById = useMemo(
     () => new Map(items.map((item, i) => [item.id, i] as const)),
@@ -449,14 +466,18 @@ export function ThreadMinimap({
     () =>
       items.length <= MAX_RAIL_TICKS
         ? items.map((_, i) => i)
-        : items.flatMap((item, i) => (item.kind === "reply" ? [] : [i])),
-    [items],
+        : topicMessages
+          ? Array.from({ length: MAX_RAIL_TICKS }, (_, index) => Math.round(index * (items.length - 1) / (MAX_RAIL_TICKS - 1)))
+          : items.flatMap((item, i) => (item.kind === "reply" ? [] : [i])),
+    [items, topicMessages],
   );
-  const railAnchorIds = useMemo(
-    () => railIndexes.map((i) => items[i]!.anchorId),
-    [items, railIndexes],
-  );
-  const visibleIds = useVisibleAnchorIds(railAnchorIds, scrollContainerEl);
+  // In long topics each retained tick covers the consecutive messages up
+  // to the next tick, including when only its middle is on screen.
+  const railRanges = useMemo(() => railIndexes.map((start, position) => {
+    const end = topicMessages ? (railIndexes[position + 1] ?? items.length) - 1 : start;
+    return { startId: items[start]!.anchorId, endId: items[end]!.anchorId };
+  }), [items, railIndexes, topicMessages]);
+  const visibleIds = useVisibleAnchorIds(railRanges, scrollContainerEl);
 
   // Flattened previews, cached per comment by content so an unrelated timeline
   // update (reaction, new reply elsewhere) doesn't re-flatten every comment.
@@ -549,7 +570,7 @@ export function ThreadMinimap({
     }, PREVIEW_CLOSE_DELAY_MS);
   }, [cancelClose, showPreview]);
 
-  const descriptionJump = description.onJump;
+  const descriptionJump = description?.onJump;
   const subIssuesJump = subIssues?.onJump;
   const handleJump = useCallback((item: MinimapItem, event: React.MouseEvent<HTMLButtonElement>) => {
     // Mouse clicks must not pin a hover outline through leftover button focus.
@@ -559,7 +580,7 @@ export function ThreadMinimap({
       // Blur schedules a close; keep the card until the pointer actually leaves.
       cancelClose();
     }
-    if (item.kind === "description") descriptionJump();
+    if (item.kind === "description") descriptionJump?.();
     else if (item.kind === "subIssues") subIssuesJump?.();
     else onJump(item.id);
   }, [cancelClose, descriptionJump, subIssuesJump, onJump]);
@@ -658,12 +679,12 @@ export function ThreadMinimap({
 
   // The description is always present, so it alone is no reason to draw a
   // rail; one more destination (a thread or the sub-issues) makes it useful.
-  if (threads.length === 0 && !subIssues) return null;
+  if (items.length < 2) return null;
 
   const actorName = (entry: TimelineEntry) =>
     entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const itemTitle = (item: MinimapItem, index: number) => {
-    if (item.kind === "description") return description.title.slice(0, PREVIEW_TITLE_MAX);
+    if (item.kind === "description") return description?.title.slice(0, PREVIEW_TITLE_MAX) ?? "";
     if (item.kind === "subIssues") return t(($) => $.detail.sub_issues_label);
     return isDeletedComment(item.entry)
       ? t(($) => $.comment.deleted_placeholder)
@@ -676,7 +697,7 @@ export function ThreadMinimap({
     if (item.kind === "description") return t(($) => $.detail.description_nav_label);
     const title = itemTitle(item, index);
     if (item.kind === "subIssues") return title;
-    if (item.kind === "reply") {
+    if (item.kind === "reply" || item.kind === "topicMessage") {
       return t(($) => $.detail.thread_nav_reply_label, { author: actorName(item.entry), title });
     }
     return item.thread.resolved ? t(($) => $.detail.thread_nav_resolved_label, { title }) : title;
@@ -725,7 +746,7 @@ export function ThreadMinimap({
           const ticks = [...(navRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
           const tick =
             ticks.find((b) => b.dataset.itemId === active.id) ??
-            ticks.find((b) => b.dataset.itemId === fallbackId);
+            ticks.find((b) => b.dataset.itemId === fallbackId) ?? ticks[0];
           tick?.focus();
         }
         cancelClose();
@@ -756,7 +777,7 @@ export function ThreadMinimap({
           return (
             <MinimapTick
               key={item.id}
-              kind={item.kind}
+              kind={item.kind === "topicMessage" ? (item.shortTick ? "reply" : "thread") : item.kind}
               itemId={item.id}
               label={itemLabel(item, i)}
               inViewport={visibleIds.has(item.anchorId)}
@@ -828,13 +849,13 @@ export function ThreadMinimap({
                 );
               }
 
-              if (item.kind === "reply") {
+              if (item.kind === "reply" || item.kind === "topicMessage") {
                 return (
                   // The guide line runs down the left of consecutive reply rows,
                   // tying them to the thread row above.
                   <li
                     key={item.id}
-                    className="relative ml-3 before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-surface-border"
+                    className={item.kind === "reply" || item.shortTick ? "relative ml-3 before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-surface-border" : undefined}
                   >
                     <button
                       {...rowProps}
@@ -844,7 +865,7 @@ export function ThreadMinimap({
                         {avatarFor(item.entry, "xs")}
                       </span>
                       <span className="min-w-0 flex-1 truncate">{title}</span>
-                      {item.thread.resolutionReplyId === item.id && (
+                      {item.kind === "reply" && item.thread.resolutionReplyId === item.id && (
                         <CheckCircle2
                           className="size-3 shrink-0 text-success"
                           aria-label={t(($) => $.comment.resolve.resolution_badge)}

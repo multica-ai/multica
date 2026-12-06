@@ -1908,6 +1908,15 @@ describe("IssueDetail (shared)", () => {
     expect(within(header).getByText(mockIssue.title)).toBeVisible();
     expect(within(header).getByRole("heading", { name: "Topic" })).toBeVisible();
     expect(within(topic).queryByText(mockIssue.description!)).toBeNull();
+    expect(within(topic).getByText("Original topic message").closest("article")).toHaveAttribute("id", `topic-message-${root.id}`);
+    const ticks = within(within(topic).getByRole("navigation")).getAllByRole("button");
+    expect(ticks.map(tick => tick.dataset.itemId)).toEqual(
+      Array.from(topic.querySelectorAll("article")).map(row => row.id.slice("topic-message-".length)),
+    );
+    const nestedTick = ticks.find(tick => tick.dataset.itemId === "reply-2")!;
+    expect(nestedTick.firstElementChild).toHaveClass("w-1.5");
+    fireEvent.click(nestedTick);
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: "center" });
     expect(topic.querySelectorAll("[data-comment-block]")).toHaveLength(4);
     expect(within(topic).queryByText(member.content)).toBeNull();
     for (const entry of [root, ...replies]) expect(within(topic).getByText(entry.content!)).toBeVisible();

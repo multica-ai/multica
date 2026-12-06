@@ -896,6 +896,7 @@
     "recipient_count_many": "{{count}} агентов получат это",
     "start_topic": "Начать обсуждение",
     "open_topic": "Открыть обсуждение",
+    "topic_source_message": "Исходное сообщение темы",
     "topic_title": "Обсуждение",
     "back_to_chat": "Вернуться в чат",
     "topic_placeholder": "Написать в обсуждение…",
