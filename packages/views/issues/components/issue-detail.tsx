@@ -1399,7 +1399,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
   const stickyComposer = useStickyComposer();
   // Read by the image rules in editor/styles/attachment.css; under
   // "thumbnails" the timeline's images also load the server's thumbnails.
-  const commentImageLayout = useCommentComposerStore((s) => s.imageLayout);
+  const commentImageLayout = useCommentComposerStore((s) => groupChat ? "compact" : s.imageLayout);
 
   // Per-session: which resolved threads the user has temporarily expanded.
   // Not persisted (matches Linear) — reload collapses everything back to bars.
@@ -4218,7 +4218,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
                 // flash empty.
                 <TimelineSkeleton />
               ) : (
-                <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
+                <ImageThumbnailsProvider enabled={commentImageLayout !== "full"}>
                   <div ref={virtualTimelineRef} className="mt-4">
                     <Virtuoso
                       key={`${wsId}:${id}`}
@@ -4388,14 +4388,16 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
         <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
       </section>;
     }
-    return withPreview(<IssueTopic key={topic.id} issue={issue}
-      source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
-      runs={allRuns.get(rootId) ?? EMPTY_COMMENT_RUNS}
-      actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
-        onCreateSubIssue: guest ? undefined : openCommentSubIssue,
-        onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,
-        onPinToggle: handlePinToggle, pinLimitReached, onResolveToggle: handleResolveToggle }}
-      userId={user.id} canAttach={!guest} onReply={submitReply} onClose={returnToChat} />);
+    return withPreview(<ImageThumbnailsProvider enabled>
+      <IssueTopic key={topic.id} issue={issue}
+        source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
+        runs={allRuns.get(rootId) ?? EMPTY_COMMENT_RUNS}
+        actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
+          onCreateSubIssue: guest ? undefined : openCommentSubIssue,
+          onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,
+          onPinToggle: handlePinToggle, pinLimitReached, onResolveToggle: handleResolveToggle }}
+        userId={user.id} canAttach={!guest} onReply={submitReply} onClose={returnToChat} />
+    </ImageThumbnailsProvider>);
   }
 
   // The peek has no room for the properties sidebar: its core properties are

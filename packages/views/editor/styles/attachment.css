@@ -169,7 +169,8 @@
  * larger box. Sized figures are capped by width, because capping the height
  * of an `aspect-ratio` image would stretch it. Click opens the full size.
  */
-[data-comment-images="thumbnails"] [data-comment-image-list] {
+[data-comment-images="thumbnails"] [data-comment-image-list],
+[data-comment-images="compact"] [data-comment-image-list] {
   flex-direction: row;
   flex-wrap: wrap;
   gap: 0.375rem;
@@ -204,6 +205,34 @@
   width: auto;
   max-width: min(100%, 35rem);
   max-height: 25rem;
+}
+
+/* Use one stable frame for a posted conversation image, including while
+   its dimensions are unknown. The shared viewer opens the original. */
+[data-comment-images="compact"] .image-node {
+  max-width: 100%;
+  text-align: start;
+}
+
+[data-comment-images="compact"] .image-figure[data-clickable] {
+  display: inline-block;
+  width: 120px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  vertical-align: middle;
+  border-radius: var(--radius);
+  background: var(--muted);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+[data-comment-images="compact"] .image-figure[data-clickable] .image-content {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  box-shadow: none;
 }
 
 /* Comment composers, whatever the preference: an image keeps its place in

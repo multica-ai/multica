@@ -65,7 +65,7 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
   }, [list, messages.length]);
 
   return (
-    <section aria-label={t(($) => $.comment.topic_title)} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <section data-comment-images="compact" aria-label={t(($) => $.comment.topic_title)} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header className="shrink-0 border-b">
         <div className={`${topicColumn} flex h-[54px] items-center gap-2 sm:h-[66px] sm:gap-3`}>
           <Button type="button" variant="ghost" size="icon-sm" aria-label={t(($) => $.comment.back_to_chat)}
@@ -98,11 +98,12 @@ export function IssueTopic({ issue, source, repliesByParent, highlightId, runs, 
               };
               return (
                 <article key={entry.id} id={`topic-message-${entry.id}`} className={index === 0
-                  ? "min-w-0 rounded-xl border border-info/20 border-l-[3px] border-l-info/65 [--topic-source-surface:color-mix(in_srgb,var(--background)_95%,var(--info))] bg-[var(--topic-source-surface)] py-3 [&_.sticky.bg-background]:bg-[var(--topic-source-surface)]"
+                  ? "min-w-0 rounded-xl border border-info/30 border-l-4 border-l-info [--topic-source-surface:color-mix(in_srgb,var(--background)_93%,var(--info))] bg-[var(--topic-source-surface)] pb-2 [&_.sticky.bg-background]:bg-[var(--topic-source-surface)]"
                   : "-mx-4 min-w-0 max-md:-mx-3"}>
-                  {index === 0 && <div className="flex items-center gap-1.5 px-4 text-caption font-semibold text-info max-md:px-3">
-                    <MessageSquare aria-hidden className="size-3.5" />{t(($) => $.comment.topic_source_message)}
-                  </div>}
+                  {index === 0 && <h2 className="flex items-center gap-2 rounded-tr-xl border-b border-info/20 bg-info/10 px-4 py-2 text-body font-semibold text-foreground max-md:px-3">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-info text-background"><MessageSquare aria-hidden className="size-3.5" /></span>
+                    {t(($) => $.comment.topic_source_message)}
+                  </h2>}
                   {index === 1 && <div className="my-3 flex items-center gap-3 px-4 max-md:px-3 text-caption text-muted-foreground">
                     <span>{t(($) => $.comment.reply_count, { count: messages.length - 1 })}</span>
                     <span aria-hidden className="h-px flex-1 bg-border" />

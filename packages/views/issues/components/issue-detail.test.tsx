@@ -1908,7 +1908,8 @@ describe("IssueDetail (shared)", () => {
     expect(within(header).getByText(mockIssue.title)).toBeVisible();
     expect(within(header).getByRole("heading", { name: "Topic" })).toBeVisible();
     expect(within(topic).queryByText(mockIssue.description!)).toBeNull();
-    expect(within(topic).getByText("Original topic message").closest("article")).toHaveAttribute("id", `topic-message-${root.id}`);
+    expect(topic).toHaveAttribute("data-comment-images", "compact");
+    expect(within(topic).getByRole("heading", { name: "Original topic message", level: 2 }).closest("article")).toHaveAttribute("id", `topic-message-${root.id}`);
     const ticks = within(within(topic).getByRole("navigation")).getAllByRole("button");
     expect(ticks.map(tick => tick.dataset.itemId)).toEqual(
       Array.from(topic.querySelectorAll("article")).map(row => row.id.slice("topic-message-".length)),
