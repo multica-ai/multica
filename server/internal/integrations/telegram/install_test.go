@@ -19,20 +19,23 @@ import (
 )
 
 type fakeTelegramInstallQueries struct {
-	upsertCalled bool
-	upsert       db.UpsertChannelInstallationParams
-	rowID        pgtype.UUID
-	appIDTaken   bool
-	owner        db.GetChannelInstallationOwnerByAppIDRow
-	ownerErr     error
-	listed       []db.ChannelInstallation
-	listParams   db.ListChannelInstallationsByWorkspaceParams
-	listErr      error
-	got          db.ChannelInstallation
-	getParams    db.GetChannelInstallationInWorkspaceParams
-	getErr       error
-	statusParams db.SetChannelInstallationStatusParams
-	statusErr    error
+	cleanupTargets []db.ListTelegramMemberMenuTargetsRow
+	members        []db.ListTelegramMenuMembersRow
+	menuWrites     int
+	upsertCalled   bool
+	upsert         db.UpsertChannelInstallationParams
+	rowID          pgtype.UUID
+	appIDTaken     bool
+	owner          db.GetChannelInstallationOwnerByAppIDRow
+	ownerErr       error
+	listed         []db.ChannelInstallation
+	listParams     db.ListChannelInstallationsByWorkspaceParams
+	listErr        error
+	got            db.ChannelInstallation
+	getParams      db.GetChannelInstallationInWorkspaceParams
+	getErr         error
+	statusParams   db.SetChannelInstallationStatusParams
+	statusErr      error
 }
 
 func (f *fakeTelegramInstallQueries) WithTx(pgx.Tx) installQueries { return f }
@@ -247,4 +250,36 @@ func TestLiveBotOwnerConflictIsClassified(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (f *fakeTelegramInstallQueries) ListTelegramMenuMembers(_ context.Context, _ db.ListTelegramMenuMembersParams) ([]db.ListTelegramMenuMembersRow, error) {
+	return f.members, nil
+}
+func (f *fakeTelegramInstallQueries) LockTelegramMenuInstallation(_ context.Context, _ db.LockTelegramMenuInstallationParams) (db.ChannelInstallation, error) {
+	if len(f.listed) > 0 {
+		return f.listed[0], nil
+	}
+	if !f.got.ID.Valid {
+		return db.ChannelInstallation{}, pgx.ErrNoRows
+	}
+	return f.got, nil
+}
+func (f *fakeTelegramInstallQueries) SetTelegramMenu(_ context.Context, p db.SetTelegramMenuParams) error {
+	f.menuWrites++
+	var cfg map[string]json.RawMessage
+	_ = json.Unmarshal(f.got.Config, &cfg)
+	cfg["menu"] = p.Menu
+	f.got.Config, _ = json.Marshal(cfg)
+	return nil
+}
+
+func (f *fakeTelegramInstallQueries) ListMembersWithUser(context.Context, pgtype.UUID) ([]db.ListMembersWithUserRow, error) {
+	return nil, nil
+}
+
+func (f *fakeTelegramInstallQueries) ListTelegramMemberMenuTargets(context.Context, db.ListTelegramMemberMenuTargetsParams) ([]db.ListTelegramMemberMenuTargetsRow, error) {
+	return f.cleanupTargets, nil
+}
+func (f *fakeTelegramInstallQueries) GetChannelInstallationByAppID(context.Context, db.GetChannelInstallationByAppIDParams) (db.ChannelInstallation, error) {
+	return f.got, f.getErr
 }
