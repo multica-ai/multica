@@ -128,6 +128,8 @@ Use the configured API port if it differs from `8080`. Readiness confirms that t
 
 If the backend logs `close 3003: ping timeout`, Feishu or Lark closed the WebSocket after a heartbeat timeout. The `lark ws connector: remote ping timeout` entry includes the negotiated ping interval and the time since the last successful ping write and received pong, when available. Compare the timestamps with host or network interruptions and check for a subsequent `connected` entry. Remove credentials, connection URLs, and identifiers from log excerpts before sharing them.
 
+If several Bots log `close 1006` or `unexpected EOF` at the same time and reconnect attempts report `no such host`, check DNS resolution and outbound HTTPS from the backend environment. If you run Docker Desktop on Windows, compare those timestamps with WLAN and DNS Client events on the host. After the network recovers, look for `lark ws connector: connected` and verify that the Bot replies to a new message.
+
 If `channel engine: lease renewal error` is followed by `channel engine: lease lost` with the reason `last confirmed lease expired`, the backend could not renew its database lease in time and closed the connection. Check backend readiness and PostgreSQL availability at that time, then look for a new `lark ws connector: connected` entry.
 
 ## Next steps

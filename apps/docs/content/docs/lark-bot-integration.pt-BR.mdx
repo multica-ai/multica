@@ -126,6 +126,8 @@ docker compose -f docker-compose.selfhost.yml logs --since 10m backend
 
 O código `close 3003: ping timeout` indica que o Feishu ou Lark encerrou a conexão por tempo limite de heartbeat. O registro `lark ws connector: remote ping timeout` mostra o intervalo negociado e, quando disponíveis, os tempos desde o último ping enviado com sucesso e o último pong recebido. Compare esses horários com interrupções do host ou da rede.
 
+Se vários bots registrarem `close 1006` ou `unexpected EOF` ao mesmo tempo e as tentativas de reconexão retornarem `no such host`, verifique a resolução de DNS e o acesso HTTPS de saída no ambiente do backend. No Windows com Docker Desktop, compare os horários dos registros com os dos eventos de WLAN e do Cliente DNS no host. Após o restabelecimento da rede, procure `lark ws connector: connected` e envie uma nova mensagem ao bot para verificar se ele responde.
+
 Se `channel engine: lease renewal error` for seguido de `channel engine: lease lost` com o motivo `last confirmed lease expired`, o backend encerrou a conexão porque o prazo para renovar a concessão no banco de dados expirou. Verifique a prontidão do backend e a disponibilidade do PostgreSQL naquele momento.
 
 O estado de configuração do bot registra uma mensagem recebida anteriormente. Procure uma nova entrada `lark ws connector: connected` e envie uma nova mensagem direta ao bot para confirmar que ele responde. Remova credenciais, URLs de conexão e identificadores antes de compartilhar os logs.

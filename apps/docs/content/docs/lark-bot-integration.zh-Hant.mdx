@@ -126,6 +126,8 @@ docker compose -f docker-compose.selfhost.yml logs --since 10m backend
 
 `close 3003: ping timeout` 表示飛書或 Lark 因心跳逾時關閉 WebSocket。`lark ws connector: remote ping timeout` 會記錄協商的 ping 間隔，以及距上次成功送出 ping 和收到 pong 的時間（若有記錄）。可對照主機或網路中斷的時間。
 
+如果多個 Bot 同時記錄 `close 1006` 或 `unexpected EOF`，且重新連線時出現 `no such host`，請檢查後端環境的 DNS 解析和對外 HTTPS 連線。在 Windows 上使用 Docker Desktop 時，可比對這些記錄與主機上的 WLAN 和 DNS 用戶端事件時間。網路恢復後，查看 `lark ws connector: connected` 記錄，再傳送一則新訊息給 Bot，確認收到回覆。
+
 如果 `channel engine: lease renewal error` 後出現 `channel engine: lease lost`，且原因是 `last confirmed lease expired`，表示後端無法及時續訂資料庫租約，因此關閉了連線。檢查當時的後端就緒狀態與 PostgreSQL 可用性。
 
 Bot 的連線設定狀態記錄的是過去曾收到的訊息。查看新的 `lark ws connector: connected` 記錄，再傳送一則新的私人訊息給 Bot，確認收到回覆。分享記錄前，請移除憑證、連線 URL 與識別碼。
