@@ -2,6 +2,44 @@ import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { sortTimelineEntriesAsc } from "@multica/core/issues/timeline-sort";
 
+/** Keep a group's agent response beside the message that triggered it. A member
+ * reply and an explicit reply to an agent belong to the topic, along with
+ * all their descendants. Parent links can arrive out of chronological order. */
+export function splitTopicMessages(entries: readonly TimelineEntry[]) {
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const children = new Map<string, TimelineEntry[]>();
+  const topicChildren = new Map<string, TimelineEntry[]>();
+  const topicOwner = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const pending: TimelineEntry[] = [];
+  for (const entry of entries) {
+    if (entry.type !== "comment") continue;
+    if (!entry.parent_id) pending.push(entry);
+    else {
+      const list = children.get(entry.parent_id) ?? [];
+      list.push(entry);
+      children.set(entry.parent_id, list);
+    }
+  }
+  while (pending.length) {
+    const parent = pending.pop()!;
+    for (const child of children.get(parent.id) ?? []) {
+      pending.push(child);
+      const owner = topicOwner.get(parent.id);
+      const groupAnswer = child.actor_type === "agent" && !!child.source_task_id
+        && parent.actor_type === "member" && !parent.parent_id;
+      if (!owner && groupAnswer) continue;
+      const source = owner ?? parent.id;
+      topicOwner.set(child.id, source);
+      if (!isDeletedComment(child)) counts.set(source, (counts.get(source) ?? 0) + 1);
+      const siblings = topicChildren.get(parent.id) ?? [];
+      siblings.push(child);
+      topicChildren.set(parent.id, siblings);
+    }
+  }
+  return { byId, topicChildren, topicOwner, counts, group: entries.filter(entry => !topicOwner.has(entry.id)) };
+}
+
 /**
  * Walks the parent_id graph rooted at `rootId` and returns every descendant in
  * CHRONOLOGICAL order (created_at ASC, id tie-break). Shared between

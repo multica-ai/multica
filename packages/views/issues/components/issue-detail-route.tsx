@@ -136,6 +136,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     <IssuePeekHost key={canonicalId}>
       <IssueDetail
         issueId={canonicalId}
+        groupChat
         topicId={topicId}
         skipInitialRefetch={hasLoaded}
         onDelete={onDelete}

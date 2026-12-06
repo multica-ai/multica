@@ -123,6 +123,7 @@ function StickyHeaderShell({
 
 interface CommentCardProps {
   compactReplies?: boolean;
+  topicCounts?: ReadonlyMap<string, number>;
   onOpenTopic?: (commentId: string) => void;
   latestCommentId?: string;
   issueId: string;
@@ -798,6 +799,14 @@ function PinnedMarker({ entry }: { entry: TimelineEntry }) {
   );
 }
 
+function TopicReplyCount({ count, onOpen }: { count: number; onOpen: () => void }) {
+  const { t } = useT("issues");
+  return <Button data-topic-count type="button" variant="ghost" size="sm"
+    className="mt-1 w-fit text-muted-foreground" onClick={onOpen}>
+    <MessageSquare aria-hidden />{t(($) => $.comment.reply_count, { count })}
+  </Button>;
+}
+
 function CommentFooter({ memberMessage, latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onOpenTopic, hasReplies, onAttach }: {
   memberMessage: boolean;
   latest: boolean;
@@ -863,6 +872,7 @@ function focusTouchedComment(event: React.PointerEvent<HTMLDivElement>) {
 }
 
 export function CommentRow({
+  topicCounts,
   latestCommentId,
   onAttach,
   runHeader,
@@ -886,6 +896,7 @@ export function CommentRow({
   onFocusReply,
   onOpenTopic,
 }: {
+  topicCounts?: ReadonlyMap<string, number>;
   onOpenTopic?: (commentId: string) => void;
   latestCommentId?: string;
   onAttach?: (file: File) => void;
@@ -920,6 +931,7 @@ export function CommentRow({
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
 
+  const topicCount = topicCounts?.get(entry.id) ?? 0;
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   // A message that steered a run is part of that run's input: it cannot be
   // rewritten, and it cannot be removed while a turn is still receiving it.
@@ -1139,12 +1151,13 @@ export function CommentRow({
         className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
       />}
       <div data-footer-container className={isOwn && !edit.editing ? "mr-4 max-md:mr-3" : "px-4 max-md:px-3"}>
+        {onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
         <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
           reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
           finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-          onOpenTopic={currentUserId && onOpenTopic && (entry.actor_type === "agent" || hasReplies) ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
+          onOpenTopic={currentUserId && onOpenTopic && !topicCount && (entry.actor_type === "agent" || hasReplies) ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
         <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
-          onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies} />
+          onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies || topicCount > 0} />
       </div>
       </div>
     </div>
@@ -1219,6 +1232,7 @@ function AgentRunCommentImpl({ hasReplies, onFocusReply, onAttach, run, standalo
   // run's own block takes its slot and says it once (MUL-7692). A standalone
   // notice that people replied to still heads its thread as a card.
   const notice = replyEntry && !replyHidden && isRunFailureNotice(replyEntry, run.task)
+    && !commentProps?.topicCounts?.get(replyEntry.id)
     && !(standalone && commentProps?.replies.some((entry) => !isDeletedComment(entry)))
     ? replyEntry : undefined;
   const reply = replyHidden || notice ? undefined : replyEntry;
@@ -1259,6 +1273,7 @@ function AgentRunCommentImpl({ hasReplies, onFocusReply, onAttach, run, standalo
 
 function CommentCardImpl({
   compactReplies = false,
+  topicCounts,
   onOpenTopic,
   latestCommentId,
   issueId,
@@ -1333,6 +1348,7 @@ function CommentCardImpl({
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
 
+  const topicCount = topicCounts?.get(entry.id) ?? 0;
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
   const canEditEntry = receipts.length === 0 && (isOwn || (canModerate && entry.actor_type === "member"));
@@ -1424,7 +1440,7 @@ function CommentCardImpl({
       highlightedId={highlightedCommentId}
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
-        onOpenTopic, latestCommentId, issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
+        topicCounts, onOpenTopic, latestCommentId, issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
         onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, pinLimitReached, onCopyLink, highlightedCommentId, enteringRunIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor);
@@ -1444,7 +1460,7 @@ function CommentCardImpl({
           )}
         >
           <CommentRow
-            onOpenTopic={onOpenTopic} latestCommentId={latestCommentId} onAttach={currentUserId ? attachReply : undefined}
+            topicCounts={topicCounts} onOpenTopic={onOpenTopic} latestCommentId={latestCommentId} onAttach={currentUserId ? attachReply : undefined}
             issueId={issueId}
             entry={reply}
             runHeader={renderRuns(reply.id, "header")}
@@ -1783,12 +1799,13 @@ function CommentCardImpl({
               getActorName={getActorName}
               className="mt-1.5 pl-8 max-md:pl-0"
             />}
+            {onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
             <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
               reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
               finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-              onOpenTopic={currentUserId && onOpenTopic && !deleted && (entry.actor_type === "agent" || replyCount > 0) ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
+              onOpenTopic={currentUserId && onOpenTopic && !deleted && !topicCount && (entry.actor_type === "agent" || (!topicCounts && replyCount > 0)) ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
             <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
-              onConfirm={() => onDelete(entry.id)} hasReplies={replyCount > 0} />
+              onConfirm={() => onDelete(entry.id)} hasReplies={replyCount > 0 || topicCount > 0} />
           </div>
         )}
         </div>
@@ -1796,6 +1813,9 @@ function CommentCardImpl({
         {/* Replies + reply input — rendered OUTSIDE root-section so the root
             header's sticky containing block ends with the body. Gated on `open`
             to mirror the body Panel's collapse visibility. */}
+        {onOpenTopic && topicCount > 0 && (!open || deleted) && <div className="px-4 max-md:px-3">
+          <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />
+        </div>}
         {open && (
           <>
           {replyFolded ? (
@@ -1829,10 +1849,7 @@ function CommentCardImpl({
                   {t(($) => $.comment.resolve.collapse)}
                 </button>
               )}
-              {showPreview && <Button variant="ghost" size="sm" className="mx-3 w-fit text-muted-foreground"
-                onClick={() => onOpenTopic(entry.id)}>
-                <MessageSquare aria-hidden />{t(($) => $.comment.reply_count, { count: replyCount })}
-              </Button>}
+              {showPreview && <TopicReplyCount count={replyCount} onOpen={() => onOpenTopic(entry.id)} />}
               {/* Replies — chronological; the resolution keeps its place with a badge */}
               {renderRows()}
 

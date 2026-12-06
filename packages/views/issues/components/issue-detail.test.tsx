@@ -755,12 +755,12 @@ function createTestQueryClient() {
   });
 }
 
-function renderIssueDetail(issueId = "issue-1", topicId?: string) {
+function renderIssueDetail(issueId = "issue-1", topicId?: string, groupChat = false) {
   const queryClient = createTestQueryClient();
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
-        <IssueDetail issueId={issueId} topicId={topicId} />
+        <IssueDetail issueId={issueId} groupChat={groupChat} topicId={topicId} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -1880,26 +1880,26 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
 
-  it("previews two recent replies in the group and opens the full conversation on its own page", async () => {
-    const root = mockTimeline[0]!;
+  it("shows only the reply count in the main group and opens the full conversation on its own page", async () => {
+    const root = mockTimeline[1]!;
     const replies = ["First", "Second", "Third"].map((text, index) => ({
-      ...mockTimeline[1]!, id: `reply-${index}`, parent_id: root.id, content: text,
+      ...mockTimeline[index === 2 ? 1 : 0]!, id: `reply-${index}`, parent_id: index === 2 ? "reply-0" : root.id, content: text,
     }));
-    const member = { ...root, id: "other-member-message", content: "Separate message" };
+    const member = { ...mockTimeline[0]!, id: "other-member-message", content: "Separate message" };
     mockApiObj.listTimeline.mockResolvedValue([root, member, ...replies]);
-    const group = renderIssueDetail();
+    const group = renderIssueDetail("issue-1", undefined, true);
     const count = await screen.findByRole("button", { name: "3 replies" });
     expect(screen.queryByText("First")).toBeNull();
-    expect(screen.getByText("Second")).toBeVisible();
-    expect(screen.getByText("Third")).toBeVisible();
+    expect(screen.queryByText("Second")).toBeNull();
+    expect(screen.queryByText("Third")).toBeNull();
     const memberMessage = screen.getByText(member.content).closest<HTMLElement>("[data-comment-block]")!;
     expect(within(memberMessage).queryByRole("button", { name: "Start topic" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Start topic" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Start topic" })).toBeNull();
     fireEvent.click(count);
     expect(settingsPush).toHaveBeenCalledWith(expect.stringContaining(`?topic=${root.id}`));
     group.unmount();
 
-    renderIssueDetail("issue-1", root.id);
+    renderIssueDetail("issue-1", root.id, true);
     const topic = await screen.findByRole("region", { name: "Topic" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(topic.querySelector('[data-mc="comment-composer"]')).toBeInTheDocument();
@@ -4426,9 +4426,10 @@ describe("IssueDetail (shared)", () => {
       source_task_id: "task-steps", created_at, updated_at: created_at, comment_type: "comment",
     });
     mockApiObj.listTimeline.mockResolvedValue([
+      { ...mockTimeline[1]!, id: "topic-source", content: "Review these steps" },
       {
         type: "comment", id: "confirm", actor_type: "member", actor_id: "user-1",
-        content: "Confirmed", parent_id: null,
+        content: "Confirmed", parent_id: "topic-source",
         created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
       },
       agentComment("step2", "Step 2 done", "2026-01-17T00:10:00Z"),
@@ -4447,7 +4448,7 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-17T00:00:01Z", trigger_comment_id: "confirm", delivered_comment_ids: ["confirm"],
     }]);
 
-    const { container } = renderIssueDetail("issue-1", "confirm");
+    const { container } = renderIssueDetail("issue-1", "confirm", true);
     await screen.findByText("Step 2 done");
     await screen.findByText("Step 3 done");
 

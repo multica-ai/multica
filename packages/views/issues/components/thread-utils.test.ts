@@ -6,6 +6,7 @@ import {
   collectThreadReplies,
   resolvedThreadRootIds,
   rootCommentIds,
+  splitTopicMessages,
 } from "./thread-utils";
 
 function comment(id: string, createdAt: string, parentId: string | null): TimelineEntry {
@@ -32,6 +33,25 @@ function bucketByParent(entries: TimelineEntry[]): Map<string, TimelineEntry[]> 
   }
   return map;
 }
+
+describe("splitTopicMessages", () => {
+  it("keeps group turns visible and counts live descendants against their own topic", () => {
+    const now = "2026-06-11T10:00:00Z";
+    const request = comment("request", now, null);
+    const answer = { ...comment("answer", now, request.id), actor_type: "agent" as const, source_task_id: "group-run" };
+    const reply = comment("reply", now, answer.id);
+    const deleted = { ...comment("deleted", now, reply.id), deleted_at: now };
+    const result = { ...answer, id: "result", parent_id: deleted.id, source_task_id: "topic-run" };
+    const other = comment("other", now, request.id);
+    const topics = splitTopicMessages([result, reply, other, answer, deleted, request]);
+
+    expect(topics.group.map(entry => entry.id)).toEqual([answer.id, request.id]);
+    expect(topics.counts.get(answer.id)).toBe(2);
+    expect(topics.counts.get(request.id)).toBe(1);
+    expect(topics.topicOwner.get(result.id)).toBe(answer.id);
+    expect(collectThreadReplies(request.id, topics.topicChildren)).toEqual([other]);
+  });
+});
 
 describe("collectThreadReplies", () => {
   it("orders a late nested reply after earlier sibling replies (#3691)", () => {

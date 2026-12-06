@@ -116,7 +116,7 @@ import { CurrentIssueRenderContextProvider } from "../current-issue-render-conte
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
 import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
-import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution } from "./thread-utils";
+import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution, splitTopicMessages } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
 import { ExecutionLogSection } from "./execution-log-section";
@@ -863,6 +863,8 @@ export interface IssueDetailInboxHost {
 }
 
 interface IssueDetailProps {
+  /** The main chat route shows topic activity behind a reply count. */
+  groupChat?: boolean;
   topicId?: string;
   issueId: string;
   onDelete?: () => void;
@@ -1156,7 +1158,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
@@ -1550,11 +1552,28 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
-  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
+  const { runs: allRuns, timeline: projectedTimeline, standaloneRuns } = useMemo(() => {
     const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current);
     previousCommentRuns.current = next.runs;
     return next;
   }, [commentTasks, timeline]);
+  const topics = useMemo(() => splitTopicMessages(projectedTimeline), [projectedTimeline]);
+  const displayTimeline = groupChat ? topics.group : projectedTimeline;
+  const { commentRuns, topicRunTargets } = useMemo(() => {
+    const targets = new Map<string, string>();
+    if (!groupChat) return { commentRuns: allRuns, topicRunTargets: targets };
+    const byRoot = new Map<string, CommentRun[]>();
+    for (const [root, runs] of allRuns) {
+      const visible = runs.filter(run => {
+        const target = run.hasReply ? run.commentId : run.anchorCommentId;
+        if (!target || !topics.topicOwner.has(target)) return true;
+        targets.set(run.task.id, target);
+        return false;
+      });
+      byRoot.set(root, visible.length === runs.length ? runs : visible);
+    }
+    return { commentRuns: byRoot, topicRunTargets: targets };
+  }, [allRuns, groupChat, topics]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -1604,6 +1623,13 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   const openTopic = useCallback((commentId: string) => {
     push(`${issuePath}?topic=${encodeURIComponent(commentId)}`);
   }, [issuePath, push]);
+  const linkedMessage = highlightCommentId && (topicRunTargets.get(highlightCommentId) ?? highlightCommentId);
+  const linkedTopic = groupChat && linkedMessage && topics.topicOwner.get(linkedMessage);
+  useEffect(() => {
+    if (!topicId && linkedTopic && !commentTasksLoading && linkedMessage) {
+      replace(`${issuePath}?topic=${encodeURIComponent(linkedTopic)}#comment-${encodeURIComponent(linkedMessage)}`);
+    }
+  }, [topicId, linkedTopic, linkedMessage, commentTasksLoading, issuePath, replace]);
   const latestCommentId = useMemo(() => displayTimeline.findLast((e) => e.type === "comment" && !isDeletedComment(e))?.id, [displayTimeline]);
   const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
   const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
@@ -1850,7 +1876,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
-  const newComments = useNewCommentsWhileAway(timeline, {
+  const newComments = useNewCommentsWhileAway(displayTimeline, {
     ready: !timelineLoading,
     away: jumpToLatest.away,
     userId: user?.id,
@@ -2057,9 +2083,13 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
     return () => cancelAnimationFrame(rafId);
   }, [pendingReplyJump, scrollContainerEl, flashJumpTarget]);
   const jumpToMinimapTarget = useCallback(
-    (commentId: string) =>
-      replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
-    [replyToRoot, jumpToReply, jumpToThread],
+    (commentId: string) => {
+      const owner = groupChat && topics.topicOwner.get(commentId);
+      if (owner) push(`${issuePath}?topic=${encodeURIComponent(owner)}#comment-${encodeURIComponent(commentId)}`);
+      else if (replyToRoot.has(commentId)) jumpToReply(commentId);
+      else jumpToThread(commentId);
+    },
+    [groupChat, topics, issuePath, push, replyToRoot, jumpToReply, jumpToThread],
   );
   const jumpFromQuote = useCallback((commentId: string) => {
     if (document.getElementById(`comment-${commentId}`)) jumpToComment(commentId);
@@ -2106,6 +2136,8 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   const [pendingRunJump, setPendingRunJump] = useState<{ taskId: string; rootId: string; flashId: string } | null>(null);
   const jumpToRun = useCallback(
     (taskId: string) => {
+      const messageId = topicRunTargets.get(taskId);
+      if (messageId) return jumpToMinimapTarget(messageId);
       let index = items.findIndex((it) => it.kind === "run" && it.run.task.id === taskId);
       let run = index >= 0 ? (items[index] as Extract<TimelineItem, { kind: "run" }>).run : undefined;
       const foldId = runFoldByTask.get(taskId);
@@ -2143,7 +2175,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       setPendingRunJump({ taskId, rootId: rootItem.id, flashId: run.hasReply && run.commentId ? run.commentId : taskId });
     },
-    [id, items, commentRuns, runFoldByTask, setRunFoldExpanded, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
+    [id, items, commentRuns, topicRunTargets, jumpToMinimapTarget, runFoldByTask, setRunFoldExpanded, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
   // Same frame-by-frame landing as a reply jump. A run that has replied may
   // only show as a log button in its comment's header, so align that comment.
@@ -3302,7 +3334,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   // addressed by its task id, which the sidebar's unread link lands on.
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
     const targetRoot = pendingReplyJump?.rootId ?? pendingRunJump?.rootId ?? (highlightRootId !== highlightTargetId ? highlightRootId : undefined);
-    const compactReplies = !find.open && targetRoot !== item.id && !expandedResolved.has(item.id)
+    const compactReplies = !groupChat && !find.open && targetRoot !== item.id && !expandedResolved.has(item.id)
       && !(highlightedId && replyToRoot.get(highlightedId) === item.id);
     const latestInThread = latestCommentId && (replyToRoot.get(latestCommentId) ?? latestCommentId) === item.id ? latestCommentId : undefined;
     if (item.kind === "run") {
@@ -3313,7 +3345,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
           commentProps={reply ? {
-            onOpenTopic: openTopic, compactReplies, latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
+            onOpenTopic: openTopic, compactReplies, topicCounts: groupChat ? topics.counts : undefined, latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3346,6 +3378,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
           <CommentCard
             onOpenTopic={openTopic}
             compactReplies={compactReplies}
+            topicCounts={groupChat ? topics.counts : undefined}
             latestCommentId={latestInThread}
             issueId={id}
             replyScrollParent={scrollContainerEl}
@@ -4310,7 +4343,7 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   // description's files, the timeline's and the sidebar's deliverables all
   // open into one sequence. The versions provider lets each comment's file
   // cards mark a re-uploaded file `v2`.
-  const topic = topicId ? timelineView.entryById.get(topicId) : undefined;
+  const topic = topicId ? topics.byId.get(topicId) : undefined;
   const withPreview = (layout: ReactNode) => (
     <PreviewSequenceProvider
       items={previewSequence}
@@ -4345,17 +4378,19 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
   );
 
   if (topicId) {
-    const returnToChat = () => replace(`${issuePath}#comment-${encodeURIComponent(replyToRoot.get(topicId) ?? topicId)}`);
+    const sourceId = topics.topicOwner.get(topicId) ?? topicId;
+    const rootId = replyToRoot.get(sourceId) ?? sourceId;
+    const returnToChat = () => replace(`${issuePath}#comment-${encodeURIComponent(sourceId)}`);
     if (timelineLoading) return <IssueDetailSkeleton />;
-    if (!topic || isDeletedComment(topic) || !user) {
+    if (!topic || !user) {
       return <section className="flex flex-1 flex-col items-center justify-center gap-3">
         <p>{t(($) => $.detail.load_failed)}</p>
         <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
       </section>;
     }
     return withPreview(<IssueTopic key={topic.id} issueId={id} identifier={issue.identifier}
-      source={topic} repliesByParent={timelineView.repliesByParent}
-      runs={commentRuns.get(replyToRoot.get(topic.id) ?? topic.id) ?? EMPTY_COMMENT_RUNS}
+      source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
+      runs={allRuns.get(rootId) ?? EMPTY_COMMENT_RUNS}
       actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
         onCreateSubIssue: guest ? undefined : openCommentSubIssue,
         onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,

@@ -16,10 +16,11 @@ import { collectThreadReplies } from "./thread-utils";
 type MessageActions = Pick<CommentCardProps, "canModerate" | "onEdit" | "onDelete" | "onToggleReaction"
   | "onCreateSubIssue" | "onCopyLink" | "onPinToggle" | "pinLimitReached" | "onResolveToggle">;
 
-export function IssueTopic({ issueId, identifier, source, repliesByParent, runs, userId, canAttach, actions, onReply, onClose }: {
+export function IssueTopic({ issueId, identifier, source, repliesByParent, highlightId, runs, userId, canAttach, actions, onReply, onClose }: {
   issueId: string;
   identifier: string;
   source: TimelineEntry;
+  highlightId?: string | null;
   repliesByParent: Map<string, TimelineEntry[]>;
   runs: readonly CommentRun[];
   userId: string;
@@ -47,6 +48,10 @@ export function IssueTopic({ issueId, identifier, source, repliesByParent, runs,
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [source.id]);
   const list = useRef<HTMLDivElement>(null);
+  const target = messages.find(entry => entry.id === highlightId)?.id;
+  useEffect(() => {
+    if (target) document.getElementById(`topic-message-${target}`)?.scrollIntoView({ block: "center" });
+  }, [target]);
   const follow = useRef(false);
   useEffect(() => {
     const el = list.current;
@@ -82,12 +87,12 @@ export function IssueTopic({ issueId, identifier, source, repliesByParent, runs,
             onAttach: canAttach ? (file: File) => composer.current?.attach(file) : undefined,
           };
           return (
-            <article key={entry.id} className="min-w-0">
+            <article key={entry.id} id={`topic-message-${entry.id}`} className="min-w-0">
               {index === 1 && <div className="my-3 flex items-center gap-3 px-4 text-caption text-muted-foreground">
                 <span>{t(($) => $.comment.reply_count, { count: messages.length - 1 })}</span>
                 <span aria-hidden className="h-px flex-1 bg-border" />
               </div>}
-              {published ? <AgentRunComment run={published} {...replyActions}
+              {isDeletedComment(entry) ? <p className="px-4 py-3 text-muted-foreground">{t(($) => $.comment.deleted_placeholder)}</p> : published ? <AgentRunComment run={published} {...replyActions}
                 commentProps={{ ...commentProps, replies: [], onReply }} />
                 : <CommentRow {...commentProps} {...replyActions} isResolution={!!entry.resolved_at} />}
               {entryRuns.filter(run => !run.hasReply).map(run =>

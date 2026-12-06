@@ -513,7 +513,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   grid-column: 1 / -1;
 }
 
-.own-message-layout > :is([data-comment-content], [data-comment-footer], [data-footer-container]) {
+.own-message-layout > :is([data-comment-content], [data-comment-footer], [data-footer-container], [data-topic-count]) {
   grid-column: 2;
 }
 
