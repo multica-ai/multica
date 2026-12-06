@@ -332,6 +332,7 @@ export class DocumentStore {
   ): Promise<WriteResult> {
     this.showAgentPresence(name, document, req.actor);
     const stored = await this.persist(name, document, req);
+    if (state.oversized) return { status: "too_large", revision: stored };
     return {
       status: "ok",
       revision: stored,

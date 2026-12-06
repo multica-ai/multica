@@ -8,7 +8,7 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protoc
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
-import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES } from "./documents";
+import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES, OVERSIZED_REFUSE_MS } from "./documents";
 import { applyTextEdits } from "./edits";
 import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASON } from "./server";
 import { signTicket, verifyTicket, type Actor } from "./ticket";
@@ -36,6 +36,8 @@ const mentionsIn = (content: string) =>
   [...content.matchAll(/mention:\/\/(member|agent)\/([0-9a-f-]{36})/g)].map((m) => `${m[1]}:${m[2]}`);
 /** When set, stores wait for it before answering. */
 let storeGate: { requested: number; release: Promise<void> } | null = null;
+/** When set, count content stores and refuse them as oversized. */
+let oversizedStoreAttempts: number | null = null;
 /** When set, loads wait for it before answering. */
 let loadGate: { requested: number; release: Promise<void> } | null = null;
 let apiServer: HttpServer;
@@ -93,6 +95,10 @@ beforeAll(async () => {
         target.ystate = body.ystate;
         target.ystateRevision = target.revision;
         return send(200, stored());
+      }
+      if (oversizedStoreAttempts !== null) {
+        oversizedStoreAttempts += 1;
+        return send(413, { error: "request body too large" });
       }
       target.revision += 1;
       target.content = body.content;
@@ -262,6 +268,41 @@ describe("collaboration server", () => {
     expect(markdown(a.document)).toBe("Short");
     expect(fake.content).toBe("Short");
     expect(fake.stores).toEqual([]);
+  });
+
+  it.each([
+    {
+      path: "write",
+      name: NAME,
+      reset: resetDoc,
+      stored: () => fake,
+      request: { content: "Revised" },
+    },
+    {
+      path: "edit",
+      name: ISSUE_NAME,
+      reset: resetIssue,
+      stored: () => fakeIssue,
+      request: { edits: [{ old_text: "Short", new_text: "Revised" }] },
+    },
+  ] as const)("reports an API store refusal as too_large for an explicit $path", async ({ path, name, reset, stored, request }) => {
+    reset("Short");
+    const target = stored();
+    const revision = target.revision;
+    oversizedStoreAttempts = 0;
+    try {
+      const result = await internal(path, { actor: agent, ...request }, name);
+      expect(oversizedStoreAttempts).toBe(1);
+      expect(result.status).toBe(413);
+      expect(result.body).toEqual({ error: "content_too_large", status: "too_large", revision });
+      expect(target.revision).toBe(revision);
+      expect(target.content).toBe("Short");
+      expect(target.stores).toEqual([]);
+      expect(collab.store.isOversized(name)).toBe(true);
+    } finally {
+      oversizedStoreAttempts = null;
+      collab.store.isOversized(name, Date.now() + OVERSIZED_REFUSE_MS);
+    }
   });
 
   it("stops a replace-all that would grow past the limit before building the text", () => {
