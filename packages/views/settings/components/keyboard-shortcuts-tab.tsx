@@ -361,7 +361,12 @@ function ShortcutRow({
         <div className="flex items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={onStartRecording}
+            onClick={(event) => {
+              // Safari on macOS does not focus buttons on click; without focus
+              // the recorder never receives the keydown it is waiting for.
+              event.currentTarget.focus();
+              onStartRecording();
+            }}
             onKeyDown={recording ? onCapture : undefined}
             onBlur={onCancelRecording}
             className={cn(

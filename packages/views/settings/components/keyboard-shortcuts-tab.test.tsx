@@ -67,6 +67,21 @@ describe("KeyboardShortcutsTab", () => {
     expect(within(recorder).getByTitle("E")).toHaveTextContent("E");
   });
 
+  // Safari on macOS does not focus a button on click, so keystrokes would
+  // otherwise land on <body> and never reach the recorder.
+  it("focuses the recorder when clicked so keystrokes reach it", () => {
+    renderWithI18n(<KeyboardShortcutsTab />);
+    const recorder = screen.getByRole("button", {
+      name: "Change shortcut for Send",
+    });
+
+    fireEvent.click(recorder);
+
+    expect(recorder).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(getShortcut("send")).toEqual(createShortcutChord("Enter"));
+  });
+
   it("records logical punctuation from a physical number-row key", () => {
     configureShortcutRuntime("desktop");
     renderWithI18n(<KeyboardShortcutsTab />);
