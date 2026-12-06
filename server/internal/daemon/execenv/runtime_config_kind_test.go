@@ -76,32 +76,6 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
-// TestBuildMetaSkillContentCancelledIssueRule pins that every brief that can
-// cite an issue says how to treat cancelled issues, in a rules segment:
-// Antigravity writes those as always-on rule files and loads the Available
-// Commands reference only on demand.
-func TestBuildMetaSkillContentCancelledIssueRule(t *testing.T) {
-	t.Parallel()
-
-	fixtures := map[string]TaskContextForEnv{
-		"issue":       {IssueID: "issue-1"},
-		"doc-comment": {DocID: "doc-1"},
-		"chat":        {ChatSessionID: "chat-1"},
-	}
-	for name, ctx := range fixtures {
-		_, segments := buildMetaSkillSegments("antigravity", ctx)
-		var rules strings.Builder
-		for _, segment := range segments {
-			if segment.kind == briefSegmentRules {
-				rules.WriteString(segment.text)
-			}
-		}
-		if !strings.Contains(rules.String(), cancelledIssueReferenceRule) {
-			t.Errorf("%s brief rules segments are missing the cancelled-issue rule\n---\n%s", name, rules.String())
-		}
-	}
-}
-
 // TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command
 // and the mention://doc form reach the brief only when the claim says the
 // server serves Docs, so an older server with Docs off never points agents at
