@@ -4356,7 +4356,11 @@ export function IssueDetail({ issueId, topicId, onDelete, inbox, defaultSidebarO
     return withPreview(<IssueTopic key={topic.id} issueId={id} identifier={issue.identifier}
       source={topic} repliesByParent={timelineView.repliesByParent}
       runs={commentRuns.get(replyToRoot.get(topic.id) ?? topic.id) ?? EMPTY_COMMENT_RUNS}
-      userId={user.id} onReply={submitReply} onClose={returnToChat} />);
+      actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
+        onCreateSubIssue: guest ? undefined : openCommentSubIssue,
+        onToggleReaction: handleToggleReaction, onCopyLink: actions.copyCommentLink,
+        onPinToggle: handlePinToggle, pinLimitReached, onResolveToggle: handleResolveToggle }}
+      userId={user.id} canAttach={!guest} onReply={submitReply} onClose={returnToChat} />);
   }
 
   // The peek has no room for the properties sidebar: its core properties are

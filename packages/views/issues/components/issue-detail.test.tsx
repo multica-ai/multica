@@ -1885,12 +1885,16 @@ describe("IssueDetail (shared)", () => {
     const replies = ["First", "Second", "Third"].map((text, index) => ({
       ...mockTimeline[1]!, id: `reply-${index}`, parent_id: root.id, content: text,
     }));
-    mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+    const member = { ...root, id: "other-member-message", content: "Separate message" };
+    mockApiObj.listTimeline.mockResolvedValue([root, member, ...replies]);
     const group = renderIssueDetail();
     const count = await screen.findByRole("button", { name: "3 replies" });
     expect(screen.queryByText("First")).toBeNull();
     expect(screen.getByText("Second")).toBeVisible();
     expect(screen.getByText("Third")).toBeVisible();
+    const memberMessage = screen.getByText(member.content).closest<HTMLElement>("[data-comment-block]")!;
+    expect(within(memberMessage).queryByRole("button", { name: "Start topic" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Start topic" }).length).toBeGreaterThan(0);
     fireEvent.click(count);
     expect(settingsPush).toHaveBeenCalledWith(expect.stringContaining(`?topic=${root.id}`));
     group.unmount();
@@ -1898,6 +1902,9 @@ describe("IssueDetail (shared)", () => {
     renderIssueDetail("issue-1", root.id);
     const topic = await screen.findByRole("region", { name: "Topic" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(topic.querySelector('[data-mc="comment-composer"]')).toBeInTheDocument();
+    expect(topic.querySelectorAll("[data-comment-block]")).toHaveLength(4);
+    expect(within(topic).queryByText(member.content)).toBeNull();
     for (const entry of [root, ...replies]) expect(within(topic).getByText(entry.content!)).toBeVisible();
   });
 

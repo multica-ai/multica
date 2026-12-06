@@ -861,7 +861,7 @@ function focusTouchedComment(event: React.PointerEvent<HTMLDivElement>) {
   if (window.getSelection()?.type !== "Range") event.currentTarget.focus({ preventScroll: true });
 }
 
-function CommentRow({
+export function CommentRow({
   latestCommentId,
   onAttach,
   runHeader,
@@ -1140,7 +1140,7 @@ function CommentRow({
         <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
           reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
           finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-          onOpenTopic={currentUserId && onOpenTopic ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
+          onOpenTopic={currentUserId && onOpenTopic && (entry.actor_type === "agent" || hasReplies) ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
         <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
           onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies} />
       </div>
@@ -1783,7 +1783,7 @@ function CommentCardImpl({
             <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
               reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
               finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-              onOpenTopic={currentUserId && onOpenTopic && !deleted ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
+              onOpenTopic={currentUserId && onOpenTopic && !deleted && (entry.actor_type === "agent" || replyCount > 0) ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
             <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
               onConfirm={() => onDelete(entry.id)} hasReplies={replyCount > 0} />
           </div>

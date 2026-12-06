@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, useEffect, useMemo } from "react";
+import { useCallback, useRef, useState, useEffect, useMemo, useImperativeHandle, type Ref } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { Info } from "@multica/ui/icons";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -13,7 +13,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
 import { isPlainShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { annotationsWithPending, type AnnotationComposerSlot } from "./annotation-composer";
 import { ReplyAnnotations } from "./reply-annotations";
@@ -41,7 +41,11 @@ import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { registerComposerFocus } from "./composer-focus";
 
+import type { ReplyInputHandle } from "./reply-input";
+
 interface CommentInputProps {
+  topicId?: string;
+  handleRef?: Ref<ReplyInputHandle>;
   issueId: string;
   /** Resolves true on success, false on failure. The composer keeps the text
    *  (editor locked + button spinning) until this settles, then clears only on
@@ -59,7 +63,9 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
   return !task.trigger_comment_id;
 }
 
-function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
+const neverSteerByDefault = () => false;
+
+function CommentInput({ issueId, topicId, handleRef, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
   const sendShortcut = useIssueSendShortcut();
@@ -67,13 +73,13 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
   const editorRef = useRef<ContentEditorRef>(null);
   // A guest (MUL-9420) comments and mentions people, nothing that runs agents.
   const guest = useIsGuest(useCurrentWorkspace()?.id);
-  const placeholder = guest ? t(($) => $.comment.guest_placeholder) : t(($) => $.comment.leave_comment_placeholder);
+  const placeholder = topicId ? t(($) => $.comment.topic_placeholder) : guest ? t(($) => $.comment.guest_placeholder) : t(($) => $.comment.leave_comment_placeholder);
   // Sending mid-upload would strip the pending image's blob URL out of the
   // markdown and bind no attachment id — the comment posts without the file.
   const uploadGate = useUploadGate(editorRef);
   // Subscribe to the persisted draft so text written into it from outside
   // this composer shows up even while it is mounted.
-  const draftKey = `new:${issueId}` as const;
+  const draftKey: CommentDraftKey = topicId ? `topic:${issueId}:${topicId}` : `new:${issueId}`;
   const [initialDraft] = useState(() =>
     useCommentDraftStore.getState().getDraft(draftKey),
   );
@@ -85,7 +91,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
   const composedContent = useMemo(() => composeAnnotatedReply(content, previewAnnotations), [content, previewAnnotations]);
   const canSend = annotations.length ? hasReplyIntent(content, annotations) : !isEmpty;
   const previewContent = canSend || annotationComposer?.pending.note.trim() ? composedContent : "";
-  const triggerPreview = useCommentTriggerPreview({ issueId, content: previewContent });
+  const triggerPreview = useCommentTriggerPreview({ issueId, parentId: topicId, content: previewContent });
   // Uploads for this composer session (MUL-5181). Owned by the module-level
   // coordinator and persisted in the draft store, so closing/scrolling the
   // composer away no longer drops an in-flight upload — its result lands in the
@@ -105,8 +111,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     agents: triggerPreview.agents,
     allowSteer: true,
     hasAttachments,
-    steerByDefault: steerTopLevelByDefault,
-    resetKey: issueId,
+    steerByDefault: topicId ? neverSteerByDefault : steerTopLevelByDefault,
+    resetKey: draftKey,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
 
@@ -115,16 +121,20 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
   // standing intent — mount the real editor immediately so the draft is
   // visible and editable, exactly like the pre-lazy behavior.
   const lazy = useLazyEditor({
-    initialActive:
+    initialActive: !!topicId ||
       !!initialDraft?.trim() ||
       useCommentDraftStore.getState().getUploads(draftKey).length > 0,
     editorRef,
   });
+  useImperativeHandle(handleRef, () => ({
+    focus: () => lazy.activate(),
+    attach: (file: File) => lazy.uploadOrQueue([file]),
+  }), [lazy]);
   const activateRef = useRef(lazy.activate);
   activateRef.current = lazy.activate;
   useEffect(() => registerComposerFocus(issueId, () => activateRef.current()), [issueId]);
   // Inactive shells must not mount query observers or duplicate cold reads.
-  const quickActionMenu = useQuickActionMenu(issueId, { enabled: lazy.active, triggerPreview, previewContent });
+  const quickActionMenu = useQuickActionMenu(issueId, { enabled: lazy.active, parentId: topicId, triggerPreview, previewContent });
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });
@@ -297,7 +307,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
           // Pinned to the viewport bottom the composer grows upward; cap it
           // so a long draft can't swallow the whole timeline (the editor
           // area scrolls internally instead).
-          sticky && "max-h-[40vh]",
+          (sticky || topicId) && "max-h-[40vh]",
           submitting && "pointer-events-none opacity-60",
           !lazy.ready && "hidden",
         )}
