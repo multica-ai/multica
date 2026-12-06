@@ -10,7 +10,7 @@ import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
-import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
+import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -42,11 +42,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function PublishedRun({ current }: { current: AgentTask }) {
+  const viewState = useInlineCommentRunState();
+  const run = { task: current, commentId: "comment", hasReply: true };
+  return <>
+    <PlacedInlineCommentRun run={run} presentation="header" viewState={viewState} />
+    <PlacedInlineCommentRun run={run} viewState={viewState} />
+  </>;
+}
+
 function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", showIdentity = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} showIdentity={showIdentity} />
+      {presentation === "header" ? <PublishedRun current={current} /> : <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} showIdentity={showIdentity} />}
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -62,6 +71,7 @@ describe("InlineCommentRun", () => {
       { task_id: id, issue_id: "issue", seq: 5, type: "error", content: "Build interrupted" },
     ]);
     setup(task(), false, "inline", true);
+    fireEvent.click(screen.getByRole("button", { name: /Working/ }));
     const batch = (await screen.findByText("Commands run · 2")).closest("summary")!;
     const reason = screen.getByRole("alert");
     expect(reason).toHaveTextContent("Build interrupted");
@@ -74,12 +84,14 @@ describe("InlineCommentRun", () => {
     expect(await screen.findByText("Build output")).toBeVisible();
   });
 
-  it("opens start and finish times without loading a historical transcript", async () => {
+  it("expands the finished run from its elapsed time and loads its activity on demand", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     setup(task({ status: "completed", completed_at: "2026-09-07T00:00:14Z" }), true, "header");
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Worked for 14s" }));
     expect(await screen.findByText(/^Started /)).toBeVisible();
     expect(screen.getByText(/^Finished /)).toBeVisible();
-    expect(api.listTaskMessages).not.toHaveBeenCalled();
+    expect(await screen.findByText("pnpm test")).toBeVisible();
   });
 
   it("interleaves Markdown with expandable calls until the published answer arrives", async () => {
@@ -90,6 +102,7 @@ describe("InlineCommentRun", () => {
     ]);
     const current = task();
     const { rerender } = setup(current, false, "inline", true);
+    fireEvent.click(screen.getByRole("button", { name: /Working/ }));
     const before = await screen.findByText("Checking navigation.");
     const after = screen.getByText("Navigation works.", { selector: "strong" });
     const call = screen.getByText("pnpm test").closest("summary")!;
@@ -273,53 +286,29 @@ describe("InlineCommentRun", () => {
     expect(screen.getAllByText("Thinking").some((node) => node.closest("summary"))).toBe(true);
   });
 
-  it("opens completed reply logs from a compact header button and loads only on demand", async () => {
-    let resolve!: (value: TaskMessagePayload[]) => void;
-    vi.mocked(api.listTaskMessages).mockImplementation(() => new Promise((done) => { resolve = done; }));
-    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" }), true, "header");
-    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /View activity/ })).not.toBeInTheDocument();
-    expect(api.listTaskMessages).not.toHaveBeenCalled();
-    const trigger = screen.getByRole("button", { name: "Open full log" });
-    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(trigger);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Loading activity");
-    await act(async () => resolve(messages));
-    await screen.findByText("Full transcript");
-    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps published replies visually settled while their full log remains live", async () => {
+  it("keeps the disclosure open when a published run finishes", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     const current = task();
     const { rerender } = setup(current, true, "header");
-    expect(screen.queryByRole("button", { name: /View activity/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    const trigger = screen.getByRole("button", { name: "Open full log" });
-    const icon = trigger.querySelector("svg");
-    expect(icon).not.toHaveClass("animate-spin");
+    const trigger = screen.getByRole("button", { name: /Working/ });
     fireEvent.click(trigger);
-    await screen.findByText("Full transcript");
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-live", "true");
+    expect(await screen.findByText("pnpm test")).toBeVisible();
     rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" });
-    expect(screen.getByRole("button", { name: "Open full log" })).toBe(trigger);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript");
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-live", "false");
-    expect(trigger.querySelector("svg")).toBe(icon);
-    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /View activity/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Worked for/ })).toBe(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/^Finished /)).toBeVisible();
+    fireEvent.click(trigger);
+    expect(screen.queryByText("pnpm test")).not.toBeInTheDocument();
   });
 
-  it("lets a completed header log recover when its initial fetch fails", async () => {
+  it("lets a published run recover when its initial fetch fails", async () => {
     vi.mocked(api.listTaskMessages).mockRejectedValueOnce(new Error("offline"));
     setup(task({ status: "completed" }), true, "header");
-    fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
     await screen.findByRole("alert");
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText("Full transcript");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await screen.findByText("pnpm test")).toBeVisible();
   });
 
   it("uses a readable issue identifier in live progress and expanded activity", async () => {
@@ -350,16 +339,6 @@ describe("InlineCommentRun", () => {
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");
   });
-  it.each(["running", "completed", "failed"] as const)("opens the full log from the %s run row without expanding it", async (status) => {
-    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
-    setup(task({ status, completed_at: status === "running" ? null : "2026-09-07T00:01:23Z" }));
-    const trigger = screen.getByRole("button", { name: "Open full log" });
-    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(trigger);
-    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript"));
-    expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");
-  });
-
   it.each(["queued", "dispatched", "waiting_local_directory"] as const)("offers no full log before a %s run starts", (status) => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([]);
     setup(task({ status }));
@@ -392,8 +371,7 @@ describe("InlineCommentRun", () => {
     await screen.findByText("Completed");
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript");
+    expect(screen.queryByRole("button", { name: "Open full log" })).not.toBeInTheDocument();
   });
 
   it("updates streamed summaries without replacing their DOM nodes", async () => {

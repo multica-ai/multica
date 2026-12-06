@@ -509,9 +509,19 @@ html[data-resizing] [data-right-sidebar-panel] {
   transition: opacity 120ms ease-out;
 }
 
+[data-comment-block]:focus { outline: none; }
+
 @media (hover: hover) and (pointer: fine) {
   [data-comment-block]:not(:hover):not(:focus-within)
-    [data-comment-actions]:not(:has([aria-haspopup][aria-expanded="true"])) {
+    [data-comment-actions]:not([data-latest]):not(:has([aria-haspopup][aria-expanded="true"])) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (hover: none) {
+  [data-comment-block]:not(:focus-within)
+    [data-comment-actions][data-comment-footer]:not([data-latest]):not(:has([aria-expanded="true"])) {
     opacity: 0;
     pointer-events: none;
   }

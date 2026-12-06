@@ -1832,12 +1832,13 @@ describe("IssueDetail (shared)", () => {
     expect(agentBlock.querySelector(`[data-run-id="${taskId}"]`)).not.toBeNull();
     const running: AgentTask = { ...task, status: "running", started_at: task.created_at, delivered_comment_ids: [root.id] };
     act(() => client.setQueryData(issueKeys.tasks("issue-1"), [running]));
+    fireEvent.click(await screen.findByRole("button", { name: /Working/ }));
     await screen.findByText("pnpm test");
     expect(container.querySelector(`[data-run-comment-id="${taskId}"]`)).toBe(agentBlock);
     expect(userBlock.querySelector("[data-run-id]")).toBeNull();
 
     fireEvent.click(within(agentBlock as HTMLElement).getByText("pnpm test").closest("summary")!, { detail: 0 });
-    await within(agentBlock as HTMLElement).findByRole("button", { name: "Open full log" });
+    expect(within(agentBlock as HTMLElement).queryByRole("button", { name: "Open full log" })).toBeNull();
 
     const reply: TimelineEntry = {
       ...mockTimeline[1]!, id: "run-reply", parent_id: root.id, source_task_id: taskId,
@@ -1851,7 +1852,7 @@ describe("IssueDetail (shared)", () => {
     });
     const body = await screen.findByText(reply.content!);
     const replyRow = container.querySelector("#comment-run-reply")!;
-    await waitFor(() => expect(within(replyRow as HTMLElement).getByRole("button", { name: "Open full log" })).toBeInTheDocument());
+    await waitFor(() => expect(within(replyRow as HTMLElement).getByRole("button", { name: /Working|Worked for|View activity/ })).toBeInTheDocument());
     expect(within(replyRow as HTMLElement).queryByText("Completed")).not.toBeInTheDocument();
     const run = replyRow.querySelector(`[data-run-id="${taskId}"]`)!;
     expect(run.querySelector('[data-slot="card"]')).toBeNull();
@@ -1862,14 +1863,18 @@ describe("IssueDetail (shared)", () => {
     expect(userBlock.querySelector("[data-run-id]")).toBeNull();
     expect(within(replyRow as HTMLElement).queryByRole("button", { name: /View activity/ })).not.toBeInTheDocument();
     expect(within(run as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    const logButton = within(run as HTMLElement).getByRole("button", { name: "Open full log" });
+    const logButton = within(run as HTMLElement).getByRole("button", { name: /Working|Worked for/ });
     expect(logButton.closest("[data-comment-block]")?.querySelector("[data-run-summary-row]")).toBeNull();
     mockApiObj.listTasksByIssue.mockResolvedValue([completed]);
     act(() => client.setQueryData(issueKeys.tasks("issue-1"), [completed]));
     await waitFor(() => expect(within(run as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
-    expect(within(run as HTMLElement).getByRole("button", { name: "Open full log" })).toBe(logButton);
-    fireEvent.click(within(run as HTMLElement).getByRole("button", { name: "Open full log" }));
-    await screen.findByRole("dialog");
+    expect(within(run as HTMLElement).getByRole("button", { name: /Worked for/ })).toBe(logButton);
+    if (logButton.getAttribute("aria-expanded") !== "true") fireEvent.click(logButton);
+    await within(replyRow as HTMLElement).findByText("pnpm test");
+    expect(body).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(replyRow.querySelector("[data-comment-footer]")).toHaveAttribute("data-latest");
+    expect(userBlock.querySelector("[data-comment-footer]")).not.toHaveAttribute("data-latest");
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
 
@@ -1969,6 +1974,7 @@ describe("IssueDetail (shared)", () => {
     const assignmentSlot = container.querySelector(`[data-run-slot-id="${task.id}"]`);
     const running: AgentTask = { ...task, status: "running", started_at: task.created_at };
     act(() => queryClient.setQueryData(issueKeys.tasks("issue-1"), [running]));
+    fireEvent.click(await screen.findByRole("button", { name: /Working/ }));
     await screen.findByText("pnpm test");
     expect(container.querySelectorAll(`[data-run-id="${task.id}"]`)).toHaveLength(1);
     const reply: TimelineEntry = {
@@ -1994,13 +2000,13 @@ describe("IssueDetail (shared)", () => {
     }
     expect(replyBlock.querySelector(`[data-run-id="${task.id}"]`)).not.toBeNull();
     expect(container.querySelectorAll(`[data-run-id="${task.id}"]`)).toHaveLength(1);
-    const headerLog = within(replyBlock as HTMLElement).getByRole("button", { name: "Open full log" });
+    const headerLog = within(replyBlock as HTMLElement).getByRole("button", { name: /Working|Worked for/ });
     expect(replyBlock.querySelector("[data-run-summary-row]")).toBeNull();
     expect(within(replyBlock as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     mockApiObj.listTasksByIssue.mockResolvedValue([completed]);
     act(() => queryClient.setQueryData(issueKeys.tasks("issue-1"), [completed]));
     await waitFor(() => expect(within(replyBlock as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
-    expect(within(replyBlock as HTMLElement).getByRole("button", { name: "Open full log" })).toBe(headerLog);
+    expect(within(replyBlock as HTMLElement).getByRole("button", { name: /Working|Worked for/ })).toBe(headerLog);
   });
 
   it("keeps each queued run after its request and moves it in place to its reply's time", async () => {
@@ -2026,7 +2032,7 @@ describe("IssueDetail (shared)", () => {
     expect(threadRow(secondRow!).previousElementSibling).toBe(threadRow(slots[0]!));
     expect(threadRow(secondRow!).nextElementSibling).toBe(threadRow(slots[1]!));
     expect(threadRow(thirdRow!).nextElementSibling).toBe(threadRow(slots[2]!));
-    fireEvent.click(within(slots[0] as HTMLElement).getByRole("button", { name: /View activity/ }));
+    fireEvent.click(within(slots[0] as HTMLElement).getByRole("button", { name: /elapsed|Worked for/ }));
     await within(slots[0] as HTMLElement).findByText("No activity recorded yet.");
     for (const index of [0, 1]) {
       const reply: TimelineEntry = { ...mockTimeline[1]!, id: `answer-${index}`, parent_id: index === 0 ? null : root.id,
@@ -2045,8 +2051,8 @@ describe("IssueDetail (shared)", () => {
       expect(slots[index]!.textContent).toContain(reply.content);
       expect(container.querySelectorAll(`[data-run-id="${tasks[index]!.id}"]`)).toHaveLength(1);
     }
-    expect(within(slots[0] as HTMLElement).getByRole("button", { name: "Open full log" })).toBeInTheDocument();
-    expect(within(slots[0] as HTMLElement).getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(slots[0] as HTMLElement).getByRole("button", { name: /Working|Worked for|View activity/ })).toBeInTheDocument();
+    expect(within(slots[0] as HTMLElement).getByRole("button", { name: /elapsed|Worked for/ })).toHaveAttribute("aria-expanded", "true");
     // Answers land at their own time, after the requests; the queued run
     // stays with its request.
     expect(threadRow(thirdRow!).nextElementSibling).toBe(threadRow(slots[2]!));
@@ -2926,7 +2932,7 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getAllByText(target.content)).toHaveLength(1);
       expect(container.querySelectorAll(`[data-run-id="${run.id}"]`)).toHaveLength(1);
       expect(within(container.querySelector(`#comment-${target.id}`) as HTMLElement)
-        .getByRole("button", { name: "Open full log" })).toBeInTheDocument();
+        .getByRole("button", { name: /Working|Worked for|View activity/ })).toBeInTheDocument();
     });
 
     it.each(["root", "reply"])("unfolds an assignment run with a resolved %s when a notification targets a hidden reply", async (resolved) => {

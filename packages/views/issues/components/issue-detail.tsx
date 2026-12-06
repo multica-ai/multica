@@ -1597,6 +1597,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
+  const latestCommentId = useMemo(() => displayTimeline.findLast((e) => e.type === "comment" && !isDeletedComment(e))?.id, [displayTimeline]);
   const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
   const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
   const handlePinToggle = guest ? undefined : togglePinComment;
@@ -3288,6 +3289,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // a native `<a href="#comment-...">` anchor. A run that left no comment is
   // addressed by its task id, which the sidebar's unread link lands on.
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
+    const latestInThread = latestCommentId && (replyToRoot.get(latestCommentId) ?? latestCommentId) === item.id ? latestCommentId : undefined;
     if (item.kind === "run") {
       const reply = item.entry;
       return <div className="pb-3" id={`comment-${item.id}`}>
@@ -3296,7 +3298,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
           commentProps={reply ? {
-            issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
+            latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3327,6 +3329,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
           <CommentCard
+            latestCommentId={latestInThread}
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}

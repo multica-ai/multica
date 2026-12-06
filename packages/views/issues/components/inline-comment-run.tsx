@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, Square, Terminal } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -14,13 +14,12 @@ import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
+import { StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, formatStepDuration, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
@@ -53,29 +52,20 @@ export function AgentTurnBadge() {
 
 export function useInlineCommentRunState() {
   const [expanded, setExpanded] = useState(false);
-  const [fullLogOpen, setFullLogOpen] = useState(false);
-  // A click carrying no detail count came from Enter/Space. Only that reader
-  // needs focus handed back when the log closes; giving it back after a
-  // pointer open is what leaves this trigger ringed and tooltipped on Esc.
-  const [logFromKeyboard, setLogFromKeyboard] = useState(false);
-  const disclosure = useRunDisclosureMotion(expanded);
-  const openFullLog = (event: React.MouseEvent<HTMLElement>) => {
-    setLogFromKeyboard(event.detail === 0);
-    setFullLogOpen(true);
-  };
-  return { expanded, setExpanded, fullLogOpen, setFullLogOpen, openFullLog, logFromKeyboard, disclosure };
+  const regionId = useId();
+  return { expanded, setExpanded, regionId };
 }
 
-export type InlineCommentRunState = ReturnType<typeof useInlineCommentRunState>;
+export type InlineCommentRunState = { expanded: boolean; setExpanded: (open: boolean) => void; regionId: string };
 
 export function PlacedInlineCommentRun({ presentation = "inline", ...props }: Parameters<typeof InlineCommentRun>[0]) {
   // A live reply compacts its run into the comment header.
   const inHeader = showCommentRunInHeader(props.run);
-  if (presentation === "inline" && inHeader && props.run.task.status === "running") {
-    return <ReplyRunPendingCall task={props.run.task} />;
-  }
-  if (presentation === "inline" && inHeader && props.run.task.status === "completed") {
-    return <InlineCommentRun {...props} replyActivityOnly />;
+  if (presentation === "inline" && inHeader) {
+    return <>
+      <InlineCommentRun {...props} replyActivityOnly />
+      {props.run.task.status === "running" && <ReplyRunPendingCall task={props.run.task} />}
+    </>;
   }
   if ((presentation === "header") !== inHeader) return null;
   return <InlineCommentRun {...props} presentation={presentation} />;
@@ -176,14 +166,14 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const active = isActiveCommentRun(task);
   const localViewState = useInlineCommentRunState();
   const state = viewState ?? localViewState;
-  const { expanded, setExpanded, fullLogOpen, setFullLogOpen, openFullLog, logFromKeyboard } = state;
+  const { expanded, setExpanded, regionId } = state;
+  const disclosure = useRunDisclosureMotion(expanded);
   const [now, setNow] = useState(Date.now);
   const [visibleCount, setVisibleCount] = useState(12);
   const animationVisibility = useRunAnimationVisibility<HTMLDivElement>();
   const retry = useRetryIssueRun(task.issue_id);
-  const regionId = useId();
   // Live turns fetch immediately. Historical turns load on demand.
-  const loadTranscript = task.status === "running" || (presentation === "inline" && expanded) || fullLogOpen;
+  const loadTranscript = task.status === "running" || (presentation === "inline" && expanded);
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
@@ -228,66 +218,37 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : current?.kind === "thinking" ? t(($) => $.inline_run.thinking) : summary;
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
-  const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
-    task={task} items={items} agentName={name} isLive={active} finalFocus={logFromKeyboard}
-    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
-      : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
-        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
-      </div> : undefined} />;
   const stopButton = active && <RunStopControl task={task} />;
-  const fullLogButton = <Tooltip>
-    <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
-      className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
-      aria-label={t(($) => $.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
-      onClick={openFullLog}>
-      <ScrollText aria-hidden className="size-3.5" />
-    </Button>} />
-    <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
-  </Tooltip>;
-  // Before the agent session starts there is no transcript to open.
-  const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
   const liveTurn = showIdentity && showProgress && task.status === "running" && timeline.length > 0;
-  const showCallSummary = !liveTurn && (showIdentity || replyActivityOnly);
-  const callCount = useMemo(() => showCallSummary ? steps.filter(isCallStep).length : 0, [showCallSummary, steps]);
   const durationLabel = elapsed && (PRE_RUN_STATUSES.includes(task.status)
     ? t(($) => $.runs_timeline.elapsed_note, { duration: elapsed })
     : active ? t(($) => $.inline_run.working_for, { duration: elapsed })
     : t(($) => $.inline_run.worked_for, { duration: elapsed }));
-  const timing = durationLabel && <Popover>
-    <PopoverTrigger render={<button type="button" className="inline-flex min-w-0 shrink items-center gap-1 rounded-xs text-label tabular-nums text-muted-foreground hover:text-foreground">
-      <span className="truncate">{durationLabel}</span><ChevronRight aria-hidden className="size-3 shrink-0" />
-    </button>} />
-    <PopoverContent align="start" className="w-auto space-y-1 p-3 text-label">
-      <p>{t(($) => $.inline_run.time_from, { time: new Date(start).toLocaleString(locale) })}</p>
-      {task.completed_at && <p>{t(($) => $.inline_run.time_to, { time: new Date(task.completed_at).toLocaleString(locale) })}</p>}
-    </PopoverContent>
-  </Popover>;
-  const activityToggle = (
-    <button type="button"
-      className={cn("flex min-w-0 items-center gap-1.5 rounded-xs py-1 text-left text-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        showCallSummary ? "max-w-full" : showProgress ? "flex-1 text-body" : "ml-auto shrink-0",
-        showIdentity && "gap-2")}
-      aria-label={stepLabel ? `${activityLabel} · ${stepLabel}` : activityLabel}
-      aria-expanded={expanded} aria-controls={expanded ? regionId : undefined}
-      onClick={(event) => { state.disclosure.onTrigger(event); setExpanded(!expanded); }}>
-      {callCount > 0 ? <>
-        <Terminal aria-hidden className="size-3.5 shrink-0" />
-        <span className="shrink-0">{tAgents(($) => $.transcript.group_calls, { count: callCount })}</span>
-      </> : showProgress && !showIdentity
-        ? <><RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
-            <RunActivitySummary summary={summary} /></>
-        : <span>{activityLabel}</span>}
-      {!showProgress && !showCallSummary && stepLabel && <span className="text-faint-foreground @max-[32rem]/run:hidden">· {stepLabel}</span>}
-      <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
-    </button>
-  );
+  const timing = <button type="button" data-run-disclosure
+    className="inline-flex min-w-0 items-center gap-1 rounded-xs text-label tabular-nums text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    aria-expanded={expanded} aria-controls={expanded ? regionId : undefined}
+    onClick={(event) => { disclosure.onTrigger(event); setExpanded(!expanded); }}>
+    <span className="truncate">{durationLabel || activityLabel}</span>
+    <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
+  </button>;
+  const activityToggle = <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-label text-muted-foreground"
+    aria-label={stepLabel ? `${activityLabel} · ${stepLabel}` : activityLabel} aria-expanded={expanded}
+    aria-controls={expanded ? regionId : undefined} onClick={(event) => { disclosure.onTrigger(event); setExpanded(!expanded); }}>
+    {showProgress ? <><RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
+      <RunActivitySummary summary={summary} /></> : activityLabel}
+    <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
+  </button>;
   const activityDetails = (liveTurn || expanded) && (
-    <div ref={liveTurn ? undefined : state.disclosure.contentRef} id={regionId} className={cn("mt-2 min-w-0", liveTurn ? "space-y-2" : "space-y-1")}>
+    <div ref={disclosure.contentRef} id={regionId} className={cn("mt-2 min-w-0", liveTurn ? "space-y-2" : "space-y-1")}>
+      {expanded && <div className="flex flex-wrap gap-x-3 text-caption tabular-nums text-muted-foreground">
+        {Number.isFinite(Date.parse(start)) && <span>{t(($) => $.inline_run.time_from, { time: new Date(start).toLocaleString(locale) })}</span>}
+        {task.completed_at && <span>{t(($) => $.inline_run.time_to, { time: new Date(task.completed_at).toLocaleString(locale) })}</span>}
+      </div>}
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
       {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
       {!isPending && !isError && timeline.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
-      {timeline.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
+      {expanded && timeline.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
         onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: timeline.length - visibleCount })}</button>}
       {timeline.slice(-visibleCount).map((item) => {
         if ("steer" in item) return <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
@@ -301,18 +262,17 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <RichContent density="compact" phase="streaming" content={redactSecrets(formatText(row.item.content))} />
           </div>;
         }
+        if (!expanded) return null;
         return <InlineStep key={row.seq} row={row} live={active} formatText={formatText} chatTurn={chatTurn} />;
       })}
     </div>
   );
   if (replyActivityOnly) {
-    return <div className="mt-1 min-w-0">{activityToggle}{activityDetails}</div>;
+    return expanded ? <div className="my-2 min-w-0 border-l border-border pl-3">{activityDetails}</div> : null;
   }
   if (presentation === "header" && showCommentRunInHeader(run)) {
-    return <span className="inline-flex min-w-0 items-center gap-1 text-label text-muted-foreground" data-comment-actions data-run-id={task.id}>
+    return <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-label text-muted-foreground" data-run-id={task.id}>
       {timing}
-      {fullLogButton}
-      {transcript}
     </span>;
   }
   return (
@@ -350,7 +310,6 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
         {!showIdentity && activityToggle}
         {showIdentity ? timing : <span className="min-w-0 truncate text-label tabular-nums text-muted-foreground">{durationLabel}</span>}
         {showIdentity && <span aria-hidden className="flex-1" />}
-        {hasTranscript && fullLogButton}
         {stopButton}
         {(!hasReply || replacesFailureNotice) && ended && <Button
           size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
@@ -362,7 +321,6 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       </div>
       <div className="min-w-0">
         {replyTo}
-        {!liveTurn && showIdentity && <div className="mt-1">{activityToggle}</div>}
         {activityDetails}
         {showIdentity && showProgress && <div className="mt-1 flex items-center gap-2 text-label text-muted-foreground">
           <RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
@@ -376,7 +334,6 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           </p>
         </TruncatedTooltip>}
       </div>
-      {transcript}
     </section>
   );
 }

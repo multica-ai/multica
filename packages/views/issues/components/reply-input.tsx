@@ -46,10 +46,12 @@ import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 
 /** Lets the thread around the box move the caret into it, e.g. from a menu. */
 interface ReplyInputHandle {
+  attach: (file: File) => void;
   focus: () => void;
 }
 
 interface ReplyInputProps {
+  hideIdleShell?: boolean;
   handleRef?: Ref<ReplyInputHandle>;
   issueId: string;
   parentId: string;
@@ -79,6 +81,7 @@ const NEVER_STEER_BY_DEFAULT = () => false;
 // ReplyInput
 
 function ReplyInput({
+  hideIdleShell,
   handleRef,
   issueId,
   parentId,
@@ -161,7 +164,7 @@ function ReplyInput({
     triggerPreview,
     previewContent,
   });
-  useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
+  useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate(), attach: (file: File) => { lazy.activate(); lazy.uploadOrQueue([file]); } }), [lazy]);
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });
@@ -292,7 +295,7 @@ function ReplyInput({
       recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
         hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
     })}
-    <div className="group/editor flex items-start gap-2">
+    <div className={cn("group/editor flex items-start gap-2", hideIdleShell && !lazy.active && !expanded && "hidden")}>
       {expanded ? <ActorAvatar
         actorType={avatarType}
         actorId={avatarId}
