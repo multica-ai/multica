@@ -145,6 +145,8 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
+Um `@Nome` isolado no texto do comentário é texto simples. A CLI avisa em stderr sem resolver nomes, alterar o comentário ou fazer o comando falhar. Para mencionar um agente, membro ou squad, use o link canônico com o tipo e o ID do destino, como `[@Nome](mention://agent/<id>)`. Código, links, endereços de e-mail e nomes de pacotes ou caminhos ficam fora desse diagnóstico.
+
 Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo e dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
 
 Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.

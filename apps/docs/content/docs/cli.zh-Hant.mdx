@@ -145,6 +145,8 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
+留言正文中單獨的 `@名稱` 是純文字。CLI 會在 stderr 輸出警告，但不會解析名稱、修改留言或讓命令失敗。若要提及 AI 代理、成員或小隊，請使用包含目標類型和 ID 的標準連結，例如 `[@名稱](mention://agent/<id>)`。程式碼、連結、電子郵件地址，以及套件名稱或路徑不在此診斷範圍內。
+
 如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在智慧體執行中，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容和附件產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
 同一專案、同一父任務下已有標題相同（不區分大小寫，忽略多餘空格）且未關閉的任務時，`issue create` 會拒絕建立並給出那個任務。確實要再建一個，加 `--allow-duplicate`；要把一個任務標為另一個的重複，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
