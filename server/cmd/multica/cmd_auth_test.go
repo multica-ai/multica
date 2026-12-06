@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/spf13/cobra"
@@ -461,6 +462,67 @@ func TestRunAuthStatusTaskContextDoesNotPrintCredential(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("auth status output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRunAuthStatusReportsServerVersion(t *testing.T) {
+	previous := cli.ClientVersion
+	cli.ClientVersion = "0.14.1"
+	t.Cleanup(func() { cli.ClientVersion = previous })
+
+	cases := []struct {
+		name          string
+		serverVersion string
+		wantServer    string
+		wantWarning   bool
+	}{
+		{"older server warns", "v0.6.3", "(v0.6.3)", true},
+		{"same version stays quiet", "v0.14.1", "(v0.14.1)", false},
+		{"server without a version stays quiet", "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			t.Chdir(t.TempDir())
+			clearDaemonTaskEnv(t)
+			t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/me":
+					_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+				case "/api/config":
+					config := map[string]any{}
+					if tc.serverVersion != "" {
+						config["server_version"] = tc.serverVersion
+					}
+					_ = json.NewEncoder(w).Encode(config)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+			stderr := captureStderr(t)
+			if err := runAuthStatus(testCmd(), nil); err != nil {
+				stderr.restore()
+				t.Fatalf("runAuthStatus: %v", err)
+			}
+			out := stderr.read()
+			if !strings.Contains(out, "Human") {
+				t.Fatalf("auth status lost the user line:\n%s", out)
+			}
+			if tc.wantServer != "" && !strings.Contains(out, "Server:  "+srv.URL+" "+tc.wantServer) {
+				t.Fatalf("auth status should show the server version %s:\n%s", tc.wantServer, out)
+			}
+			if tc.wantServer == "" && !strings.Contains(out, "Server:  "+srv.URL+"\n") {
+				t.Fatalf("auth status should show the bare server URL:\n%s", out)
+			}
+			if got := strings.Contains(out, "Warning:"); got != tc.wantWarning {
+				t.Fatalf("warning shown = %v, want %v:\n%s", got, tc.wantWarning, out)
+			}
+		})
 	}
 }
 
