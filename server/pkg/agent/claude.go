@@ -1961,7 +1961,7 @@ func detectCLIVersion(ctx context.Context, runtimeCmd Command) (string, error) {
 			runtimeCmd.Path = native
 		}
 	}
-	runtimeCmd, probeEnv, err := runtimeCmd.miseVersionProbe(ctx)
+	probeEnv, err := runtimeCmd.miseVersionProbeEnv(ctx)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			err = &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
