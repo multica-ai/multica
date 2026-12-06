@@ -404,7 +404,8 @@ export function AgentTranscriptDialog({
   );
   const firstChangesPage = fileChangesQuery.data?.pages[0];
   let fileEntry: FileEntryState = { variant: "hidden" };
-  if (fileChangesQuery.isPending) {
+  if (fileChangesQuery.isPending || purge) {
+    // Clearing the log deleted the run's file changes with it.
     fileEntry = { variant: "hidden" };
   } else if (fileChangesQuery.isError) {
     fileEntry = {
@@ -414,7 +415,15 @@ export function AgentTranscriptDialog({
     };
   } else if (firstChangesPage !== undefined) {
     const status = fileChangesStatus(firstChangesPage);
-    if (status === "unavailable") {
+    if (firstChangesPage.reason === "log_cleared") {
+      fileEntry = { variant: "hidden" };
+    } else if (
+      firstChangesPage.detailsHidden &&
+      status !== "unavailable" &&
+      firstChangesPage.filesTotal > 0
+    ) {
+      fileEntry = { variant: "locked", filesCount: firstChangesPage.filesTotal };
+    } else if (status === "unavailable") {
       fileEntry =
         firstChangesPage.reason === "legacy_no_baseline"
           ? {
@@ -1297,11 +1306,15 @@ export function AgentTranscriptDialog({
         <RunTriggerRow task={task} />
 
         {/* ── What the run produced ──────────────────────────────────── */}
-        {/* Read off the tool inputs, so it has nothing true to say when those
-            were withheld. */}
-        {!toolDetailsHidden && (
+        {/* The command count is read off the tool inputs, so it has nothing
+            true to say when those were withheld; the file chip comes from the
+            server, which applies the same restriction to it. */}
+        {(fileEntry.variant !== "hidden" ||
+          (!toolDetailsHidden && outcome.commandCount > 0) ||
+          !!task.branch_name) && (
           <RunOutcomeRow
-            outcome={outcome}
+            outcome={toolDetailsHidden ? NO_COMMANDS : outcome}
+            agentName={agentName || agentInfo?.name || ""}
             branch={task.branch_name}
             fileEntry={fileEntry}
             filesOpen={filesOpen}
@@ -1470,6 +1483,7 @@ export function AgentTranscriptDialog({
         {filesOpen ? (
           <RunFileDiffView
             taskId={task.id}
+            agentName={agentName || agentInfo?.name || ""}
             workdir={workdirCopyTarget?.path}
             runtime={runtimeInfo?.id === task.runtime_id ? runtimeInfo : null}
             onBack={() => {
@@ -1660,8 +1674,11 @@ function FactDot() {
  * unavailable collection without posing as a primary action, and "the run
  * changed nothing" renders nothing at all — a normal ending, not a warning.
  */
+const NO_COMMANDS = { commandCount: 0 };
+
 type FileEntryState =
   | { variant: "hidden" }
+  | { variant: "locked"; filesCount: number }
   | {
       variant: "solid";
       collecting: boolean;
@@ -1698,6 +1715,7 @@ function RunTriggerRow({ task }: { task: AgentTask }) {
 
 function RunOutcomeRow({
   outcome,
+  agentName,
   branch,
   fileEntry,
   filesOpen,
@@ -1705,6 +1723,7 @@ function RunOutcomeRow({
   onToggleFiles,
 }: {
   outcome: ReturnType<typeof buildRunOutcome>;
+  agentName: string;
   branch?: string | null;
   fileEntry: FileEntryState;
   filesOpen: boolean;
@@ -1731,11 +1750,14 @@ function RunOutcomeRow({
                   filesOpen && "border-brand bg-brand/10",
                   fileEntry.variant === "muted" &&
                     "border-none bg-transparent font-normal text-muted-foreground hover:bg-muted/60",
+                  fileEntry.variant === "locked" && "text-muted-foreground",
                 )}
                 aria-pressed={filesOpen}
                 onClick={onToggleFiles}
               >
-                {fileEntry.variant === "solid" ? (
+                {fileEntry.variant === "locked" ? (
+                  <Lock aria-hidden className="h-3 w-3" />
+                ) : fileEntry.variant === "solid" ? (
                   fileEntry.collecting ? (
                     <Loader2
                       aria-hidden
@@ -1748,7 +1770,13 @@ function RunOutcomeRow({
                 ) : (
                   <FileX aria-hidden className="h-3 w-3" />
                 )}
-                {fileEntry.variant === "muted" ? (
+                {fileEntry.variant === "locked" ? (
+                  <span>
+                    {t(($) => $.transcript.outcome_files, { count: fileEntry.filesCount })}
+                    {" · "}
+                    {t(($) => $.transcript.tool_details_hidden_value)}
+                  </span>
+                ) : fileEntry.variant === "muted" ? (
                   <span>{fileEntry.label}</span>
                 ) : fileEntry.collecting || fileEntry.partial ? (
                   <span className="font-medium">
@@ -1783,7 +1811,9 @@ function RunOutcomeRow({
               </button>
             } />
             <TooltipContent>
-              {fileEntry.variant === "muted"
+              {fileEntry.variant === "locked"
+                ? t(($) => $.transcript.files_hidden_body, { agent: agentName })
+                : fileEntry.variant === "muted"
                 ? fileEntry.tooltip
                 : fileEntry.collecting
                   ? t(($) => $.transcript.net_collecting)
