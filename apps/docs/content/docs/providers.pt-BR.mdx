@@ -1,12 +1,12 @@
 ---
 title: Ferramentas de código com IA compatíveis
-description: As 31 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
+description: As 32 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-O Multica trabalha com 31 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
+O Multica trabalha com 32 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
 
 - se ela já está instalada no computador;
 - quais modelos a sua conta pode usar;
@@ -37,6 +37,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
+| Doubao | `doubao` | ✓ | ✓ | ✓ | `.doubao/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
 | OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
 | Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
@@ -63,6 +64,7 @@ Para o Amp, o campo de modelo seleciona um **modo** do Amp, como `high`, em vez 
 
 O Amp também exige `AMP_API_KEY` no ambiente do daemon ou do agente; um login interativo salvo por si só não basta.
 
+O servidor ACP do Doubao anuncia apenas transporte MCP stdio; entradas de servidor HTTP/SSE não são encaminhadas.
 "MCP gerenciado pelo Multica" significa que você pode definir servidores MCP na configuração do agente e o Multica os passa para a ferramenta antes de uma execução. A coluna indica apenas se o Multica consegue configurá-lo para você, não se a ferramenta possui outras formas de configurar MCP.
 
 Ferramentas com — em "Modelo escolhido no Multica" obtêm o modelo a partir de sua própria configuração; veja [Fontes de modelos](#model-sources).
