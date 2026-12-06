@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { cn } from "@multica/ui/lib/utils";
 import { VoiceMicButton, VoiceStrip, type ComposerVoice } from "../../voice";
@@ -14,6 +15,12 @@ import { VoiceMicButton, VoiceStrip, type ComposerVoice } from "../../voice";
 /** Send stays a light tint until there is something to send. */
 export const QUIET_SEND_CLASS =
   "disabled:opacity-100 disabled:bg-muted disabled:text-faint-foreground aria-disabled:opacity-100 aria-disabled:bg-muted aria-disabled:text-faint-foreground";
+
+const chatEnter = createShortcutChord("Enter");
+
+export function useIssueSendShortcut() {
+  return useShortcutStore((state) => state.overrides.send === undefined ? chatEnter : state.overrides.send);
+}
 
 const IDLE_TOOLS = "data-composer-idle-tools";
 
@@ -87,14 +94,16 @@ export function ComposerToolbar({
   voice,
   recipients,
   hasRecipients,
-  tools,
+  attach,
+  mic,
   send,
   className,
 }: {
   voice: ComposerVoice;
   recipients: ReactNode;
   hasRecipients: boolean;
-  tools: ReactNode;
+  attach: ReactNode;
+  mic: ReactNode;
   send: ReactNode;
   className?: string;
 }) {
@@ -103,6 +112,7 @@ export function ComposerToolbar({
       className={cn("flex h-9 items-center gap-1", className)}
       onMouseDown={keepFocus}
     >
+      {!voice.showStrip && attach}
       {hasRecipients && (
         <div className={cn("min-w-0 overflow-hidden", voice.showStrip ? "max-w-[45%] shrink-0" : "flex-1")}>
           {recipients}
@@ -113,7 +123,7 @@ export function ComposerToolbar({
       ) : (
         <>
           {!hasRecipients && <div className="flex-1" />}
-          {tools}
+          {mic}
           {send}
         </>
       )}

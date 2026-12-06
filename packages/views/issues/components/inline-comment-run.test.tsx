@@ -54,18 +54,21 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
-  it("keeps streamed prose above the tool disclosure until the published answer takes its place", async () => {
-    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+  it("interleaves Markdown with expandable calls until the published answer arrives", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      ...messages,
+      { task_id: id, issue_id: "issue", seq: 3, type: "tool_result", tool: "exec_command", output: "Tests passed" },
+      { task_id: id, issue_id: "issue", seq: 4, type: "text", content: "**Navigation works.**" },
+    ]);
     const current = task();
     const { rerender } = setup(current, false, "inline", true);
-    const prose = await screen.findByText("Checking navigation.");
-    expect(prose.closest("[data-run-prose]")).toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: /View activity/ });
-    expect(toggle).toHaveTextContent("1 call");
-    expect(toggle).toHaveTextContent("pnpm test");
-    expect(prose.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const before = await screen.findByText("Checking navigation.");
+    const after = screen.getByText("Navigation works.", { selector: "strong" });
+    const call = screen.getByText("pnpm test").closest("summary")!;
+    expect(before.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(call.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(call, { detail: 0 });
+    expect(await screen.findByText("Tests passed")).toBeVisible();
     rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" }, true);
     expect(document.querySelector("[data-run-prose]")).toBeNull();
   });

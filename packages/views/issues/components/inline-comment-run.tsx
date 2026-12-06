@@ -27,6 +27,7 @@ import { traceEventSummary, traceToolArgSummary } from "../../common/task-transc
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { runOutputKey } from "../utils/timeline-row-content";
 import { ReadonlyContent } from "../../editor";
+import { RichContent } from "../../rich-content";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
@@ -180,8 +181,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const animationVisibility = useRunAnimationVisibility<HTMLDivElement>();
   const retry = useRetryIssueRun(task.issue_id);
   const regionId = useId();
-  // Keep one disclosure button mounted across queued, live, and historical states.
-  // Historical, collapsed runs still don't fetch transcripts.
+  // Live turns fetch immediately. Historical turns load on demand.
   const loadTranscript = task.status === "running" || (presentation === "inline" && expanded) || fullLogOpen;
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
@@ -242,10 +242,8 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
-  const liveMessages = useMemo(() => showIdentity && showProgress
-    ? items.filter((item) => item.type === "text" && item.content?.trim())
-    : [], [items, showIdentity, showProgress]);
-  const showCallSummary = showIdentity || replyActivityOnly;
+  const liveTurn = showIdentity && showProgress && task.status === "running" && rows.length > 0;
+  const showCallSummary = !liveTurn && (showIdentity || replyActivityOnly);
   const callCount = useMemo(() => showCallSummary ? steps.filter(isCallStep).length : 0, [showCallSummary, steps]);
   const lastCall = pendingCall ?? steps.findLast(isCallStep);
   const callPreview = lastCall && !callDetailsHidden(lastCall)
@@ -272,17 +270,25 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
     </button>
   );
-  const activityDetails = expanded && (
-    <div ref={state.disclosure.contentRef} id={regionId} className="mt-2 min-w-0 space-y-1">
+  const activityDetails = (liveTurn || expanded) && (
+    <div ref={liveTurn ? undefined : state.disclosure.contentRef} id={regionId} className={cn("mt-2 min-w-0", liveTurn ? "space-y-2" : "space-y-1")}>
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
       {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
       {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
       {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
         onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
-      {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
-        ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
-        : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
+      {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => {
+        if ("steer" in item) return <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />;
+        const { row } = item;
+        if (liveTurn && row.kind === "text") {
+          if (!row.item.content?.trim()) return null;
+          return <div key={row.seq} data-run-prose className="min-w-0 text-body leading-relaxed">
+            <RichContent density="compact" phase="streaming" content={redactSecrets(formatText(row.item.content))} />
+          </div>;
+        }
+        return <InlineStep key={row.seq} row={row} live={active} formatText={formatText} />;
+      })}
     </div>
   );
   if (replyActivityOnly) {
@@ -342,12 +348,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       </div>
       <div className="min-w-0">
         {replyTo}
-        {liveMessages.map((message) => (
-          <p key={message.seq} className="mt-2 whitespace-pre-wrap break-words text-body leading-relaxed" data-run-prose>
-            {formatText(message.content ?? "")}
-          </p>
-        ))}
-        {showIdentity && <div className="mt-1">{activityToggle}</div>}
+        {liveTurn ? activityDetails : showIdentity && <div className="mt-1">{activityToggle}</div>}
         {showIdentity && showProgress && <div className="mt-1 flex items-center gap-2 text-label text-muted-foreground">
           <RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
           <span role="status">{liveStatus}</span>
@@ -359,7 +360,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             {rawError}
           </p>
         </TruncatedTooltip>}
-        {activityDetails}
+        {!liveTurn && activityDetails}
       </div>
       {transcript}
     </section>
@@ -448,7 +449,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const error = !grouped && !call && row.kind === "error";
   const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
-  const toolSummary = previewCall
+  const toolSummary = previewCall && !callDetailsHidden(previewCall)
     ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
     : "";
   const summary = call
@@ -458,7 +459,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : t(($) => $.inline_run.error);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
-  return <details className="min-w-0 text-caption" onToggle={onToggle}>
+  return <details className="min-w-0 text-label text-muted-foreground" onToggle={onToggle}>
     <TruncatedTooltip content={tooltip}>
       <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         {pending ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-info motion-reduce:animate-none" />
@@ -470,7 +471,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
         <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
       </summary>
     </TruncatedTooltip>
-    {open && <div ref={disclosure.contentRef} className="min-w-0 space-y-2 overflow-hidden pl-5.5">
+    {open && <div ref={disclosure.contentRef} className="ml-1.5 min-w-0 space-y-2 overflow-hidden border-l border-border py-1 pl-4 text-foreground">
       {grouped ? <>
         {row.steps.length > limit && <button type="button" className="py-1 text-muted-foreground" onClick={() => setLimit((value) => value + 12)}>
           {t(($) => $.inline_run.show_earlier, { count: row.steps.length - limit })}</button>}

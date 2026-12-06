@@ -49,8 +49,7 @@ const editorQuickActionMenu = vi.hoisted(() => ({
 // Observability + failure control for the write-back insert path (MUL-5181):
 // `insertMarkdownAtEnd` returns false while the (simulated) Tiptap instance
 // doesn't exist yet, exactly like the real handle.
-// Post-send caret policy: both the top-level composer and a thread reply blur,
-// so the page's keyboard shortcuts work again straight after a send.
+// Track post-send focus independently of the initial shell-to-editor handoff.
 const focusCalls = vi.hoisted(() => ({ focused: 0, blurred: 0 }));
 const insertMarkdownSpy = vi.hoisted(() => vi.fn());
 const insertPlaceholderSpy = vi.hoisted(() => vi.fn());
@@ -862,10 +861,7 @@ describe("comment composers", () => {
     expect(screen.getByTestId("editor").closest("[aria-busy]")).toBeNull();
   });
 
-  // Post-send caret policy. Both composers drop the caret once the send is
-  // accepted: a focused editor swallows the page's keyboard shortcuts, so
-  // leaving the caret in a reply box traps the user until they click away.
-  it("blurs the top-level composer after a posted comment", async () => {
+  it("refocuses the top-level composer after a posted comment", async () => {
     const { container } = renderCommentInput();
 
     activateComposer("comment-composer-shell");
@@ -875,11 +871,11 @@ describe("comment composers", () => {
     focusCalls.focused = 0;
     fireEvent.click(getSubmitButton(container));
 
-    await waitFor(() => expect(focusCalls.blurred).toBeGreaterThan(0));
-    expect(focusCalls.focused).toBe(0);
+    await waitFor(() => expect(focusCalls.focused).toBeGreaterThan(0));
+    expect(focusCalls.blurred).toBe(0);
   });
 
-  it("blurs the reply box after a posted reply", async () => {
+  it("refocuses the reply box after a posted reply", async () => {
     const { container } = renderReplyInput();
 
     activateComposer("reply-composer-shell");
@@ -889,8 +885,8 @@ describe("comment composers", () => {
     focusCalls.focused = 0;
     fireEvent.click(getSubmitButton(container));
 
-    await waitFor(() => expect(focusCalls.blurred).toBeGreaterThan(0));
-    expect(focusCalls.focused).toBe(0);
+    await waitFor(() => expect(focusCalls.focused).toBeGreaterThan(0));
+    expect(focusCalls.blurred).toBe(0);
   });
 
   it("reports the new reply id as the accepted scroll target", async () => {

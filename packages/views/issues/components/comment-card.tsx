@@ -81,7 +81,7 @@ const highlightedCommentBackgroundClass =
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
 
-const ownMessageBubble = "ml-auto w-fit max-w-[88%] break-words rounded-xl rounded-tr-sm bg-brand/10 px-3 py-2";
+const ownMessageBubble = "ml-auto w-fit max-w-[88%] break-words rounded-2xl rounded-tr-md border border-border/60 bg-muted/60 px-3.5 py-2";
 
 function StickyHeaderShell({
   className,
@@ -1805,7 +1805,7 @@ function CommentCardImpl({
               {renderRows()}
 
               {/* Reply input */}
-              <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
+              <div className="px-4 pb-2 max-md:px-3">
                 <ReplyInput
                   handleRef={replyBoxRef}
                   issueId={issueId}

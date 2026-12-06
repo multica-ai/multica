@@ -32,6 +32,14 @@ describe("shortcut store", () => {
     expect(getShortcut("openSearch")).toBeNull();
   });
 
+  it("preserves an explicit Mod+Enter choice for surfaces with an Enter default", () => {
+    const modEnter = createShortcutChord("Enter", { primary: true });
+    useShortcutStore.getState().setShortcut("send", modEnter);
+    expect(useShortcutStore.getState().overrides.send).toEqual(modEnter);
+    useShortcutStore.getState().resetShortcut("send");
+    expect(useShortcutStore.getState().overrides.send).toBeUndefined();
+  });
+
   it("removes structurally equal overrides when restoring a default", () => {
     useShortcutStore.getState().setShortcut(
       "createIssue",

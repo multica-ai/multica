@@ -31,7 +31,8 @@ describe("ComposerToolbar", () => {
         voice={voice({ session: transcribing, showStrip: true })}
         hasRecipients
         recipients={<span>Lambda · Will start when sent</span>}
-        tools={<button type="button">Attach file</button>}
+        attach={<button type="button">Attach file</button>}
+        mic={null}
         send={<button type="button">Send</button>}
       />,
     );
@@ -46,7 +47,8 @@ describe("ComposerToolbar", () => {
         voice={voice()}
         hasRecipients={false}
         recipients={null}
-        tools={<button type="button">Attach file</button>}
+        attach={<button type="button">Attach file</button>}
+        mic={null}
         send={<button type="button">Send</button>}
       />,
     );

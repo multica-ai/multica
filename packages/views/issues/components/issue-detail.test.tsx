@@ -1814,7 +1814,7 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Message this issue...");
     fireEvent.change(editor, { target: { value: "A new update" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     expect(scrollToIndexSpy).not.toHaveBeenCalled();
@@ -1909,7 +1909,7 @@ describe("IssueDetail (shared)", () => {
     expect(container.querySelector(`[data-run-comment-id="${taskId}"]`)).toBe(agentBlock);
     expect(userBlock.querySelector("[data-run-id]")).toBeNull();
 
-    fireEvent.click(within(agentBlock as HTMLElement).getByRole("button", { name: /View activity/ }));
+    fireEvent.click(within(agentBlock as HTMLElement).getByText("pnpm test").closest("summary")!, { detail: 0 });
     await within(agentBlock as HTMLElement).findByRole("button", { name: "Open full log" });
 
     const reply: TimelineEntry = {

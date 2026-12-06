@@ -1,16 +1,17 @@
 "use client";
 
-import { useRef, useState, useEffect, useMemo } from "react";
+import { useCallback, useRef, useState, useEffect, useMemo } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { Info } from "@multica/ui/icons";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
+import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
-import { useShortcut } from "@multica/core/shortcuts";
+import { isPlainShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
@@ -21,14 +22,15 @@ import {
   useComposerVoice,
   VoiceErrorRow,
   VoiceHud,
+  VoiceMicButton,
   VoiceSetupDialog,
 } from "../../voice";
 import { CommentTriggerChips } from "./comment-trigger-chips";
 import {
   ComposerToolbar,
-  ComposerTools,
   QUIET_SEND_CLASS,
   useComposerFocus,
+  useIssueSendShortcut,
 } from "./composer-frame";
 import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
@@ -60,7 +62,8 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
 function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
-  const sendShortcut = useShortcut("send");
+  const sendShortcut = useIssueSendShortcut();
+  const composerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ContentEditorRef>(null);
   // A guest (MUL-9420) comments and mentions people, nothing that runs agents.
   const guest = useIsGuest(useCurrentWorkspace()?.id);
@@ -177,8 +180,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
   const submittedEntryRef = useRef<unknown>(null);
   // Set by `onAccepted` only on the branch that actually wiped the editor; read
   // back by `afterAccepted`. Bound this way because the stale-submit guard can
-  // leave a mid-flight draft in place: dropping the caret then would yank it
-  // out of the sentence the user is still typing.
+  // leave a mid-flight draft in place with a selection that must be preserved.
   const editorScrubbedRef = useRef(false);
   const acceptedCommentIdRef = useRef<string | null>(null);
 
@@ -189,10 +191,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       const current = useCommentDraftStore.getState().getAnnotations(draftKey);
       return hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
     },
-    // A top-level comment ends a turn: the caret is dropped rather than kept,
-    // so the composer stops reading as "still writing" once the comment is
-    // posted above it. Thread replies do the same — see ReplyInput.
-    afterAccepted: () => (editorScrubbedRef.current ? "blur" : "none"),
+    containerRef: composerRef,
+    afterAccepted: () => (editorScrubbedRef.current ? "refocus" : "none"),
     onSubmit: async (content) => {
       editorScrubbedRef.current = false;
       const { suppressAgentIds, steerTaskIds } = routing;
@@ -253,6 +253,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
     activate: () => lazy.activate(),
     scope: issueId,
   });
+  const voiceRootRef = voice.rootRef;
+  const bindComposer = useCallback((node: HTMLDivElement | null) => {
+    composerRef.current = node;
+    voiceRootRef(node);
+  }, [voiceRootRef]);
   const { focused, focusProps } = useComposerFocus();
   const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
 
@@ -268,10 +273,10 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       {...dropZoneProps}
       {...focusProps}
       className={cn(
-        "relative flex flex-col rounded-lg bg-card ring-1 transition-shadow",
+        "relative flex flex-col rounded-xl bg-card p-1 shadow-sm ring-1 transition-shadow",
         focused ? "ring-foreground/25" : "ring-border",
       )}
-      ref={voice.rootRef}
+      ref={bindComposer}
       onFocusCapture={voice.onFocusCapture}
     >
       {attachmentsBlockSteer && <div className="px-3 pt-2">
@@ -313,6 +318,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
             setDraft(draftKey, md);
           }}
           onSubmit={submit}
+          onEnter={sendShortcut && isPlainShortcut(sendShortcut, "Enter") && routing.restartTaskIds.length === 0 ? submit : undefined}
           onUploadFile={handleUpload}
           onUploadingChange={uploadGate.onUploadingChange}
           debounceMs={100}
@@ -372,7 +378,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
           draftContent={composedContent}
           onActionChange={setAction}
         />}
-        tools={guest ? null : <ComposerTools voice={voice} onAttach={(file) => lazy.uploadOrQueue([file])} />}
+        attach={guest ? null : <FileUploadButton multiple onSelect={(file) => lazy.uploadOrQueue([file])} />}
+        mic={guest ? null : <VoiceMicButton voice={voice} />}
         send={routing.restartTaskIds.length > 0 ? (
           <Button
             size="sm"

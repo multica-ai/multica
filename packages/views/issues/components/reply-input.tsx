@@ -7,11 +7,13 @@ import { useCallback, useRef, useState, useEffect, useImperativeHandle, useMemo,
 import { toast } from "sonner";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
+import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
+import { CornerUpLeft } from "@multica/ui/icons";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
-import { useShortcut } from "@multica/core/shortcuts";
+import { isPlainShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import { cn } from "@multica/ui/lib/utils";
@@ -21,16 +23,17 @@ import {
   useComposerVoice,
   VoiceErrorRow,
   VoiceHud,
+  VoiceMicButton,
   VoiceSetupDialog,
 } from "../../voice";
 import { CommentTriggerChips } from "./comment-trigger-chips";
 import {
   ComposerIdleTools,
   ComposerToolbar,
-  ComposerTools,
   QUIET_SEND_CLASS,
   useComposerExpanded,
   useComposerFocus,
+  useIssueSendShortcut,
 } from "./composer-frame";
 import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
@@ -93,7 +96,7 @@ function ReplyInput({
 }: ReplyInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
-  const sendShortcut = useShortcut("send");
+  const sendShortcut = useIssueSendShortcut();
   const placeholderText = placeholder ?? t(($) => $.reply.placeholder);
   const editorRef = useRef<ContentEditorRef>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -202,11 +205,8 @@ function ReplyInput({
       const current = draftKey ? useCommentDraftStore.getState().getAnnotations(draftKey) : EMPTY_REPLY_ANNOTATIONS;
       return !targetMissing && hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
     },
-    // Drop the caret once the reply is posted, same as a top-level comment: a
-    // focused editor swallows the page's keyboard shortcuts, so keeping it here
-    // would trap the user until they click away. Bound to `editorScrubbedRef`
-    // so a draft the stale-submit guard kept stays focused.
-    afterAccepted: () => (editorScrubbedRef.current ? "blur" : "none"),
+    containerRef: composerRef,
+    afterAccepted: () => (editorScrubbedRef.current ? "refocus" : "none"),
     onSubmit: async (content) => {
       editorScrubbedRef.current = false;
       const currentParentId = (draftKey ? useCommentDraftStore.getState().drafts[draftKey]?.replyTarget?.commentId : undefined) ?? parentId;
@@ -292,13 +292,13 @@ function ReplyInput({
       recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
         hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
     })}
-    <div className="group/editor flex items-start gap-2.5">
-      <ActorAvatar
+    <div className="group/editor flex items-start gap-2">
+      {expanded ? <ActorAvatar
         actorType={avatarType}
         actorId={avatarId}
         size={avatarSize}
         className="mt-0.5 shrink-0"
-      />
+      /> : <CornerUpLeft aria-hidden className="mt-1 size-3.5 shrink-0 text-muted-foreground" />}
       <div
         {...dropZoneProps}
         {...focusProps}
@@ -336,6 +336,7 @@ function ReplyInput({
               if (draftKey) setDraft(draftKey, md);
             }}
             onSubmit={submit}
+            onEnter={sendShortcut && isPlainShortcut(sendShortcut, "Enter") && routing.restartTaskIds.length === 0 ? submit : undefined}
             onUploadFile={handleUpload}
             onUploadingChange={uploadGate.onUploadingChange}
             debounceMs={100}
@@ -388,7 +389,8 @@ function ReplyInput({
             draftContent={composedContent}
             onActionChange={setAction}
           />}
-          tools={<ComposerTools voice={voice} onAttach={(file) => lazy.uploadOrQueue([file])} />}
+          attach={<FileUploadButton multiple onSelect={(file) => lazy.uploadOrQueue([file])} />}
+          mic={<VoiceMicButton voice={voice} />}
           send={routing.restartTaskIds.length > 0 ? (
             <Button
               size="sm"

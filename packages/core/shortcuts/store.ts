@@ -124,7 +124,8 @@ export const useShortcutStore = create<ShortcutState>()(
             return state;
           }
           const next = { ...state.overrides };
-          if (shortcutChordEquals(shortcut, SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut)) {
+          // Issue chat defaults to Enter. Preserve an explicit Mod+Enter choice there.
+          if (actionId !== "send" && shortcutChordEquals(shortcut, SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut)) {
             delete next[actionId];
           } else {
             next[actionId] = shortcut;
