@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // antigravityBackend implements Backend by spawning Google's Antigravity CLI
@@ -658,6 +660,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		} else if waitErr != nil && finalStatus == "completed" {
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("agy exited with error: %v", waitErr)
+			if stderrBuf.Tail() == "" {
+				if providerErr := antigravityProviderError(logPath); providerErr != "" {
+					finalError = fmt.Sprintf("%s; agy provider error: %s", finalError, providerErr)
+				}
+			}
 		} else if finalStatus == "completed" && antigravityPrintTimedOut(logPath) {
 			// agy hit its own --print-timeout: it printed "Error: timed out
 			// waiting for response" to stdout and EXITED 0, so runCtx never
@@ -788,13 +795,29 @@ func antigravityPrintTimedOut(logPath string) bool {
 	return antigravityPrintTimeoutRe.Match(data)
 }
 
+const (
+	antigravityProviderLogMaxBytes   = 2 << 20
+	antigravityProviderErrorMaxBytes = 512
+)
+
 // antigravityProviderError extracts terminal upstream/model errors that agy logs
-// but does not necessarily print to stdout or reflect in its exit code.
+// but does not necessarily print to stdout or reflect in its exit code. Reads
+// are bounded to the trailing 2 MiB and extracted text is redacted and capped.
 func antigravityProviderError(logPath string) string {
 	if logPath == "" {
 		return ""
 	}
-	data, err := os.ReadFile(logPath)
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > antigravityProviderLogMaxBytes {
+		if _, err := f.Seek(info.Size()-antigravityProviderLogMaxBytes, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, antigravityProviderLogMaxBytes))
 	if err != nil {
 		return ""
 	}
@@ -802,7 +825,11 @@ func antigravityProviderError(logPath string) string {
 	if len(matches) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(string(matches[len(matches)-1][1]))
+	msg := strings.TrimSpace(redact.Text(strings.ToValidUTF8(string(matches[len(matches)-1][1]), "")))
+	if len(msg) > antigravityProviderErrorMaxBytes {
+		msg = strings.TrimSpace(strings.ToValidUTF8(msg[:antigravityProviderErrorMaxBytes], "")) + "..."
+	}
+	return msg
 }
 
 // readAntigravityConversationID scans the per-run log file for the

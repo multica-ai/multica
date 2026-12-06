@@ -1579,3 +1579,204 @@ cat <<'JSONL'
 		})
 	}
 }
+
+func TestAntigravityBackendNonzeroExitLogDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		script         string
+		wantContains   []string
+		wantNotContain []string
+	}{
+		{
+			name: "nonzero exit empty stderr surfaces log diagnostic",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  if [ -n "$MULTICA_TEST_LOG_RECORD" ]; then
+    printf '%s' "$log" > "$MULTICA_TEST_LOG_RECORD"
+  fi
+  printf 'E0624 12:34:25.944050 1 log.go:398] agent executor error: FAILED_PRECONDITION: quota exhausted\n' >> "$log"
+fi
+exit 2
+`,
+			wantContains: []string{"agy exited with error: exit status 2", "agy provider error: FAILED_PRECONDITION: quota exhausted"},
+		},
+		{
+			name: "nonzero exit empty stderr no recognized diagnostic preserves exit error",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  printf 'I0624 12:34:25.944050 1 log.go:100] ordinary info line\n' >> "$log"
+fi
+exit 2
+`,
+			wantContains:   []string{"agy exited with error: exit status 2"},
+			wantNotContain: []string{"agy provider error:"},
+		},
+		{
+			name: "nonzero exit structured result error keeps precedence",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  printf 'E0624 12:34:25.944050 1 log.go:398] agent executor error: log-only fallback\n' >> "$log"
+fi
+printf '{"event":"result","result":{"status":"ERROR","error":"structured provider failure"}}\n'
+exit 2
+`,
+			wantContains:   []string{"structured provider failure"},
+			wantNotContain: []string{"log-only fallback"},
+		},
+		{
+			name: "nonzero exit with stderr preserves stderr",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  printf 'E0624 12:34:25.944050 1 log.go:398] agent executor error: log-only fallback\n' >> "$log"
+fi
+printf 'flag error on stderr\n' >&2
+exit 2
+`,
+			wantContains:   []string{"agy exited with error: exit status 2", "agy stderr: flag error on stderr"},
+			wantNotContain: []string{"log-only fallback"},
+		},
+		{
+			name: "sensitive synthetic content in log diagnostic is redacted",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  printf 'E0624 12:34:25.944050 1 log.go:398] agent executor error: auth failed with Bearer synthetic-secret-token-12345\n' >> "$log"
+fi
+exit 2
+`,
+			wantContains:   []string{"agy exited with error: exit status 2", "agy provider error:"},
+			wantNotContain: []string{"synthetic-secret-token-12345"},
+		},
+		{
+			name: "oversized and malformed log degrades safely",
+			script: `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$log" ]; then
+  dd if=/dev/zero bs=4096 count=600 2>/dev/null | tr '\0' 'x' >> "$log"
+  printf '\n\377\376E0624 12:34:25.944050 1 log.go:398] agent executor error: trailing bounded error\n' >> "$log"
+fi
+exit 2
+`,
+			wantContains: []string{"agy exited with error: exit status 2", "agy provider error: trailing bounded error"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tmpDir := t.TempDir()
+			fakePath := filepath.Join(tmpDir, "agy")
+			recordPath := filepath.Join(tmpDir, "recorded-log-path.txt")
+			writeTestExecutable(t, fakePath, []byte(tc.script))
+
+			backend, err := New("antigravity", Config{
+				ExecutablePath: fakePath,
+				Logger:         quietAntigravityLogger(),
+				Env:            map[string]string{"MULTICA_TEST_LOG_RECORD": recordPath},
+			})
+			if err != nil {
+				t.Fatalf("new antigravity backend: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			for range session.Messages {
+			}
+
+			result := <-session.Result
+			if result.Status != "failed" {
+				t.Fatalf("expected status=failed, got %q (error=%q)", result.Status, result.Error)
+			}
+			for _, want := range tc.wantContains {
+				if !strings.Contains(result.Error, want) {
+					t.Errorf("result.Error = %q, want substring %q", result.Error, want)
+				}
+			}
+			for _, forbid := range tc.wantNotContain {
+				if strings.Contains(result.Error, forbid) {
+					t.Errorf("result.Error = %q, must not contain %q", result.Error, forbid)
+				}
+			}
+			if recorded, readErr := os.ReadFile(recordPath); readErr == nil && len(recorded) > 0 {
+				if _, statErr := os.Stat(string(recorded)); !os.IsNotExist(statErr) {
+					t.Errorf("temporary log %q still exists (statErr=%v)", string(recorded), statErr)
+				}
+			}
+		})
+	}
+}
+
+func TestAntigravityProviderErrorBoundedAndRedacted(t *testing.T) {
+	t.Parallel()
+
+	logPath := filepath.Join(t.TempDir(), "oversized.log")
+	const maxLogBytes = 2 << 20
+	const maxErrBytes = 512
+	prefix := strings.Repeat("x", maxLogBytes+4096)
+	longDetail := strings.Repeat("detail-", 90)
+	content := prefix + "\n\xff\xfeE0624 12:34:25.944050 1 log.go:398] agent executor error: auth failed with Bearer synthetic-secret-token-12345 " + longDetail + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("write oversized log: %v", err)
+	}
+
+	got := antigravityProviderError(logPath)
+	if got == "" {
+		t.Fatal("expected bounded trailing diagnostic, got empty string")
+	}
+	if strings.Contains(got, "synthetic-secret-token-12345") {
+		t.Errorf("extracted diagnostic leaked synthetic bearer token: %q", got)
+	}
+	if !strings.Contains(got, "Bearer [REDACTED]") {
+		t.Errorf("expected Bearer [REDACTED] in %q", got)
+	}
+	if !strings.HasSuffix(got, "...") || len(got) > maxErrBytes+3 {
+		t.Errorf("expected capped diagnostic (<= %d bytes), got len=%d: %q", maxErrBytes+3, len(got), got)
+	}
+}
