@@ -438,8 +438,8 @@ func TestClaudeExecuteFailsPlainTextBackgroundLaunch(t *testing.T) {
 		if result.Output != "" {
 			t.Fatalf("expected empty output for a failed run, got %q", result.Output)
 		}
-		if !strings.Contains(result.Error, "async background task") {
-			t.Fatalf("expected the async-launch completion guard in the error, got %q", result.Error)
+		if !strings.Contains(result.Error, "background task(s) whose results it never read") {
+			t.Fatalf("expected the unread-background-task guard in the error, got %q", result.Error)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timeout waiting for result — claude backend did not finish the background-launch run")
@@ -690,8 +690,8 @@ func TestClaudeExecuteFailsLoudlyOnAsyncLaunchedToolResult(t *testing.T) {
 		if result.Status != "failed" {
 			t.Fatalf("expected status=failed, got %q (error=%q)", result.Status, result.Error)
 		}
-		if !strings.Contains(result.Error, "async background task") {
-			t.Fatalf("expected async background task error, got %q", result.Error)
+		if !strings.Contains(result.Error, "background task(s) whose results it never read") {
+			t.Fatalf("expected unread background task error, got %q", result.Error)
 		}
 		if result.SessionID != "sess-async-launched" {
 			t.Fatalf("expected session id sess-async-launched, got %q", result.SessionID)
