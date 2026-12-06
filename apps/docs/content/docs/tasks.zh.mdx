@@ -109,7 +109,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `environment_prepare_failed` | 守护进程没能准备好本次执行的运行环境——工作目录，或写入其中的本地运行时配置 | 先看原始错误定位是哪一步失败，再检查那台机器：磁盘空间、权限、目录是否仍被占用，或 AI 编程工具的本地配置 |
 | `local_directory_missing` | 项目关联的本地文件夹在运行智能体的那台电脑上已不存在——关联之后被删除或移走了 | 把文件夹恢复到原路径后重试。要换到新位置，在 **资源** 中通过旧文件夹的 **⋯** 菜单 **移除** 它，再在那台电脑的 Desktop 中关联新位置（浏览器无法选择文件夹）；参见 [项目资源](/project-resources) |
 | `cancelled` | 被手动停止，或随归档、删除一并取消 | 无需处理 |
-| `timeout` | 超过守护进程配置的执行时长上限 | 缩小任务范围，或调整守护进程的 `agent_timeout` |
+| `timeout` | 超过执行时限，或 Codex 线程准备/路由超时且进程清理已确认 | 有限次数重试后查看记录的错误；对于执行时限，可缩小范围或调整 `agent_timeout` |
 | `iteration_limit` | 达到执行轮次上限 | 缩小任务范围 |
 | `agent_blocked` | 智能体主动报告无法继续 | 按它在评论中的说明补充信息 |
 | `api_invalid_request` | 模型 API 拒绝了这段对话：请求被判为无效（例如图片无法读取），或模型拒绝回答 | 下一次运行会自动开启新会话。如果同样的请求一直被拒，换个说法或换个模型 |
