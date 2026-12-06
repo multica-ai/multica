@@ -38,6 +38,8 @@ import { SteerAttachmentNotice } from "./steer-attachment-notice";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
+import { registerReplyFocus } from "./composer-focus";
+import { useDraftSentElsewhere } from "./use-draft-sent-elsewhere";
 
 // Types
 
@@ -135,6 +137,12 @@ function ReplyInput({
     steerByDefault,
     resetKey: `${issueId}:${previewParentId}`,
   });
+  useDraftSentElsewhere(draftKey, editorRef, () => {
+    editorRef.current?.clearContent();
+    setContent("");
+    setIsEmpty(true);
+    resetRecipients();
+  });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
   // A pending annotation note previews recipients while the reply itself is
   // still empty, so the chip row can render under the one-line placeholder.
@@ -159,6 +167,12 @@ function ReplyInput({
     previewContent,
   });
   useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
+  const activateRef = useRef(lazy.activate);
+  activateRef.current = lazy.activate;
+  useEffect(() => (draftKey ? registerReplyFocus(draftKey, () => {
+    activateRef.current();
+    composerRef.current?.scrollIntoView({ block: "center" });
+  }) : undefined), [draftKey]);
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });

@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
 import { useT } from "../../i18n";
+import { useDiffLinesLabel } from "./diff-lines-label";
 
 export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnotation }: {
   draftKey: CommentDraftKey;
@@ -20,6 +21,7 @@ export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnota
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const returningToSource = useRef(false);
   const label = t(($) => $.reply.annotations.count, { count: annotations.length });
+  const linesLabel = useDiffLinesLabel();
 
   return <div className="mb-2">
     <Popover open={open} onOpenChange={(next) => {
@@ -39,6 +41,13 @@ export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnota
           {annotations.map((annotation, index) => <div key={annotation.id} className="flex items-start gap-1">
             <span aria-hidden="true" className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-caption tabular-nums">{index + 1}</span>
             <div className="min-w-0 flex-1">
+              {annotation.diff ? <div className="p-1 text-body">
+                <p className="truncate font-mono text-caption text-muted-foreground">{annotation.diff.path} · {linesLabel(annotation.diff)}</p>
+                <blockquote className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-2 font-mono text-caption text-muted-foreground">
+                  {annotation.quote}
+                </blockquote>
+                {annotation.note && <p className="mt-1 whitespace-pre-wrap break-words">{annotation.note}</p>}
+              </div> :
               <button type="button" disabled={disabled}
                 aria-label={t(($) => $.reply.annotations.edit, { number: index + 1 })}
                 className="w-full rounded-sm p-1 text-left text-body hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
@@ -53,7 +62,7 @@ export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnota
                   {annotation.quote}
                 </blockquote>
                 {annotation.note && <p className="mt-1 whitespace-pre-wrap break-words">{annotation.note}</p>}
-              </button>
+              </button>}
               {unavailable === annotation.id && <p role="status" className="p-1 text-caption text-muted-foreground">
                 {t(($) => $.reply.annotations.source_changed)}
               </p>}
