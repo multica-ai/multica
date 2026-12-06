@@ -10,6 +10,7 @@ export type NotificationGroupKey =
   | "new_issues"
   | "agent_activity"
   | "system_notifications"
+  | "email_notifications"
   | AutoArchiveKey;
 
 /**
