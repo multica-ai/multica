@@ -993,6 +993,7 @@ function CommentRow({
       </StickyHeaderShell>
       {replyTo && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 pb-1.5">{replyTo}</div>}
 
+      <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>
       {edit.editing ? (
         <div
           {...edit.dropZoneProps}
@@ -1097,7 +1098,6 @@ function CommentRow({
           )}
         </>
       )}
-      <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>
       {!edit.editing && <ReactionBar
         reactions={reactions}
         showPicker={false}
@@ -1648,6 +1648,7 @@ function CommentCardImpl({
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
           <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className="px-4 max-md:px-3 pb-3">
+            <div className="pl-8 max-md:pl-0">{renderRuns(entry.id)}</div>
             {edit.editing ? (
               <div
                 {...edit.dropZoneProps}
@@ -1752,7 +1753,6 @@ function CommentCardImpl({
                 )}
               </>
             )}
-            <div className="pl-8 max-md:pl-0">{renderRuns(entry.id)}</div>
             {!edit.editing && <ReactionBar
               reactions={reactions}
               showPicker={false}

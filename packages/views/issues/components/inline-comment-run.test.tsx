@@ -54,6 +54,34 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("folds consecutive commands, exposes individual timings and leaves the error in reading order", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      ...messages,
+      { task_id: id, issue_id: "issue", seq: 3, type: "tool_use", tool: "shell", input: { cmd: "pnpm build" }, created_at: "2026-09-07T00:00:10Z" },
+      { task_id: id, issue_id: "issue", seq: 4, type: "tool_result", tool: "shell", output: "Build output", created_at: "2026-09-07T00:00:12Z" },
+      { task_id: id, issue_id: "issue", seq: 5, type: "error", content: "Build interrupted" },
+    ]);
+    setup(task(), false, "inline", true);
+    const batch = (await screen.findByText("Commands run · 2")).closest("summary")!;
+    const reason = screen.getByRole("alert");
+    expect(reason).toHaveTextContent("Build interrupted");
+    expect(batch.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("pnpm build")).toBeNull();
+    fireEvent.click(batch);
+    const command = (await screen.findByText("pnpm build")).closest("summary")!;
+    expect(command).toHaveTextContent("2.0s");
+    fireEvent.click(command);
+    expect(await screen.findByText("Build output")).toBeVisible();
+  });
+
+  it("opens start and finish times without loading a historical transcript", async () => {
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:00:14Z" }), true, "header");
+    fireEvent.click(screen.getByRole("button", { name: "Worked for 14s" }));
+    expect(await screen.findByText(/^Started /)).toBeVisible();
+    expect(screen.getByText(/^Finished /)).toBeVisible();
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+  });
+
   it("interleaves Markdown with expandable calls until the published answer arrives", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       ...messages,

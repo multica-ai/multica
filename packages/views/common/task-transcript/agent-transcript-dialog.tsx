@@ -89,6 +89,7 @@ import { isOutputTruncated, type TimelineItem } from "./build-timeline";
 import {
   buildLanes,
   buildSteps,
+  formatStepDuration,
   groupSteps,
   isCallStep,
   isGroupRow,
@@ -183,17 +184,6 @@ function formatElapsedMs(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${minutes}m ${secs}s`;
-}
-
-/** A step's own duration, in the compact form the right column carries. */
-function formatStepDuration(ms: number): string {
-  if (ms <= 0) return "—";
-  if (ms < 100) return "<0.1s";
-  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
 /** Characters in the narrowest offset, "+00:00". */

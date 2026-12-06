@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "此工作区在桌面端不可用。"
   },
   "inline_run": {
+    "working_for": "已工作 {{duration}}",
+    "worked_for": "工作了 {{duration}}",
+    "drafting": "正在撰写回复…",
+    "commands": "已运行 {{count}} 条命令",
+    "time_from": "开始于 {{time}}",
+    "time_to": "结束于 {{time}}",
     "label": "{{name}} 的运行",
     "stop": "停止",
     "stopping": "正在停止...",

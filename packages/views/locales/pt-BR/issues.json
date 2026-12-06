@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "Este espaço de trabalho não está disponível no aplicativo para desktop."
   },
   "inline_run": {
+    "working_for": "Em execução há {{duration}}",
+    "worked_for": "Trabalhou por {{duration}}",
+    "drafting": "Redigindo a resposta…",
+    "commands": "Comandos executados · {{count}}",
+    "time_from": "Início · {{time}}",
+    "time_to": "Fim · {{time}}",
     "label": "Execução de {{name}}",
     "stop": "Parar",
     "stopping": "Parando...",

@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "Este espacio de trabajo no está disponible en la aplicación de escritorio."
   },
   "inline_run": {
+    "working_for": "En curso · {{duration}}",
+    "worked_for": "Trabajó durante {{duration}}",
+    "drafting": "Redactando la respuesta…",
+    "commands": "Comandos ejecutados · {{count}}",
+    "time_from": "Inicio · {{time}}",
+    "time_to": "Fin · {{time}}",
     "label": "Ejecución de {{name}}",
     "stop": "Detener",
     "stopping": "Deteniendo...",

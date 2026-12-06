@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "데스크톱 앱에서 이 워크스페이스를 사용할 수 없습니다."
   },
   "inline_run": {
+    "working_for": "작업 중 · {{duration}}",
+    "worked_for": "작업 시간 {{duration}}",
+    "drafting": "답변 작성 중…",
+    "commands": "명령 {{count}}개 실행",
+    "time_from": "시작 · {{time}}",
+    "time_to": "종료 · {{time}}",
     "label": "{{name}} 실행",
     "stop": "중지",
     "stopping": "중지 중...",

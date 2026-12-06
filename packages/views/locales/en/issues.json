@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "This workspace is unavailable in the desktop app."
   },
   "inline_run": {
+    "working_for": "Working · {{duration}}",
+    "worked_for": "Worked for {{duration}}",
+    "drafting": "Drafting a response…",
+    "commands": "Commands run · {{count}}",
+    "time_from": "Started {{time}}",
+    "time_to": "Finished {{time}}",
     "label": "{{name}} run",
     "stop": "Stop",
     "stopping": "Stopping...",

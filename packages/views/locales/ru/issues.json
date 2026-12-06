@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "Это рабочее пространство недоступно в приложении."
   },
   "inline_run": {
+    "working_for": "В работе · {{duration}}",
+    "worked_for": "Время работы · {{duration}}",
+    "drafting": "Подготовка ответа…",
+    "commands": "Выполнено команд · {{count}}",
+    "time_from": "Начало · {{time}}",
+    "time_to": "Окончание · {{time}}",
     "label": "Запуск {{name}}",
     "stop": "Остановить",
     "stopping": "Остановка...",

@@ -7,6 +7,12 @@
     "link_workspace_unavailable": "このワークスペースはデスクトップアプリでは利用できません。"
   },
   "inline_run": {
+    "working_for": "作業中 · {{duration}}",
+    "worked_for": "作業時間 {{duration}}",
+    "drafting": "返信を作成中…",
+    "commands": "コマンド {{count}} 件を実行",
+    "time_from": "開始 · {{time}}",
+    "time_to": "終了 · {{time}}",
     "label": "{{name}} の実行",
     "stop": "停止",
     "stopping": "停止中...",
