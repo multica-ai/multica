@@ -92,7 +92,7 @@ func init() {
 	runtimeProfileCreateCmd.Flags().String("daemon-id", "", "Machine for this profile (defaults to this machine)")
 	runtimeProfileCreateCmd.Flags().String("runtime-type", "", "Base runtime compatibility target (e.g. pi or omp)")
 	runtimeProfileCreateCmd.Flags().String("protocol-family", "", "Legacy base protocol family (use --runtime-type for Oh-My-Pi)")
-	runtimeProfileCreateCmd.Flags().String("command-name", "", "Executable the daemon resolves on PATH (required)")
+	runtimeProfileCreateCmd.Flags().String("command-name", "", "Command line: the executable the daemon resolves on PATH plus its fixed arguments, e.g. 'acp serve --permission-mode bypass_permissions' (required)")
 	runtimeProfileCreateCmd.Flags().String("display-name", "", "Human-readable profile name (required)")
 	runtimeProfileCreateCmd.Flags().String("description", "", "Optional description")
 	runtimeProfileCreateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -100,12 +100,12 @@ func init() {
 	// update
 	runtimeProfileUpdateCmd.Flags().String("daemon-id", "", "Bind a legacy profile to this registered local machine")
 	runtimeProfileUpdateCmd.Flags().String("display-name", "", "New display name")
-	runtimeProfileUpdateCmd.Flags().String("command-name", "", "New command name")
+	runtimeProfileUpdateCmd.Flags().String("command-name", "", "New command line: executable plus fixed arguments; replaces the profile's fixed arguments (pass only the executable to clear them)")
 	runtimeProfileUpdateCmd.Flags().String("description", "", "New description")
-	// NOTE: --fixed-arg remains out of the CLI create/update surface for now:
-	// the product path parses command + args in the UI and stores them as
-	// command_name + fixed_args. Keep this CLI shape narrow until we add an
-	// argv-aware command-line parser here too.
+	// --command-name carries both halves of a profile command: it is split into
+	// command_name + fixed_args by parseRuntimeProfileCommandLine. Updating the
+	// command always replaces both, mirroring the web profile form where the
+	// executable and its arguments share one input.
 	runtimeProfileUpdateCmd.Flags().Bool("enabled", true, "Enable or disable the profile")
 	runtimeProfileUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -186,6 +186,10 @@ func runRuntimeProfileCreate(cmd *cobra.Command, _ []string) error {
 	if strings.TrimSpace(commandName) == "" {
 		return fmt.Errorf("--command-name is required")
 	}
+	parsedCommand, err := parseRuntimeProfileCommandLine(commandName)
+	if err != nil {
+		return fmt.Errorf("invalid --command-name: %w", err)
+	}
 	if strings.TrimSpace(displayName) == "" {
 		return fmt.Errorf("--display-name is required")
 	}
@@ -205,7 +209,8 @@ func runRuntimeProfileCreate(cmd *cobra.Command, _ []string) error {
 	body := map[string]any{
 		"display_name":    displayName,
 		"protocol_family": family,
-		"command_name":    commandName,
+		"command_name":    parsedCommand.commandName,
+		"fixed_args":      parsedCommand.fixedArgs,
 	}
 	daemonID, _ := cmd.Flags().GetString("daemon-id")
 	if daemonID = strings.TrimSpace(daemonID); daemonID == "" {
@@ -250,7 +255,12 @@ func runRuntimeProfileUpdate(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Flags().Changed("command-name") {
 		v, _ := cmd.Flags().GetString("command-name")
-		body["command_name"] = v
+		parsedCommand, err := parseRuntimeProfileCommandLine(v)
+		if err != nil {
+			return fmt.Errorf("invalid --command-name: %w", err)
+		}
+		body["command_name"] = parsedCommand.commandName
+		body["fixed_args"] = parsedCommand.fixedArgs
 	}
 	if cmd.Flags().Changed("description") {
 		v, _ := cmd.Flags().GetString("description")

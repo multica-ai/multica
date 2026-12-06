@@ -145,10 +145,10 @@ func TestRunRuntimeProfileCreate(t *testing.T) {
 	if gotBody["protocol_family"] != "codex" || gotBody["command_name"] != "company-codex" || gotBody["display_name"] != "Company Codex" {
 		t.Errorf("unexpected body: %#v", gotBody)
 	}
-	// fixed_args is intentionally NOT exposed by the CLI create path yet; the
-	// UI owns command-line parsing until this CLI grows an argv-aware parser.
-	if _, present := gotBody["fixed_args"]; present {
-		t.Errorf("fixed_args must not be sent by the CLI, got %#v", gotBody["fixed_args"])
+	// A bare executable sends an explicit empty list so a create never inherits
+	// arguments from anywhere else.
+	if fixedArgs, present := gotBody["fixed_args"]; !present || len(fixedArgs.([]any)) != 0 {
+		t.Errorf("fixed_args = %#v, want an empty list", gotBody["fixed_args"])
 	}
 	// visibility is intentionally NOT exposed by the CLI in v1 (server forces
 	// 'workspace'), so it must never be sent.
@@ -396,6 +396,249 @@ func TestRuntimeProfilePathMutationFailsClosedInTaskContext(t *testing.T) {
 	if string(after) != string(ownerBytes) {
 		t.Fatalf("owner config content changed: got %q", after)
 	}
+}
+
+func TestParseRuntimeProfileCommandLine(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		wantCommand string
+		wantArgs    []string
+		wantErr     string
+	}{
+		{
+			name:        "executable only",
+			input:       "acp",
+			wantCommand: "acp",
+			wantArgs:    []string{},
+		},
+		{
+			name:        "splits executable and flags",
+			input:       "acp serve --permission-mode bypass_permissions",
+			wantCommand: "acp",
+			wantArgs:    []string{"serve", "--permission-mode", "bypass_permissions"},
+		},
+		{
+			name:        "preserves quoted whitespace and escapes",
+			input:       `wrapper --flag "a b c" path\ with\ spaces`,
+			wantCommand: "wrapper",
+			wantArgs:    []string{"--flag", "a b c", "path with spaces"},
+		},
+		{
+			name:        "single quotes keep shell-looking literals",
+			input:       "wrapper --note '$5 reward `literal`'",
+			wantCommand: "wrapper",
+			wantArgs:    []string{"--note", "$5 reward `literal`"},
+		},
+		{
+			name:    "empty line",
+			input:   "   ",
+			wantErr: "command line is empty",
+		},
+		{
+			name:    "shell control syntax",
+			input:   "acp && rm -rf /",
+			wantErr: "shell syntax is not supported",
+		},
+		{
+			name:    "pipe syntax",
+			input:   "acp | tee out",
+			wantErr: "shell syntax is not supported",
+		},
+		{
+			name:    "variable expansion",
+			input:   "acp --path $HOME/bin",
+			wantErr: "shell expansion is not supported",
+		},
+		{
+			name:    "command substitution",
+			input:   "acp --path $(which foo)",
+			wantErr: "shell expansion is not supported",
+		},
+		{
+			name:    "unclosed quote",
+			input:   `acp --flag "unterminated`,
+			wantErr: "unclosed quote",
+		},
+		{
+			name:    "trailing escape",
+			input:   `acp \`,
+			wantErr: "ends with an escape character",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseRuntimeProfileCommandLine(tt.input)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseRuntimeProfileCommandLine(%q): %v", tt.input, err)
+			}
+			if got.commandName != tt.wantCommand {
+				t.Errorf("command_name = %q, want %q", got.commandName, tt.wantCommand)
+			}
+			if strings.Join(got.fixedArgs, "\x00") != strings.Join(tt.wantArgs, "\x00") {
+				t.Errorf("fixed_args = %#v, want %#v", got.fixedArgs, tt.wantArgs)
+			}
+		})
+	}
+}
+
+func TestRunRuntimeProfileCreateSplitsCommandLine(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+	t.Setenv("MULTICA_DAEMON_ID", "local-machine")
+
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	cmd := newProfileCreateTestCmd()
+	_ = cmd.Flags().Set("runtime-type", "claude")
+	_ = cmd.Flags().Set("command-name", "acp serve --permission-mode bypass_permissions")
+	_ = cmd.Flags().Set("display-name", "ACP")
+	if err := runRuntimeProfileCreate(cmd, nil); err != nil {
+		t.Fatalf("runRuntimeProfileCreate: %v", err)
+	}
+	if gotBody["command_name"] != "acp" {
+		t.Errorf("command_name = %v, want acp", gotBody["command_name"])
+	}
+	wantArgs := []any{"serve", "--permission-mode", "bypass_permissions"}
+	if got := gotBody["fixed_args"]; strings.Join(toStrings(got), " ") != strings.Join(toStrings(wantArgs), " ") {
+		t.Errorf("fixed_args = %#v, want %#v", got, wantArgs)
+	}
+}
+
+func TestRunRuntimeProfileCreateRejectsShellSyntax(t *testing.T) {
+	cmd := newProfileCreateTestCmd()
+	_ = cmd.Flags().Set("protocol-family", "claude")
+	_ = cmd.Flags().Set("command-name", "acp && rm -rf /")
+	_ = cmd.Flags().Set("display-name", "ACP")
+	// No server is configured: the parser must reject this before any request.
+	if err := runRuntimeProfileCreate(cmd, nil); err == nil || !strings.Contains(err.Error(), "shell syntax is not supported") {
+		t.Fatalf("error = %v, want shell-syntax rejection", err)
+	}
+}
+
+func TestRunRuntimeProfileUpdateReplacesAndClearsFixedArgs(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	replace := newProfileUpdateTestCmd()
+	_ = replace.Flags().Set("command-name", "acp serve --permission-mode bypass_permissions")
+	if err := runRuntimeProfileUpdate(replace, []string{"prof-1"}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if got := bodies[0]; got["command_name"] != "acp" ||
+		strings.Join(toStrings(got["fixed_args"]), " ") != "serve --permission-mode bypass_permissions" {
+		t.Fatalf("replace body = %#v", got)
+	}
+
+	clear := newProfileUpdateTestCmd()
+	_ = clear.Flags().Set("command-name", "acp")
+	if err := runRuntimeProfileUpdate(clear, []string{"prof-1"}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got := bodies[1]; got["command_name"] != "acp" || len(toStrings(got["fixed_args"])) != 0 {
+		t.Fatalf("clear body = %#v", got)
+	}
+}
+
+func TestRunRuntimeProfileUpdateOmitsFixedArgsWhenCommandUnchanged(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	cmd := newProfileUpdateTestCmd()
+	_ = cmd.Flags().Set("display-name", "Renamed")
+	if err := runRuntimeProfileUpdate(cmd, []string{"prof-1"}); err != nil {
+		t.Fatalf("runRuntimeProfileUpdate: %v", err)
+	}
+	if _, present := gotBody["fixed_args"]; present {
+		t.Errorf("fixed_args must be omitted when --command-name is unchanged: %#v", gotBody)
+	}
+	if _, present := gotBody["command_name"]; present {
+		t.Errorf("command_name must be omitted when --command-name is unchanged: %#v", gotBody)
+	}
+}
+
+func TestRunRuntimeProfileUpdateSurfacesServerValidation(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"fixed_args[0] looks like a credential; pass credentials through the agent's environment variables instead"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	cmd := newProfileUpdateTestCmd()
+	_ = cmd.Flags().Set("command-name", "acp --token sk-live-123")
+	err := runRuntimeProfileUpdate(cmd, []string{"prof-1"})
+	if err == nil {
+		t.Fatal("expected server validation error")
+	}
+	if !strings.Contains(err.Error(), "looks like a credential") {
+		t.Errorf("error %q should surface the server message", err)
+	}
+}
+
+func TestRunRuntimeProfileUpdateRejectsInvalidCommandLine(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:0")
+
+	cmd := newProfileUpdateTestCmd()
+	_ = cmd.Flags().Set("command-name", "acp --flag \"unterminated")
+	if err := runRuntimeProfileUpdate(cmd, []string{"prof-1"}); err == nil || !strings.Contains(err.Error(), "unclosed quote") {
+		t.Fatalf("error = %v, want unclosed-quote rejection", err)
+	}
+}
+
+// toStrings renders a decoded JSON string array as []string for comparison.
+func toStrings(v any) []string {
+	items, _ := v.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func TestRunRuntimeProfileCreateOmpTarget(t *testing.T) {
