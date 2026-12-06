@@ -9,6 +9,8 @@
   "inline_run": {
     "working_for": "작업 중 · {{duration}}",
     "worked_for": "작업 시간 {{duration}}",
+    "thinking_request": "요청을 검토하는 중",
+    "tool_returned": "도구 결과를 받았습니다",
     "drafting": "답변 작성 중…",
     "commands": "명령 {{count}}개 실행",
     "commands_running": "명령 {{n}}개 실행 중",

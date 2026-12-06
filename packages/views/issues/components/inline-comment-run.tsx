@@ -20,7 +20,8 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { StepBody } from "../../common/task-transcript/agent-transcript-dialog";
-import { buildTimeline } from "../../common/task-transcript/build-timeline";
+import { toolActivityKey } from "../../common/task-transcript/tool-activity-key";
+import { buildTimeline, type TimelineItem } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, formatStepDuration, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
 import { commandInputKey, traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
@@ -117,6 +118,22 @@ function lastPendingCall(steps: TraceStep[]): TraceCallStep | undefined {
   return steps.findLast((step): step is TraceCallStep => isCallStep(step) && !step.result);
 }
 
+// A saved text chunk is evidence of writing only briefly. The run clock also
+// expires this label when the stream goes quiet or a reader reopens an old run.
+const LIVE_TEXT_WINDOW_MS = 12_000;
+
+function liveTurnPhase(event: TimelineItem | undefined, pending: TraceCallStep | undefined, now: number) {
+  if (!event) return "waiting_response";
+  if (event.type === "thinking") return "thinking_request";
+  if (event.type === "text" && event.created_at) {
+    const age = now - Date.parse(event.created_at);
+    if (Math.abs(age) <= LIVE_TEXT_WINDOW_MS) return "drafting";
+  }
+  if (pending) return "tool";
+  if (event.type === "tool_result") return "tool_returned";
+  return "working";
+}
+
 /** Stop button and its confirmation, shared by the live run row and the reply's pending-call line. */
 function RunStopControl({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
@@ -150,6 +167,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const { task, hasReply } = run;
   const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
+  const { t: tChat } = useT("chat");
   const { getActorName } = useActorName();
   const locale = useLocale();
   const timeAgo = useTimeAgo();
@@ -218,9 +236,13 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
     : activitySummary;
   const showProgress = active && !hasReply;
-  const liveStatus = pendingCall ? t(($) => $.inline_run.waiting_result)
-    : task.status === "running" && (current?.kind === "text" || current?.kind === "call") ? t(($) => $.inline_run.drafting)
-    : current?.kind === "thinking" ? t(($) => $.inline_run.thinking) : summary;
+  const lastEvent = items.findLast(item => item.type !== "text" || item.content?.trim());
+  const phase = liveTurnPhase(lastEvent, pendingCall, now);
+  const toolKey = pendingCall && commandStep(pendingCall) ? "running_command" : toolActivityKey(pendingCall?.tool ?? "");
+  const liveStatus = task.status !== "running" ? summary
+    : phase === "tool" ? (toolKey === "fallback" ? t(($) => $.inline_run.waiting_result) : tChat(($) => $.status_pill.tools[toolKey]))
+    : phase === "working" ? tChat(($) => $.status_pill.tools.fallback)
+    : t(($) => $.inline_run[phase]);
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
   const stopButton = active && <RunStopControl task={task} />;
@@ -336,9 +358,11 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       <div className="min-w-0">
         {replyTo}
         {activityDetails}
-        {showIdentity && showProgress && <div className="mt-1 flex items-center gap-2 text-label text-muted-foreground">
-          <RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
-          <span role="status">{liveStatus}</span>
+        {showIdentity && showProgress && <div data-run-live-status role="status" aria-atomic="true"
+          className={cn("flex min-h-6 min-w-0 items-center gap-1.5 text-body leading-relaxed text-foreground",
+            liveTurn || expanded ? "mt-5 mb-2" : "mt-2")}>
+          <RunActivityIndicator status={task.status} animate={animationVisibility.visible} className="size-4 text-muted-foreground" />
+          <span className="min-w-0 truncate">{liveStatus}</span>
         </div>}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {(needsAction || (showIdentity && !cancelled && ended)) && rawError && <TruncatedTooltip content={rawError} focusable>
@@ -500,17 +524,17 @@ function InlineStep({ row, live, formatText, chatTurn = false }: { row: TraceRow
   </details>;
 }
 
-function RunActivityIndicator({ status, animate }: { status: AgentTask["status"]; animate: boolean }) {
+function RunActivityIndicator({ status, animate, className }: { status: AgentTask["status"]; animate: boolean; className?: string }) {
   if (status === "running" || status === "dispatched") {
     return <Loader2 aria-hidden data-run-loading-indicator className={cn(
       "size-3.5 shrink-0 stroke-[2.25] text-info",
-      animate && "motion-safe:animate-spin motion-safe:[animation-duration:900ms]",
+      animate && "motion-safe:animate-spin motion-safe:[animation-duration:900ms]", className,
     )} />;
   }
   if (status === "waiting_local_directory") {
-    return <CirclePause aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
+    return <CirclePause aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
   }
-  return <Clock3 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
+  return <Clock3 aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
 }
 
 function RunActivitySummary({ summary }: { summary: string }) {

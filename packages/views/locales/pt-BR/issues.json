@@ -9,6 +9,8 @@
   "inline_run": {
     "working_for": "Em execução há {{duration}}",
     "worked_for": "Trabalhou por {{duration}}",
+    "thinking_request": "Analisando a solicitação",
+    "tool_returned": "Resultado da ferramenta recebido",
     "drafting": "Redigindo a resposta…",
     "commands": "Comandos executados · {{count}}",
     "commands_running": "Em execução · {{n}}",

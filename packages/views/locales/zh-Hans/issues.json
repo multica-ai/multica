@@ -9,6 +9,8 @@
   "inline_run": {
     "working_for": "已工作 {{duration}}",
     "worked_for": "工作了 {{duration}}",
+    "thinking_request": "正在思考请求",
+    "tool_returned": "已收到工具结果",
     "drafting": "正在撰写回复…",
     "commands": "已运行 {{count}} 条命令",
     "commands_running": "运行中 · {{n}} 条命令",

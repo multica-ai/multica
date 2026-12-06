@@ -63,6 +63,34 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("updates the same chat status line as calls, thinking and text arrive", async () => {
+    const current = task();
+    const events: TaskMessagePayload[] = [];
+    vi.mocked(api.listTaskMessages).mockResolvedValue(events);
+    const { client, rerender } = setup(current, false, "inline", true);
+    const line = (await screen.findByText("Waiting for the agent to respond.")).closest("[data-run-live-status]")!;
+    const append = (event: Pick<TaskMessagePayload, "type"> & Partial<TaskMessagePayload>) => {
+      events.push({ task_id: id, issue_id: "issue", seq: events.length + 1, ...event });
+      act(() => client.setQueryData(chatKeys.taskMessages(id), [...events]));
+    };
+    append({ type: "tool_use", tool: "shell", call_id: "a", input: { command: "pnpm test" } });
+    await waitFor(() => expect(line).toHaveTextContent("Running a command"));
+    append({ type: "thinking" });
+    await waitFor(() => expect(line).toHaveTextContent("Thinking through the request"));
+    append({ type: "tool_use", tool: "read", call_id: "b" });
+    await waitFor(() => expect(line).toHaveTextContent("Reading files"));
+    append({ type: "tool_result", tool: "read", call_id: "b" });
+    await waitFor(() => expect(line).toHaveTextContent("Running a command"));
+    append({ type: "tool_result", tool: "shell", call_id: "a" });
+    await waitFor(() => expect(line).toHaveTextContent("Tool result received"));
+    append({ type: "text", content: "Old progress.", created_at: current.created_at });
+    await waitFor(() => expect(line).toHaveTextContent("Working"));
+    append({ type: "text", content: "New text.", created_at: new Date().toISOString() });
+    await waitFor(() => expect(line).toHaveTextContent("Drafting a response"));
+    rerender({ ...current, status: "completed" });
+    expect(line).not.toBeInTheDocument();
+  });
+
   it("folds consecutive commands, exposes individual timings and leaves the error in reading order", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       ...messages,

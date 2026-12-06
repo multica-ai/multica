@@ -6,6 +6,7 @@ import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
+import { toolActivityKey, type ToolKey } from "../../common/task-transcript/tool-activity-key";
 import { useT } from "../../i18n";
 
 interface Props {
@@ -31,29 +32,6 @@ type StageKey =
   | "starting_up"
   | "thinking"
   | "typing";
-
-type ToolKey =
-  | "running_command"
-  | "reading_files"
-  | "searching_code"
-  | "making_edits"
-  | "searching_web"
-  | "fallback";
-
-// Tool slug → translation key. Unknown tools fall back to "Working".
-const TOOL_KEY_BY_SLUG: Record<string, Exclude<ToolKey, "fallback">> = {
-  bash: "running_command",
-  exec: "running_command",
-  read: "reading_files",
-  glob: "reading_files",
-  grep: "searching_code",
-  write: "making_edits",
-  edit: "making_edits",
-  multi_edit: "making_edits",
-  multiedit: "making_edits",
-  web_search: "searching_web",
-  websearch: "searching_web",
-};
 
 // Pure stage decision returning translation keys. The hook below maps these
 // keys into localized labels — keeping the decision pure makes it easy to
@@ -113,8 +91,7 @@ export function pickStageKeys(
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
-    const tool = (latest.tool ?? "").toLowerCase();
-    const toolKey = TOOL_KEY_BY_SLUG[tool] ?? "fallback";
+    const toolKey = toolActivityKey(latest.tool ?? "");
     // tool_use is technically still "thinking + tool" — surface the tool
     // label in the toolKey channel; main stage label uses the tool one.
     return { stageKey: "thinking", toolKey };
