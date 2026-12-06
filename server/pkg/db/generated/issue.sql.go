@@ -1713,6 +1713,57 @@ func (q *Queries) ListOpenIssues(ctx context.Context, arg ListOpenIssuesParams) 
 	return items, nil
 }
 
+const listSupersededIssueGCTasks = `-- name: ListSupersededIssueGCTasks :many
+SELECT previous.id, previous.issue_id
+FROM agent_task_queue previous
+JOIN issue parent_issue ON parent_issue.id = previous.issue_id
+WHERE parent_issue.workspace_id = $1
+  AND previous.id = ANY($2::uuid[])
+  AND previous.issue_id = ANY($3::uuid[])
+  AND previous.status IN ('completed', 'failed', 'cancelled')
+  AND EXISTS (
+      SELECT 1 FROM agent_task_queue newer
+      WHERE newer.issue_id = previous.issue_id
+        AND newer.agent_id = previous.agent_id
+        AND (newer.created_at, newer.id) > (previous.created_at, previous.id)
+        AND newer.status IN ('completed', 'dispatched', 'running', 'waiting_local_directory')
+        AND (COALESCE(newer.context->>'type', '') = 'triage') =
+            (COALESCE(previous.context->>'type', '') = 'triage')
+  )
+ORDER BY previous.id
+`
+
+type ListSupersededIssueGCTasksParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+	IssueIds    []pgtype.UUID `json:"issue_ids"`
+}
+
+type ListSupersededIssueGCTasksRow struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListSupersededIssueGCTasks(ctx context.Context, arg ListSupersededIssueGCTasksParams) ([]ListSupersededIssueGCTasksRow, error) {
+	rows, err := q.db.Query(ctx, listSupersededIssueGCTasks, arg.WorkspaceID, arg.TaskIds, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSupersededIssueGCTasksRow{}
+	for rows.Next() {
+		var i ListSupersededIssueGCTasksRow
+		if err := rows.Scan(&i.ID, &i.IssueID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockIssueDuplicateKey = `-- name: LockIssueDuplicateKey :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
