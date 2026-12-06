@@ -984,34 +984,31 @@ func TestBuildChatPromptSlashSkills(t *testing.T) {
 
 // TestBuildPromptDefaultScansRootsFirst pins that the catch-all fallback
 // prompt (no trigger comment, no chat, no autopilot, no quick-create)
-// starts assignment-triggered comment catch-up with a bounded roots scan and
-// only then offers the full-thread read, while still keeping older history
-// available through pagination.
+// starts assignment-triggered comment catch-up with a bounded roots scan.
+// Expanding threads and paging back through older history are workflow
+// step 2 and `## Available Commands` in the brief.
 func TestBuildPromptDefaultScansRootsFirst(t *testing.T) {
 	out := BuildPrompt(Task{IssueID: "issue-default-1"}, "claude")
-	for _, s := range []string{
-		"multica issue comment list issue-default-1 --roots-only --summary --compact --output json",
-		"--since",
-	} {
-		if !strings.Contains(out, s) {
-			t.Errorf("default BuildPrompt missing %q\n--- output ---\n%s", s, out)
-		}
+	if want := "multica issue comment list issue-default-1 --roots-only --summary --compact --output json"; !strings.Contains(out, want) {
+		t.Errorf("default BuildPrompt missing %q\n--- output ---\n%s", want, out)
 	}
 	// MUL-5372: the per-turn prompt names only the reads it wants run. Flag
-	// mechanics — cursors, the --recent saturation trap — live once in the
-	// runtime workflow file's `## Available Commands`, so restating them here
-	// would put the same reference text on every turn.
-	if strings.Contains(out, "--recent") {
-		t.Errorf("default BuildPrompt should not restate the --recent surface\n--- output ---\n%s", out)
+	// mechanics — --since polling, cursors, the --recent saturation trap —
+	// live once in the runtime workflow file's `## Available Commands`, so
+	// restating them here would put the same reference text on every turn
+	// (MUL-10559).
+	for _, s := range []string{"--recent", "--since"} {
+		if strings.Contains(out, s) {
+			t.Errorf("default BuildPrompt should not restate the %s surface\n--- output ---\n%s", s, out)
+		}
 	}
 	if strings.Contains(out, "Next thread cursor:") {
 		t.Errorf("default BuildPrompt should not restate pagination mechanics\n--- output ---\n%s", out)
 	}
-	// MUL-5372: this path now leads with a cheap roots scan, and the scan is
-	// what supplies thread ids, so a generic `--thread <thread-id>` drill-down
-	// is well-founded here. What must still never appear is a CONCRETE anchor —
-	// the default path has no trigger comment to derive one from, and an
-	// interpolated id would send the agent after a thread that does not exist.
+	// MUL-5372: the generic `--thread <id>` drill-down lives in workflow step 2.
+	// What must never appear here is a CONCRETE anchor — the default path has
+	// no trigger comment to derive one from, and an interpolated id would send
+	// the agent after a thread that does not exist.
 	for _, seg := range strings.Split(out, "--thread")[1:] {
 		if !strings.HasPrefix(seg, " <thread-id>") {
 			t.Errorf("default BuildPrompt must only use the generic --thread <thread-id> placeholder, never a concrete anchor\n--- output ---\n%s", out)
@@ -1039,7 +1036,7 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 	}{
 		"assignment": {
 			task: Task{IssueID: "issue-1"},
-			want: "Read the issue with `multica issue get issue-1 --output json` in the same turn as the comment scan below (workflow step 2), then complete the task.",
+			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
 		},
 		"comment": {
 			task: Task{IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
@@ -1060,6 +1057,31 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 				if strings.Contains(out, stale) {
 					t.Errorf("prompt still orders the issue read before the comment reads (%q)\n--- output ---\n%s", stale, out)
 				}
+			}
+		})
+	}
+}
+
+// TestBuildPromptThreadExpansionIsCompact pins MUL-10559: every per-turn
+// thread expansion carries --compact, matching workflow step 2's
+// `--thread <id> --tail 30 --compact`. The only bare `--tail 30` allowed is the
+// flag-swap phrase "in place of `--thread ... --tail 30`".
+func TestBuildPromptThreadExpansionIsCompact(t *testing.T) {
+	cases := map[string]Task{
+		"assignment":       {IssueID: "issue-1"},
+		"comment":          {IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+		"comment fallback": {TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+		"wakeup":           {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment":   {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	}
+	for name, task := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			bare := strings.Count(out, "--tail 30") -
+				strings.Count(out, "--tail 30 --compact") -
+				strings.Count(out, "`--thread ... --tail 30`")
+			if bare != 0 {
+				t.Errorf("prompt has %d thread expansion(s) without --compact\n--- output ---\n%s", bare, out)
 			}
 		})
 	}

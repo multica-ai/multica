@@ -34,10 +34,10 @@ const (
 	antigravityHookRequestLimit   = 64 << 10
 	antigravityHookStdinLimit     = 64 << 20
 	// antigravityHookGuidanceLimit bounds one message. It admits the API's
-	// 64 KiB comment plus the daemon's framing, and JSON escaping grows a byte
-	// to at most six (\u003c), so the hook reply stays inside the relay's
-	// response limit.
-	antigravityHookGuidanceLimit = 72 << 10
+	// largest comment, 65,536 characters of up to four bytes each, plus the
+	// daemon's framing, and JSON escaping grows a byte to at most six
+	// (\u003c), so the hook reply stays inside the relay's response limit.
+	antigravityHookGuidanceLimit = 264 << 10
 	antigravityHookEmptyReply    = "{}"
 )
 

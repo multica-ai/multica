@@ -1,4 +1,5 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
+import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -391,6 +392,8 @@ import {
   EMPTY_SQUAD_MEMBER_STATUS_LIST,
   EMPTY_TIMELINE_ENTRIES,
   EMPTY_USER,
+  AccountDeletionPreflightSchema,
+  EMPTY_ACCOUNT_DELETION_PREFLIGHT,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
@@ -663,6 +666,10 @@ export interface ApiClientIdentity {
  * refused on every request, so the session ends as it does on a 401.
  */
 export const ACCESS_NOT_ALLOWED_CODE = "access_not_allowed";
+
+// DELETE /api/workspaces/:id refuses with this code while the workspace has a
+// subscription that will renew; the owner cancels it in Billing first.
+export const WORKSPACE_SUBSCRIPTION_ACTIVE_CODE = "workspace_subscription_active";
 
 /** Why the server ended a session, when it is more than a dead credential. */
 export type SessionEndReason = typeof ACCESS_NOT_ALLOWED_CODE;
@@ -1609,6 +1616,48 @@ export class ApiClient {
     });
   }
 
+  // Account deletion (MUL-10578). Session-only on the server: a personal
+  // access token or an agent task token is refused with 403.
+
+  /** What blocks deleting this account and which workspaces go with it. */
+  async getAccountDeletionPreflight(): Promise<AccountDeletionPreflight> {
+    const raw = await this.fetch<unknown>("/api/me/deletion/preflight");
+    return parseWithFallback(raw, AccountDeletionPreflightSchema, EMPTY_ACCOUNT_DELETION_PREFLIGHT, {
+      endpoint: "GET /api/me/deletion/preflight",
+    });
+  }
+
+  /**
+   * Emails a code that only confirms account deletion. `email` is the
+   * account email typed back in by the user. Rejects with 400
+   * `email_mismatch`, 409 `account_deletion_blocked` (see
+   * `parseAccountDeletionBlockers`) or 429 within a minute of the last code.
+   */
+  async sendAccountDeletionCode(email: string): Promise<void> {
+    await this.fetch<unknown>("/api/me/deletion/code", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  /**
+   * Permanently deletes the account. `workspace_ids_to_delete` are the
+   * workspaces the user confirmed will be deleted with it (the preflight's
+   * `workspaces_to_delete`); nothing outside them is deleted. On success
+   * every credential of the account is already refused, so the caller clears
+   * local state and returns to sign-in. Rejects with 400 `email_mismatch` /
+   * `invalid_code`, 409 `account_deletion_blocked` (see
+   * `parseAccountDeletionBlockers`) or `account_deletion_changed` when more
+   * workspaces would now be deleted (see `parseAccountDeletionChanged` for the
+   * new preflight to confirm), or 429 after too many wrong codes.
+   */
+  async deleteAccount(data: { email: string; code: string; workspace_ids_to_delete: string[] }): Promise<void> {
+    await this.fetch<unknown>("/api/me/deletion", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
   async updateMe(data: UpdateMeRequest): Promise<User> {
     const raw = await this.fetch<unknown>("/api/me", {
       method: "PATCH",
@@ -2264,6 +2313,14 @@ export class ApiClient {
 
   async unresolveComment(commentId: string): Promise<Comment> {
     return this.fetch(`/api/comments/${commentId}/resolve`, { method: "DELETE" });
+  }
+
+  async pinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "POST" });
+  }
+
+  async unpinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "DELETE" });
   }
 
   async addReaction(commentId: string, emoji: string): Promise<Reaction> {

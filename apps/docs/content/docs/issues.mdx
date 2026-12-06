@@ -15,7 +15,7 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 
 | Part | Purpose |
 |---|---|
-| **Title and description** | Goal, background, requirements, and acceptance criteria. |
+| **Title and description** | Goal, background, requirements, and acceptance criteria. A description holds at most 65,536 characters (counted the same way across all languages); attach longer text as a file. |
 | **Status and priority** | Where the work stands and what to handle first. |
 | **Assignee** | A workspace member, an agent, or a squad. |
 | **Dates, labels, and custom properties** | Planning, categorization, and your team's own fields. |
@@ -126,6 +126,8 @@ Archive a property you no longer use: it disappears from pickers and filters, th
 ## Issues and runs
 
 An issue is the persistent record of a piece of work; a [run](/tasks) is one concrete run by an agent. One issue can produce several runs over time — a first implementation, follow-up changes, another check. A completed run only means that run ended, and an agent answering a question does not mean the issue's work has been delivered; whether the issue is finished is determined by the issue's status.
+
+Two or more consecutive completed top-level runs that leave no comment (and no `result.comment` output) fold into one line in the issue timeline, along with any agent or system activity between them. Click the folded line to expand the run cards in place, or follow a deep link or the header's run chip to open it automatically. Single quiet runs, failed or cancelled runs, active runs, runs inside comment threads, comments, and member activity stay visible and end the fold.
 
 ## Deliverables
 

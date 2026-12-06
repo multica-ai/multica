@@ -1073,6 +1073,7 @@
       "agent_error_provider_capacity_or_rate_limit": "Ограничение частоты запросов провайдером",
       "agent_error_provider_server_error": "Ошибка сервера провайдера",
       "agent_error_provider_network": "Сетевая ошибка при обращении к провайдеру",
+      "agent_error_provider_content_filter": "Заблокировано фильтром контента провайдера",
       "agent_error_process_failure": "Процесс агента аварийно завершился",
       "agent_error_empty_or_unparseable_output": "Агент не вернул пригодный к использованию результат",
       "agent_error_agent_timeout": "Истекло время ожидания агента",

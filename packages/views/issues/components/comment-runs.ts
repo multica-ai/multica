@@ -20,6 +20,15 @@ export function commentRunOutput(task: AgentTask): string | null {
     ? task.result.comment : null;
 }
 
+/**
+ * A finished top-level run that left nothing to read: no reply, no output.
+ * Repeated ones, like a babysitter's scheduled checks, fold together in the
+ * timeline (MUL-10549). Failed and cancelled runs stay out: they need someone.
+ */
+export function isQuietRun(run: CommentRun): boolean {
+  return run.task.status === "completed" && !run.hasReply && !run.anchorCommentId && !commentRunOutput(run.task);
+}
+
 export function isActiveCommentRun(task: AgentTask): boolean {
   return ["queued", "dispatched", "waiting_local_directory", "running"].includes(task.status);
 }

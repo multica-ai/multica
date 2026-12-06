@@ -56,6 +56,7 @@
       "view_commands": "檢視命令",
       "owner_you": "你",
       "connect": "連線",
+      "runtime_settings": "執行時設定",
       "not_connected": "未連線",
       "provided_by": "由 {{vendor}} 提供",
       "no_matches": "沒有匹配的機器或雲服務"

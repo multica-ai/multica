@@ -134,6 +134,11 @@ type RevalidateRequest struct {
 	// issued earlier are refused from then on, so a client cannot keep its
 	// access by showing the ticket it already holds. Zero means now.
 	NotBefore int64 `json:"not_before,omitempty"`
+	// Close drops the matching connections at once instead of asking them
+	// for fresh tickets within a grace period: for access that is gone for
+	// good, such as a deleted account's. A service that predates the field
+	// ignores it and falls back to the grace period.
+	Close bool `json:"close,omitempty"`
 }
 
 // Revalidate asks the editors connected under req for fresh tickets, which

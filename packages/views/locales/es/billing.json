@@ -108,7 +108,7 @@
       "launch_discount_badge": "{{percent}} % de descuento",
       "launch_discount_first_year": "{{percent}} % de descuento el primer año si te suscribes al plan anual antes del {{date}}",
       "launch_discount_yearly": "{{percent}} % de descuento si te suscribes al plan anual antes del {{date}}",
-      "price_at_checkout": "Los miembros humanos activos se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
+      "price_at_checkout": "Los miembros humanos activos y las invitaciones pendientes se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Miembros ilimitados",
@@ -117,9 +117,8 @@
         "pro_dashboard": "90 días de historial de analítica",
         "business_everything": "Todo lo incluido en Pro",
         "business_access": "Proyectos privados y acceso por miembro",
-        "business_apps": "Cuentas de apps del equipo y reglas de aprobación",
-        "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes",
-        "business_reports": "Informes de uso y coste por miembro"
+        "business_apps": "Cuentas de apps del equipo",
+        "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes"
       }
     },
     "management": {
@@ -208,6 +207,7 @@
       "seats_after": "Puestos tras la compra",
       "charge_today": "Cobro estimado hoy",
       "next_invoice": "Próxima renovación estimada",
+      "renewal_note": "La renovación factura solo los puestos que ocupen entonces los miembros y las invitaciones pendientes; los puestos sin ocupar no se renuevan.",
       "tax_notice": "Stripe determina los impuestos, créditos y detalles finales de la factura. Los puestos quedan disponibles después de que Stripe confirme la actualización de la suscripción.",
       "confirm_one": "Añadir {{count}} puesto",
       "confirm_other": "Añadir {{count}} puestos",
@@ -250,7 +250,9 @@
     },
     "confirm": {
       "title": "¿Continuar a Stripe Checkout?",
-      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Puestos: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description_members": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "pending": "Las invitaciones pendientes también ocupan un puesto de pago ({{pending}} ahora).",
       "held_invite": "Incluye un puesto de pago más para la invitación a {{email}}. Cuando se complete el pago, envíala desde Facturación."
     },
     "held_invite": {
@@ -302,6 +304,7 @@
       "free": "Free",
       "upgrade": "Actualizar",
       "ended_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para actualizar.",
+      "ended_member_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para ver el plan.",
       "ending": "termina ya",
       "ending_label": "La prueba de Business está terminando. Abrir Facturación."
     },
@@ -371,7 +374,9 @@
     "trial_title_without_name_other": "Este espacio de trabajo puede probar Business gratis durante {{count}} días",
     "trial_body": "No hace falta tarjeta. Los proyectos privados, el acceso por miembro y las cuentas de apps del equipo funcionan desde el primer día.",
     "unchanged_title": "Hoy no cambia nada",
-    "unchanged_body": "Durante las primeras semanas, los límites solo se cuentan, nunca se aplican. Si este espacio de trabajo supera un límite de Free, te avisaremos antes de cualquier restricción.",
+    "unchanged_body": "Por ahora, los límites solo se cuentan, nunca se aplican.",
+    "enforced_title": "Se aplican los límites de Free",
+    "enforced_body": "Al superar un límite de Free que se aplica, no se puede añadir más hasta que el espacio de trabajo cambie de plan.",
     "discount_title_first_year": "Oferta de lanzamiento: {{percent}} % de descuento el primer año",
     "discount_title_yearly": "Oferta de lanzamiento: {{percent}} % de descuento",
     "discount_body": "Suscríbete a Pro o Business con pago anual antes del {{date}}.",

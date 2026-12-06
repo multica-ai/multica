@@ -56,6 +56,7 @@
       "view_commands": "명령 보기",
       "owner_you": "나",
       "connect": "연결",
+      "runtime_settings": "런타임 설정",
       "not_connected": "연결 안 됨",
       "provided_by": "{{vendor}} 제공",
       "no_matches": "일치하는 머신 또는 클라우드 서비스가 없습니다"

@@ -263,8 +263,10 @@ Read-side facts (these are the wrong assumptions to avoid):
 - `agent env get` and `agent env set` mask every value as `****` in their
   output by default; pass `--show-values` to print plaintext. Feeding masked
   output back into `env set` on the **same** agent keeps each value, but on a
-  different agent the `****` keys are dropped — copy env between agents from
-  `env get --show-values` output.
+  different agent the `****` keys are dropped. Agents cannot read or set env
+  (403), so they cannot copy env between agents: ask the agent's owner or a
+  workspace owner/admin to copy it with `multica agent env get --show-values`,
+  or to do it in the app.
 - Writing values after creation does NOT go through `agent update`. The generic
   update path rejects any `custom_env` field with a 400 ("use PUT
   /api/agents/{id}/env"). Plaintext env writes are handled by

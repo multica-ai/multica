@@ -153,12 +153,12 @@ func TestSearchIssues_CancelledIdentifierLookupStaysOnTop(t *testing.T) {
 		t.Fatalf("load seeded identifier: %v", err)
 	}
 
-	// A live decoy that also matches the identifier as free text, so the
-	// assertion is about ordering rather than about being the only result.
+	// A full identifier is a point lookup: a live issue that mentions it as
+	// free text is not a result, however it would rank.
 	identifier := fmt.Sprintf("%s-%d", prefix, number)
-	live := seedRankIssue(t, "notes about "+identifier+" "+token, "in_progress")
+	seedRankIssue(t, "notes about "+identifier+" "+token, "in_progress")
 
-	assertOrder(t, identifier, searchTitles(t, identifier), []string{cancelled, live})
+	assertOrder(t, identifier, searchTitles(t, identifier), []string{cancelled})
 }
 
 // Scope guard: 'done' is finished work worth referencing, and this change must

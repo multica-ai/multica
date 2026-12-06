@@ -6,6 +6,7 @@ import { configStore } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import type {
   AutopilotQuotaUsage,
+  Invitation,
   MemberLimit,
   StorageUsage,
   AppCallUsage,
@@ -43,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   refetchStorage: vi.fn(),
   appCallUsage: { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] } as AppCallUsage,
   members: [] as { user_id: string; name: string }[],
+  invitations: [] as Invitation[],
   prices: null as WorkspaceSubscriptionPrices | null,
   pricesLoading: false,
   pricesFetching: false,
@@ -361,6 +363,7 @@ describe("BillingTab", () => {
     mocks.storageUsage = { action: "off", usedBytes: null, limitBytes: null, reached: null };
     mocks.appCallUsage = { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] };
     mocks.members = [];
+    mocks.invitations = [];
     mocks.useQuery.mockImplementation((options: unknown) => {
       const queryKey = (options as { queryKey?: readonly unknown[] }).queryKey;
       if (queryKey?.[0] === "workspace-storage-usage") {
@@ -371,6 +374,9 @@ describe("BillingTab", () => {
       }
       if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "members") {
         return { data: mocks.members, isPending: false, isError: false };
+      }
+      if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "invitations") {
+        return { data: mocks.invitations, isPending: false, isError: false };
       }
       if (queryKey?.[queryKey.length - 1] === "limit") {
         return { data: mocks.memberLimit, isPending: false, isError: false };
@@ -691,6 +697,36 @@ describe("BillingTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Estimated monthly total/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
+  });
+
+  it("counts pending member invitations in the seats Checkout will charge", async () => {
+    const user = userEvent.setup();
+    const invitation = (role: Invitation["role"], expiresInMs: number, id: string): Invitation => ({
+      id,
+      workspace_id: "workspace-1",
+      inviter_id: "user-1",
+      invitee_email: `${id}@example.com`,
+      invitee_user_id: null,
+      role,
+      status: "pending",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      expires_at: new Date(Date.now() + expiresInMs).toISOString(),
+    });
+    mocks.invitations = [
+      invitation("member", 60_000, "a"),
+      invitation("admin", 60_000, "b"),
+      invitation("guest", 60_000, "c"),
+      invitation("member", -60_000, "d"),
+    ];
+    renderWithI18n(<BillingTab />);
+
+    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Seats: 5.");
+    expect(dialog).toHaveTextContent("Pending invitations take a paid seat too (2 now).");
+    expect(dialog).not.toHaveTextContent("Current human members");
   });
 
   it("creates Checkout with a client idempotency key and opens Stripe externally", async () => {
@@ -1447,6 +1483,11 @@ describe("BillingTab", () => {
     expect(screen.getByText("Estimated charge today")).toBeInTheDocument();
     expect(screen.getByText("$2.50")).toBeInTheDocument();
     expect(screen.getByText("$60.00")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The renewal bills only the seats members and pending invitations hold then; seats nobody holds are not renewed.",
+      ),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Add 1 seat" }),
     ).toBeInTheDocument();

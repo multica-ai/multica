@@ -543,6 +543,7 @@ export function MembersTab() {
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     description: string;
+    note?: string;
     variant?: "destructive";
     actionLabel?: string;
     onConfirm: () => Promise<void>;
@@ -1160,9 +1161,18 @@ export function MembersTab() {
 
   const handleRemoveMember = (member: MemberWithUser) => {
     if (!workspace) return;
+    // A paid seat is billed for the whole period; the renewal drops it.
+    const periodEnd = subscriptionSummary?.entitlement.currentPeriodEnd ?? null;
+    const seatNote =
+      seats && member.role !== "guest" && periodEnd
+        ? t(($) => $.members.remove_member_seat_note, {
+            date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(periodEnd)),
+          })
+        : undefined;
     setConfirmAction({
       title: t(($) => $.members.remove_member_title, { name: member.name }),
       description: t(($) => $.members.remove_member_description, { name: member.name, workspace: workspace.name }),
+      note: seatNote,
       variant: "destructive",
       actionLabel: t(($) => $.members.remove_member_confirm),
       onConfirm: async () => {
@@ -1478,7 +1488,11 @@ export function MembersTab() {
                     <span className="min-w-0">
                       <span className="flex items-center gap-2 text-body font-medium">
                         {roleConfig[role].label}
-                        {role === "guest" ? (
+                        {role === "guest" && guestAccess.state === "unavailable" ? (
+                          <Badge variant="secondary">
+                            {t(($) => $.members.guest_paid_tag)}
+                          </Badge>
+                        ) : role === "guest" ? (
                           <Badge variant="secondary" className="bg-success/10 text-success">
                             {t(($) => $.members.guest_free_tag)}
                           </Badge>
@@ -1837,7 +1851,10 @@ export function MembersTab() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmAction?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmAction?.description}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {confirmAction?.description}
+              {confirmAction?.note ? <span className="mt-2 block">{confirmAction.note}</span> : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t(($) => $.members.confirm_cancel)}</AlertDialogCancel>

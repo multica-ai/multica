@@ -107,7 +107,7 @@
       "launch_discount_badge": "优惠 {{percent}}%",
       "launch_discount_first_year": "{{date}}前订阅年付，首年优惠 {{percent}}%",
       "launch_discount_yearly": "{{date}}前订阅年付，优惠 {{percent}}%",
-      "price_at_checkout": "结账时会按当前成员数重新核算，付款前可在 Stripe 页面确认最终单价和总额。",
+      "price_at_checkout": "结账时会按当前成员数和待接受的邀请数重新核算，付款前可在 Stripe 页面确认最终单价和总额。",
       "recommended": "推荐",
       "features": {
         "pro_members": "成员不限",
@@ -116,9 +116,8 @@
         "pro_dashboard": "统计查看最近 90 天",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有项目和按成员授权",
-        "business_apps": "团队应用账号和审批规则",
-        "business_autopilots": "自动化每人每月 3,000 次",
-        "business_reports": "按成员的用量和成本报表"
+        "business_apps": "团队应用账号",
+        "business_autopilots": "自动化每人每月 3,000 次"
       }
     },
     "management": {
@@ -205,6 +204,7 @@
       "seats_after": "购买后席位",
       "charge_today": "预计今日费用",
       "next_invoice": "预计下次续费",
+      "renewal_note": "续费时只按当时成员和待接受邀请占用的席位收费，没人占用的席位不会续费。",
       "tax_notice": "税费、抵扣和最终账单明细由 Stripe 确定。Stripe 确认订阅更新后，新席位才可用。",
       "confirm_other": "添加 {{count}} 个席位",
       "pending_title": "席位购买处理中",
@@ -244,7 +244,9 @@
     },
     "confirm": {
       "title": "前往 Stripe 结账？",
-      "description": "套餐：{{plan}}。付款周期：{{interval}}。当前成员：{{count}}。Stripe 会重新统计席位，并在付款前显示最终金额。",
+      "description": "套餐：{{plan}}。付款周期：{{interval}}。席位：{{count}}。Stripe 会重新统计席位，并在付款前显示最终金额。",
+      "description_members": "套餐：{{plan}}。付款周期：{{interval}}。当前成员：{{count}}。Stripe 会重新统计席位，并在付款前显示最终金额。",
+      "pending": "待接受的邀请也占付费席位（目前 {{pending}} 个）。",
       "held_invite": "另含 1 个付费席位，用于邀请 {{email}}。付款完成后，可在\"账单与套餐\"中发送该邀请。"
     },
     "held_invite": {
@@ -294,6 +296,7 @@
       "free": "Free",
       "upgrade": "升级",
       "ended_label": "Business 试用已结束，工作区已切换到 Free。打开账单升级。",
+      "ended_member_label": "Business 试用已结束，工作区已切换到 Free。打开账单查看套餐。",
       "ending": "即将结束",
       "ending_label": "Business 试用即将结束。打开账单。"
     },
@@ -357,7 +360,9 @@
     "trial_title_without_name_other": "这个工作区可以免费试用 {{count}} 天 Business",
     "trial_body": "不需要绑卡。私有项目、精细权限、团队应用账号都可以先用起来。",
     "unchanged_title": "现在什么都不会变",
-    "unchanged_body": "上线后的几周内，所有限制只统计不拦截。如果工作区超出 Free 的限制，会提前通知。",
+    "unchanged_body": "目前所有限制只统计不拦截。",
+    "enforced_title": "Free 的限制已生效",
+    "enforced_body": "超出已生效的 Free 限制后，就不能再新增，直到工作区升级。",
     "discount_title_first_year": "发布优惠：首年优惠 {{percent}}%",
     "discount_title_yearly": "发布优惠：优惠 {{percent}}%",
     "discount_body": "{{date}}前订阅 Pro 或 Business 年付。",

@@ -304,6 +304,7 @@
       "agent_error_provider_capacity_or_rate_limit": "触发限流",
       "agent_error_provider_server_error": "提供商出错",
       "agent_error_provider_network": "网络错误",
+      "agent_error_provider_content_filter": "内容被拦截",
       "agent_error_process_failure": "进程崩溃",
       "agent_error_empty_or_unparseable_output": "无可用输出",
       "agent_error_agent_timeout": "智能体超时",

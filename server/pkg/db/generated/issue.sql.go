@@ -1928,26 +1928,40 @@ func (q *Queries) MarkIssueFirstExecuted(ctx context.Context, id pgtype.UUID) (M
 }
 
 const materializeIssueChannelMediaMarkdown = `-- name: MaterializeIssueChannelMediaMarkdown :one
-UPDATE issue
-SET description = CASE
-        WHEN $1::text IS NOT NULL
-             AND COALESCE(description, '') = $1::text
-            THEN $2::text
-        WHEN description IS NULL OR description = '' THEN $3
-        ELSE description || E'\n\n' || $3
-    END,
-    revision = revision + 1,
-    description_revision = description_revision + 1,
+WITH candidate AS MATERIALIZED (
+    -- Locked as the UPDATE below would lock it, so the result is computed
+    -- from the row being written rather than the statement's snapshot.
+    SELECT
+        src.id,
+        COALESCE(src.description, '') AS current_description,
+        CASE
+            WHEN $2::text IS NOT NULL
+                 AND COALESCE(src.description, '') = $2::text
+                THEN $3::text
+            WHEN src.description IS NULL OR src.description = '' THEN $4::text
+            ELSE src.description || E'\n\n' || $4::text
+        END AS next_description
+    FROM issue AS src
+    WHERE src.id = $5
+      AND src.workspace_id = $6
+    FOR NO KEY UPDATE
+)
+UPDATE issue AS i
+SET description = c.next_description,
+    revision = i.revision + 1,
+    description_revision = i.description_revision + 1,
     updated_at = now()
-WHERE id = $4
-  AND workspace_id = $5
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM candidate c
+WHERE i.id = c.id
+  AND char_length(c.next_description) <= GREATEST($1::int, char_length(c.current_description))
+RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 
 type MaterializeIssueChannelMediaMarkdownParams struct {
+	MaxChars        int32       `json:"max_chars"`
 	BaseDescription pgtype.Text `json:"base_description"`
 	Description     string      `json:"description"`
-	Markdown        pgtype.Text `json:"markdown"`
+	Markdown        string      `json:"markdown"`
 	ID              pgtype.UUID `json:"id"`
 	WorkspaceID     pgtype.UUID `json:"workspace_id"`
 }
@@ -1959,8 +1973,13 @@ type MaterializeIssueChannelMediaMarkdownParams struct {
 // preserving user-authored bytes takes precedence over layout fidelity.
 // This is asynchronous system materialization, not a new user action, so it
 // intentionally preserves last_activity_at while still advancing revision.
+// The result is held to the description limit (max_chars, from
+// fieldlimit.IssueDescriptionMaxChars), allowing one that does not grow a
+// description already over it. When it does not fit, no row is returned: the
+// attachments stay linked to the issue, only their Markdown is left out.
 func (q *Queries) MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg MaterializeIssueChannelMediaMarkdownParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, materializeIssueChannelMediaMarkdown,
+		arg.MaxChars,
 		arg.BaseDescription,
 		arg.Description,
 		arg.Markdown,

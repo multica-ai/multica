@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +22,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -835,6 +838,39 @@ func parseQueryNumber(q string) (int, bool) {
 	return 0, false
 }
 
+// parseWorkspaceIdentifier returns the issue number when q is exactly a full
+// identifier in this workspace's prefix ("MUL-123", " mul-123 "). Only these
+// queries take the point-lookup path; a bare number or a foreign prefix stays
+// a text search because it may be aimed at titles, not one issue.
+func parseWorkspaceIdentifier(q, prefix string) (int32, bool) {
+	q = strings.TrimSpace(q)
+	if prefix == "" || !identifierNumberRe.MatchString(q) {
+		return 0, false
+	}
+	queryPrefix, _, _ := strings.Cut(q, "-")
+	if !strings.EqualFold(queryPrefix, prefix) {
+		return 0, false
+	}
+	n, ok := parseQueryNumber(q)
+	return int32(n), ok
+}
+
+// isDigitsOnly reports whether the trimmed query is a non-empty run of ASCII
+// digits. Such queries skip comment matching: `LIKE '%123%'` over comments
+// mostly hits identifiers like MUL-1234, and comments are the costliest scan.
+func isDigitsOnly(q string) bool {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	for i := 0; i < len(q); i++ {
+		if q[i] < '0' || q[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // searchResult holds a raw row from the dynamic search query.
 type searchResult struct {
 	issue                 db.Issue
@@ -1051,6 +1087,15 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		commentWhere,
 		strings.Join(commentCandidateFlags, " OR "),
 	)
+	// A digits-only query never scans comments. The empty stand-in carries the
+	// columns stage two reads (a digits-only query is always a single term), so
+	// number, title, and description matching and ranking stay unchanged.
+	if isDigitsOnly(phrase) {
+		commentMatchesCTE = `comment_matches AS (
+		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, NULL::uuid AS snippet_comment_id
+		WHERE FALSE
+	)`
+	}
 
 	// Stage two combines the two narrow sources, applies the legacy eligibility
 	// and ranking rules once, and materializes only the requested page.
@@ -1190,8 +1235,78 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	return query, args
 }
 
+// readIssueSearchResults runs one issue search statement on starter.
+func readIssueSearchResults(ctx context.Context, starter txStarter, sqlQuery string, args []any) ([]searchResult, error) {
+	var results []searchResult
+	err := runSearchQuery(ctx, starter, sqlQuery, args, func(rows pgx.Rows) error {
+		for rows.Next() {
+			var sr searchResult
+			if err := rows.Scan(
+				&sr.issue.ID,
+				&sr.issue.WorkspaceID,
+				&sr.issue.Title,
+				&sr.issue.Description,
+				&sr.issue.Status,
+				&sr.issue.Priority,
+				&sr.issue.AssigneeType,
+				&sr.issue.AssigneeID,
+				&sr.issue.CreatorType,
+				&sr.issue.CreatorID,
+				&sr.issue.RequesterUserID,
+				&sr.issue.ParentIssueID,
+				&sr.issue.AcceptanceCriteria,
+				&sr.issue.ContextRefs,
+				&sr.issue.Position,
+				&sr.issue.StartDate,
+				&sr.issue.DueDate,
+				&sr.issue.CreatedAt,
+				&sr.issue.UpdatedAt,
+				&sr.issue.LastActivityAt,
+				&sr.issue.Number,
+				&sr.issue.ProjectID,
+				&sr.issue.Revision,
+				&sr.issue.DuplicateOfIssueID,
+				&sr.matchSource,
+				&sr.matchedCommentContent,
+			); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			results = append(results, sr)
+		}
+		return rows.Err()
+	})
+	return results, err
+}
+
+// searchIssueByIdentifier answers a full-identifier search with one unique
+// index read on primary, so an issue is findable the moment it is created. It
+// applies the same filters as buildSearchQuery and never falls back to a text
+// scan: a missing or filtered issue is an empty result.
+func (h *Handler) searchIssueByIdentifier(ctx context.Context, workspaceID pgtype.UUID, number int32, offset int, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hidden projectaccess.Hidden) ([]searchResult, error) {
+	if offset > 0 {
+		return nil, nil
+	}
+	issue, err := h.Queries.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspaceID, Number: number})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if projectID.Valid && issue.ProjectID != projectID {
+		return nil, nil
+	}
+	if !includeClosed && slices.Contains(terminalStatusKeys, issue.Status) {
+		return nil, nil
+	}
+	if !hidden.CanSeeProject(issue.ProjectID) {
+		return nil, nil
+	}
+	return []searchResult{{issue: issue, matchSource: "title"}}, nil
+}
+
 func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	r = h.withListBlockerViewer(r)
 	ctx := r.Context()
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1253,50 +1368,25 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-	// Fill placeholder args: $4 = workspace_id, last two = limit, offset
-	args[3] = wsUUID
-	args[len(args)-2] = limit
-	args[len(args)-1] = offset
-
+	prefix := h.getIssuePrefix(ctx, wsUUID)
 	var results []searchResult
-	err := runSearchQuery(ctx, h.TxStarter, sqlQuery, args, func(rows pgx.Rows) error {
-		for rows.Next() {
-			var sr searchResult
-			if err := rows.Scan(
-				&sr.issue.ID,
-				&sr.issue.WorkspaceID,
-				&sr.issue.Title,
-				&sr.issue.Description,
-				&sr.issue.Status,
-				&sr.issue.Priority,
-				&sr.issue.AssigneeType,
-				&sr.issue.AssigneeID,
-				&sr.issue.CreatorType,
-				&sr.issue.CreatorID,
-				&sr.issue.RequesterUserID,
-				&sr.issue.ParentIssueID,
-				&sr.issue.AcceptanceCriteria,
-				&sr.issue.ContextRefs,
-				&sr.issue.Position,
-				&sr.issue.StartDate,
-				&sr.issue.DueDate,
-				&sr.issue.CreatedAt,
-				&sr.issue.UpdatedAt,
-				&sr.issue.LastActivityAt,
-				&sr.issue.Number,
-				&sr.issue.ProjectID,
-				&sr.issue.Revision,
-				&sr.issue.DuplicateOfIssueID,
-				&sr.matchSource,
-				&sr.matchedCommentContent,
-			); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-			results = append(results, sr)
-		}
-		return rows.Err()
-	})
+	var err error
+	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
+		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
+	} else {
+		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+		// Fill placeholder args: $4 = workspace_id, last two = limit, offset
+		args[3] = wsUUID
+		args[len(args)-2] = limit
+		args[len(args)-1] = offset
+
+		// Matches may briefly lag a commit. Access was resolved on primary above and
+		// is bound into the query.
+		results, err = dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
+			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
+				return readIssueSearchResults(ctx, starter, sqlQuery, args)
+			})
+	}
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -1322,7 +1412,6 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefix := h.getIssuePrefix(ctx, wsUUID)
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID
 	for _, sr := range results {
@@ -1371,7 +1460,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 // as ListIssues' query parameters; the handler rebuilds the query string and
 // delegates, so the two transports cannot drift.
 func (h *Handler) QueryIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	r = h.withListBlockerViewer(r)
 	var params map[string]string
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&params); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1386,7 +1475,7 @@ func (h *Handler) QueryIssues(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	r = h.withListBlockerViewer(r)
 	ctx := r.Context()
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -1860,15 +1949,65 @@ WHERE %s
 ORDER BY %s
 LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
-	rows, err := h.DB.Query(ctx, query, args...)
+	// Get the true total count for pagination awareness.
+	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
+	// Count query uses the same args minus the OFFSET and LIMIT params (last two added).
+	countArgs := args[:filterArgCount]
+	// The page and its count may briefly lag a commit. Access was resolved on
+	// primary above and is bound into the WHERE clause.
+	page, err := dbreader.ReadRaw(ctx, h.ReadSelector, dbreader.BusinessIssueList, dbreader.EventualConsistency, h.DB,
+		func(ctx context.Context, q db.DBTX) (issueListPage, error) {
+			return readIssueListPage(ctx, q, query, args, countQuery, countArgs)
+		})
 	if err != nil {
-		slog.Warn("ListIssues query failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to list issues")
+		slog.Warn("ListIssues failed", "error", err)
+		if errors.Is(err, errIssueListCount) {
+			writeError(w, http.StatusInternalServerError, "failed to count issues")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to list issues")
+		}
 		return
 	}
-	defer rows.Close()
+	issues, total := page.issues, page.total
 
-	var issues []db.ListIssuesRow
+	prefix := h.getIssuePrefix(ctx, wsUUID)
+	ids := make([]pgtype.UUID, len(issues))
+	for i, issue := range issues {
+		ids[i] = issue.ID
+	}
+	labelsMap := h.labelsByIssue(ctx, wsUUID, ids)
+	resp := make([]IssueResponse, len(issues))
+	for i, issue := range issues {
+		resp[i] = issueListRowToResponse(issue, prefix)
+		labels := labelsMap[resp[i].ID]
+		if labels == nil {
+			labels = []LabelResponse{}
+		}
+		resp[i].Labels = &labels
+	}
+	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
+		"issues":             resp,
+		"total":              total,
+	})
+}
+
+type issueListPage struct {
+	issues []db.ListIssuesRow
+	total  int64
+}
+
+var errIssueListCount = errors.New("count issues")
+
+func readIssueListPage(ctx context.Context, q db.DBTX, query string, args []any, countQuery string, countArgs []any) (issueListPage, error) {
+	var page issueListPage
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return page, fmt.Errorf("query: %w", err)
+	}
+	defer rows.Close()
 	for rows.Next() {
 		var row db.ListIssuesRow
 		if err := rows.Scan(
@@ -1898,51 +2037,18 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 			&row.Revision,
 			&row.DuplicateOfIssueID,
 		); err != nil {
-			slog.Warn("ListIssues scan failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "failed to list issues")
-			return
+			return page, fmt.Errorf("scan: %w", err)
 		}
-		issues = append(issues, row)
+		page.issues = append(page.issues, row)
 	}
 	if err := rows.Err(); err != nil {
-		slog.Warn("ListIssues rows failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to list issues")
-		return
+		return page, fmt.Errorf("rows: %w", err)
 	}
-
-	// Get the true total count for pagination awareness.
-	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
-	// Count query uses the same args minus the OFFSET and LIMIT params (last two added).
-	countArgs := args[:filterArgCount]
-	var total int64
-	if err := h.DB.QueryRow(ctx, countQuery, countArgs...).Scan(&total); err != nil {
-		slog.Warn("ListIssues count failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to count issues")
-		return
+	rows.Close()
+	if err := q.QueryRow(ctx, countQuery, countArgs...).Scan(&page.total); err != nil {
+		return page, fmt.Errorf("%w: %w", errIssueListCount, err)
 	}
-
-	prefix := h.getIssuePrefix(ctx, wsUUID)
-	ids := make([]pgtype.UUID, len(issues))
-	for i, issue := range issues {
-		ids[i] = issue.ID
-	}
-	labelsMap := h.labelsByIssue(ctx, wsUUID, ids)
-	resp := make([]IssueResponse, len(issues))
-	for i, issue := range issues {
-		resp[i] = issueListRowToResponse(issue, prefix)
-		labels := labelsMap[resp[i].ID]
-		if labels == nil {
-			labels = []LabelResponse{}
-		}
-		resp[i].Labels = &labels
-	}
-	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-		"issues":             resp,
-		"total":              total,
-	})
+	return page, nil
 }
 
 type issueActorFilter struct {
@@ -2101,7 +2207,7 @@ func parseActorFilterList(w http.ResponseWriter, raw, fieldName string) ([]issue
 }
 
 func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	r = h.withListBlockerViewer(r)
 	ctx := r.Context()
 	if h.DB == nil {
 		writeError(w, http.StatusInternalServerError, "database is unavailable")
@@ -3718,6 +3824,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	if writeIfFieldTooLong(w, err) {
+		return
+	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
 		dup := *res.DuplicateIssue
 		existing := issueToResponse(dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))
@@ -4008,6 +4117,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		params.Description = pgtype.Text{
 			String: mergeIssueChannelMediaDescription(currentDescription, incomingDescription, descriptionBase, attachments),
 			Valid:  true,
+		}
+	}
+	if params.Description.Valid {
+		if err := fieldlimit.CheckIssueDescription(params.Description.String, current.Description.String); err != nil {
+			return db.Issue{}, current, false, err
 		}
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
@@ -4429,6 +4543,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errIssueFieldConflict) {
 			writeEditConflict(w, "issue", prevIssue.ID)
+			return
+		}
+		if writeIfFieldTooLong(w, err) {
 			return
 		}
 		if errors.Is(err, errIssueDescriptionRevisionConflict) {
@@ -5023,6 +5140,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	hasPropertyOps := req.Properties != nil && (len(req.Properties.Set) > 0 || len(req.Properties.Unset) > 0)
 	if !hasFieldUpdate && !hasLabelOps && !hasPropertyOps {
 		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "results": []batchIssueResult{}})
+		return
+	}
+	// The same text goes to every issue, so it is held to the limit itself
+	// rather than to each issue's stored description.
+	if req.Updates.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(*req.Updates.Description, "")) {
 		return
 	}
 	if req.Updates.Description != nil && (hasLabelOps || hasPropertyOps) {

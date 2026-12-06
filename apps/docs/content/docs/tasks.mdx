@@ -127,6 +127,7 @@ The `agent_error.` prefix is omitted in this table.
 | `provider_capacity_or_rate_limit` | Rate limited or out of capacity | Retry later |
 | `provider_server_error` | Model provider server error (5xx) | Retry later |
 | `provider_network` | Network failure reaching the model provider | Retries automatically; check the executing machine's network if it persists |
+| `provider_content_filter` | The model provider's content filter blocked the request or response | Not retried automatically; rephrase the request or review the provider's content filter settings |
 | `model_not_found_or_unavailable` | The model does not exist or is currently unavailable | Pick an available model in the agent settings |
 | `context_overflow` | Context exceeded the model window | Narrow the issue scope or reduce the input |
 | `missing_config` | Required configuration such as an API key is missing | Fill in the agent's environment variables or the tool configuration |
@@ -169,7 +170,7 @@ The numbers below are the server's defaults.
 | --- | --- | --- |
 | `deferred` | Scheduled to fire later | Enters `queued` at the scheduled time, then the rules below apply |
 | `queued` | Waiting for a runtime to claim it | Waits as long as its runtime keeps heartbeating, and in every case for at least one reconnect grace after being queued; fails only when both windows have passed, and is not retried automatically |
-| `dispatched` | Claimed; the tool is starting | Treated as failed after more than **5 minutes** in this state |
+| `dispatched` | Claimed; being delivered to the runtime, which starts the tool | A dispatch the runtime did not receive is sent again; redelivery stops **10 minutes** after the first dispatch. The run fails once it has gone more than **5 minutes** since the latest dispatch without starting and no daemon is still preparing it; if redelivery had already stopped, it is recorded as undeliverable. Both count as a platform-judged execution timeout for automatic retry |
 | `waiting_local_directory` | Waiting for the local directory and execution capacity | No timeout of its own; resumes startup once the directory and a daemon execution slot are available |
 | `running` | The AI coding tool is executing | No fixed duration cap; liveness follows the runtime heartbeat — one every 15 seconds; a runtime that loses its heartbeat is marked offline within about 3 minutes at the latest. Its runs fail only once the heartbeat has been missing longer than the reconnect grace (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 hours by default); a daemon restart reclaims them directly |
 

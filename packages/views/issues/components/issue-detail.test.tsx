@@ -2225,6 +2225,49 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
   });
 
+  describe("jumping from a pinned row (MUL-10636)", () => {
+    const pin = { pinned_at: "2026-01-19T00:00:00Z", pinned_by_type: "member", pinned_by_id: "user-1" } as const;
+
+    it("unfolds a resolved reply of a run that had no input", async () => {
+      const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+      const answer: TimelineEntry = {
+        ...mockTimeline[1]!, id: "run-answer", content: "Pinned run answer", source_task_id: taskId,
+        resolved_at: "2026-01-18T00:00:00Z", ...pin,
+      };
+      const task: AgentTask = {
+        id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+        status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+        started_at: "2026-01-16T00:00:01Z", dispatched_at: "2026-01-16T00:00:01Z",
+        completed_at: "2026-01-17T00:00:00Z", result: null, error: null,
+        delivered_comment_ids: [],
+      };
+      mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, answer]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+      const { container } = renderIssueDetail();
+
+      await screen.findByRole("button", { name: /1 resolved comment from/ });
+      expect(container.querySelector(`#root-comment-body-${answer.id}`)).toBeNull();
+
+      const pinned = screen.getByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Pinned run answer/ }));
+
+      expect(useResolvedExpandStore.getState().expandedByIssue["issue-1"]?.has(answer.id)).toBe(true);
+      await waitFor(() => expect(container.querySelector(`#root-comment-body-${answer.id}`)).not.toBeNull());
+    });
+
+    it("opens a root the reader collapsed", async () => {
+      const root = { ...mockTimeline[0]!, ...pin };
+      mockApiObj.listTimeline.mockResolvedValue([root, mockTimeline[1]!]);
+      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": [root.id] } });
+      renderIssueDetail();
+
+      const pinned = await screen.findByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Started working on this/ }));
+
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-1", root.id)).toBe(false);
+    });
+  });
+
   describe("a run's failure notice (MUL-7692)", () => {
     const failedRun = (overrides: Partial<AgentTask> = {}): AgentTask => ({
       id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc", agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
@@ -4878,6 +4921,34 @@ describe("IssueDetail (shared)", () => {
     const rendered = Array.from(container.querySelectorAll("[id^='comment-']")).map((el) => el.id)
       .filter((id) => ["comment-confirm", "comment-step2", "comment-aside", "comment-step3"].includes(id));
     expect(rendered).toEqual(["comment-confirm", "comment-step2", "comment-aside", "comment-step3"]);
+  });
+
+  // MUL-10549: a babysitter's scheduled checks that leave no comment fold
+  // into one line instead of a card each.
+  it("folds consecutive runs that left no comment into one line", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number) => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", kind: "issue", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), quiet("check-3", 50)]);
+
+    const { container } = renderIssueDetail();
+    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector('[data-run-slot-id="check-1"]')).toBeNull();
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
   });
 
 });

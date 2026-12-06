@@ -47,6 +47,8 @@
     "save_failed": "Não salvo · Tentar novamente",
     "retry": "Tentar novamente",
     "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
+    "too_long": "Um documento pode ter até {{max}} caracteres; este tem {{actual}}. As alterações só serão salvas depois que você o encurtar.",
+    "too_long_uncounted": "Um documento pode ter até {{max}} caracteres. As alterações só serão salvas depois que você encurtar este.",
     "reload": "Recarregar versão mais recente",
     "draft": "Seu rascunho salvo",
     "unsaved_changes": "Alterações não salvas",

@@ -56,6 +56,7 @@
       "view_commands": "Показать команды",
       "owner_you": "Вы",
       "connect": "Подключить",
+      "runtime_settings": "Настройки среды выполнения",
       "not_connected": "Не подключено",
       "provided_by": "От {{vendor}}",
       "no_matches": "Подходящих машин или облачных сервисов нет"

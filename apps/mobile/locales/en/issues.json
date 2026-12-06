@@ -308,6 +308,7 @@
       "agent_error_provider_capacity_or_rate_limit": "Rate limited",
       "agent_error_provider_server_error": "Provider error",
       "agent_error_provider_network": "Network error",
+      "agent_error_provider_content_filter": "Content filtered",
       "agent_error_process_failure": "Process crashed",
       "agent_error_empty_or_unparseable_output": "No usable output",
       "agent_error_agent_timeout": "Agent timeout",
