@@ -100,6 +100,10 @@ Amp 還需要在守護行程或 AI 代理環境中設定 `AMP_API_KEY`，僅有�
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity 和 Cursor Agent 還要求執行環境不在 Windows 上，並使用 daemon 管理的工作目錄。對於本機目錄資源，無論使用 `in_place` 還是 `worktree` 模式，即使工具已達到最低版本，也無法向目前執行插話。Claude Code 和 Codex 沒有這項工作目錄限制。
+
+這些工具還需要在工作目錄中安裝插話掛鉤：Antigravity 使用 `.agents/hooks.json`，Cursor Agent 使用 `.cursor/hooks.json`。已有的掛鉤檔案可能阻止安裝；Multica 會先檢查能否安裝自己的掛鉤，再提供插話功能。
+
 其他工具或更低版本不會出現"插話到當前執行"：回覆會在當前執行結束後作為新一輪處理，或者你停止當前執行、從頭開始。
 
 ## 模型來源

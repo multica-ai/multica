@@ -100,6 +100,10 @@ Amp는 데몬 또는 에이전트 환경에 `AMP_API_KEY`도 필요하며, 저�
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity와 Cursor Agent는 Windows가 아닌 runtime과 daemon이 관리하는 작업 디렉터리도 필요합니다. 로컬 디렉터리 리소스에서는 도구가 최소 버전을 충족해도 `in_place`와 `worktree` 모드 모두 실행 중 메시지 추가를 사용할 수 없습니다. Claude Code와 Codex에는 이 작업 디렉터리 제한이 없습니다.
+
+이 도구들은 작업 디렉터리에 실행 중 메시지 추가를 위한 훅을 설치할 수도 있어야 합니다. Antigravity는 `.agents/hooks.json`을, Cursor Agent는 `.cursor/hooks.json`을 사용합니다. 기존 훅 파일이 설치를 막을 수 있으므로 Multica는 훅을 설치할 수 있는지 확인한 뒤 실행 중 메시지 추가를 제공합니다.
+
 그 밖의 도구나 이전 버전에서는 '현재 실행에 추가'가 나오지 않습니다. 답장은 현재 실행이 끝난 뒤 새 실행에서 처리되거나, 현재 실행을 중지하고 다시 시작하게 됩니다.
 
 ## 모델 출처
