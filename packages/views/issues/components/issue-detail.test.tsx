@@ -1903,6 +1903,13 @@ describe("IssueDetail (shared)", () => {
     const topic = await screen.findByRole("region", { name: "Topic" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(topic.querySelector('[data-mc="comment-composer"]')).toBeInTheDocument();
+    expect(within(topic).getByRole("heading", { name: mockIssue.title })).toBeVisible();
+    const details = within(topic).getByRole("button", { name: "Issue details" });
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(within(topic).getByRole("complementary", { name: "Issue details" })).toHaveTextContent(mockIssue.description!);
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "false");
     expect(topic.querySelectorAll("[data-comment-block]")).toHaveLength(4);
     expect(within(topic).queryByText(member.content)).toBeNull();
     for (const entry of [root, ...replies]) expect(within(topic).getByText(entry.content!)).toBeVisible();

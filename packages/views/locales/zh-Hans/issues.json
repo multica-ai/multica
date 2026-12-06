@@ -816,6 +816,7 @@
     "restart_failed": "没能停止当前运行，消息还没有发送。",
     "start_topic": "开启话题",
     "open_topic": "进入话题",
+    "issue_details": "议题详情",
     "topic_title": "话题",
     "back_to_chat": "返回群聊",
     "topic_placeholder": "发消息到此话题…",

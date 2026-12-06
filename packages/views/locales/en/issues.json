@@ -843,6 +843,7 @@
     "restart_failed": "Couldn't stop the current run. Your message wasn't sent.",
     "start_topic": "Start topic",
     "open_topic": "Open topic",
+    "issue_details": "Issue details",
     "topic_title": "Topic",
     "back_to_chat": "Back to chat",
     "topic_placeholder": "Message this topic…",

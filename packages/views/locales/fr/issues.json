@@ -843,6 +843,7 @@
     "restart_failed": "Impossible d'arrêter l'exécution en cours. Votre message n'a pas été envoyé.",
     "start_topic": "Créer un fil",
     "open_topic": "Ouvrir le fil",
+    "issue_details": "Détails de la tâche",
     "topic_title": "Fil de discussion",
     "back_to_chat": "Retour à la discussion",
     "topic_placeholder": "Écrire dans ce fil…",

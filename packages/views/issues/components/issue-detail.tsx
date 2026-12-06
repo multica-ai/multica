@@ -4388,7 +4388,7 @@ export function IssueDetail({ issueId, groupChat = false, topicId, onDelete, inb
         <Button variant="ghost" onClick={() => replace(issuePath)}>{t(($) => $.comment.back_to_chat)}</Button>
       </section>;
     }
-    return withPreview(<IssueTopic key={topic.id} issueId={id} identifier={issue.identifier}
+    return withPreview(<IssueTopic key={topic.id} issue={issue} attachments={descEditorAttachments}
       source={topic} repliesByParent={topics.topicChildren} highlightId={highlightCommentId}
       runs={allRuns.get(rootId) ?? EMPTY_COMMENT_RUNS}
       actions={{ canModerate: canModerateComments, onEdit: editComment, onDelete: deleteComment,
