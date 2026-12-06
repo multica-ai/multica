@@ -1008,7 +1008,7 @@ export function CommentRow({
           name={entry.actor_name}
           avatarUrl={entry.actor_avatar_url}
           profileRequiresDirectoryEntry
-          size="md"
+          size="lg"
           enableHoverCard
           showStatusDot
         />
@@ -1619,7 +1619,7 @@ function CommentCardImpl({
                     name={entry.actor_name}
                     avatarUrl={entry.actor_avatar_url}
                     profileRequiresDirectoryEntry
-                    size="md"
+                    size="lg"
                     enableHoverCard
                     showStatusDot
                   />

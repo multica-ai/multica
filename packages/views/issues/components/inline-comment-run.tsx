@@ -308,7 +308,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       className={cn("@container/run min-w-0 py-2", className)} data-run-id={task.id}>
       <div ref={animationVisibility.ref} className={cn("flex min-h-7 min-w-0 items-center gap-2", showIdentity && "border-b border-border/60 pb-1")} data-run-summary-row>
         {showIdentity && <>
-          <ActorAvatar actorType="agent" actorId={task.agent_id} size="md" enableHoverCard showStatusDot />
+          <ActorAvatar actorType="agent" actorId={task.agent_id} size="lg" enableHoverCard showStatusDot />
           <TruncatedTooltip content={name} focusable>
             <span className="max-w-[30%] shrink-0 truncate text-body font-medium">{name}</span>
           </TruncatedTooltip>
