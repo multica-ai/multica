@@ -10,9 +10,7 @@ and updates by ID. People edit them live in the app while you work on them, and
 
 Do not use Docs as a default destination for task output. Research reports,
 one-off analyses, in-progress drafts, post copy, and checklists belong on the
-issue: summarize the conclusions in your comment and attach the full Markdown
-via `--attachment <name>.md` so it lands in the issue's Deliverables with
-versioning and full Markdown preview.
+issue, in your comment.
 
 - **Create a new doc (`doc create`)** only when the user or task instructions
   (issue, comment, or autopilot prompt) explicitly ask to create a workspace

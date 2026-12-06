@@ -1040,11 +1040,9 @@ func writeDocsBoundary(b *strings.Builder, kind taskKind, ctx TaskContextForEnv)
 	surfaceHint := "deliver those on this surface instead"
 	switch kind {
 	case kindIssue:
-		surfaceHint = "deliver those on the issue instead (e.g. as a `--attachment <name>.md` file)"
+		surfaceHint = "deliver those in your comment on the issue instead"
 	case kindChat:
-		if ctx.ChatChannelType == "" {
-			surfaceHint = "deliver those in this chat instead (e.g. via `multica attachment upload <name>.md`)"
-		}
+		surfaceHint = "deliver those in your reply in this chat instead"
 	}
 	b.WriteString("\n**Workspace Docs are the shared knowledge base (SSOT), not a dropbox for task output:** Docs hold enduring references the team comes back to (runbooks, policies, templates, or living docs a workflow reads by ID). Never create a new doc just to keep a reply short or to park a one-off research report, analysis, draft, or checklist — " + surfaceHint + ". Only run `multica doc create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask to create a doc; reading and updating existing docs (`doc get` / `doc edit` / `doc update`) remain fine whenever the task references them.\n")
 }
@@ -1090,7 +1088,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		if ctx.ChatChannelType != "" {
 			fmt.Fprintf(b, "**Delivering files here:** whether Multica can push a file you produce into this %s conversation depends on how this deployment is configured, so it is stated per turn rather than here: the per-turn user message tells you, every turn. Follow what it says about files, and never report a file as delivered unless it told you how to deliver one.\n", ChannelDisplayName(ctx.ChatChannelType))
 		} else {
-			b.WriteString("**Delivering files here:** run `multica attachment upload <local-path>` — it binds the file to your reply and it renders as an attachment card (attached `.md` files open in a full-page Markdown reader). That command is the ONLY way a file reaches the user; a path written into your reply text is not.\n")
+			b.WriteString("**Delivering files here:** run `multica attachment upload <local-path>` — it binds the file to your reply and it renders as an attachment card. That command is the ONLY way a file reaches the user; a path written into your reply text is not.\n")
 			writeInlineBlocksPolicy(b)
 		}
 		writeDocsBoundary(b, kind, ctx)
@@ -1101,8 +1099,8 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
 		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
-		b.WriteString("Keep comments concise and natural — state the outcome, not the process. For long deliverables (research reports, analyses, drafts, checklists), put the full text in a Markdown file attached via `--attachment <name>.md` (it collects in the issue's Deliverables with versioning and full Markdown preview) and summarize the conclusions in the comment.\n\n")
-		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot, Markdown report, or other artifact reaches the reader.\n")
+		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
+		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
 		writeDocsBoundary(b, kind, ctx)
 	}

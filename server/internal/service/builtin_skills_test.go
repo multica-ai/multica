@@ -527,14 +527,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"--resolve-properties",
 				"display_values",
 				"`value` keeps the stored ids",
-				// MUL-10692: long task deliverables belong on the issue as `.md`
-				// attachments (Deliverables), not as new Workspace Docs.
-				"**Deliverables**",
-				"--attachment report.md",
-				"instead of creating a workspace doc",
 			},
 			notWant: []string{
 				"--no-start",
+				// MUL-10694: long deliverables stay in the comment body, where
+				// they can be annotated and searched; no `.md` attachment routing.
+				"--attachment report.md",
 				// MUL-6966 phase 1: this reference must not teach the KV bag
 				// at all — not as a section, not as a command, and not as a
 				// named key inside a warning. A blanket ban on the vocabulary
@@ -768,7 +766,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			want: []string{
 				"## When to create a doc",
 				"Do not use Docs as a default destination for task output",
-				"`--attachment <name>.md`",
+				"belong on the\nissue, in your comment.",
 				"only when the user or task instructions\n  (issue, comment, or autopilot prompt) explicitly ask to create a workspace\n  doc",
 				"Moves and folder commands do not take it",
 				"Prefer `doc edit` for a\ntargeted change",
