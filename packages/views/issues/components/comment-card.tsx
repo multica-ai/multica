@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
 import { CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
@@ -81,6 +81,7 @@ const highlightedCommentBackgroundClass =
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
 
+const agentAnswerHeader = "mx-4 mb-[13px] border-b border-foreground/12 dark:border-foreground/15 pt-3 pb-2.5 max-md:mx-3";
 const ownMessageBubble = "ml-auto w-fit max-w-full break-words rounded-2xl rounded-tr-md border border-border/60 bg-muted/60 px-3.5 py-2";
 
 function StickyHeaderShell({
@@ -802,12 +803,12 @@ function PinnedMarker({ entry }: { entry: TimelineEntry }) {
 function TopicReplyCount({ count, onOpen }: { count: number; onOpen: () => void }) {
   const { t } = useT("issues");
   return <Button data-topic-count type="button" variant="ghost" size="sm"
-    className="mt-1 w-fit text-muted-foreground" onClick={onOpen}>
-    <MessageSquare aria-hidden />{t(($) => $.comment.reply_count, { count })}
+    className="ml-auto h-7 w-fit shrink-0 gap-1 rounded-md bg-info/10 px-2 text-info hover:bg-info/15 hover:text-info" onClick={onOpen}>
+    <MessageSquare aria-hidden />{t(($) => $.comment.reply_count, { count })}<ChevronRight aria-hidden className="size-3" />
   </Button>;
 }
 
-function CommentFooter({ memberMessage, latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onOpenTopic, hasReplies, onAttach }: {
+function CommentFooter({ memberMessage, latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, reactionBar, topicLink, onOpenTopic, hasReplies, onAttach }: {
   memberMessage: boolean;
   latest: boolean;
   editing: boolean;
@@ -816,53 +817,60 @@ function CommentFooter({ memberMessage, latest, editing, reactionOpen, setReacti
   rowMenu: ReturnType<typeof useRowMenu>;
   menuGroups: ReturnType<typeof useCommentMenuGroups>;
   finalFocus: ReturnType<typeof useAfterMenuClose>["finalFocus"];
-  onReact: (emoji: string) => void;
+  reactionBar: Pick<ComponentProps<typeof ReactionBar>, "reactions" | "currentUserId" | "onToggle" | "getActorName">;
+  topicLink?: ReactNode;
   onOpenTopic?: () => void;
   hasReplies: boolean;
   onAttach?: (file: File) => void;
 }) {
   const { t } = useT("issues");
-  return <div data-comment-actions data-comment-footer data-latest={latest || undefined} className="mt-1 flex min-h-7 items-center gap-0.5">
-    {onOpenTopic && !editing && <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={onOpenTopic}>
-      <MessageSquare aria-hidden />{hasReplies ? t(($) => $.comment.open_topic) : t(($) => $.comment.start_topic)}
-    </Button>}
-    {onOpenTopic && !editing && <span aria-hidden className="mx-1 h-3 w-px bg-border" />}
-    {!editing && <QuickEmojiPicker
-      onSelect={(emoji) => onReact(emoji)}
-      ariaLabel={t(($) => $.comment.add_reaction)}
-      align="end"
-      open={reactionOpen}
-      onOpenChange={setReactionOpen}
-      className={buttonVariants({ variant: "ghost", size: "icon-sm", className: commentActionClassName })}
-    />}
-    <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
-      <DeferredTooltip
-        content={t(($) => $.comment.more_actions)}
-        trigger={
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={commentActionClassName}
-                aria-label={t(($) => $.comment.more_actions)}
-              >
-                <MoreHorizontal className="h-4 w-4" aria-hidden />
-              </Button>
+  return <div data-footer-container className="mt-3 flex min-h-7 items-end gap-2">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+      {!editing && <ReactionBar {...reactionBar} showPicker={false} className="contents" />}
+      <div data-comment-actions data-comment-footer data-latest={latest || undefined} className={cn("flex min-h-7 items-center gap-0.5", !topicLink && !memberMessage && "grow")}>
+        {onOpenTopic && !editing && <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={onOpenTopic}>
+          <MessageSquare aria-hidden />{hasReplies ? t(($) => $.comment.open_topic) : t(($) => $.comment.start_topic)}
+        </Button>}
+        {onOpenTopic && !editing && <span aria-hidden className="mx-1 h-3 w-px bg-border" />}
+        {!editing && <QuickEmojiPicker
+          onSelect={reactionBar.onToggle}
+          ariaLabel={t(($) => $.comment.add_reaction)}
+          align="end"
+          open={reactionOpen}
+          onOpenChange={setReactionOpen}
+          className={buttonVariants({ variant: "ghost", size: "icon-sm", className: commentActionClassName })}
+        />}
+        <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
+          <DeferredTooltip
+            content={t(($) => $.comment.more_actions)}
+            trigger={
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className={commentActionClassName}
+                    aria-label={t(($) => $.comment.more_actions)}
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  </Button>
+                }
+              />
             }
           />
-        }
-      />
-      <DropdownMenuContent
-        align={rowMenu.menu.point ? "start" : "end"}
-        anchor={rowMenu.anchor}
-        finalFocus={finalFocus}
-        className="w-auto min-w-44"
-      >
-        <MenuActionGroups groups={menuGroups} primitives={dropdownPrimitives} />
-      </DropdownMenuContent>
-    </DropdownMenu>
-    {onAttach && !editing && <FileUploadButton className={memberMessage ? undefined : "ml-auto"} size="sm" multiple onSelect={onAttach} />}
+          <DropdownMenuContent
+            align={rowMenu.menu.point ? "start" : "end"}
+            anchor={rowMenu.anchor}
+            finalFocus={finalFocus}
+            className="w-auto min-w-44"
+          >
+            <MenuActionGroups groups={menuGroups} primitives={dropdownPrimitives} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {onAttach && !editing && <FileUploadButton className={memberMessage ? undefined : "ml-auto"} size="sm" multiple onSelect={onAttach} />}
+      </div>
+    </div>
+    {topicLink}
   </div>;
 }
 
@@ -990,7 +998,7 @@ export function CommentRow({
           highlight state while it occludes the body scrolling underneath. */}
       <StickyHeaderShell
         highlighted={isHighlighted}
-        className={cn("flex items-center gap-2 px-4 pt-3 pb-1 max-md:px-3", entry.actor_type === "agent" && "border-b border-border/60", isOwn && "flex-row-reverse")}
+        className={cn("flex items-center gap-2", entry.actor_type === "agent" ? agentAnswerHeader : "px-4 pt-3 pb-1 max-md:px-3", isOwn && "flex-row-reverse")}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -1142,19 +1150,12 @@ export function CommentRow({
           )}
         </>
       )}
-      {!edit.editing && <ReactionBar
-        reactions={reactions}
-        showPicker={false}
-        currentUserId={currentUserId}
-        onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
-        getActorName={getActorName}
-        className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
-      />}
       <div data-footer-container className={isOwn && !edit.editing ? "mr-4 max-md:mr-3" : "px-4 max-md:px-3"}>
-        {onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
         <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
           reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
-          finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
+          finalFocus={afterClose.finalFocus}
+          reactionBar={{ reactions, currentUserId, getActorName, onToggle: (emoji) => onToggleReaction(entry.id, emoji) }}
+          topicLink={onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
           onOpenTopic={currentUserId && onOpenTopic && !topicCount && (entry.actor_type === "agent" || hasReplies) ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
         <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
           onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies || topicCount > 0} />
@@ -1244,7 +1245,7 @@ function AgentRunCommentImpl({ hasReplies, onFocusReply, onAttach, run, standalo
     <div ref={motionRef} data-run-slot-id={run.task.id}
       data-run-comment-id={!reply ? run.task.id : undefined}
       id={!standalone && !managedAnchor ? `comment-${slotEntry?.id ?? run.task.id}` : undefined}
-      className={cn("transition-colors duration-700", !standalone && "border-t border-border/50", !reply && "py-1.5",
+      className={cn("transition-colors duration-700", !standalone && (!reply || reply.actor_type !== "agent") && "border-t border-border/50", !reply && "py-1.5",
         highlighted && highlightedCommentBackgroundClass)}>
       {commentProps && reply ? standalone ? (
         <CommentCard {...commentProps} runs={commentProps.runs ?? [run]} runViewState={viewState} />
@@ -1455,7 +1456,7 @@ function CommentCardImpl({
           data-author-type={reply.actor_type}
           id={managedAnchor ? undefined : `comment-${reply.id}`}
           className={cn(
-            "border-t border-border/50 transition-colors duration-700",
+            "transition-colors duration-700", reply.actor_type !== "agent" && "border-t border-border/50",
             highlightedCommentId === reply.id && highlightedCommentBackgroundClass,
           )}
         >
@@ -1599,7 +1600,7 @@ function CommentCardImpl({
           <StickyHeaderShell
             sticky={stickyHeader}
             highlighted={isHighlighted}
-            className={cn("px-4 max-md:px-3", open && entry.actor_type === "agent" && "border-b border-border/60", !open ? "py-3" : stickyHeader ? "pt-3 pb-1" : "pt-3 pb-2")}
+            className={open && !deleted && entry.actor_type === "agent" ? agentAnswerHeader : cn("px-4 max-md:px-3", !open ? "py-3" : stickyHeader ? "pt-3 pb-1" : "pt-3 pb-2")}
           >
             <div className={cn("flex items-center gap-2", isOwn && open && "flex-row-reverse")}>
               {deleted ? (
@@ -1791,18 +1792,11 @@ function CommentCardImpl({
                 )}
               </>
             )}
-            {!edit.editing && <ReactionBar
-              reactions={reactions}
-              showPicker={false}
-              currentUserId={currentUserId}
-              onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
-              getActorName={getActorName}
-              className="mt-1.5 pl-8 max-md:pl-0"
-            />}
-            {onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
             <CommentFooter memberMessage={entry.actor_type === "member"} latest={latestCommentId === entry.id} editing={edit.editing}
               reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
-              finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
+              finalFocus={afterClose.finalFocus}
+              reactionBar={{ reactions, currentUserId, getActorName, onToggle: (emoji) => onToggleReaction(entry.id, emoji) }}
+              topicLink={onOpenTopic && topicCount > 0 && <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />}
               onOpenTopic={currentUserId && onOpenTopic && !deleted && !topicCount && (entry.actor_type === "agent" || (!topicCounts && replyCount > 0)) ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
             <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
               onConfirm={() => onDelete(entry.id)} hasReplies={replyCount > 0 || topicCount > 0} />
@@ -1813,7 +1807,7 @@ function CommentCardImpl({
         {/* Replies + reply input — rendered OUTSIDE root-section so the root
             header's sticky containing block ends with the body. Gated on `open`
             to mirror the body Panel's collapse visibility. */}
-        {onOpenTopic && topicCount > 0 && (!open || deleted) && <div className="px-4 max-md:px-3">
+        {onOpenTopic && topicCount > 0 && (!open || deleted) && <div className="flex px-4 max-md:px-3">
           <TopicReplyCount count={topicCount} onOpen={() => onOpenTopic(entry.id)} />
         </div>}
         {open && (
@@ -1849,7 +1843,7 @@ function CommentCardImpl({
                   {t(($) => $.comment.resolve.collapse)}
                 </button>
               )}
-              {showPreview && <TopicReplyCount count={replyCount} onOpen={() => onOpenTopic(entry.id)} />}
+              {showPreview && <div className="flex px-4 max-md:px-3"><TopicReplyCount count={replyCount} onOpen={() => onOpenTopic(entry.id)} /></div>}
               {/* Replies — chronological; the resolution keeps its place with a badge */}
               {renderRows()}
 
