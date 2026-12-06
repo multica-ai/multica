@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -72,7 +73,7 @@ while IFS= read -r line; do
       if [ ! -f %q ]; then
         exit 42
       fi
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"mcode-ready-session"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"mcode-ready-session","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"}]}]}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id"
@@ -204,7 +205,7 @@ func TestMcodeRejectedModelStopsBeforePrompt(t *testing.T) {
 	}
 	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
 		Cwd:   t.TempDir(),
-		Model: "bogus",
+		Model: "m:minimax:MiniMax-M4:v:bogus",
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -215,8 +216,10 @@ func TestMcodeRejectedModelStopsBeforePrompt(t *testing.T) {
 	if result.Status != "failed" {
 		t.Fatalf("result = %+v, want failed", result)
 	}
-	if !strings.Contains(result.Error, "Invalid model config value: bogus") {
-		t.Fatalf("error = %q, want the runtime's own rejection", result.Error)
+	for _, want := range []string{"m:minimax:MiniMax-M4:v:bogus", "Invalid model config value", "pick another model or clear it"} {
+		if !strings.Contains(result.Error, want) {
+			t.Fatalf("error = %q, want it to name the model, carry the runtime's rejection and say how to recover (%q missing)", result.Error, want)
+		}
 	}
 	if result.SessionID != "" {
 		t.Fatalf("session id = %q, want empty for a session that was never prompted", result.SessionID)
@@ -644,15 +647,21 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"session/new"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4 · thinking"},{"value":"m:minimax:MiniMax-M4:v:","name":"M4"},{"value":"m:minimax:MiniMax-M3:v:thinking","name":"M3 · thinking"},{"value":"m:minimax:MiniMax-M3.1-Flash:v:thinking","name":"M3.1-Flash · thinking"},{"value":"m:minimax:MiniMax-M3.1-Flash:v:","name":"M3.1-Flash"}]},{"id":"thinkingEffort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4 · thinking"},{"value":"m:minimax:MiniMax-M4:v:","name":"M4"},{"value":"m:minimax:MiniMax-M3:v:thinking","name":"M3 · thinking"},{"value":"m:custom:MiniMax-M3.1-Flash:v:","name":"M3.1-Flash"}]},{"id":"thinkingEffort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_model"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
       ;;
     *'"method":"session/set_config_option"'*)
       case "$line" in
-        *'M3.1-Flash:v:thinking'*)
+        *'MiniMax-M4:v:"'*)
           printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"Invalid model reasoning"}}}\n' "$id"
           ;;
         *'MiniMax-M3:v:thinking'*)
           printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M3:v:thinking","options":[]}]}}\n' "$id"
+          ;;
+        *'m:custom:MiniMax-M3.1-Flash:v:'*)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m:custom:MiniMax-M3.1-Flash:v:","options":[]}]}}\n' "$id"
           ;;
         *)
           printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -668,54 +677,139 @@ done
 	writeTestExecutable(t, bin, []byte(script))
 	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
 	if err != nil {
-		t.Fatalf("discoverMcodeModels: %v", err)
+		t.Fatalf("discoverMcodeModels: %v, want a complete catalog once every rejected variant is dropped", err)
 	}
 	if len(models) != 3 {
-		t.Fatalf("models = %+v, want only the three thinking variants", models)
+		t.Fatalf("models = %+v, want every variant the runtime accepts and none it refuses", models)
 	}
 	byID := map[string]Model{}
 	for _, m := range models {
 		byID[m.ID] = m
-	}
-	for _, dropped := range []string{"m:minimax:MiniMax-M4:v:", "m:minimax:MiniMax-M3.1-Flash:v:"} {
-		if _, ok := byID[dropped]; ok {
-			t.Fatalf("non-thinking variant %q must not be offered", dropped)
+		if m.Provider != "" {
+			t.Fatalf("model %q grouped under provider %q, want ungrouped", m.ID, m.Provider)
 		}
+	}
+	if _, ok := byID["m:minimax:MiniMax-M4:v:"]; ok {
+		t.Fatal("a variant the runtime refuses must not be offered")
 	}
 	current := byID["m:minimax:MiniMax-M4:v:thinking"]
 	if !current.Default || current.Thinking == nil || current.Thinking.DefaultLevel != "high" || len(current.Thinking.SupportedLevels) != 3 {
 		t.Fatalf("session model = %+v, want the advertised effort catalog", current)
 	}
-	if m := byID["m:minimax:MiniMax-M3:v:thinking"]; m.Thinking != nil {
-		t.Fatalf("model that advertises no effort option must keep a nil catalog, got %+v", m.Thinking)
-	}
-	if m := byID["m:minimax:MiniMax-M3.1-Flash:v:thinking"]; m.Thinking != nil {
-		t.Fatalf("model the runtime refuses must keep a nil catalog, got %+v", m.Thinking)
+	for _, id := range []string{"m:minimax:MiniMax-M3:v:thinking", "m:custom:MiniMax-M3.1-Flash:v:"} {
+		if m, ok := byID[id]; !ok {
+			t.Fatalf("accepted variant %q is missing from the catalog", id)
+		} else if m.Thinking != nil {
+			t.Fatalf("model %q advertises no effort option and must keep a nil catalog, got %+v", id, m.Thinking)
+		}
 	}
 	for id, want := range map[string]string{
-		"m:minimax:MiniMax-M4:v:thinking":         "M4",
-		"m:minimax:MiniMax-M3:v:thinking":         "M3",
-		"m:minimax:MiniMax-M3.1-Flash:v:thinking": "M3.1-Flash",
+		"m:minimax:MiniMax-M4:v:thinking": "M4 · thinking",
+		"m:minimax:MiniMax-M3:v:thinking": "M3 · thinking",
+		"m:custom:MiniMax-M3.1-Flash:v:":  "M3.1-Flash",
 	} {
 		if got := byID[id].Label; got != want {
-			t.Errorf("label for %s = %q, want %q without the variant suffix", id, got, want)
+			t.Errorf("label for %s = %q, want the advertised name %q", id, got, want)
 		}
 	}
 }
 
-func TestMcodeModelValueIsThinking(t *testing.T) {
+// A switch that fails without a JSON-RPC answer — a dead process, a timeout —
+// says nothing about the model, so the catalog must stay usable but flagged
+// incomplete rather than drop the entry.
+func TestMcodeDiscoveryKeepsCatalogIncompleteOnSwitchFailure(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "mcode")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"},{"value":"m:minimax:MiniMax-M3:v:thinking","name":"M3"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_model"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      exit 0
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if !errors.Is(err, errACPEffortDiscoveryIncomplete) {
+		t.Fatalf("err = %v, want errACPEffortDiscoveryIncomplete", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want both advertised entries kept", models)
+	}
+}
+
+func TestMcodeDiscoveryWaitsForSessionStartup(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPReadyAfterInitialize(t, 50*time.Millisecond)
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if err != nil {
+		t.Fatalf("discoverMcodeModels: %v", err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("models = %+v, want discovery to wait for the session startup the execution path waits for", models)
+	}
+}
+
+// A model id from another runtime was never a choice for MCode — an agent moved
+// here, or a stale manual entry — so the run continues on the CLI default
+// instead of failing on a value the member cannot have meant.
+func TestMcodeForeignModelUsesCLIDefault(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile, _ := writeFakeMcodeACP(t, false)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:   t.TempDir(),
+		Model: "claude-opus-5",
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v, want the run to continue on the CLI default", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	if strings.Contains(string(requests), `"method":"session/set_config_option"`) {
+		t.Fatalf("a foreign model id must not be sent to MCode:\n%s", requests)
+	}
+}
+
+func TestLooksLikeMcodeModelID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		id   string
 		want bool
 	}{
 		{"m:minimax:MiniMax-M4:v:thinking", true},
-		{"m:minimax:MiniMax-M4:v:", false},
-		{"m:custom_provider%3Aopenai-codex:gpt-6.1-sol:v:thinking", true},
-		{"m:minimax:MiniMax-M3:u", true},
+		{"m:minimax:MiniMax-M4:v:", true},
+		{"m:custom_provider%3Aminimax-coding:MiniMax-M3:v:thinking", true},
+		{"claude-opus-5", false},
+		{"gpt-5.6-sol", false},
+		{"multica-anthropic/claude/claude-opus-5", false},
 	} {
-		if got := mcodeModelValueIsThinking(tc.id); got != tc.want {
-			t.Errorf("mcodeModelValueIsThinking(%q) = %v, want %v", tc.id, got, tc.want)
+		if got := looksLikeMcodeModelID(tc.id); got != tc.want {
+			t.Errorf("looksLikeMcodeModelID(%q) = %v, want %v", tc.id, got, tc.want)
 		}
 	}
 }

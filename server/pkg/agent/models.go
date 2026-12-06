@@ -787,15 +787,18 @@ func discoverTraecliModels(ctx context.Context, runtimeCmd Command) ([]Model, er
 }
 
 // discoverMcodeModels spins up a throwaway `mcode acp` process and reads the
-// catalog MCode advertises as the `model` config option in session/new.
+// catalog MCode advertises as the `model` config option in session/new. MCode
+// dispatches no session/set_model, so the shared probe switches models through
+// that config option, and a variant MCode refuses is left out of the catalog.
 func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
 	models, err := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
-		defaultBin:   "mcode",
-		clientName:   "multica-model-discovery",
-		tmpdirPrefix: "multica-mcode-discovery-",
-		parseModels:  parseMcodeModels,
-		annotate:     annotateACPThinkingForSessionModel,
-		enrich:       probeMcodeModelEffort,
+		defaultBin:          "mcode",
+		clientName:          "multica-model-discovery",
+		tmpdirPrefix:        "multica-mcode-discovery-",
+		annotate:            annotateACPThinkingForSessionModel,
+		probeModelEffort:    true,
+		pruneRejectedModels: true,
+		waitForSessionStart: mcodeWaitForSessionStartup,
 	})
 	// MCode ids are composite (`m:<provider>:<model>:v:<variant>`), so the
 	// shared parser's `provider:` prefix read would group every entry under
@@ -804,62 +807,6 @@ func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, erro
 		models[i].Provider = ""
 	}
 	return models, err
-}
-
-// probeMcodeModelEffort reads each non-default model's own effort catalog by
-// switching the throwaway session's `model` config option. MCode has no
-// session/set_model, so the shared probeACPModelEffort cannot reach it. A
-// variant the runtime refuses, or one that advertises no effort option, keeps a
-// nil catalog rather than borrowing a sibling's levels.
-func probeMcodeModelEffort(ctx context.Context, request acpRequestFn, models []Model, sessionResult json.RawMessage) {
-	sessionID := extractACPSessionID(sessionResult)
-	if sessionID == "" || !hasACPConfigOptions(sessionResult) {
-		return
-	}
-	for i := range models {
-		if models[i].Default || ctx.Err() != nil {
-			continue
-		}
-		switched, err := request(ctx, "session/set_config_option", map[string]any{
-			"sessionId": sessionID,
-			"configId":  "model",
-			"value":     models[i].ID,
-		})
-		if err != nil {
-			continue
-		}
-		models[i].Thinking = acpModelThinking(switched)
-	}
-}
-
-// parseMcodeModels drops the non-thinking variant MCode advertises for every
-// model. Its config value is `m:<provider>:<model>:v:<variant>` with an
-// empty variant for the non-thinking one, which MCode rejects outright for the
-// models whose thinking config forces thinking on; reasoning is driven through
-// the thinkingEffort option instead, so only thinking variants are offered.
-func parseMcodeModels(raw json.RawMessage) ([]Model, error) {
-	advertised := parseACPSessionNewModels(raw)
-	if advertised == nil {
-		return nil, nil
-	}
-	models := make([]Model, 0, len(advertised))
-	for _, model := range advertised {
-		if mcodeModelValueIsThinking(model.ID) {
-			// Only thinking variants are offered, so the variant suffix MCode
-			// appends to its display name carries no information.
-			model.Label = strings.TrimSuffix(model.Label, " · thinking")
-			models = append(models, model)
-		}
-	}
-	return models, nil
-}
-
-// mcodeModelValueIsThinking reports whether a MCode model config value carries
-// a variant. Provider and model ids are percent-encoded, so the colons that
-// separate the segments are unambiguous.
-func mcodeModelValueIsThinking(id string) bool {
-	parts := strings.Split(id, ":")
-	return len(parts) < 5 || parts[3] != "v" || parts[4] != ""
 }
 
 // cursorStaticModels is a minimal fallback used when
@@ -2254,6 +2201,15 @@ type acpDiscoveryProvider struct {
 	// probeModelEffort switches the throwaway session onto each non-current
 	// model to read that model's own effort catalog; see probeACPModelEffort.
 	probeModelEffort bool
+	// pruneRejectedModels drops the models the runtime refuses to switch to,
+	// so a provider that advertises unusable variants offers only what it
+	// accepts. Off by default: a refusal then only leaves that model's effort
+	// catalog unknown, which is what the incomplete flag is for.
+	pruneRejectedModels bool
+	// waitForSessionStart runs after initialize and before session/new, for a
+	// runtime that is not ready to open a session the moment it has answered
+	// initialize (mcode, #7516).
+	waitForSessionStart func(context.Context) error
 	// timeout bounds the whole handshake — spawn, initialize, session/new.
 	// Zero means acpDiscoveryDefaultTimeout.
 	//
@@ -2462,6 +2418,12 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}
 	}
 
+	if p.waitForSessionStart != nil {
+		if err := p.waitForSessionStart(runCtx); err != nil {
+			return fail("session startup wait", err)
+		}
+	}
+
 	sessionResult, err := requestACP("session/new", map[string]any{
 		"cwd":        tmp,
 		"mcpServers": []any{},
@@ -2505,21 +2467,31 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}, models, sessionResult)
 	}
 	if p.probeModelEffort {
-		probeIncomplete := false
-		probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
-			result, err := requestACP(method, params)
-			if err != nil {
-				probeIncomplete = true
-			}
-			return result, err
+		rejected, incomplete := probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
+			return requestACP(method, params)
 		}, sessionResult, models)
 		if err := ctx.Err(); err != nil {
 			return fail("per-model effort discovery", err)
 		}
+		if p.pruneRejectedModels && len(rejected) > 0 {
+			drop := make(map[string]bool, len(rejected))
+			for _, id := range rejected {
+				drop[id] = true
+			}
+			kept := make([]Model, 0, len(models))
+			for _, model := range models {
+				if !drop[model.ID] {
+					kept = append(kept, model)
+				}
+			}
+			models = kept
+		} else if len(rejected) > 0 {
+			incomplete = true
+		}
 		// Effort metadata is optional: a rejected or slow model switch must
 		// not discard the catalog or claim unknown capabilities are absent.
 		// Unprobed models keep nil Thinking; confirmed metadata survives.
-		if probeIncomplete || runCtx.Err() != nil {
+		if incomplete || runCtx.Err() != nil {
 			return models, errACPEffortDiscoveryIncomplete
 		}
 	}

@@ -311,9 +311,12 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// effort option depends on the model, so the switch response is what
 		// describes the session from here on.
 		stateIsCurrent := true
-		if opts.Model != "" {
-			// Fail rather than prompt on the runtime's own default: the member
-			// picked a model, and a silent fallback runs one nobody chose.
+		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
+			// A model id from another runtime was never a choice for MCode — an
+			// agent moved here, or a stale manual entry — so the session keeps
+			// the CLI default instead of failing on a value nobody meant here.
+			b.cfg.Logger.Warn("mcode ignoring a model id that is not a MCode model value; using the CLI default", "model", opts.Model)
+		} else if opts.Model != "" {
 			switched, err := c.request(runCtx, "session/set_config_option", map[string]any{
 				"sessionId": sessionID,
 				"configId":  "model",
@@ -321,6 +324,11 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			})
 			if err != nil {
 				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/set_config_option", err)
+				if finalStatus == "failed" {
+					// The member picked this model, so name it and say how to
+					// recover rather than surfacing a raw RPC error.
+					finalError = fmt.Sprintf("mcode rejected model %q: %v; pick another model or clear it to use the CLI default", opts.Model, err)
+				}
 				if setupFailureWithholdsSessionID(opts) {
 					sessionID = ""
 				}
@@ -394,6 +402,13 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}()
 
 	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+}
+
+// looksLikeMcodeModelID reports whether a model string can be a MCode model
+// config value. Those are `m:<provider>:<model>:v:<variant>`; anything else
+// belongs to another runtime.
+func looksLikeMcodeModelID(model string) bool {
+	return strings.HasPrefix(model, "m:")
 }
 
 func mcodeLoadSessionSupported(result json.RawMessage) bool {
