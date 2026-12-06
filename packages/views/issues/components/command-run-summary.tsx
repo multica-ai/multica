@@ -18,27 +18,23 @@ function record(value: unknown): value is Record<string, unknown> {
 
 // Cursor stores the typed shell result envelope, including its exit code.
 // Other providers can return arbitrary stdout, including JSON written by a command.
-function commandResult(step: TraceCallStep, active: boolean, cancelled: boolean): { outcome: Outcome; output: string } {
-  if (!step.result) return { outcome: cancelled ? "interrupted" : active ? "pending" : "unknown", output: "" };
+function commandOutcome(step: TraceCallStep, active: boolean, cancelled: boolean): Outcome {
+  if (!step.result) return cancelled ? "interrupted" : active ? "pending" : "unknown";
+  if (step.tool !== "shell") return "unknown";
   const output = unwrapToolOutput(step.result.output ?? "");
-  if (step.tool === "shell" && output.trimStart().startsWith("{")) {
+  if (output.trimStart().startsWith("{")) {
     try {
       const envelope: unknown = JSON.parse(output);
       if (record(envelope) && envelope.isBackground !== true) {
         const result = envelope.success;
         if (record(result) && Number.isInteger(result.exitCode)) {
-          const body = result.interleavedOutput || result.stderr || result.stdout;
-          return { outcome: result.exitCode === 0 && !result.signal ? "success" : "failed", output: typeof body === "string" ? body : "" };
+          return result.exitCode === 0 && !result.signal ? "success" : "failed";
         }
-        if (record(envelope.failure)) return { outcome: "failed", output };
+        if (record(envelope.failure)) return "failed";
       }
     } catch { /* Older and truncated records may only have plain output. */ }
   }
-  return { outcome: "unknown", output };
-}
-
-function lastOutputLine(output: string) {
-  return output.trimEnd().split(/[\r\n]/).at(-1)?.trim() ?? "";
+  return "unknown";
 }
 
 export function CommandRunSummary({ steps, active, trailing, cancelled, now, formatText }: {
@@ -56,14 +52,12 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
     const input = step.call?.input;
     const key = commandInputKey(input);
     const command = key ? input?.[key] : step.tool;
-    return { step, command: redactSecrets(formatText(String(command))), ...commandResult(step, active, cancelled) };
+    return { step, command: redactSecrets(formatText(String(command))), outcome: commandOutcome(step, active, cancelled) };
   }), [steps, active, cancelled, formatText]);
   const counts = { success: 0, failed: 0, interrupted: 0, unknown: 0, pending: 0 };
   for (const row of rows) counts[row.outcome]++;
   const live = active && (trailing || counts.pending > 0);
   const latest = rows[rows.length - 1]!;
-  const preview = live ? latest.command : "";
-  const tail = live ? lastOutputLine(redactSecrets(formatText(latest.output))) : "";
   const elapsed = live && latest.outcome === "pending" && latest.step.startedAt ? formatDuration(latest.step.startedAt, now) : "";
   const totals = [
     !live && t(($) => $.inline_run.command_success, { n: counts.success }),
@@ -83,9 +77,8 @@ export function CommandRunSummary({ steps, active, trailing, cancelled, now, for
         {live ? t(($) => $.inline_run.commands_running, { n: rows.length }) : t(($) => $.inline_run.commands, { count: rows.length })}
       </span>
       {totals && <span title={totals} className="min-w-0 truncate text-caption tabular-nums">· {totals}</span>}
-      {live && <span className="flex min-w-0 flex-1 gap-1.5 overflow-hidden font-mono text-caption" title={[preview, tail].filter(Boolean).join(" › ")}>
-        <span className="min-w-0 truncate">{preview}</span>
-        {tail && <span className="min-w-0 truncate">› {tail}</span>}
+      {live && <span className="min-w-0 flex-1 truncate font-mono text-caption" title={latest.command}>
+        {latest.command}
       </span>}
       {elapsed && <span className="shrink-0 text-caption tabular-nums">{elapsed}</span>}
       <ChevronRight aria-hidden className={cn("size-3 shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100", open && "rotate-90 opacity-100")} />
