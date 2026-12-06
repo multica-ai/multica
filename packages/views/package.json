@@ -124,6 +124,7 @@
     "@tiptap/extension-table-row": "3.31.3",
     "@tiptap/extension-text": "3.31.3",
     "@tiptap/extension-typography": "3.31.3",
+    "@tiptap/extensions": "3.31.3",
     "@tiptap/markdown": "3.31.3",
     "@tiptap/pm": "3.31.3",
     "@tiptap/react": "3.31.3",
