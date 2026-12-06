@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,56 @@ func (p *claudeProcess) dispatch(deliver func(*claudeTurn)) {
 	if p.activeTurn != nil {
 		deliver(p.activeTurn)
 	}
+}
+
+// dispatchMessage routes one parsed stdout event. The call runs under turnMu
+// like dispatch, so a detach (setActiveTurn(nil)) can only happen before the
+// handler starts or after it ends — never between — and a late event cannot
+// reach a turn whose channels the run has already closed. Events for the
+// active turn go to it; hook callbacks that arrive after the turn ended — a
+// supplement replay aimed at a process already parked in the warm pool — get
+// an immediate reply instead of the silent drop that left the CLI waiting out
+// its 30-second callback timeout (GH #11810). The handlers never block and
+// never take turnMu; the orphan reply writes stdin from its own goroutine.
+func (p *claudeProcess) dispatchMessage(msg claudeSDKMessage) {
+	p.turnMu.Lock()
+	defer p.turnMu.Unlock()
+	if p.activeTurn != nil {
+		p.activeTurn.handleMessage(msg)
+		return
+	}
+	p.replyOrphanHook(msg)
+}
+
+// replyOrphanHook answers a hook callback addressed to a turn that no longer
+// exists. A UserPromptSubmit prompt is blocked explicitly — it belongs to no
+// run and the CLI must give up at once; other events get the empty (allow,
+// no context) response. The write goes to a goroutine: the parked CLI is
+// reading stdin (it is waiting on this reply), but a process being Closed
+// must not stall stdout draining.
+func (p *claudeProcess) replyOrphanHook(msg claudeSDKMessage) {
+	input, callbackID, ok := parseClaudeHookCallback(msg)
+	if !ok {
+		return
+	}
+	owned := slices.Contains(claudeSupplementEvents, input.Event) &&
+		callbackID == claudeSupplementCallbackPrefix+input.Event
+	if !owned {
+		return
+	}
+	reply := claudeEmptyHookReply(msg.RequestID)
+	if input.Event == "UserPromptSubmit" {
+		reply = claudeBlockOrphanPromptReply(msg.RequestID)
+	}
+	p.logger.Warn("claude hook callback arrived after the turn ended; answering immediately",
+		"hook_event", input.Event,
+		"tool", input.ToolName,
+	)
+	go func() {
+		if err := reply(p.inputWriter); err != nil {
+			p.logger.Debug("claude orphan hook reply failed", "hook_event", input.Event, "error", err)
+		}
+	}()
 }
 
 func (p *claudeProcess) getErrors() (scanErr, exitErr error) {
@@ -306,7 +357,7 @@ func (p *claudeProcess) readStdout() {
 			p.dispatch((*claudeTurn).noteInvalidEvent)
 			continue
 		}
-		p.dispatch(func(turn *claudeTurn) { turn.handleMessage(msg) })
+		p.dispatchMessage(msg)
 	}
 	scanErr := scanner.Err()
 	if scanErr != nil {
