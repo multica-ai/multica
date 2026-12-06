@@ -625,6 +625,7 @@ type MemberWithUserResponse struct {
 	Name        string  `json:"name"`
 	Email       string  `json:"email"`
 	AvatarURL   *string `json:"avatar_url"`
+	TotpEnabled bool    `json:"totp_enabled"`
 	// ProjectIDs lists a guest's projects. Omitted for other roles, and for
 	// guests when a guest is asking.
 	ProjectIDs []string `json:"project_ids,omitempty"`
@@ -700,6 +701,9 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 			Name:        m.UserName,
 			Email:       m.UserEmail,
 			AvatarURL:   h.resolveAvatarURLPtr(textToPtr(m.UserAvatarUrl)),
+			// Whether a member has an authenticator is a security detail of
+			// the account, kept from guests like everyone's project grants.
+			TotpEnabled: m.UserTotpEnabled && !requesterIsGuest,
 		}
 		if guest && !requesterIsGuest {
 			item.ProjectIDs = visibleProjectIDs(requesterHidden, guestProjects[m.UserID.Bytes])
@@ -727,6 +731,7 @@ func (h *Handler) memberWithUserResponse(member db.Member, user db.User) MemberW
 		Name:        user.Name,
 		Email:       user.Email,
 		AvatarURL:   h.resolveAvatarURLPtr(textToPtr(user.AvatarUrl)),
+		TotpEnabled: user.TotpEnabledAt.Valid,
 	}
 }
 
