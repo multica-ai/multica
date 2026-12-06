@@ -47,6 +47,8 @@
     "save_failed": "儲存失敗 · 重試",
     "retry": "重試",
     "conflict": "{{name}} 已更新文件。草稿已保留，重新載入後繼續編輯。",
+    "too_long": "文件最多 {{max}} 個字元，目前 {{actual}} 個。縮短之前，修改不會儲存。",
+    "too_long_uncounted": "文件最多 {{max}} 個字元。縮短之前，修改不會儲存。",
     "reload": "載入最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未儲存的修改",
