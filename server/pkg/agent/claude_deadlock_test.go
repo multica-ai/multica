@@ -85,6 +85,12 @@ func TestMain(m *testing.M) {
 	case "async_launched_tool_result":
 		runFakeClaudeAsyncLaunchedToolResult()
 		os.Exit(0)
+	case "empty_result_no_turn":
+		runFakeClaudeEmptyResultNoTurn()
+		os.Exit(0)
+	case "hook_blocked_resume":
+		runFakeClaudeHookBlockedResume()
+		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown CLAUDE_FAKE_MODE: %q\n", mode)
 		os.Exit(2)
@@ -111,6 +117,7 @@ func runFakeClaudeStartupStdoutBurst() {
 	if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
 		os.Exit(13)
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-deadlock","result":"done"}`)
 }
 
@@ -183,6 +190,7 @@ func runFakeClaudeBackgroundControlRequest() {
 	}
 
 	fmt.Println(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bg","content":"foreground completed"}]}}`)
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done after foreground rewrite"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-background-control","result":"done after foreground rewrite"}`)
 }
 
@@ -195,6 +203,152 @@ func runFakeClaudeAsyncLaunchedToolResult() {
 	fmt.Println(`{"type":"system","session_id":"sess-async-launched"}`)
 	fmt.Println(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-async","content":{"status":"async_launched","message":"background task launched"}}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-async-launched","result":"parent turn completed early"}`)
+}
+
+// runFakeClaudeEmptyResultNoTurn reproduces the GH #11810 shape: a resume
+// whose prompt submission died at the UserPromptSubmit hook. The CLI never
+// starts a turn — zero assistant events, zero tool uses — then emits a clean
+// empty result and exits 0.
+func runFakeClaudeEmptyResultNoTurn() {
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.ReadString('\n'); err != nil {
+		fmt.Fprintf(os.Stderr, "read prompt: %v\n", err)
+		os.Exit(51)
+	}
+	fmt.Println(`{"type":"system","session_id":"sess-empty-result"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-empty-result","result":""}`)
+}
+
+// runFakeClaudeHookBlockedResume reproduces the non-empty diagnostics variant
+// of the same failure: a resume whose prompt submission is rejected by a
+// failing UserPromptSubmit hook. The CLI never starts a turn (zero assistant
+// events, zero tool uses) but emits a NON-EMPTY diagnostics result —
+// "UserPromptSubmit operation blocked by hook" plus prose — and exits 0.
+// Reporting completed ships CLI diagnostics as the task's output.
+func runFakeClaudeHookBlockedResume() {
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.ReadString('\n'); err != nil {
+		fmt.Fprintf(os.Stderr, "read prompt: %v\n", err)
+		os.Exit(81)
+	}
+	fmt.Println(`{"type":"system","session_id":"sess-hook-blocked"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-hook-blocked","result":"UserPromptSubmit operation blocked by hook: hook command exited with code 2 after printing HOOK_BLOCK_TEST_MARKER to stderr. The queued prompt was not delivered to the model (promptKept=false); no turn was started for this session."}`)
+}
+
+// TestClaudeExecuteFailsEmptyResultWithoutTurn pins the GH #11810 fix:
+// a result event the model never earned — zero assistant events, zero tool
+// uses, empty result text, exit 0 — must NOT report completed. On a resume
+// whose prompt died at the UserPromptSubmit hook this shape previously
+// completed silently, and the user's message was never seen by the model.
+// The failure must carry a clue naming the dropped prompt.
+func TestClaudeExecuteFailsEmptyResultWithoutTurn(t *testing.T) {
+	t.Parallel()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	backend, err := New("claude", Config{
+		ExecutablePath: self,
+		Env:            map[string]string{"CLAUDE_FAKE_MODE": "empty_result_no_turn", "IS_SANDBOX": "1"},
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("new claude backend: %v", err)
+	}
+
+	const prompt = "有结论了吗 — the user is asking whether the research finished"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, prompt, ExecOptions{Timeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("execute returned error: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "failed" {
+			t.Fatalf("expected status=failed for a result the turn never started, got %q (output=%q, error=%q)", result.Status, result.Output, result.Error)
+		}
+		if result.Output != "" {
+			t.Fatalf("expected empty output for a failed run, got %q", result.Output)
+		}
+		if !strings.Contains(result.Error, "without the model ever starting a turn") {
+			t.Fatalf("expected the error to name the never-started turn, got %q", result.Error)
+		}
+		if !strings.Contains(result.Error, "有结论了吗") {
+			t.Fatalf("expected the error to carry the dropped-prompt clue, got %q", result.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for result — claude backend did not finish the empty-result run")
+	}
+}
+
+// TestClaudeExecuteFailsHookBlockedResume pins the non-empty diagnostics
+// variant: a resume whose UserPromptSubmit hook rejected the prompt ends with
+// a full diagnostics result and zero model activity. The result text is CLI
+// diagnostics, not a model answer — reporting completed shipped those
+// diagnostics as the task's output (output must clear and the failure must
+// carry both the diagnostics and the dropped prompt as clues).
+func TestClaudeExecuteFailsHookBlockedResume(t *testing.T) {
+	t.Parallel()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	backend, err := New("claude", Config{
+		ExecutablePath: self,
+		Env:            map[string]string{"CLAUDE_FAKE_MODE": "hook_blocked_resume", "IS_SANDBOX": "1"},
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("new claude backend: %v", err)
+	}
+
+	const prompt = "有结论了吗 — asking whether the research finished"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, prompt, ExecOptions{Timeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("execute returned error: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "failed" {
+			t.Fatalf("expected status=failed for a hook-blocked resume, got %q (output=%q)", result.Status, result.Output)
+		}
+		if result.Output != "" {
+			t.Fatalf("CLI diagnostics must not ship as the output of a failed run, got %q", result.Output)
+		}
+		if !strings.Contains(result.Error, "UserPromptSubmit operation blocked by hook") {
+			t.Fatalf("expected the CLI diagnostics in the error, got %q", result.Error)
+		}
+		if !strings.Contains(result.Error, "有结论了吗") {
+			t.Fatalf("expected the dropped-prompt clue in the error, got %q", result.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for result — claude backend did not finish the hook-blocked run")
+	}
 }
 
 // TestClaudeExecuteDoesNotDeadlockOnStartupStdoutBurst verifies that the
