@@ -284,7 +284,6 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
 	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
-	b.WriteString(issueSearchCommandLine)
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
@@ -350,12 +349,7 @@ const cancelledIssueReferenceRule = "A cancelled issue is abandoned work: do not
 // issueReferenceRule rides in ## Mentions rather than ## Available Commands:
 // Antigravity loads the command reference only on demand, so a rule there
 // never reaches its always-on rules (MUL-10466).
-const issueReferenceRule = "Before citing an issue as related or earlier work, find it by topic with `multica issue search <query>` and check its `status`. " + cancelledIssueReferenceRule + "\n\n"
-
-// issueSearchCommandLine says when to search rather than list: without it the
-// brief taught no topic lookup, so agents paged through `issue list` and
-// picked up cancelled issues as related work.
-const issueSearchCommandLine = "- `multica issue search <query> [--include-closed] [--project <id>] --output json` — find issues by topic in titles, descriptions and comments. Use it before creating an issue, to check that one does not already exist, and when looking for related or earlier work; use `issue list` to filter by status, assignee or project. Search leaves out done and cancelled issues unless you pass `--include-closed`; `issue list` hides cancelled ones unless you pass `--include-closed` or `--status`.\n"
+const issueReferenceRule = "Before citing an issue as related or earlier work, check its `status`. " + cancelledIssueReferenceRule + "\n\n"
 
 // briefStatusCategoryOrder groups the briefing catalog by internal lifecycle,
 // matching ListIssueStatusEntries. User-facing columns still use status keys.

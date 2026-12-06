@@ -74,10 +74,8 @@ Custom statuses do not inherit built-in automation behavior. For status side
 effects and API field meanings, read `references/issues.md`.
 
 **Search by topic, list by filter, and treat cancelled issues as abandoned.**
-`issue search <query>` matches titles, descriptions and comments: use it before
-creating an issue, to check that one does not already exist, and when looking
-for related or earlier work. It leaves out done and cancelled issues unless you
-pass `--include-closed`. `issue list` filters by status, assignee, project and
+`issue search <query>` matches titles, descriptions and comments, and leaves out
+done and cancelled issues unless you pass `--include-closed`. `issue list` filters by status, assignee, project and
 properties, and hides cancelled issues (and custom closed statuses) unless you
 pass `--include-closed` or name them with `--status`. Never cite a cancelled
 issue as live, related or delivered work; when you mention one, as a duplicate

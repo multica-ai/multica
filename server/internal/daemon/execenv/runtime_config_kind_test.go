@@ -76,11 +76,11 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
-// TestBuildMetaSkillContentTeachesIssueSearch pins that every brief that can
-// cite an issue says to search by topic and how to treat cancelled issues, in
-// a rules segment: Antigravity writes those as always-on rule files and loads
-// the Available Commands reference only on demand.
-func TestBuildMetaSkillContentTeachesIssueSearch(t *testing.T) {
+// TestBuildMetaSkillContentCancelledIssueRule pins that every brief that can
+// cite an issue says how to treat cancelled issues, in a rules segment:
+// Antigravity writes those as always-on rule files and loads the Available
+// Commands reference only on demand.
+func TestBuildMetaSkillContentCancelledIssueRule(t *testing.T) {
 	t.Parallel()
 
 	fixtures := map[string]TaskContextForEnv{
@@ -96,10 +96,8 @@ func TestBuildMetaSkillContentTeachesIssueSearch(t *testing.T) {
 				rules.WriteString(segment.text)
 			}
 		}
-		for _, want := range []string{"`multica issue search <query>", cancelledIssueReferenceRule} {
-			if !strings.Contains(rules.String(), want) {
-				t.Errorf("%s brief rules segments are missing %q\n---\n%s", name, want, rules.String())
-			}
+		if !strings.Contains(rules.String(), cancelledIssueReferenceRule) {
+			t.Errorf("%s brief rules segments are missing the cancelled-issue rule\n---\n%s", name, rules.String())
 		}
 	}
 }
