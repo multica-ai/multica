@@ -803,7 +803,6 @@
     "recipient_state_queued": "En cola",
     "recipient_count_one": "{{count}} agente recibirá esto",
     "recipient_count_other": "{{count}} agentes recibirán esto",
-    "steer_attachment_notice": "Solo se puede añadir texto a una ejecución activa; los mensajes con archivos se atienden cuando termine.",
     "restart_send": "Detener y enviar",
     "restart_failed": "No se ha podido detener la ejecución actual. Tu mensaje no se envió.",
     "reply_action": "Responder",
