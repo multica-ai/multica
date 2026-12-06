@@ -66,7 +66,15 @@ var docGetCmd = &cobra.Command{
 var docCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a doc",
-	RunE:  runDocCreate,
+	Long: "Create a new document in the workspace knowledge base (SSOT).\n\n" +
+		"Workspace docs hold enduring team references people come back to — runbooks, policies, " +
+		"templates, or living docs a workflow reads by ID. Do not create a doc as a default home for " +
+		"task-scoped research reports, analyses, drafts, or checklists; deliver those on the issue " +
+		"with `multica issue comment add --attachment <name>.md` instead.\n\n" +
+		"Only create a doc when explicitly asked. Check `multica doc list` or `multica doc search` " +
+		"first so you do not duplicate an existing doc, and pass --folder when an appropriate folder " +
+		"exists rather than leaving it at the top level.",
+	RunE: runDocCreate,
 }
 
 var docUpdateCmd = &cobra.Command{
@@ -169,7 +177,9 @@ var docFolderListCmd = &cobra.Command{
 var docFolderCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a doc folder",
-	RunE:  runDocFolderCreate,
+	Long: "Create a folder in the workspace knowledge base.\n\n" +
+		"Check `multica doc folder list` first, and only create a new folder when explicitly asked.",
+	RunE: runDocFolderCreate,
 }
 
 var docFolderUpdateCmd = &cobra.Command{
