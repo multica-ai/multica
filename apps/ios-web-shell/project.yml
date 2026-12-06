@@ -1,0 +1,34 @@
+name: MulticaWeb
+settings:
+  base:
+    # Override on the command line or in Xcode for a self-hosted server.
+    MULTICA_SERVER_URL: https://multica.ai/login
+    MULTICA_BUNDLE_ID: ai.multica.webshell
+options:
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  MulticaWeb:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MULTICA_BUNDLE_ID)
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "6.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Multica Web
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: Take a photo to attach it to an issue or message.
+        NSMicrophoneUsageDescription: Record audio to attach it to an issue or message.
+        MulticaServerURL: $(MULTICA_SERVER_URL)
