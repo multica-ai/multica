@@ -51,6 +51,7 @@ interface ReplyInputHandle {
 }
 
 interface ReplyInputProps {
+  initiallyActive?: boolean;
   hideIdleShell?: boolean;
   handleRef?: Ref<ReplyInputHandle>;
   issueId: string;
@@ -81,6 +82,7 @@ const NEVER_STEER_BY_DEFAULT = () => false;
 // ReplyInput
 
 function ReplyInput({
+  initiallyActive = false,
   hideIdleShell,
   handleRef,
   issueId,
@@ -152,7 +154,7 @@ function ReplyInput({
   // into a live editor when the card remounts, an untouched box folds back
   // to the shell.
   const lazy = useLazyEditor({
-    initialActive:
+    initialActive: initiallyActive ||
       !!initialDraft?.trim() ||
       (draftKey ? useCommentDraftStore.getState().getUploads(draftKey).length > 0 : false),
     editorRef,

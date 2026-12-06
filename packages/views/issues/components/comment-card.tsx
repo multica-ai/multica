@@ -122,6 +122,7 @@ function StickyHeaderShell({
 // Types
 
 interface CommentCardProps {
+  onOpenTopic?: (commentId: string) => void;
   latestCommentId?: string;
   issueId: string;
   replyScrollParent?: HTMLElement | null;
@@ -796,7 +797,7 @@ function PinnedMarker({ entry }: { entry: TimelineEntry }) {
   );
 }
 
-function CommentFooter({ latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onReply, onAttach }: {
+function CommentFooter({ latest, editing, reactionOpen, setReactionOpen, rowMenu, menuGroups, finalFocus, onReact, onOpenTopic, hasReplies, onAttach }: {
   latest: boolean;
   editing: boolean;
   reactionOpen: boolean;
@@ -805,15 +806,16 @@ function CommentFooter({ latest, editing, reactionOpen, setReactionOpen, rowMenu
   menuGroups: ReturnType<typeof useCommentMenuGroups>;
   finalFocus: ReturnType<typeof useAfterMenuClose>["finalFocus"];
   onReact: (emoji: string) => void;
-  onReply?: () => void;
+  onOpenTopic?: () => void;
+  hasReplies: boolean;
   onAttach?: (file: File) => void;
 }) {
   const { t } = useT("issues");
   return <div data-comment-actions data-comment-footer data-latest={latest || undefined} className="mt-1 flex min-h-7 items-center gap-0.5">
-    {onReply && !editing && <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={onReply}>
-      <CornerUpLeft aria-hidden />{t(($) => $.comment.reply_action)}
+    {onOpenTopic && !editing && <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={onOpenTopic}>
+      <MessageSquare aria-hidden />{hasReplies ? t(($) => $.comment.open_topic) : t(($) => $.comment.start_topic)}
     </Button>}
-    {onReply && !editing && <span aria-hidden className="mx-1 h-3 w-px bg-border" />}
+    {onOpenTopic && !editing && <span aria-hidden className="mx-1 h-3 w-px bg-border" />}
     {!editing && <QuickEmojiPicker
       onSelect={(emoji) => onReact(emoji)}
       ariaLabel={t(($) => $.comment.add_reaction)}
@@ -880,7 +882,9 @@ function CommentRow({
   pinLimitReached,
   onCopyLink,
   onFocusReply,
+  onOpenTopic,
 }: {
+  onOpenTopic?: (commentId: string) => void;
   latestCommentId?: string;
   onAttach?: (file: File) => void;
   runHeader?: ReactNode;
@@ -1135,7 +1139,7 @@ function CommentRow({
         <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
           reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
           finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-          onReply={onFocusReply} onAttach={onAttach} />
+          onOpenTopic={currentUserId && onOpenTopic ? () => onOpenTopic(entry.id) : undefined} hasReplies={hasReplies} onAttach={onAttach} />
         <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
           onConfirm={() => onDelete(entry.id)} hasReplies={hasReplies} />
       </div>
@@ -1161,6 +1165,7 @@ function ReplyToQuote({ entry, onJump }: { entry: TimelineEntry; onJump?: (comme
 }
 
 type AgentRunCommentProps = {
+  hasReplies?: boolean;
   onFocusReply?: () => void;
   onAttach?: (file: File) => void;
   run: CommentRun;
@@ -1198,7 +1203,7 @@ function agentRunCommentPropsEqual(prev: AgentRunCommentProps, next: AgentRunCom
 /** A run without a persisted reply still belongs to the agent, never its trigger author. */
 export const AgentRunComment = memo(AgentRunCommentImpl, agentRunCommentPropsEqual);
 
-function AgentRunCommentImpl({ onFocusReply, onAttach, run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false }: AgentRunCommentProps) {
+function AgentRunCommentImpl({ hasReplies, onFocusReply, onAttach, run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false }: AgentRunCommentProps) {
   const viewState = useInlineCommentRunState();
   const replyEntry = commentProps?.entry;
   // A deleted reply renders nothing in a run slot either (see CommentRow), so
@@ -1226,7 +1231,7 @@ function AgentRunCommentImpl({ onFocusReply, onAttach, run, standalone = false, 
       {commentProps && reply ? standalone ? (
         <CommentCard {...commentProps} runs={commentProps.runs ?? [run]} runViewState={viewState} />
       ) : (
-        <CommentRow {...commentProps} onFocusReply={onFocusReply} onAttach={onAttach}
+        <CommentRow {...commentProps} hasReplies={hasReplies} onFocusReply={onFocusReply} onAttach={onAttach}
           isHighlighted={commentProps.highlightedCommentId === reply?.id}
           isResolution={!!reply?.resolved_at}
           replyTo={replyTo}
@@ -1249,6 +1254,7 @@ function AgentRunCommentImpl({ onFocusReply, onAttach, run, standalone = false, 
 // Provenance still lives on `quick_action_id`; it is data, not decoration.
 
 function CommentCardImpl({
+  onOpenTopic,
   latestCommentId,
   issueId,
   replyScrollParent,
@@ -1409,11 +1415,11 @@ function CommentCardImpl({
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
   const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false) => "run" in row ? (
-    <AgentRunComment onFocusReply={currentUserId ? focusReply : undefined} onAttach={currentUserId ? attachReply : undefined} key={row.run.task.id} run={row.run} managedAnchor={managedAnchor} entering={enteringRunIds?.has(row.run.task.id)}
+    <AgentRunComment hasReplies={!!row.reply && repliedToIds.has(row.reply.id)} onFocusReply={currentUserId ? focusReply : undefined} onAttach={currentUserId ? attachReply : undefined} key={row.run.task.id} run={row.run} managedAnchor={managedAnchor} entering={enteringRunIds?.has(row.run.task.id)}
       highlightedId={highlightedCommentId}
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
-        latestCommentId, issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
+        onOpenTopic, latestCommentId, issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
         onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, pinLimitReached, onCopyLink, highlightedCommentId, enteringRunIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor);
@@ -1433,7 +1439,7 @@ function CommentCardImpl({
           )}
         >
           <CommentRow
-            latestCommentId={latestCommentId} onAttach={currentUserId ? attachReply : undefined}
+            onOpenTopic={onOpenTopic} latestCommentId={latestCommentId} onAttach={currentUserId ? attachReply : undefined}
             issueId={issueId}
             entry={reply}
             runHeader={renderRuns(reply.id, "header")}
@@ -1769,7 +1775,7 @@ function CommentCardImpl({
             <CommentFooter latest={latestCommentId === entry.id} editing={edit.editing}
               reactionOpen={reactionOpen} setReactionOpen={setReactionOpen} rowMenu={rowMenu} menuGroups={menuGroups}
               finalFocus={afterClose.finalFocus} onReact={(emoji) => onToggleReaction(entry.id, emoji)}
-              onReply={currentUserId ? focusReply : undefined} onAttach={currentUserId ? attachReply : undefined} />
+              onOpenTopic={currentUserId && onOpenTopic && !deleted ? () => onOpenTopic(entry.id) : undefined} hasReplies={replyCount > 0} onAttach={currentUserId ? attachReply : undefined} />
             <DeleteCommentDialog open={confirmDelete} onOpenChange={setConfirmDelete}
               onConfirm={() => onDelete(entry.id)} hasReplies={replyCount > 0} />
           </div>

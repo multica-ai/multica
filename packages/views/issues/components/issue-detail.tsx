@@ -102,6 +102,7 @@ import { IssueProjectPicker } from "../../projects/components/issue-project-pick
 import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
+import { IssueTopic } from "./issue-topic";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { QuietRunFold } from "./quiet-run-fold";
@@ -1597,6 +1598,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
+  const [topicId, setTopicId] = useState<string | null>(null);
   const latestCommentId = useMemo(() => displayTimeline.findLast((e) => e.type === "comment" && !isDeletedComment(e))?.id, [displayTimeline]);
   const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
   const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
@@ -1649,7 +1651,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return { type: "comment", entry };
     });
 
-    return { threadReplies, groups: foldQuietRuns(groups) };
+    return { threadReplies, repliesByParent, entryById, groups: foldQuietRuns(groups) };
   }, [displayTimeline, standaloneRuns]);
   // Which fold, if any, holds each quiet run, so a link to one can open it.
   const runFoldByTask = useMemo(() => {
@@ -3298,7 +3300,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
           commentProps={reply ? {
-            latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
+            onOpenTopic: setTopicId, latestCommentId: latestInThread, issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3329,6 +3331,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
           <CommentCard
+            onOpenTopic={setTopicId}
             latestCommentId={latestInThread}
             issueId={id}
             replyScrollParent={scrollContainerEl}
@@ -4293,6 +4296,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // description's files, the timeline's and the sidebar's deliverables all
   // open into one sequence. The versions provider lets each comment's file
   // cards mark a re-uploaded file `v2`.
+  const topic = topicId ? timelineView.entryById.get(topicId) : undefined;
   const withPreview = (layout: ReactNode) => (
     <PreviewSequenceProvider
       items={previewSequence}
@@ -4301,7 +4305,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onOpened={deliverableLink.onViewerOpened}
       onClosed={deliverableLink.onViewerClosed}
     >
-      <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+      <AttachmentVersionsProvider files={deliverableFiles}>
+        {layout}
+        {topic && user && !isDeletedComment(topic) && <IssueTopic key={topic.id}
+          issueId={id} identifier={issue.identifier} source={topic} repliesByParent={timelineView.repliesByParent}
+          userId={user.id} onReply={submitReply} onClose={() => setTopicId(null)} />}
+      </AttachmentVersionsProvider>
       {openDeliverable && (
         <OpenDeliverableOnLoad
           name={openDeliverable}

@@ -37,6 +37,7 @@ import type { Attachment } from "../../types";
 export type CommentDraftKey =
   | `new:${string}`              // top-level CommentInput, key = `new:${issueId}`
   | `reply:${string}:${string}`  // ReplyInput inside a thread, key = `reply:${issueId}:${rootCommentId}`
+  | `topic:${string}:${string}`  // Topic conversation composer
   | `edit:${string}:${string}`   // inline edit on existing comment, key = `edit:${issueId}:${commentId}`
   | `chat:${string}`;            // chat composer annotations only, key = `chat:${sessionId}`; text lives in the chat store
 

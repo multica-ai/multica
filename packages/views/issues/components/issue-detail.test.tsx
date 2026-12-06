@@ -1880,6 +1880,24 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
 
+  it("opens a conversation for the selected nested message and returns to the group", async () => {
+    const root = mockTimeline[0]!;
+    const reply = { ...mockTimeline[1]!, parent_id: root.id };
+    mockApiObj.listTimeline.mockResolvedValue([root, reply]);
+    renderIssueDetail();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start topic" }));
+    let topic = await screen.findByRole("dialog", { name: "Topic" });
+    expect(within(topic).getByText(reply.content!)).toBeVisible();
+    expect(within(topic).queryByText(root.content!)).toBeNull();
+    fireEvent.click(within(topic).getByRole("button", { name: "Back to chat" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open topic" }));
+    topic = await screen.findByRole("dialog", { name: "Topic" });
+    expect(within(topic).getByText(root.content!)).toBeVisible();
+    expect(within(topic).getByText(reply.content!)).toBeVisible();
+  });
+
   it("places one coalesced queued block after the batch's latest reply", async () => {
     const root = mockTimeline[0]!;
     const first = { ...mockTimeline[1]!, id: "queued-first", parent_id: root.id,
