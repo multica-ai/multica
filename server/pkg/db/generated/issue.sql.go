@@ -412,6 +412,9 @@ const deleteIssue = `-- name: DeleteIssue :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
+cleared_workflow_entry AS (
+    DELETE FROM issue_workflow_entry WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_wakeup_receipts AS (
  DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target))
 ),
@@ -474,6 +477,8 @@ type DeleteIssueParams struct {
 // but a future loader bypass or a new caller skipping the loader would be
 // silently catastrophic without this guard. See incident #1661.
 //
+// The caller locks the issue before this statement so the workflow entry
+// sweep sees any update committed before the delete won the lock.
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
 // The mirrored PR rows themselves belong to the connection, not the issue, so
