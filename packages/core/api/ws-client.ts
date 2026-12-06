@@ -23,17 +23,19 @@ const RECONNECT_MAX_DELAY_MS = 30_000;
 // cases readyState stays OPEN, no close frame ever arrives, `onclose` never
 // fires, and the reconnect backoff above never starts — the UI shows live
 // data that has secretly stopped updating. Browsers handle the
-// protocol-level ping/pong invisible to JS, so the only health signal
-// available to application code is inbound traffic. The client therefore
-// sends its own {"type":"ping"} app-level frame (the server replies
-// {"type":"pong"}, server/internal/realtime/hub.go) every
-// HEARTBEAT_INTERVAL_MS — short enough to also keep an idle socket fed
-// under the server's 60s pongWait read deadline — and force-closes a socket
-// from which nothing (pong or business event) has arrived for
-// HEARTBEAT_SILENCE_TIMEOUT_MS. The 3x multiplier tolerates two missed
-// heartbeat replies, avoiding reconnect churn on brief network stalls.
+// protocol-level ping/pong invisibly to JS, so the only health signal
+// available to application code is inbound traffic.
+//
+// Once a socket is authenticated, every HEARTBEAT_INTERVAL_MS the client
+// checks whether anything arrived during the last interval. If not, it
+// probes: it sends an app-level {"type":"ping"} (the server replies
+// {"type":"pong"}, server/internal/realtime/hub.go) and declares the socket
+// dead only if no frame at all arrives within PROBE_TIMEOUT_MS. Never closing
+// on a stale timestamp alone matters after the page was paused (sleep,
+// background throttling): the first timer to run sees a long silence even on
+// a socket that is still healthy.
 const HEARTBEAT_INTERVAL_MS = 45_000;
-const HEARTBEAT_SILENCE_TIMEOUT_MS = 3 * HEARTBEAT_INTERVAL_MS;
+const PROBE_TIMEOUT_MS = 10_000;
 
 function summarizeUnparseable(data: unknown): string {
   const text = typeof data === "string" ? data : String(data);
@@ -69,9 +71,11 @@ export class WSClient {
   // times per session, so we log the first drop and suppress the rest. Reset
   // on each connect() so a fresh connection logs once again.
   private badFrameLogged = false;
-  /** Interval sending app-level pings and checking the silence window. */
+  /** Runs only while the current socket is authenticated. */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  /** Epoch ms of the last inbound frame — any frame, parseable or not. */
+  /** Reply window of the in-flight probe; at most one probe at a time. */
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Epoch ms of the current socket's last inbound frame, parseable or not. */
   private lastFrameAt: number | null = null;
   private onReconnectCallbacks = new Set<() => void>();
   private anyHandlers = new Set<(msg: WSMessage) => void>();
@@ -111,9 +115,8 @@ export class WSClient {
   connect() {
     this.badFrameLogged = false;
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
-    // A heartbeat interval from a previous connection must not survive into
-    // this one: its ticks would close over the *new* socket before auth
-    // completes, and a stale lastFrameAt could misjudge the fresh connection.
+    // Nothing from a previous socket may judge this one: it starts probing
+    // only after it authenticates (onAuthenticated → startHeartbeat).
     this.stopHeartbeat();
     const url = new URL(this.baseUrl);
     // Token is never sent as a URL query parameter — it would be logged by
@@ -129,12 +132,17 @@ export class WSClient {
     if (this.identity?.os)
       url.searchParams.set("client_os", this.identity.os);
 
-    this.ws = new WebSocket(url.toString());
+    const ws = new WebSocket(url.toString());
+    this.ws = ws;
 
-    this.ws.onopen = () => {
+    // Every callback ignores a socket that is no longer the current one: a
+    // socket given up on by the heartbeat can still deliver a late frame or
+    // close event, and must not touch the state of its replacement.
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
       const token = this.getToken?.() ?? this.token;
       if (!this.cookieAuth && token) {
-        this.ws!.send(
+        ws.send(
           JSON.stringify({ type: "auth", payload: { token } }),
         );
         return;
@@ -143,7 +151,8 @@ export class WSClient {
       this.onAuthenticated();
     };
 
-    this.ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
       // Update before any parsing: even an unparseable or non-conforming
       // frame is proof the TCP path is alive, which is all the half-open
       // detection below cares about.
@@ -181,6 +190,8 @@ export class WSClient {
         this.onAuthenticated();
         return;
       }
+      // Heartbeat reply: its only job was updating lastFrameAt above.
+      if ((msg as any).type === "pong") return;
       this.logger.debug("received", msg.type);
       const observer = getRealtimeObserver();
       if (observer) {
@@ -190,15 +201,31 @@ export class WSClient {
       }
     };
 
-    this.ws.onclose = () => {
-      this.stopHeartbeat();
-      this.scheduleReconnect();
-    };
+    ws.onclose = () => this.handleSocketClosed(ws);
 
-    this.ws.onerror = () => {
+    ws.onerror = () => {
       // Suppress — onclose handles reconnect; errors during StrictMode
       // double-fire are expected in dev and harmless.
     };
+  }
+
+  /**
+   * One-shot teardown of the current socket followed by the normal backoff.
+   * Reached from `onclose`, or directly from a failed probe: after close() on
+   * an unresponsive peer the browser may wait for the closing handshake to
+   * time out before firing `onclose`, so the heartbeat does not wait for it.
+   * Detaching the handlers makes that late `onclose` a no-op, so one dead
+   * socket schedules exactly one reconnect.
+   */
+  private handleSocketClosed(ws: WebSocket) {
+    if (this.ws !== ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+    this.ws = null;
+    this.stopHeartbeat();
+    this.scheduleReconnect();
   }
 
   private dispatch(msg: WSMessage) {
@@ -240,9 +267,8 @@ export class WSClient {
 
   private onAuthenticated() {
     this.logger.info("connected");
-    // Start the heartbeat only once the server has accepted this socket:
-    // unauthenticated connections are short-lived by design, and a socket
-    // stuck in auth limbo gets torn down by the server, not by us.
+    // Probe only once the server has accepted this socket: a socket stuck in
+    // auth limbo is torn down by the server, not by us.
     this.startHeartbeat();
     const recoveredConnection = this.hasConnectedBefore || this.reconnectAttempt > 0;
     this.reconnectAttempt = 0;
@@ -264,19 +290,12 @@ export class WSClient {
     this.hasConnectedBefore = true;
   }
 
-  /**
-   * Runs the half-open detection cycle: send an application-level ping, then
-   * check the silence window. One interval drives both jobs because the ping
-   * itself is the traffic that should reset the window on a healthy socket —
-   * the server's {"type":"pong"} reply updates lastFrameAt via onmessage
-   * before the next tick's silence check.
-   */
   private startHeartbeat() {
     this.stopHeartbeat();
     this.lastFrameAt = Date.now();
     this.heartbeatTimer = setInterval(() => {
-      this.sendPing();
-      this.checkHealth();
+      const quietFor = Date.now() - (this.lastFrameAt ?? 0);
+      if (quietFor >= HEARTBEAT_INTERVAL_MS) this.probe();
     }, HEARTBEAT_INTERVAL_MS);
   }
 
@@ -285,40 +304,49 @@ export class WSClient {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
-  }
-
-  /** `ping`/`pong` are transport control frames, not WSEventType business
-   *  events — serialized directly, same bypass as the auth frame in onopen. */
-  private sendPing() {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: "ping" }));
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = null;
     }
+    this.lastFrameAt = null;
   }
 
   /**
-   * Force-closes a socket that has received nothing for the silence window —
-   * by then the connection is a one-way black hole: readyState is OPEN, the
-   * server's answers go nowhere, and `onclose` will never fire on its own.
-   * Closing deliberately enters the normal onclose → scheduleReconnect →
-   * connect path, so recovery reuses the entire existing machinery
-   * (backoff, auth re-negotiation, reconnect callbacks, cache refetches).
-   *
-   * Public so the platform layer can probe on transition points where a
-   * half-open socket is most likely to be discovered — a tab returning to
-   * visibility after sleep, the network coming back online — instead of
-   * waiting for the next interval tick.
+   * Sends an app-level ping and gives the socket PROBE_TIMEOUT_MS to show
+   * any sign of life. Calls made while a probe is in flight join it. A socket
+   * that stays silent is closed and handed straight to the reconnect backoff;
+   * once re-authenticated, the reconnect callbacks refetch what was missed.
+   * `ping`/`pong` are transport frames, not WSEventType business events, so
+   * they are serialized directly, like the auth frame in onopen.
+   */
+  private probe() {
+    const ws = this.ws;
+    if (!this.heartbeatTimer || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (this.probeTimer) return;
+    const sentAt = Date.now();
+    ws.send(JSON.stringify({ type: "ping" }));
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      if (this.ws !== ws) return;
+      if (this.lastFrameAt !== null && this.lastFrameAt >= sentAt) return;
+      this.logger.warn(
+        `ws: no reply to ping within ${PROBE_TIMEOUT_MS / 1000}s,` +
+          " closing suspected half-open connection",
+      );
+      ws.close();
+      this.handleSocketClosed(ws);
+    }, PROBE_TIMEOUT_MS);
+  }
+
+  /**
+   * Probes the connection now instead of at the next heartbeat tick. The
+   * platform layer calls it when a dead socket is most likely to be found —
+   * the page becoming visible again after sleep, the network coming back
+   * online. A healthy socket answers the ping and is left untouched; before
+   * authentication this is a no-op.
    */
   checkHealth() {
-    if (this.lastFrameAt === null) return;
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const silentFor = Date.now() - this.lastFrameAt;
-    if (silentFor < HEARTBEAT_SILENCE_TIMEOUT_MS) return;
-    this.logger.warn(
-      `ws: no inbound frames for ${Math.round(silentFor / 1000)}s` +
-        ` (>${Math.round(HEARTBEAT_SILENCE_TIMEOUT_MS / 1000)}s heartbeat window),` +
-        " closing suspected half-open connection",
-    );
-    this.ws.close();
+    this.probe();
   }
 
   /** Close the socket the way a network drop would; the usual reconnect follows. */
@@ -328,7 +356,6 @@ export class WSClient {
 
   disconnect() {
     this.stopHeartbeat();
-    this.lastFrameAt = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

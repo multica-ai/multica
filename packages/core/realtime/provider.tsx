@@ -162,20 +162,20 @@ export function WSProvider({
     identityOS,
   ]);
 
-  // A tab returning from the background (or the OS waking up) and a network
-  // coming back online are the moments a half-open socket is most likely to
-  // be discovered: interval timers are throttled while hidden, so the socket
-  // may have silently died during the gap without a single checkHealth()
-  // running. Probe now instead of waiting for the next heartbeat tick —
-  // checkHealth() only force-closes sockets silent past the silence window,
-  // so a healthy connection is left untouched.
+  // A page becoming visible again (often after the OS slept) and the network
+  // coming back online are when a half-open socket is most likely to be
+  // found: timers are throttled while hidden, so the socket may have died
+  // unobserved. checkHealth() pings and only reconnects if no reply arrives.
   useEffect(() => {
     if (!wsClient) return;
     const probe = () => wsClient.checkHealth();
-    document.addEventListener("visibilitychange", probe);
+    const probeIfVisible = () => {
+      if (document.visibilityState === "visible") probe();
+    };
+    document.addEventListener("visibilitychange", probeIfVisible);
     window.addEventListener("online", probe);
     return () => {
-      document.removeEventListener("visibilitychange", probe);
+      document.removeEventListener("visibilitychange", probeIfVisible);
       window.removeEventListener("online", probe);
     };
   }, [wsClient]);

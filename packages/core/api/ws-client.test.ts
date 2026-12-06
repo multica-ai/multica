@@ -507,146 +507,212 @@ describe("WSClient", () => {
   //
   // A half-open socket is one where the browser still reports OPEN and
   // onclose never fires, but nothing the server sends ever arrives. Only
-  // inbound frames prove the path alive, so every test below drives the
-  // fake clock frame-by-frame: 45s ticks send {"type":"ping"}, and a socket
-  // silent for 135s must be force-closed into the normal reconnect path.
+  // inbound frames prove the path alive: after 45s without one the client
+  // pings, and a socket that sends nothing back within 10s is torn down
+  // into the normal reconnect path.
 
   describe("half-open heartbeat", () => {
-    interface OpenSocket {
-      client: WSClient;
-      ws: FakeWebSocket;
-    }
+    const PING = JSON.stringify({ type: "ping" });
 
-    /** Connect and fully open the socket. With no token set, onopen
-     *  authenticates immediately, so startHeartbeat() is running. */
-    function openSocket(): OpenSocket {
-      const client = new WSClient("ws://localhost:8080/ws");
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Pin jitter so every first reconnect delay is exactly 1000ms.
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    function openSocket(client: WSClient): FakeWebSocket {
       client.connect();
       const ws = FakeWebSocket.lastInstance!;
       ws.readyState = FakeWebSocket.OPEN;
       ws.onopen?.();
+      return ws;
+    }
+
+    /** Connect and authenticate. With no token set, onopen authenticates
+     *  immediately, so the heartbeat is running. */
+    function authenticatedClient() {
+      const client = new WSClient("ws://localhost:8080/ws");
+      const ws = openSocket(client);
       return { client, ws };
     }
 
-    /** Count app-level ping frames the client has sent. */
     function pingCount(ws: FakeWebSocket): number {
-      return ws.sent.filter((frame) => frame === JSON.stringify({ type: "ping" }))
-        .length;
+      return ws.sent.filter((frame) => frame === PING).length;
     }
 
-    /** Spy on close() that also emulates the browser completing the close —
-     *  a real socket leaves OPEN synchronously, so a repeated checkHealth()
-     *  must not close twice. */
+    function receive(ws: FakeWebSocket, frame: object) {
+      ws.onmessage?.({ data: JSON.stringify(frame) });
+    }
+
+    /** Spy on close() that also moves the socket out of OPEN, as a real
+     *  browser does synchronously. It never fires onclose: against an
+     *  unresponsive peer the browser can wait a long time before it does. */
     function spyClose(ws: FakeWebSocket) {
       return vi
         .spyOn(ws, "close")
         .mockImplementation(() => (ws.readyState = FakeWebSocket.CLOSED));
     }
 
-    beforeEach(() => {
-      vi.useFakeTimers();
-    });
+    it("pings only after a full interval without inbound frames", () => {
+      const { ws } = authenticatedClient();
 
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it("sends an app-level ping every 45s on an authenticated socket", () => {
-      const { ws } = openSocket();
+      // Busy socket: business frames keep arriving, no ping needed.
+      for (let i = 0; i < 4; i++) {
+        vi.advanceTimersByTime(30_000);
+        receive(ws, { type: "issue:updated", payload: {} });
+      }
       expect(pingCount(ws)).toBe(0);
-      vi.advanceTimersByTime(45_000);
+
+      // Idle for a full interval: the next tick pings.
+      vi.advanceTimersByTime(90_000);
       expect(pingCount(ws)).toBe(1);
-      vi.advanceTimersByTime(45_000);
-      expect(pingCount(ws)).toBe(2);
     });
 
-    it("force-closes a silent socket after 135s and reconnects via the normal path", () => {
-      // Pin jitter so the first reconnect delay is exactly the 1000ms base
-      // (800–1200ms otherwise, see scheduleReconnect) — same approach as the
-      // pending-reconnect test above.
-      vi.stubGlobal(
-        "Math",
-        new Proxy(Math, {
-          get(target, prop) {
-            if (prop === "random") return () => 0.5;
-            return (target as any)[prop];
-          },
-        }),
-      );
+    it("keeps an idle socket that answers pings, and does not dispatch the pong", () => {
+      const { client, ws } = authenticatedClient();
+      const closeSpy = spyClose(ws);
+      const anyHandler = vi.fn();
+      client.onAny(anyHandler);
 
-      const { ws } = openSocket();
+      for (let i = 0; i < 4; i++) {
+        vi.advanceTimersByTime(45_000);
+        receive(ws, { type: "pong" });
+      }
+      vi.advanceTimersByTime(10_000);
+      expect(pingCount(ws)).toBe(4);
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(anyHandler).not.toHaveBeenCalled();
+    });
+
+    it("tears down a socket that does not answer and reconnects without waiting for onclose", () => {
+      const { ws } = authenticatedClient();
       const closeSpy = spyClose(ws);
 
-      // Two heartbeat ticks pass with no inbound frames: still tolerated.
-      vi.advanceTimersByTime(90_000);
+      vi.advanceTimersByTime(45_000);
+      expect(pingCount(ws)).toBe(1);
+      vi.advanceTimersByTime(9_999);
       expect(closeSpy).not.toHaveBeenCalled();
 
-      // The 135s tick hits the silence window — force-close.
-      vi.advanceTimersByTime(45_000);
+      vi.advanceTimersByTime(1);
       expect(closeSpy).toHaveBeenCalledTimes(1);
 
-      // The forced close must hand over to the standard recovery chain:
-      // onclose → backoff → connect. The reconnect creates a new socket.
-      ws.onclose?.();
+      // onclose never fired, yet the backoff already started.
       vi.advanceTimersByTime(1_000);
       expect(FakeWebSocket.lastInstance).not.toBe(ws);
     });
 
-    it("keeps a healthy connection alive while business frames keep arriving", () => {
-      const { ws } = openSocket();
+    it("reconnects and refetches only once when the old socket's onclose arrives late", () => {
+      const client = new WSClient("ws://localhost:8080/ws");
+      const onReconnect = vi.fn();
+      client.onReconnect(onReconnect);
+      const oldWs = openSocket(client);
+      const lateOnclose = oldWs.onclose;
+      spyClose(oldWs);
+
+      vi.advanceTimersByTime(55_000); // ping, then no reply in the window
+      vi.advanceTimersByTime(1_000); // backoff → new socket
+      const newWs = FakeWebSocket.lastInstance!;
+      expect(newWs).not.toBe(oldWs);
+      newWs.readyState = FakeWebSocket.OPEN;
+      newWs.onopen?.();
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+
+      // The browser finally reports the old socket closed.
+      lateOnclose?.();
+      vi.advanceTimersByTime(30_000);
+      expect(FakeWebSocket.lastInstance).toBe(newWs);
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a reconnected socket alone until it authenticates", () => {
+      const client = new WSClient("ws://localhost:8080/ws");
+      client.setAuth("tok", "acme");
+      const oldWs = openSocket(client);
+      receive(oldWs, { type: "auth_ack" });
+      spyClose(oldWs);
+      vi.advanceTimersByTime(55_000); // old socket declared dead
+      vi.advanceTimersByTime(1_000); // backoff → new socket
+
+      // New socket is OPEN and has sent its auth frame, but auth_ack is slow.
+      const newWs = FakeWebSocket.lastInstance!;
+      const closeSpy = spyClose(newWs);
+      newWs.readyState = FakeWebSocket.OPEN;
+      newWs.onopen?.();
+      vi.advanceTimersByTime(5 * 60_000);
+      client.checkHealth(); // e.g. the page became visible
+      vi.advanceTimersByTime(60_000);
+      expect(pingCount(newWs)).toBe(0);
+      expect(closeSpy).not.toHaveBeenCalled();
+
+      // Once authenticated, its own heartbeat starts from a fresh clock.
+      receive(newWs, { type: "auth_ack" });
+      vi.advanceTimersByTime(44_999);
+      expect(pingCount(newWs)).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(pingCount(newWs)).toBe(1);
+    });
+
+    it("ignores frames from a socket it already gave up on", () => {
+      const client = new WSClient("ws://localhost:8080/ws");
+      const oldWs = openSocket(client);
+      const lateOnmessage = oldWs.onmessage;
+      const anyHandler = vi.fn();
+      client.onAny(anyHandler);
+      spyClose(oldWs);
+      vi.advanceTimersByTime(56_000); // dead → backoff → new socket
+      const newWs = openSocket(client);
+      const closeSpy = spyClose(newWs);
+
+      // New socket goes silent; a late frame from the old one must not
+      // count as its sign of life, nor reach subscribers.
+      vi.advanceTimersByTime(45_000);
+      lateOnmessage?.({ data: JSON.stringify({ type: "issue:updated", payload: {} }) });
+      vi.advanceTimersByTime(10_000);
+      expect(anyHandler).not.toHaveBeenCalled();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("checkHealth() probes a healthy socket without closing it, and repeated calls share one probe", () => {
+      const { client, ws } = authenticatedClient();
       const closeSpy = spyClose(ws);
 
-      // Busy socket: a frame every 40s keeps resetting the silence clock,
-      // well past the 135s wall-clock window with no forced close.
-      for (let i = 0; i < 4; i++) {
-        vi.advanceTimersByTime(40_000);
-        ws.onmessage?.({
-          data: JSON.stringify({ type: "issue:updated", payload: {} }),
-        });
-      }
+      // Page resumes after a long pause: visibility and online fire together.
+      vi.advanceTimersByTime(30_000);
+      client.checkHealth();
+      client.checkHealth();
+      expect(pingCount(ws)).toBe(1);
+
+      receive(ws, { type: "pong" });
+      vi.advanceTimersByTime(10_000);
       expect(closeSpy).not.toHaveBeenCalled();
     });
 
-    it("counts pong replies alone as proof of life on an otherwise idle socket", () => {
-      const { ws } = openSocket();
-      const closeSpy = spyClose(ws);
+    it("runs a single heartbeat when the same socket is acknowledged twice", () => {
+      const client = new WSClient("ws://localhost:8080/ws");
+      client.setAuth("tok", "acme");
+      const ws = openSocket(client);
+      receive(ws, { type: "auth_ack" });
+      receive(ws, { type: "auth_ack" });
 
-      // Idle socket: no business traffic, only the ping → pong round trips
-      // the heartbeat itself generates.
-      for (let i = 0; i < 4; i++) {
-        vi.advanceTimersByTime(45_000);
-        ws.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
-      }
-      expect(closeSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(45_000);
+      expect(pingCount(ws)).toBe(1);
     });
 
     it("stops probing once disconnect() has been called", () => {
-      const { client, ws } = openSocket();
+      const { client, ws } = authenticatedClient();
+      vi.advanceTimersByTime(45_000); // probe in flight
       client.disconnect();
       const sentAfterDisconnect = ws.sent.slice();
 
-      // No pings, no forced close, no reconnect attempt: the interval is
-      // gone and the socket was already detached and closed.
       vi.advanceTimersByTime(300_000);
+      client.checkHealth();
       expect(ws.sent).toEqual(sentAfterDisconnect);
       expect(FakeWebSocket.lastInstance).toBe(ws);
-    });
-
-    it("checkHealth() is a safe manual probe: silent inside the window, closes past it", () => {
-      const { client, ws } = openSocket();
-      const closeSpy = spyClose(ws);
-
-      vi.advanceTimersByTime(130_000);
-      client.checkHealth();
-      expect(closeSpy).not.toHaveBeenCalled();
-
-      // Cross the window: the t=135s tick fires it.
-      vi.advanceTimersByTime(6_000);
-      expect(closeSpy).toHaveBeenCalledTimes(1);
-
-      // Idempotent: once the socket has left OPEN, more probes are no-ops.
-      client.checkHealth();
-      expect(closeSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
