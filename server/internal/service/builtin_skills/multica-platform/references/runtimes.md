@@ -208,7 +208,7 @@ Qoder Cloud bridge repository runs require `github_token_files` in its private J
 
 Workspace admins may also configure one managed Qoder Cloud Agents connection in **Runtimes →
 Add → Cloud services → Qoder Cloud Agents** (web and desktop). The server prerequisite is
-`MULTICA_VCS_SECRET_KEY`. The server
+`MULTICA_VCS_SECRET_KEY` (and optional `MULTICA_QODER_ALLOWED_BASE_URLS` to allowlist VPC or private Qoder Cloud Agents gateway URLs alongside the official Global and China regions). The server
 supervises the bridge, encrypts credentials in the database, and supports idle
 stop/restart. Active tasks must finish or be cancelled before configuration
 changes. `GET/PUT /api/workspaces/{id}/qoder`, `POST .../qoder/check`, and

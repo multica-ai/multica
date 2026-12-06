@@ -498,6 +498,8 @@
     "region": "Region",
     "region_global": "Global (qoder.com)",
     "region_cn": "China (qoder.com.cn)",
+    "region_custom": "Custom",
+    "custom_endpoint": "API base URL",
     "region_hint": "Use the site where you created the PAT; a PAT only works in its own region.",
     "keep_secret": "Leave blank to keep the saved token",
     "repositories": "GitHub authorization",

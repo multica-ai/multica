@@ -178,6 +178,11 @@ type Config struct {
 	// handed to daemons with the workspace repos so their git can reach a
 	// repository host the backend already trusts. Empty when none are set.
 	GitExtraCACerts []byte
+	// QoderAllowedBaseURLs lists operator-configured custom Qoder Cloud Agents
+	// gateway base URLs (for example VPC or private deployments) accepted in
+	// addition to Qoder's public regional APIs. Empty by default so managed
+	// connections can only reach the official public endpoints.
+	QoderAllowedBaseURLs []string
 }
 
 type cloudProxy interface {
