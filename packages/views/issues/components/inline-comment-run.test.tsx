@@ -42,11 +42,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline") {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", showIdentity = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} />
+      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} showIdentity={showIdentity} />
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -54,6 +54,22 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("keeps streamed prose above the tool disclosure until the published answer takes its place", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    const current = task();
+    const { rerender } = setup(current, false, "inline", true);
+    const prose = await screen.findByText("Checking navigation.");
+    expect(prose.closest("[data-run-prose]")).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: /View activity/ });
+    expect(toggle).toHaveTextContent("1 call");
+    expect(toggle).toHaveTextContent("pnpm test");
+    expect(prose.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" }, true);
+    expect(document.querySelector("[data-run-prose]")).toBeNull();
+  });
+
   it("shows a clipped tool name and its summary when the activity step is focused", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     vi.mocked(api.listTaskMessages).mockResolvedValue([

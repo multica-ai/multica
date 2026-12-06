@@ -1812,7 +1812,7 @@ describe("IssueDetail (shared)", () => {
 
     await screen.findByText("Implement authentication");
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
-    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    const editor = await screen.findByPlaceholderText("Message this issue...");
     fireEvent.change(editor, { target: { value: "A new update" } });
     const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
@@ -2119,7 +2119,7 @@ describe("IssueDetail (shared)", () => {
       expect(container.querySelectorAll(`[data-run-id="${tasks[index]!.id}"]`)).toHaveLength(1);
     }
     expect(within(slots[0] as HTMLElement).getByRole("button", { name: "Open full log" })).toBeInTheDocument();
-    expect(within(slots[0] as HTMLElement).queryByRole("button", { name: /View activity/ })).not.toBeInTheDocument();
+    expect(within(slots[0] as HTMLElement).getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "true");
     // Answers land at their own time, after the requests; the queued run
     // stays with its request.
     expect(threadRow(thirdRow!).nextElementSibling).toBe(threadRow(slots[2]!));
@@ -2421,7 +2421,7 @@ describe("IssueDetail (shared)", () => {
     );
     await screen.findByText("Implement authentication");
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
-    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    const editor = await screen.findByPlaceholderText("Message this issue...");
     fireEvent.change(editor, { target: { value: "Unsaved synthetic comment" } });
     mockApiObj.getIssue.mockRejectedValue(new ApiError("unavailable", 503, "Unavailable"));
     await act(async () => {
@@ -4710,7 +4710,7 @@ describe("IssueDetail (shared)", () => {
     // Anchor on the heading, not on that control — the whole point of these
     // cases is that it is not rendered yet.
     async function openSubscriberPicker() {
-      const heading = await screen.findByText("Activity");
+      const heading = await screen.findByRole("heading", { name: "Issue chat" });
       const header = heading.parentElement?.parentElement;
       const trigger = header?.querySelector('[data-trigger="popover"]');
       if (!trigger) throw new Error("subscriber picker trigger not found");
@@ -4799,7 +4799,7 @@ describe("IssueDetail (shared)", () => {
     renderIssueDetail();
 
     expect(await screen.findByText("Subscribe")).toBeTruthy();
-    const header = (await screen.findByText("Activity")).parentElement?.parentElement;
+    const header = (await screen.findByRole("heading", { name: "Issue chat" })).parentElement?.parentElement;
     await waitFor(() => expect(header?.querySelector('[data-slot="avatar-group"]')).not.toBeNull());
     expect(header?.querySelector('[data-trigger="popover"]')).toBeNull();
     document.body.innerHTML = "";

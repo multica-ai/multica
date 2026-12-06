@@ -64,7 +64,7 @@ import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
-import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
+import { AgentTurnBadge, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
@@ -80,6 +80,8 @@ const highlightedCommentBackgroundClass =
   "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
+
+const ownMessageBubble = "ml-auto w-fit max-w-[88%] break-words rounded-xl rounded-tr-sm bg-brand/10 px-3 py-2";
 
 function StickyHeaderShell({
   className,
@@ -108,7 +110,7 @@ function StickyHeaderShell({
       className={cn(
         "sticky top-0 z-10 mb-1 transition-colors duration-700",
         !highlighted && stickyHeaderFadeClass,
-        highlighted ? highlightedCommentBackgroundClass : "bg-card",
+        highlighted ? highlightedCommentBackgroundClass : "bg-background",
         className,
       )}
     >
@@ -902,7 +904,7 @@ function CommentRow({
           highlight state while it occludes the body scrolling underneath. */}
       <StickyHeaderShell
         highlighted={isHighlighted}
-        className="flex items-center gap-2.5 px-4 max-md:px-3 pt-3 pb-1"
+        className={cn("flex items-center gap-2 px-4 pt-3 pb-1 max-md:px-3", isOwn && "flex-row-reverse")}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -914,9 +916,10 @@ function CommentRow({
           enableHoverCard
           showStatusDot
         />
-        <span className="cursor-pointer text-body font-medium">
+        <span className="min-w-0 truncate text-body font-medium">
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
         </span>
+        {entry.actor_type === "agent" && <AgentTurnBadge />}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -944,7 +947,7 @@ function CommentRow({
           </span>
         )}
 
-        <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div data-comment-actions className={cn("flex shrink-0 items-center gap-0.5", isOwn ? "mr-auto" : "ml-auto")}>
           {!edit.editing && <QuickEmojiPicker
             onSelect={(emoji) => onToggleReaction(entry.id, emoji)}
             ariaLabel={t(($) => $.comment.add_reaction)}
@@ -1075,7 +1078,7 @@ function CommentRow({
         <>
           <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
-            data-comment-content={entry.id} data-find-unit={entry.id} className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 text-body leading-relaxed text-foreground">
+            data-comment-content={entry.id} data-find-unit={entry.id} className={cn("min-w-0 text-body leading-relaxed text-foreground", isOwn && ownMessageBubble, isOwn ? "mr-4 max-md:mr-3" : "mx-4 max-md:mx-3")}>
             <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
           </div>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
@@ -1183,8 +1186,8 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
     <div ref={motionRef} data-run-slot-id={run.task.id}
       data-run-comment-id={!reply ? run.task.id : undefined}
       id={!standalone && !managedAnchor ? `comment-${slotEntry?.id ?? run.task.id}` : undefined}
-      className={cn("transition-colors duration-700", standalone ? !reply && "rounded-xl border" : "border-t border-border/50", !reply && "py-1.5",
-        highlighted ? highlightedCommentBackgroundClass : standalone && !reply && "bg-card")}>
+      className={cn("transition-colors duration-700", !standalone && "border-t border-border/50", !reply && "py-1.5",
+        highlighted && highlightedCommentBackgroundClass)}>
       {commentProps && reply ? standalone ? (
         <CommentCard {...commentProps} runs={commentProps.runs ?? [run]} runViewState={viewState} />
       ) : (
@@ -1480,7 +1483,7 @@ function CommentCardImpl({
     // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
     // scroll container, so the sticky collapse affordances below resolve to the
     // timeline's scroll parent instead of this card. See PR #3623.
-    <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!py-0 !gap-0 overflow-clip transition-colors duration-700">
+    <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!gap-0 overflow-clip rounded-none border-0 bg-transparent !py-0 shadow-none transition-colors duration-700">
       {annotation.popup}
       {onCollapseResolved && (
         <button
@@ -1517,7 +1520,7 @@ function CommentCardImpl({
             highlighted={isHighlighted}
             className={cn("px-4 max-md:px-3", !open ? "py-3" : stickyHeader ? "pt-3 pb-1" : "pt-3 pb-2")}
           >
-            <div className="flex items-center gap-2.5">
+            <div className={cn("flex items-center gap-2", isOwn && open && "flex-row-reverse")}>
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">
@@ -1535,9 +1538,10 @@ function CommentCardImpl({
                     enableHoverCard
                     showStatusDot
                   />
-                  <span className="shrink-0 cursor-pointer text-body font-medium">
+                  <span className="min-w-0 truncate text-body font-medium">
                     {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
                   </span>
+                  {entry.actor_type === "agent" && <AgentTurnBadge />}
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -1571,7 +1575,7 @@ function CommentCardImpl({
                 </span>
               )}
 
-              <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+              <div data-comment-actions className={cn("flex shrink-0 items-center gap-0.5", isOwn && open ? "mr-auto" : "ml-auto")}>
                 {open && !deleted && <>
                   {!edit.editing && <QuickEmojiPicker
                     onSelect={(emoji) => onToggleReaction(entry.id, emoji)}
@@ -1729,7 +1733,7 @@ function CommentCardImpl({
               <>
                 <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
-            data-comment-content={entry.id} data-find-unit={entry.id} className="pl-8 max-md:pl-0 text-body leading-relaxed text-foreground">
+            data-comment-content={entry.id} data-find-unit={entry.id} className={cn("min-w-0 text-body leading-relaxed text-foreground", isOwn && ownMessageBubble)}>
                   <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                 </div>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />

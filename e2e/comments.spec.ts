@@ -38,7 +38,7 @@ test.describe("Comments", () => {
     // Type a comment
     const commentText = "E2E comment " + Date.now();
     const editor = page
-      .locator('.ProseMirror[data-placeholder="Leave a comment..."], .ProseMirror:has([data-placeholder="Leave a comment..."])')
+      .locator('.ProseMirror[data-placeholder="Message this issue..."], .ProseMirror:has([data-placeholder="Message this issue..."])')
       .first();
     await expect(editor).toBeVisible();
     await editor.click({ force: true });

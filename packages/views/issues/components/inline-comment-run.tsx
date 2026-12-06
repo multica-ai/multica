@@ -42,6 +42,13 @@ function thinkingPreview(content: string | undefined, formatText: (text: string)
   return traceEventSummary({ type: "thinking", content: redactSecrets(formatText(content ?? "")) });
 }
 
+export function AgentTurnBadge() {
+  const { t } = useT("issues");
+  return <span className="shrink-0 rounded-sm bg-brand/10 px-1.5 text-caption font-medium text-brand">
+    {t(($) => $.agent_live.fallback_name)}
+  </span>;
+}
+
 export function useInlineCommentRunState() {
   const [expanded, setExpanded] = useState(false);
   const [fullLogOpen, setFullLogOpen] = useState(false);
@@ -64,6 +71,9 @@ export function PlacedInlineCommentRun({ presentation = "inline", ...props }: Pa
   const inHeader = showCommentRunInHeader(props.run);
   if (presentation === "inline" && inHeader && props.run.task.status === "running") {
     return <ReplyRunPendingCall task={props.run.task} />;
+  }
+  if (presentation === "inline" && inHeader && props.run.task.status === "completed") {
+    return <InlineCommentRun {...props} replyActivityOnly />;
   }
   if ((presentation === "header") !== inHeader) return null;
   return <InlineCommentRun {...props} presentation={presentation} />;
@@ -132,11 +142,12 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
-export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false }: {
+export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, replyActivityOnly = false }: {
   run: CommentRun;
   className?: string;
   viewState?: InlineCommentRunState;
   showIdentity?: boolean;
+  replyActivityOnly?: boolean;
   presentation?: "inline" | "header";
   /** The input this run answers, under its identity like a reply's. */
   replyTo?: ReactNode;
@@ -208,6 +219,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
     : activitySummary;
   const showProgress = active && !hasReply;
+  const liveStatus = pendingCall ? t(($) => $.inline_run.waiting_result)
+    : task.status === "running" && (current?.kind === "call" || current?.kind === "text") ? statusText
+    : summary;
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
   const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
@@ -228,8 +242,55 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
+  const liveMessages = useMemo(() => showIdentity && showProgress
+    ? items.filter((item) => item.type === "text" && item.content?.trim())
+    : [], [items, showIdentity, showProgress]);
+  const showCallSummary = showIdentity || replyActivityOnly;
+  const callCount = useMemo(() => showCallSummary ? steps.filter(isCallStep).length : 0, [showCallSummary, steps]);
+  const lastCall = pendingCall ?? steps.findLast(isCallStep);
+  const callPreview = lastCall && !callDetailsHidden(lastCall)
+    ? redactSecrets(traceToolArgSummary(lastCall.call?.input, { formatText }) || lastCall.tool)
+    : "";
+  const durationLabel = elapsed && t(($) => $.runs_timeline.elapsed_note, { duration: elapsed });
+  const activityToggle = (
+    <button type="button"
+      className={cn("flex min-w-0 items-center gap-1.5 rounded-xs py-1 text-left text-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        showCallSummary ? "max-w-full" : showProgress ? "flex-1 text-body" : "ml-auto shrink-0",
+        showIdentity && "gap-2")}
+      aria-label={stepLabel ? `${activityLabel} · ${stepLabel}` : activityLabel}
+      aria-expanded={expanded} aria-controls={expanded ? regionId : undefined}
+      onClick={(event) => { state.disclosure.onTrigger(event); setExpanded(!expanded); }}>
+      {callCount > 0 ? <>
+        <Terminal aria-hidden className="size-3.5 shrink-0" />
+        <span className="shrink-0">{tAgents(($) => $.transcript.group_calls, { count: callCount })}</span>
+        {callPreview && <span className="truncate font-mono text-caption">{callPreview}</span>}
+      </> : showProgress && !showIdentity
+        ? <><RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
+            <RunActivitySummary summary={summary} /></>
+        : <span>{activityLabel}</span>}
+      {!showProgress && !showCallSummary && stepLabel && <span className="text-faint-foreground @max-[32rem]/run:hidden">· {stepLabel}</span>}
+      <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
+    </button>
+  );
+  const activityDetails = expanded && (
+    <div ref={state.disclosure.contentRef} id={regionId} className="mt-2 min-w-0 space-y-1">
+      {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
+      {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
+        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
+      {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
+      {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
+        onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
+      {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
+        ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
+        : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
+    </div>
+  );
+  if (replyActivityOnly) {
+    return <div className="mt-1 min-w-0">{activityToggle}{activityDetails}</div>;
+  }
   if (presentation === "header" && showCommentRunInHeader(run)) {
-    return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
+    return <span className="inline-flex min-w-0 items-center gap-1 text-label text-muted-foreground" data-comment-actions data-run-id={task.id}>
+      <span className="truncate tabular-nums">{durationLabel}</span>
       {fullLogButton}
       {transcript}
     </span>;
@@ -243,6 +304,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           <TruncatedTooltip content={name} focusable>
             <span className="max-w-[30%] shrink-0 truncate text-body font-medium">{name}</span>
           </TruncatedTooltip>
+          <AgentTurnBadge />
           {!active && task.completed_at && <Tooltip>
             <TooltipTrigger render={<span className="shrink-0 cursor-default text-label text-muted-foreground @max-[32rem]/run:hidden">
               {timeAgo(task.completed_at)}
@@ -265,21 +327,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <span className="truncate">{statusText}</span>
           </TruncatedTooltip>}
         </span>
-        <button type="button"
-          className={cn("flex min-w-0 items-center gap-1.5 rounded-xs py-1 text-left text-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            showProgress ? "flex-1 text-body" : "ml-auto shrink-0",
-            showIdentity && !showProgress && "@max-[32rem]/run:min-w-7 @max-[32rem]/run:justify-center")}
-          aria-label={stepLabel ? `${activityLabel} · ${stepLabel}` : activityLabel}
-          aria-expanded={expanded} aria-controls={expanded ? regionId : undefined}
-          onClick={(event) => { state.disclosure.onTrigger(event); setExpanded(!expanded); }}>
-          {showProgress
-            ? <><RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
-                <RunActivitySummary summary={summary} /></>
-            : <span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{activityLabel}</span>}
-          {!showProgress && stepLabel && <span className="text-faint-foreground @max-[32rem]/run:hidden">· {stepLabel}</span>}
-          <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
-        </button>
-        <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
+        {!showIdentity && activityToggle}
+        <span className="min-w-0 truncate text-label tabular-nums text-muted-foreground">{durationLabel}</span>
+        {showIdentity && <span aria-hidden className="h-px min-w-2 flex-1 bg-border" />}
         {hasTranscript && fullLogButton}
         {stopButton}
         {(!hasReply || replacesFailureNotice) && ended && <Button
@@ -290,8 +340,18 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
         </Button>}
       </div>
-      <div className={cn(showIdentity && "pl-8")}>
+      <div className="min-w-0">
         {replyTo}
+        {liveMessages.map((message) => (
+          <p key={message.seq} className="mt-2 whitespace-pre-wrap break-words text-body leading-relaxed" data-run-prose>
+            {formatText(message.content ?? "")}
+          </p>
+        ))}
+        {showIdentity && <div className="mt-1">{activityToggle}</div>}
+        {showIdentity && showProgress && <div className="mt-1 flex items-center gap-2 text-label text-muted-foreground">
+          <RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
+          <span role="status">{liveStatus}</span>
+        </div>}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
           <p
@@ -299,17 +359,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             {rawError}
           </p>
         </TruncatedTooltip>}
-        {expanded && <div ref={state.disclosure.contentRef} id={regionId} className="mt-2 min-w-0 space-y-1">
-          {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
-          {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
-            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
-          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
-          {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
-            onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
-          {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
-            ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
-            : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
-        </div>}
+        {activityDetails}
       </div>
       {transcript}
     </section>

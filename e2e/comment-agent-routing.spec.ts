@@ -101,7 +101,7 @@ test("reply stays with the thread agent and hides unused historical fallbacks", 
     for (const id of hiddenIds) await expect(page.locator(`[data-run-id="${id}"]`)).toHaveCount(0);
 
     await page.getByTestId("comment-composer-shell").click();
-    await page.locator('.ProseMirror[data-placeholder="Leave a comment..."], .ProseMirror:has([data-placeholder="Leave a comment..."])').first().fill("A separate top-level request for the assignee.");
+    await page.locator('.ProseMirror[data-placeholder="Message this issue..."], .ProseMirror:has([data-placeholder="Message this issue..."])').first().fill("A separate top-level request for the assignee.");
     const topLevelPosted = page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith(`/api/issues/${issue.id}/comments`));
     await page.keyboard.press("ControlOrMeta+Enter");
     const topLevelResponse = await topLevelPosted;

@@ -330,7 +330,7 @@ test("docs link from issues, show up in Cmd+K, and reorganize from the tree", as
   // `@` offers docs in their own section.
   await expect(page.locator("text=Properties")).toBeVisible();
   const composer = page
-    .locator('.ProseMirror[data-placeholder="Leave a comment..."], .ProseMirror:has([data-placeholder="Leave a comment..."])')
+    .locator('.ProseMirror[data-placeholder="Message this issue..."], .ProseMirror:has([data-placeholder="Message this issue..."])')
     .first();
   await expect(async () => {
     await page.getByTestId("comment-composer-shell").click({ timeout: 2000 });
