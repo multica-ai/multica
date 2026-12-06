@@ -594,6 +594,17 @@ Only one profile at a time can serve runtimes for the same server URL, account,
 and daemon ID. A second start names the profile already serving those runtimes.
 Profiles with independent server or account targets can run concurrently.
 
+Choose the profile that discovers the tools your runs need. If Desktop discovers
+Codex and the standalone CLI does not, run the Desktop daemon to make Codex
+available on that machine.
+
+Before switching, let the current daemon's active runs finish. To hand off from
+the standalone CLI to Desktop, run `multica daemon stop --profile <name>` (omit
+`--profile` for the default profile). In Desktop, open the local machine under
+**Runtimes** and select **Start**. To switch back, select **Stop** on that page,
+then run `multica daemon start --profile <name>` for the chosen CLI profile.
+Confirm the runtime you need is online in **Runtimes** before assigning work.
+
 Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If the OS refuses that port, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. The record is valid only while its daemon is alive; do not edit it to configure a port.
 
 ## Workspaces
