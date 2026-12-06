@@ -197,3 +197,15 @@ it("says why a doc refused as too long is not saved, and saves again once it is 
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2), { timeout: 4000 });
 });
+
+it("keeps an unflushed body and locks the title while reading", async () => {
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  fireEvent.change(body, { target: { value: "Unflushed note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Body")).toBe(body);
+  expect(body).toHaveValue("Unflushed note");
+  expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+});

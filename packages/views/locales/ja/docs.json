@@ -40,6 +40,8 @@
     "empty_folder": "空のフォルダ"
   },
   "editor": {
+    "read": "閲覧",
+    "edit": "編集",
     "placeholder": "入力するか / でコマンド...",
     "title_label": "タイトル",
     "saving": "保存中...",

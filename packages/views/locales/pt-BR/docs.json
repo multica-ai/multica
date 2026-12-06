@@ -40,6 +40,8 @@
     "empty_folder": "Pasta vazia"
   },
   "editor": {
+    "read": "Ler",
+    "edit": "Editar",
     "placeholder": "Escreva ou digite / para ver os comandos...",
     "title_label": "Título",
     "saving": "Salvando...",
