@@ -325,9 +325,6 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 	if rpcRequest.Method == "tools/list" || decodedSSE {
 		// Decode while reading: an SSE stream may stay open after the response.
 		responseBody, err = remotemcp.ReadResponse(response, rpcRequest.ID)
-		if err == nil && !json.Valid(responseBody) {
-			err = errors.New("remote MCP response is not JSON")
-		}
 	} else {
 		responseBody, err = io.ReadAll(io.LimitReader(response.Body, remotemcp.MaxResponseBytes+1))
 		if err == nil && len(responseBody) > remotemcp.MaxResponseBytes {

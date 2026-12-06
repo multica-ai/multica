@@ -366,10 +366,10 @@ func TestRemoteMCPProxyRejectsNullRequestID(t *testing.T) {
 	}
 }
 
-func TestRemoteMCPProxyRejectsNonJSONSSEResponse(t *testing.T) {
+func TestRemoteMCPProxyRejectsInvalidJSONRPCSSEResponse(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: not json\n\n")
+		_, _ = io.WriteString(w, "data: [true]\n\n")
 	}))
 	defer upstream.Close()
 	endpoint, _ := url.Parse(upstream.URL)
@@ -383,7 +383,7 @@ func TestRemoteMCPProxyRejectsNonJSONSSEResponse(t *testing.T) {
 	response := httptest.NewRecorder()
 	proxy.ServeHTTP(response, request)
 	body := response.Body.String()
-	if !strings.Contains(body, `"code":-32000`) || strings.Contains(body, "not json") {
+	if !strings.Contains(body, `"code":-32000`) || strings.Contains(body, "[true]") {
 		t.Fatalf("body=%s", body)
 	}
 }

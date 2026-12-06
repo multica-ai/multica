@@ -301,3 +301,18 @@ func TestReadSSEResponseReportsBatchWithoutMatchingResponse(t *testing.T) {
 		t.Fatalf("readSSEResponse error = %v, want no matching response", err)
 	}
 }
+
+func TestReadSSEResponseRejectsInvalidJSONRPCData(t *testing.T) {
+	for name, stream := range map[string]string{
+		"batch member":       "data: [true, {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}]\n\n",
+		"not json":           "data: not json\n\n",
+		"no result or error": "data: {\"jsonrpc\":\"2.0\",\"id\":1}\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := readSSEResponse(strings.NewReader(stream), json.RawMessage("1"))
+			if err == nil || !strings.Contains(err.Error(), "invalid JSON-RPC data") {
+				t.Fatalf("readSSEResponse = %q, %v; want invalid JSON-RPC data error", raw, err)
+			}
+		})
+	}
+}
