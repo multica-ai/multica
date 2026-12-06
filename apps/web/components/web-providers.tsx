@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { chatKeys } from "@multica/core/chat/queries";
+import { issueKeys } from "@multica/core/issues/queries";
+import { useWSStatus } from "@multica/core/realtime";
+import type { AgentTask } from "@multica/core/types";
 import dynamic from "next/dynamic";
 import { CoreProvider } from "@multica/core/platform";
 import { installUserTimingCap } from "@multica/core/diagnostics";
@@ -58,6 +63,33 @@ const WEB_VERSION =
 
 registerEE();
 
+// Separate-origin previews can read the API while the instance restricts
+// WebSockets to its installed frontend. Refresh only mounted issue queries.
+function IssuePreviewRefresh() {
+  const client = useQueryClient();
+  const connected = useWSStatus() === "connected";
+  useEffect(() => {
+    if (connected) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
+      const active = { type: "active" } as const;
+      const options = { cancelRefetch: false };
+      const runs = { ...active, queryKey: issueKeys.tasksAll() };
+      void client.refetchQueries({ ...active, queryKey: issueKeys.timelineAll() }, options);
+      void client.refetchQueries(runs, options);
+      for (const [, tasks] of client.getQueriesData<AgentTask[]>(runs)) {
+        for (const task of tasks ?? []) {
+          if (task.status === "running") {
+            void client.refetchQueries({ ...active, queryKey: chatKeys.taskMessages(task.id) }, options);
+          }
+        }
+      }
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [client, connected]);
+  return null;
+}
+
 export function WebProviders({
   children,
   locale,
@@ -103,6 +135,7 @@ export function WebProviders({
             syncUserLocale={syncUserLocale}
           >
             <WebNavigationProvider>
+              {process.env.NEXT_PUBLIC_ISSUE_PREVIEW_POLLING === "1" && <IssuePreviewRefresh />}
               <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>
               {process.env.NODE_ENV === "development" && devToolbarApiUrl && (
                 <WebDevToolbar apiUrl={devToolbarApiUrl} />
