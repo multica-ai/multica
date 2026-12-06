@@ -433,6 +433,23 @@ var issueCommentUnresolveCmd = &cobra.Command{
 	RunE:  runIssueCommentUnresolve,
 }
 
+var issueCommentPinCmd = &cobra.Command{
+	Use:   "pin <comment-id>",
+	Short: "Pin a comment to the top of its issue",
+	Long: "Pin a comment so it is listed above the issue's activity and returned as pinned_comments " +
+		"by `issue get`. Use it for the comment that holds the current conclusion. An issue can have " +
+		"at most 3 pinned comments.",
+	Args: exactArgs(1),
+	RunE: runIssueCommentPin,
+}
+
+var issueCommentUnpinCmd = &cobra.Command{
+	Use:   "unpin <comment-id>",
+	Short: "Unpin a comment",
+	Args:  exactArgs(1),
+	RunE:  runIssueCommentUnpin,
+}
+
 // Subscriber subcommands.
 
 var issueSubscriberCmd = &cobra.Command{
@@ -666,6 +683,8 @@ func init() {
 	issueCommentCmd.AddCommand(issueCommentDeleteCmd)
 	issueCommentCmd.AddCommand(issueCommentResolveCmd)
 	issueCommentCmd.AddCommand(issueCommentUnresolveCmd)
+	issueCommentCmd.AddCommand(issueCommentPinCmd)
+	issueCommentCmd.AddCommand(issueCommentUnpinCmd)
 
 	issueSubscriberCmd.AddCommand(issueSubscriberListCmd)
 	issueSubscriberCmd.AddCommand(issueSubscriberAddCmd)
@@ -841,6 +860,8 @@ func init() {
 	// issue comment resolve/unresolve
 	issueCommentResolveCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCommentUnresolveCmd.Flags().String("output", "json", "Output format: table or json")
+	issueCommentPinCmd.Flags().String("output", "json", "Output format: table or json")
+	issueCommentUnpinCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue search
 	issueSearchCmd.Flags().Int("limit", 20, "Maximum number of results to return")
@@ -1427,7 +1448,31 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	if pinned, ok := loadPinnedComments(ctx, client, issueRef.ID); ok {
+		issue["pinned_comments"] = pinned
+	}
 	return cli.PrintJSON(os.Stdout, issue)
+}
+
+// loadPinnedComments fetches the issue's pinned comments for `issue get`.
+// A failure leaves the field out rather than failing the read: the issue is
+// what was asked for, and servers older than the endpoint answer 404.
+func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]map[string]any, bool) {
+	var pinned []map[string]any
+	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", &pinned); err != nil {
+		var httpErr *cli.HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+			fmt.Fprintf(os.Stderr, "warning: could not load pinned comments: %v\n", err)
+		}
+		return nil, false
+	}
+	if pinned == nil {
+		pinned = []map[string]any{}
+	}
+	for _, c := range pinned {
+		delete(c, "reactions")
+	}
+	return pinned, true
 }
 
 // childStage extracts the integer stage from a child issue response map.
@@ -3320,6 +3365,44 @@ func runIssueCommentResolution(cmd *cobra.Command, commentID string, resolve boo
 			return fmt.Errorf("unresolve comment: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "Comment %s unresolved.\n", commentID)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output == "table" {
+		return nil
+	}
+	return cli.PrintJSON(os.Stdout, result)
+}
+
+func runIssueCommentPin(cmd *cobra.Command, args []string) error {
+	return runIssueCommentPinning(cmd, args[0], true)
+}
+
+func runIssueCommentUnpin(cmd *cobra.Command, args []string) error {
+	return runIssueCommentPinning(cmd, args[0], false)
+}
+
+func runIssueCommentPinning(cmd *cobra.Command, commentID string, pin bool) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	path := "/api/comments/" + url.PathEscape(commentID) + "/pin"
+	var result map[string]any
+	if pin {
+		if err := client.PostJSON(ctx, path, nil, &result); err != nil {
+			return fmt.Errorf("pin comment: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Comment %s pinned.\n", commentID)
+	} else {
+		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
+			return fmt.Errorf("unpin comment: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Comment %s unpinned.\n", commentID)
 	}
 
 	output, _ := cmd.Flags().GetString("output")
