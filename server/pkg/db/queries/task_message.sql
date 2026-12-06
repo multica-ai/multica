@@ -6,9 +6,24 @@ RETURNING *;
 -- name: CreateTaskMessages :many
 -- Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
 -- ONE statement — therefore one round trip and, more importantly, one commit
--- instead of one per message. Commit acknowledgement (IO:XactSync) is ~94% of
--- this SQL's load in production, so the commit count is the thing being
--- optimized; the round trip is a bonus.
+-- instead of one per message. The commit, not the insert, is what this
+-- statement spends its time on; the round trip is a bonus.
+--
+-- The commit is also asynchronous (synchronous_commit = off, see the
+-- async_commit CTE): the statement returns once the commit record is written,
+-- without waiting for it to reach durable storage. Every running task calls
+-- this several times a second, and that durability wait — not CPU or I/O on
+-- the rows — was most of its cost. The trade is that a database crash can
+-- lose the most recent batches the server already acknowledged. That is
+-- acceptable here: the transcript is a live log whose loss mode already
+-- exists (the daemon does not retry this endpoint, so a failed request drops
+-- its batch), subscribers received the rows through realtime events either
+-- way, and crash recovery still keeps each batch all-or-nothing and the table
+-- consistent. Any later synchronous commit on the server flushes these with
+-- it. The one decision that reads these rows is chat cancellation, which
+-- treats a task with no rows as having produced nothing and restores the
+-- user's input as a draft; a turn whose only output was lost in a crash
+-- settles that way too, the same as when the daemon's report never arrives.
 --
 -- The rows arrive as parallel arrays rather than as one jsonb document, even
 -- though a jsonb document is the tidier Go side. content and output routinely
@@ -38,8 +53,9 @@ RETURNING *;
 -- loop this replaces could persist part of a batch and then fail, leaving the
 -- transcript with a prefix of the batch and no way to complete it — the daemon
 -- does not retry this endpoint. One statement makes the batch all-or-nothing,
--- which buys consistency; a batch that fails is still lost whole, so closing
--- the gap for real needs a retry plus a (task_id, seq) uniqueness rule.
+-- which buys consistency. Callers that supply a task-scoped idempotency key
+-- derive a stable message UUID; the primary-key conflict below deduplicates
+-- retries without changing the append-only behavior of legacy random IDs.
 --
 -- The ORDER BY is a contract, not decoration. A bare `INSERT ... RETURNING`
 -- has no defined row order, and the caller republishes these rows as realtime
@@ -47,7 +63,29 @@ RETURNING *;
 -- published in request order, so the ordering has to be restored explicitly or
 -- subscribers can see a batch out of order. seq is assigned by the daemon and
 -- increases within a batch, so it is the request order.
-WITH incoming AS (
+WITH async_commit AS (
+    -- Transaction-local (is_local = true), so it ends with this statement's
+    -- implicit transaction and never leaks onto the pooled connection; the
+    -- commit reads it before transaction-local settings are reset. Setting it
+    -- inside the statement keeps this a single round trip — SET LOCAL would
+    -- need an explicit BEGIN / COMMIT around it. A SELECT CTE that nothing
+    -- references is never evaluated, hence the join below. Do not run this query
+    -- inside a larger transaction: the setting would apply to that
+    -- transaction's other writes too.
+    SELECT set_config('synchronous_commit', 'off', true)
+), live_task AS (
+    -- Nothing is written to a run whose log was cleared. FOR SHARE makes a
+    -- batch and a purge (MarkTaskTranscriptPurged, PurgeChatSessionTaskContent,
+    -- which update this row before deleting its log) take turns: a batch
+    -- that started first commits before the purge's delete looks, and one
+    -- that waits re-reads the row and finds it purged. The foreign key
+    -- already locks this row for every inserted message; this is one lock
+    -- per batch on top.
+    SELECT t.id FROM agent_task_queue AS t
+    WHERE t.id = sqlc.arg('task_id')::uuid
+      AND t.transcript_purged_at IS NULL
+    FOR SHARE
+), incoming AS (
     -- Several single-argument unnest calls in one SELECT list expand in
     -- lockstep (PostgreSQL 10+ set-returning-function semantics), which is the
     -- same row-wise zip the multi-argument unnest(a, b, ...) form gives — but
@@ -79,6 +117,9 @@ WITH incoming AS (
         NULLIF(m.output_truncated, '')::bool,
         NULLIF(m.call_id, '')
     FROM incoming AS m
+    CROSS JOIN async_commit
+    CROSS JOIN live_task
+    ON CONFLICT (id) DO NOTHING
     RETURNING *
 )
 SELECT * FROM inserted ORDER BY seq ASC;
@@ -93,6 +134,78 @@ SELECT * FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC;
 
--- name: DeleteTaskMessages :exec
+-- name: ListTaskProgressSince :many
+-- The rows a WeCom bubble shows while a run works: tool calls, reasoning and
+-- errors past the last seq the bubble has folded in. Read by the replica that
+-- holds the bubble, which is how a step reported to any replica reaches it
+-- without the step's text crossing the realtime relay. Only the columns the
+-- bubble renders: output (a tool's result) is the block the bubble never
+-- shows, and routinely the largest column in the table.
+SELECT seq, type, tool, content, input FROM task_message
+WHERE task_id = @task_id
+  AND seq > @after_seq
+  AND type IN ('tool_use', 'thinking', 'error')
+ORDER BY seq ASC;
+
+-- name: DeleteTaskMessages :execrows
 DELETE FROM task_message
 WHERE task_id = $1;
+
+-- name: MarkTaskTranscriptPurged :one
+-- Records an admin clearing a finished run's log and drops the run's final
+-- output, which is the agent's last message and so part of that log. The rest
+-- of result stays: it carries the reply comment id and process-cleanup flags
+-- other paths read. The status guard keeps a run that is still writing its log
+-- out of reach. Clearing again keeps who cleared first, and when.
+UPDATE agent_task_queue
+SET transcript_purged_at = COALESCE(transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(transcript_purged_by, sqlc.arg(purged_by)::uuid),
+    result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END
+WHERE id = @id AND status IN ('completed', 'failed', 'cancelled')
+RETURNING *;
+
+-- name: PurgeChatSessionTaskContent :many
+-- A deleted chat's runs outlive it with chat_session_id cleared, which is what
+-- task lists use to hide a private chat's result and error from everyone but
+-- its creator. Clear them before the session goes. result keeps only the
+-- process-cleanup flags the daemon paths read (task_cleanup.sql); everything
+-- else in it (the reply, work directory, session, links) goes, and so do the
+-- absolute work directories, which can carry the machine's account name and
+-- only served resuming the deleted chat. Status, usage and attribution stay.
+-- Recorded like an admin clearing a log.
+--
+-- This locks the run rows; delete their logs with DeleteTaskMessagesByTasks
+-- in a later statement, so the delete sees any batch CreateTaskMessages
+-- committed while this waited, and a batch arriving later finds the run
+-- purged.
+UPDATE agent_task_queue AS q
+SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(q.transcript_purged_by, sqlc.arg(purged_by)::uuid),
+    result = (
+        SELECT jsonb_object_agg(e.key, e.value)
+        FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
+        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
+    ),
+    error = NULL,
+    work_dir = NULL,
+    durable_work_dir = NULL
+WHERE q.chat_session_id = sqlc.arg(chat_session_id)::uuid
+RETURNING q.id;
+
+-- name: DeleteTaskMessagesByTasks :exec
+DELETE FROM task_message
+WHERE task_id = ANY(sqlc.arg(task_ids)::uuid[]);
+
+-- name: DropAutopilotRunOutput :exec
+UPDATE autopilot_run
+SET result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END
+WHERE id = @id AND result IS NOT NULL;
+
+-- name: ListTaskReplyFragments :many
+-- Rebuild a Telegram placeholder without its progress when another replica
+-- handles cancellation. Only prose leaves this query; tool/error rows mark
+-- paragraph boundaries without loading arguments, results, or reasoning.
+SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS content
+FROM task_message
+WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
+ORDER BY seq ASC;

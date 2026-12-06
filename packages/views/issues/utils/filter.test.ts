@@ -1,15 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import type { Issue, IssueAssigneeGroup, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
+import type { Issue, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
 import {
   applyIssueFilters,
-  filterAssigneeGroups,
   filterIssues,
   issueMatchesPropertyFilters,
   NO_PROPERTY_VALUE,
   type IssueFilters,
   type IssueFilterState,
 } from "./filter";
+import { createFilterCondition, createFilterGroup } from "@multica/core/issues/stores/filter-tree";
 
 const NO_FILTER: IssueFilters = {
   statusFilters: [],
@@ -38,6 +38,7 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
     assignee_id: null,
     creator_type: "member",
     creator_id: "u-1",
+    requester_id: null,
     parent_issue_id: null,
     project_id: null,
     position: 0,
@@ -292,6 +293,14 @@ describe("filterIssues", () => {
   });
 
   // --- Agent running quick filter ---
+  it("shows only idle issues, including never-run issues, and waits for activity data", () => {
+    const filters = { ...NO_FILTER, agentIdleFilter: true };
+    expect(filterIssues(issues, filters)).toEqual([]);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set(["2", "4"]) }).map((i) => i.id)).toEqual(["1", "3"]);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set() })).toHaveLength(4);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set(["2", "4"]), statusFilters: ["todo"] }).map((i) => i.id)).toEqual(["1"]);
+  });
+
   it("keeps only running issues when agentRunningFilter is on", () => {
     const result = filterIssues(issues, {
       ...NO_FILTER,
@@ -331,6 +340,33 @@ describe("filterIssues", () => {
     // Issue 2 is in_progress (filtered out by status), issue 1 is todo and
     // in the running set → only "1" survives.
     expect(result.map((i) => i.id)).toEqual(["1"]);
+  });
+
+  // --- Unread filter ---
+  it("keeps only unread issues when unreadFilter is on", () => {
+    const result = filterIssues(issues, {
+      ...NO_FILTER,
+      unreadFilter: true,
+      unreadIssueIds: new Set(["1", "3"]),
+    });
+    expect(result.map((i) => i.id)).toEqual(["1", "3"]);
+  });
+
+  it("hides everything when unreadFilter is on and nothing is unread", () => {
+    const result = filterIssues(issues, {
+      ...NO_FILTER,
+      unreadFilter: true,
+      unreadIssueIds: new Set(),
+    });
+    expect(result).toHaveLength(0);
+  });
+
+  it("ignores unreadIssueIds when unreadFilter is off", () => {
+    const result = filterIssues(issues, {
+      ...NO_FILTER,
+      unreadIssueIds: new Set(["1"]),
+    });
+    expect(result).toHaveLength(4);
   });
 
   it("applies workingOnly from activity context without treating queued issues as working", () => {
@@ -388,77 +424,6 @@ describe("filterIssues", () => {
     });
     // "C" is a sub-issue (dropped), "PD" is done (dropped) → only "P" survives.
     expect(result.map((i) => i.id)).toEqual(["P"]);
-  });
-});
-
-describe("filterAssigneeGroups", () => {
-  const group = (id: string, groupIssues: Issue[]): IssueAssigneeGroup => ({
-    id,
-    assignee_type: id === "none" ? null : "agent",
-    assignee_id: id === "none" ? null : id,
-    issues: groupIssues,
-    total: groupIssues.length,
-  });
-
-  it("returns the same reference when no client-side filter is active", () => {
-    const groups = [group("a1", [makeIssue({ id: "1" })])];
-    expect(filterAssigneeGroups(groups, {})).toBe(groups);
-    expect(filterAssigneeGroups(groups, { showSubIssues: true })).toBe(groups);
-    expect(filterAssigneeGroups(groups, { agentRunningFilter: false })).toBe(groups);
-  });
-
-  it("passes undefined through untouched", () => {
-    expect(filterAssigneeGroups(undefined, { showSubIssues: false })).toBeUndefined();
-  });
-
-  it("hides sub-issues, recomputes total, and drops emptied groups", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P1", parent_issue_id: null }),
-        makeIssue({ id: "C1", parent_issue_id: "P1" }),
-      ]),
-      // Every issue in this group is a sub-issue → group is removed entirely.
-      group("a2", [makeIssue({ id: "C2", parent_issue_id: "P2" })]),
-    ];
-    const result = filterAssigneeGroups(groups, { showSubIssues: false });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([{ id: "a1", ids: ["P1"], total: 1 }]);
-  });
-
-  it("keeps only running issues when agentRunningFilter is on", () => {
-    const groups = [
-      group("a1", [makeIssue({ id: "1" }), makeIssue({ id: "2" })]),
-      group("a2", [makeIssue({ id: "3" })]),
-      group("none", [makeIssue({ id: "4" })]),
-    ];
-    const result = filterAssigneeGroups(groups, {
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["2", "4"]),
-    });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([
-      { id: "a1", ids: ["2"], total: 1 },
-      { id: "none", ids: ["4"], total: 1 },
-    ]);
-  });
-
-  it("composes showSubIssues and agentRunningFilter (AND semantics)", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P", parent_issue_id: null }),
-        makeIssue({ id: "C", parent_issue_id: "P" }),
-      ]),
-    ];
-    // "C" is running but is a sub-issue; "P" is a top-level issue but not
-    // running → both dropped, group removed.
-    const result = filterAssigneeGroups(groups, {
-      showSubIssues: false,
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["C"]),
-    });
-    expect(result).toEqual([]);
   });
 });
 
@@ -612,17 +577,6 @@ describe("property filters", () => {
     });
     expect(result).toHaveLength(3);
   });
-
-  it("filterAssigneeGroups applies property filters per group", () => {
-    const groups: IssueAssigneeGroup[] = [
-      { id: "assignee:member:u-1", assignee_type: "member", assignee_id: "u-1", issues: [critical, minor], total: 2 },
-    ];
-    const result = filterAssigneeGroups(groups, {
-      propertyFilters: { [sevId]: ["opt-critical"] },
-    });
-    expect(result?.[0]?.issues.map((i) => i.id)).toEqual(["P1"]);
-    expect(result?.[0]?.total).toBe(1);
-  });
 });
 
 // Scalar operator members (#7692): the matrix mirrors the server predicates in
@@ -712,5 +666,290 @@ describe("scalar operator filters", () => {
       },
     });
     expect(result.map((i) => i.id)).toEqual(["B"]);
+  });
+});
+
+describe("negated filters", () => {
+  const ids = (filters: Partial<IssueFilters>) =>
+    filterIssues(issues, { ...NO_FILTER, ...filters }).map((i) => i.id);
+
+  it("status is not done", () => {
+    expect(ids({ statusFilters: ["done"], negatedFilters: ["status"] })).toEqual(["1", "2", "4"]);
+  });
+
+  it("assignee is not a member keeps unassigned issues, like the server", () => {
+    expect(
+      ids({ assigneeFilters: [{ type: "member", id: "u-1" }], negatedFilters: ["assignee"] }),
+    ).toEqual(["2", "3", "4"]);
+  });
+
+  it("assignee is not 'No assignee' keeps every assigned issue", () => {
+    expect(ids({ includeNoAssignee: true, negatedFilters: ["assignee"] })).toEqual(["1", "2", "4"]);
+  });
+
+  it("project is not p-1 keeps projectless issues", () => {
+    expect(ids({ projectFilters: ["p-1"], negatedFilters: ["project"] })).toEqual(["2", "3"]);
+  });
+
+  it("label is not keeps unlabeled issues", () => {
+    const labeled = makeIssue({ id: "L", labels: [{ id: "bug", name: "Bug", color: "#f00" }] as Issue["labels"] });
+    const plain = makeIssue({ id: "P" });
+    const result = filterIssues([labeled, plain], {
+      ...NO_FILTER,
+      labelFilters: ["bug"],
+      negatedFilters: ["label"],
+    });
+    expect(result.map((i) => i.id)).toEqual(["P"]);
+  });
+
+  it("negation is per dimension and ANDs with the others", () => {
+    expect(
+      ids({ statusFilters: ["done"], priorityFilters: ["high"], negatedFilters: ["status"] }),
+    ).toEqual(["1"]);
+  });
+
+  it("a negated dimension without values filters nothing", () => {
+    expect(ids({ negatedFilters: ["status", "label"] })).toEqual(["1", "2", "3", "4"]);
+  });
+});
+
+describe("relation filters", () => {
+  const relationContext = { userId: "u-1", myAgentIds: new Set(["a-1"]) };
+  const ids = (filters: Partial<IssueFilters>) =>
+    filterIssues(issues, { ...NO_FILTER, relationContext, ...filters }).map((i) => i.id);
+
+  it("ORs the selected relations", () => {
+    expect(ids({ relationFilters: ["assigned"] })).toEqual(["1"]);
+    expect(ids({ relationFilters: ["my_agents"] })).toEqual(["2"]);
+    expect(ids({ relationFilters: ["assigned", "my_agents"] })).toEqual(["1", "2"]);
+    // Issue 2 was created by agent a-1, not by the member u-1.
+    expect(ids({ relationFilters: ["created"] })).toEqual(["1", "4"]);
+  });
+
+  it("can be negated", () => {
+    expect(ids({ relationFilters: ["created"], negatedFilters: ["relation"] })).toEqual(["2", "3"]);
+  });
+
+  it("keeps finished issues out of the blocked filter", () => {
+    const blocked = [
+      makeIssue({ id: "waiting", status: "todo", blocked_count: 1 }),
+      makeIssue({ id: "done", status: "done", blocked_count: 1 }),
+      makeIssue({ id: "cancelled", status: "cancelled", blocked_count: 2 }),
+      makeIssue({ id: "custom-done", status: "shipped", status_category: "done", blocked_count: 1 }),
+      makeIssue({ id: "free", status: "todo", blocked_count: 0 }),
+    ];
+    expect(
+      filterIssues(blocked, { ...NO_FILTER, relationContext, relationFilters: ["blocked"] }).map((i) => i.id),
+    ).toEqual(["waiting"]);
+  });
+
+  it("is a no-op until the viewer is known", () => {
+    expect(
+      filterIssues(issues, { ...NO_FILTER, relationFilters: ["assigned"] }).map((i) => i.id),
+    ).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("matches subscribed against the viewer's subscriptions", () => {
+    const withSubscriptions = { ...relationContext, subscribedIssueIds: new Set(["2", "3"]) };
+    expect(ids({ relationContext: withSubscriptions, relationFilters: ["subscribed"] })).toEqual(["2", "3"]);
+    expect(
+      ids({ relationContext: withSubscriptions, relationFilters: ["subscribed"], negatedFilters: ["relation"] }),
+    ).toEqual(["1", "4"]);
+  });
+
+  it("leaves subscribed to the server without the subscriptions, either way round", () => {
+    expect(ids({ relationFilters: ["subscribed"] })).toEqual(["1", "2", "3", "4"]);
+    expect(ids({ relationFilters: ["subscribed"], negatedFilters: ["relation"] })).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("still decides an issue a known relation matches alongside subscribed", () => {
+    expect(
+      ids({ relationFilters: ["assigned", "subscribed"], negatedFilters: ["relation"] }),
+    ).toEqual(["2", "3", "4"]);
+  });
+
+  describe("my_agents with squads", () => {
+    const mine = makeIssue({ id: "mine", assignee_type: "squad", assignee_id: "my-squad", priority: "medium" });
+    const theirs = makeIssue({ id: "theirs", assignee_type: "squad", assignee_id: "their-squad", priority: "medium" });
+    const agent = makeIssue({ id: "agent", assignee_type: "agent", assignee_id: "a-1", priority: "medium" });
+    const viewer = { userId: "u-1", myAgentIds: new Set(["a-1"]), mySquadIds: new Set(["my-squad"]) };
+    const squadIds = (filters: Partial<IssueFilters>) =>
+      filterIssues([mine, theirs, agent], { ...NO_FILTER, relationContext: viewer, ...filters }).map((i) => i.id);
+
+    it("keeps the viewer's squads and drops the others", () => {
+      expect(squadIds({ relationFilters: ["my_agents"] })).toEqual(["mine", "agent"]);
+    });
+
+    it("negated, keeps only the other squads", () => {
+      expect(squadIds({ relationFilters: ["my_agents"], negatedFilters: ["relation"] })).toEqual(["theirs"]);
+    });
+
+    it("keeps a squad row an OR sibling does not match", () => {
+      const advancedFilter = createFilterGroup("any", [
+        createFilterCondition("relation", ["my_agents"]),
+        createFilterCondition("priority", ["urgent"]),
+      ]);
+      expect(squadIds({ advancedFilter })).toEqual(["mine", "agent"]);
+    });
+
+    it("leaves squad rows to the server until the viewer's squads load", () => {
+      const agentsOnly = { userId: "u-1", myAgentIds: new Set(["a-1"]) };
+      expect(squadIds({ relationContext: agentsOnly, relationFilters: ["my_agents"] })).toEqual([
+        "mine",
+        "theirs",
+        "agent",
+      ]);
+    });
+  });
+
+  it("answers subscribed without the viewer's agents, leaving only agent rows of my_agents open", () => {
+    const subscriptionsOnly = { userId: "u-1", subscribedIssueIds: new Set(["3"]) };
+    expect(ids({ relationContext: subscriptionsOnly, relationFilters: ["subscribed"] })).toEqual(["3"]);
+    // Member and unassigned rows are never an agent's work.
+    expect(ids({ relationContext: subscriptionsOnly, relationFilters: ["my_agents"] })).toEqual(["2"]);
+  });
+});
+
+describe("due date filters", () => {
+  const today = "2026-03-11";
+  const dated = [
+    makeIssue({ id: "late", due_date: "2026-03-10" }),
+    makeIssue({ id: "now", due_date: "2026-03-11" }),
+    makeIssue({ id: "sunday", due_date: "2026-03-15" }),
+    makeIssue({ id: "later", due_date: "2026-03-30" }),
+    makeIssue({ id: "undated", due_date: null }),
+  ];
+  const ids = (filters: Partial<IssueFilters>) =>
+    filterIssues(dated, { ...NO_FILTER, today, ...filters }).map((i) => i.id);
+
+  it("ORs the buckets", () => {
+    expect(ids({ dueDateFilters: ["overdue"] })).toEqual(["late"]);
+    expect(ids({ dueDateFilters: ["this_week"] })).toEqual(["late", "now", "sunday"]);
+    expect(ids({ dueDateFilters: ["today", "none"] })).toEqual(["now", "undated"]);
+  });
+
+  it("keeps undated issues under 'is not'", () => {
+    expect(ids({ dueDateFilters: ["overdue"], negatedFilters: ["dueDate"] })).toEqual([
+      "now", "sunday", "later", "undated",
+    ]);
+  });
+});
+
+describe("advanced filter", () => {
+  const ids = (advancedFilter: ReturnType<typeof createFilterGroup>, context: Partial<IssueFilters> = {}) =>
+    filterIssues(issues, { ...NO_FILTER, advancedFilter, ...context }).map((i) => i.id);
+
+  it("ORs across fields inside an any group", () => {
+    const tree = createFilterGroup("all", [
+      createFilterCondition("project", ["p-1", "none"]),
+      createFilterGroup("any", [
+        createFilterCondition("priority", ["urgent"]),
+        createFilterCondition("status", ["done"]),
+      ]),
+    ]);
+    expect(ids(tree)).toEqual(["3", "4"]);
+  });
+
+  it("negates one condition and keeps empty values", () => {
+    expect(ids(createFilterGroup("all", [createFilterCondition("assignee", ["member:u-1"], true)]))).toEqual([
+      "2", "3", "4",
+    ]);
+    expect(ids(createFilterGroup("all", [createFilterCondition("assignee", ["none"])]))).toEqual(["3"]);
+  });
+
+  it("drops empty and unanswerable conditions instead of matching everything", () => {
+    const tree = createFilterGroup("any", [
+      createFilterCondition("status", ["in_progress"]),
+      createFilterCondition("label"),
+      // No viewer context on this surface: the relation cannot be answered.
+      createFilterCondition("relation", ["assigned"]),
+    ]);
+    expect(ids(tree)).toEqual(["2"]);
+    expect(ids(createFilterGroup("any", [createFilterCondition("label")]))).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("evaluates relations once the viewer is known", () => {
+    const tree = createFilterGroup("any", [
+      createFilterCondition("relation", ["my_agents"]),
+      createFilterCondition("creator", ["member:u-2"]),
+    ]);
+    expect(ids(tree, { relationContext: { userId: "u-1", myAgentIds: new Set(["a-1"]) } })).toEqual(["2", "3"]);
+  });
+
+  describe("subscribed", () => {
+    const viewer = { userId: "u-1", myAgentIds: new Set(["a-1"]) };
+    const subscribedNotMine = createFilterGroup("all", [
+      createFilterCondition("relation", ["subscribed"]),
+      createFilterCondition("relation", ["assigned", "my_agents"], true),
+    ]);
+    const subscribedOrUrgent = createFilterGroup("any", [
+      createFilterCondition("relation", ["subscribed"]),
+      createFilterCondition("priority", ["urgent"]),
+    ]);
+    const relationContext = { ...viewer, subscribedIssueIds: new Set(["2", "3"]) };
+
+    it("answers 'subscribed, not mine' with the viewer's subscriptions", () => {
+      expect(ids(subscribedNotMine, { relationContext })).toEqual(["3"]);
+    });
+
+    it("keeps subscribed issues an OR sibling does not match", () => {
+      expect(ids(subscribedOrUrgent, { relationContext })).toEqual(["2", "3", "4"]);
+    });
+
+    it("drops out without the subscriptions", () => {
+      expect(ids(subscribedNotMine, { relationContext: viewer })).toEqual(["3", "4"]);
+    });
+  });
+
+  it("is ANDed with the simple filters", () => {
+    const tree = createFilterGroup("all", [createFilterCondition("project", ["p-1"])]);
+    expect(ids(tree, { priorityFilters: ["high"] })).toEqual(["1"]);
+  });
+
+  it("tests custom properties like any other field", () => {
+    const estimate = "prop-estimate";
+    const small = makeIssue({ id: "S", priority: "low", properties: { [estimate]: 1 } });
+    const big = makeIssue({ id: "B", priority: "low", properties: { [estimate]: 8 } });
+    const unset = makeIssue({ id: "U", priority: "urgent" });
+    const run = (tree: ReturnType<typeof createFilterGroup>) =>
+      filterIssues([small, big, unset], { ...NO_FILTER, advancedFilter: tree }).map((i) => i.id);
+    const field = `property:${estimate}` as const;
+
+    expect(run(createFilterGroup("all", [createFilterCondition(field, [{ op: "gte", value: "5" }])]))).toEqual(["B"]);
+    // "Is not" keeps issues without a value, like the simple dimensions.
+    expect(run(createFilterGroup("all", [createFilterCondition(field, [{ op: "gte", value: "5" }], true)]))).toEqual([
+      "S", "U",
+    ]);
+    expect(
+      run(
+        createFilterGroup("any", [
+          createFilterCondition(field, [NO_PROPERTY_VALUE]),
+          createFilterCondition(field, [{ op: "lte", value: "1" }]),
+        ]),
+      ),
+    ).toEqual(["S", "U"]);
+    expect(
+      run(
+        createFilterGroup("any", [
+          createFilterCondition(field, [{ op: "gte", value: "5" }]),
+          createFilterCondition("priority", ["urgent"]),
+        ]),
+      ),
+    ).toEqual(["B", "U"]);
+  });
+});
+
+
+describe("persisted requester relation", () => {
+  it("matches requester, negates known null, and defers missing legacy fields", () => {
+    const rows = [
+      makeIssue({ id: "mine", creator_type: "agent", requester_id: "me" }),
+      makeIssue({ id: "peer", creator_type: "agent", requester_id: "peer" }),
+      makeIssue({ id: "none", creator_type: "agent", requester_id: null }),
+      makeIssue({ id: "legacy", creator_type: "agent", requester_id: undefined }),
+    ];
+    const filters: IssueFilters = { ...NO_FILTER, relationContext: { userId: "me" }, relationFilters: ["created"] };
+    expect(filterIssues(rows, filters).map((i) => i.id)).toEqual(["mine", "legacy"]);
+    expect(filterIssues(rows, { ...filters, negatedFilters: ["relation"] }).map((i) => i.id)).toEqual(["peer", "none", "legacy"]);
   });
 });

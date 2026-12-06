@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -735,6 +736,21 @@ func TestProjectReposReplaceWorkspaceReposInMetaSkill(t *testing.T) {
 	}
 }
 
+func TestProjectContextNotesArchivedProject(t *testing.T) {
+	t.Parallel()
+	for _, archived := range []bool{false, true} {
+		var b strings.Builder
+		writeProjectContext(&b, TaskContextForEnv{
+			ProjectID:       "22222222-3333-4444-5555-666666666666",
+			ProjectTitle:    "Old Project",
+			ProjectArchived: archived,
+		})
+		if got := strings.Contains(b.String(), "This project is **archived**"); got != archived {
+			t.Errorf("archived=%v: brief archived note present=%v:\n%s", archived, got, b.String())
+		}
+	}
+}
+
 func TestWriteProjectResourcesSkippedWhenNone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -822,7 +838,7 @@ func TestWriteContextFiles(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -863,7 +879,7 @@ func TestWriteContextFilesLeavesNoAgentContextWhenNothingToWrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 
-	if err := writeContextFiles(dir, "", TaskContextForEnv{IssueID: "minimal-issue-id"}, nil); err != nil {
+	if _, err := writeContextFiles(dir, "", TaskContextForEnv{IssueID: "minimal-issue-id"}, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -894,7 +910,7 @@ func TestWriteContextFilesClaudeNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "claude", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "claude", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -954,7 +970,7 @@ func TestWriteContextFilesCodebuddyNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "codebuddy", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "codebuddy", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1159,7 +1175,7 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 
 			// First dispatch: write context + persist the manifest.
 			m1 := &sidecarManifest{}
-			if err := writeContextFiles(workDir, provider, task, m1); err != nil {
+			if _, err := writeContextFiles(workDir, provider, task, m1); err != nil {
 				t.Fatalf("first writeContextFiles: %v", err)
 			}
 			if err := writeSidecarManifest(envRoot, m1); err != nil {
@@ -1181,7 +1197,7 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 				t.Fatalf("CleanupSidecars: %v", err)
 			}
 			m2 := &sidecarManifest{}
-			if err := writeContextFiles(workDir, provider, task, m2); err != nil {
+			if _, err := writeContextFiles(workDir, provider, task, m2); err != nil {
 				t.Fatalf("second writeContextFiles: %v", err)
 			}
 			if err := writeSidecarManifest(envRoot, m2); err != nil {
@@ -1314,6 +1330,8 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 	}{
 		{"claude", "CLAUDE.md"},
 		{"codex", "AGENTS.md"},
+		{"codebuddy", "CODEBUDDY.md"},
+		{"antigravity", ""}, // split rule files
 		{"opencode", "AGENTS.md"},
 		{"codearts", "AGENTS.md"},
 		{"hermes", "AGENTS.md"},
@@ -1327,11 +1345,36 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 			if _, err := InjectRuntimeConfig(dir, tc.name, TaskContextForEnv{IssueID: "issue-1"}); err != nil {
 				t.Fatalf("InjectRuntimeConfig failed: %v", err)
 			}
-			data, err := os.ReadFile(filepath.Join(dir, tc.file))
-			if err != nil {
-				t.Fatalf("read %s: %v", tc.file, err)
+			var s string
+			if tc.file == "" {
+				s = readAntigravityRuleFiles(t, dir)
+			} else {
+				data, err := os.ReadFile(filepath.Join(dir, tc.file))
+				if err != nil {
+					t.Fatalf("read %s: %v", tc.file, err)
+				}
+				s = string(data)
 			}
-			s := string(data)
+			providerPins := []string{
+				"no background-completion wakeup",
+				"whatever a tool response promises",
+				"Never background-and-yield",
+			}
+			if tc.name == "antigravity" {
+				// Its model subturn can end while the same agy process waits.
+				// Detached processes and the shared CI contract stay restricted.
+				providerPins = []string{
+					"completion notifications in the same process",
+					"yield the model subturn while waiting",
+					"without polling `manage_task` or task logs",
+					"have no such wakeup",
+				}
+			}
+			for _, want := range providerPins {
+				if !strings.Contains(s, want) {
+					t.Errorf("%s missing provider boundary %q", tc.name, want)
+				}
+			}
 			for _, want := range []string{
 				"## Background Task Safety",
 				// MUL-5442 judgment rewrite (owner-authorized pin renegotiation): the
@@ -1345,12 +1388,9 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				// What stays pinned: the fact, each boundary, each exception, and
 				// the handoff triple — the things an agent cannot infer.
 				"any run-owned work still active is orphaned",
-				"no background-completion wakeup",
-				"whatever a tool response promises",
-				"Never background-and-yield",
+				"standing by",
 				"foreground tool calls that block",
 				"run unobservable work synchronously",
-				"standing by",
 				"are not run-owned: do not wait",
 				// The full compound ban, not its first item — MUL-5223 made this a
 				// non-derivable boundary, so no member may be silently dropped.
@@ -1555,7 +1595,7 @@ func TestWriteContextFilesCopilotNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "copilot", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "copilot", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1609,7 +1649,7 @@ func TestWriteContextFilesOpencodeNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1688,7 +1728,7 @@ func TestWriteContextFilesForcesSkillFrontmatterNameToSlug(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1732,7 +1772,7 @@ func TestWriteContextFilesFrontmatterNameFollowsCollisionSlug(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1774,7 +1814,7 @@ func TestWriteContextFilesLeavesNestedFrontmatterNameAlone(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1813,7 +1853,7 @@ func TestWriteContextFilesInjectsNameIntoNamelessFrontmatter(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "opencode", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1851,7 +1891,7 @@ func TestWriteContextFilesOpenclawNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "openclaw", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "openclaw", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1891,7 +1931,7 @@ func TestWriteContextFilesKiroNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "kiro", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "kiro", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1918,7 +1958,7 @@ func TestWriteContextFilesQoderNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "qoder", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "qoder", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1945,7 +1985,7 @@ func TestWriteContextFilesQoderCNNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "qoderclicn", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "qoderclicn", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -1972,7 +2012,7 @@ func TestWriteContextFilesQwenNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "qwen", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "qwen", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -2112,6 +2152,8 @@ func TestInjectRuntimeConfigQoderCN(t *testing.T) {
 // TestInjectRuntimeConfigAntigravity pins that AGENTS.md for Antigravity
 // advertises native skill discovery (rather than the .agent_context fallback)
 // — the CLI inherits Gemini CLI's workspace skill layout at .agents/skills/.
+// Antigravity caps each rule file at 24,000 bytes, so the brief goes to split
+// always-on rule files instead of AGENTS.md (GitHub #11480).
 func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2121,29 +2163,80 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 		AgentSkills: []SkillContextForEnv{{Name: "Coding", Content: "Write good code."}},
 	}
 
-	if _, err := InjectRuntimeConfig(dir, "antigravity", ctx); err != nil {
+	brief, err := InjectRuntimeConfig(dir, "antigravity", ctx)
+	if err != nil {
 		t.Fatalf("InjectRuntimeConfig failed: %v", err)
 	}
-
-	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
-	if err != nil {
-		t.Fatalf("failed to read AGENTS.md: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("antigravity must not get an AGENTS.md brief, stat err = %v", err)
 	}
 
-	s := string(content)
+	s := readAntigravityRuleFiles(t, dir)
+	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief, "\n")) {
+		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief), s)
+	}
 	if !strings.Contains(s, "Multica Agent Runtime") {
-		t.Error("AGENTS.md missing meta skill header")
+		t.Error("rule files missing meta skill header")
 	}
 	// Listed by on-disk slug rather than the display name (MUL-5529).
 	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
+		t.Error("rule files missing skill name")
 	}
 	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md for Antigravity should advertise native skill discovery")
+		t.Error("Antigravity brief should advertise native skill discovery")
 	}
 	if strings.Contains(s, ".agent_context/skills/") {
-		t.Error("AGENTS.md for Antigravity must not reference the .agent_context/skills/ fallback")
+		t.Error("Antigravity brief must not reference the .agent_context/skills/ fallback")
 	}
+}
+
+// readAntigravityRuleFiles returns the bodies of the daemon's rule files in
+// file order, without their frontmatter and marker.
+func readAntigravityRuleFiles(t *testing.T, workDir string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, file := range readAntigravityRuleFileList(t, workDir) {
+		b.WriteString(file.body)
+	}
+	return b.String()
+}
+
+type writtenRuleFile struct {
+	name, trigger, header, body string
+	size                        int
+}
+
+func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(antigravityRulesDir(workDir), antigravityRuleFilePrefix+"*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	var files []writtenRuleFile
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		if !isAntigravityRuleFile(content) {
+			continue // a repository rule sharing the prefix
+		}
+		header, body, _ := strings.Cut(content, antigravityRuleFileMarker+"\n")
+		trigger := ""
+		for _, line := range strings.Split(content, "\n") {
+			if v, ok := strings.CutPrefix(line, "trigger: "); ok {
+				trigger = v
+				break
+			}
+		}
+		files = append(files, writtenRuleFile{name: filepath.Base(path), trigger: trigger, header: header, body: body, size: len(data)})
+	}
+	if len(files) == 0 {
+		t.Fatalf("no antigravity rule files in %s", workDir)
+	}
+	return files
 }
 
 // TestInjectRuntimeConfigDim verifies that the runtime brief is delivered to
@@ -2193,7 +2286,7 @@ func TestWriteContextFilesAntigravityNativeSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "antigravity", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "antigravity", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -2681,7 +2774,7 @@ func TestWriteContextFilesHermesSkipsWorkdirSkills(t *testing.T) {
 		},
 	}
 
-	if err := writeContextFiles(dir, "hermes", ctx, nil); err != nil {
+	if _, err := writeContextFiles(dir, "hermes", ctx, nil); err != nil {
 		t.Fatalf("writeContextFiles failed: %v", err)
 	}
 
@@ -4872,8 +4965,8 @@ func TestPrepareCodexSeedsUserSkills(t *testing.T) {
 
 	if data, err := os.ReadFile(filepath.Join(env.CodexHome, "skills", "summarize", "SKILL.md")); err != nil {
 		t.Fatalf("user skill SKILL.md not seeded: %v", err)
-	} else if string(data) != "summarize" {
-		t.Errorf("summarize SKILL.md = %q, want %q", data, "summarize")
+	} else if !strings.HasSuffix(string(data), "summarize") || !strings.Contains(string(data), "name: summarize") || !strings.Contains(string(data), "description:") {
+		t.Errorf("summarize SKILL.md not normalized: %q", data)
 	}
 	if data, err := os.ReadFile(filepath.Join(env.CodexHome, "skills", "summarize", "examples", "ex.md")); err != nil {
 		t.Fatalf("user skill support file not seeded: %v", err)
@@ -4882,8 +4975,8 @@ func TestPrepareCodexSeedsUserSkills(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(env.CodexHome, "skills", "translate", "SKILL.md")); err != nil {
 		t.Fatalf("second user skill not seeded: %v", err)
-	} else if string(data) != "translate" {
-		t.Errorf("translate SKILL.md = %q, want %q", data, "translate")
+	} else if !strings.HasSuffix(string(data), "translate") || !strings.Contains(string(data), "name: translate") || !strings.Contains(string(data), "description:") {
+		t.Errorf("translate SKILL.md not normalized: %q", data)
 	}
 	if _, err := os.Stat(filepath.Join(env.CodexHome, "skills", ".DS_Store")); !os.IsNotExist(err) {
 		t.Errorf("ignored dotfile leaked into codex-home/skills: err=%v", err)
@@ -4985,10 +5078,11 @@ func TestPrepareCodexResolvesUserSkillSymlinks(t *testing.T) {
 	t.Setenv("CODEX_HOME", sharedHome)
 
 	installerRoot := filepath.Join(t.TempDir(), "installer", "lark-mail")
+	const skillContent = "---\nname: lark-mail\ndescription: Mail instructions\n---\nlark"
 	if err := os.MkdirAll(installerRoot, 0o755); err != nil {
 		t.Fatalf("seed installer dir: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(installerRoot, "SKILL.md"), []byte("lark"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(installerRoot, "SKILL.md"), []byte(skillContent), 0o644); err != nil {
 		t.Fatalf("seed installer SKILL.md: %v", err)
 	}
 
@@ -5032,8 +5126,8 @@ func TestPrepareCodexResolvesUserSkillSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seeded SKILL.md missing: %v", err)
 	}
-	if string(data) != "lark" {
-		t.Errorf("seeded SKILL.md = %q, want %q", data, "lark")
+	if string(data) != skillContent {
+		t.Errorf("seeded SKILL.md = %q, want %q", data, skillContent)
 	}
 }
 
@@ -5081,8 +5175,9 @@ func TestReuseSeedsUserSkillUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("user skill not refreshed on reuse: %v", err)
 	}
-	if string(data) != "v2" {
-		t.Errorf("after Reuse, user skill content = %q, want %q", data, "v2")
+	want := synthesizeFrontmatter("v2", "summarize", "Instructions for the summarize skill.")
+	if string(data) != want {
+		t.Errorf("after Reuse, user skill content = %q, want %q", data, want)
 	}
 }
 
@@ -5387,7 +5482,7 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// Notifying FOLLOWERS is a false need: delivery already happens.
 			// Scoped to followers on purpose — for a non-follower, a mention
 			// IS how they find out (Elon's review catch on #7245).
-			"followers of the issue already see your comment",
+			"followers already see your comment",
 			"completion notifications are platform-owned",
 			// The one real function, with its scope.
 			"pulls someone into work they are not doing yet",

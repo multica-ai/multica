@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Milestone } from "lucide-react";
+import { Milestone } from "@multica/ui/icons";
 import type { UpdateIssueRequest } from "@multica/core/types";
 import { PropertyPicker, PickerItem } from "./property-picker";
 import { useT } from "../../../i18n";
@@ -31,6 +31,8 @@ export function StagePicker({
   maxStage = 0,
   trigger: customTrigger,
   triggerRender,
+  tooltip,
+  header,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   align,
@@ -42,6 +44,9 @@ export function StagePicker({
   maxStage?: number;
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement;
+  /** Hover tooltip naming the property; hidden while the picker is open. */
+  tooltip?: React.ReactNode;
+  header?: React.ReactNode;
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   align?: "start" | "center" | "end";
@@ -62,6 +67,8 @@ export function StagePicker({
       width="w-44"
       align={align}
       triggerRender={triggerRender}
+      tooltip={tooltip}
+      header={header}
       trigger={
         customTrigger ?? (
           <>

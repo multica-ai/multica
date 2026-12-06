@@ -68,8 +68,6 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		}
 		return &inboundMedia{Kind: channel.MsgTypeImage, FileID: best.FileID, FileUniqueID: best.FileUniqueID,
 			MimeType: "image/jpeg", FileSize: best.FileSize, Placeholder: "[Image]"}
-	case m.Document != nil:
-		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	case m.Video != nil:
 		return fileRefMedia(channel.MsgTypeVideo, m.Video, "[Video]")
 	case m.VideoNote != nil:
@@ -80,6 +78,8 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		return fileRefMedia(channel.MsgTypeAudio, m.Audio, "[Audio]")
 	case m.Voice != nil:
 		return fileRefMedia(channel.MsgTypeAudio, m.Voice, "[Voice message]")
+	case m.Document != nil:
+		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	}
 	return nil
 }
@@ -123,9 +123,10 @@ func inboundFromUpdate(u Update, botID int64, botUsername string) (channel.Inbou
 //
 // recent, when non-nil, supplies the preceding messages of the same
 // chat/topic. They are inlined as a <recent_context> block ahead of an
-// addressed group message (never p2p, never an unaddressed one, and never
-// for /new — a new Chat must not inherit the previous Chat's ambient
-// context), matching Lark's enricher composition: recent → quoted → own.
+// addressed group message (never p2p, never an unaddressed one, never for
+// /new — a new Chat must not inherit the previous Chat's ambient context —
+// and never for a bare /clear), matching Lark's enricher composition:
+// recent → quoted → own.
 // Ambient context is not "selected" context: HasSelectedContext stays tied
 // to the explicitly quoted reply.
 func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, recent recentContextSource) (channel.InboundMessage, bool) {
@@ -150,6 +151,9 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot
 
 	cleaned := normalizeText(text, botUsername)
+	if chatType == channel.ChatTypeP2P {
+		cleaned = normalizePrivateText(text, botUsername)
+	}
 	commandText := cleaned
 	forceFresh := false
 	startChat := false
@@ -185,7 +189,8 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		agentText = enrichWithQuotedMessage(agentText, m.Chat.ID, m.ReplyToMessage, quotedMedia)
 		fromQuote = agentText
 	}
-	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat {
+	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
+	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat && !bareFresh {
 		agentText = enrichWithRecentContext(agentText, m, recent)
 	}
 	// The engine replaces a placeholder by occurrence, and the context
@@ -340,6 +345,25 @@ func normalizeText(text, botUsername string) string {
 		cleaned = removeBotMentions(cleaned, botUsername)
 	}
 	return strings.TrimSpace(cleaned)
+}
+
+// Private messages already address the bot. Only a leading slash command's
+// routing suffix is transport syntax; mentions in the body are user content.
+func normalizePrivateText(text, botUsername string) string {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "/") || botUsername == "" {
+		return text
+	}
+	end := strings.IndexAny(trimmed, " \t\r\n")
+	if end < 0 {
+		end = len(trimmed)
+	}
+	command := trimmed[:end]
+	if at := strings.LastIndexByte(command, '@'); at >= 0 && strings.EqualFold(command[at+1:], botUsername) {
+		start := len(text) - len(trimmed)
+		return text[:start+at] + trimmed[end:]
+	}
+	return text
 }
 
 // enrichWithQuotedMessage prepends the one message the sender explicitly

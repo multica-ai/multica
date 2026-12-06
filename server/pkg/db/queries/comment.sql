@@ -40,6 +40,15 @@ WHERE id = ANY(@ids::uuid[])
   AND workspace_id = @workspace_id
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListCommentOriginsForIssue :many
+-- Author and time of the live comments in @ids, without their bodies: the
+-- issue attachment list labels each file with the comment that delivered it.
+SELECT id, author_type, author_id, created_at FROM comment
+WHERE id = ANY(@ids::uuid[])
+  AND issue_id = @issue_id
+  AND workspace_id = @workspace_id
+  AND deleted_at IS NULL;
+
 -- name: ListChildCommentsForParents :many
 -- Fetch one descendant level for a bounded set of parent comments. Each parent
 -- maps back to its thread root in the Go breadth-first walk, avoiding one query
@@ -104,16 +113,30 @@ thread_stats AS (
            MAX(comment_created_at)::timestamptz AS last_activity_at
     FROM membership
     GROUP BY root_id
+),
+thread_resolutions AS (
+    SELECT DISTINCT ON (m.root_id)
+           m.root_id,
+           c.id AS resolution_id,
+           c.content AS resolution_content
+    FROM membership m
+    JOIN comment c ON c.id = m.id
+    WHERE m.id <> m.root_id
+      AND c.resolved_at IS NOT NULL
+    ORDER BY m.root_id, c.resolved_at DESC, c.created_at ASC, c.id ASC
 )
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id,
+       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
        c.source_task_id, c.quick_action_id, c.revision, c.deleted_at,
        ts.reply_count AS reply_count,
-       ts.last_activity_at AS last_activity_at
+       ts.last_activity_at AS last_activity_at,
+       tr.resolution_id AS resolution_id,
+       tr.resolution_content AS resolution_content
 FROM selected_roots sr
 JOIN comment c ON c.id = sr.id
 JOIN thread_stats ts ON ts.root_id = sr.id
+LEFT JOIN thread_resolutions tr ON tr.root_id = sr.id
 ORDER BY c.created_at ASC, c.id ASC;
 
 -- name: ListRootCommentsSinceForIssue :many
@@ -150,16 +173,30 @@ thread_stats AS (
            MAX(comment_created_at)::timestamptz AS last_activity_at
     FROM membership
     GROUP BY root_id
+),
+thread_resolutions AS (
+    SELECT DISTINCT ON (m.root_id)
+           m.root_id,
+           c.id AS resolution_id,
+           c.content AS resolution_content
+    FROM membership m
+    JOIN comment c ON c.id = m.id
+    WHERE m.id <> m.root_id
+      AND c.resolved_at IS NOT NULL
+    ORDER BY m.root_id, c.resolved_at DESC, c.created_at ASC, c.id ASC
 )
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id,
+       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
        c.source_task_id, c.quick_action_id, c.revision, c.deleted_at,
        ts.reply_count AS reply_count,
-       ts.last_activity_at AS last_activity_at
+       ts.last_activity_at AS last_activity_at,
+       tr.resolution_id AS resolution_id,
+       tr.resolution_content AS resolution_content
 FROM selected_roots sr
 JOIN comment c ON c.id = sr.id
 JOIN thread_stats ts ON ts.root_id = sr.id
+LEFT JOIN thread_resolutions tr ON tr.root_id = sr.id
 ORDER BY c.created_at ASC, c.id ASC;
 
 -- name: ListThreadCommentsForIssuePaged :many
@@ -194,14 +231,14 @@ thread_root AS (
 descendants AS (
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
            c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-           c.resolved_at, c.resolved_by_type, c.resolved_by_id,
+           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
            c.source_task_id, c.quick_action_id, c.revision, c.deleted_at
     FROM comment c
     JOIN thread_root tr ON c.id = tr.id
     UNION
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
            c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-           c.resolved_at, c.resolved_by_type, c.resolved_by_id,
+           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
            c.source_task_id, c.quick_action_id, c.revision, c.deleted_at
     FROM comment c
     JOIN descendants d ON c.parent_id = d.id
@@ -210,7 +247,7 @@ descendants AS (
 reply_page AS (
     SELECT d.id, d.issue_id, d.author_type, d.author_id, d.content, d.type,
            d.created_at, d.updated_at, d.parent_id, d.workspace_id,
-           d.resolved_at, d.resolved_by_type, d.resolved_by_id,
+           d.resolved_at, d.resolved_by_type, d.resolved_by_id, d.pinned_at, d.pinned_by_type, d.pinned_by_id,
            d.source_task_id, d.quick_action_id, d.revision, d.deleted_at
     FROM descendants d
     WHERE d.id NOT IN (SELECT id FROM thread_root)
@@ -223,19 +260,19 @@ reply_page AS (
 )
 SELECT id, issue_id, author_type, author_id, content, type,
        created_at, updated_at, parent_id, workspace_id,
-       resolved_at, resolved_by_type, resolved_by_id,
+       resolved_at, resolved_by_type, resolved_by_id, pinned_at, pinned_by_type, pinned_by_id,
        source_task_id, quick_action_id, revision, deleted_at
 FROM (
     SELECT d.id, d.issue_id, d.author_type, d.author_id, d.content, d.type,
            d.created_at, d.updated_at, d.parent_id, d.workspace_id,
-           d.resolved_at, d.resolved_by_type, d.resolved_by_id,
+           d.resolved_at, d.resolved_by_type, d.resolved_by_id, d.pinned_at, d.pinned_by_type, d.pinned_by_id,
            d.source_task_id, d.quick_action_id, d.revision, d.deleted_at
     FROM descendants d
     JOIN thread_root tr ON d.id = tr.id
     UNION ALL
     SELECT id, issue_id, author_type, author_id, content, type,
            created_at, updated_at, parent_id, workspace_id,
-           resolved_at, resolved_by_type, resolved_by_id,
+           resolved_at, resolved_by_type, resolved_by_id, pinned_at, pinned_by_type, pinned_by_id,
            source_task_id, quick_action_id, revision, deleted_at
     FROM reply_page
 ) combined
@@ -300,7 +337,7 @@ picked AS (
 )
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id,
+       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
        c.source_task_id, c.quick_action_id, c.revision, c.deleted_at,
        p.root_id AS thread_root_id,
        p.last_activity_at AS thread_last_activity_at
@@ -378,18 +415,48 @@ LIMIT 1;
 SELECT c.* FROM comment c
 WHERE c.issue_id = @issue_id
   AND (c.id = ANY(@planned_comment_ids::uuid[])
-       OR comment_thread_root_id(c.id) = sqlc.narg('comment_thread_id')::uuid)
+       OR comment_thread_root_id(c.id) = sqlc.narg('comment_thread_id')::uuid
+       -- An agent comment that steered this run but was never read took the
+       -- place of the follow-up its mention would have queued; replay it.
+       OR (c.author_type = 'agent' AND EXISTS (
+           SELECT 1 FROM task_supplement steered
+           WHERE steered.comment_id = c.id AND steered.task_id = sqlc.narg('task_id')::uuid
+             AND steered.status <> 'delivered'
+       )))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
-  -- A comment that steered this agent's running turn belongs to that turn,
-  -- regardless of delivery status: failed delivery must not become an automatic
-  -- new run. The same comment still reconciles normally for any other agent
-  -- it addressed without steering.
+  -- A member comment that steered this agent's running turn belongs to that
+  -- turn, regardless of delivery status: failed delivery must not become an
+  -- automatic new run, because the member sees the failure and can retry or
+  -- send it as a new run. No one watches an agent's steering receipt, so an
+  -- agent comment belongs to the turn only once delivered; otherwise it is
+  -- replayed like any other mention. The same comment still reconciles
+  -- normally for any other agent it addressed without steering.
   AND NOT EXISTS (
       SELECT 1 FROM task_supplement s
       JOIN agent_task_queue bound ON bound.id = s.task_id
       WHERE s.comment_id = c.id AND s.workspace_id = c.workspace_id
         AND bound.agent_id = @agent_id
+        AND (c.author_type <> 'agent' OR s.status = 'delivered')
+  )
+  -- An explicit member/agent cancellation acknowledges the planned input for
+  -- this agent only for completing tasks already in flight at cancellation;
+  -- automatic cancellations deliberately remain replayable.
+  AND NOT EXISTS (
+      SELECT 1
+      FROM agent_task_queue cancelled
+      WHERE cancelled.issue_id = c.issue_id
+        AND cancelled.agent_id = @agent_id
+        AND cancelled.status = 'cancelled'
+        AND cancelled.cancelled_by_type IN ('member', 'agent')
+        AND cancelled.cancelled_by_id IS NOT NULL
+        AND cancelled.completed_at IS NOT NULL
+        AND cancelled.completed_at >= @since
+        AND c.updated_at <= cancelled.completed_at
+        AND (
+            cancelled.trigger_comment_id = c.id
+            OR c.id = ANY(cancelled.coalesced_comment_ids)
+        )
   )
   -- Nor does a comment whose author chose not to start this agent for it.
   AND NOT COALESCE(@agent_id::uuid = ANY(c.suppressed_agent_ids), false)
@@ -544,7 +611,8 @@ WITH locked_issue AS MATERIALIZED (
     RETURNING comment.id, comment.issue_id, comment.author_type, comment.author_id,
               comment.content, comment.type, comment.created_at, comment.updated_at,
               comment.parent_id, comment.workspace_id, comment.resolved_at,
-              comment.resolved_by_type, comment.resolved_by_id, comment.source_task_id,
+              comment.resolved_by_type, comment.resolved_by_id, comment.pinned_at,
+              comment.pinned_by_type, comment.pinned_by_id, comment.source_task_id,
               comment.quick_action_id, comment.via_plugin_id, comment.revision,
               comment.deleted_at, target.did_change
 ), touched_issue AS (
@@ -562,6 +630,7 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.created_at, updated_comment.updated_at, updated_comment.parent_id,
        updated_comment.workspace_id, updated_comment.resolved_at,
        updated_comment.resolved_by_type, updated_comment.resolved_by_id,
+       updated_comment.pinned_at, updated_comment.pinned_by_type, updated_comment.pinned_by_id,
        updated_comment.source_task_id, updated_comment.quick_action_id,
        updated_comment.via_plugin_id, updated_comment.revision,
        updated_comment.deleted_at,
@@ -661,8 +730,8 @@ SELECT EXISTS (
 -- name: TombstoneComment :one
 -- Deletes a comment that still has replies by clearing it in place. The row,
 -- its id and its parent_id stay so every reply keeps its direct parent; the
--- body goes, and so does any resolution, since a deleted comment cannot be a
--- thread's conclusion. The caller removes attachments and reactions in the
+-- body goes, and so does any resolution or pin, since a deleted comment can be
+-- neither a thread's conclusion nor pinned. The caller removes attachments and reactions in the
 -- same transaction.
 UPDATE comment SET
     content = '',
@@ -670,6 +739,9 @@ UPDATE comment SET
     resolved_at = NULL,
     resolved_by_type = NULL,
     resolved_by_id = NULL,
+    pinned_at = NULL,
+    pinned_by_type = NULL,
+    pinned_by_id = NULL,
     revision = revision + 1,
     updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id
@@ -776,6 +848,46 @@ UPDATE comment SET
     updated_at = CASE WHEN resolved_at IS NOT NULL THEN now() ELSE updated_at END
 WHERE id = $1
 RETURNING *;
+
+-- name: CountOtherPinnedCommentsForIssue :one
+-- Pins on the issue besides @comment_id, so re-pinning a pinned comment is
+-- never refused by the limit.
+SELECT count(*)::int FROM comment
+WHERE issue_id = @issue_id AND workspace_id = @workspace_id
+  AND id <> @comment_id
+  AND pinned_at IS NOT NULL AND deleted_at IS NULL;
+
+-- name: PinComment :one
+-- Idempotent: re-pinning keeps the original pinned_at + pinner. The handler
+-- holds the issue lock and checks the per-issue limit in the same transaction.
+UPDATE comment SET
+    pinned_at = COALESCE(pinned_at, now()),
+    pinned_by_type = COALESCE(pinned_by_type, @pinned_by_type),
+    pinned_by_id = COALESCE(pinned_by_id, @pinned_by_id),
+    revision = revision + CASE WHEN pinned_at IS NULL THEN 1 ELSE 0 END,
+    updated_at = CASE WHEN pinned_at IS NULL THEN now() ELSE updated_at END
+WHERE id = @id
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: UnpinComment :one
+-- Idempotent: unpinning an unpinned comment just returns the row.
+UPDATE comment SET
+    pinned_at = NULL,
+    pinned_by_type = NULL,
+    pinned_by_id = NULL,
+    revision = revision + CASE WHEN pinned_at IS NOT NULL THEN 1 ELSE 0 END,
+    updated_at = CASE WHEN pinned_at IS NOT NULL THEN now() ELSE updated_at END
+WHERE id = @id
+RETURNING *;
+
+-- name: ListPinnedCommentsForIssue :many
+-- In thread order, so the pinned list reads like the timeline it points into.
+SELECT * FROM comment
+WHERE issue_id = @issue_id AND workspace_id = @workspace_id
+  AND pinned_at IS NOT NULL AND deleted_at IS NULL
+ORDER BY created_at ASC, id ASC;
+
 -- name: ListCommentAncestorPath :many
 WITH RECURSIVE ancestor_path AS (
   SELECT c.*, ARRAY[c.id]::uuid[] AS visited_ids, 1::integer AS depth, false AS cycle
@@ -799,7 +911,7 @@ WITH RECURSIVE ancestor_path AS (
 )
 SELECT id, issue_id, author_type, author_id, content, type, created_at,
        updated_at, workspace_id, parent_id, resolved_at, resolved_by_type,
-       resolved_by_id, source_task_id, revision, quick_action_id, via_plugin_id,
+       resolved_by_id, pinned_at, pinned_by_type, pinned_by_id, source_task_id, revision, quick_action_id, via_plugin_id,
        deleted_at, depth, cycle
 FROM ancestor_path
 ORDER BY depth DESC;
@@ -860,3 +972,33 @@ FROM comment c
 JOIN ancestor_ids path ON path.id = c.id
 ORDER BY c.id
 FOR UPDATE OF c;
+
+-- name: ListThreadMemberAuthors :many
+-- The members who wrote any other comment in the thread @comment_id belongs
+-- to: its root and every reply under that root, at any depth. Used by the
+-- bystander delivery tier, so a reply in a thread you took part in still
+-- reaches you on an issue you are only watching (MUL-9343).
+WITH RECURSIVE root_of AS (
+    SELECT c.id, c.parent_id
+    FROM comment c
+    WHERE c.id = @comment_id AND c.workspace_id = @workspace_id
+    UNION ALL
+    SELECT p.id, p.parent_id
+    FROM comment p
+    JOIN root_of r ON p.id = r.parent_id
+),
+thread AS (
+    SELECT c.id
+    FROM comment c
+    WHERE c.id = (SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1)
+    UNION ALL
+    SELECT c.id
+    FROM comment c
+    JOIN thread t ON c.parent_id = t.id
+)
+SELECT DISTINCT c.author_id
+FROM comment c
+JOIN thread t ON t.id = c.id
+WHERE c.id <> @comment_id
+  AND c.author_type = 'member'
+  AND c.deleted_at IS NULL;

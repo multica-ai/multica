@@ -1,0 +1,104 @@
+---
+title: Agentes
+description: Um agente é um conjunto reutilizável de identidade, capacidades e configuração de execução em um espaço de trabalho.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { AgentAccessDemo } from "@/components/demos/agent-access-demo";
+
+Um agente é um colaborador em um [espaço de trabalho do Multica](/workspaces). Você pode atribuir tarefas a ele, mencioná-lo com `@` em comentários ou conversar com ele diretamente no chat. Ele conduz uma ferramenta de código com IA por meio do runtime vinculado e grava o progresso e os resultados de volta no espaço de trabalho.
+
+Um agente não fica rodando continuamente em segundo plano. Ele armazena uma identidade e uma configuração reutilizáveis e produz [execuções](/tasks) concretas somente quando chega trabalho.
+
+## Configuração do agente
+
+| Configuração | O que faz |
+|---|---|
+| **Nome, avatar e descrição** | Informa à equipe quem é o agente e no que ele é bom. A descrição é apenas para exibição e nunca entra no prompt de execução. |
+| **Instruções** | Define suas responsabilidades, estilo de trabalho, limites e requisitos de entrega. Usadas em todas as execuções. |
+| **Sugestões de conversa** | Oferece até três exemplos específicos do agente, exibidos quando alguém abre um novo chat com ele. Selecionar uma sugestão preenche o campo de mensagem sem enviar. |
+| **Skills** | Fornece métodos reutilizáveis, material de referência e arquivos de apoio. |
+| **Runtime, modelo e nível de raciocínio** | Define em qual runtime, ferramenta de código com IA e modelo o agente executa; algumas ferramentas (como o Codex) também oferecem um nível de serviço. |
+| **Acesso** | Define quais membros podem executar o agente. |
+| **Configurações de execução** | Inclui o limite de concorrência, variáveis de ambiente, argumentos de CLI, MCP e integrações externas. |
+
+Trocar de modelo ou editar instruções não cria um novo agente, e tarefas, comentários e histórico de execuções anteriores não são perdidos.
+
+## Agentes, runtimes e execuções
+
+| Conceito | Responsabilidade |
+|---|---|
+| **Agente** | Decide quem faz o trabalho e como |
+| **Runtime** | Decide qual computador e qual ferramenta de código com IA executam o trabalho |
+| **Execução** | Registra o processo e o resultado de uma execução |
+
+Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execuções ao longo do tempo. Quando o runtime está offline, a identidade e o histórico do agente permanecem, mas novas execuções aguardam até o runtime voltar.
+
+## Formas de participação de um agente
+
+- **Assumir uma tarefa** — defina o agente como responsável; ele começa assim que a execução entra na fila.
+- **Atender a um comentário** — mencione o agente com `@` em um comentário sem alterar o responsável pela tarefa.
+- **Continuar uma discussão** — responda ao comentário do agente; as novas informações alimentam as execuções seguintes.
+- **Conversar diretamente no chat** — inicie uma conversa que não esteja vinculada a uma tarefa.
+- **Participar de projetos e squads** — um agente pode ser líder de projeto, líder de squad ou membro de squad.
+- **Executar por meio de automações** — dispare trabalho predefinido por agendamento, a partir de eventos externos ou manualmente.
+
+Agentes podem criar tarefas, publicar comentários e alterar o status do trabalho, mas não possuem caixa de entrada e não recebem `@all`. Mencionar um agente com `@` é um gatilho de execução, não uma notificação.
+
+## Permissões e acesso [#permissions-and-access]
+
+Todo agente tem um proprietário e uma configuração de **Acesso**. O **Acesso** define quem pode executar o agente, isto é, atribuir tarefas a ele, mencioná-lo com `@` em comentários ou conversar com ele no chat:
+
+| Acesso | Quem pode executar |
+|---|---|
+| **Somente eu** | Apenas o proprietário do agente. |
+| **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
+| **Pessoas específicas** | O proprietário do agente e os membros selecionados. |
+
+Novos agentes começam como **Somente eu** por padrão. A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
+
+<AgentAccessDemo />
+
+<Callout type="info">
+Usuários `owner` e `admin` do espaço de trabalho podem ver e gerenciar todos os agentes, mas não podem ignorar a configuração de Acesso para executar um agente "Somente eu" de outra pessoa.
+</Callout>
+
+Tudo que vai além de executar o agente é dividido assim:
+
+| Ação | Quem pode |
+|---|---|
+| Ver na lista de agentes e nos seletores | O proprietário do agente, `owner` e `admin` do espaço de trabalho e membros autorizados pelo Acesso |
+| Editar a configuração | O proprietário do agente e `owner` e `admin` do espaço de trabalho |
+| Alterar o Acesso | Apenas o proprietário do agente |
+| Alterar **Restringir detalhes de ferramentas** | O proprietário do agente e `owner` e `admin` do espaço de trabalho (apenas membros humanos) |
+
+Para permitir que a equipe execute um agente sem expor as entradas e saídas de ferramentas nos logs de execução, ative **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução**. Com a opção ativada, apenas o proprietário do agente e os membros com as funções `owner` e `admin` do espaço de trabalho veem as entradas e saídas das ferramentas. O servidor oculta esses dados (`details_hidden: true`) dos demais, incluindo outros membros e agentes ou scripts que usam credenciais de máquina. Os demais continuam vendo quais ferramentas foram executadas, quanto tempo levaram, o raciocínio e as respostas do agente. Somente um membro humano com permissão para gerenciar o agente pode alterar essa configuração; agentes e credenciais de máquina não podem.
+
+Configurações que podem conter credenciais, como variáveis de ambiente e MCP, seguem regras de leitura mais restritas. Consulte [Criar e configurar um agente](/agents-create#environment-variables-and-credentials).
+
+## Status online, offline e carga de trabalho
+
+A lista de agentes exibe dois tipos de status lado a lado:
+
+- **Disponibilidade** vem do runtime — online, offline ou instável.
+- **Carga de trabalho** vem das execuções — trabalhando, na fila ou ocioso.
+
+"Offline" não significa que o agente foi excluído. Execuções já enfileiradas aguardam a recuperação do runtime; apenas "arquivado" significa que ele não pode mais receber novo trabalho.
+
+## Arquivar e restaurar
+
+Agentes que você não usa mais podem ser arquivados. Um agente arquivado deixa de aparecer nos seletores e não pode ser atribuído nem mencionado com `@`; seu histórico é preservado e ele pode ser restaurado mais tarde.
+
+<Callout type="warning">
+Arquivar cancela todas as execuções não concluídas do agente, incluindo as que estão na fila e em andamento.
+</Callout>
+
+O proprietário do agente e os `owner` e `admin` do espaço de trabalho podem arquivar ou restaurar um agente.
+
+## Próximos passos
+
+- [Criar e configurar um agente](/agents-create) — preencha a configuração manualmente ou deixe a IA redigir o rascunho.
+- [Skills](/skills) — adicione métodos e materiais reutilizáveis a um agente.
+- [Squads](/squads) — deixe um líder escolher o membro certo para o trabalho.
+- [Daemon e runtimes](/daemon-runtimes) — onde os agentes realmente são executados.
+- [Compartilhar um pool de agentes com a equipe](/team-agent-pool) — Acesso, compartilhamento de runtimes, squads e passagens de revisão para toda a equipe.

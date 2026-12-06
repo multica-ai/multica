@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -19,11 +20,8 @@ type LocalStorage struct {
 	baseURL   string
 }
 
-// metaSuffix is the on-disk extension for the sidecar JSON file that
-// captures an upload's original filename and sniffed content type. The
-// sidecar exists so ServeFile can set Content-Disposition the way S3's
-// PutObject path already does, instead of letting the browser fall back
-// to the storage-key basename for the download filename.
+// metaSuffix identifies legacy sidecar metadata. Uploads retain this on-disk
+// format; HTTP readers use the attachment record for filenames and types.
 const metaSuffix = ".meta.json"
 
 // tempSuffix is the on-disk extension of the staging file writeAtomic renames
@@ -151,17 +149,92 @@ func (s *LocalStorage) DeleteKeys(ctx context.Context, keys []string) {
 	}
 }
 
+// ListObjects walks the files under prefix. Sidecar and staging files are
+// listed too: they are part of what the prefix holds on disk, and deleting a
+// prefix must leave none of them behind.
+func (s *LocalStorage) ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error {
+	root := filepath.Join(s.uploadDir, filepath.FromSlash(path.Dir(prefix+"x")))
+	if !isUnder(s.uploadDir, root) {
+		return fmt.Errorf("local ListObjects: prefix escapes upload dir: %q", prefix)
+	}
+	page := make([]ObjectInfo, 0, deleteBatchSize)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(s.uploadDir, p)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		if !strings.HasPrefix(key, prefix) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		page = append(page, ObjectInfo{Key: key, Size: info.Size(), LastModified: info.ModTime()})
+		if len(page) == deleteBatchSize {
+			if err := fn(page); err != nil {
+				return err
+			}
+			page = make([]ObjectInfo, 0, deleteBatchSize)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(page) > 0 {
+		return fn(page)
+	}
+	return nil
+}
+
+// DeleteObjects deletes each key, then removes any directory the deletes left
+// empty so a purged prefix does not linger as an empty directory.
+func (s *LocalStorage) DeleteObjects(ctx context.Context, keys []string) error {
+	dirs := map[string]struct{}{}
+	for _, key := range keys {
+		filePath := filepath.Join(s.uploadDir, filepath.FromSlash(key))
+		if !isUnder(s.uploadDir, filePath) {
+			return fmt.Errorf("local DeleteObjects: key escapes upload dir: %q", key)
+		}
+		if err := s.DeleteObject(ctx, key); err != nil {
+			return err
+		}
+		dirs[filepath.Dir(filePath)] = struct{}{}
+	}
+	root := filepath.Clean(s.uploadDir)
+	for dir := range dirs {
+		// os.Remove only removes an empty directory; stop at the first parent
+		// that still holds something.
+		for dir != root && isUnder(root, dir) && os.Remove(dir) == nil {
+			dir = filepath.Dir(dir)
+		}
+	}
+	return nil
+}
+
 func (s *LocalStorage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {
 	dest := filepath.Join(s.uploadDir, key)
 	if err := writeAtomic(dest, bytes.NewReader(data)); err != nil {
 		return "", err
 	}
-	// Best-effort sidecar so ServeFile can restore the original filename in
-	// Content-Disposition. A failure here is logged but does not fail the
-	// upload — the file is still usable, just without the human-readable
-	// download name. Skip when there's no filename to preserve: a sidecar
-	// without a filename is dead weight, since ServeFile only reads it for
-	// that field.
+	// Retain legacy sidecar metadata without failing an otherwise valid upload.
 	if filename != "" {
 		body, _ := json.Marshal(localMeta{Filename: filename, ContentType: contentType})
 		if err := os.WriteFile(dest+metaSuffix, body, 0644); err != nil {
@@ -247,8 +320,8 @@ func tempPath(dest string) string {
 
 // isInternalLocalPath reports whether key names one of the local backend's own
 // files — the .meta.json sidecar or a .<name>.tmp staging file — rather than an
-// object. Read paths take the key straight from the request URL, so both must
-// be unreachable: a staging file would otherwise expose a half-written body.
+// object. Both must be unreachable through readers: a staging file would
+// otherwise expose a half-written body.
 // Object keys are server-generated (UUID or hash basenames) and never start
 // with a dot, so a user uploading "notes.tmp" (key "<uuid>.tmp") is unaffected.
 func isInternalLocalPath(key string) bool {
@@ -263,44 +336,6 @@ func (s *LocalStorage) GetFilePath(key string) string {
 	return filepath.Join(s.uploadDir, key)
 }
 
-func (s *LocalStorage) ServeFile(w http.ResponseWriter, r *http.Request, filename string) {
-	// The sidecar and the staging file are implementation details of the local
-	// backend; refuse to serve them directly so /uploads/<key>.meta.json (or a
-	// half-written .<key>.tmp) doesn't become a stable read API. Comes before
-	// any disk work so a path-traversal attempt at a sibling can't trigger an
-	// out-of-tree read.
-	if isInternalLocalPath(filename) {
-		http.NotFound(w, r)
-		return
-	}
-
-	filePath := filepath.Join(s.uploadDir, filename)
-	// filepath.Join cleans the path but doesn't enforce containment, so a
-	// caller passing "../etc/passwd" lands outside uploadDir. http.ServeFile
-	// rejects such requests on r.URL.Path, but readLocalMeta runs first —
-	// without this guard a crafted path could trigger a stray disk read on
-	// an arbitrary <some-path>.meta.json before the 400 lands.
-	if !isUnder(s.uploadDir, filePath) {
-		http.NotFound(w, r)
-		return
-	}
-	slog.Info("serving file", "filename", filename, "filepath", filePath)
-
-	// Mirror the S3 Upload path: when sidecar metadata exists for this key,
-	// set Content-Disposition with the original uploaded filename. Without
-	// it, browsers download the file under the storage-key basename (the
-	// UUID + extension) instead of the human-readable name the uploader
-	// chose. Uploads from before the sidecar landed have no .meta.json on
-	// disk and fall through to the existing behavior.
-	if meta, ok := readLocalMeta(filePath); ok && meta.Filename != "" {
-		w.Header().Set("Content-Disposition", ContentDisposition(meta.ContentType, meta.Filename))
-	}
-
-	// Use http.ServeFile which has built-in path traversal protection
-	// It sanitizes the path and prevents access outside the directory
-	http.ServeFile(w, r, filePath)
-}
-
 // isUnder reports whether target resolves to a path inside dir (or equal to
 // it). Both inputs are passed through filepath.Clean so trailing slashes and
 // "." segments don't fool the comparison.
@@ -310,18 +345,6 @@ func isUnder(dir, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func readLocalMeta(filePath string) (localMeta, bool) {
-	body, err := os.ReadFile(filePath + metaSuffix)
-	if err != nil {
-		return localMeta{}, false
-	}
-	var meta localMeta
-	if err := json.Unmarshal(body, &meta); err != nil {
-		return localMeta{}, false
-	}
-	return meta, true
 }
 
 func (s *LocalStorage) UploadFromReader(ctx context.Context, key string, reader io.Reader, contentType string, filename string) (string, error) {

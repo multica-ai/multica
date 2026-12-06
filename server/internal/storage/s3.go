@@ -17,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 type S3Storage struct {
@@ -86,6 +88,11 @@ func NewS3StorageFromEnv() *S3Storage {
 			o.UsePathStyle = usePathStyle
 		})
 	}
+	if isGCSEndpoint(endpointURL) {
+		s3Opts = append(s3Opts, func(o *s3.Options) {
+			o.APIOptions = append(o.APIOptions, excludeGCSAcceptEncoding)
+		})
+	}
 
 	slog.Info("S3 storage initialized", "bucket", bucket, "region", region, "cdn_domain", cdnDomain, "endpoint_url", endpointURL, "use_path_style", usePathStyle)
 	return &S3Storage{
@@ -134,6 +141,52 @@ func parseBoolEnv(raw string) (bool, error) {
 	default:
 		return false, fmt.Errorf("invalid bool %q", raw)
 	}
+}
+
+// isGCSEndpoint reports whether endpointURL points to Google Cloud Storage XML API.
+func isGCSEndpoint(endpointURL string) bool {
+	if endpointURL == "" {
+		return false
+	}
+	host := endpointHostname(endpointURL)
+	return host == "storage.googleapis.com" || strings.HasSuffix(host, ".storage.googleapis.com")
+}
+
+// excludeGCSAcceptEncoding keeps the header GCS rewrites out of the signature,
+// while retaining the SDK's value on the wire to prevent automatic decompression.
+func excludeGCSAcceptEncoding(stack *middleware.Stack) error {
+	// Presigning replaces Signing and removes the SDK's Accept-Encoding middleware.
+	if _, ok := stack.Finalize.Get("Signing"); !ok {
+		return nil
+	}
+
+	// Values belong to this operation's stack; retry attempts run sequentially.
+	var values []string
+	if err := stack.Finalize.Insert(middleware.FinalizeMiddlewareFunc("RemoveGCSAcceptEncoding",
+		func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+			req, ok := in.Request.(*smithyhttp.Request)
+			if !ok {
+				return middleware.FinalizeOutput{}, middleware.Metadata{}, fmt.Errorf("GCS signing: unexpected request type %T", in.Request)
+			}
+			values = req.Header.Values("Accept-Encoding")
+			req.Header.Del("Accept-Encoding")
+			return next.HandleFinalize(ctx, in)
+		},
+	), "Signing", middleware.Before); err != nil {
+		return err
+	}
+	return stack.Finalize.Insert(middleware.FinalizeMiddlewareFunc("RestoreGCSAcceptEncoding",
+		func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+			req, ok := in.Request.(*smithyhttp.Request)
+			if !ok {
+				return middleware.FinalizeOutput{}, middleware.Metadata{}, fmt.Errorf("GCS signing: unexpected request type %T", in.Request)
+			}
+			if len(values) > 0 {
+				req.Header["Accept-Encoding"] = values
+			}
+			return next.HandleFinalize(ctx, in)
+		},
+	), "Signing", middleware.After)
 }
 
 // awsEndpointDomains are the parent domains AWS serves S3 from. VPC, dualstack
@@ -329,6 +382,71 @@ func (s *S3Storage) DeleteKeys(ctx context.Context, keys []string) {
 	for _, key := range keys {
 		s.Delete(ctx, key)
 	}
+}
+
+// ListObjects pages through ListObjectsV2 under prefix.
+func (s *S3Storage) ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error {
+	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket:  aws.String(s.bucket),
+		Prefix:  aws.String(prefix),
+		MaxKeys: aws.Int32(deleteBatchSize),
+	})
+	for paginator.HasMorePages() {
+		out, err := paginator.NextPage(ctx)
+		if err != nil {
+			return fmt.Errorf("s3 ListObjectsV2: %w", err)
+		}
+		if len(out.Contents) == 0 {
+			continue
+		}
+		page := make([]ObjectInfo, 0, len(out.Contents))
+		for _, obj := range out.Contents {
+			page = append(page, ObjectInfo{
+				Key:          aws.ToString(obj.Key),
+				Size:         aws.ToInt64(obj.Size),
+				LastModified: aws.ToTime(obj.LastModified),
+			})
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteObjects uses multi-object delete on AWS S3, 1000 keys per request.
+// Other S3-compatible stores get one DeleteObject per key: GCS does not
+// implement multi-object delete, and several others reject the checksum the
+// SDK requires on it.
+func (s *S3Storage) DeleteObjects(ctx context.Context, keys []string) error {
+	if !s.usesAWSEndpoint() {
+		for _, key := range keys {
+			if err := s.DeleteObject(ctx, key); err != nil {
+				return fmt.Errorf("s3 DeleteObject %q: %w", key, err)
+			}
+		}
+		return nil
+	}
+	for start := 0; start < len(keys); start += deleteBatchSize {
+		batch := keys[start:min(start+deleteBatchSize, len(keys))]
+		ids := make([]types.ObjectIdentifier, len(batch))
+		for i, key := range batch {
+			ids[i] = types.ObjectIdentifier{Key: aws.String(key)}
+		}
+		out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(s.bucket),
+			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
+			return fmt.Errorf("s3 DeleteObjects: %w", err)
+		}
+		if len(out.Errors) > 0 {
+			first := out.Errors[0]
+			return fmt.Errorf("s3 DeleteObjects: %d of %d keys failed, first %q: %s %s",
+				len(out.Errors), len(batch), aws.ToString(first.Key), aws.ToString(first.Code), aws.ToString(first.Message))
+		}
+	}
+	return nil
 }
 
 func (s *S3Storage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {

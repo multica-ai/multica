@@ -21,7 +21,7 @@ These commands read state and have no side effects:
 ```bash
 multica agent get <agent-id> --output json      # full persisted agent record
 multica agent skills list <agent-id> --output json   # current skill bindings
-multica agent env get <agent-id> --output json  # plaintext env (agent owner or ws owner/admin; agents denied)
+multica agent env get <agent-id> --output json  # env keys, values masked as **** (agent owner or ws owner/admin; agents denied)
 ```
 
 An agent can also be **unbound**: `runtime_id` is `NULL` (served as `""` with
@@ -209,10 +209,17 @@ to clear. `agent copy` still carries the source value and has no override flag.
 
 `model` is a first-class persisted column the daemon reads directly.
 `custom_args` are normally raw provider CLI args. The CLI help notes that some
-providers (codex app-server, openclaw) reject `--model` inside `custom_args` —
-but that is documented CLI guidance, not a server-enforced invariant; nothing
-on the create path inspects `custom_args` for a model flag. Provider
-backends may consume protocol selectors before launch:
+providers reject `--model` inside `custom_args`; provider backends filter flags
+they manage directly. For OpenClaw, `model` selects the registered OpenClaw
+agent ID (for example `main`). The optional `runtime_config.model_override` is
+a persistent agent-level setting: it selects the underlying model for every
+run claimed by this agent until the setting is changed or cleared. It does not
+create another OpenClaw agent or split its identity, workspace, sessions, or
+memory. Clear the setting to use the model bound to the selected OpenClaw agent.
+Each claim snapshots the current setting; changing it does not affect runs
+already claimed. The daemon emits native `--agent <model>` and
+`--model <model_override>` flags separately.
+Provider backends may also consume other protocol selectors before launch:
 
 - Pi filters `--thinking` because the first-class `thinking_level` field owns
   that flag and must be its only source.
@@ -253,6 +260,13 @@ Read-side facts (these are the wrong assumptions to avoid):
   owner** or a workspace **owner/admin**, and **agent actors are denied**
   regardless of the backing member's role — a running agent cannot read another
   agent's secrets, not even one its own human owns.
+- `agent env get` and `agent env set` mask every value as `****` in their
+  output by default; pass `--show-values` to print plaintext. Feeding masked
+  output back into `env set` on the **same** agent keeps each value, but on a
+  different agent the `****` keys are dropped. Agents cannot read or set env
+  (403), so they cannot copy env between agents: ask the agent's owner or a
+  workspace owner/admin to copy it with `multica agent env get --show-values`,
+  or to do it in the app.
 - Writing values after creation does NOT go through `agent update`. The generic
   update path rejects any `custom_env` field with a 400 ("use PUT
   /api/agents/{id}/env"). Plaintext env writes are handled by

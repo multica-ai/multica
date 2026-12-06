@@ -22,7 +22,16 @@ const (
 // ClientIdentity captures the already-authenticated daemon connection scope.
 type ClientIdentity struct {
 	DaemonID string
-	UserID   string
+	// DaemonTokenHash is the hash of the mdt_ token that authenticated the
+	// connection (empty for user credentials). RPCs replay requests without
+	// an Authorization header, so credential-specific checks such as Qoder
+	// revocation re-validate this hash on every call (MUL-8154).
+	DaemonTokenHash string
+	// DaemonTokenOwnerID is the runtime owner that token is bound to (empty
+	// for Qoder-managed tokens and user credentials), replayed into every RPC
+	// so the per-runtime owner binding holds over WS as well (MUL-8154).
+	DaemonTokenOwnerID string
+	UserID             string
 	// WorkspaceID is the legacy single-workspace scope used by older callers
 	// and daemon-token auth. New code should populate WorkspaceIDs from the
 	// runtime rows authorized for this connection.
@@ -51,6 +60,10 @@ type RuntimeLease struct {
 	status          string
 	lastSeenAt      time.Time
 	lastSeenAtValid bool
+
+	// membershipVerifiedAt is when the connection's principal was last
+	// confirmed a member of workspaceID: at connect, then on heartbeats.
+	membershipVerifiedAt time.Time
 }
 
 // RuntimeLeaseState is an atomic snapshot used by the heartbeat handler.
@@ -63,11 +76,33 @@ type RuntimeLeaseState struct {
 
 func NewRuntimeLease(workspaceID, status string, lastSeenAt time.Time, lastSeenAtValid bool) *RuntimeLease {
 	return &RuntimeLease{
-		workspaceID:     workspaceID,
-		status:          status,
-		lastSeenAt:      lastSeenAt,
-		lastSeenAtValid: lastSeenAtValid,
+		workspaceID:          workspaceID,
+		status:               status,
+		lastSeenAt:           lastSeenAt,
+		lastSeenAtValid:      lastSeenAtValid,
+		membershipVerifiedAt: time.Now(),
 	}
+}
+
+// MembershipVerifiedWithin reports whether membership was confirmed less than
+// ttl before now.
+func (l *RuntimeLease) MembershipVerifiedWithin(now time.Time, ttl time.Duration) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return now.Sub(l.membershipVerifiedAt) < ttl
+}
+
+// MarkMembershipVerified records a successful membership check at at.
+func (l *RuntimeLease) MarkMembershipVerified(at time.Time) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.membershipVerifiedAt = at
+	l.mu.Unlock()
 }
 
 func (l *RuntimeLease) Snapshot() RuntimeLeaseState {
@@ -285,7 +320,7 @@ func (h *Hub) forgetRuntimeGoneSeen(eventID string) {
 // runtimeID is one of identity.RuntimeIDs (the connection's authenticated
 // scope) and return the ack payload to send back. Returning an error skips
 // the ack and is logged at debug level.
-type HeartbeatHandler func(ctx context.Context, identity ClientIdentity, runtimeID string, supportsBatchImport bool) (*protocol.DaemonHeartbeatAckPayload, error)
+type HeartbeatHandler func(ctx context.Context, identity ClientIdentity, runtimeID string, req protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, error)
 
 // RPCHandler processes a generic daemon:rpc_request (MUL-4257). It dispatches
 // on method (e.g. "tasks.claim"), scoping work to identity (DaemonID +
@@ -1067,9 +1102,11 @@ func (c *client) sendRPCResponse(requestID string, status int, body json.RawMess
 	}
 	if !c.trySend(frame) {
 		// Send buffer full or connection closing — drop the response; the
-		// daemon's per-request timeout fires and it falls back to HTTP.
-		slog.Debug("daemon websocket rpc response dropped",
-			"daemon_id", c.identity.DaemonID, "request_id", requestID)
+		// daemon's per-request timeout fires and it falls back to HTTP. A
+		// dropped tasks.claim response strands whatever it committed until
+		// the daemon's next claim recovers it, so make the drop visible.
+		slog.Warn("daemon websocket rpc response dropped",
+			"daemon_id", c.identity.DaemonID, "request_id", requestID, "status", status)
 	}
 }
 
@@ -1108,7 +1145,7 @@ func (c *client) handleHeartbeatFrame(raw json.RawMessage) {
 	// that keeps the HTTP heartbeat from putting a per-call timeout on
 	// PopPending. The natural bound is the read pump's lifetime (the conn
 	// closes if the daemon goes away) plus Redis's own server-side limits.
-	ack, err := handler(context.Background(), c.identity, payload.RuntimeID, payload.SupportsBatchImport)
+	ack, err := handler(context.Background(), c.identity, payload.RuntimeID, payload)
 	if err != nil {
 		slog.Warn("daemon websocket heartbeat handler failed",
 			"error", err,

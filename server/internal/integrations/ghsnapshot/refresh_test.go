@@ -43,6 +43,10 @@ func (d *queryCountingDB) Query(context.Context, string, ...any) (pgx.Rows, erro
 
 func (*queryCountingDB) QueryRow(context.Context, string, ...any) pgx.Row { return nil }
 
+func (*queryCountingDB) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("queryCountingDB does not begin transactions")
+}
+
 func enabledClient(t *testing.T) *Client {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -56,9 +60,8 @@ func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
 	primaryDB := &queryCountingDB{}
 	replicaDB := &queryCountingDB{}
 	primaryQueries := db.New(primaryDB)
-	replicaQueries := db.New(replicaDB)
 	m := NewManager(nil, primaryQueries, nil, nil)
-	m.SetReadSelector(dbreader.New(primaryQueries, replicaQueries, nil))
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
 
 	rows, err := m.listGitHubPRRowsByAddress(context.Background(), db.ListGitHubPRRowsByAddressParams{
 		InstallationID: 1,
@@ -72,6 +75,19 @@ func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("rows = %#v, want empty result", rows)
 	}
+	if primaryDB.queries != 0 || replicaDB.queries != 1 {
+		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
+	}
+}
+
+func TestChecksWatchSweepUsesConfiguredReplica(t *testing.T) {
+	primaryDB := &queryCountingDB{}
+	replicaDB := &queryCountingDB{}
+	primaryQueries := db.New(primaryDB)
+	m := NewManager(nil, primaryQueries, nil, nil)
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
+
+	m.sweepChecksWatched(context.Background())
 	if primaryDB.queries != 0 || replicaDB.queries != 1 {
 		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
 	}

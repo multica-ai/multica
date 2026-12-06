@@ -12,6 +12,7 @@ const stableHandles = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(async () => ({})),
   deleteMutateAsync: vi.fn(async () => ({})),
   resolveMutateAsync: vi.fn(async () => ({})),
+  pinMutateAsync: vi.fn(async () => ({})),
   toggleMutate: vi.fn(),
 }));
 
@@ -40,6 +41,11 @@ vi.mock("@multica/core/issues/mutations", () => ({
     mutate: vi.fn(),
     isPending: false,
   }),
+  usePinComment: () => ({
+    mutateAsync: stableHandles.pinMutateAsync,
+    mutate: vi.fn(),
+    isPending: false,
+  }),
   useToggleCommentReaction: () => ({
     mutateAsync: vi.fn(),
     mutate: stableHandles.toggleMutate,
@@ -48,6 +54,10 @@ vi.mock("@multica/core/issues/mutations", () => ({
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
+  issueCommentThreadOptions: (id: string, commentId: string) => ({
+    queryKey: ["issues", "timeline", id, "thread", commentId],
+    queryFn: () => Promise.resolve([]),
+  }),
   issueTimelineOptions: (id: string) => ({
     queryKey: ["issues", "timeline", id],
     queryFn: () => Promise.resolve([]),
@@ -77,9 +87,9 @@ vi.mock("@tanstack/react-query", async () => {
   );
   return {
     ...actual,
-    useQuery: () => ({
-      data: queryState.data,
-      isLoading: queryState.isLoading,
+    useQuery: (options: { queryKey: string[] }) => ({
+      data: options.queryKey.includes("thread") ? undefined : queryState.data,
+      isLoading: options.queryKey.includes("thread") ? false : queryState.isLoading,
     }),
     useQueryClient: () => ({
       invalidateQueries: vi.fn(() => {

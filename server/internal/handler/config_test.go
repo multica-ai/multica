@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/themestore"
 )
 
 func TestGetConfigReportsCdnSignedMode(t *testing.T) {
@@ -48,6 +51,13 @@ func TestGetConfigReportsCdnSignedMode(t *testing.T) {
 	}
 	if cfg.CdnDomain != "cdn.example.com" {
 		t.Fatalf("cdn_domain: want cdn.example.com alongside cdn_signed, got %q", cfg.CdnDomain)
+	}
+	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
+	t.Setenv("LOCAL_UPLOAD_BASE_URL", "https://local.example.test")
+	testHandler.CFSigner = nil
+	testHandler.Storage = storage.NewLocalStorageFromEnv()
+	if cfg := fetch(); !cfg.CdnSigned || cfg.CdnDomain != "local.example.test" {
+		t.Fatalf("local storage must declare private downloads even with a base URL: %+v", cfg)
 	}
 }
 
@@ -127,6 +137,32 @@ func TestGetConfigUsesDaemonServerURLOverride(t *testing.T) {
 	}
 	if cfg.DaemonAppURL != "https://app.example.com" {
 		t.Fatalf("daemon_app_url: want app URL, got %q", cfg.DaemonAppURL)
+	}
+}
+
+func TestGetConfigDeclaresDaemonSetupTarget(t *testing.T) {
+	for _, tt := range []struct {
+		name, appURL, wantTarget, wantServerURL string
+	}{
+		{"official Cloud", "https://multica.ai", "cloud", ""},
+		{"configured self-host", "https://app.example.com", "self_host", "https://api.example.com"},
+		{"incomplete self-host", "", "self_host", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MULTICA_APP_URL", tt.appURL)
+			t.Setenv("FRONTEND_ORIGIN", "")
+			t.Setenv("MULTICA_PUBLIC_URL", "https://api.example.com")
+			t.Setenv("MULTICA_DAEMON_SERVER_URL", "")
+			var cfg AppConfig
+			req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			testutil.Call(t, testHandler.GetConfig, req).Want(http.StatusOK).JSON(&cfg)
+			if cfg.DaemonSetupTarget != tt.wantTarget {
+				t.Fatalf("daemon_setup_target = %q, want %q", cfg.DaemonSetupTarget, tt.wantTarget)
+			}
+			if cfg.DaemonServerURL != tt.wantServerURL {
+				t.Fatalf("daemon_server_url = %q, want %q", cfg.DaemonServerURL, tt.wantServerURL)
+			}
+		})
 	}
 }
 
@@ -351,6 +387,34 @@ func TestGetConfigExposesWorkspaceCreationDisabled(t *testing.T) {
 	}
 }
 
+func TestGetConfigExposesAllowPrivateCliCallback(t *testing.T) {
+	fetch := func() map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return cfg
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "")
+	if _, ok := fetch()["allow_private_cli_callback"]; ok {
+		t.Fatal("allow_private_cli_callback must be omitted when disabled")
+	}
+
+	t.Setenv("ALLOW_PRIVATE_CLI_CALLBACK", "true")
+	raw, ok := fetch()["allow_private_cli_callback"]
+	if !ok || string(raw) != "true" {
+		t.Fatalf("allow_private_cli_callback: want true with env on, got ok=%v raw=%s", ok, raw)
+	}
+}
+
 // TestGetConfigExposesServerVersion verifies /api/config reports the build
 // version main.go stamps into handler.Config via -X main.version on a
 // self-hosted deployment, so operators can confirm what's deployed from the
@@ -446,6 +510,9 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	if cfg.FeatureFlags["plugins_v1"] {
 		t.Fatalf("plugins_v1: want false by default, got true")
 	}
+	if !cfg.FeatureFlags["dashboard_history_365d"] {
+		t.Fatal("dashboard_history_365d: want true by default")
+	}
 	for _, retired := range []string{"private_plugins_v1", "remote_mcp_plugins_v1"} {
 		if _, published := cfg.FeatureFlags[retired]; published {
 			t.Fatalf("retired Plugin sub-flag %q must not be published", retired)
@@ -457,8 +524,14 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	if !cfg.FeatureFlags["settings_resource_labels"] {
 		t.Fatalf("settings_resource_labels: want true for installed clients, got false")
 	}
+	if !cfg.FeatureFlags["project_workflows_v1"] {
+		t.Fatal("project_workflows_v1: want true for installed clients")
+	}
 	if !cfg.FeatureFlags["agents_agent_builder"] {
 		t.Fatalf("agents_agent_builder: want true for installed clients, got false")
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("docs_v1: want true for installed clients")
 	}
 	// MUL-5345: hang stack capture is gone from this build, but v0.4.13–v0.4.18 are
 	// installed and still hold a debugger channel open on every renderer whenever
@@ -505,6 +578,42 @@ func TestGetConfigExposesEnabledPluginsV1Flag(t *testing.T) {
 	}
 	if !cfg.FeatureFlags["plugins_v1"] {
 		t.Fatal("plugins_v1: want true with flag enabled, got false")
+	}
+}
+
+func TestGetConfigKeepsProjectWorkflowsEnabledForInstalledClients(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, "project_workflows_v1", false)
+
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !cfg.FeatureFlags["project_workflows_v1"] {
+		t.Fatal("retired project_workflows_v1 overrides must not hide workflows in installed clients")
+	}
+}
+
+func TestGetConfigKeepsDocsEnabledForInstalledClients(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, "docs_v1", false)
+
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("a leftover FF_DOCS_V1=false must not hide Docs in installed clients")
 	}
 }
 
@@ -557,6 +666,9 @@ func TestGetConfigDeclaresAgentConversationStartersSupport(t *testing.T) {
 	if !cfg.AgentConversationStartersSupported {
 		t.Fatal("this build persists conversation_starters but does not advertise the contract")
 	}
+	if !cfg.WebhookPayloadConditionsSupported {
+		t.Fatal("this build must declare webhook payload condition support")
+	}
 	var raw map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw config: %v", err)
@@ -589,6 +701,18 @@ func TestGetConfigDeclaresIssueCreatePropertiesSupport(t *testing.T) {
 	}
 }
 
+func TestGetConfigDeclaresIssueBatchOpsSupport(t *testing.T) {
+	w := httptest.NewRecorder()
+	testHandler.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if raw["issue_batch_ops_supported"] != true {
+		t.Fatalf("issue_batch_ops_supported = %v; clients gate dry runs on it", raw["issue_batch_ops_supported"])
+	}
+}
+
 // Web/Desktop, mobile and the CLI promise that a delete keeps the replies only
 // when the server declares it (#8296). Older servers omit the field and delete
 // the replies too, so this build must advertise the contract explicitly.
@@ -605,5 +729,48 @@ func TestGetConfigDeclaresCommentDeleteKeepsReplies(t *testing.T) {
 	}
 	if raw["comment_delete_keep_replies_supported"] != true {
 		t.Fatalf("comment_delete_keep_replies_supported = %v, want true", raw["comment_delete_keep_replies_supported"])
+	}
+}
+
+func TestGetConfigReportsTheThemeStore(t *testing.T) {
+	orig := testHandler.ThemeStore
+	t.Cleanup(func() { testHandler.ThemeStore = orig })
+
+	fetch := func() map[string]json.RawMessage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return cfg
+	}
+
+	testHandler.ThemeStore = nil
+	if _, ok := fetch()["theme_store_enabled"]; ok {
+		t.Fatal("theme_store_enabled must be omitted when the store is off")
+	}
+	store, err := themestore.New(themestore.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testHandler.ThemeStore = store
+	if raw := fetch()["theme_store_enabled"]; string(raw) != "true" {
+		t.Fatalf("theme_store_enabled: want true, got %s", raw)
+	}
+}
+
+func TestGetConfigDashboardHistory365dFlagCanBeTurnedOff(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, featureflags.DashboardHistory365d, false)
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if enabled, published := cfg.FeatureFlags["dashboard_history_365d"]; !published || enabled {
+		t.Fatalf("dashboard_history_365d: want published false when turned off, got published=%v enabled=%v", published, enabled)
 	}
 }

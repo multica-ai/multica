@@ -1,11 +1,24 @@
-export type SupportedLocale = "en" | "zh-Hans" | "ko" | "ja" | "fr";
+export type SupportedLocale =
+  | "en"
+  | "zh-Hans"
+  | "zh-Hant"
+  | "ko"
+  | "ja"
+  | "fr"
+  | "es"
+  | "ru"
+  | "pt-BR";
 
 export const SUPPORTED_LOCALES: SupportedLocale[] = [
   "en",
   "zh-Hans",
+  "zh-Hant",
   "ko",
   "ja",
   "fr",
+  "es",
+  "ru",
+  "pt-BR",
 ];
 export const DEFAULT_LOCALE: SupportedLocale = "en";
 

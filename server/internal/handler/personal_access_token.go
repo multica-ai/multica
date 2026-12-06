@@ -57,7 +57,15 @@ type CreatePATRequest struct {
 	ExpiresInDays *int   `json:"expires_in_days"`
 }
 
+// CreatePersonalAccessToken mints a PAT for the caller. Machine credentials
+// are refused here as a backstop to the router guard (MUL-8154): a PAT may be
+// non-expiring, so minting one from an agent task token would escalate a
+// 24-hour scoped credential into permanent account access.
 func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Request) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -153,9 +161,7 @@ type RenewPATResponse struct {
 // the next cache miss without an explicit invalidation.
 //
 // Only mul_ PATs may be renewed: a cookie/JWT session has no PAT row to
-// extend, and an mat_ task token is single-purpose and short-lived. mcn_
-// cloud-node PATs are owned by Multica Cloud Fleet, not us — we don't even
-// see the expiry locally.
+// extend, and an mat_ task token is single-purpose and short-lived.
 func (h *Handler) RenewCurrentPersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {

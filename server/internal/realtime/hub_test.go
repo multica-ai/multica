@@ -183,6 +183,39 @@ func TestClientHandleSubscribeReportsLookupFailure(t *testing.T) {
 	}
 }
 
+// A workspace-member room carries one member's private content in one
+// workspace. A connection joins only its own room, at connect time, and no
+// subscribe frame can add another one.
+func TestWorkspaceMemberScopeReachesOnlyThatMembersWorkspaceConnection(t *testing.T) {
+	hub := NewHub()
+	newClient := func(userID, workspaceID string) *Client {
+		c := &Client{hub: hub, send: make(chan []byte, 4), userID: userID, workspaceID: workspaceID}
+		hub.registerClient(c)
+		return c
+	}
+	owner := newClient("owner", "ws-x")
+	ownerElsewhere := newClient("owner", "ws-y")
+	peer := newClient("peer", "ws-x")
+
+	peer.handleSubscribe(ScopeWorkspaceMember, WorkspaceMemberScopeID("ws-x", "owner"))
+	select {
+	case raw := <-peer.send:
+		if !strings.Contains(string(raw), "subscribe_error") {
+			t.Fatalf("peer subscribe reply = %s, want subscribe_error", raw)
+		}
+	default:
+		t.Fatal("peer subscribe to another member's room was not refused")
+	}
+
+	hub.BroadcastToScope(ScopeWorkspaceMember, WorkspaceMemberScopeID("ws-x", "owner"), []byte(`{"type":"chat:done"}`))
+	if len(owner.send) != 1 {
+		t.Fatalf("owner's ws-x connection got %d frames, want 1", len(owner.send))
+	}
+	if len(ownerElsewhere.send) != 0 || len(peer.send) != 0 {
+		t.Fatalf("frame reached ws-y owner (%d) or peer (%d)", len(ownerElsewhere.send), len(peer.send))
+	}
+}
+
 // totalClients counts all currently registered clients.
 func totalClients(hub *Hub) int {
 	hub.mu.RLock()
@@ -622,5 +655,49 @@ func TestReadPump_AcceptsFrameUnderReadLimit(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "pong") {
 		t.Fatalf("got %s, want a pong frame", raw)
+	}
+}
+
+// A cookie handshake refused by ACCESS_ALLOWED_EMAILS is 403, like a
+// disabled account: the credential is valid, so it must not read as a 401.
+func TestHandleWebSocket_CookieHandshakeOutsideAccessAllowlist(t *testing.T) {
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	hub := NewHub()
+	for email, want := range map[string]int{
+		"member@other.example": http.StatusForbidden,
+		// No email claim and no lookup to resolve one: denied.
+		"": http.StatusForbidden,
+	} {
+		t.Run(email, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/ws?workspace_id="+testWorkspaceID, nil)
+			req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: makeTestTokenForUser(t, "", email)})
+			w := httptest.NewRecorder()
+			HandleWebSocket(hub, &mockMembershipChecker{}, nil, nil, w, req)
+			if w.Code != want {
+				t.Fatalf("status = %d, want %d: %s", w.Code, want, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), auth.AccessNotAllowedCode) {
+				t.Fatalf("body must carry %q: %s", auth.AccessNotAllowedCode, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandshakeAuthStatus(t *testing.T) {
+	for msg, want := range map[string]int{
+		auth.AccessNotAllowedBody:   http.StatusForbidden,
+		wsAccountDisabledMessage:    http.StatusForbidden,
+		wsAccessCheckFailedMessage:  http.StatusServiceUnavailable,
+		`{"error":"invalid token"}`: http.StatusUnauthorized,
+	} {
+		if got := handshakeAuthStatus(msg); got != want {
+			t.Errorf("handshakeAuthStatus(%s) = %d, want %d", msg, got, want)
+		}
 	}
 }

@@ -43,6 +43,9 @@ UPDATE "user" SET
     END,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
 RETURNING *;
 
 -- name: MarkUserOnboarded :one
@@ -61,6 +64,47 @@ UPDATE "user" SET
     onboarding_questionnaire = COALESCE(sqlc.narg('questionnaire'), onboarding_questionnaire),
     updated_at = now()
 WHERE id = sqlc.arg('id')
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: AdvanceWhatsNewSeenVersion :one
+-- Only moves forward: an older client reporting an older release must not
+-- resurface highlights a newer client already dismissed. Both sides are
+-- validated MAJOR.MINOR.PATCH strings, so the int[] casts cannot fail and
+-- compare numerically (0.7.10 > 0.7.9). No row comes back when the stored
+-- version is already at or past the requested one.
+UPDATE "user" SET
+    whats_new_seen_version = sqlc.arg('version')::text,
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+  AND (
+    whats_new_seen_version IS NULL
+    OR string_to_array(whats_new_seen_version, '.')::int[] < string_to_array(sqlc.arg('version')::text, '.')::int[]
+  )
+RETURNING *;
+
+-- name: ClaimStarPromptShowing :one
+-- Grants one showing of the star prompt, atomically, so two tabs or devices
+-- reacting to the same moment cannot both show it. No row comes back when the
+-- user already starred, used up the showings, is inside the cooldown, or has
+-- an account newer than the cutoff.
+UPDATE "user" SET
+    star_prompt_shown_count = star_prompt_shown_count + 1,
+    star_prompt_last_shown_at = now()
+WHERE id = sqlc.arg('id')
+  AND star_prompt_starred_at IS NULL
+  AND star_prompt_shown_count < sqlc.arg('max_showings')::int
+  AND created_at <= sqlc.arg('created_before')::timestamptz
+  AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= sqlc.arg('shown_before')::timestamptz)
+RETURNING *;
+
+-- name: MarkStarPromptStarred :one
+-- Keeps the first click time; repeating the call is a no-op.
+UPDATE "user" SET
+    star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
+WHERE id = $1
 RETURNING *;
 
 -- name: JoinCloudWaitlist :one
@@ -72,4 +116,40 @@ UPDATE "user" SET
     cloud_waitlist_reason = $3,
     updated_at = now()
 WHERE id = $1
+  -- A tombstone takes no personal data, even from a request that was
+  -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: GetUserDeletedAt :one
+-- Account state for the auth check: NULL while the account is live.
+SELECT deleted_at FROM "user"
+WHERE id = $1;
+
+-- name: LockUserForDeletion :one
+-- Serializes concurrent deletion requests for one account.
+SELECT * FROM "user"
+WHERE id = $1
+FOR UPDATE;
+
+-- name: TombstoneUser :one
+-- Turns a live account into a tombstone: the id stays so authored content
+-- keeps a valid author, every personal field is cleared, and the email is
+-- replaced so the address can sign up again as a new account.
+UPDATE "user" SET
+    deleted_at = now(),
+    name = '',
+    email = 'deleted-' || id::text || '@deleted.invalid',
+    avatar_url = NULL,
+    profile_description = '',
+    onboarding_questionnaire = '{}'::jsonb,
+    cloud_waitlist_email = NULL,
+    cloud_waitlist_reason = NULL,
+    language = NULL,
+    timezone = NULL,
+    starter_content_state = NULL,
+    whats_new_seen_version = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND deleted_at IS NULL
 RETURNING *;
