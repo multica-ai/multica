@@ -30,12 +30,15 @@ const RECONNECT_MAX_DELAY_MS = 30_000;
 // checks whether anything arrived during the last interval. If not, it
 // probes: it sends an app-level {"type":"ping"} (the server replies
 // {"type":"pong"}, server/internal/realtime/hub.go) and declares the socket
-// dead only if no frame at all arrives within PROBE_TIMEOUT_MS. Never closing
-// on a stale timestamp alone matters after the page was paused (sleep,
-// background throttling): the first timer to run sees a long silence even on
-// a socket that is still healthy.
+// dead only if no frame at all arrives after the ping within
+// PROBE_TIMEOUT_MS. Never closing on a stale timestamp alone matters after
+// the page was paused (sleep, background throttling): the first timer to run
+// sees a long silence even on a socket that is still healthy. Durations use
+// the monotonic clock, so a wall-clock adjustment cannot fake or hide one.
 const HEARTBEAT_INTERVAL_MS = 45_000;
 const PROBE_TIMEOUT_MS = 10_000;
+
+const monotonicNow = () => performance.now();
 
 function summarizeUnparseable(data: unknown): string {
   const text = typeof data === "string" ? data : String(data);
@@ -75,7 +78,7 @@ export class WSClient {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /** Reply window of the in-flight probe; at most one probe at a time. */
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Epoch ms of the current socket's last inbound frame, parseable or not. */
+  /** Monotonic time of the current socket's last inbound frame, parseable or not. */
   private lastFrameAt: number | null = null;
   private onReconnectCallbacks = new Set<() => void>();
   private anyHandlers = new Set<(msg: WSMessage) => void>();
@@ -155,8 +158,10 @@ export class WSClient {
       if (this.ws !== ws) return;
       // Update before any parsing: even an unparseable or non-conforming
       // frame is proof the TCP path is alive, which is all the half-open
-      // detection below cares about.
-      this.lastFrameAt = Date.now();
+      // detection below cares about. A frame arriving after a ping also
+      // answers the in-flight probe.
+      this.lastFrameAt = monotonicNow();
+      this.clearProbe();
       let msg: WSMessage;
       try {
         msg = JSON.parse(event.data as string) as WSMessage;
@@ -292,9 +297,9 @@ export class WSClient {
 
   private startHeartbeat() {
     this.stopHeartbeat();
-    this.lastFrameAt = Date.now();
+    this.lastFrameAt = monotonicNow();
     this.heartbeatTimer = setInterval(() => {
-      const quietFor = Date.now() - (this.lastFrameAt ?? 0);
+      const quietFor = monotonicNow() - (this.lastFrameAt ?? 0);
       if (quietFor >= HEARTBEAT_INTERVAL_MS) this.probe();
     }, HEARTBEAT_INTERVAL_MS);
   }
@@ -304,16 +309,21 @@ export class WSClient {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    this.clearProbe();
+    this.lastFrameAt = null;
+  }
+
+  private clearProbe() {
     if (this.probeTimer) {
       clearTimeout(this.probeTimer);
       this.probeTimer = null;
     }
-    this.lastFrameAt = null;
   }
 
   /**
-   * Sends an app-level ping and gives the socket PROBE_TIMEOUT_MS to show
-   * any sign of life. Calls made while a probe is in flight join it. A socket
+   * Sends an app-level ping and gives the socket PROBE_TIMEOUT_MS to deliver
+   * any frame; onmessage clears the timer, so only traffic received after the
+   * ping counts. Calls made while a probe is in flight join it. A socket
    * that stays silent is closed and handed straight to the reconnect backoff;
    * once re-authenticated, the reconnect callbacks refetch what was missed.
    * `ping`/`pong` are transport frames, not WSEventType business events, so
@@ -323,12 +333,10 @@ export class WSClient {
     const ws = this.ws;
     if (!this.heartbeatTimer || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (this.probeTimer) return;
-    const sentAt = Date.now();
     ws.send(JSON.stringify({ type: "ping" }));
     this.probeTimer = setTimeout(() => {
       this.probeTimer = null;
       if (this.ws !== ws) return;
-      if (this.lastFrameAt !== null && this.lastFrameAt >= sentAt) return;
       this.logger.warn(
         `ws: no reply to ping within ${PROBE_TIMEOUT_MS / 1000}s,` +
           " closing suspected half-open connection",

@@ -692,6 +692,33 @@ describe("WSClient", () => {
       expect(closeSpy).not.toHaveBeenCalled();
     });
 
+    it("keeps a socket whose pong arrives while the wall clock is set back", () => {
+      const { client, ws } = authenticatedClient();
+      const closeSpy = spyClose(ws);
+
+      client.checkHealth();
+      vi.setSystemTime(Date.now() - 100);
+      vi.advanceTimersByTime(30);
+      receive(ws, { type: "pong" });
+      vi.advanceTimersByTime(10_000);
+      expect(closeSpy).not.toHaveBeenCalled();
+    });
+
+    it("does not count frames from before the ping as a reply", () => {
+      // Authenticate and probe in the same millisecond: the auth_ack must not
+      // answer a probe that was sent after it.
+      const client = new WSClient("ws://localhost:8080/ws");
+      client.setAuth("tok", "acme");
+      const ws = openSocket(client);
+      const closeSpy = spyClose(ws);
+      receive(ws, { type: "auth_ack" });
+      client.checkHealth();
+      expect(pingCount(ws)).toBe(1);
+
+      vi.advanceTimersByTime(10_000);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
     it("runs a single heartbeat when the same socket is acknowledged twice", () => {
       const client = new WSClient("ws://localhost:8080/ws");
       client.setAuth("tok", "acme");
