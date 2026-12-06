@@ -127,7 +127,7 @@ func TestContainsProtocolVersion(t *testing.T) {
 func TestToolSetDigestIgnoresInputSchemaObjectKeyOrder(t *testing.T) {
 	firstSchema := json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"number"}}}`)
 	secondSchema := json.RawMessage(`{"properties":{"count":{"type":"number"},"query":{"type":"string"}},"type":"object"}`)
-	canonical, err := canonicalJSON(firstSchema)
+	canonical, err := CanonicalInputSchema(firstSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,5 +268,51 @@ func TestReadSSEResponseReportsMissingMatchingResponse(t *testing.T) {
 	_, err := readSSEResponse(strings.NewReader("data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n"), json.RawMessage("1"))
 	if err == nil || !strings.Contains(err.Error(), "no matching JSON-RPC response") {
 		t.Fatalf("readSSEResponse error = %v, want no matching response", err)
+	}
+}
+
+func TestReadSSEResponseFindsResponseInBatchOnOpenStream(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	go func() {
+		_, _ = io.WriteString(writer, "data: [{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}},"+
+			"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}, {\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"ok\":true}}]\n\n")
+	}()
+	done := make(chan struct{})
+	var raw []byte
+	var err error
+	go func() {
+		raw, err = readSSEResponse(reader, json.RawMessage("4"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("readSSEResponse waited for more data after a batch holding the response")
+	}
+	if err != nil || string(raw) != `{"jsonrpc":"2.0","id":4,"result":{"ok":true}}` {
+		t.Fatalf("readSSEResponse = %q, %v", raw, err)
+	}
+}
+
+func TestReadSSEResponseReportsBatchWithoutMatchingResponse(t *testing.T) {
+	_, err := readSSEResponse(strings.NewReader("data: [{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}]\n\n"), json.RawMessage("1"))
+	if err == nil || !strings.Contains(err.Error(), "no matching JSON-RPC response") {
+		t.Fatalf("readSSEResponse error = %v, want no matching response", err)
+	}
+}
+
+func TestReadSSEResponseRejectsInvalidJSONRPCData(t *testing.T) {
+	for name, stream := range map[string]string{
+		"batch member":       "data: [true, {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}]\n\n",
+		"not json":           "data: not json\n\n",
+		"no result or error": "data: {\"jsonrpc\":\"2.0\",\"id\":1}\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := readSSEResponse(strings.NewReader(stream), json.RawMessage("1"))
+			if err == nil || !strings.Contains(err.Error(), "invalid JSON-RPC data") {
+				t.Fatalf("readSSEResponse = %q, %v; want invalid JSON-RPC data error", raw, err)
+			}
+		})
 	}
 }
