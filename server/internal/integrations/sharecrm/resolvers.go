@@ -261,6 +261,7 @@ func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams)
 		IssueCommandText:     p.IssueCommandText,
 		Body:                 p.Body,
 		MediaRefs:            p.MediaRefs,
+		PersistBody:          p.PersistBody,
 	}
 	if richer, ok := r.session.(interface {
 		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)

@@ -770,6 +770,17 @@
       "resolve_failed": "스레드를 해결하지 못했습니다",
       "unresolve_failed": "스레드 해결을 취소하지 못했습니다"
     },
+    "pin": {
+      "pin_action": "상단에 고정",
+      "unpin_action": "고정 해제",
+      "limit_action": "최대 {{max}}개까지 고정 가능",
+      "pinned_marker": "고정됨",
+      "pinned_by": "{{name}} 님이 고정함",
+      "list_label": "고정된 댓글",
+      "limit_reached": "이슈당 최대 {{max}}개의 댓글만 고정할 수 있습니다. 먼저 하나를 해제하세요.",
+      "pin_failed": "댓글을 고정하지 못했습니다",
+      "unpin_failed": "고정을 해제하지 못했습니다"
+    },
     "recipient_steer": "현재 실행에 추가",
     "recipient_steer_desc": "{{name}}이(가) 현재 단계가 끝난 뒤 읽고 원래 작업을 계속합니다. 텍스트만 가능합니다.",
     "recipient_after_run": "이번 실행 후 시작",

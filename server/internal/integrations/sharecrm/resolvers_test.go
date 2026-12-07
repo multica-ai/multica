@@ -164,12 +164,12 @@ func TestShareCRMSessionBinder_MapsMediaBodyAndIssueTarget(t *testing.T) {
 	if _, err := binder.BindMedia(context.Background(), engine.BindMediaParams{
 		MessageID: message, SessionID: sessionID, WorkspaceID: workspace, Sender: sender,
 		IssueID: issue, IssueDescriptionBase: base, IssueCommandText: "/issue fix login",
-		Body: "[Image]\nfix login", MediaRefs: []channel.MediaRef{ref},
+		Body: "[Image]\nfix login", MediaRefs: []channel.MediaRef{ref}, PersistBody: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	got := session.mediaIn
-	if got.MessageID != message || got.SessionID != sessionID || got.WorkspaceID != workspace || got.Sender != sender || got.IssueID != issue || got.IssueDescriptionBase != base || got.IssueCommandText != "/issue fix login" || got.Body != "[Image]\nfix login" || len(got.MediaRefs) != 1 || got.MediaRefs[0] != ref {
+	if got.MessageID != message || got.SessionID != sessionID || got.WorkspaceID != workspace || got.Sender != sender || got.IssueID != issue || got.IssueDescriptionBase != base || got.IssueCommandText != "/issue fix login" || got.Body != "[Image]\nfix login" || !got.PersistBody || len(got.MediaRefs) != 1 || got.MediaRefs[0] != ref {
 		t.Fatalf("mapped media input = %+v", got)
 	}
 }

@@ -74,6 +74,18 @@ A resolved thread folds into one line, and clicking it shows everything again. W
 
 Replying in a resolved discussion reopens it automatically.
 
+## Pin comments
+
+Pin up to 3 comments per issue — either top-level comments or replies — to keep key conclusions, decisions, or links easy to find on Web and Desktop.
+
+Open a comment's **Comment actions** menu (**⋯**) or right-click the comment and choose **Pin to top** (or **Unpin** to remove it). Once 3 comments are pinned, the action is disabled as **Pin limit reached (3)** until you unpin one.
+
+Pinned comments appear in a compact list under the Activity header in thread order. Clicking a row jumps to that comment and highlights it, expanding folded resolved threads or collapsed replies automatically. Each pinned comment also shows a **Pinned** marker next to its timestamp, with a tooltip naming who pinned it.
+
+Pinning or unpinning creates no timeline activity, sends no inbox notification, and does not trigger wakeups. Editing a comment keeps its pin; deleting it clears the pin. Guests can view pinned comments on issues they have access to, but cannot pin or unpin.
+
+From the CLI, use `multica issue comment pin <comment-id>` and `multica issue comment unpin <comment-id>`. `multica issue get` also returns `pinned_comments` so agents see pinned conclusions first.
+
 ## Create a sub-issue from a comment
 
 When a discussion turns up something that needs its own follow-up, split it off from that comment: choose **Create sub-issue from here** in the **Comment actions** menu.

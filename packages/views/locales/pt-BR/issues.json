@@ -796,6 +796,17 @@
       "resolve_failed": "Falha ao resolver a thread",
       "unresolve_failed": "Falha ao reabrir a thread"
     },
+    "pin": {
+      "pin_action": "Fixar no topo",
+      "unpin_action": "Desafixar",
+      "limit_action": "Limite de fixados atingido ({{max}})",
+      "pinned_marker": "Fixado",
+      "pinned_by": "Fixado por {{name}}",
+      "list_label": "Comentários fixados",
+      "limit_reached": "Uma issue pode ter no máximo {{max}} comentários fixados. Desafixe um primeiro.",
+      "pin_failed": "Falha ao fixar o comentário",
+      "unpin_failed": "Falha ao desafixar o comentário"
+    },
     "recipient_steer": "Adicionar à execução atual",
     "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original. Somente texto.",
     "recipient_after_run": "Iniciar após esta execução",

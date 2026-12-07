@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -26,6 +26,7 @@
 --   762_issue_origin_sharecrm_chat / 763_issue_origin_sharecrm_chat_validate
 --   763_issue_origin_sharecrm_chat / 764_issue_origin_sharecrm_chat_validate
 --   764_issue_origin_sharecrm_chat / 765_issue_origin_sharecrm_chat_validate
+--   779_issue_origin_sharecrm_chat / 780_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -72,7 +73,10 @@
 -- idx_cloud_agent_connection_owner, idx_issue_unread_user,
 -- idx_pinned_item_user, idx_notification_preference_user,
 -- idx_member_search_access_user, idx_plugin_storage_user_scope, and
--- idx_chat_pinned_agent_user. Those
+-- idx_chat_pinned_agent_user. 779 adds comment.pinned_at, pinned_by_type,
+-- and pinned_by_id, plus comment_pinned_consistency
+-- (779_comment_pinned_at). 780 builds comment_issue_pinned_idx
+-- concurrently (780_comment_issue_pinned_idx). Those
 -- filenames are not the previous ShareCRM pairs
 -- 732_issue_origin_sharecrm_chat /
 -- 733_issue_origin_sharecrm_chat_validate,
@@ -89,15 +93,19 @@
 -- 762_issue_origin_sharecrm_chat /
 -- 763_issue_origin_sharecrm_chat_validate,
 -- 763_issue_origin_sharecrm_chat /
--- 764_issue_origin_sharecrm_chat_validate, or
+-- 764_issue_origin_sharecrm_chat_validate,
 -- 764_issue_origin_sharecrm_chat /
--- 765_issue_origin_sharecrm_chat_validate.
+-- 765_issue_origin_sharecrm_chat_validate, or
+-- 779_issue_origin_sharecrm_chat /
+-- 780_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
--- this file, and it still runs 732-778: the ledger key is the whole
--- filename, not the numeric prefix.
+-- this file, and it still runs 732-778 plus 779_comment_pinned_at and
+-- 780_comment_issue_pinned_idx: the ledger key is the whole filename, not
+-- the numeric prefix. The retired 779/780 ShareCRM files are not on disk,
+-- so they do not run again.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 780 validates.
+-- catalog swap. Migration 782 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the

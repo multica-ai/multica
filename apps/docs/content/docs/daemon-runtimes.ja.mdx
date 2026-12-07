@@ -90,7 +90,7 @@ multica daemon autostart disable
 登録されるのはそのプロファイルの `multica daemon start --foreground` で、ログイン時に OS が起動します。Windows では現在のユーザーの Run レジストリ値、macOS では `~/Library/LaunchAgents` の LaunchAgent、Linux では systemd のユーザーユニットを使い、systemd のユーザーセッションがない場合は XDG autostart のエントリを使います。名前付きプロファイルでは `--profile <name>` を付けます。プロファイルごとに個別に登録されます。
 
 - 登録を作るのは `enable` だけです。`multica daemon start` が自分で登録することはなく、未登録のときに 1 行のヒントを出すだけです。Multica が作った登録がある場合は、その中の実行ファイルのパスを更新するので、CLI を更新・移動しても `enable` をやり直す必要はありません。
-- macOS と Linux では、ログインセッションに渡るのは `enable` 実行時のシェルの `PATH` だけです。シェルで export したほかの変数（API キー、`HTTPS_PROXY` など）は引き継がれません。デーモンの設定は `multica config set` で保存し、ほかの変数はユーザー環境に置いてください。
+- Windows ではサインインしたユーザーの環境をそのまま引き継ぎます。ログイン時にデーモンがツールを見つけられるよう、エージェント CLI のディレクトリを Windows のユーザー `PATH` に追加してください。macOS と Linux では、ログインセッションに渡るのは `enable` 実行時のシェルの `PATH` だけです（Multica が登録を書き換える際に更新されます）。シェルで export したほかの変数（API キー、`HTTPS_PROXY` など）は引き継がれません。デーモンの設定は `multica config set` で保存し、ほかの変数はユーザー環境に置いてください。
 - systemd のユーザーユニットはログイン時に起動します。ログインせずに起動時から動かすには、`enable` の出力にあるとおり `loginctl enable-linger <ユーザー名>` を実行します。
 - `multica daemon stop` は動いているデーモンを止めるだけで、登録は残ります。
 - 同じ場所に Multica が作っていないファイル（自分で書いた systemd ユニットなど）がある場合、`enable` も `disable` もそのファイルを変更しません。
