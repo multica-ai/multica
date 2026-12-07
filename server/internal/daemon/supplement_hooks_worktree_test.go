@@ -70,19 +70,32 @@ func TestSupplementHooksStayOutOfLocalWorktreeCommits(t *testing.T) {
 			if !ok {
 				t.Fatal("steering refused at the local worktree root")
 			}
-			pattern := supplementHooksGitExclude(tc.provider, env, hookCommand)
-			if pattern != "/"+tc.hooksFile {
-				t.Fatalf("exclude pattern = %q, want %q", pattern, "/"+tc.hooksFile)
+			hooksFile := localWorktreeSupplementHooksFile(tc.provider, env, hookCommand)
+			if hooksFile != tc.hooksFile {
+				t.Fatalf("hooks file = %q, want %q", hooksFile, tc.hooksFile)
+			}
+			// Antigravity's rule files share the one excludes file.
+			patterns := []string{"/" + hooksFile}
+			ruleFile := ".agents/rules/multica-runtime-platform.md"
+			if tc.provider == "antigravity" {
+				patterns = append([]string{execenv.AntigravityRuleFilesGitExcludePattern}, patterns...)
 			}
 			agentEnv := map[string]string{}
-			if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, worktree, envRoot, pattern); err != nil {
+			if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, worktree, envRoot, patterns...); err != nil {
 				t.Fatal(err)
+			}
+			if agentEnv["GIT_CONFIG_COUNT"] != "1" {
+				t.Fatalf("one core.excludesFile override expected, got %v", agentEnv)
 			}
 
 			// The provider writes the hooks file; the agent adds its own work,
 			// including a same-named file deeper in the tree, which is the
 			// agent's and must still be committed.
-			for _, rel := range []string{tc.hooksFile, "feature.txt", filepath.Join("pkg", tc.hooksFile)} {
+			written := []string{tc.hooksFile, "feature.txt", filepath.Join("pkg", tc.hooksFile)}
+			if tc.provider == "antigravity" {
+				written = append(written, ruleFile)
+			}
+			for _, rel := range written {
 				path := filepath.Join(worktree, filepath.FromSlash(rel))
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 					t.Fatal(err)
@@ -98,6 +111,26 @@ func TestSupplementHooksStayOutOfLocalWorktreeCommits(t *testing.T) {
 				t.Fatalf("agent's git add -A staged %q, want %q", staged, want)
 			}
 
+			// Finalize commits with the daemon's own git, which has no
+			// excludes; the hooks file must be gone by then.
+			git(worktree, nil, "reset", "-q")
+			if err := removeLocalWorktreeSupplementHooks(worktree, hooksFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := removeLocalWorktreeSupplementHooks(worktree, hooksFile); err != nil {
+				t.Fatalf("removing an already removed hooks file: %v", err)
+			}
+			if tc.provider == "antigravity" {
+				if err := os.Remove(filepath.Join(worktree, filepath.FromSlash(ruleFile))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git(worktree, nil, "add", "-A")
+			finalized := strings.Fields(git(worktree, nil, "diff", "--cached", "--name-only"))
+			if strings.Join(finalized, ",") != strings.Join(want, ",") {
+				t.Fatalf("Finalize's git add -A staged %q, want %q", finalized, want)
+			}
+
 			userExcludeAfter, _ := os.ReadFile(userExclude)
 			if !bytes.Equal(userExcludeBefore, userExcludeAfter) {
 				t.Fatalf("the user's info/exclude changed:\n%s", userExcludeAfter)
@@ -109,7 +142,7 @@ func TestSupplementHooksStayOutOfLocalWorktreeCommits(t *testing.T) {
 	}
 }
 
-func TestSupplementHooksGitExcludeOnlyForLocalWorktreeHooks(t *testing.T) {
+func TestLocalWorktreeSupplementHooksFileOnlyForLocalWorktreeHooks(t *testing.T) {
 	worktree := &execenv.Environment{WorkDir: "/wt", LocalWorktree: &execenv.LocalWorktree{Path: "/wt", WorkDir: "/wt"}}
 	command := []string{"/usr/local/bin/multica", agent.AntigravityHookHelperArg}
 	for name, tc := range map[string]struct {
@@ -122,8 +155,8 @@ func TestSupplementHooksGitExcludeOnlyForLocalWorktreeHooks(t *testing.T) {
 		"non-hook provider": {"claude", worktree, command},
 		"nil env":           {"cursor", nil, command},
 	} {
-		if got := supplementHooksGitExclude(tc.provider, tc.env, tc.command); got != "" {
-			t.Fatalf("%s: exclude pattern = %q, want none", name, got)
+		if got := localWorktreeSupplementHooksFile(tc.provider, tc.env, tc.command); got != "" {
+			t.Fatalf("%s: hooks file = %q, want none", name, got)
 		}
 	}
 }
