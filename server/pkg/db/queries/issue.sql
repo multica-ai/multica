@@ -58,12 +58,6 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND id = ANY(sqlc.arg('issue_ids')::uuid[])
   AND triage_state IS NOT NULL;
 
--- name: GetIssueTriageState :one
--- Answers "is this issue in Triage" for the queue door, which runs immediately
--- before an INSERT and must see the status its own transaction wrote. NULL is
--- an ordinary issue.
-SELECT triage_state FROM issue WHERE id = $1;
-
 -- name: GetIssueGCStatus :one
 SELECT workspace_id, status, updated_at
 FROM issue

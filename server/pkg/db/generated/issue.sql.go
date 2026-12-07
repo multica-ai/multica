@@ -1029,20 +1029,6 @@ func (q *Queries) GetIssueRefInWorkspace(ctx context.Context, arg GetIssueRefInW
 	return i, err
 }
 
-const getIssueTriageState = `-- name: GetIssueTriageState :one
-SELECT triage_state FROM issue WHERE id = $1
-`
-
-// Answers "is this issue in Triage" for the queue door, which runs immediately
-// before an INSERT and must see the status its own transaction wrote. NULL is
-// an ordinary issue.
-func (q *Queries) GetIssueTriageState(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, getIssueTriageState, id)
-	var triage_state pgtype.Text
-	err := row.Scan(&triage_state)
-	return triage_state, err
-}
-
 const issueHasDuplicates = `-- name: IssueHasDuplicates :one
 
 SELECT EXISTS (
