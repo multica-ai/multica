@@ -77,7 +77,8 @@ vi.mock("@multica/core/permissions", () => ({
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (v: string | null) => v,
 }));
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("@multica/core/api")>()).ApiError,
   api: { updateSkill: vi.fn(), deleteSkill: vi.fn() },
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
@@ -121,7 +122,7 @@ vi.mock("@multica/ui/components/common/actor-avatar", () => ({
 }));
 
 import { SkillDetailPage } from "./skill-detail-page";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 
 const LONG_DESCRIPTION =
   "Animation for product interfaces — when to animate and when not to. " +
@@ -753,6 +754,40 @@ describe("SkillDetailPage draft baseline (MUL-5645)", () => {
 
     expect(await screen.findByText(CONFLICT_BANNER)).toBeTruthy();
     expect(field.value).toBe("my unsaved edit");
+  });
+
+  it("keeps the draft without a conflict when only who can view the skill changed", async () => {
+    const { queryClient } = renderPage();
+    const field = await openDescription();
+    fireEvent.change(field, { target: { value: "my unsaved edit" } });
+
+    await remoteUpdate(queryClient, { visibility: "members", visible_to: ["user-2"] });
+
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(field.value).toBe("my unsaved edit");
+    expect(screen.getByText(/^Changed:/)).toBeTruthy();
+  });
+});
+
+describe("SkillDetailPage no access", () => {
+  it("shows the no-access state instead of not-found when the skill is limited to other members", async () => {
+    skillRef.current = {
+      then: (_resolve: unknown, reject: (reason: unknown) => void) =>
+        reject(
+          new ApiError("you do not have access to this skill", 403, "Forbidden", {
+            code: "skill_access_denied",
+          }),
+        ),
+    };
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "You don't have access to this skill" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Skill not found")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to Skills" })).toHaveAttribute(
+      "href",
+      "/acme/skills",
+    );
   });
 });
 

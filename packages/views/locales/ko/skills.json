@@ -50,7 +50,8 @@
     "source_runtime_unknown": "런타임에서 가져옴",
     "source_clawhub": "ClawHub에서 가져옴",
     "source_skills_sh": "Skills.sh에서 가져옴",
-    "source_github": "GitHub에서 가져옴"
+    "source_github": "GitHub에서 가져옴",
+    "restricted_tooltip": "특정 멤버만 볼 수 있습니다"
   },
   "actions": {
     "row_menu": "작업",
@@ -121,6 +122,10 @@
       "title": "스킬을 찾을 수 없습니다",
       "fallback": "이 스킬이 삭제되었거나 접근 권한을 잃었을 수 있습니다.",
       "back": "스킬로 돌아가기"
+    },
+    "no_access": {
+      "title": "이 스킬에 접근할 수 없습니다",
+      "hint": "작성자 또는 워크스페이스 관리자에게 추가를 요청하세요."
     },
     "toast_saved": "스킬을 저장했습니다",
     "toast_save_failed": "스킬을 저장하지 못했습니다",
@@ -237,6 +242,26 @@
       "add_description": "설명 추가",
       "version": "버전",
       "no_versions": "아직 버전 없음"
+    },
+    "access": {
+      "title": "접근",
+      "group_label": "이 스킬을 볼 수 있는 사용자",
+      "choice": {
+        "workspace": "모두",
+        "members": "특정 멤버"
+      },
+      "label": {
+        "workspace": "워크스페이스 전체",
+        "members": "특정 멤버"
+      },
+      "picker_title": "볼 수 있는 사용자",
+      "members_empty": "작성자와 관리자만",
+      "members_count_other": "멤버 {{count}}명",
+      "edit": "편집",
+      "members_note": "작성자와 워크스페이스 관리자는 항상 볼 수 있습니다. 에이전트는 계속 사용합니다.",
+      "toast_updated": "접근 범위를 {{access}}(으)로 설정했습니다",
+      "toast_failed": "접근 범위를 업데이트하지 못했습니다",
+      "toast_disabled": "이 서버에서는 스킬을 볼 수 있는 사용자를 제한할 수 없습니다."
     }
   },
   "create": {

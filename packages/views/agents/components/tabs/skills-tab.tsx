@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Server,
@@ -178,28 +179,42 @@ export function SkillsTab({
               const busy = busyId === skill.id;
               return (
                 <li key={skill.id} className="flex items-center gap-3 p-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelected({ kind: "workspace", id: skill.id })}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span
-                      className={cn(
-                        "flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
-                        !enabled && "text-faint-foreground",
-                      )}
+                  {skill.restricted ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-3" data-testid="restricted-skill-row">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <Lock className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-body font-medium text-muted-foreground">{skill.name}</span>
+                        <span className="block truncate text-caption text-muted-foreground">
+                          {t(($) => $.tab_body.skills.restricted_hint)}
+                        </span>
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSelected({ kind: "workspace", id: skill.id })}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <SkillIcon className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className={cn("block text-body font-medium", !enabled && "text-muted-foreground")}>
-                        {skill.name}
+                      <span
+                        className={cn(
+                          "flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
+                          !enabled && "text-faint-foreground",
+                        )}
+                      >
+                        <SkillIcon className="h-4 w-4" />
                       </span>
-                      <span className="block truncate text-caption text-muted-foreground">
-                        {skill.description || t(($) => $.tab_body.skills.no_description)}
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("block text-body font-medium", !enabled && "text-muted-foreground")}>
+                          {skill.name}
+                        </span>
+                        <span className="block truncate text-caption text-muted-foreground">
+                          {skill.description || t(($) => $.tab_body.skills.no_description)}
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+                  )}
                   {canEdit && (
                     <>
                       {busy ? (

@@ -50,7 +50,8 @@
     "source_runtime_unknown": "Из среды выполнения",
     "source_clawhub": "Из ClawHub",
     "source_skills_sh": "Из Skills.sh",
-    "source_github": "Из GitHub"
+    "source_github": "Из GitHub",
+    "restricted_tooltip": "Видят только определённые участники"
   },
   "actions": {
     "row_menu": "Действия",
@@ -145,6 +146,10 @@
       "title": "Навык не найден",
       "fallback": "Возможно, этот навык был удалён или у вас нет к нему доступа.",
       "back": "Назад к навыкам"
+    },
+    "no_access": {
+      "title": "У вас нет доступа к этому навыку",
+      "hint": "Попросите его создателя или администратора рабочего пространства добавить вас."
     },
     "toast_saved": "Навык сохранён",
     "toast_save_failed": "Не удалось сохранить навык",
@@ -273,6 +278,29 @@
       "toast_restored": "Восстановлена v{{version}}",
       "unknown_author": "Неизвестно",
       "version_label": "v{{version}}"
+    },
+    "access": {
+      "title": "Доступ",
+      "group_label": "Кто может видеть этот навык",
+      "choice": {
+        "workspace": "Все",
+        "members": "Определённые участники"
+      },
+      "label": {
+        "workspace": "Всё рабочее пространство",
+        "members": "Определённые участники"
+      },
+      "picker_title": "Кто может видеть",
+      "members_empty": "Только создатель и администраторы",
+      "members_count_one": "{{count}} участник",
+      "members_count_few": "{{count}} участника",
+      "members_count_many": "{{count}} участников",
+      "members_count_other": "{{count}} участника",
+      "edit": "Изменить",
+      "members_note": "Создатель и администраторы рабочего пространства видят его всегда. Агенты продолжают его использовать.",
+      "toast_updated": "Доступ: {{access}}",
+      "toast_failed": "Не удалось изменить доступ",
+      "toast_disabled": "На этом сервере нельзя ограничить, кто видит навык."
     }
   },
   "create": {
