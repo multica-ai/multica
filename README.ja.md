@@ -66,10 +66,10 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 - **複数の人が同じエージェントを共有し**、誰がどのエージェントを実行できるかを管理し、それぞれが何に取り組んでいるかを把握し、
   成果物をレビューしたい。[チームでエージェントプールを共有する](https://multica.ai/docs/ja/team-agent-pool)をご覧ください。
-- **チームで複数のエージェント CLI を併用している**。Claude Code を使う人もいれば Codex や Cursor を使う人もいて、
+- **チームで複数のエージェント CLI を併用している**。Antigravity を使う人もいれば Claude Code、Codex、Cursor を使う人もいて、
   ベンダーごとにアプリを分けずに 1 つのボードにまとめたい。
 - **エージェントを自分たちが管理するマシンで動かしたい**。ノートパソコン、ビルドサーバー、VM で、すでに契約しているツールの
-  アカウントを使い、プラットフォーム自体もセルフホストできます。
+  アカウントを使い、Multica 自体もセルフホストできます。
 - **繰り返し発生する作業がある**。トリアージ、監査、依存関係の更新などを、スケジュールや webhook で実行したい。
 
 次のような場合は、おそらく別のツールが合っています。
@@ -158,7 +158,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 組織内で利用するためのセルフホストは無料です。詳しくは[ライセンス](#ライセンス)をご覧ください。
 
-前提条件は 1 つだけです。エージェントを動かすマシンに、Claude Code、Codex、Cursor などの
+前提条件は 1 つだけです。エージェントを動かすマシンに、Antigravity、Claude Code、Codex、Cursor などの
 [対応するエージェント CLI](#対応するエージェント-cli) を 1 つ以上インストールし、サインインしておいてください。
 Multica はそれらを呼び出して動かしますが、CLI 自体は同梱していません。
 
@@ -249,7 +249,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | Git やチャットのツールを接続したい | [GitHub](https://multica.ai/docs/ja/github-integration) · [セルフホストの Git](https://multica.ai/docs/ja/vcs-integration) · [チャネル](https://multica.ai/docs/ja/channels) |
 | 自分のインフラストラクチャで動かしたい | [セルフホスト](SELF_HOSTING.md) · [セキュリティモデル](https://multica.ai/docs/ja/security-model) · [環境変数](https://multica.ai/docs/ja/environment-variables) |
 | スクリプトから操作したい | [CLI リファレンス](https://multica.ai/docs/ja/cli) · [CLI とデーモンのガイド](CLI_AND_DAEMON.md) · [認証トークン](https://multica.ai/docs/ja/auth-tokens) |
-| Codex、Claude Code、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | ほかのツールと比較したい | [Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) · [OpenHands、Devin、Factory](https://multica.ai/docs/ja/compare/openhands-devin-factory) · [worktree 管理ツール](https://multica.ai/docs/ja/compare/worktree-managers) |
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
@@ -278,9 +278,9 @@ Gemini CLI には対応していません。組み込みツールから削除さ
                         │  Agent daemon  │  runs on your machine, next to your code
                         └───────┬────────┘
                                 │  spawns
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | レイヤー | スタック |
