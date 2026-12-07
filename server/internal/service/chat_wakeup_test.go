@@ -710,3 +710,28 @@ func TestChatWakeupPRChecksFireWhenTheSuiteGrows(t *testing.T) {
 		t.Fatalf("checks that finished after creation = %+v, want fired", got)
 	}
 }
+
+// A check that joins a failed head is still running, not a new result.
+func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	f.svc.Tasks.PRSnapshotsEnabled = true
+	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.fx.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "failed-suite", "pr_number": 13,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/13",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "FAILURE",
+	})
+	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',0,'lint','completed','failure')`, pr)
+	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/failed-suite", "number": 13, "event": "checks_finished"})
+	w := f.create(t, ChatWakeupInput{Condition: cond})
+
+	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',1,'e2e','queued',NULL)`, pr)
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
+	}
+}

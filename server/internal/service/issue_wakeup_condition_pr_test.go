@@ -83,7 +83,9 @@ func (tx *prConditionTx) Exec(_ context.Context, sql string, args ...any) (pgcon
 }
 
 func TestWakeupConditionPREvaluation(t *testing.T) {
-	row := func(state, head, checks string) []any { return []any{int32(1), state, head, checks, head, "", "p1", int64(1)} }
+	row := func(state, head, checks string) []any {
+		return []any{int32(1), state, head, checks, head, "", "p1", int64(1)}
+	}
 	// conflictRow describes a PR whose snapshot was fetched for snapshotHead
 	// while the PR's current head is "head".
 	conflictRow := func(state, snapshotHead, mergeable string) []any {

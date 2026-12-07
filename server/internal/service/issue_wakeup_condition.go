@@ -303,11 +303,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					missingSnapshot = true
 					continue
 				}
-				// Checks can join a head after its first ones finished (another
-				// app creates its runs later), so the rollup alone may read the
-				// same before and after; the number of checks tells them apart.
 				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
-					keys = append(keys, fmt.Sprintf("%d@%s:%s:%d", number, head, checks, checkCount))
+					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			case "conflicts":
@@ -375,7 +372,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					checks = "SUCCESS"
 				}
 				if head != "" && checks != "" {
-					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s:%d", util.UUIDToString(id), head, checks, total))
+					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s", util.UUIDToString(id), head, finishedChecksKey(checks, total)))
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			}
@@ -446,6 +443,18 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		return met, "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
 	}
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
+}
+
+// finishedChecksKey identifies a finished checks result on one head. Checks
+// can join a head after its first ones finished (another app creates its runs
+// later), so SUCCESS before and after is told apart by how many checks passed.
+// SUCCESS means every check finished; FAILURE and ERROR do not wait for the
+// rest, so their count would include checks still running and is left out.
+func finishedChecksKey(rollup string, checks int64) string {
+	if rollup == "SUCCESS" {
+		return fmt.Sprintf("%s:%d", rollup, checks)
+	}
+	return rollup
 }
 
 // conditionHintSQL selects the event receipts a condition rule subscribes to.

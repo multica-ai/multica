@@ -342,9 +342,7 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 			}
 			observed["head_sha"], observed["checks"] = head, strings.ToLower(checks)
 			finished := slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks)
-			// Checks that join the head later can leave the rollup unchanged;
-			// their number makes the grown result a new one.
-			return finished, fmt.Sprintf("checks:%s:%s:%d", head, checks, checkCount), observed, nil
+			return finished, "checks:" + head + ":" + finishedChecksKey(checks, checkCount), observed, nil
 		}
 	case "run":
 		var status string
