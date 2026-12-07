@@ -3202,6 +3202,7 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
+		reportBlockedMentions(os.Stderr, steerTargets, result)
 	}
 
 	output, _ := cmd.Flags().GetString("output")
