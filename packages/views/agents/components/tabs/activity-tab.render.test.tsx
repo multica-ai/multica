@@ -218,7 +218,10 @@ function historyTask(index: number): AgentTask {
 }
 
 describe("issue links in agent work sections", () => {
-  it.each([true, false])("links both sections to their trigger when present (%s)", async (hasTrigger) => {
+  it.each([
+    { scenario: "with a triggering comment", hasTrigger: true },
+    { scenario: "without a triggering comment", hasTrigger: false },
+  ])("builds issue links for both sections $scenario", async ({ hasTrigger }) => {
     const live = { ...historyTask(0), issue_id: "TEST-1", status: "running" as const, completed_at: null,
       trigger_comment_id: hasTrigger ? "live-comment" : undefined };
     const recent = { ...historyTask(1), issue_id: "TEST-2",
