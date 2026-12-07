@@ -32,7 +32,7 @@ vi.mock("../../../common/task-transcript", () => ({
   TranscriptButton: ({ task }: { task: AgentTask }) => <span data-testid={`task-${task.id}`} />,
 }));
 
-// Keep "Now" empty while varying activity outcomes and task-list loading.
+const snapshotRef = vi.hoisted(() => ({ current: [] as AgentTask[] }));
 const agentTasksRef = vi.hoisted(() => ({
   current: (_before?: string) => new Promise<unknown>(() => {}),
 }));
@@ -43,7 +43,7 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
     ...actual,
     agentTaskSnapshotOptions: () => ({
       queryKey: ["snapshot"],
-      queryFn: () => Promise.resolve([]),
+      queryFn: () => Promise.resolve(snapshotRef.current),
     }),
     agentTasksOptions: () => ({
       queryKey: ["agent-tasks"],
@@ -106,6 +106,7 @@ function renderTab(performance = false, onViewAll = vi.fn()) {
 }
 
 beforeEach(() => {
+  snapshotRef.current = [];
   agentTasksRef.current = () => new Promise<unknown>(() => {});
   activityRef.current = [];
   vi.mocked(api.getIssue).mockClear();
@@ -215,6 +216,24 @@ function historyTask(index: number): AgentTask {
     result: null, error: null,
   };
 }
+
+describe("issue links in agent work sections", () => {
+  it.each([true, false])("links both sections to their trigger when present (%s)", async (hasTrigger) => {
+    const live = { ...historyTask(0), issue_id: "TEST-1", status: "running" as const, completed_at: null,
+      trigger_comment_id: hasTrigger ? "live-comment" : undefined };
+    const recent = { ...historyTask(1), issue_id: "TEST-2",
+      trigger_comment_id: hasTrigger ? "recent-comment" : undefined };
+    snapshotRef.current = [live];
+    agentTasksRef.current = () => Promise.resolve({ tasks: [recent], nextCursor: null });
+    renderTab();
+    expect((await screen.findByText("Open")).closest("a")).toHaveAttribute(
+      "href", hasTrigger ? "/acme/issues/TEST-1#comment-live-comment" : "/acme/issues/TEST-1",
+    );
+    expect(await screen.findByLabelText("Open issue")).toHaveAttribute(
+      "href", hasTrigger ? "/acme/issues/TEST-2#comment-recent-comment" : "/acme/issues/TEST-2",
+    );
+  });
+});
 
 describe("AgentWorkSections loaded history rows", () => {
   it("reveals cached rows before requesting older history and deduplicates overlapping pages", async () => {
