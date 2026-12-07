@@ -87,6 +87,33 @@ describe("repoShortLabel", () => {
     ).toBe("group/project");
   });
 
+  it("splits scp-style addresses at the colon outside IPv6 brackets", () => {
+    expect(repoShortLabel("git@[2001:db8::1]:team/service.git")).toBe(
+      "team/service",
+    );
+    expect(repoShortLabel("[2001:db8::1]:team/service.git")).toBe(
+      "team/service",
+    );
+  });
+
+  it("keeps the full path of clone addresses that contain a /-/ segment", () => {
+    expect(repoShortLabel("git@host.example:archives/-/service.git")).toBe(
+      "archives/-/service",
+    );
+    expect(repoShortLabel("ssh://git@host.example/archives/-/service.git")).toBe(
+      "archives/-/service",
+    );
+    expect(repoShortLabel("https://host.example/archives/-/service.git")).toBe(
+      "archives/-/service",
+    );
+  });
+
+  it("returns an ssh URL without a host unchanged", () => {
+    expect(repoShortLabel("ssh:///team/service.git")).toBe(
+      "ssh:///team/service.git",
+    );
+  });
+
   it("returns a URL without a repository path unchanged", () => {
     expect(repoShortLabel("https://git.example.com/")).toBe(
       "https://git.example.com/",
