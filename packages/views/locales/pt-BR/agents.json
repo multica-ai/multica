@@ -1,4 +1,15 @@
 {
+  "batch_execution": {
+    "model": "Alterar modelo",
+    "machine": "Alterar máquina",
+    "no_targets": "Nenhuma máquina online disponível oferece esse tipo de runtime.",
+    "load_failed": "Não foi possível carregar as máquinas. Feche e reabra a janela para tentar novamente.",
+    "mixed": "Selecione agentes com o mesmo tipo de runtime. Configure separadamente os agentes sem runtime.",
+    "denied": "Você não tem permissão para editar este agente.",
+    "archived": "Restaure este agente antes de editá-lo.",
+    "selected": "Agentes selecionados: {{count}}",
+    "result": "Sucessos: {{succeeded}}. Falhas: {{failed}}."
+  },
   "page": {
     "title": "Agentes",
     "new_agent": "Novo agente",

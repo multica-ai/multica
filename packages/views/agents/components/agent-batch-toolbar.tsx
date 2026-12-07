@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { MemberWithUser } from "@multica/core/types";
+import type { AgentRuntime, MemberWithUser, UpdateAgentRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { usesInvocationMembers } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -12,7 +12,9 @@ import {
   refreshFeaturesOnLockedError,
   usePaidFeatureAccess,
 } from "@multica/core/billing";
-import { workspaceKeys } from "@multica/core/workspace/queries";
+import { canEditAgent } from "@multica/core/permissions";
+import { isRuntimeUsableForUser, runtimeListOptions, runtimeModelsOptions } from "@multica/core/runtimes";
+import { cacheAgentResponse, workspaceKeys } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -27,6 +29,9 @@ import { useT } from "../../i18n";
 import { usePaidFeatureErrorMessage } from "../../billing";
 import { CollectionBatchBar } from "../../layout/collection-list";
 import { AccessPicker, type AccessChange } from "./inspector/access-picker";
+import { ModelDropdown } from "./model-dropdown";
+import { RuntimePicker } from "./inspector/runtime-picker";
+import { buildModelChangeUpdate } from "./inspector/model-change-cleanup";
 import type { AgentListRow } from "./agents-page";
 
 /**
@@ -51,6 +56,7 @@ export function AgentBatchToolbar({
   onClear: () => void;
 }) {
   const { t } = useT("agents");
+  const [edit, setEdit] = useState<"model" | "machine" | null>(null);
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -89,6 +95,10 @@ export function AgentBatchToolbar({
     setConfirmAccess(open);
   }, []);
 
+  // Keep an open draft tied to the same selection when live list data changes.
+  const editKey = edit && JSON.stringify([wsId, currentUserId, edit,
+    rows.map(({ agent, runtime }) => [agent.id, runtime?.provider]).sort(),
+  ]);
   const allManageable = rows.every((r) => r.canManage);
   const anyOwned = ownedRows.length > 0;
   const anyActive = rows.some((r) => !r.agent.archived_at);
@@ -101,6 +111,7 @@ export function AgentBatchToolbar({
 
   useEffect(() => {
     if (rows.length > 0) return;
+    setEdit(null);
     setConfirmArchive(false);
     setConfirmAccess(false);
     setAccessChange(null);
@@ -156,47 +167,71 @@ export function AgentBatchToolbar({
 
   return (
     <>
-      <CollectionBatchBar count={rows.length} onClear={onClear}>
-        {anyArchived && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!allManageable || busy}
-            onClick={() =>
-              runBatch(
-                (id) => api.restoreAgent(id),
-                rows.filter((r) => !!r.agent.archived_at),
-              )
-            }
-          >
-            <ArchiveRestore className="mr-1 size-3.5" />
-            {t(($) => $.row_actions.restore)}
-          </Button>
-        )}
-        {anyActive && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!anyOwned || busy}
-            onClick={() => setAccessDialogOpen(true)}
-          >
-            {t(($) => $.row_actions.set_access)}
-          </Button>
-        )}
-        {/* Archive sits last: it is the destructive action, kept furthest from
-            the other batch actions. */}
-        {anyActive && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!allManageable || busy}
-            onClick={() => setConfirmArchive(true)}
-          >
-            <Archive className="mr-1 size-3.5" />
-            {t(($) => $.row_actions.archive)}
-          </Button>
-        )}
-      </CollectionBatchBar>
+      <div className="contents [&>div]:w-max [&>div]:max-w-[calc(100%-1rem)] [&_[role=toolbar]]:flex-wrap">
+        <CollectionBatchBar count={rows.length} onClear={onClear}>
+          {anyArchived && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!allManageable || busy}
+              onClick={() =>
+                runBatch(
+                  (id) => api.restoreAgent(id),
+                  rows.filter((r) => !!r.agent.archived_at),
+                )
+              }
+            >
+              <ArchiveRestore className="mr-1 size-3.5" />
+              {t(($) => $.row_actions.restore)}
+            </Button>
+          )}
+          {anyActive && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!anyOwned || busy}
+              onClick={() => setAccessDialogOpen(true)}
+            >
+              {t(($) => $.row_actions.set_access)}
+            </Button>
+          )}
+          {anyActive && (
+            <>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEdit("model")}>
+                {t(($) => $.batch_execution.model)}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEdit("machine")}>
+                {t(($) => $.batch_execution.machine)}
+              </Button>
+            </>
+          )}
+          {/* Archive sits last: it is the destructive action, kept furthest from
+              the other batch actions. */}
+          {anyActive && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!allManageable || busy}
+              onClick={() => setConfirmArchive(true)}
+            >
+              <Archive className="mr-1 size-3.5" />
+              {t(($) => $.row_actions.archive)}
+            </Button>
+          )}
+        </CollectionBatchBar>
+      </div>
+
+      {edit && rows.length > 0 && (
+        <BulkExecutionDialog
+          key={editKey}
+          action={edit}
+          rows={rows}
+          members={members}
+          currentUserId={currentUserId}
+          onClose={() => setEdit(null)}
+          onSaved={onClear}
+        />
+      )}
 
       {/* Archive confirm dialog */}
       {rows.length > 0 && <Dialog open={confirmArchive} onOpenChange={setConfirmArchive}>
@@ -311,6 +346,112 @@ export function AgentBatchToolbar({
         </DialogContent>
       </Dialog>}
     </>
+  );
+}
+
+function BulkExecutionDialog({
+  action, rows, members, currentUserId, onClose, onSaved,
+}: {
+  action: "model" | "machine";
+  rows: AgentListRow[];
+  members: MemberWithUser[];
+  currentUserId: string | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useT("agents");
+  const wsId = useWorkspaceId();
+  const qc = useQueryClient();
+  const [value, setValue] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const runtimeList = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: action === "machine",
+  });
+  const provider = rows[0]?.runtime?.provider;
+  const sameProvider = !!provider && rows.every((r) => r.runtime?.provider === provider);
+  const canUse = (runtime: AgentRuntime | null): runtime is AgentRuntime =>
+    !!currentUserId && runtime?.status === "online" && isRuntimeUsableForUser(runtime, currentUserId);
+  const targets = (runtimeList.data ?? []).filter((r) => r.provider === provider && canUse(r));
+  const catalogRuntime = rows.map((r) => r.runtime).find(canUse);
+  const isModel = action === "model";
+  const title = isModel ? t(($) => $.batch_execution.model) : t(($) => $.batch_execution.machine);
+  const blocked = !sameProvider ? t(($) => $.batch_execution.mixed)
+    : provider === "qoder_cloud" ? t(($) => $.inspector.qoder_execution_note)
+    : !isModel && runtimeList.isError ? t(($) => $.batch_execution.load_failed)
+    : !isModel && runtimeList.isSuccess && !targets.length ? t(($) => $.batch_execution.no_targets)
+    : null;
+  const valid = !blocked && value !== null && (isModel || targets.some((r) => r.id === value));
+
+  async function save() {
+    if (!provider || !valid || value === null || saving) return;
+    setSaving(true);
+    const role = members.find((m) => m.user_id === currentUserId)?.role ?? null;
+    const settled = await Promise.allSettled(rows.map(async ({ agent, runtime }) => {
+      if (!canEditAgent(agent, { userId: currentUserId, role }).allowed) {
+        throw new Error(t(($) => $.batch_execution.denied));
+      }
+      if (agent.archived_at) throw new Error(t(($) => $.batch_execution.archived));
+      let patch: UpdateAgentRequest;
+      if (isModel) {
+        const catalog = canUse(runtime)
+          ? await qc.fetchQuery(runtimeModelsOptions(runtime.id)).catch(() => null)
+          : null;
+        if (catalog?.supported === false) {
+          throw new Error(t(($) => $.model_dropdown.managed_by_runtime_title));
+        }
+        patch = buildModelChangeUpdate({
+          provider,
+          model: value,
+          thinkingLevel: agent.thinking_level ?? "",
+          serviceTier: agent.service_tier ?? "",
+          catalog: catalog?.models ?? null,
+        });
+      } else {
+        patch = { runtime_id: value };
+      }
+      const updated = await api.updateAgent(agent.id, patch);
+      cacheAgentResponse(qc, wsId, updated, { insertIntoList: false });
+    }));
+    const failures = settled.flatMap((result, i) => {
+      if (result.status === "fulfilled") return [];
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      return [`${rows[i]!.agent.name} — ${reason}`];
+    });
+    const summary = t(($) => $.batch_execution.result, {
+      succeeded: rows.length - failures.length,
+      failed: failures.length,
+    });
+    if (failures.length) toast.error(summary, { description: failures.join("\n") });
+    else toast.success(summary);
+    void qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
+    onClose();
+    onSaved();
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{blocked ?? t(($) => $.batch_execution.selected, { count: rows.length })}</DialogDescription>
+        </DialogHeader>
+        {!blocked && (isModel ? (
+          <ModelDropdown runtimeId={catalogRuntime?.id ?? null} runtimeOnline={!!catalogRuntime}
+            value={value ?? ""} onChange={setValue} onAutomaticChange={() => setValue(null)} disabled={saving} />
+        ) : (
+          <RuntimePicker variant="field" value={value ?? ""} runtimes={targets} members={members}
+            currentUserId={currentUserId} canEdit={!saving} onChange={setValue} />
+        ))}
+        <DialogFooter>
+          <Button variant="outline" size="sm" disabled={saving} onClick={onClose}>{t(($) => $.row_actions.archive_dialog_cancel)}</Button>
+          <Button size="sm" disabled={!valid || saving} aria-busy={saving} onClick={save}>
+            {saving && <Loader2 className="mr-1 size-3.5 animate-spin" />}
+            {t(($) => $.row_actions.set_access_dialog_confirm)}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
