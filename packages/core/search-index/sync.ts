@@ -198,7 +198,9 @@ export class WorkspaceIndex {
   syncFresh(): Promise<void> {
     if (this.state === "disposed") return Promise.resolve();
     const done = new Promise<void>((resolve) => this.runWaiters.push({ after: this.runs, resolve }));
-    void this.sync();
+    // Backing off after a failure: wait for the scheduled retry rather than
+    // asking the server again sooner.
+    if (!(this.lastSyncFailed && this.timer)) void this.sync();
     return done;
   }
 

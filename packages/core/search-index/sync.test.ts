@@ -308,6 +308,21 @@ describe("WorkspaceIndex", () => {
       release!();
     });
 
+    it("does not cut a failure backoff short for a fresh-sync request", async () => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: tableIssueRecord(1) });
+      const { index } = makeIndex(server, new MemoryIndexStore(), { retryBaseMs: 60_000, random: () => 0.5 });
+      await started(index);
+      server.failNext.changes = new Error("server down");
+      await index.sync();
+      const calls = server.calls.length;
+      let settled = false;
+      void index.syncFresh().then(() => (settled = true));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(server.calls.length).toBe(calls);
+      expect(settled).toBe(false);
+    });
+
     it("rebuilds a copy only when it was built without table fields, across restarts", async () => {
       const server = new FakeServer();
       server.issueTable = true;
