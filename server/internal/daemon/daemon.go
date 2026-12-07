@@ -314,11 +314,20 @@ func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool)
 }
 
 // workdirSupplementHookCommand gates hook-based steering. The provider's hooks
-// file lands in the workdir, so steering is offered only for daemon-managed
-// workdirs, never inside a user's own directory or worktree, and only when the
-// workdir has no hooks file of its own.
+// file lands in the workdir, so steering is offered for daemon-managed workdirs
+// and for a local worktree run from the worktree root, never inside a user's
+// own directory, and only when the workdir has no hooks file of its own.
+//
+// The worktree is a disposable checkout inside the env root. The hooks file
+// stays out of the agent's commits through supplementHooksGitExclude, and the
+// provider removes it when its process exits, before Finalize commits. A cwd
+// below the worktree root (a resource pointing at a subdirectory) stays
+// excluded: there the CLI may look for project hooks at the repository root.
 func workdirSupplementHookCommand(env *execenv.Environment, installable func(string) error, helperArg string) ([]string, bool) {
-	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory || env.LocalWorktree != nil {
+	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory {
+		return nil, false
+	}
+	if wt := env.LocalWorktree; wt != nil && (wt.Path == "" || filepath.Clean(env.WorkDir) != filepath.Clean(wt.Path)) {
 		return nil, false
 	}
 	if installable(env.WorkDir) != nil {
@@ -329,6 +338,24 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 		return nil, false
 	}
 	return []string{executable, helperArg}, true
+}
+
+// supplementHooksGitExclude returns the gitignore pattern that keeps a
+// steerable run's managed hooks file out of the agent's commits, or "" when
+// the run installs no hooks file in the user's repository. The pattern is
+// anchored at the repository root, which workdirSupplementHookCommand
+// guarantees is the run's cwd.
+func supplementHooksGitExclude(provider string, env *execenv.Environment, hookCommand []string) string {
+	if len(hookCommand) == 0 || env == nil || env.LocalWorktree == nil {
+		return ""
+	}
+	switch provider {
+	case "cursor":
+		return "/" + agent.CursorHooksFile
+	case "antigravity":
+		return "/" + agent.AntigravityHooksFile
+	}
+	return ""
 }
 
 func defaultExecutionEnvironmentCommand() ([]string, error) {
@@ -9396,12 +9423,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	// In the user's repository, keep the runtime brief's rule files out of
-	// the agent's own `git add -A`. After custom env, which may carry its own
-	// GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files and the
+	// steering hooks file out of the agent's own `git add -A`. After custom
+	// env, which may carry its own GIT_CONFIG_* entries.
+	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
-		if err := execenv.ExcludeRuntimeRuleFilesFromGit(agentEnv, env.WorkDir, env.RootDir); err != nil {
-			return TaskResult{}, fmt.Errorf("exclude runtime brief rule files from git: %w", err)
+		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
+	}
+	if pattern := supplementHooksGitExclude(provider, env, supplementHookCommand); pattern != "" {
+		agentGitExcludes = append(agentGitExcludes, pattern)
+	}
+	if len(agentGitExcludes) > 0 {
+		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
+			return TaskResult{}, fmt.Errorf("exclude runtime files from git: %w", err)
 		}
 	}
 	if provider == "reasonix" {
