@@ -915,6 +915,8 @@
     "cancel_task_aria": "Cancelar execução",
     "retry_task_tooltip": "Repetir execução",
     "retry_task_aria": "Repetir execução",
+    "retry_resume": "Continuar a sessão anterior",
+    "retry_fresh": "Começar do zero",
     "retry_failed": "Falha ao repetir a execução",
     "retry_blocked": "Não repetida — você não tem permissão para usar este agente",
     "transcript_tooltip": "Ver transcrição",
