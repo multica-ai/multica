@@ -14,9 +14,14 @@ export function createJaDict(): LandingDict {
       headline: "よくある質問。",
       items: [
         {
+          question: "コーディングエージェントを直接使うのと、何が違うのですか?",
+          answer:
+            "Antigravity、Claude Code、Codex などの個人用 CLI は 1 人の開発を速くしますが、プロンプトや進捗、コンテキストは各自の端末に閉じたままです。Multica は 31 種のツールを 1 つの共有ボードにつなぐ開発チーム向けワークスペースとして、共有タスク、バックグラウンドでの定期チェック、実行ログ、人間によるレビューを提供します。",
+        },
+        {
           question: "Multica はどのコーディングエージェントに対応していますか?",
           answer:
-            "Multica は、Amp、Antigravity、Claude Code、CodeBuddy、CodeArts、Codex、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 31 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
+            "Multica は、Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 31 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
         },
         {
           question: "セルフホストが必須ですか、それともクラウド版もありますか?",
@@ -29,13 +34,7 @@ export function createJaDict(): LandingDict {
             "はい。自社の組織内で Multica を使うのは無料です。チーム全体のためにセルフホストする場合も同様です。商用ライセンスが必要になるのは、ホスティングサービスやマネージドサービスなどとして組織外の人に Multica を提供する場合と、販売・配布する製品に Multica を組み込む場合です。よくあるケースは[ライセンスについて](/licensing)で説明しています。",
         },
         {
-          question:
-            "コーディングエージェントを直接使うのと、何が違うのですか?",
-          answer:
-            "コーディングエージェントは実行が得意です。Multica はその上に、作業キュー、チームの連携、スキルの再利用、ランタイムの監視、そして各エージェントの動きを一望できる統合ビューという管理レイヤーを加えます。エージェントのためのプロジェクトマネージャーだと考えてください。",
-        },
-        {
-          question: "エージェントは長時間の作業を自律的にこなせますか?",
+          question: "エージェントはバックグラウンドで長時間の作業をこなせますか?",
           answer:
             "はい。Multica は、キュー追加・受け取り・実行・完了または失敗まで、作業のライフサイクル全体を管理します。エージェントは詰まったところを先に知らせ、進捗をリアルタイムにストリーミングします。好きなときに覗いてもよいですし、一晩じゅう走らせておくこともできます。",
         },

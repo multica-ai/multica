@@ -7,12 +7,12 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**Agentes que aparecem no quadro.**
+**O espaço de trabalho em equipe para seus agentes de código.**
 
-O Multica é um espaço de trabalho com código aberto (source-available) onde você atribui tarefas a
-agentes de código com IA do mesmo jeito que atribuiria a um colega de equipe — eles assumem a
-tarefa, reportam o progresso, levantam bloqueios e devolvem tudo para revisão. Pode ser
-auto-hospedado, funciona com as CLIs de agentes que você já usa e não prende você a nenhum fornecedor.
+O Multica conecta Antigravity, Claude Code, Codex e os outros agentes de código que sua equipe já
+usa em um único quadro compartilhado. Atribua tarefas, rode checagens recorrentes em segundo plano
+e revise cada diff em equipe — nas suas máquinas ou na nuvem. Source-available, auto-hospedável e
+sem vendor lock-in.
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -45,14 +45,14 @@ auto-hospedado, funciona com as CLIs de agentes que você já usa e não prende 
 </p>
 
 <p align="center">
-  <sub><em>Suas próximas 10 contratações não serão humanas.</em></sub>
+  <sub><em>Onde humanos e agentes de IA entregam como uma só equipe.</em></sub>
 </p>
 
 ---
 
 ## O que é o Multica?
 
-Você já roda Claude Code, Codex e outros três agentes. Cada um vive em sua própria aba de terminal,
+Você já roda Antigravity, Claude Code, Codex e outros agentes de código. Cada um vive em sua própria aba de terminal,
 esquece tudo quando a sessão termina e obriga você a explicar o mesmo contexto pela quarta vez no
 dia. Quanto mais agentes você adiciona, mais tempo do seu dia vai embora tomando conta deles.
 
@@ -81,8 +81,8 @@ Provavelmente não é o que você precisa quando:
 
 - Você desenvolve sozinho, roda alguns agentes lado a lado e quer um visualizador de diff e um
   terminal por tarefa: um gerenciador local de worktrees atende melhor.
-- Você quer o agente de um fornecedor rodando nos sandboxes em nuvem dele, sem nenhuma máquina sua
-  precisando ficar online.
+- Você quer o agente fechado em nuvem de um único fornecedor, sem quadro compartilhado nem mistura
+  de ferramentas de código.
 - O planejamento é o centro do seu processo: o Multica tem projetos, fluxos de trabalho e
   visualização de Gantt, mas não tem sprints, ciclos nem roadmaps.
 
@@ -94,13 +94,13 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 
 ## Monte a equipe.
 
-*Claude Code, Codex, Cursor, Kimi — você não escolhe um. Você contrata todos.*
+*Antigravity, Claude Code, Codex, Cursor — você não escolhe um. Conecte todos.*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="Página de um agente no Multica: Builder está online trabalhando em uma tarefa, ao lado de suas execuções recentes, runtime e taxa de sucesso" width="100%">
 </p>
 
-- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode e mais.
+- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode e mais.
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
