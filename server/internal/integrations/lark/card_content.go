@@ -208,12 +208,15 @@ func (f *cardFlattener) markdown(content string) string {
 		if !ok || !entering {
 			return ast.WalkContinue, nil
 		}
-		key := string(image.Destination)
+		// Goldmark renders an image's label as alt text, never as a nested
+		// image, so nothing inside it may become an attachment.
+		// Resolve the destination the way Goldmark's renderer does.
+		key := string(goldmarkutil.URLEscape(image.Destination, true))
 		pos := image.Pos()
 		endValue, _ := image.AttributeString("source_end")
 		end, valid := endValue.(int)
 		if !cardImageKey.MatchString(key) || !valid || pos < last || end <= pos || end > len(source) || source[pos] != '!' {
-			return ast.WalkContinue, nil
+			return ast.WalkSkipChildren, nil
 		}
 		out.Write(source[last:pos])
 		out.WriteString(f.image(key, string(goldmarkutil.UnescapePunctuations(image.Text(source)))))

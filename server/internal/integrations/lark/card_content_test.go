@@ -56,6 +56,29 @@ func TestFlattenCardContentKeepsImageSyntaxInCode(t *testing.T) {
 	}
 }
 
+func TestFlattenCardContentNestedImageLabelStaysAltText(t *testing.T) {
+	for _, md := range []string{
+		"![see ![inner](img_inner)](img\\_outer)",
+		"![see ![inner](img_inner)](https://x/outer.png)",
+	} {
+		content, err := markdownCardJSON(md, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := flattenCardContent(content, testCardImage)
+		if strings.Contains(got, "{img_inner") {
+			t.Fatalf("image inside alt text became a marker for %q: %q", md, got)
+		}
+	}
+	content, err := markdownCardJSON("![see ![inner](img_inner)](img_outer)", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flattenCardContent(content, testCardImage); strings.Count(got, "{img_") != 1 || !strings.Contains(got, "{img_outer|") {
+		t.Fatalf("only the outer image should become a marker: %q", got)
+	}
+}
+
 func TestFlattenCardContentSchemaOneInOrder(t *testing.T) {
 	raw := `{
 		"config": {"wide_screen_mode": true, "summary": {"content": "push preview"}},
