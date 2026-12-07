@@ -54,6 +54,25 @@ func realtimeMetricsHandler(token string) http.HandlerFunc {
 	}
 }
 
+func dbStatsHandler(token string) http.HandlerFunc {
+	token = strings.TrimSpace(token)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token != "" {
+			if !hasBearerToken(r, token) {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		} else if !isDirectLoopbackRequest(r) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(globalDBQueryStats.Snapshot())
+	}
+}
+
 func hasBearerToken(r *http.Request, want string) bool {
 	auth := r.Header.Get("Authorization")
 	const prefix = "Bearer "

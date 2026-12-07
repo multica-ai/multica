@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -37,8 +38,16 @@ const (
 // Invalidate overwrites the entry with a revoked marker for a full
 // AuthCacheTTL and Set only fills an absent key (SETNX), so a lookup that
 // read the token before its revocation committed cannot re-cache it.
+type localPATEntry struct {
+	userID    string
+	expiresAt int64
+}
+
 type PATCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	mu      sync.RWMutex
+	local   map[string]localPATEntry
+	isLocal bool
 }
 
 // patRevokedValue can never be a user id.
@@ -53,6 +62,16 @@ func NewPATCache(rdb redis.UniversalClient) *PATCache {
 	return &PATCache{rdb: rdb}
 }
 
+// NewLocalPATCache returns an in-process L1 PAT cache for single-node
+// deployments without Redis so high-frequency daemon/CLI requests do not hit
+// Postgres and write last_used_at WAL on every request.
+func NewLocalPATCache() *PATCache {
+	return &PATCache{
+		local:   make(map[string]localPATEntry, 256),
+		isLocal: true,
+	}
+}
+
 func patCacheKey(hash string) string { return patCachePrefix + hash }
 
 func legacyPATCacheKey(hash string) string { return legacyPATCachePrefix + hash }
@@ -62,6 +81,16 @@ func legacyPATCacheKey(hash string) string { return legacyPATCachePrefix + hash 
 func (c *PATCache) Get(ctx context.Context, hash string) (userID string, ok bool) {
 	if c == nil {
 		return "", false
+	}
+	if c.isLocal {
+		now := time.Now().UnixNano()
+		c.mu.RLock()
+		e, exists := c.local[hash]
+		c.mu.RUnlock()
+		if !exists || now >= e.expiresAt || e.userID == patRevokedValue {
+			return "", false
+		}
+		return e.userID, true
 	}
 	v, err := c.rdb.Get(ctx, patCacheKey(hash)).Result()
 	if err != nil {
@@ -85,6 +114,15 @@ func (c *PATCache) Get(ctx context.Context, hash string) (userID string, ok bool
 // request failure.
 func (c *PATCache) Set(ctx context.Context, hash, userID string, ttl time.Duration) {
 	if c == nil || ttl <= 0 {
+		return
+	}
+	if c.isLocal {
+		now := time.Now().UnixNano()
+		c.mu.Lock()
+		if existing, ok := c.local[hash]; !ok || now >= existing.expiresAt {
+			c.local[hash] = localPATEntry{userID: userID, expiresAt: now + ttl.Nanoseconds()}
+		}
+		c.mu.Unlock()
 		return
 	}
 	if err := c.rdb.SetNX(ctx, patCacheKey(hash), userID, ttl).Err(); err != nil {
@@ -120,6 +158,15 @@ func TTLForExpiry(now, expiresAt time.Time) time.Duration {
 // revoke takes effect immediately rather than waiting for the TTL.
 func (c *PATCache) Invalidate(ctx context.Context, hash string) {
 	if c == nil {
+		return
+	}
+	if c.isLocal {
+		c.mu.Lock()
+		c.local[hash] = localPATEntry{
+			userID:    patRevokedValue,
+			expiresAt: time.Now().Add(AuthCacheTTL).UnixNano(),
+		}
+		c.mu.Unlock()
 		return
 	}
 	key := patCacheKey(hash)

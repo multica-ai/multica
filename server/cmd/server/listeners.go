@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -355,6 +356,15 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 			realtime.M.RecordEvent(e.Type)
 			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, e.MemberPrivateUserID), data)
+			return
+		}
+
+		// Narrow high-frequency task streaming frames to subscribers of that
+		// specific task scope (ScopeTask) BEFORE projectAudience runs: subscribers
+		// are already authorized by ScopeAuthorizer.AuthorizeScope at subscribe time.
+		if e.Type == protocol.EventTaskMessage && e.TaskID != "" && os.Getenv("REALTIME_DISABLE_TASK_SCOPE") != "1" {
+			realtime.M.RecordEvent(e.Type)
+			b.BroadcastToScope(realtime.ScopeTask, e.TaskID, data)
 			return
 		}
 

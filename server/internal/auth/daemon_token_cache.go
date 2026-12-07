@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -34,8 +35,16 @@ type DaemonTokenIdentity struct {
 // A nil *DaemonTokenCache is safe to use — every method becomes a no-op
 // or reports a cache miss, so single-node dev / tests with no REDIS_URL
 // degrade cleanly to direct DB lookups.
+type localDaemonTokenEntry struct {
+	id        DaemonTokenIdentity
+	expiresAt int64
+}
+
 type DaemonTokenCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	mu      sync.RWMutex
+	local   map[string]localDaemonTokenEntry
+	isLocal bool
 }
 
 // NewDaemonTokenCache returns a cache backed by rdb. Pass nil to disable
@@ -48,6 +57,15 @@ func NewDaemonTokenCache(rdb redis.UniversalClient) *DaemonTokenCache {
 	return &DaemonTokenCache{rdb: rdb}
 }
 
+// NewLocalDaemonTokenCache returns an in-process L1 cache for single-node
+// deployments without Redis.
+func NewLocalDaemonTokenCache() *DaemonTokenCache {
+	return &DaemonTokenCache{
+		local:   make(map[string]localDaemonTokenEntry, 256),
+		isLocal: true,
+	}
+}
+
 func daemonTokenCacheKey(hash string) string { return daemonTokenCachePrefix + hash }
 
 // Get returns the cached identity for a token hash. ok=false on cache
@@ -56,6 +74,16 @@ func daemonTokenCacheKey(hash string) string { return daemonTokenCachePrefix + h
 func (c *DaemonTokenCache) Get(ctx context.Context, hash string) (DaemonTokenIdentity, bool) {
 	if c == nil {
 		return DaemonTokenIdentity{}, false
+	}
+	if c.isLocal {
+		now := time.Now().UnixNano()
+		c.mu.RLock()
+		e, exists := c.local[hash]
+		c.mu.RUnlock()
+		if !exists || now >= e.expiresAt {
+			return DaemonTokenIdentity{}, false
+		}
+		return e.id, true
 	}
 	raw, err := c.rdb.Get(ctx, daemonTokenCacheKey(hash)).Bytes()
 	if err != nil {
@@ -82,6 +110,12 @@ func (c *DaemonTokenCache) Set(ctx context.Context, hash string, id DaemonTokenI
 	if c == nil || ttl <= 0 {
 		return
 	}
+	if c.isLocal {
+		c.mu.Lock()
+		c.local[hash] = localDaemonTokenEntry{id: id, expiresAt: time.Now().Add(ttl).UnixNano()}
+		c.mu.Unlock()
+		return
+	}
 	raw, err := json.Marshal(id)
 	if err != nil {
 		slog.Warn("daemon_token_cache: marshal failed", "error", err)
@@ -97,6 +131,12 @@ func (c *DaemonTokenCache) Set(ctx context.Context, hash string, id DaemonTokenI
 // for the TTL.
 func (c *DaemonTokenCache) Invalidate(ctx context.Context, hash string) {
 	if c == nil {
+		return
+	}
+	if c.isLocal {
+		c.mu.Lock()
+		delete(c.local, hash)
+		c.mu.Unlock()
 		return
 	}
 	if err := c.rdb.Del(ctx, daemonTokenCacheKey(hash)).Err(); err != nil {

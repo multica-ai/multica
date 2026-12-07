@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -240,6 +241,23 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rowLimit := int32(inbox.ActiveLimit)
+	if limitStr := strings.TrimSpace(r.URL.Query().Get("limit")); limitStr != "" {
+		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
+			if parsed < int(rowLimit) {
+				rowLimit = int32(parsed)
+			}
+		}
+	}
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "inbox:" + workspaceID + ":" + userID + ":" + strconv.Itoa(int(rowLimit))
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
+
 	// Notifications about private-project issues are not written for
 	// outsiders (CreateInboxItem); this read filter also drops older rows once
 	// the reader loses access.
@@ -257,7 +275,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 			RecipientType:    "member",
 			RecipientID:      parseUUID(userID),
 			HiddenProjectIds: hidden.Param(),
-			RowLimit:         inbox.ActiveLimit,
+			RowLimit:         rowLimit,
 		})
 	})
 	if err != nil {
@@ -266,7 +284,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	// A full page may mean an inbox the trimmer has not reached yet, such as
 	// one that outgrew the limit before it existed and gets no new rows.
-	if len(items) >= inbox.ActiveLimit {
+	if int(rowLimit) >= inbox.ActiveLimit && len(items) >= inbox.ActiveLimit {
 		h.InboxTrimmer.Mark(inbox.Recipient{WorkspaceID: wsUUID, RecipientType: "member", RecipientID: parseUUID(userID)})
 	}
 
@@ -276,7 +294,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	h.writeJSONAndCache(w, cacheKey, resp)
 }
 
 // Task tokens identify the runtime owner, not necessarily the human who asked
@@ -618,25 +636,29 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		boundWorkspace = wsUUID
 	}
 
-	value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
-		// Reads the replica like the inbox list it counts. A refetch fired by
-		// an inbox event can then keep the previous count until the next one.
-		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
-			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
-		})
-	})
-	if err != nil {
-		writeInboxReadError(w, err, "failed to summarize unread inbox")
-		return
+	var rows []db.CountUnreadInboxByWorkspaceRow
+	if h.HotCaches != nil {
+		if cached, ok := h.HotCaches.UnreadSummary.Get(userID); ok {
+			rows = cached
+		}
 	}
-
-	// The guard coalesces concurrent summary requests per user, so the value
-	// here may come from a query another caller started: the owner's own
-	// client or a task bound to a different workspace. It is always the
-	// account-wide summary; a task credential takes only its bound
-	// workspace's row from it, into a new slice, so the shared value stays
-	// whole for every other caller of the same coalesced query.
-	rows := value.([]db.CountUnreadInboxByWorkspaceRow)
+	if rows == nil {
+		value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
+			// Reads the replica like the inbox list it counts. A refetch fired by
+			// an inbox event can then keep the previous count until the next one.
+			return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
+				return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
+			})
+		})
+		if err != nil {
+			writeInboxReadError(w, err, "failed to summarize unread inbox")
+			return
+		}
+		rows = value.([]db.CountUnreadInboxByWorkspaceRow)
+		if h.HotCaches != nil {
+			h.HotCaches.UnreadSummary.Set(userID, rows)
+		}
+	}
 	resp := make([]InboxWorkspaceUnreadResponse, 0, len(rows))
 	for _, row := range rows {
 		if boundWorkspace.Valid && row.WorkspaceID != boundWorkspace {

@@ -7,11 +7,14 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbstartup"
+	"github.com/multica-ai/multica/server/internal/metrics"
 )
 
 const (
@@ -102,12 +105,30 @@ func newReplicaDBPool(ctx context.Context, dbURL string, connectTimeout time.Dur
 	return newSizedDBPool(ctx, dbURL, connectTimeout, replicaPoolSizing)
 }
 
+// globalDBQueryStats tracks live pgx query counters across primary + replica pools.
+var globalDBQueryStats = metrics.NewDBQueryStats(50 * time.Millisecond)
+
 func newSizedDBPool(ctx context.Context, dbURL string, connectTimeout time.Duration, sizing dbPoolSizing) (*pgxpool.Pool, error) {
 	cfg, err := dbstartup.ParsePoolConfig(dbURL, connectTimeout)
 	if err != nil {
 		return nil, err
 	}
 	applyPoolSizing(cfg, dbURL, sizing)
+	cfg.ConnConfig.Tracer = globalDBQueryStats
+	if mode := strings.TrimSpace(os.Getenv("DATABASE_QUERY_EXEC_MODE")); mode != "" {
+		switch strings.ToLower(mode) {
+		case "simple_protocol":
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+		case "exec":
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+		case "describe_exec":
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+		case "cache_describe":
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+		case "cache_statement":
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement
+		}
+	}
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 

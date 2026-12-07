@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	webhookWorkerPollInterval = time.Second
+	webhookWorkerPollInterval = 15 * time.Second
 	webhookWorkerMaxAttempts  = 5
 	webhookWorkerConcurrency  = 4
 )

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -240,11 +241,23 @@ func (h *Handler) ListIssueTableRows(w http.ResponseWriter, r *http.Request) {
 	if !decodeIssueTableJSON(w, r, &request) {
 		return
 	}
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		if wsID := h.resolveWorkspaceID(r); wsID != "" {
+			if rawKey, err := json.Marshal(request); err == nil {
+				cacheKey = "table_rows:" + wsID + ":" + requestUserID(r) + ":" + string(rawKey)
+				if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+					writeRawJSON(w, cached)
+					return
+				}
+			}
+		}
+	}
 	response, ok := h.queryIssueTableRows(w, r, request)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, response)
+	h.writeJSONAndCache(w, cacheKey, response)
 }
 
 // queryIssueTableRows runs one table rows request. On failure it has already
@@ -400,7 +413,7 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	}
 
 	query := fmt.Sprintf(`%s
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at,
 	       i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,

@@ -17,6 +17,71 @@ const (
 	removalNoticeWait       = 100 * time.Millisecond
 )
 
+// SetMembershipCacheTTL enables positive write-batch membership caching with
+// push-based eviction on member removal / account deletion. A zero duration
+// keeps strict per-batch database checks.
+func (h *Hub) SetMembershipCacheTTL(ttl time.Duration) {
+	if h == nil {
+		return
+	}
+	h.membershipCacheTTL.Store(ttl.Nanoseconds())
+}
+
+// EvictMembership immediately removes a (workspace, user) entry from the
+// positive write-batch membership cache.
+func (h *Hub) EvictMembership(workspaceID, userID string) {
+	if h == nil || workspaceID == "" || userID == "" {
+		return
+	}
+	h.membershipCacheMu.Lock()
+	delete(h.membershipCache, MembershipIdentity{WorkspaceID: workspaceID, UserID: userID})
+	h.membershipCacheMu.Unlock()
+}
+
+// EvictUserMembership removes all cached workspace memberships for userID.
+func (h *Hub) EvictUserMembership(userID string) {
+	if h == nil || userID == "" {
+		return
+	}
+	h.membershipCacheMu.Lock()
+	for id := range h.membershipCache {
+		if id.UserID == userID {
+			delete(h.membershipCache, id)
+		}
+	}
+	h.membershipCacheMu.Unlock()
+}
+
+func (h *Hub) isMembershipCached(identity MembershipIdentity) bool {
+	if h.membershipCacheTTL.Load() <= 0 {
+		return false
+	}
+	now := time.Now().UnixNano()
+	h.membershipCacheMu.RLock()
+	exp, ok := h.membershipCache[identity]
+	h.membershipCacheMu.RUnlock()
+	return ok && now < exp
+}
+
+func (h *Hub) cacheMembership(identity MembershipIdentity) {
+	ttl := h.membershipCacheTTL.Load()
+	if ttl <= 0 {
+		return
+	}
+	exp := time.Now().UnixNano() + ttl
+	h.membershipCacheMu.Lock()
+	if len(h.membershipCache) >= 16384 {
+		now := time.Now().UnixNano()
+		for k, v := range h.membershipCache {
+			if now >= v {
+				delete(h.membershipCache, k)
+			}
+		}
+	}
+	h.membershipCache[identity] = exp
+	h.membershipCacheMu.Unlock()
+}
+
 // SetMembershipChecker wires the primary database lookup before serving sockets.
 // The handshake and content writer must use this same authority.
 func (h *Hub) SetMembershipChecker(checker MembershipChecker) {
@@ -68,6 +133,7 @@ func (h *Hub) DisconnectMember(workspaceID, userID, memberID string) {
 	if h == nil || workspaceID == "" || userID == "" {
 		return
 	}
+	h.EvictMembership(workspaceID, userID)
 	notice, _ := json.Marshal(map[string]any{
 		"type":    "member:removed",
 		"payload": map[string]string{"workspace_id": workspaceID, "user_id": userID, "member_id": memberID},

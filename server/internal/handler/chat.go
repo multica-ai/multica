@@ -170,6 +170,14 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return
 	}
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "chat_sessions:" + workspaceID + ":" + userID + ":" + r.URL.RawQuery
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 
 	// Compute the accessible-agents set once and use it to drop sessions
 	// whose target agent the caller no longer has access to — without this,
@@ -266,7 +274,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load chat channel metadata")
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	h.writeJSONAndCache(w, cacheKey, resp)
 }
 
 // requireChatOwnerAccess gates every Chat route that acts as the caller's own

@@ -297,6 +297,9 @@ type Hub struct {
 	unregister           chan *Client
 	mu                   sync.RWMutex
 	membership           MembershipChecker // guarded by mu
+	membershipCacheMu    sync.RWMutex
+	membershipCache      map[MembershipIdentity]int64 // unix nano expiry; guarded by membershipCacheMu
+	membershipCacheTTL   atomic.Int64                 // nanoseconds; 0 disables positive caching
 	writeMembership      chan membershipWriteRequest
 	writeMembershipOnce  sync.Once
 	memberRemovals       chan memberRemovalJob
@@ -321,6 +324,7 @@ func NewHub() *Hub {
 		unregister:      make(chan *Client),
 		writeMembership: make(chan membershipWriteRequest, maxMembershipBatch),
 		memberRemovals:  make(chan memberRemovalJob, memberRemovalQueueSize),
+		membershipCache: make(map[MembershipIdentity]int64, 256),
 	}
 }
 

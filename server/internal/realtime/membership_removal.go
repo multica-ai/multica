@@ -36,6 +36,7 @@ func (h *Hub) queueMemberRemoval(workspaceID string, raw []byte, eventID string)
 	if userID == "" {
 		return true
 	}
+	h.EvictMembership(workspaceID, userID)
 	// Freeze targets before fanout and queueing, not when a worker starts:
 	// a later registration must not inherit this signal or lookup result.
 	job := h.snapshotMemberRemoval(workspaceID, userID)

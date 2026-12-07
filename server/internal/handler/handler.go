@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/cache"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -48,6 +49,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -228,6 +230,8 @@ type Handler struct {
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
 	Queries                *db.Queries
 	ReadSelector           *dbreader.Selector
+	HotCaches              *cache.HotCaches
+	Transcripts            *transcript.Store
 	DB                     dbExecutor
 	TxStarter              txStarter
 	Hub                    *realtime.Hub
@@ -1227,7 +1231,7 @@ func (h *Handler) resolveIssueByIdentifier(ctx context.Context, id, workspaceID 
 		return db.Issue{}, false, nil
 	}
 	// Case-insensitive: a hand-typed `trs-134` should open `TRS-134`.
-	workspace, err := h.Queries.GetWorkspace(ctx, wsUUID)
+	workspace, err := h.getWorkspaceCached(ctx, wsUUID)
 	if err != nil {
 		return db.Issue{}, false, err
 	}
@@ -1300,10 +1304,50 @@ func issuePrefixForWorkspace(ws db.Workspace) string {
 	return legacyIssuePrefixFromName(ws.Name)
 }
 
+// getWorkspaceCached returns a workspace row from HotCaches if present,
+// falling back to PostgreSQL and populating both slug and ID cache entries.
+func (h *Handler) getWorkspaceCached(ctx context.Context, workspaceID pgtype.UUID) (db.Workspace, error) {
+	idStr := uuidToString(workspaceID)
+	if h.HotCaches != nil && idStr != "" {
+		if ws, ok := h.HotCaches.WorkspaceByID.Get(idStr); ok {
+			return ws, nil
+		}
+	}
+	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return db.Workspace{}, err
+	}
+	if h.HotCaches != nil && idStr != "" {
+		h.HotCaches.CacheWorkspace(ws, idStr)
+	}
+	return ws, nil
+}
+
+// writeCachedJSON writes raw pre-marshaled JSON bytes with 200 OK.
+func writeRawJSON(w http.ResponseWriter, data []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// writeJSONAndCache marshals payload once, caches the bytes under key when
+// HotCaches is enabled, and writes the 200 OK response.
+func (h *Handler) writeJSONAndCache(w http.ResponseWriter, cacheKey string, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
+	if h.HotCaches != nil && cacheKey != "" {
+		h.HotCaches.ResponseJSON.Set(cacheKey, data)
+	}
+	writeRawJSON(w, data)
+}
+
 // getIssuePrefix fetches the effective issue_prefix for a workspace, and
 // returns "" when the workspace row cannot be loaded.
 func (h *Handler) getIssuePrefix(ctx context.Context, workspaceID pgtype.UUID) string {
-	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
+	ws, err := h.getWorkspaceCached(ctx, workspaceID)
 	if err != nil {
 		return ""
 	}

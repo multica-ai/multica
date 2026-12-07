@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/cache"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -33,10 +34,22 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	if err != nil {
 		return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID)
 	}
-	if m, ok := ctxMember(ctx); ok && m.WorkspaceID == wsUUID && m.UserID == userUUID {
-		return projectaccess.ForMember(ctx, h.Queries, m)
+	cacheKey := cache.WorkspaceUserKey{WorkspaceID: workspaceID, UserID: userID}
+	if h.HotCaches != nil {
+		if cached, ok := h.HotCaches.HiddenProjects.Get(cacheKey); ok {
+			return cached, nil
+		}
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID, userUUID)
+	var hidden projectaccess.Hidden
+	if m, ok := ctxMember(ctx); ok && m.WorkspaceID == wsUUID && m.UserID == userUUID {
+		hidden, err = projectaccess.ForMember(ctx, h.Queries, m)
+	} else {
+		hidden, err = projectaccess.ForPrincipals(ctx, h.Queries, wsUUID, userUUID)
+	}
+	if err == nil && h.HotCaches != nil {
+		h.HotCaches.HiddenProjects.Set(cacheKey, hidden)
+	}
+	return hidden, err
 }
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
