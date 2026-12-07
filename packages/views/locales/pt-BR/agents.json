@@ -988,7 +988,8 @@
     "tool_details_hidden_title": "A entrada e a saída da ferramenta estão ocultas",
     "tool_details_hidden_body": "Apenas o proprietário deste agente e os administradores do espaço de trabalho podem vê-las.",
     "tool_details_hidden_toolbar": "Detalhes de ferramentas ocultos",
-    "tool_details_restricted_toolbar": "Detalhes de ferramentas visíveis apenas para o proprietário e administradores"
+    "tool_details_restricted_toolbar": "Detalhes de ferramentas visíveis apenas para o proprietário e administradores",
+    "trigger_oneshot": "Solicitação de API"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada pelo sistema",

@@ -984,6 +984,7 @@
     "context_receipt_instruction_file_bytes": "Fichiers d’instructions : {{size}}",
     "context_receipt_skill_package_bytes": "Paquets de skills : {{size}}",
     "context_receipt_other_file_bytes": "Autres fichiers : {{size}}",
+    "trigger_oneshot": "Requête API",
     "tool_details_hidden_value": "Masqué",
     "tool_details_hidden_title": "L'entrée et la sortie de l'outil sont masquées",
     "tool_details_hidden_body": "Seuls le propriétaire de cet agent et les administrateurs de l'espace de travail peuvent les voir.",
