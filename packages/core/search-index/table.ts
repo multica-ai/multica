@@ -43,9 +43,10 @@ export function listIssueTableRows(
   client: QueryClient,
   wsId: string,
   request: IssueTableRowsRequest,
+  { serverOnly = false }: { serverOnly?: boolean } = {},
 ): Promise<IssueTableRowsResponse> {
   const cursor = request.page?.cursor;
-  if (!mayAnswerLocally(wsId, { op: "rows", request }, cursor)) return api.listIssueTableRows(request);
+  if (serverOnly || !mayAnswerLocally(wsId, { op: "rows", request }, cursor)) return api.listIssueTableRows(request);
   return answerLocally(client, wsId, { op: "rows", request }, cursor).then(
     (local) => parseLocal<IssueTableRowsResponse>(local, IssueTableRowsResponseSchema) ?? api.listIssueTableRows(request),
   );

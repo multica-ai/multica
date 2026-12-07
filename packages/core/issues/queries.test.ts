@@ -182,6 +182,25 @@ describe("issueTableRowPageOptions", () => {
     vi.restoreAllMocks();
   });
 
+  it("ends a branch whose local cursor the copy can no longer page, and refetches its head", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const listIssueTableRows = vi.fn();
+    installFakeTableRowsApi(listIssueTableRows);
+    const head = issueTableRowPageOptions(WS_ID, request);
+    qc.setQueryData(head.queryKey, makeRowsResponse([makeIssue(1)]));
+
+    // No local copy is attached in this test, as after a rebuild or the switch going off.
+    const next = issueTableRowPageOptions(WS_ID, { ...request, page: { limit: 50, cursor: "local1.e30" } });
+    const page = await qc.fetchQuery(next);
+
+    expect(page).toMatchObject({ rows: [], next_cursor: null });
+    expect(listIssueTableRows).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(qc.getQueryState(head.queryKey)?.isInvalidated).toBe(true);
+    vi.useRealTimers();
+  });
+
   it("refetches an invalidated page when its observer reattaches", async () => {
     // Global default: server state stays fresh until explicitly invalidated.
     const qc = new QueryClient({

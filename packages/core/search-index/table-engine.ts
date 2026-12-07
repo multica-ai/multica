@@ -33,8 +33,9 @@ import { splitSearchTerms, timestampMicros } from "./engine";
  * (server/internal/handler/issue_table_*.go) so a surface shows the rows the
  * server would. A request that needs data the copy does not hold (custom
  * properties, subscriptions, blockers as a filter, agent tasks) is declined
- * with null and goes to the server. Names compare the way the database's
- * en_US collation does, approximated with Intl.Collator.
+ * with null and goes to the server. Names order by Intl.Collator, which
+ * matches the database's en_US collation for plain text but not everywhere
+ * (see `collate`), so only the order of such names can differ.
  *
  * Only the fields queries read live here; full records are read back from the
  * store for the page being returned and finished by `hydrateIssue`.
@@ -168,8 +169,11 @@ export function isLocalTableCursor(cursor: string | null | undefined): boolean {
   return !!cursor && cursor.startsWith(LOCAL_CURSOR_PREFIX);
 }
 
-// The database orders text with glibc's en_US collation: punctuation and
-// spaces are ignored at first, then (deterministic collation) bytes decide.
+// Approximates the database's glibc en_US collation: punctuation and spaces
+// are ignored at first, then (deterministic collation) bytes decide. ICU and
+// glibc still disagree on emoji, on non-Latin scripts against Latin, and on
+// names that differ only in punctuation; that changes order, never which
+// rows match or how many.
 const collator = new Intl.Collator("en-US", { ignorePunctuation: true });
 
 export function collate(a: string, b: string): number {
@@ -1000,7 +1004,7 @@ function dueDatePredicate(bucket: string, today: string): Predicate {
 /** Server `issueTableSearchPredicate`: every word in the title, or the number. */
 function searchPredicate(search: string): Predicate {
   const words = splitSearchTerms(search.toLowerCase());
-  const match = /^[a-z][a-z0-9]*-(\d+)$/i.exec(search) ?? /^(\d+)$/.exec(search);
+  const match = /^[a-z][a-z0-9]*-(\d+)$/i.exec(search) ?? /^\+?(\d+)$/.exec(search);
   let number: number | null = null;
   if (match) {
     const n = Number(match[1]);

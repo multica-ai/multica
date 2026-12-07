@@ -92,6 +92,18 @@ describe("IssueTableEngine", () => {
     expect(sorted("desc")).toEqual(["c", "b", "a", "d"]);
   });
 
+  it("searches every title word, or the issue number the way Go parses it", () => {
+    const engine = engineWith([
+      tableIssueRecord(1, { title: "Release plan draft", position: 1 }),
+      tableIssueRecord(12, { title: "Unrelated", position: 2 }),
+    ]);
+    const search = (q: string) => ids(engine, rowsRequest({ query: query({ search: q }) }));
+    expect(search("plan release")).toEqual(["issue-1"]);
+    expect(search("MUL-12")).toEqual(["issue-12"]);
+    expect(search("+12")).toEqual(["issue-12"]);
+    expect(search("012")).toEqual(["issue-12"]);
+  });
+
   it("orders position ascending even when asked for descending", () => {
     const engine = engineWith([tableIssueRecord(1, { position: 2 }), tableIssueRecord(2, { position: 1 })]);
     const request = rowsRequest({ query: query({ sort: { field: "position", direction: "desc" } }) });

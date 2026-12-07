@@ -18,7 +18,12 @@ import type {
   ListIssuesCache,
   ListIssuesResponse,
 } from "../types";
-import { listIssueTableFacets, listIssueTableGroups, listIssueTableRows } from "../search-index/table";
+import {
+  listIssueTableFacets,
+  listIssueTableGroups,
+  listIssueTableRows,
+  LocalTableCursorError,
+} from "../search-index/table";
 import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
@@ -299,6 +304,12 @@ export function issueTableGroupsOptions(
         query,
         group,
         page: { limit: 100, cursor: pageParam },
+      }).catch((err: unknown) => {
+        // The local copy behind this cursor is gone (rebuilt, or switched
+        // off): end the pages here and load them again from the first one.
+        if (!(err instanceof LocalTableCursorError)) throw err;
+        refetchSoon(client, issueKeys.tableGroups(wsId, query, group));
+        return { query_fingerprint: "", total: 0, groups: [], next_cursor: null };
       }),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
@@ -330,7 +341,22 @@ export function issueTableRowPageOptions(
       "page",
       cursor,
     ] as const,
-    queryFn: ({ client }) => listIssueTableRows(client, wsId, request),
+    queryFn: ({ client }) =>
+      listIssueTableRows(client, wsId, request).catch((err: unknown) => {
+        // As for groups: end the branch here and refetch its head page,
+        // which drops the cursors that followed it.
+        if (!(err instanceof LocalTableCursorError)) throw err;
+        refetchSoon(client, issueTableRowPageOptions(wsId, { ...request, page: { ...request.page, cursor: null } }).queryKey);
+        return {
+          query_fingerprint: "",
+          group_key: request.group_key,
+          parent_id: request.parent_id,
+          total: 0,
+          rows: [],
+          branch_total: 0,
+          next_cursor: null,
+        };
+      }),
     placeholderData: keepPreviousData,
     retry: false,
     // Dynamic useQueries observers detach/reinstall as sibling branches enter
@@ -457,24 +483,41 @@ async function listSidebarTableIssues(
   wsId: string,
   query: IssueTableQuerySpec,
   limit: number,
+  serverOnly = false,
 ): Promise<ListIssuesResponse> {
   const issues: Issue[] = [];
   let total = 0;
   let cursor: string | null = null;
-  do {
-    const page: Awaited<ReturnType<typeof listIssueTableRows>> = await listIssueTableRows(client, wsId, {
-      query,
-      group: { kind: "none" },
-      group_key: null,
-      hierarchy: { enabled: false },
-      parent_id: null,
-      page: { limit: Math.min(limit - issues.length, SIDEBAR_MAX_PAGE), cursor },
-    });
-    issues.push(...page.rows.map((row) => row.issue));
-    total = page.total;
-    cursor = page.next_cursor;
-  } while (cursor && issues.length < limit);
+  try {
+    do {
+      const page: Awaited<ReturnType<typeof listIssueTableRows>> = await listIssueTableRows(
+        client,
+        wsId,
+        {
+          query,
+          group: { kind: "none" },
+          group_key: null,
+          hierarchy: { enabled: false },
+          parent_id: null,
+          page: { limit: Math.min(limit - issues.length, SIDEBAR_MAX_PAGE), cursor },
+        },
+        { serverOnly },
+      );
+      issues.push(...page.rows.map((row) => row.issue));
+      total = page.total;
+      cursor = page.next_cursor;
+    } while (cursor && issues.length < limit);
+  } catch (err) {
+    // The local copy went away mid-list: start over on the server.
+    if (serverOnly || !(err instanceof LocalTableCursorError)) throw err;
+    return listSidebarTableIssues(client, wsId, query, limit, true);
+  }
   return { issues, total };
+}
+
+/** Refetch a query once the request that found it stale has settled. */
+function refetchSoon(client: QueryClient, queryKey: readonly unknown[]) {
+  setTimeout(() => void client.invalidateQueries({ queryKey, exact: true }), 0);
 }
 
 /** The first `limit` issues of a sidebar list, with the filtered total. */
