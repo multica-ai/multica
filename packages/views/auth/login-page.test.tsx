@@ -36,7 +36,7 @@ const mockApiGetMe = vi.hoisted(() => vi.fn());
 const mockApiIssueCliToken = vi.hoisted(() => vi.fn());
 const mockSetQueryData = vi.hoisted(() => vi.fn());
 // Mutable slice of auth state the component subscribes to.
-const mockAuthState = vi.hoisted(() => ({ expired: false }));
+const mockAuthState = vi.hoisted(() => ({ expired: false, accessNotAllowed: false }));
 
 vi.mock("@tanstack/react-query", async () => {
   const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
@@ -53,6 +53,7 @@ vi.mock("@multica/core/auth", () => ({
         sendCode: mockSendCode,
         verifyCode: mockVerifyCode,
         expired: mockAuthState.expired,
+        accessNotAllowed: mockAuthState.accessNotAllowed,
       };
       return selector ? selector(state) : state;
     },
@@ -82,6 +83,7 @@ vi.mock("@multica/core/types", () => ({}));
 // ---------------------------------------------------------------------------
 
 import { LoginPage, validateCliCallback } from "./login-page";
+import { consumeGoogleOAuthState } from "./google-oauth-state";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -103,9 +105,11 @@ describe("LoginPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
     mockAuthState.expired = false;
+    mockAuthState.accessNotAllowed = false;
     // Default: no existing session (getMe rejects when no auth)
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
+    sessionStorage.clear();
     // Reset window.location for tests that change it
     Object.defineProperty(window, "location", {
       writable: true,
@@ -129,6 +133,14 @@ describe("LoginPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("says the account is not allowed when the access allowlist ended the session", () => {
+    mockAuthState.expired = true;
+    mockAuthState.accessNotAllowed = true;
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    expect(screen.getByText(/this account is not allowed to use this instance/i)).toBeInTheDocument();
+    expect(screen.queryByText(/your session expired/i)).not.toBeInTheDocument();
+  });
+
   it("stays quiet on an ordinary visit to the login page", () => {
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
     expect(screen.queryByText(/your session expired/i)).not.toBeInTheDocument();
@@ -140,7 +152,7 @@ describe("LoginPage", () => {
       screen.getByText(/sign in to multica/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/enter your email to get a login code/i),
+      screen.getByText(/enter your email to get a sign-in code/i),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
     expect(
@@ -410,6 +422,42 @@ describe("LoginPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("stores CSRF state and sensitive metadata in sessionStorage when starting Google OAuth", async () => {
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        google={{
+          clientId: "goog-123",
+          redirectUri: "http://localhost/auth/callback",
+          statePayload: {
+            cliCallback: "http://127.0.0.1:46233/callback",
+            cliState: "cli-state-1",
+            next: "/invite/abc",
+          },
+        }}
+      />,
+    );
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: /continue with google/i }),
+    );
+
+    const redirectUrl = new URL(window.location.href);
+    expect(redirectUrl.origin).toBe("https://accounts.google.com");
+    const stateParam = redirectUrl.searchParams.get("state");
+    expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
+    expect(stateParam).not.toContain("cli_callback");
+    expect(stateParam).not.toContain("127.0.0.1");
+
+    const stored = consumeGoogleOAuthState(stateParam);
+    expect(stored).toMatchObject({
+      cliCallback: "http://127.0.0.1:46233/callback",
+      cliState: "cli-state-1",
+      next: "/invite/abc",
+    });
+  });
+
   // -------------------------------------------------------------------------
   // CLI callback — existing session
   // -------------------------------------------------------------------------
@@ -438,6 +486,9 @@ describe("LoginPage", () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByText(/user@example.com/)).toBeInTheDocument();
+    expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+      "localhost:9876",
+    );
     expect(
       screen.getByRole("button", { name: /authorize/i }),
     ).toBeInTheDocument();
@@ -606,15 +657,18 @@ describe("LoginPage", () => {
   });
 
   // -------------------------------------------------------------------------
-  // CLI callback — code verification redirects
+  // CLI callback — code verification requires explicit confirmation
   // -------------------------------------------------------------------------
 
-  it("CLI code verification redirects to callback URL", async () => {
+  it("CLI code verification shows confirmation with target host before redirecting", async () => {
     mockSendCode.mockResolvedValueOnce(undefined);
-    mockApiVerifyCode.mockResolvedValueOnce({ token: "new-jwt-token" });
+    mockApiVerifyCode.mockResolvedValueOnce({
+      token: "new-jwt-token",
+      user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
+    });
     const onTokenObtained = vi.fn();
 
-    render(
+    renderWithI18n(
       <LoginPage
         onSuccess={onSuccess}
         onTokenObtained={onTokenObtained}
@@ -640,6 +694,19 @@ describe("LoginPage", () => {
         "cli@example.com",
         "654321",
       );
+      expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
+    });
+
+    // Must NOT redirect before the user clicks Authorize.
+    expect(window.location.href).toBe("http://localhost:3000");
+    expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
+    expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+      "localhost:9876",
+    );
+
+    await user.click(screen.getByRole("button", { name: /^authorize$/i }));
+
+    await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
       expect(window.location.href).toContain(
         "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
@@ -734,48 +801,109 @@ describe("LoginPage", () => {
 // ---------------------------------------------------------------------------
 
 describe("validateCliCallback", () => {
-  it("accepts http://localhost", () => {
+  it("accepts loopback hosts by default (localhost, 127.0.0.1, [::1])", () => {
     expect(validateCliCallback("http://localhost:9876/callback")).toBe(true);
-  });
-
-  it("accepts http://127.0.0.1", () => {
     expect(validateCliCallback("http://127.0.0.1:8080/cb")).toBe(true);
+    expect(validateCliCallback("http://[::1]:9876/callback")).toBe(true);
   });
 
-  it("accepts 10.x.x.x private IPs", () => {
-    expect(validateCliCallback("http://10.0.0.5:9876/callback")).toBe(true);
-    expect(validateCliCallback("http://10.255.255.255:1234/cb")).toBe(true);
+  it("rejects RFC 1918 private IPs by default when allowPrivateIps is not enabled", () => {
+    expect(validateCliCallback("http://10.0.0.5:9876/callback")).toBe(false);
+    expect(validateCliCallback("http://172.16.0.1:9876/callback")).toBe(false);
+    expect(validateCliCallback("http://192.168.1.131:41117/callback")).toBe(false);
+    expect(
+      validateCliCallback("http://192.168.1.131:41117/callback", {
+        allowPrivateIps: false,
+      }),
+    ).toBe(false);
   });
 
-  it("accepts 172.16-31.x.x private IPs", () => {
-    expect(validateCliCallback("http://172.16.0.1:9876/callback")).toBe(true);
-    expect(validateCliCallback("http://172.31.255.255:1234/cb")).toBe(true);
+  it("accepts strictly parsed RFC 1918 IPv4 literals when allowPrivateIps is enabled", () => {
+    expect(
+      validateCliCallback("http://10.0.0.5:9876/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
+    expect(
+      validateCliCallback("http://10.255.255.255:1234/cb", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
+    expect(
+      validateCliCallback("http://172.16.0.1:9876/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
+    expect(
+      validateCliCallback("http://172.31.255.255:1234/cb", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
+    expect(
+      validateCliCallback("http://192.168.1.131:41117/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
+    expect(
+      validateCliCallback("http://192.168.0.1:8080/cb", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(true);
   });
 
-  it("rejects 172.x outside 16-31 range", () => {
-    expect(validateCliCallback("http://172.15.0.1:9876/callback")).toBe(false);
-    expect(validateCliCallback("http://172.32.0.1:9876/callback")).toBe(false);
+  it.each([
+    "http://10.evil.com/",
+    "http://10.evil.com:9876/callback",
+    "http://192.168.attacker.net/",
+    "http://192.168.1.attacker.net:9876/callback",
+    "http://172.16.x.evil.com/",
+    "http://172.16.0.1.evil.com:9876/callback",
+    "http://127.0.0.1.evil.com:9876/callback",
+    "http://localhost.evil.com:9876/callback",
+  ])("always rejects lookalike domain %s regardless of allowPrivateIps", (url) => {
+    expect(validateCliCallback(url)).toBe(false);
+    expect(validateCliCallback(url, { allowPrivateIps: true })).toBe(false);
   });
 
-  it("accepts 192.168.x.x private IPs", () => {
-    expect(validateCliCallback("http://192.168.1.131:41117/callback")).toBe(true);
-    expect(validateCliCallback("http://192.168.0.1:8080/cb")).toBe(true);
+  it("rejects 172.x outside 16-31 range even with allowPrivateIps", () => {
+    expect(
+      validateCliCallback("http://172.15.0.1:9876/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(false);
+    expect(
+      validateCliCallback("http://172.32.0.1:9876/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(false);
   });
 
-  it("rejects https:// URLs", () => {
+  it("rejects https:// URLs and URLs with embedded credentials", () => {
     expect(validateCliCallback("https://localhost:9876/callback")).toBe(false);
+    expect(validateCliCallback("http://user:pass@127.0.0.1:9876/callback")).toBe(
+      false,
+    );
   });
 
   it("rejects public IPs and domains", () => {
     expect(validateCliCallback("http://evil.com:9876/callback")).toBe(false);
     expect(validateCliCallback("http://8.8.8.8:9876/callback")).toBe(false);
-    expect(validateCliCallback("http://192.169.1.1:9876/callback")).toBe(false);
+    expect(
+      validateCliCallback("http://192.169.1.1:9876/callback", {
+        allowPrivateIps: true,
+      }),
+    ).toBe(false);
   });
 
-  it.each(["198.18.0.1", "100.64.0.1", "169.254.1.1", "[::1]", "[fd00::1]"])(
+  it.each(["198.18.0.1", "100.64.0.1", "169.254.1.1", "[fd00::1]"])(
     "rejects unsupported callback address %s",
     (host) => {
       expect(validateCliCallback(`http://${host}:9876/callback`)).toBe(false);
+      expect(
+        validateCliCallback(`http://${host}:9876/callback`, {
+          allowPrivateIps: true,
+        }),
+      ).toBe(false);
     },
   );
 

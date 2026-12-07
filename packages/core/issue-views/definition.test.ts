@@ -100,6 +100,16 @@ describe("modifiedFilterDimensions", () => {
 });
 
 describe("agent running in a saved view", () => {
+  it("round-trips Idle and tracks switching to Running as one changed dimension", () => {
+    const idle = { query: { agentIdleFilter: true }, display: {} };
+    const store = liveStateFor(idle);
+    expect(issueViewDefinitionFromState(store.getState()).query).toMatchObject({ agentIdleFilter: true, agentRunningFilter: false });
+    expect(isIssueViewModified(idle, store.getState()).filters).toBe(false);
+    store.getState().toggleAgentRunningFilter();
+    expect(store.getState().agentIdleFilter).toBe(false);
+    expect([...modifiedFilterDimensions(idle, store.getState())]).toEqual(["agentRunning"]);
+  });
+
   const view = { query: { agentRunningFilter: true }, display: {} };
 
   it("saves the filter and opens with it on, unmodified", () => {
@@ -150,5 +160,34 @@ describe("unread in a saved view", () => {
     const store = liveStateFor(legacy);
     expect(store.getState().unreadFilter).toBe(false);
     expect(isIssueViewModified(legacy, store.getState()).filters).toBe(false);
+  });
+});
+
+describe("a created or updated date in a saved view", () => {
+  const view = { query: { dateFilter: { field: "created_at", preset: "today" } }, display: {} };
+
+  it("saves the preset, not the day, and opens with it unmodified", () => {
+    const store = liveStateFor(view);
+    expect(store.getState().dateFilter).toEqual({ field: "created_at", preset: "today" });
+    expect(issueViewDefinitionFromState(store.getState()).query).toMatchObject({
+      dateFilter: { field: "created_at", preset: "today" },
+    });
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(false);
+  });
+
+  it("counts as a condition, so a date-only view is defined", () => {
+    expect(isIssueViewUndefined({ ...view, scope_variant: null })).toBe(false);
+  });
+
+  it("reports changing the date as a modified date filter", () => {
+    const store = liveStateFor(view);
+    store.getState().setDateFilter({ field: "created_at", preset: "last_7_days" });
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["date"]);
+  });
+
+  it("drops a date it cannot represent", () => {
+    const broken = { query: { dateFilter: { field: "created_at", preset: "someday" } }, display: {} };
+    expect(liveStateFor(broken).getState().dateFilter).toBeNull();
   });
 });

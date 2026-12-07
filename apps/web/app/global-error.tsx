@@ -110,4 +110,15 @@ const EMERGENCY_COPY = {
       "La página ha tenido un error inesperado. Prueba a recargarla.",
     reload: "Recargar",
   },
+  ru: {
+    title: "Что-то пошло не так",
+    description: "На странице произошла непредвиденная ошибка. Попробуйте перезагрузить.",
+    reload: "Перезагрузить",
+  },
+  "pt-BR": {
+    title: "Algo deu errado",
+    description:
+      "A página encontrou um erro inesperado. Tente recarregar.",
+    reload: "Recarregar",
+  },
 } as const;

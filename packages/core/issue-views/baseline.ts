@@ -10,6 +10,7 @@ import {
   NEGATABLE_FILTER_DIMENSIONS,
   type DueDateFilter,
 } from "../issues/stores/view-store";
+import { sanitizeIssueDateFilter, type IssueDateFilter } from "../issues/stores/date-filter";
 import { countAdvancedConditions, sanitizeAdvancedFilter } from "../issues/stores/filter-tree";
 import type { IssuePriority, IssueStatus, ProjectStatus, PropertyFilterValue } from "../types";
 import { isKnownPropertyFilterOp, isPropertyOperatorFilter, propertyFilterValueKey } from "../types";
@@ -41,7 +42,9 @@ export interface IssueViewBaseline {
   /** Dimensions the view saved as "is not". */
   negated: Set<NegatableFilterDimension>;
   agentRunning: boolean;
+  agentIdle: boolean;
   unread: boolean;
+  date: IssueDateFilter | null;
   /** Property definition id → fixed member keys (`propertyFilterValueKey`). */
   property: Map<string, Set<string>>;
   /** Enum-sanitized snapshot, safe to hand straight to `resetFiltersTo`. */
@@ -126,7 +129,9 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
   const includeNoAssignee = query.includeNoAssignee === true;
   const includeNoProject = query.includeNoProject === true;
   const agentRunningFilter = query.agentRunningFilter === true;
+  const agentIdleFilter = !agentRunningFilter && query.agentIdleFilter === true;
   const unreadFilter = query.unreadFilter === true;
+  const dateFilter = sanitizeIssueDateFilter(query.dateFilter);
 
   const propertyFilters: Record<string, PropertyFilterValue[]> = {};
   const property = new Map<string, Set<string>>();
@@ -156,7 +161,9 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
     dueDate: new Set(dueDateFilters),
     negated: new Set(negatedFilters),
     agentRunning: agentRunningFilter,
+    agentIdle: agentIdleFilter,
     unread: unreadFilter,
+    date: dateFilter,
     property,
     raw: {
       statusFilters,
@@ -174,7 +181,9 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
       propertyFilters,
       advancedFilter,
       agentRunningFilter,
+      agentIdleFilter,
       unreadFilter,
+      dateFilter,
     },
   };
 }
@@ -194,7 +203,9 @@ export function issueViewFilterCount(query: Record<string, unknown>): number {
       raw.relationFilters.length,
       raw.dueDateFilters.length,
       raw.agentRunningFilter,
+      raw.agentIdleFilter,
       raw.unreadFilter,
+      raw.dateFilter,
     ].filter(Boolean).length +
     Object.keys(raw.propertyFilters).length +
     countAdvancedConditions(raw.advancedFilter)

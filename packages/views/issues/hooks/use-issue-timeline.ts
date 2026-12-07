@@ -24,6 +24,7 @@ import type {
 } from "@multica/core/types";
 import {
   issueTimelineOptions,
+  issueCommentThreadOptions,
   issueKeys,
 } from "@multica/core/issues/queries";
 import {
@@ -31,9 +32,11 @@ import {
   useUpdateComment,
   useDeleteComment,
   useResolveComment,
+  usePinComment,
   useToggleCommentReaction,
   type ToggleCommentReactionVars,
 } from "@multica/core/issues/mutations";
+import { commentToTimelineEntry, mergeCommentThread } from "@multica/core/issues/comment-thread";
 import { sortTimelineEntriesAsc } from "@multica/core/issues/timeline-sort";
 import {
   unhandledCommentTriggerOutcomes,
@@ -41,38 +44,15 @@ import {
 } from "@multica/core/issues/comment-trigger-outcomes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
+import { MAX_PINNED_COMMENTS } from "@multica/core/issues/pinned-comments";
+import { errorCode } from "@multica/core/api";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
 
 type TLCache = TimelineEntry[];
 
-function commentToTimelineEntry(c: Comment): TimelineEntry {
-  return {
-    type: "comment",
-    id: c.id,
-    actor_type: c.author_type,
-    actor_id: c.author_id,
-    content: c.content,
-    parent_id: c.parent_id,
-    created_at: c.created_at,
-    updated_at: c.updated_at,
-    revision: c.revision,
-    comment_type: c.type,
-    reactions: c.reactions ?? [],
-    attachments: c.attachments ?? [],
-    resolved_at: c.resolved_at,
-    resolved_by_type: c.resolved_by_type,
-    resolved_by_id: c.resolved_by_id,
-    source_task_id: c.source_task_id,
-    supplements: c.supplements,
-    supplement_task_id: c.supplement_task_id,
-    supplement_status: c.supplement_status,
-    supplement_failure_reason: c.supplement_failure_reason,
-    supplement_delivered_at: c.supplement_delivered_at,
-    deleted_at: c.deleted_at,
-  };
-}
 
 function acceptsCommentRevision(
   current: TimelineEntry,
@@ -114,14 +94,25 @@ function applyCommentSnapshot(
   }
 }
 
-export function useIssueTimeline(issueId: string, userId?: string) {
+export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
-  const { data, isLoading: loading } = query;
+  const { data, isLoading: loading, dataUpdatedAt } = query;
 
-  const timeline = useMemo<TimelineEntry[]>(() => data ?? [], [data]);
+  const needsThread = !!focusCommentId && !loading && !data?.some((entry) => entry.id === focusCommentId);
+  const threadQuery = useQuery({
+    ...issueCommentThreadOptions(issueId, focusCommentId ?? ""),
+    enabled: needsThread,
+  });
+  useEffect(() => {
+    if (threadQuery.error && needsThread) toast.error(t(($) => $.detail.load_failed));
+  }, [threadQuery.error, needsThread, t]);
+  const timeline = useMemo<TimelineEntry[]>(
+    () => mergeCommentThread(data ?? [], threadQuery.data ?? []),
+    [data, threadQuery.data],
+  );
 
   // Stable mutation handles. TanStack v5 returns a fresh result wrapper from
   // useMutation per render, but the inner mutateAsync / mutate functions are
@@ -132,6 +123,7 @@ export function useIssueTimeline(issueId: string, userId?: string) {
   const { mutateAsync: updateComment } = useUpdateComment(issueId);
   const { mutateAsync: deleteCommentAsync } = useDeleteComment(issueId);
   const { mutateAsync: resolveCommentAsync } = useResolveComment(issueId);
+  const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
   // Reconnect recovery: invalidate so the next render refetches the full
@@ -362,11 +354,7 @@ export function useIssueTimeline(issueId: string, userId?: string) {
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
         return false;
       }
     },
@@ -388,11 +376,7 @@ export function useIssueTimeline(issueId: string, userId?: string) {
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_reply_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
         return false;
       }
     },
@@ -443,6 +427,25 @@ export function useIssueTimeline(issueId: string, userId?: string) {
       }
     },
     [resolveCommentAsync, t],
+  );
+
+  const togglePinComment = useCallback(
+    async (commentId: string, pinned: boolean) => {
+      try {
+        await pinCommentAsync({ commentId, pinned });
+      } catch (err) {
+        toast.error(
+          errorCode(err) === "pinned_comment_limit"
+            ? t(($) => $.comment.pin.limit_reached, { max: MAX_PINNED_COMMENTS })
+            : err instanceof Error && err.message
+              ? err.message
+              : pinned
+                ? t(($) => $.comment.pin.pin_failed)
+                : t(($) => $.comment.pin.unpin_failed),
+        );
+      }
+    },
+    [pinCommentAsync, t],
   );
 
   // --- Optimistic UI for comment reactions ---
@@ -524,12 +527,19 @@ export function useIssueTimeline(issueId: string, userId?: string) {
 
   return {
     timeline: optimisticTimeline,
-    loading,
+    loading: loading || (needsThread && threadQuery.isPending),
+    /**
+     * When the cached timeline was last written (Query's `dataUpdatedAt`).
+     * Lets a caller tell whether `timeline` already reflects a read it
+     * started; `loading` cannot, as it is false while cached data refreshes.
+     */
+    dataUpdatedAt,
     submitComment,
     submitReply,
     editComment,
     deleteComment,
     toggleResolveComment,
+    togglePinComment,
     toggleReaction,
   };
 }

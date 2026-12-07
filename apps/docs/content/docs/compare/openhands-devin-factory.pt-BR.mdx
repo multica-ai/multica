@@ -1,0 +1,61 @@
+---
+title: Multica vs. OpenHands, Devin e Factory
+description: OpenHands, Devin e Factory criam agentes de código. O Multica é o espaço de trabalho onde uma equipe atribui, executa e revisa o trabalho de vários agentes, incluindo Devin CLI e Factory Droid.
+---
+
+OpenHands, Devin e Factory constroem, cada um, um agente de código e uma plataforma ao redor dele. O Multica não constrói um agente próprio. Ele oferece à equipe um único espaço de trabalho onde tarefas são atribuídas a agentes baseados em [31 ferramentas de código com IA](/providers), executa esses agentes nos computadores que a equipe conecta e mantém todas as execuções registradas na tarefa. Devin CLI e Factory Droid são duas dessas ferramentas, então a escolha nem sempre é excludente.
+
+As informações sobre OpenHands, Devin e Factory nesta página vêm de suas documentações públicas e páginas de preços até novembro de 2026: [OpenHands](https://docs.openhands.dev/enterprise), [Devin](https://docs.devin.ai/admin/billing/self-serve) e [Factory](https://docs.factory.com/remote-control). Consulte-as para detalhes atualizados.
+
+## Resposta curta
+
+- **Escolha Devin ou Factory** se você quer o agente de um único fornecedor com ambientes em nuvem gerenciados e está confortável em padronizar nesse fornecedor.
+- **Escolha OpenHands** se você quer um agente sob licença MIT que possa modificar, auto-hospedar ou estender com o SDK dele.
+- **Escolha o Multica** se sua equipe usa várias ferramentas de código — como Claude Code, Codex, Cursor Agent, Copilot CLI, Devin CLI ou Factory Droid — e quer gerenciá-las como colegas de equipe em um só quadro, nas suas próprias máquinas, com controle de acesso por agente e etapa de revisão. O Multica pode ser auto-hospedado.
+
+## Comparação
+
+| | Multica | OpenHands | Devin | Factory |
+|---|---|---|---|---|
+| O que é | Um espaço de trabalho que atribui, executa e acompanha o trabalho de agentes de código | Um agente de código open-source e SDK, com edições Cloud e Enterprise | Engenheiro de software com IA da Cognition, com sessões em nuvem, CLI e aplicativo desktop | Uma plataforma para seus agentes Droid, com CLI, desktop e web |
+| Possui agente de código próprio | Não; os agentes executam nas ferramentas que você escolher | Sim | Sim | Sim |
+| Ferramentas em um único espaço de trabalho | 31, incluindo Devin CLI e Factory Droid; agentes diferentes podem usar ferramentas diferentes | Seu próprio agente; sua página de preços também lista a execução de outros agentes, como Codex e Claude | Devin | Droid |
+| Onde o agente roda | Computadores que você conecta: notebooks, servidores e VMs | Localmente, em Docker ou Kubernetes, no OpenHands Cloud ou no Enterprise auto-hospedado | VMs em nuvem da Devin ou na sua máquina via Devin CLI | Nas suas máquinas via Remote Control ou em Droid Computers gerenciados pela Factory |
+| De onde vem o trabalho | Suas próprias tarefas, comentários, chat, automações e canais de mensageria como Slack e Feishu | Integrações com servidores Git, Jira e Slack | Integrações como Slack e Linear; Jira no plano Enterprise | Aplicativo da Factory, CLI e integrações |
+| Controle de acesso da equipe | Acesso por agente, funções no espaço de trabalho, convidados e projetos privados | RBAC multiusuário nos planos Teams e Enterprise | Planos para equipes com SSO e controle de custos | Controles administrativos nos planos Business e Enterprise |
+| Auto-hospedagem | Sim, com Docker Compose ou Helm | Sim | Serviço hospedado; a Devin CLI roda localmente | Opções on-premise no plano Enterprise |
+| Licença | Código disponível (source-available), gratuito dentro da sua organização | MIT | Proprietária | Proprietária |
+| Como é cobrado | Gratuito para auto-hospedagem em uso interno; cada ferramenta é cobrada pela própria assinatura ou chave de API | Open-source gratuito; planos pagos Teams e Enterprise | Planos de assinatura com cotas de uso; Enterprise cobrado em ACUs | Planos por assento; Enterprise sob consulta |
+
+## O Multica é uma alternativa open-source ao Devin?
+
+Em parte, e a diferença importa:
+
+- **O Multica é source-available, não open-source certificado pela OSI.** Ele é distribuído sob a [Licença Multica](https://github.com/multica-ai/multica/blob/main/LICENSE), baseada na Apache License 2.0 com condições adicionais. O uso dentro da sua organização é gratuito, incluindo auto-hospedagem para toda a equipe; oferecê-lo como serviço hospedado a terceiros ou incorporá-lo em um produto comercializado exige uma licença comercial. Se você precisa de um agente com licença OSI, o OpenHands usa MIT.
+- **O Multica não é um agente autônomo por si só.** Ele cobre o lado de equipe do que o Devin oferece — como atribuir trabalho, acompanhar o progresso, revisar e executar tarefas recorrentes — e usa agentes que você já possui, como Claude Code ou Codex, para a codificação em si.
+
+## Quando OpenHands, Devin ou Factory é a melhor escolha
+
+- Você quer um ambiente em nuvem gerenciado por tarefa e não quer manter máquinas ligadas para os agentes.
+- Você quer padronizar no agente, nos modelos e no contrato de suporte de um único fornecedor.
+- Você quer construir seu próprio produto de agente sobre um SDK; é para isso que existe o OpenHands Software Agent SDK.
+- Seus engenheiros trabalham principalmente com um agente por vez, a partir do próprio aplicativo dele.
+
+## Quando o Multica é a melhor escolha
+
+- **Sua equipe combina ferramentas.** Alguns desenvolvedores preferem Claude Code, outros Codex, Cursor ou Copilot. Cada agente no Multica escolhe sua ferramenta e seu modelo, e todos compartilham um só quadro, uma [Caixa de entrada](/inbox) e uma visualização de [Análises](/analytics).
+- **Você quer aproveitar as assinaturas que já paga.** O Multica opera as ferramentas com seus próprios logins; ele não revende modelos nem cobra por computação de agentes.
+- **Os agentes precisam rodar onde seu código e segredos já estão.** Os runtimes são seus notebooks, servidores de build ou VMs, e um Multica auto-hospedado também mantém os dados do espaço de trabalho nos seus servidores.
+- **Várias pessoas compartilham os agentes.** O controle de [Acesso](/agents#permissions-and-access) define quem pode executar cada agente, [squads](/squads) encaminham o trabalho para o agente certo e [fluxos de trabalho](/workflows) adicionam uma etapa de revisão. Veja [Compartilhe um pool de agentes com a equipe](/team-agent-pool).
+- **O trabalho se repete.** [Automações](/autopilots) criam e atribuem tarefas por agendamento ou a partir de um webhook.
+
+## Usando Devin ou Factory dentro do Multica
+
+Devin CLI (`devin`) e Factory Droid (`droid`) são ferramentas nativas no Multica. Instale e faça login na CLI em um computador conectado ao Multica e crie um agente nesse runtime: ele assume tarefas, comentários e revisões como qualquer outro agente, enquanto o plano da própria ferramenta cobre o uso. Detalhes como os aliases de modelo do Devin e o caminho de skills do Droid estão em [Ferramentas de código com IA suportadas](/providers). Atualmente, o OpenHands não é uma ferramenta nativa.
+
+## Relacionados
+
+- [Multica vs. Linear e Jira](/compare/linear-jira)
+- [Multica vs. gerenciadores locais de worktrees](/compare/worktree-managers)
+- [Compartilhe um pool de agentes com a equipe](/team-agent-pool)
+- [Modelo de segurança](/security-model) — o que os agentes podem acessar em um runtime.

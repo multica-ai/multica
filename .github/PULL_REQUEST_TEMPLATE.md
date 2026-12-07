@@ -1,6 +1,6 @@
 ## Problem
 
-<!-- What is the concrete problem, who is affected, and why does it matter? -->
+<!-- What is the concrete problem, who is affected, and why does it matter? This PR is public: describe what a reader can verify from the code and the product, and leave out business and security-sensitive context (see AGENTS.md#public-repository-writing). -->
 
 ## Goal
 
@@ -16,7 +16,7 @@
 
 ## Screenshots
 
-<!-- Required for UI or interaction changes: attach screenshots or a screen recording from the running app showing the affected screens and states. Without either, these PRs are rejected by default. Before/after comparisons are strongly preferred; for a new screen, include the after screenshot. If there is no UI or interaction impact, write "N/A" and explain why. -->
+<!-- Required for UI or interaction changes: attach screenshots or a screen recording from the running app showing the affected screens and states. Without either, these PRs are rejected by default. Before/after comparisons are strongly preferred; for a new screen, include the after screenshot. Upload with scripts/pr-shots (see CONTRIBUTING.md#screenshots-and-recordings) or GitHub's web editor. If there is no UI or interaction impact, write "N/A" and explain why. -->
 
 <!-- Link the issue this PR resolves so it closes on merge. -->
 Closes #

@@ -1,9 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import type { Issue, IssueAssigneeGroup, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
+import type { Issue, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
 import {
   applyIssueFilters,
-  filterAssigneeGroups,
   filterIssues,
   issueMatchesPropertyFilters,
   NO_PROPERTY_VALUE,
@@ -39,6 +38,7 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
     assignee_id: null,
     creator_type: "member",
     creator_id: "u-1",
+    requester_id: null,
     parent_issue_id: null,
     project_id: null,
     position: 0,
@@ -293,6 +293,14 @@ describe("filterIssues", () => {
   });
 
   // --- Agent running quick filter ---
+  it("shows only idle issues, including never-run issues, and waits for activity data", () => {
+    const filters = { ...NO_FILTER, agentIdleFilter: true };
+    expect(filterIssues(issues, filters)).toEqual([]);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set(["2", "4"]) }).map((i) => i.id)).toEqual(["1", "3"]);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set() })).toHaveLength(4);
+    expect(filterIssues(issues, { ...filters, activeIssueIds: new Set(["2", "4"]), statusFilters: ["todo"] }).map((i) => i.id)).toEqual(["1"]);
+  });
+
   it("keeps only running issues when agentRunningFilter is on", () => {
     const result = filterIssues(issues, {
       ...NO_FILTER,
@@ -416,77 +424,6 @@ describe("filterIssues", () => {
     });
     // "C" is a sub-issue (dropped), "PD" is done (dropped) → only "P" survives.
     expect(result.map((i) => i.id)).toEqual(["P"]);
-  });
-});
-
-describe("filterAssigneeGroups", () => {
-  const group = (id: string, groupIssues: Issue[]): IssueAssigneeGroup => ({
-    id,
-    assignee_type: id === "none" ? null : "agent",
-    assignee_id: id === "none" ? null : id,
-    issues: groupIssues,
-    total: groupIssues.length,
-  });
-
-  it("returns the same reference when no client-side filter is active", () => {
-    const groups = [group("a1", [makeIssue({ id: "1" })])];
-    expect(filterAssigneeGroups(groups, {})).toBe(groups);
-    expect(filterAssigneeGroups(groups, { showSubIssues: true })).toBe(groups);
-    expect(filterAssigneeGroups(groups, { agentRunningFilter: false })).toBe(groups);
-  });
-
-  it("passes undefined through untouched", () => {
-    expect(filterAssigneeGroups(undefined, { showSubIssues: false })).toBeUndefined();
-  });
-
-  it("hides sub-issues, recomputes total, and drops emptied groups", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P1", parent_issue_id: null }),
-        makeIssue({ id: "C1", parent_issue_id: "P1" }),
-      ]),
-      // Every issue in this group is a sub-issue → group is removed entirely.
-      group("a2", [makeIssue({ id: "C2", parent_issue_id: "P2" })]),
-    ];
-    const result = filterAssigneeGroups(groups, { showSubIssues: false });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([{ id: "a1", ids: ["P1"], total: 1 }]);
-  });
-
-  it("keeps only running issues when agentRunningFilter is on", () => {
-    const groups = [
-      group("a1", [makeIssue({ id: "1" }), makeIssue({ id: "2" })]),
-      group("a2", [makeIssue({ id: "3" })]),
-      group("none", [makeIssue({ id: "4" })]),
-    ];
-    const result = filterAssigneeGroups(groups, {
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["2", "4"]),
-    });
-    expect(
-      result!.map((g) => ({ id: g.id, ids: g.issues.map((i) => i.id), total: g.total })),
-    ).toEqual([
-      { id: "a1", ids: ["2"], total: 1 },
-      { id: "none", ids: ["4"], total: 1 },
-    ]);
-  });
-
-  it("composes showSubIssues and agentRunningFilter (AND semantics)", () => {
-    const groups = [
-      group("a1", [
-        makeIssue({ id: "P", parent_issue_id: null }),
-        makeIssue({ id: "C", parent_issue_id: "P" }),
-      ]),
-    ];
-    // "C" is running but is a sub-issue; "P" is a top-level issue but not
-    // running → both dropped, group removed.
-    const result = filterAssigneeGroups(groups, {
-      showSubIssues: false,
-      agentRunningFilter: true,
-      runningIssueIds: new Set(["C"]),
-    });
-    expect(result).toEqual([]);
   });
 });
 
@@ -639,17 +576,6 @@ describe("property filters", () => {
       propertyFilters: { [sevId]: [] },
     });
     expect(result).toHaveLength(3);
-  });
-
-  it("filterAssigneeGroups applies property filters per group", () => {
-    const groups: IssueAssigneeGroup[] = [
-      { id: "assignee:member:u-1", assignee_type: "member", assignee_id: "u-1", issues: [critical, minor], total: 2 },
-    ];
-    const result = filterAssigneeGroups(groups, {
-      propertyFilters: { [sevId]: ["opt-critical"] },
-    });
-    expect(result?.[0]?.issues.map((i) => i.id)).toEqual(["P1"]);
-    expect(result?.[0]?.total).toBe(1);
   });
 });
 
@@ -804,6 +730,19 @@ describe("relation filters", () => {
     expect(ids({ relationFilters: ["created"], negatedFilters: ["relation"] })).toEqual(["2", "3"]);
   });
 
+  it("keeps finished issues out of the blocked filter", () => {
+    const blocked = [
+      makeIssue({ id: "waiting", status: "todo", blocked_count: 1 }),
+      makeIssue({ id: "done", status: "done", blocked_count: 1 }),
+      makeIssue({ id: "cancelled", status: "cancelled", blocked_count: 2 }),
+      makeIssue({ id: "custom-done", status: "shipped", status_category: "done", blocked_count: 1 }),
+      makeIssue({ id: "free", status: "todo", blocked_count: 0 }),
+    ];
+    expect(
+      filterIssues(blocked, { ...NO_FILTER, relationContext, relationFilters: ["blocked"] }).map((i) => i.id),
+    ).toEqual(["waiting"]);
+  });
+
   it("is a no-op until the viewer is known", () => {
     expect(
       filterIssues(issues, { ...NO_FILTER, relationFilters: ["assigned"] }).map((i) => i.id),
@@ -829,15 +768,45 @@ describe("relation filters", () => {
     ).toEqual(["2", "3", "4"]);
   });
 
-  it("answers subscribed without the viewer's agents, leaving only my_agents open", () => {
+  describe("my_agents with squads", () => {
+    const mine = makeIssue({ id: "mine", assignee_type: "squad", assignee_id: "my-squad", priority: "medium" });
+    const theirs = makeIssue({ id: "theirs", assignee_type: "squad", assignee_id: "their-squad", priority: "medium" });
+    const agent = makeIssue({ id: "agent", assignee_type: "agent", assignee_id: "a-1", priority: "medium" });
+    const viewer = { userId: "u-1", myAgentIds: new Set(["a-1"]), mySquadIds: new Set(["my-squad"]) };
+    const squadIds = (filters: Partial<IssueFilters>) =>
+      filterIssues([mine, theirs, agent], { ...NO_FILTER, relationContext: viewer, ...filters }).map((i) => i.id);
+
+    it("keeps the viewer's squads and drops the others", () => {
+      expect(squadIds({ relationFilters: ["my_agents"] })).toEqual(["mine", "agent"]);
+    });
+
+    it("negated, keeps only the other squads", () => {
+      expect(squadIds({ relationFilters: ["my_agents"], negatedFilters: ["relation"] })).toEqual(["theirs"]);
+    });
+
+    it("keeps a squad row an OR sibling does not match", () => {
+      const advancedFilter = createFilterGroup("any", [
+        createFilterCondition("relation", ["my_agents"]),
+        createFilterCondition("priority", ["urgent"]),
+      ]);
+      expect(squadIds({ advancedFilter })).toEqual(["mine", "agent"]);
+    });
+
+    it("leaves squad rows to the server until the viewer's squads load", () => {
+      const agentsOnly = { userId: "u-1", myAgentIds: new Set(["a-1"]) };
+      expect(squadIds({ relationContext: agentsOnly, relationFilters: ["my_agents"] })).toEqual([
+        "mine",
+        "theirs",
+        "agent",
+      ]);
+    });
+  });
+
+  it("answers subscribed without the viewer's agents, leaving only agent rows of my_agents open", () => {
     const subscriptionsOnly = { userId: "u-1", subscribedIssueIds: new Set(["3"]) };
     expect(ids({ relationContext: subscriptionsOnly, relationFilters: ["subscribed"] })).toEqual(["3"]);
-    expect(ids({ relationContext: subscriptionsOnly, relationFilters: ["my_agents"] })).toEqual([
-      "1",
-      "2",
-      "3",
-      "4",
-    ]);
+    // Member and unassigned rows are never an agent's work.
+    expect(ids({ relationContext: subscriptionsOnly, relationFilters: ["my_agents"] })).toEqual(["2"]);
   });
 });
 
@@ -967,5 +936,20 @@ describe("advanced filter", () => {
         ]),
       ),
     ).toEqual(["B", "U"]);
+  });
+});
+
+
+describe("persisted requester relation", () => {
+  it("matches requester, negates known null, and defers missing legacy fields", () => {
+    const rows = [
+      makeIssue({ id: "mine", creator_type: "agent", requester_id: "me" }),
+      makeIssue({ id: "peer", creator_type: "agent", requester_id: "peer" }),
+      makeIssue({ id: "none", creator_type: "agent", requester_id: null }),
+      makeIssue({ id: "legacy", creator_type: "agent", requester_id: undefined }),
+    ];
+    const filters: IssueFilters = { ...NO_FILTER, relationContext: { userId: "me" }, relationFilters: ["created"] };
+    expect(filterIssues(rows, filters).map((i) => i.id)).toEqual(["mine", "legacy"]);
+    expect(filterIssues(rows, { ...filters, negatedFilters: ["relation"] }).map((i) => i.id)).toEqual(["peer", "none", "legacy"]);
   });
 });

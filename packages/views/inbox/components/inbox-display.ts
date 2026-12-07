@@ -1,4 +1,7 @@
+import { inboxRowKey } from "@multica/core/inbox/open-row";
+import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
+import { inboxTabHref, type InboxTab } from "./inbox-view";
 
 function singleLine(value: string | null | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
@@ -24,10 +27,21 @@ export function stripQuickCreatePrefix(title: string, identifier?: string): stri
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+// The issue's current title when the server sent one, else the snapshot the
+// notification was written with. Issue-backed notification titles are that
+// issue's title, so a rename must not wait for the next notification.
+function currentTitle(item: InboxItem): string {
+  return item.issue_title || item.title;
+}
+
 export function getInboxDisplayTitle(item: InboxItem): string {
   const details = item.details ?? {};
 
   if (item.type === "quick_create_done") {
+    // The live issue title never carries the "Created MUL-1:" wrapper; only
+    // the notification snapshot does, so clean just the fallback.
+    const issueTitle = singleLine(item.issue_title);
+    if (issueTitle) return issueTitle;
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
 
@@ -40,7 +54,7 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     if (prompt) return prompt;
   }
 
-  return item.title;
+  return currentTitle(item);
 }
 
 /**
@@ -54,6 +68,14 @@ export function isQuickCreateOutcome(type: InboxItem["type"]): boolean {
 
 export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded";
+}
+
+/**
+ * Limit notices whose stored title is English fallback copy; the reader's
+ * locale titles them from the type instead.
+ */
+export function isQuotaNotice(type: InboxItem["type"]): boolean {
+  return type === "autopilot_quota_exceeded" || type === "app_tool_calls_quota_exceeded";
 }
 
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {
@@ -89,4 +111,22 @@ export function resolveDetailItem(
   // the row it was on is gone. Only the second case falls forward.
   if (!detailKey || detailKey === selectedKey) return null;
   return selectedKey ? byKey(selectedKey) : null;
+}
+
+/**
+ * How a notification addresses its issue in a link: the identifier when the
+ * server sent one, so the issue route opens without rewriting its URL (a
+ * rewrite mounts the whole issue page again on web), else the UUID.
+ */
+export function inboxIssueRef(item: Pick<InboxItem, "issue_identifier">, issueId: string): IssueRouteRef {
+  return issueRouteRef({ id: issueId, identifier: item.issue_identifier });
+}
+
+/**
+ * Where a notification row leads: the Inbox page with it open, on `tab`. The
+ * page lands on the comment or app request the notification is about, and
+ * the issue's own page is one click away from there.
+ */
+export function inboxRowHref(p: WorkspacePaths, item: InboxItem, tab: InboxTab = "inbox"): string {
+  return inboxTabHref(p, tab, inboxRowKey(item));
 }

@@ -1,4 +1,4 @@
-import type { Issue, IssueStatus, IssuePriority, IssueAssigneeGroup, ProjectStatus, PropertyFilterValue, PropertyOperatorFilter } from "@multica/core/types";
+import type { Issue, IssueStatus, IssuePriority, ProjectStatus, PropertyFilterValue, PropertyOperatorFilter } from "@multica/core/types";
 import type {
   ActorFilterValue,
   IssueRelationFilter,
@@ -16,6 +16,7 @@ import {
 import { PROPERTY_FILTER_NONE_VALUE } from "@multica/core/issues/stores/filter-operators";
 import { todayDateOnly } from "@multica/core/issues/date";
 import type { IssueActivityState } from "../surface/activity";
+import { isIssueWaiting } from "./waiting";
 
 export interface IssueFilters {
   statusFilters: IssueStatus[];
@@ -53,6 +54,8 @@ export interface IssueFilters {
   // `runningIssueIds`. The surface derives this set from the independent
   // `/api/working-agents` projection so filter.ts stays free of fetching.
   agentRunningFilter?: boolean;
+  agentIdleFilter?: boolean;
+  activeIssueIds?: ReadonlySet<string>;
   runningIssueIds?: ReadonlySet<string>;
   // When `unreadFilter` is true, only keep issues whose id is in
   // `unreadIssueIds` — the viewer's unread list, plus any the surface keeps on
@@ -87,6 +90,7 @@ export interface IssueFilterState {
   negatedFilters?: readonly NegatableFilterDimension[];
   propertyFilters?: Record<string, PropertyFilterValue[]>;
   workingOnly: boolean;
+  idleOnly?: boolean;
   /** Only issues in `IssueFilterContext.unreadIssueIds`. */
   unreadOnly?: boolean;
   /** See IssueFilters.showSubIssues — only an explicit `false` hides. */
@@ -94,6 +98,8 @@ export interface IssueFilterState {
 }
 
 export interface IssueFilterContext {
+  /** Issues with visible running or queued work. Undefined is unresolved. */
+  activeIssueIds?: ReadonlySet<string>;
   activityByIssueId?: ReadonlyMap<string, IssueActivityState>;
   runningIssueIds?: ReadonlySet<string>;
   /** See IssueFilters.unreadIssueIds. A missing set with `unreadOnly` on
@@ -114,8 +120,12 @@ export interface IssueFilterContext {
 export interface IssueRelationContext {
   userId: string;
   /** Agents the viewer owns. Loaded only while a filter tests "my_agents";
-   *  without it that relation is left to the server. */
+   *  without it that relation is left to the server for agent rows. */
   myAgentIds?: ReadonlySet<string>;
+  /** Squads led by an agent the viewer owns, the other half of
+   *  "my_agents"; without it that relation is left to the server for squad
+   *  rows. */
+  mySquadIds?: ReadonlySet<string>;
   /** Issues the viewer subscribes to. Loaded only while a filter tests the
    *  relation; without it "subscribed" is left to the server. */
   subscribedIssueIds?: ReadonlySet<string>;
@@ -288,6 +298,8 @@ export function applyIssueFilters(
     negated.has(dimension) ? !matched : matched;
 
   return issues.filter((issue) => {
+    if (filters.idleOnly && (!context.activeIssueIds || context.activeIssueIds.has(issue.id)))
+      return false;
     if (applyWorkingOnly && !issueIsWorking(issue.id, context))
       return false;
     if (applyUnreadOnly && context.unreadIssueIds?.has(issue.id) !== true)
@@ -393,19 +405,26 @@ function issueMatchesRelation(
   context: IssueRelationContext,
 ): boolean | undefined {
   switch (relation) {
+    case "blocked":
+      return isIssueWaiting(issue);
     case "subscribed":
       return context.subscribedIssueIds?.has(issue.id);
     case "assigned":
       return issue.assignee_type === "member" && issue.assignee_id === context.userId;
     case "created":
-      return issue.creator_type === "member" && issue.creator_id === context.userId;
-    case "my_agents":
-      if (!context.myAgentIds) return undefined;
-      return (
-        issue.assignee_type === "agent" &&
-        !!issue.assignee_id &&
-        context.myAgentIds.has(issue.assignee_id)
-      );
+      if (issue.creator_type === "member") return issue.creator_id === context.userId;
+      return issue.requester_id === undefined ? undefined : issue.requester_id === context.userId;
+    case "my_agents": {
+      const ids =
+        issue.assignee_type === "agent"
+          ? context.myAgentIds
+          : issue.assignee_type === "squad"
+            ? context.mySquadIds
+            : null;
+      if (ids === null) return false;
+      if (!ids) return undefined;
+      return !!issue.assignee_id && ids.has(issue.assignee_id);
+    }
   }
 }
 
@@ -516,60 +535,17 @@ export function filterIssues(issues: Issue[], filters: IssueFilters): Issue[] {
       negatedFilters: filters.negatedFilters,
       propertyFilters: filters.propertyFilters,
       workingOnly: filters.agentRunningFilter === true,
+      idleOnly: filters.agentIdleFilter === true,
       unreadOnly: filters.unreadFilter === true,
       showSubIssues: filters.showSubIssues,
     },
     {
       runningIssueIds: filters.runningIssueIds,
+      activeIssueIds: filters.activeIssueIds,
       unreadIssueIds: filters.unreadIssueIds,
       projectStatusById: filters.projectStatusById,
       relation: filters.relationContext,
       today: filters.today,
     },
   );
-}
-
-/**
- * Re-apply the client-only display filters to a server-grouped response.
- * The assignee-grouped board renders straight from `groups`, bypassing the
- * flat `applyIssueFilters` output, so the "Show sub-issues" toggle and the
- * agents-working quick filter must be applied per group here. Recomputes
- * each group's total and drops emptied groups. Returns the input by
- * reference when no client filter is active.
- */
-export function filterAssigneeGroups(
-  groups: IssueAssigneeGroup[] | undefined,
-  filters: {
-    showSubIssues?: boolean;
-    agentRunningFilter?: boolean;
-    runningIssueIds?: ReadonlySet<string>;
-    unreadFilter?: boolean;
-    unreadIssueIds?: ReadonlySet<string>;
-    propertyFilters?: Record<string, PropertyFilterValue[]>;
-  },
-): IssueAssigneeGroup[] | undefined {
-  const applyRunning = filters.agentRunningFilter === true;
-  const applyUnread = filters.unreadFilter === true;
-  const hideSubIssues = filters.showSubIssues === false;
-  const hasPropertyFilters = Object.values(filters.propertyFilters ?? {}).some(
-    (selected) => selected.length > 0,
-  );
-  if (!groups || (!applyRunning && !applyUnread && !hideSubIssues && !hasPropertyFilters)) return groups;
-
-  const { runningIssueIds } = filters;
-  return groups
-    .map((group) => {
-      const issues = group.issues.filter((issue) => {
-        if (applyRunning && !(runningIssueIds?.has(issue.id) ?? false))
-          return false;
-        if (applyUnread && !(filters.unreadIssueIds?.has(issue.id) ?? false))
-          return false;
-        if (hideSubIssues && issue.parent_issue_id) return false;
-        if (hasPropertyFilters && !issueMatchesPropertyFilters(issue, filters.propertyFilters))
-          return false;
-        return true;
-      });
-      return { ...group, issues, total: issues.length };
-    })
-    .filter((group) => group.issues.length > 0);
 }

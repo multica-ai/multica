@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -32,6 +32,8 @@ vi.mock("@multica/core/auth", () => ({
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     runtimeDetail: (id: string) => `/runtimes/${id}`,
+    runtimeSettings: (machineId: string, id: string) =>
+      `/runtimes/${machineId}/runtime/${id}`,
   }),
   useRequiredWorkspaceSlug: () => "workspace-test",
 }));
@@ -103,13 +105,11 @@ function renderPage({
   runtimes = [makeRuntime()],
   connection = qoder(),
   desktop = false,
-  cloudRuntimeEnabled = false,
 }: {
   /** `null` leaves the runtime list unseeded, so the page renders loading. */
   runtimes?: AgentRuntime[] | null;
   connection?: QoderConnection;
   desktop?: boolean;
-  cloudRuntimeEnabled?: boolean;
 } = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -125,7 +125,6 @@ function renderPage({
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <RuntimesPage
-          cloudRuntimeEnabled={cloudRuntimeEnabled}
           {...(desktop
             ? {
                 localDaemonId: "daemon-1",
@@ -140,6 +139,38 @@ function renderPage({
 }
 
 describe("RuntimesPage", () => {
+  it("links each runtime's settings from the machine row menu", async () => {
+    renderPage({
+      runtimes: [
+        makeRuntime(),
+        makeRuntime({ id: "rt-codex", name: "Codex (dev-machine.local)", provider: "codex" }),
+      ],
+    });
+    // Only the machine row has a menu; the unconnected Qoder row keeps its Connect button.
+    const triggers = screen.getAllByRole("button", { name: "Row actions" });
+    expect(triggers).toHaveLength(1);
+    await userEvent.setup().click(triggers[0]!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("Runtime settings")).toBeInTheDocument();
+    const settings = within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.hasAttribute("href"));
+    expect(settings.map((item) => [item.textContent, item.getAttribute("href")])).toEqual([
+      ["Claude", "/runtimes/local:daemon-1/runtime/rt-claude"],
+      ["Codex", "/runtimes/local:daemon-1/runtime/rt-codex"],
+    ]);
+  });
+
+  it("leaves right-click alone on rows without a menu", () => {
+    renderPage();
+    const qoderRow = screen
+      .getByRole("button", { name: "Connect" })
+      .closest<HTMLElement>('[role="row"]')!;
+    // fireEvent returns false when a handler called preventDefault().
+    expect(fireEvent.contextMenu(within(qoderRow).getByText("Qoder Cloud Agents"))).toBe(true);
+    expect(qoderRow).not.toHaveAttribute("data-menu-open");
+  });
+
   it("lists machines and cloud services in one table", () => {
     renderPage();
 
@@ -237,16 +268,6 @@ describe("RuntimesPage", () => {
     expect(within(menu).getByText("Qoder Cloud Agents")).toBeInTheDocument();
   });
 
-  it("adds the cloud node card only when cloud runtimes are enabled", () => {
-    renderPage({ runtimes: [], cloudRuntimeEnabled: true });
-
-    const intro = screen.getByRole("region", {
-      name: "Give your agents a computer to work on",
-    });
-    expect(within(intro).getAllByRole("button", { name: /^Go to slide/ })).toHaveLength(3);
-    expect(within(intro).getByText("Or use a cloud node")).toBeInTheDocument();
-  });
-
   it("keeps the list when only a cloud service is connected", () => {
     renderPage({
       runtimes: [],
@@ -263,7 +284,7 @@ describe("RuntimesPage", () => {
     const user = userEvent.setup();
     renderPage({ desktop: true });
 
-    expect(screen.getByText("This device")).toBeInTheDocument();
+    expect(screen.getByText("This machine")).toBeInTheDocument();
     expect(screen.queryByText("Run on this computer")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add runtime" }));

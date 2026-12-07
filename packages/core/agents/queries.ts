@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { focusManager, infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 import type {
   WorkspaceWorkingAgentMineRelation,
@@ -61,7 +61,15 @@ export function agentTaskSnapshotOptions(wsId: string) {
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
+}
+
+// The presence projections stay mounted for the whole workspace session, so
+// every open tab answers a browser `online` event. A hidden tab skips it and
+// catches up through `refetchOnWindowFocus` when it is shown.
+function refetchOnReconnectWhileShown(): boolean {
+  return focusManager.isFocused();
 }
 
 // Working-agent summaries, optionally narrowed to a My Issues relation or to
@@ -86,6 +94,7 @@ export function workspaceWorkingAgentsOptions(
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
 }
 
@@ -155,5 +164,25 @@ export function agentBuilderSessionListOptions(wsId: string) {
     // mount on demand. Cached forever it would show the state of the first
     // visit: a user who just held a conversation comes back to "no drafts".
     staleTime: 0,
+  });
+}
+
+export const taskContextReceiptKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "task-context-receipt"] as const,
+  detail: (wsId: string, taskId: string) =>
+    [...taskContextReceiptKeys.all(wsId), taskId] as const,
+};
+
+/**
+ * A run's context receipt (MUL-9013). The daemon writes it once before the
+ * agent starts (and again for a fresh-session retry), so a finished run's
+ * receipt never changes; a live run's is refetched whenever the dialog opens.
+ */
+export function taskContextReceiptOptions(wsId: string, taskId: string) {
+  return queryOptions({
+    queryKey: taskContextReceiptKeys.detail(wsId, taskId),
+    queryFn: () => api.getTaskContextReceipt(taskId),
+    enabled: !!wsId && !!taskId,
+    staleTime: 60_000,
   });
 }

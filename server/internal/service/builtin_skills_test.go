@@ -352,15 +352,23 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 	// These are task nouns, not section headings: a task arrives as "set up an
 	// autopilot", never as "Core model".
 	triggerWords := map[string]string{
-		"references/issues.md":       "issue",
-		"references/sub-issues.md":   "sub-issue",
-		"references/mentions.md":     "mention",
-		"references/agents.md":       "agent",
-		"references/squads.md":       "squad",
-		"references/autopilots.md":   "autopilot",
-		"references/projects.md":     "project",
-		"references/runtimes.md":     "runtime",
-		"references/skill-import.md": "skill import",
+		"references/issues.md":     "issue",
+		"references/sub-issues.md": "sub-issue",
+		// A dependency task arrives as an issue task ("make MUL-2 wait for
+		// MUL-1"), and the description has no room left under its cap.
+		"references/dependencies.md":  "issue",
+		"references/batch-changes.md": "batch",
+		"references/mentions.md":      "mention",
+		"references/agents.md":        "agent",
+		"references/squads.md":        "squad",
+		"references/autopilots.md":    "autopilot",
+		"references/projects.md":      "project",
+		"references/runtimes.md":      "runtime",
+		"references/environments.md":  "local environment",
+		"references/skill-import.md":  "skill import",
+		"references/themes.md":        "theme",
+		"references/inbox.md":         "inbox",
+		"references/docs.md":          "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)
@@ -433,7 +441,11 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"references/autopilots.md",
 				"references/projects.md",
 				"references/runtimes.md",
+				"references/environments.md",
 				"references/skill-import.md",
+				"references/themes.md",
+				"references/inbox.md",
+				"references/docs.md",
 				// Invariants deduplicated out of the eight merged bodies. Each
 				// was repeated in most of them; the router is now their only
 				// home, so losing one here loses it everywhere.
@@ -518,6 +530,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			},
 			notWant: []string{
 				"--no-start",
+				// MUL-10694: long deliverables stay in the comment body, where
+				// they can be annotated and searched; no `.md` attachment routing.
+				"--attachment report.md",
 				// MUL-6966 phase 1: this reference must not teach the KV bag
 				// at all — not as a section, not as a command, and not as a
 				// named key inside a warning. A blanket ban on the vocabulary
@@ -547,7 +562,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-5442: the brief's Sub-issue Creation section is a
 				// one-line map pointing here. These anchors are the demoted
 				// playbook — if they leave, the brief pointer dangles.
-				"todo starts work now, backlog parks it",
+				"todo starts once unblocked, backlog parks it",
 				"--status backlog",
 				"`--stage <N>`",
 				"wakes the parent assignee when a stage",
@@ -559,6 +574,22 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Slice by user-visible behavior, never by layer",
 				"A PR that is large to review is not a reason to split",
 				"`[Parent issue]` block",
+				// MUL-10260: sibling order has one recipe; --blocked-by is
+				// only for waits stages cannot express.
+				"Order sub-issues of one parent with stages, not with `--blocked-by` chains",
+			},
+		},
+		{
+			// MUL-10260: blockers apply to any issue, so their contract has
+			// its own reference instead of living only under sub-issues.
+			file: "references/dependencies.md",
+			want: []string{
+				"--blocked-by <issue>",
+				"--remove-blocked-by",
+				"issue list --blocked",
+				"`via: manual|stage`",
+				"Blockers never change issue status",
+				"use stages instead",
 			},
 		},
 		{
@@ -680,6 +711,24 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			},
 		},
 		{
+			file: "references/environments.md",
+			want: []string{
+				".multica/environments.toml",
+				"multica env start <name>",
+				// The port block is what keeps parallel runs from colliding;
+				// an agent that hard-codes a port breaks the second run.
+				"`MULTICA_PORT` through `MULTICA_PORT+9`",
+				// A detaching start command ends the environment at once and
+				// leaves its work unreachable by stop.
+				"`docker compose up -d`",
+				// ttl is a Go duration; the day unit fails to parse.
+				"`7d` is rejected",
+				// Reuse is keyed on the checkout as well as the name, so a run
+				// with its own checkout gets a second instance, not the old one.
+				"the name and the checkout all match",
+			},
+		},
+		{
 			file: "references/projects.md",
 			want: []string{
 				"Projects are durable context containers",
@@ -691,6 +740,58 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Project resources are durable and affect future tasks",
 				"github_repo.resource_ref.url",
 				"resource_ref.ref",
+			},
+		},
+		{
+			// MUL-9248: theme knowledge ships here instead of riding in a
+			// per-request prompt, so any agent can build one from any chat
+			// or issue. The checker gate and the two delivery paths are what
+			// make a delivered theme installable; losing either strands it.
+			file: "references/themes.md",
+			want: []string{
+				"docs/theming.md",
+				"scripts/theme-check.mjs",
+				"Deliver only when it reports **0 errors**",
+				"~/Library/Application Support/Multica/themes",
+				"%APPDATA%\\Multica\\themes",
+				"~/.config/Multica/themes",
+				"does not switch to it",
+				"every save to the theme in use applies",
+				"**Import theme**",
+				"multica attachment upload <path>",
+			},
+		},
+		{
+			file: "references/docs.md",
+			want: []string{
+				"## When to create a doc",
+				"Do not use Docs as a default destination for task output",
+				"belong on the\nissue, in your comment.",
+				"only when the user or task instructions\n  (issue, comment, or autopilot prompt) explicitly ask to create a workspace\n  doc",
+				"Moves and folder commands do not take it",
+				"Prefer `doc edit` for a\ntargeted change",
+				"never retry the same body with a newer revision",
+				"multica doc comment list <doc-id>",
+				"Starting a thread, resolving, reopening and deleting are reserved for people",
+				"multica doc comment add <doc-id> --parent <comment-id>",
+				"multica doc restore <doc-id> --version 3 --base-revision <revision>",
+				"To undo one change and keep the rest, use `doc edit` instead",
+				"Deleting a doc or a folder answers `403`",
+			},
+		},
+		{
+			// MUL-9549: an agent manages only its triggering owner's inbox,
+			// cannot delete, and bulk sweeps need explicit confirmation.
+			file: "references/inbox.md",
+			want: []string{
+				"**runtime owner's** inbox",
+				"do not retry with another credential",
+				"Notifications cannot be deleted from the CLI",
+				"multica inbox list --unread --output json",
+				"multica inbox read --issue MUL-123",
+				"multica inbox snooze <id>... --until 3h",
+				"multica inbox read --all --yes",
+				"Only run a bulk change when the person asked for that sweep",
 			},
 		},
 		{
@@ -717,6 +818,11 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica agent skills list <agent-id> --output json",
 				"replace-all",
 				"`set` is the replacement path",
+				// MUL-9874: shared skills are edited from a revision so one
+				// agent's save cannot silently erase another's.
+				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
+				"revision_conflict",
+				"Do not drop `--base-revision` to force the write through",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",

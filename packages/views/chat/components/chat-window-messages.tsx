@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, ChatQuickAction } from "@multica/core/types";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
+import { useChatWakeups } from "./chat-wakeups";
 
 const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 
@@ -19,9 +21,11 @@ export function ChatWindowMessages({
   pendingTaskLoading,
   availability,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
   onReady,
+  annotations,
   children,
 }: {
   sessionId: string | null;
@@ -29,13 +33,17 @@ export function ChatWindowMessages({
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
   /** This area has something to show — the window can fade in around it. */
   onReady?: () => void;
+  annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
+  const prefersReducedMotion = useReducedMotion();
+  const wakeups = useChatWakeups(sessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
   const {
     data,
@@ -69,7 +77,7 @@ export function ChatWindowMessages({
       initial={false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
+      transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
     >
       {showSkeleton ? (
         <ChatMessageSkeleton />
@@ -89,11 +97,14 @@ export function ChatWindowMessages({
           isFetchingOlderMessages={isFetchingNextPage}
           onLoadOlderMessages={() => void fetchNextPage()}
           onQuickAction={onQuickAction}
+          onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
           onRegenerateQuickActions={(message) => sessionId
             ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
             : undefined}
           quickActionsPendingMessageId={quickActionsPendingMessageId}
+          annotations={annotations}
+          wakeups={wakeups}
         />
       ) : children}
     </motion.div>

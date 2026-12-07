@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -29,6 +31,29 @@ var testPool *pgxpool.Pool
 var testUserID string
 var testWorkspaceID string
 var testRuntimeID string
+
+var (
+	testSentCodesMu sync.Mutex
+	testSentCodes   = map[string]string{}
+)
+
+func recordTestVerificationCode(to, code string) error {
+	testSentCodesMu.Lock()
+	testSentCodes[strings.ToLower(strings.TrimSpace(to))] = code
+	testSentCodesMu.Unlock()
+	return nil
+}
+
+func lastSentVerificationCode(t *testing.T, email string) string {
+	t.Helper()
+	testSentCodesMu.Lock()
+	code := testSentCodes[strings.ToLower(strings.TrimSpace(email))]
+	testSentCodesMu.Unlock()
+	if code == "" {
+		t.Fatalf("no verification code captured for %s", email)
+	}
+	return code
+}
 
 // dbfx builds the rows these tests act on and removes them again when the test
 // that asked for them ends. New tests build fixtures through it rather than
@@ -44,18 +69,27 @@ const (
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
+	dbConfigured := dbURL != ""
+	if !dbConfigured {
 		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
 	}
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
+		if dbConfigured {
+			fmt.Fprintln(os.Stderr, "Failed to configure handler test database from DATABASE_URL")
+			os.Exit(1)
+		}
 		fmt.Printf("Skipping tests: could not connect to database: %v\n", err)
 		os.Exit(0)
 	}
 	if err := pool.Ping(ctx); err != nil {
-		fmt.Printf("Skipping tests: database not reachable: %v\n", err)
 		pool.Close()
+		if dbConfigured {
+			fmt.Fprintln(os.Stderr, "Failed to connect to handler test database configured by DATABASE_URL")
+			os.Exit(1)
+		}
+		fmt.Printf("Skipping tests: database not reachable: %v\n", err)
 		os.Exit(0)
 	}
 
@@ -64,6 +98,7 @@ func TestMain(m *testing.M) {
 	go hub.Run()
 	bus := events.New()
 	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(recordTestVerificationCode)
 	testHandler = New(queries, pool, hub, bus, emailSvc, nil, nil, analytics.NoopClient{}, Config{AllowSignup: true})
 	// httptest.NewRequest defaults RemoteAddr to 192.0.2.1, so every webhook
 	// test in the suite shares one IP bucket. With the production default
@@ -1537,6 +1572,77 @@ func TestUpdateIssueAllowsExplicitUnassign(t *testing.T) {
 	}
 }
 
+func TestCreateIssueRejectsNULOnlyTitle(t *testing.T) {
+	var response struct {
+		Error string `json:"error"`
+	}
+	testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"title": "\x00",
+	})).Want(http.StatusBadRequest).JSON(&response)
+	if response.Error != "title is required" {
+		t.Fatalf("error = %q, want title is required", response.Error)
+	}
+}
+
+// A NUL survives the JSON round trip but PostgreSQL TEXT rejects it, so an
+// agent filing tool output that carries one got a 500 and no issue.
+func TestIssueTextDropsNULBytes(t *testing.T) {
+	var issue IssueResponse
+	testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"title": "Build\x00 log", "description": "exit\x00 1",
+	})).Want(http.StatusCreated).JSON(&issue)
+	t.Cleanup(func() {
+		testHandler.DeleteIssue(httptest.NewRecorder(), withURLParam(newRequest("DELETE", "/api/issues/"+issue.ID, nil), "id", issue.ID))
+	})
+	if issue.Title != "Build log" || issue.Description == nil || *issue.Description != "exit 1" {
+		t.Fatalf("create must drop NUL bytes: title=%q description=%v", issue.Title, issue.Description)
+	}
+
+	// The bases are compared with the stored text, so they are cleaned too.
+	req := withURLParam(newRequest("PUT", "/api/issues/"+issue.ID, map[string]any{
+		"title": "Build\x00 log 2", "title_base": "Build\x00 log",
+		"description": "exit\x00 2", "description_base": "exit\x00 1",
+	}), "id", issue.ID)
+	testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK).JSON(&issue)
+	if issue.Title != "Build log 2" || issue.Description == nil || *issue.Description != "exit 2" {
+		t.Fatalf("update must drop NUL bytes: title=%q description=%v", issue.Title, issue.Description)
+	}
+
+	// A batch write that fails is only logged, so the NUL made it a silent no-op.
+	var batch struct {
+		Updated int `json:"updated"`
+	}
+	testutil.Call(t, testHandler.BatchUpdateIssues, newRequest("PATCH", "/api/issues/batch?workspace_id="+testWorkspaceID, map[string]any{
+		"issue_ids": []string{issue.ID},
+		"updates":   map[string]any{"title": "Build\x00 log 3"},
+	})).Want(http.StatusOK).JSON(&batch)
+	testutil.Call(t, testHandler.GetIssue, withURLParam(newRequest("GET", "/api/issues/"+issue.ID, nil), "id", issue.ID)).Want(http.StatusOK).JSON(&issue)
+	if batch.Updated != 1 || issue.Title != "Build log 3" {
+		t.Fatalf("batch update must drop NUL bytes: updated=%d title=%q", batch.Updated, issue.Title)
+	}
+}
+
+func TestProjectTextDropsNULBytes(t *testing.T) {
+	var project ProjectResponse
+	testutil.Call(t, testHandler.CreateProject, newRequest("POST", "/api/projects?workspace_id="+testWorkspaceID, map[string]any{
+		"title": "Road\x00map", "description": "Q\x001",
+	})).Want(http.StatusCreated).JSON(&project)
+	t.Cleanup(func() {
+		testHandler.DeleteProject(httptest.NewRecorder(), withURLParam(newRequest("DELETE", "/api/projects/"+project.ID, nil), "id", project.ID))
+	})
+	if project.Title != "Roadmap" || project.Description == nil || *project.Description != "Q1" {
+		t.Fatalf("create must drop NUL bytes: title=%q description=%v", project.Title, project.Description)
+	}
+
+	req := withURLParam(newRequest("PUT", "/api/projects/"+project.ID, map[string]any{
+		"title": "Road\x00map 2", "description": "Q\x002",
+	}), "id", project.ID)
+	testutil.Call(t, testHandler.UpdateProject, req).Want(http.StatusOK).JSON(&project)
+	if project.Title != "Roadmap 2" || project.Description == nil || *project.Description != "Q2" {
+		t.Fatalf("update must drop NUL bytes: title=%q description=%v", project.Title, project.Description)
+	}
+}
+
 func TestCommentCRUD(t *testing.T) {
 	// Create an issue first
 	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
@@ -2236,6 +2342,7 @@ func TestVerifyCode(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		user, err := testHandler.Queries.GetUserByEmail(ctx, email)
 		if err == nil {
 			workspaces, listErr := testHandler.Queries.ListWorkspaces(ctx, user.ID)
@@ -2259,16 +2366,25 @@ func TestVerifyCode(t *testing.T) {
 		t.Fatalf("SendCode: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Read code from DB
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
+	// Verify DB never persisted the plaintext code
+	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, db.GetLatestVerificationCodeParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		t.Fatalf("GetLatestVerificationCode: %v", err)
+	}
+	sentCode := lastSentVerificationCode(t, email)
+	if dbCode.Code != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", dbCode.Code)
+	}
+	if dbCode.CodeHash == "" || dbCode.CodeHash == sentCode {
+		t.Fatalf("expected HMAC digest in code_hash, got %q", dbCode.CodeHash)
 	}
 
 	// Verify with correct code
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)
@@ -2290,9 +2406,9 @@ func createVerificationCodeForTest(t *testing.T, email, code string) {
 	t.Helper()
 
 	_, err := testPool.Exec(context.Background(), `
-		INSERT INTO verification_code (email, code, expires_at)
-		VALUES ($1, $2, now() + interval '10 minutes')
-	`, email, code)
+		INSERT INTO verification_code (email, code, code_hash, expires_at)
+		VALUES ($1, '', $2, now() + interval '10 minutes')
+	`, email, auth.HashVerificationCode(email, code))
 	if err != nil {
 		t.Fatalf("create verification code: %v", err)
 	}
@@ -2409,6 +2525,7 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	})
 
 	// Send code
@@ -2422,11 +2539,8 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 		t.Fatalf("SendCode: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Read actual code so we can try it after lockout
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
-	if err != nil {
-		t.Fatalf("GetLatestVerificationCode: %v", err)
-	}
+	// Capture actual code delivered via EmailService so we can try it after lockout
+	sentCode := lastSentVerificationCode(t, email)
 
 	// Exhaust all 5 attempts with wrong codes
 	for i := 0; i < 5; i++ {
@@ -2444,7 +2558,7 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 	// Now even the correct code should be rejected (code is locked out)
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)
@@ -2459,6 +2573,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
 	})
 
@@ -2470,16 +2585,12 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.SendCode(w, req)
 
-	// Read code from DB
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
-	if err != nil {
-		t.Fatalf("GetLatestVerificationCode: %v", err)
-	}
+	sentCode := lastSentVerificationCode(t, email)
 
 	// Verify
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)
@@ -2877,6 +2988,52 @@ func TestBacklogToTodoByAgentSameAgentDifferentIssue(t *testing.T) {
 	).Scan(&step2Tasks)
 	if step2Tasks != 1 {
 		t.Fatalf("expected exactly 1 task enqueued on step2 for same-agent serial chain, got %d", step2Tasks)
+	}
+}
+
+// TestBacklogToTodoByAgentSameIssueOtherAssigneeEnqueues covers #10829: a
+// coordinator whose run is bound to issue I promotes I out of backlog while I
+// is assigned to a different agent. That is not a self-loop, so the assignee
+// must get a run.
+func TestBacklogToTodoByAgentSameIssueOtherAssigneeEnqueues(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	coordinator := createHandlerTestAgent(t, "Backlog Coordinator", nil)
+	worker := createHandlerTestAgent(t, "Backlog Worker", nil)
+
+	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"title":         "Coordinator-promoted backlog",
+		"status":        "backlog",
+		"assignee_type": "agent",
+		"assignee_id":   worker,
+	})
+	w := testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated)
+	var created IssueResponse
+	json.NewDecoder(w.Body).Decode(&created)
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
+		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+	})
+
+	// The coordinator's run is bound to the same issue it promotes.
+	coordinatorTask := createHandlerTestTaskForAgentOnIssue(t, coordinator, created.ID)
+
+	req = newRequest("PUT", "/api/issues/"+created.ID, map[string]any{"status": "todo"})
+	req = withURLParam(req, "id", created.ID)
+	req.Header.Set("X-Agent-ID", coordinator)
+	req.Header.Set("X-Task-ID", coordinatorTask)
+	testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK)
+
+	var workerTasks int
+	dbfx.QueryRow(t,
+		`SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'`,
+		created.ID, worker,
+	).Scan(&workerTasks)
+	if workerTasks != 1 {
+		t.Fatalf("expected 1 queued task for the assignee after a coordinator promoted the issue its run is bound to, got %d", workerTasks)
 	}
 }
 

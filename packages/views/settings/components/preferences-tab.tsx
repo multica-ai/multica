@@ -24,12 +24,12 @@ import {
   CommandItem,
   CommandList,
 } from "@multica/ui/components/ui/command";
-import { useTheme } from "@multica/ui/components/common/theme-provider";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import {
   useCommentComposerStore,
+  type CommentImageLayout,
   type RunningAgentReply,
 } from "@multica/core/issues/stores";
 import {
@@ -43,11 +43,13 @@ import {
   type ManualCreateField,
   type QuickCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
+import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 import { api } from "@multica/core/api";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
+import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SettingsCard,
   SettingsRow,
@@ -57,9 +59,10 @@ import {
 
 /**
  * Preferences on one page. The settings here are stored in three different
- * places — the account (language, timezone), this device (theme, composer,
- * chat) and this device for the current workspace (create-dialog fields) —
- * so each section carries a scope badge instead of splitting them into tabs.
+ * places — the account (language, timezone), this device (composer, chat,
+ * opening issues, the Inbox's bar) and this device for the current workspace (create-dialog
+ * fields) — so each section carries a scope badge instead of splitting them
+ * into tabs. Theme, style and frame colour live on the Appearance page.
  * Changes apply immediately; only failures are announced.
  */
 export function PreferencesTab() {
@@ -78,16 +81,6 @@ export function PreferencesTab() {
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.preferences.appearance_title)}
-        scope="device"
-        anchor="appearance"
-      >
-        <SettingsCard>
-          <ThemeRow />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
         title={t(($) => $.preferences.comments_title)}
         scope="device"
         anchor="comments"
@@ -95,7 +88,9 @@ export function PreferencesTab() {
         <SettingsCard>
           <StickyCommentBarRow />
           <RunningAgentReplyRow />
+          <CommentImageLayoutRow />
           <FloatingChatRow />
+          <QuickChatAgentRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -110,6 +105,16 @@ export function PreferencesTab() {
       </SettingsSection>
 
       <SettingsSection
+        title={t(($) => $.preferences.inbox_title)}
+        scope="device"
+        anchor="inbox-bar"
+      >
+        <SettingsCard>
+          <InboxBarRow />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
         title={t(($) => $.preferences.issue_fields_title)}
         description={t(($) => $.issue.description)}
         scope="device-workspace"
@@ -118,28 +123,6 @@ export function PreferencesTab() {
         <IssueFieldsMatrix />
       </SettingsSection>
     </SettingsTab>
-  );
-}
-
-function ThemeRow() {
-  const { t } = useT("settings");
-  const { theme, setTheme } = useTheme();
-  const value = theme === "light" || theme === "dark" ? theme : "system";
-  return (
-    <SettingsRow anchor="theme" label={t(($) => $.preferences.theme.title)}>
-      <div role="group" aria-label={t(($) => $.preferences.theme.title)}>
-        <SegmentedToggle
-          value={value}
-          onChange={setTheme}
-          buttonClassName="px-3 py-1 text-label"
-          options={[
-            ["light", t(($) => $.preferences.theme.light)],
-            ["dark", t(($) => $.preferences.theme.dark)],
-            ["system", t(($) => $.preferences.theme.system)],
-          ]}
-        />
-      </div>
-    </SettingsRow>
   );
 }
 
@@ -248,6 +231,32 @@ function RunningAgentReplyRow() {
   );
 }
 
+function CommentImageLayoutRow() {
+  const { t } = useT("settings");
+  const value = useCommentComposerStore((s) => s.imageLayout);
+  const setValue = useCommentComposerStore((s) => s.setImageLayout);
+  const label = t(($) => $.preferences.comment_images.title);
+  return (
+    <SettingsRow
+      anchor="comment-images"
+      label={label}
+      description={t(($) => $.preferences.comment_images.hint)}
+    >
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<CommentImageLayout>
+          value={value}
+          onChange={setValue}
+          buttonClassName="px-3 py-1 text-label"
+          options={[
+            ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
+            ["full", t(($) => $.preferences.comment_images.full)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
 /**
  * What a plain click on an issue card or row opens across the issue views.
  * The hint carries the one non-obvious part: Shift+Click opens the other one,
@@ -275,6 +284,29 @@ function IssueOpeningRow() {
           ]}
         />
       </div>
+    </SettingsRow>
+  );
+}
+
+/**
+ * The group floating over an issue opened in the Inbox. Off, the issue's
+ * actions move to the header and the Inbox shortcuts keep working.
+ */
+function InboxBarRow() {
+  const { t } = useT("settings");
+  const visible = useInboxBarStore((s) => s.visible);
+  const setVisible = useInboxBarStore((s) => s.setVisible);
+  return (
+    <SettingsRow
+      anchor="inbox-bar"
+      label={t(($) => $.preferences.inbox_bar.title)}
+      description={t(($) => $.preferences.inbox_bar.hint)}
+    >
+      <Switch
+        checked={visible}
+        onCheckedChange={(checked) => setVisible(checked)}
+        aria-label={t(($) => $.preferences.inbox_bar.title)}
+      />
     </SettingsRow>
   );
 }
