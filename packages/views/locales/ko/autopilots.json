@@ -69,6 +69,7 @@
     "bind_runtime": "런타임 연결",
     "edit": "수정",
     "run_now": "지금 실행",
+    "run_once_paused": "한 번 실행하고 예약은 일시 중지 상태로 유지합니다.",
     "running": "실행 중...",
     "toast_triggered": "오토파일럿을 실행했습니다",
     "toast_trigger_failed": "오토파일럿을 실행하지 못했습니다",
