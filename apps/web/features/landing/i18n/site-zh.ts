@@ -25,7 +25,7 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     contactSales: {
       title: "联系销售",
-      description: "和 Multica 团队聊聊，怎么在你的公司落地人和智能体协作的工作流。",
+      description: "和 Multica 团队聊聊，如何把你们的研发团队与现有 Coding Agent 接入同一个工作台。",
       ogTitle: "联系销售 — Multica",
       ogDescription: "介绍一下你的团队，我们会在三个工作日内回复。",
     },
@@ -112,27 +112,27 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           description:
             "一个由工作流驱动的 Multica 项目看板：任务依次经过方案、开发、代码审查、审批和已上线，轮流交给规划智能体、编码智能体、审查智能体和一位同事",
         },
-        launch: {
-          label: "发布内容",
-          short: "发布",
-          description:
-            "一个由工作流驱动的市场团队项目看板：一篇发布文章依次经过需求、调研、撰写、编辑和已发布，轮流交给调研智能体、写作智能体和一位编辑",
-        },
         triage: {
-          label: "处理用户反馈",
-          short: "反馈",
+          label: "分诊并修复 Bug",
+          short: "修 Bug",
           description:
-            "一个由工作流驱动的支持团队项目看板：自动化任务把用户反馈归入待处理，任务再依次经过复现、修复、回复和已解决，轮流交给分诊智能体、QA 智能体和编码智能体",
+            "一个由工作流驱动的缺陷分诊看板：自动化把报错归入待处理，任务依次经过复现、修复、回复和已解决，轮流交给分诊智能体、QA 智能体和编码智能体",
+        },
+        checks: {
+          label: "夜间定时巡检",
+          short: "巡检",
+          description:
+            "一个由自动化驱动的定时巡检看板：夜间巡检自动建单，任务依次经过排查、修复、审核和已合并，由研发同事在早上审批合入 PR",
         },
       },
     },
     logoWall: { title: "这些公司和高校的人在用 Multica" },
     features: {
-      title: "为人和智能体组成的团队而生",
+      title: "为研发团队的 Coding Agent 而生",
       items: {
         runtimes: {
           title: "跑在你的机器上，也能跑在我们的云上",
-          body: "一条命令接入笔记本或服务器，Multica 会自动找到上面装好的编码智能体。也可以直接在托管的云沙箱里运行。",
+          body: "一条命令接入笔记本或服务器，自动识别 Antigravity、Claude Code、Codex 等编码工具；也可以直接在托管云沙箱里运行。",
           alt: "运行时页面：列出两台机器和 Multica Cloud，以及每台上找到的编码工具",
         },
         workflows: {
@@ -146,8 +146,8 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           alt: "团队聊天频道：Mia 就导出失败的问题 @ 了 Backend Agent，智能体在频道里回复，附上它新建并正在处理的 Multica 任务链接",
         },
         autopilots: {
-          title: "自动化按计划自动运行",
-          body: "依赖升级、问题分诊、定期报告，每小时或每周一自动建好任务，交到智能体手里。",
+          title: "自动化在后台持续跑定时巡检",
+          body: "报错分诊、不稳定单测和依赖升级按计划在后台运行，合上电脑也不中断，早上回来直接审 PR 拍板。",
           alt: "自动化列表：五个定时计划，以及各自的智能体和下次运行时间",
         },
         skills: {

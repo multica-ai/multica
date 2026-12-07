@@ -34,7 +34,7 @@ describe("createLandingDict", () => {
     for (const locale of ["en", "zh-Hans", "ja", "ko"] as const) {
       const t = createLandingDict(locale);
       expect(shape(t.demo)).toEqual(shape(en.demo));
-      for (const key of ["ship", "launch", "triage"] as const) {
+      for (const key of ["ship", "triage", "checks"] as const) {
         expect(Object.keys(t.demo.hero[key].cards).sort()).toEqual([...new Set(HERO_CARD_IDS[key])].sort());
       }
       if (locale !== "en") {

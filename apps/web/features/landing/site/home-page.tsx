@@ -157,9 +157,9 @@ type FeatureId = keyof HomeDict["features"]["items"];
 
 const FEATURES: { id: FeatureId; visual: ComponentType }[] = [
   { id: "runtimes", visual: RuntimesVisual },
-  { id: "workflows", visual: WorkflowVisual },
-  { id: "chat", visual: ChatVisual },
   { id: "autopilots", visual: AutopilotsVisual },
+  { id: "chat", visual: ChatVisual },
+  { id: "workflows", visual: WorkflowVisual },
   { id: "skills", visual: SkillsVisual },
 ];
 

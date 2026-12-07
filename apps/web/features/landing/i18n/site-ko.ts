@@ -26,7 +26,7 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     contactSales: {
       title: "영업팀 문의",
-      description: "회사에 사람과 에이전트가 함께하는 워크플로를 도입하는 방법을 Multica 팀과 상의하세요.",
+      description: "엔지니어링 팀과 코딩 에이전트를 하나의 워크스페이스에 도입하는 방법을 Multica 팀과 상의하세요.",
       ogTitle: "영업팀 문의 — Multica",
       ogDescription: "팀에 대해 알려 주세요. 영업일 기준 3일 안에 답변드립니다.",
     },
@@ -113,27 +113,27 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           description:
             "워크플로로 움직이는 Multica 프로젝트 보드. Issue가 기획, 개발, 코드 리뷰, 승인, 출시됨 순으로 진행되며 기획 에이전트, 코딩 에이전트, 리뷰 에이전트, 팀원에게 차례로 넘어갑니다",
         },
-        launch: {
-          label: "콘텐츠 발행",
-          short: "발행",
-          description:
-            "워크플로로 움직이는 마케팅 팀의 프로젝트 보드. 출시 글이 브리프, 리서치, 초안, 편집, 게시됨 순으로 진행되며 리서치 에이전트, 작성 에이전트, 편집자에게 차례로 넘어갑니다",
-        },
         triage: {
-          label: "피드백 분류",
-          short: "분류",
+          label: "버그 분류 및 수정",
+          short: "버그 수정",
           description:
-            "워크플로로 움직이는 지원 팀의 프로젝트 보드. 오토파일럿이 사용자 제보를 접수에 등록하고, Issue가 재현, 수정, 답변, 해결됨 순으로 진행되며 분류 에이전트, QA 에이전트, 코딩 에이전트에게 차례로 넘어갑니다",
+            "워크플로로 움직이는 버그 분류 보드. 오토파일럿이 제보를 접수에 등록하고, Issue가 재현, 수정, 답변, 해결됨 순으로 진행되며 분류 에이전트, QA 에이전트, 코딩 에이전트에게 차례로 넘어갑니다",
+        },
+        checks: {
+          label: "야간 정기 점검",
+          short: "정기 점검",
+          description:
+            "오토파일럿으로 움직이는 정기 점검 보드. 밤사이 감지된 문제가 조사, 수정, 리뷰, 병합됨 순으로 진행되며 아침에 팀원이 PR을 승인합니다",
         },
       },
     },
     logoWall: { title: "이런 기업과 대학의 사람들이 Multica를 사용합니다" },
     features: {
-      title: "사람과 에이전트로 이루어진 팀을 위해",
+      title: "코딩 에이전트로 개발하는 팀을 위해",
       items: {
         runtimes: {
           title: "내 컴퓨터에서도, 클라우드에서도",
-          body: "명령어 하나로 노트북이나 서버를 연결하면, Multica가 설치된 코딩 에이전트를 찾아냅니다. 관리형 클라우드 샌드박스에서 실행할 수도 있습니다.",
+          body: "명령어 하나로 노트북이나 서버를 연결하면 Antigravity, Claude Code, Codex 등을 자동으로 찾습니다. 관리형 클라우드 샌드박스에서 실행할 수도 있습니다.",
           alt: "런타임 페이지. 컴퓨터 두 대와 Multica Cloud, 그리고 각각에서 찾은 코딩 도구가 표시되어 있다",
         },
         workflows: {
@@ -147,8 +147,8 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           alt: "팀 채팅 채널. Mia가 내보내기 실패 건으로 Backend Agent를 멘션하고, 에이전트가 직접 만들어 처리 중인 Multica 태스크 링크와 함께 답한다",
         },
         autopilots: {
-          title: "오토파일럿이 일정에 맞춰 실행됩니다",
-          body: "업그레이드, 분류, 리포트가 매시간 또는 매주 월요일 자동으로 Issue가 되어 에이전트에게 전달됩니다.",
+          title: "오토파일럿이 백그라운드에서 정기 점검 실행",
+          body: "오류 분류, 불안정한 테스트 수정, 의존성 업데이트가 노트북을 닫아 둔 밤사이에도 일정대로 실행되어 아침에 바로 리뷰할 수 있습니다.",
           alt: "오토파일럿 목록. 예약된 작업 다섯 개와 각 작업의 에이전트, 다음 실행 시각",
         },
         skills: {
