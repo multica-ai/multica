@@ -277,6 +277,7 @@ The daemon auto-detects these AI CLIs on your PATH:
 | [Huawei Cloud CodeArts](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0001.html) | `codearts` | Huawei Cloud coding agent (OpenCode-compatible JSON protocol) |
 | [DevEco Code](https://gitcode.com/openharmony-sig/deveco-code) | `deveco` | OpenHarmony DevEco Code |
 | [Codex](https://github.com/openai/codex) | `codex` | OpenAI's coding agent |
+| [Command Code](https://commandcode.ai/docs) | `cmdc` | Headless NDJSON (`cmdc -p --output-format json`); reads `AGENTS.md`, discovers `.commandcode/skills/` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot) | `copilot` | GitHub's coding agent (model routed by your GitHub entitlement) |
 | OpenCode | `opencode` | Open-source coding agent |
 | Muse Code | `muse` | Muse Session Protocol via `muse serve` |
@@ -452,6 +453,8 @@ Agent-specific overrides:
 | `MULTICA_CODEX_PATH` | Custom path to the `codex` binary |
 | `MULTICA_CODEX_MODEL` | Override the Codex model used |
 | `MULTICA_CODEX_ARGS` | Default extra arguments for Codex runs |
+| `MULTICA_CMDC_PATH` | Custom path to the `cmdc` binary (the prefix is `CMDC`, never `CMD`: `cmd` is the Windows shell) |
+| `MULTICA_CMDC_MODEL` | Override the Command Code model used (the CLI publishes no catalog, so this is passed through verbatim) |
 | `MULTICA_COPILOT_PATH` | Custom path to the `copilot` binary |
 | `MULTICA_COPILOT_MODEL` | Override the Copilot model used (note: GitHub Copilot routes models through your account entitlement, so this may not be honoured) |
 | `MULTICA_OPENCODE_PATH` | Custom path to the `opencode` binary |

@@ -1,12 +1,12 @@
 ---
 title: Ferramentas de código com IA compatíveis
-description: As 31 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
+description: As 32 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-O Multica trabalha com 31 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
+O Multica trabalha com 32 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
 
 - se ela já está instalada no computador;
 - quais modelos a sua conta pode usar;
@@ -26,6 +26,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
 | Codex | `codex` | ✓ | ✓ | ✓ | `$CODEX_HOME/skills/` |
+| Command Code | `cmdc` | ✓ | — | ✓ | `.commandcode/skills/` |
 | GitHub Copilot CLI | `copilot` | ✓ | — | ✓ | `.github/skills/` |
 | Cursor Agent | `cursor-agent` | ✓ | ✓ | ✓ | `.cursor/skills/` |
 | DeepSeek Harness | `dsh` | ✓ | ✓ | ✓ | `.dsh/skills/` |
@@ -62,6 +63,8 @@ Para o Claude Code, o Multica lista e importa skills de usuário e de plugins a 
 Para o Amp, o campo de modelo seleciona um **modo** do Amp, como `high`, em vez de um ID de modelo subjacente. Deixe-o vazio para usar o padrão do Amp.
 
 O Amp também exige `AMP_API_KEY` no ambiente do daemon ou do agente; um login interativo salvo por si só não basta.
+
+O Command Code autentica execuções sem interface com `COMMAND_CODE_API_KEY` no ambiente do daemon ou do agente, ou com um login `cmdc` na máquina. Essas execuções precisam de `--yolo`, que o daemon fornece.
 
 "MCP gerenciado pelo Multica" significa que você pode definir servidores MCP na configuração do agente e o Multica os passa para a ferramenta antes de uma execução. A coluna indica apenas se o Multica consegue configurá-lo para você, não se a ferramenta possui outras formas de configurar MCP.
 
@@ -126,6 +129,8 @@ Os argumentos personalizados do agente também podem incluir `--settings` com JS
 
 O DeepSeek Harness anuncia seu catálogo de modelos a partir do próprio runtime (`dsh --profile multica --list-models`). Seus IDs de modelo usam o formato `provider/model` (por exemplo `deepseek-official/deepseek-chat`), portanto selecione o ID completo na lista.
 
+O Command Code não publica catálogo de modelos: a lista fica vazia e você digita o ID de modelo que o CLI aceita.
+
 <Callout type="info">
 Nomes de modelos não são compartilhados entre ferramentas. Após trocar de ferramenta de código com IA, o valor de modelo anterior é inválido na nova ferramenta e precisa ser selecionado novamente.
 </Callout>
@@ -144,7 +149,7 @@ As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks
 
 ## Configuração de MCP
 
-Amp, Factory Droid, Antigravity, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
+Amp, Factory Droid, Antigravity, GitHub Copilot CLI, DevEco Code, Muse Code, ZeroClaw e Command Code ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
 
 A entrega de MCP gerenciado para o Pi exige Pi 0.99.0 ou posterior. Versões anteriores do Pi continuam executando agentes que não possuem configuração de MCP.
 
