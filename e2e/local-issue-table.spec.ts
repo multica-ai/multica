@@ -34,9 +34,11 @@ test.describe("Local issue table", () => {
 
   test("answers surfaces from the local copy and follows writes made elsewhere", async ({ page }) => {
     const token = `lit${Date.now().toString(36)}`;
-    const project = await api.createProject(`${token} project`);
-    await api.createIssue(`${token} in project`, { project_id: project.id, status: "todo" });
-    const moved = await api.createIssue(`${token} moves`, { status: "todo" });
+    const moved = await api.createIssue(`${token} moves`, {
+      status: "todo",
+      assignee_type: "member",
+      assignee_id: await api.getUserId(),
+    });
 
     const synced = page.waitForResponse(isSearchIndexChanges, { timeout: 45_000 });
     const slug = await loginAsDefault(page);
@@ -45,9 +47,12 @@ test.describe("Local issue table", () => {
     await page.waitForTimeout(500);
 
     const tableRequests = watchTableRequests(page);
-    await page.locator(`a[href="/${slug}/projects/${project.id}"]`).first().click();
-    await expect(page.getByText(`${token} in project`)).toBeVisible();
-    await page.locator(`a[href="/${slug}/issues"]`).first().click();
+    // A surface this page has not shown yet asks new table queries.
+    await page.getByRole("link", { name: "My work" }).first().click();
+    await page.waitForURL(`**/${slug}/issues?view=my_work`);
+    await expect(page.getByText(`${token} moves`)).toBeVisible();
+    await page.getByRole("link", { name: "All issues" }).first().click();
+    await page.waitForURL(`**/${slug}/issues`);
     await expect(page.getByText(`${token} moves`)).toBeVisible();
     expect(tableRequests).toEqual([]);
 

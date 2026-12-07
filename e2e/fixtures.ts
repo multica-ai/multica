@@ -587,6 +587,13 @@ export class TestApiClient {
     return this.token;
   }
 
+  /** The logged-in user's id. */
+  async getUserId(): Promise<string> {
+    const res = await this.authedFetch("/api/me");
+    if (!res.ok) throw new Error(`get me failed: ${res.status}`);
+    return ((await res.json()) as { id: string }).id;
+  }
+
   getEmail() {
     if (!this.email) {
       throw new Error("Test API client is not logged in");
