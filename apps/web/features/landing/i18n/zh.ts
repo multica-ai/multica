@@ -9,7 +9,6 @@ export function createZhDict(): LandingDict {
     label: "\u5e38\u89c1\u95ee\u9898",
     headline: "\u95ee\u4e0e\u7b54\u3002",
     items: [
-      { question: "可以在微信里与智能体聊天吗？", answer: "可以。打开你拥有的智能体，在「消息渠道」中选择「添加消息渠道」→「微信」，用你自己的微信扫码连接。扫码账号的私聊消息会按你的工作区权限执行，回复和支持的附件会返回同一对话。暂不支持群聊；自托管服务需先启用微信集成。" },
       {
         question: "Multica 支持哪些编码智能体？",
         answer:

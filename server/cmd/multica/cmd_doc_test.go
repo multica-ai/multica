@@ -87,12 +87,13 @@ func TestDocHelpRendersWriteRules(t *testing.T) {
 		cmd  *cobra.Command
 		want []string
 	}{
+		{docCreateCmd, []string{"knowledge base (SSOT)", "deliver those in your comment on the issue instead", "Only create a doc when the user or task instructions", "multica doc list"}},
 		{docUpdateCmd, []string{"--base-revision", "refused, with nothing written", "never resend the same body"}},
 		{docEditCmd, []string{"without --replace-all, appears more than once", "this or --old-file is required", "this or --new-file is required"}},
 		{docCommentListCmd, []string{"reserved for people", "multica doc comment add"}},
 		{docCommentAddCmd, []string{"--parent string", "reserved for people"}},
 		{docMoveCmd, []string{`--folder string`, `or "root" for the top level`}},
-		{docFolderCreateCmd, []string{`--parent string`, `or "root" for the top level`}},
+		{docFolderCreateCmd, []string{`--parent string`, `or "root" for the top level`, "only create a new folder when the user or task instructions explicitly ask"}},
 		{docFolderMoveCmd, []string{`--parent string`, `or "root" for the top level`}},
 	}
 	for _, tt := range tests {

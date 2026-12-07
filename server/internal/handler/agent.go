@@ -3468,24 +3468,29 @@ func (h *Handler) ListWorkspaceWorkingAgents(w http.ResponseWriter, r *http.Requ
 			writeProjectAccessError(w, r, workspaceID, err)
 			return
 		}
-		// A missing parent is not hidden; the query below finds nothing.
-		if err == nil && !hidden.CanSeeProject(parentProjectID) {
+		// A parent primary no longer has answers empty too: a lagging replica
+		// can still list its children.
+		if err != nil || !hidden.CanSeeProject(parentProjectID) {
 			writeJSON(w, http.StatusOK, []WorkspaceWorkingAgent{})
 			return
 		}
 	}
 
-	rows, err := h.Queries.ListWorkspaceWorkingAgents(
-		r.Context(),
-		db.ListWorkspaceWorkingAgentsParams{
-			WorkspaceID:   parseUUID(workspaceID),
-			WorkType:      workType,
-			MineRelation:  mineRelation,
-			MemberID:      memberID,
-			ParentIssueID: parentIssueID,
-			ProjectID:     projectID,
-		},
-	)
+	// Working-agent presence is a display read that clients refetch after task
+	// lifecycle events, so it reads the replica when one is configured. Agent
+	// access and hidden projects are still resolved on primary below. A lagging
+	// replica can show the previous membership until the next task event.
+	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessWorkingAgents, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListWorkspaceWorkingAgentsRow, error) {
+			return q.ListWorkspaceWorkingAgents(ctx, db.ListWorkspaceWorkingAgentsParams{
+				WorkspaceID:   parseUUID(workspaceID),
+				WorkType:      workType,
+				MineRelation:  mineRelation,
+				MemberID:      memberID,
+				ParentIssueID: parentIssueID,
+				ProjectID:     projectID,
+			})
+		})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list workspace working agents")
 		return
@@ -3642,6 +3647,9 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Stays on primary: the rows carry each agent's latest run output, which a
+	// lagging replica could still return after an admin purged that run's log,
+	// and the issue menu's Stop action picks its tasks from this snapshot.
 	tasks, err := h.Queries.ListWorkspaceAgentTaskSnapshot(r.Context(), parseUUID(workspaceID))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

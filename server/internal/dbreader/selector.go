@@ -48,6 +48,9 @@ var (
 	BusinessTaskMessages             = Business{label: "task_messages"}
 	BusinessIssueBlockers            = Business{label: "issue_blockers"}
 	BusinessInboxUnreadSummary       = Business{label: "inbox_unread_summary"}
+	BusinessWorkingAgents            = Business{label: "working_agents"}
+	BusinessWakeupDueScan            = Business{label: "wakeup_due_scan"}
+	BusinessGitHubPRChecksSweep      = Business{label: "github_pr_checks_sweep"}
 	businessUnknown                  = Business{label: "unknown"}
 )
 

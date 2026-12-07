@@ -29,13 +29,24 @@ func TestAntigravitySupplementHookCommandGate(t *testing.T) {
 	}
 
 	for name, env := range map[string]*execenv.Environment{
-		"nil env":         nil,
-		"local directory": {WorkDir: "/Users/me/project", LocalDirectory: true},
-		"local worktree":  {WorkDir: "/Users/me/project-wt", LocalWorktree: &execenv.LocalWorktree{}},
+		"nil env":                 nil,
+		"local directory":         {WorkDir: "/Users/me/project", LocalDirectory: true},
+		"worktree without a path": {WorkDir: "/Users/me/project-wt", LocalWorktree: &execenv.LocalWorktree{}},
+		"worktree subdirectory": {
+			WorkDir:       filepath.Join(workdir, "pkg"),
+			LocalWorktree: &execenv.LocalWorktree{Path: workdir, WorkDir: filepath.Join(workdir, "pkg")},
+		},
 	} {
 		if _, ok := antigravitySupplementHookCommand(env); ok {
 			t.Fatalf("%s: antigravity steering offered", name)
 		}
+	}
+
+	// A local worktree is a disposable checkout the daemon owns; run from its
+	// root, it can carry the hooks file like a managed workdir.
+	worktreeRoot := &execenv.Environment{WorkDir: workdir, LocalWorktree: &execenv.LocalWorktree{Path: workdir, WorkDir: workdir}}
+	if _, ok := antigravitySupplementHookCommand(worktreeRoot); !ok {
+		t.Fatal("antigravity steering refused at the local worktree root")
 	}
 
 	// Skills share .agents/ and must not block steering; a hooks.json Multica

@@ -618,7 +618,14 @@
     "quiet_runs_one": "se ejecutó una vez sin comentar",
     "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
     "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
-    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios",
+    "filter_label": "Filtrar cronología",
+    "filter_all": "Todo",
+    "filter_comments": "Comentarios",
+    "filter_activity": "Actividad",
+    "quiet_run_single": "se ejecutó sin comentar",
+    "quiet_runs_summary_one": "{{count}} ejecución silenciosa",
+    "quiet_runs_summary_other": "{{count}} ejecuciones silenciosas"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -695,7 +702,10 @@
     "task_completed_single": "completó una ejecución",
     "task_failed_single": "la ejecución falló",
     "wakeup_child_done_all_single": "La subincidencia finalizó",
-    "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó"
+    "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó",
+    "summary_status_to": "Estado: {{status}}",
+    "summary_handed_off": "Entregado a {{name}}",
+    "summary_assigned_to": "Asignado a {{name}}"
   },
   "comment": {
     "add_reaction": "Añadir reacción",
@@ -810,7 +820,24 @@
     "actions_label": "Acciones del comentario",
     "create_issue_from_selection": "Crear subtarea a partir de la selección",
     "guest_placeholder": "Responder… puedes mencionar a miembros con @",
-    "guest_hint": "Los invitados no pueden mencionar agentes ni asignarles tareas"
+    "guest_hint": "Los invitados no pueden mencionar agentes ni asignarles tareas",
+    "fold": {
+      "show_all": "Mostrar todo",
+      "collapse_body": "Contraer",
+      "collapse_short": "Contraer",
+      "approx_chars": "~{{value}} caracteres",
+      "approx_words": "~{{value}} palabras"
+    },
+    "reader": {
+      "open_button": "Modo lectura",
+      "open_action": "Abrir en modo lectura",
+      "dialog_label": "Comentario de {{name}} — Modo lectura",
+      "reading_minutes": "~{{minutes}} min de lectura",
+      "go_to_reply": "Responder",
+      "find_action": "Buscar en el comentario",
+      "locate_action": "Ir al comentario",
+      "close_action": "Cerrar"
+    }
   },
   "reply": {
     "recipients_changed": "El destino de la respuesta ha cambiado. Revisa los destinatarios antes de volver a enviar.",

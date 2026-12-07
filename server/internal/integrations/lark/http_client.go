@@ -626,7 +626,10 @@ func (c *httpAPIClient) GetBotInfo(ctx context.Context, creds InstallationCreden
 // forward sentinel followed by the bundled child messages for a
 // `merge_forward`. We pass user_id_type=open_id so sender.id and
 // mentions[].id come back as open_ids, matching the identifiers the
-// rest of the package keys on.
+// rest of the package keys on. card_msg_content_type=user_card_content
+// returns an interactive card as the JSON its sender posted; without it a
+// schema-2.0 card (every Bot markdown reply) comes back with no readable
+// body, so a quote of the Bot's own reply lost its text and images.
 //
 // body.content is forwarded verbatim (the raw, JSON-encoded, msg_type-
 // specific string Lark double-encodes); the enricher's flattener owns
@@ -640,6 +643,7 @@ func (c *httpAPIClient) GetMessage(ctx context.Context, creds InstallationCreden
 	}
 	q := url.Values{}
 	q.Set("user_id_type", "open_id")
+	q.Set("card_msg_content_type", "user_card_content")
 	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "?" + q.Encode()
 
 	var resp struct {
@@ -771,13 +775,20 @@ func (c *httpAPIClient) DownloadMessageResourceStream(ctx context.Context, creds
 	if p.FileKey == "" {
 		return DownloadedResourceStream{}, errors.New("lark http client: missing file_key")
 	}
-	q := url.Values{}
-	if p.Type != "" {
-		q.Set("type", p.Type)
-	}
-	path := "/open-apis/im/v1/messages/" + url.PathEscape(p.MessageID) + "/resources/" + url.PathEscape(p.FileKey)
-	if encoded := q.Encode(); encoded != "" {
-		path += "?" + encoded
+	var path string
+	if p.Type == larkFetchTypeBotImage {
+		// Card images are not message resources (234043); the image
+		// endpoint serves them, but only for keys this app uploaded.
+		path = "/open-apis/im/v1/images/" + url.PathEscape(p.FileKey)
+	} else {
+		q := url.Values{}
+		if p.Type != "" {
+			q.Set("type", p.Type)
+		}
+		path = "/open-apis/im/v1/messages/" + url.PathEscape(p.MessageID) + "/resources/" + url.PathEscape(p.FileKey)
+		if encoded := q.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
 	}
 
 	// Same refresh-and-retry contract as doAuthedJSON: Lark rejects a bad

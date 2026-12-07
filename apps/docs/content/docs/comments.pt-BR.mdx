@@ -74,6 +74,18 @@ Um tópico resolvido é recolhido em uma única linha, e clicar nele mostra tudo
 
 Responder em uma discussão resolvida a reabre automaticamente.
 
+## Fixar comentários
+
+Fixe até 3 comentários por tarefa — comentários principais ou respostas — para manter conclusões importantes, decisões ou links fáceis de encontrar na Web e no Desktop.
+
+Abra o menu **Ações do comentário** (**⋯**) ou clique com o botão direito no comentário e escolha **Fixar no topo** (ou **Desafixar** para remover). Quando 3 comentários já estiverem fixados, a opção fica desabilitada como **Limite de fixados atingido (3)** até que um seja desafixado.
+
+Os comentários fixados aparecem em uma lista compacta logo abaixo do cabeçalho Atividade, na ordem das threads. Clicar em uma linha leva até aquele comentário e o destaca, expandindo automaticamente threads resolvidas recolhidas ou respostas ocultas. Cada comentário fixado também exibe o marcador **Fixado** ao lado do horário, com uma dica indicando quem o fixou.
+
+Fixar ou desafixar não cria atividade na linha do tempo, não envia notificação na caixa de entrada e não aciona despertares. Editar um comentário mantém a fixação; excluí-lo a remove. Convidados podem ver os comentários fixados nas tarefas a que têm acesso, mas não podem fixar nem desafixar.
+
+Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment unpin <comment-id>`. `multica issue get` também retorna `pinned_comments` para que os agentes leiam primeiro as conclusões fixadas.
+
 ## Criar uma subtarefa a partir de um comentário
 
 Quando uma discussão revelar algo que merece acompanhamento próprio, desdobre o assunto diretamente daquele comentário: escolha **Criar subtarefa a partir daqui** no menu **Ações do comentário**.

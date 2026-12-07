@@ -621,7 +621,13 @@
     "jump_to_latest": "최신으로 이동",
     "new_comments_other": "새 댓글 {{count}}개",
     "quiet_runs_other": "{{count}}회 실행, 댓글 없음",
-    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회"
+    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회",
+    "filter_label": "타임라인 필터",
+    "filter_all": "전체",
+    "filter_comments": "댓글",
+    "filter_activity": "활동",
+    "quiet_run_single": "댓글 없이 실행을 마쳤습니다",
+    "quiet_runs_summary_other": "무응답 실행 {{count}}회"
   },
   "activity": {
     "created": "이 태스크를 만들었습니다",
@@ -691,7 +697,10 @@
     "task_completed_single": "실행을 완료했습니다",
     "task_failed_single": "실행 실패",
     "wakeup_child_done_all_single": "하위 이슈가 완료되었습니다",
-    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다"
+    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다",
+    "summary_status_to": "상태: {{status}}",
+    "summary_handed_off": "{{name}}에게 인계",
+    "summary_assigned_to": "{{name}}에게 할당"
   },
   "comment": {
     "add_reaction": "반응 추가",
@@ -800,7 +809,24 @@
     "actions_label": "댓글 작업",
     "create_issue_from_selection": "선택한 내용으로 하위 태스크 만들기",
     "guest_placeholder": "답글… 멤버를 @ 할 수 있습니다",
-    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다"
+    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다",
+    "fold": {
+      "show_all": "전체 보기",
+      "collapse_body": "접기",
+      "collapse_short": "접기",
+      "approx_chars": "약 {{value}}자",
+      "approx_words": "약 {{value}}단어"
+    },
+    "reader": {
+      "open_button": "읽기 모드",
+      "open_action": "읽기 모드로 열기",
+      "dialog_label": "{{name}}의 댓글 · 읽기 모드",
+      "reading_minutes": "약 {{minutes}}분 소요",
+      "go_to_reply": "답글 쓰기",
+      "find_action": "댓글 내 검색",
+      "locate_action": "댓글로 이동",
+      "close_action": "닫기"
+    }
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",
