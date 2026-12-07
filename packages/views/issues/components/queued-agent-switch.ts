@@ -31,7 +31,7 @@ const ACTIVE_NON_QUEUED_STATUSES: ReadonlySet<AgentTask["status"]> = new Set([
   "waiting_local_directory",
 ]);
 
-/** Only queued issue tasks (excluding quick-create/chat/autopilot/doc) can be switched. */
+/** Only queued issue tasks (excluding quick-create/chat/autopilot/doc/wakeup) can be switched. */
 export function canSwitchQueuedTask(task: AgentTask): boolean {
   return (
     task.status === "queued" &&
@@ -39,6 +39,7 @@ export function canSwitchQueuedTask(task: AgentTask): boolean {
     !task.chat_session_id &&
     !task.autopilot_run_id &&
     !task.doc_id &&
+    !task.wakeup_id &&
     task.kind !== "quick_create"
   );
 }

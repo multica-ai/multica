@@ -10,8 +10,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // RecoverOrphanedTasks is called by the daemon at startup for each runtime
@@ -458,8 +460,37 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if res.AssigneeUpdated && res.UpdatedIssue != nil {
-		h.publishIssueSnapshots(r.Context(), []db.Issue{*res.UpdatedIssue}, actorType, actorID)
+	if res.AssigneeUpdated && res.UpdatedIssue != nil && res.PrevIssue != nil {
+		prev := *res.PrevIssue
+		updated := *res.UpdatedIssue
+		issueResp := issueToResponse(updated, h.getIssuePrefix(r.Context(), updated.WorkspaceID))
+		h.fillStatusCategory(r.Context(), updated.WorkspaceID, projectaccess.Hidden{}, &issueResp)
+		h.publish(protocol.EventIssueUpdated, workspaceIDStr, actorType, actorID, map[string]any{
+			"issue":                      issueResp,
+			"assignee_changed":           true,
+			"status_changed":             false,
+			"priority_changed":           false,
+			"project_changed":            false,
+			"start_date_changed":         false,
+			"due_date_changed":           false,
+			"description_changed":        false,
+			"title_changed":              false,
+			"parent_changed":             false,
+			"stage_changed":              false,
+			"prev_parent_issue_id":       uuidToPtr(prev.ParentIssueID),
+			"prev_title":                 prev.Title,
+			"prev_assignee_type":         textToPtr(prev.AssigneeType),
+			"prev_assignee_id":           uuidToPtr(prev.AssigneeID),
+			"prev_status":                prev.Status,
+			"prev_priority":              prev.Priority,
+			"prev_start_date":            dateToPtr(prev.StartDate),
+			"prev_due_date":              dateToPtr(prev.DueDate),
+			"prev_description":           textToPtr(prev.Description),
+			"creator_type":               prev.CreatorType,
+			"creator_id":                 uuidToString(prev.CreatorID),
+			"duplicate_of_issue_id":      liveDuplicateMark(updated.Status, updated.DuplicateOfIssueID),
+			"prev_duplicate_of_issue_id": liveDuplicateMark(prev.Status, prev.DuplicateOfIssueID),
+		})
 	}
 	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceIDStr, uuidToString(issue.ID), actorType, actorID)
 

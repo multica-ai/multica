@@ -735,7 +735,7 @@ function RowStatus({
     <div
       title={title}
       className={cn(
-        "flex shrink-0 items-center justify-end gap-1 text-caption [@media(hover:hover)]:group-hover/execution-log-row:hidden",
+        "flex shrink-0 items-center justify-end gap-1 text-caption [@media(hover:hover)]:group-hover/execution-log-row:hidden [@media(hover:hover)]:group-has-[[aria-expanded=true]]/execution-log-row:hidden [@media(hover:hover)]:group-has-[[data-popup-open]]/execution-log-row:hidden",
         wrap ? "min-h-6 max-w-[60%] break-words text-right" : "h-6 overflow-hidden whitespace-nowrap",
       )}
     >
@@ -748,7 +748,7 @@ function RowStatus({
 // surfaces, it replaces the status column in place on row hover.
 function RowActions({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-6 items-center gap-0.5 [@media(hover:hover)]:hidden [@media(hover:hover)]:group-hover/execution-log-row:flex">
+    <div className="flex h-6 items-center gap-0.5 [@media(hover:hover)]:hidden [@media(hover:hover)]:group-hover/execution-log-row:flex [@media(hover:hover)]:group-has-[[aria-expanded=true]]/execution-log-row:flex [@media(hover:hover)]:group-has-[[data-popup-open]]/execution-log-row:flex">
       {children}
     </div>
   );

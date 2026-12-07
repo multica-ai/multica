@@ -73,30 +73,31 @@ export function SwitchQueuedAgentPicker({
     if (switching) return;
     setOpen(false);
     setFilter("");
-    reassign.mutate(
-      { taskId: task.id, agentId: candidate.agent.id },
-      {
-        onSuccess: (res) => {
-          toast.success(
-            res.coalesced
-              ? t(($) => $.inline_run.switch_coalesced, { name: candidate.agent.name })
-              : t(($) => $.inline_run.switch_success, { name: candidate.agent.name }),
-          );
-          onSwitched?.();
-        },
-        onError: (err) => {
-          const code = typeof errorCode === "function" ? errorCode(err) : undefined;
-          const reason = typeof dispatchReasonCode === "function" ? dispatchReasonCode(err) : undefined;
-          if (code === "task_no_longer_queued") {
-            toast.info(t(($) => $.inline_run.switch_already_started, { name: currentAgentName }));
-          } else if (code === "target_already_pending") {
-            toast.info(t(($) => $.inline_run.switch_target_pending, { name: candidate.agent.name }));
-          } else if (reason === "invocation_not_allowed") {
-            toast.error(t(($) => $.inline_run.switch_forbidden));
-          } else {
-            toast.error(t(($) => $.inline_run.switch_failed));
-          }
-        },
+    // Use mutateAsync().then(...) rather than per-call mutate({ onSuccess, onError }):
+    // React Query skips per-call callbacks if this picker unmounts mid-flight (e.g.
+    // a WS task:cancelled event hides the superseded queued row or the daemon claims
+    // the run right before a 409 response arrives).
+    void reassign.mutateAsync({ taskId: task.id, agentId: candidate.agent.id }).then(
+      (res) => {
+        toast.success(
+          res.coalesced
+            ? t(($) => $.inline_run.switch_coalesced, { name: candidate.agent.name })
+            : t(($) => $.inline_run.switch_success, { name: candidate.agent.name }),
+        );
+        onSwitched?.();
+      },
+      (err: unknown) => {
+        const code = typeof errorCode === "function" ? errorCode(err) : undefined;
+        const reason = typeof dispatchReasonCode === "function" ? dispatchReasonCode(err) : undefined;
+        if (code === "task_no_longer_queued") {
+          toast.info(t(($) => $.inline_run.switch_already_started, { name: currentAgentName }));
+        } else if (code === "target_already_pending") {
+          toast.info(t(($) => $.inline_run.switch_target_pending, { name: candidate.agent.name }));
+        } else if (reason === "invocation_not_allowed") {
+          toast.error(t(($) => $.inline_run.switch_forbidden));
+        } else {
+          toast.error(t(($) => $.inline_run.switch_failed));
+        }
       },
     );
   };

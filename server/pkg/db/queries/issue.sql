@@ -756,6 +756,14 @@ WHERE t.id = sqlc.arg(origin_id)::uuid
   AND (sqlc.arg(origin_type)::text = 'quick_create'
        OR (sqlc.arg(origin_type)::text = 'agent_create' AND t.trigger_evidence_kind = 'chat'));
 
+-- name: LockIssueForAssigneeReassign :one
+-- Locks the issue row inside a queued-task reassignment transaction so we check
+-- the live assignee (not a stale pre-tx read) before updating ownership.
+SELECT * FROM issue
+WHERE id = @id::uuid
+  AND workspace_id = @workspace_id::uuid
+FOR UPDATE;
+
 -- name: UpdateIssueAssigneeToAgent :one
 -- Atomically switches an issue's assignee to an agent when a direct-assign
 -- queued run is reassigned to another agent. Workspace_id guards tenancy.

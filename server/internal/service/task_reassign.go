@@ -35,6 +35,7 @@ type ReassignQueuedTaskResult struct {
 	Task            db.AgentTaskQueue
 	Coalesced       bool
 	AssigneeUpdated bool
+	PrevIssue       *db.Issue
 	UpdatedIssue    *db.Issue
 }
 
@@ -90,7 +91,7 @@ func (s *TaskService) ReassignQueuedIssueTask(
 	if !source.IssueID.Valid || source.IssueID != issue.ID {
 		return nil, ErrReassignUnsupportedTask
 	}
-	if source.ChatSessionID.Valid || source.AutopilotRunID.Valid || source.DocID.Valid || IsTriageTask(source) {
+	if source.ChatSessionID.Valid || source.AutopilotRunID.Valid || source.DocID.Valid || IsTriageTask(source) || taskHasWakeupID(source.Context) {
 		return nil, ErrReassignUnsupportedTask
 	}
 	if source.Status != "queued" {
@@ -188,6 +189,9 @@ func (s *TaskService) ReassignQueuedIssueTask(
 		}
 		if lockedSource.Status != "queued" {
 			return ErrTaskNoLongerQueued
+		}
+		if taskHasWakeupID(lockedSource.Context) {
+			return ErrReassignUnsupportedTask
 		}
 		if lockedSource.AgentID == targetAgentID {
 			return ErrReassignSameAgent
@@ -309,17 +313,32 @@ func (s *TaskService) ReassignQueuedIssueTask(
 			return fmt.Errorf("settle reassigned task state: %w", err)
 		}
 
-		if isDirectAssignQueuedTask(lockedSource, issue) {
-			updated, err := qtx.UpdateIssueAssigneeToAgent(ctx, db.UpdateIssueAssigneeToAgentParams{
+		// Only direct-assign queued tasks (no triggering comments, no wakeup)
+		// update issue ownership — and only if the live locked issue is still
+		// assigned to the source task's agent or squad, so a concurrent manual
+		// reassignment is never overwritten.
+		if !lockedSource.TriggerCommentID.Valid && len(lockedSource.CoalescedCommentIds) == 0 && !taskHasWakeupID(lockedSource.Context) {
+			liveIssue, err := qtx.LockIssueForAssigneeReassign(ctx, db.LockIssueForAssigneeReassignParams{
 				ID:          issue.ID,
-				AgentID:     targetAgentID,
 				WorkspaceID: issue.WorkspaceID,
 			})
 			if err != nil {
-				return fmt.Errorf("update issue assignee: %w", err)
+				return fmt.Errorf("lock issue for assignee update: %w", err)
 			}
-			result.AssigneeUpdated = true
-			result.UpdatedIssue = &updated
+			if isDirectAssignQueuedTask(lockedSource, liveIssue) {
+				updated, err := qtx.UpdateIssueAssigneeToAgent(ctx, db.UpdateIssueAssigneeToAgentParams{
+					ID:          issue.ID,
+					AgentID:     targetAgentID,
+					WorkspaceID: issue.WorkspaceID,
+				})
+				if err != nil {
+					return fmt.Errorf("update issue assignee: %w", err)
+				}
+				prev := liveIssue
+				result.AssigneeUpdated = true
+				result.PrevIssue = &prev
+				result.UpdatedIssue = &updated
+			}
 		}
 
 		result.CancelledTask = cancelled

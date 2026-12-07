@@ -126,8 +126,8 @@ function renderPicker(task: AgentTask, issueOverrides: Partial<Issue> = {}) {
       workspace_id: "ws-1",
       user_id: "user-1",
       role: "owner",
-      name: "Jiayuan",
-      email: "jiayuan@devv.ai",
+      name: "Alice",
+      email: "alice@example.com",
       avatar_url: null,
       created_at: "2026-12-01T00:00:00Z",
     },
@@ -208,6 +208,43 @@ describe("SwitchQueuedAgentPicker", () => {
     fireEvent.click(await screen.findByText("Codex"));
     await waitFor(() =>
       expect(toastMock.info).toHaveBeenCalledWith("Mika already started running"),
+    );
+  });
+
+  it("still delivers success and 409 toasts if the picker unmounts before the request settles", async () => {
+    let rejectConflict!: (err: unknown) => void;
+    reassignTaskMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectConflict = reject; }),
+    );
+    const first = renderPicker(makeTask());
+    fireEvent.click(screen.getByRole("button", { name: "Switch agent" }));
+    fireEvent.click(await screen.findByText("Codex"));
+    await waitFor(() => expect(reassignTaskMock).toHaveBeenCalledTimes(1));
+    // Simulate WS flipping the run to running and unmounting the picker mid-flight.
+    first.unmount();
+    rejectConflict(new ApiError("task is no longer queued", 409, "Conflict", { code: "task_no_longer_queued" }));
+    await waitFor(() =>
+      expect(toastMock.info).toHaveBeenCalledWith("Mika already started running"),
+    );
+
+    let resolveSuccess!: (res: unknown) => void;
+    reassignTaskMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSuccess = resolve; }),
+    );
+    const second = renderPicker(makeTask());
+    fireEvent.click(screen.getByRole("button", { name: "Switch agent" }));
+    fireEvent.click(await screen.findByText("Codex"));
+    await waitFor(() => expect(reassignTaskMock).toHaveBeenCalledTimes(2));
+    // Simulate WS task:cancelled hiding the superseded row before HTTP 200 arrives.
+    second.unmount();
+    resolveSuccess({
+      cancelled_task: makeTask({ status: "cancelled", reassigned_to_task_id: "task-2", reassigned_to_agent_id: "codex" }),
+      task: makeTask({ id: "task-2", agent_id: "codex" }),
+      coalesced: false,
+      assignee_updated: false,
+    });
+    await waitFor(() =>
+      expect(toastMock.success).toHaveBeenCalledWith("Switched to Codex"),
     );
   });
 });

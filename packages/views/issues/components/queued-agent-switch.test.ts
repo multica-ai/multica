@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
 import {
@@ -89,6 +90,7 @@ describe("canSwitchQueuedTask", () => {
     expect(canSwitchQueuedTask(makeTask("t7", { chat_session_id: "chat-1" }))).toBe(false);
     expect(canSwitchQueuedTask(makeTask("t8", { autopilot_run_id: "ap-1" }))).toBe(false);
     expect(canSwitchQueuedTask(makeTask("t9", { doc_id: "doc-1" }))).toBe(false);
+    expect(canSwitchQueuedTask(makeTask("t10", { wakeup_id: "wakeup-1" }))).toBe(false);
   });
 });
 

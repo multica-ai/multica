@@ -16,6 +16,7 @@ import {
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
   AgentTaskListSchema,
+  ReassignTaskResponseSchema,
   AgentActivityBucketListSchema,
   TaskMessageListSchema,
   AutopilotQuotaUsageSchema,
@@ -716,6 +717,32 @@ describe("AgentTaskListSchema", () => {
     const parsed = AgentTaskListSchema.parse([{ id: "run", cancelled_by_comment_change: value }]);
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.cancelled_by_comment_change).toBe(typeof value === "boolean" ? value : undefined);
+  });
+
+  it("parses task reassignment metadata and response envelopes safely", () => {
+    const valid = ReassignTaskResponseSchema.parse({
+      cancelled_task: {
+        id: "old-task",
+        status: "cancelled",
+        reassigned_to_task_id: "new-task",
+        reassigned_to_agent_id: "agent-2",
+      },
+      task: { id: "new-task", agent_id: "agent-2", status: "queued" },
+      coalesced: true,
+      assignee_updated: false,
+    });
+    expect(valid.cancelled_task.reassigned_to_task_id).toBe("new-task");
+    expect(valid.cancelled_task.reassigned_to_agent_id).toBe("agent-2");
+    expect(valid.coalesced).toBe(true);
+    expect(valid.assignee_updated).toBe(false);
+
+    const degraded = AgentTaskListSchema.parse([
+      { id: "bad", reassigned_to_task_id: 123, reassigned_to_agent_id: null },
+    ]);
+    expect(degraded[0]?.reassigned_to_task_id).toBeUndefined();
+    expect(degraded[0]?.reassigned_to_agent_id).toBeUndefined();
+
+    expect(ReassignTaskResponseSchema.safeParse({ task: { id: "only-one" } }).success).toBe(false);
   });
 
   it("parses cancellation actor metadata without making it required", () => {

@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestTaskToResponse_ReassignedFieldsAreTaskScoped(t *testing.T) {
@@ -120,6 +123,17 @@ func TestReassignTaskByUser_DirectAssignUpdatesAssigneeAndStripsSquad(t *testing
 		"is_leader_task": true,
 	})
 
+	var issueUpdatedPayload map[string]any
+	testHandler.Bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+		raw, _ := json.Marshal(e.Payload)
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			if iss, ok := m["issue"].(map[string]any); ok && iss["id"] == issueID {
+				issueUpdatedPayload = m
+			}
+		}
+	})
+
 	var resp ReassignTaskResponse
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
@@ -130,6 +144,15 @@ func TestReassignTaskByUser_DirectAssignUpdatesAssigneeAndStripsSquad(t *testing
 	}
 	if resp.Task.SquadID != "" || resp.Task.IsLeaderTask {
 		t.Fatalf("expected squad provenance stripped on replacement task, got squad_id=%q is_leader=%v", resp.Task.SquadID, resp.Task.IsLeaderTask)
+	}
+	if issueUpdatedPayload == nil || issueUpdatedPayload["assignee_changed"] != true {
+		t.Fatalf("expected EventIssueUpdated with assignee_changed=true, got %#v", issueUpdatedPayload)
+	}
+	if issueUpdatedPayload["prev_assignee_type"] != "squad" || issueUpdatedPayload["prev_assignee_id"] != squadID {
+		t.Fatalf("unexpected prev_assignee fields: type=%v id=%v", issueUpdatedPayload["prev_assignee_type"], issueUpdatedPayload["prev_assignee_id"])
+	}
+	if issueUpdatedPayload["creator_type"] == "" || issueUpdatedPayload["creator_id"] == "" {
+		t.Fatalf("missing creator metadata on EventIssueUpdated: %#v", issueUpdatedPayload)
 	}
 
 	issueRow, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
@@ -236,5 +259,20 @@ func TestReassignTaskByUser_RejectsNonQueuedAndUnauthorized(t *testing.T) {
 		})
 		testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, queuedTaskID, sourceAgentID))).
 			Want(http.StatusBadRequest)
+	})
+
+	t.Run("queued wakeup task returns 400 and stays queued", func(t *testing.T) {
+		wakeupTaskID := dbfx.Task(t, sourceAgentID, testutil.Cols{
+			"runtime_id": testRuntimeID,
+			"issue_id":   issueID,
+			"status":     "queued",
+			"context":    `{"wakeup_id":"11111111-1111-1111-1111-111111111111","wakeup_revision":1}`,
+		})
+		testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, wakeupTaskID, targetAgentID))).
+			Want(http.StatusBadRequest)
+		row, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(wakeupTaskID))
+		if err != nil || row.Status != "queued" {
+			t.Fatalf("wakeup task mutated: %s, %v", row.Status, err)
+		}
 	})
 }
