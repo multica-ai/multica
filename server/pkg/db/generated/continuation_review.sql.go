@@ -11,6 +11,147 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const adoptCanonicalForwardRule = `-- name: AdoptCanonicalForwardRule :one
+UPDATE issue_wakeup
+SET review_watch = 'forward', created_by = $1, filter_agent_id = $2,
+ instruction = $3, max_fires = $4, expires_at = NULL,
+ enabled = paused_reason IS NULL, updated_at = clock_timestamp()
+WHERE id = $5
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+`
+
+type AdoptCanonicalForwardRuleParams struct {
+	CreatedBy     pgtype.UUID `json:"created_by"`
+	FilterAgentID pgtype.UUID `json:"filter_agent_id"`
+	Instruction   string      `json:"instruction"`
+	MaxFires      pgtype.Int4 `json:"max_fires"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// An adopted row becomes the canonical half, so it carries the canonical shape: the tag,
+// the re-pointed filter, the reviewer brief, the pair's fire budget, and no expiry. A
+// rule the runaway guard paused stays paused — adopting it is not a way to clear that.
+func (q *Queries) AdoptCanonicalForwardRule(ctx context.Context, arg AdoptCanonicalForwardRuleParams) (IssueWakeup, error) {
+	row := q.db.QueryRow(ctx, adoptCanonicalForwardRule,
+		arg.CreatedBy,
+		arg.FilterAgentID,
+		arg.Instruction,
+		arg.MaxFires,
+		arg.ID,
+	)
+	var i IssueWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.CreatedBy,
+		&i.SourceTaskID,
+		&i.ParentCommentID,
+		&i.Instruction,
+		&i.Kind,
+		&i.Mode,
+		&i.EventTypes,
+		&i.FilterAgentID,
+		&i.FilterTaskID,
+		&i.IntervalSeconds,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.NextFireAt,
+		&i.Enabled,
+		&i.DisabledAt,
+		&i.Revision,
+		&i.LastTaskID,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FilterActorType,
+		&i.FilterActorID,
+		&i.ExpiresAt,
+		&i.ExpirySeconds,
+		&i.OnTimeout,
+		&i.TimedOutAt,
+		&i.SystemRule,
+		&i.CustomizedAt,
+		&i.Condition,
+		&i.ConditionState,
+		&i.MaxFires,
+		&i.FireCount,
+		&i.PausedReason,
+		&i.ReviewWatch,
+	)
+	return i, err
+}
+
+const adoptCanonicalMirrorRule = `-- name: AdoptCanonicalMirrorRule :one
+UPDATE issue_wakeup
+SET review_watch = 'mirror', created_by = $1, agent_id = $2,
+ instruction = $3, max_fires = $4, expires_at = NULL,
+ enabled = paused_reason IS NULL, updated_at = clock_timestamp()
+WHERE id = $5
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+`
+
+type AdoptCanonicalMirrorRuleParams struct {
+	CreatedBy   pgtype.UUID `json:"created_by"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	Instruction string      `json:"instruction"`
+	MaxFires    pgtype.Int4 `json:"max_fires"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) AdoptCanonicalMirrorRule(ctx context.Context, arg AdoptCanonicalMirrorRuleParams) (IssueWakeup, error) {
+	row := q.db.QueryRow(ctx, adoptCanonicalMirrorRule,
+		arg.CreatedBy,
+		arg.AgentID,
+		arg.Instruction,
+		arg.MaxFires,
+		arg.ID,
+	)
+	var i IssueWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.CreatedBy,
+		&i.SourceTaskID,
+		&i.ParentCommentID,
+		&i.Instruction,
+		&i.Kind,
+		&i.Mode,
+		&i.EventTypes,
+		&i.FilterAgentID,
+		&i.FilterTaskID,
+		&i.IntervalSeconds,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.NextFireAt,
+		&i.Enabled,
+		&i.DisabledAt,
+		&i.Revision,
+		&i.LastTaskID,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FilterActorType,
+		&i.FilterActorID,
+		&i.ExpiresAt,
+		&i.ExpirySeconds,
+		&i.OnTimeout,
+		&i.TimedOutAt,
+		&i.SystemRule,
+		&i.CustomizedAt,
+		&i.Condition,
+		&i.ConditionState,
+		&i.MaxFires,
+		&i.FireCount,
+		&i.PausedReason,
+		&i.ReviewWatch,
+	)
+	return i, err
+}
+
 const createReviewForwardRule = `-- name: CreateReviewForwardRule :one
 INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode,
  event_types, filter_agent_id, max_fires, enabled, review_watch)
@@ -186,6 +327,145 @@ func (q *Queries) DeleteReviewWatchPair(ctx context.Context, issueID pgtype.UUID
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const findCanonicalForwardRule = `-- name: FindCanonicalForwardRule :one
+SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch FROM issue_wakeup
+WHERE issue_id = $1 AND review_watch IS NULL
+  AND kind = 'event' AND mode = 'continuous'
+  AND event_types @> ARRAY['task.completed','task.failed']::text[]
+  AND agent_id = $2
+  AND filter_agent_id = ANY($3::uuid[])
+ORDER BY created_at
+LIMIT 1
+`
+
+type FindCanonicalForwardRuleParams struct {
+	IssueID     pgtype.UUID   `json:"issue_id"`
+	AgentID     pgtype.UUID   `json:"agent_id"`
+	AssigneeIds []pgtype.UUID `json:"assignee_ids"`
+}
+
+// The pair's unique indexes only cover rows tagged review_watch, so a forward half
+// armed by hand (the shape the pre-tagging arming wave wrote) is invisible to them: a
+// re-assignment inserts a second forward rule next to it and the card ends up with two
+// watchers dispatching the same reviewer. This lookup finds the hand-armed half by
+// shape so arming adopts it instead of duplicating it.
+// Only a rule that already tracks this card's assignee — the one being armed or the one
+// this write replaced — is a candidate. Every other rule on the card is somebody else's
+// wakeup and is never touched.
+func (q *Queries) FindCanonicalForwardRule(ctx context.Context, arg FindCanonicalForwardRuleParams) (IssueWakeup, error) {
+	row := q.db.QueryRow(ctx, findCanonicalForwardRule, arg.IssueID, arg.AgentID, arg.AssigneeIds)
+	var i IssueWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.CreatedBy,
+		&i.SourceTaskID,
+		&i.ParentCommentID,
+		&i.Instruction,
+		&i.Kind,
+		&i.Mode,
+		&i.EventTypes,
+		&i.FilterAgentID,
+		&i.FilterTaskID,
+		&i.IntervalSeconds,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.NextFireAt,
+		&i.Enabled,
+		&i.DisabledAt,
+		&i.Revision,
+		&i.LastTaskID,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FilterActorType,
+		&i.FilterActorID,
+		&i.ExpiresAt,
+		&i.ExpirySeconds,
+		&i.OnTimeout,
+		&i.TimedOutAt,
+		&i.SystemRule,
+		&i.CustomizedAt,
+		&i.Condition,
+		&i.ConditionState,
+		&i.MaxFires,
+		&i.FireCount,
+		&i.PausedReason,
+		&i.ReviewWatch,
+	)
+	return i, err
+}
+
+const findCanonicalMirrorRule = `-- name: FindCanonicalMirrorRule :one
+SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch FROM issue_wakeup
+WHERE issue_id = $1 AND review_watch IS NULL
+  AND kind = 'event' AND mode = 'continuous'
+  AND event_types @> ARRAY['comment.created']::text[]
+  AND filter_actor_type = 'agent' AND filter_actor_id = $2
+  AND agent_id = ANY($3::uuid[])
+ORDER BY created_at
+LIMIT 1
+`
+
+type FindCanonicalMirrorRuleParams struct {
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	FilterActorID pgtype.UUID   `json:"filter_actor_id"`
+	AgentIds      []pgtype.UUID `json:"agent_ids"`
+}
+
+// Same contract as the forward lookup, for the half that can go stale: a hand-armed
+// mirror is identified by "wakes an agent on this card when the reviewer comments" and
+// is still pointed at the assignee the card left. Re-pointing it is the reconciliation.
+// A mirror filtered to the reviewer for a different agent is not this card's half and
+// stays exactly as its owner wrote it.
+func (q *Queries) FindCanonicalMirrorRule(ctx context.Context, arg FindCanonicalMirrorRuleParams) (IssueWakeup, error) {
+	row := q.db.QueryRow(ctx, findCanonicalMirrorRule, arg.IssueID, arg.FilterActorID, arg.AgentIds)
+	var i IssueWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.CreatedBy,
+		&i.SourceTaskID,
+		&i.ParentCommentID,
+		&i.Instruction,
+		&i.Kind,
+		&i.Mode,
+		&i.EventTypes,
+		&i.FilterAgentID,
+		&i.FilterTaskID,
+		&i.IntervalSeconds,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.NextFireAt,
+		&i.Enabled,
+		&i.DisabledAt,
+		&i.Revision,
+		&i.LastTaskID,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FilterActorType,
+		&i.FilterActorID,
+		&i.ExpiresAt,
+		&i.ExpirySeconds,
+		&i.OnTimeout,
+		&i.TimedOutAt,
+		&i.SystemRule,
+		&i.CustomizedAt,
+		&i.Condition,
+		&i.ConditionState,
+		&i.MaxFires,
+		&i.FireCount,
+		&i.PausedReason,
+		&i.ReviewWatch,
+	)
+	return i, err
 }
 
 const getReviewWatchRule = `-- name: GetReviewWatchRule :one

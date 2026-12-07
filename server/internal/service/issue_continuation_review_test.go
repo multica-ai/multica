@@ -72,11 +72,22 @@ func reviewWatchFixture(t *testing.T, settings reviewSettings) reviewFixture {
 
 func (r reviewFixture) arm(t *testing.T) bool {
 	t.Helper()
+	return r.armWithPrev(t, pgtype.UUID{})
+}
+
+// armWithPrev is the same write carrying the assignee it replaced. The previous
+// assignee is what lets the armer find a hand-armed half that is still pointed at the
+// coder the card left: without it, adopting a stale mirror would mean touching a rule
+// this write has no claim on.
+func (r reviewFixture) armWithPrev(t *testing.T, prev pgtype.UUID) bool {
+	t.Helper()
 	issue, err := r.q.GetIssue(context.Background(), r.issue)
 	if err != nil {
 		t.Fatalf("load issue: %v", err)
 	}
-	armed, err := r.svc.ArmContinuationReview(context.Background(), issue)
+	armed, err := r.svc.ArmContinuationReview(context.Background(), r.q, ContinuationReviewArmInput{
+		Issue: issue, PrevAssigneeID: prev,
+	})
 	if err != nil {
 		t.Fatalf("ArmContinuationReview: %v", err)
 	}
