@@ -130,6 +130,50 @@ describe("editor TableView", () => {
     expect(copyText).toHaveBeenCalledWith(expect.stringContaining("`code`"));
   });
 
+  it("adds and deletes rows and columns from the table toolbar", async () => {
+    const { table, editor } = await renderEditor();
+
+    const selectCell = (text: string) => {
+      let selectionPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (selectionPos < 0 && node.type.name === "paragraph" && node.textContent === text) {
+          selectionPos = pos + 1;
+        }
+      });
+      act(() => editor.chain().setTextSelection(selectionPos).run());
+    };
+
+    selectCell("tracks it");
+    expect(screen.getByRole("button", { name: "Row actions" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Column actions" })).toBeEnabled();
+    expect(editor.can().addRowAfter()).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row actions" }));
+    const insertRowBelow = await screen.findByRole("menuitem", { name: "Insert row below" });
+    expect(insertRowBelow).toBeEnabled();
+    await userEvent.click(insertRowBelow);
+    await waitFor(() => expect(table.rows).toHaveLength(4));
+
+    await userEvent.click(screen.getByRole("button", { name: "Column actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Insert column right" }));
+    await waitFor(() => expect(table.rows[0]?.cells).toHaveLength(4));
+
+    selectCell("agent registry");
+    await userEvent.click(screen.getByRole("button", { name: "Row actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete row" }));
+    await waitFor(() => expect(table.rows).toHaveLength(3));
+
+    selectCell("tracks it");
+    await userEvent.click(screen.getByRole("button", { name: "Column actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete column" }));
+    await waitFor(() => expect(table.rows[0]?.cells).toHaveLength(3));
+
+    const markdown = editor.getMarkdown();
+    expect(markdown).toContain("GitHub");
+    expect(markdown).toContain("Count");
+    expect(markdown).toContain("harness switch");
+  });
+
   it("filters and exports mentions as they display", async () => {
     await renderEditor(
       [

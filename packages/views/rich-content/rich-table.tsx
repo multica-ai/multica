@@ -172,12 +172,20 @@ export interface RichTableFrameProps {
   model: RichTableModel;
   /** The table's Markdown, read when it is copied. */
   getMarkdown: () => string;
+  /** Editor-only controls rendered before the shared table actions. */
+  editActions?: ReactNode;
   /** Receives the `<table>`, for rows rendered outside React. */
   tableRef?: (table: HTMLTableElement | null) => void;
   children?: ReactNode;
 }
 
-export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children }: RichTableFrameProps) {
+export function RichTableFrame({
+  model,
+  getMarkdown,
+  editActions,
+  tableRef: onTable,
+  children,
+}: RichTableFrameProps) {
   const { t } = useT("editor");
   const columnCount = model.headerText.length;
   const storageKey = useMemo(() => columnWidthKey(model), [model]);
@@ -401,6 +409,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
         {...chrome}
         className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
       >
+        {editActions}
         {resized && (
           <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
             <RotateCcw className="size-3.5" />
