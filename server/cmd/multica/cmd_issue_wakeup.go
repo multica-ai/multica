@@ -233,12 +233,33 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		}
 		cells := [][]string{}
 		for _, r := range rows {
-			cells = append(cells, []string{strVal(r, "id"), strVal(r, "kind"), strVal(r, "mode"), fmt.Sprint(r["enabled"]), strVal(r, "next_fire_at"), strVal(r, "last_task_id")})
+			cells = append(cells, []string{strVal(r, "id"), strVal(r, "kind"), strVal(r, "mode"), fmt.Sprint(r["enabled"]), strVal(r, "next_fire_at"), strVal(r, "last_task_id"), wakeupDisabledCell(r)})
 		}
-		cli.PrintTable(os.Stdout, []string{"ID", "KIND", "MODE", "ENABLED", "NEXT", "LAST RUN"}, cells)
+		cli.PrintTable(os.Stdout, []string{"ID", "KIND", "MODE", "ENABLED", "NEXT", "LAST RUN", "DISABLED"}, cells)
 		return nil
 	}
 	return cli.PrintJSON(os.Stdout, result)
+}
+
+// wakeupDisabledCell says why a rule is off and, for a manual turn-off, who
+// sent it: "manual: Jiayuan", or "manual: Emacs for Jiayuan (run <id>)".
+func wakeupDisabledCell(r map[string]any) string {
+	reason := strVal(r, "disabled_reason")
+	if reason != "manual" {
+		return reason
+	}
+	who := strVal(r, "disabled_by_name")
+	if run := strVal(r, "disabled_by_task_id"); run != "" {
+		agent := strVal(r, "disabled_by_agent_name")
+		if agent == "" {
+			agent = "an agent"
+		}
+		who = agent + " for " + who + " (run " + run + ")"
+	}
+	if who == "" {
+		return reason
+	}
+	return reason + ": " + who
 }
 
 func isWakeupSourceBusy(err error) bool {

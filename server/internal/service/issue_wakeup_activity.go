@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -34,6 +35,16 @@ const (
 	wakeupTimeoutEventType   = "wakeup.timeout"
 	wakeupManualEventType    = "wakeup.manual"
 	wakeupConditionEventType = "condition.met"
+)
+
+// disabled_reason values; the close, departure and pause queries write theirs
+// in SQL.
+const (
+	wakeupDisabledManual          = "manual"
+	wakeupDisabledIssueClosed     = "issue_closed"
+	wakeupDisabledCreatorLeft     = "creator_left"
+	wakeupDisabledPlatformStopped = "platform_stopped"
+	wakeupDisabledAccessLost      = "access_lost"
 )
 
 // wakeupPreview is the rule snapshot stored with timeline entries, so the
@@ -75,6 +86,18 @@ type wakeupActivity struct {
 	actorType string
 	actorID   string
 	details   json.RawMessage
+}
+
+// wakeupRequestActor names who a rule change is attributed to: the agent whose
+// run sent it, else the member the request ran as.
+func wakeupRequestActor(ctx context.Context, tx pgx.Tx, member, source pgtype.UUID) (string, pgtype.UUID) {
+	if source.Valid {
+		var agentID pgtype.UUID
+		if err := tx.QueryRow(ctx, "SELECT agent_id FROM agent_task_queue WHERE id=$1", source).Scan(&agentID); err == nil && agentID.Valid {
+			return "agent", agentID
+		}
+	}
+	return "member", member
 }
 
 func recordWakeupActivity(ctx context.Context, q *db.Queries, w db.IssueWakeup, action, actorType string, actorID pgtype.UUID, details map[string]any) (wakeupActivity, error) {
