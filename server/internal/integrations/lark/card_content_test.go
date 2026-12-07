@@ -39,6 +39,23 @@ func TestFlattenCardContentReplyCardWithPatchedImages(t *testing.T) {
 	}
 }
 
+func TestFlattenCardContentKeepsImageSyntaxInCode(t *testing.T) {
+	md := "Embed with `![inline](img_inline_code)` or:\n\n```\n![fenced](img_fenced_code)\n```\n\nEscaped \\![esc](img_escaped)\n\n![real](img_real)"
+	content, err := markdownCardJSON(md, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := flattenCardContent(content, testCardImage)
+	for _, verbatim := range []string{"`![inline](img_inline_code)`", "![fenced](img_fenced_code)", "\\![esc](img_escaped)"} {
+		if !strings.Contains(got, verbatim) {
+			t.Fatalf("code or escaped image syntax rewritten, want %q in %q", verbatim, got)
+		}
+	}
+	if !strings.Contains(got, "{img_real|real}") || strings.Count(got, "{img_") != 1 {
+		t.Fatalf("only the rendered image should become a marker: %q", got)
+	}
+}
+
 func TestFlattenCardContentSchemaOneInOrder(t *testing.T) {
 	raw := `{
 		"config": {"wide_screen_mode": true, "summary": {"content": "push preview"}},
@@ -119,6 +136,19 @@ func TestContextMediaQuotedOwnCardRestoresTextAndImage(t *testing.T) {
 				t.Fatalf("card image not fetched through the image endpoint: calls=%+v refs=%+v", api.downloadCalls, got.MediaRefs)
 			}
 		})
+	}
+}
+
+func TestContextMediaOwnCardCodeExampleQueuesNoDownload(t *testing.T) {
+	content, err := markdownCardJSON("Use this syntax:\n\n```\n![chart](img_v3_example)\n```", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := newEnricherFake()
+	fake.byID["om_card"] = []LarkMessage{{MessageID: "om_card", MessageType: "interactive", SenderID: "a", SenderType: "app", Content: content}}
+	out := enrich(t, fake, InboundMessage{MessageID: "om_trigger", MessageType: "text", Body: "explain", ParentID: "om_card"}, InboundEnricherConfig{})
+	if !strings.Contains(out.Body, "![chart](img_v3_example)") || len(out.ContextMedia) != 0 {
+		t.Fatalf("code example became an attachment: body=%s media=%+v", out.Body, out.ContextMedia)
 	}
 }
 

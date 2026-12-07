@@ -1,10 +1,13 @@
 package lark
 
 import (
-	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+	goldmarkutil "github.com/yuin/goldmark/util"
 )
 
 // larkFetchTypeBotImage marks a context image whose key came from an
@@ -14,12 +17,10 @@ import (
 // the same app uploaded with image_type=message.
 const larkFetchTypeBotImage = "bot_image"
 
-// cardMarkdownImage matches the `![label](img_…)` spans mixedMediaMarkdown
-// writes into a reply card once an image upload lands. Only Feishu image keys
-// match; URL images were already degraded to links before the card was sent.
-var cardMarkdownImage = regexp.MustCompile(`!\[((?:\\.|[^\\\]])*)\]\((img_[A-Za-z0-9_-]+)\)`)
-
-var cardMarkdownLabelEscape = regexp.MustCompile(`\\(.)`)
+// cardImageKey matches the Feishu image keys mixedMediaMarkdown writes as
+// image destinations once an upload lands. URL images were already degraded to
+// links before the card was sent.
+var cardImageKey = regexp.MustCompile(`^img_[A-Za-z0-9_-]+$`)
 
 // flattenCardContent renders an interactive card's body.content as plain text,
 // one line per text element, in card order. GetMessage asks for
@@ -191,18 +192,34 @@ func (f *cardFlattener) walkObject(o cardObject) {
 	}
 }
 
+// markdown replaces the image nodes Goldmark actually renders, so image syntax
+// inside code spans, fenced blocks or escapes stays verbatim and never queues a
+// download.
 func (f *cardFlattener) markdown(content string) string {
 	if !strings.Contains(content, "](img_") {
 		return content
 	}
-	var out bytes.Buffer
+	source := []byte(content)
+	doc := newImageSpanParser().Parse(text.NewReader(source))
+	var out strings.Builder
 	last := 0
-	for _, m := range cardMarkdownImage.FindAllStringSubmatchIndex(content, -1) {
-		out.WriteString(content[last:m[0]])
-		label := cardMarkdownLabelEscape.ReplaceAllString(content[m[2]:m[3]], "$1")
-		out.WriteString(f.image(content[m[4]:m[5]], label))
-		last = m[1]
-	}
-	out.WriteString(content[last:])
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		image, ok := n.(*ast.Image)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		key := string(image.Destination)
+		pos := image.Pos()
+		endValue, _ := image.AttributeString("source_end")
+		end, valid := endValue.(int)
+		if !cardImageKey.MatchString(key) || !valid || pos < last || end <= pos || end > len(source) || source[pos] != '!' {
+			return ast.WalkContinue, nil
+		}
+		out.Write(source[last:pos])
+		out.WriteString(f.image(key, string(goldmarkutil.UnescapePunctuations(image.Text(source)))))
+		last = end
+		return ast.WalkSkipChildren, nil
+	})
+	out.Write(source[last:])
 	return out.String()
 }
