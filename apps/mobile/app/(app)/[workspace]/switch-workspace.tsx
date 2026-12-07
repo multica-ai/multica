@@ -65,8 +65,8 @@ export default function SwitchWorkspaceRoute() {
 
   return (
     <View className="flex-1">
-      <View className="px-4 pt-4 pb-3">
-        <Text className="text-base font-semibold text-foreground">
+      <View className="flex-row items-center justify-between px-4 pb-3 pt-5">
+        <Text className="text-title font-semibold text-foreground">
           {t("switch.title")}
         </Text>
       </View>
@@ -76,14 +76,18 @@ export default function SwitchWorkspaceRoute() {
         </View>
       ) : (
         <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
-          {(data ?? []).map((ws) => (
-            <WorkspaceRow
-              key={ws.id}
-              workspace={ws}
-              active={ws.slug === activeSlug}
-              onPress={() => onSelect(ws)}
-              iconTint={theme.foreground}
-            />
+          {(data ?? []).map((ws, index) => (
+            <View key={ws.id}>
+              {index > 0 ? (
+                <View className="ml-[68px] h-px bg-border/80" />
+              ) : null}
+              <WorkspaceRow
+                workspace={ws}
+                active={ws.slug === activeSlug}
+                onPress={() => onSelect(ws)}
+                iconTint={theme.foreground}
+              />
+            </View>
           ))}
         </ScrollView>
       )}
@@ -113,18 +117,18 @@ function WorkspaceRow({
           : t("switch.switch_a11y", { name: workspace.name })
       }
       className={cn(
-        "flex-row items-center gap-3 px-4 py-3 active:bg-secondary",
+        "min-h-[60px] flex-row items-center gap-3.5 px-4 py-3 active:bg-secondary/60",
         active && "opacity-100",
       )}
     >
       <WorkspaceAvatar
         name={workspace.name}
         avatarUrl={workspace.avatar_url}
-        size={24}
+        size={38}
       />
       <Text
         className={cn(
-          "flex-1 text-sm text-foreground",
+          "flex-1 text-body-sm text-foreground",
           active && "font-semibold",
         )}
         numberOfLines={1}

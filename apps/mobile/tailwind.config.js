@@ -60,11 +60,19 @@ module.exports = {
           DEFAULT: "hsl(var(--brand))",
           foreground: "hsl(var(--brand-foreground))",
         },
+        "brand-soft": "hsl(var(--brand-soft))",
+        "brand-text": "hsl(var(--brand-text))",
         success: "hsl(var(--success))",
         warning: "hsl(var(--warning))",
         info: "hsl(var(--info))",
         priority: "hsl(var(--priority))",
         "code-surface": "hsl(var(--code-surface))",
+        // Text ladder below `foreground`. `muted-foreground` aliases
+        // secondary so existing screens keep working while new screens pick
+        // the role token directly.
+        tertiary: "hsl(var(--text-tertiary))",
+        placeholder: "hsl(var(--text-placeholder))",
+        "border-strong": "hsl(var(--border-strong))",
         // Surface elevation scale — 5-tier ladder above page bg, sandwiching
         // shadcn's secondary/muted/accent slot. surface-1 sits subtly above
         // page (L 98%, comment bubble use case); surface-2 sits clearly
@@ -72,6 +80,23 @@ module.exports = {
         // block inside a comment). See global.css for the full scale.
         "surface-1": "hsl(var(--surface-1))",
         "surface-2": "hsl(var(--surface-2))",
+        "surface-sunken": "hsl(var(--surface-sunken))",
+      },
+      // Role-named type scale. Existing `text-xs` / `text-sm` / `text-base`
+      // keep their shadcn values; new mobile UI uses these pairs so size,
+      // line height and weight stay consistent across screens.
+      fontSize: {
+        micro: ["11px", { lineHeight: "16px" }],
+        caption: ["12px", { lineHeight: "18px" }],
+        footnote: ["13px", { lineHeight: "18px" }],
+        "body-sm": ["15px", { lineHeight: "20px" }],
+        body: ["16px", { lineHeight: "22px" }],
+        "body-lg": ["17px", { lineHeight: "26px" }],
+        subtitle: ["18px", { lineHeight: "26px" }],
+        title: ["20px", { lineHeight: "25px" }],
+        headline: ["24px", { lineHeight: "30px" }],
+        display: ["28px", { lineHeight: "34px" }],
+        "display-lg": ["32px", { lineHeight: "38px" }],
       },
       // React Native cannot consume the web package's CSS custom properties.
       // Keep one mobile source for both NativeWind and inline RN styles; the

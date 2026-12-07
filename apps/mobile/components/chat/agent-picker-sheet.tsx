@@ -53,8 +53,8 @@ export function AgentPickerSheet({
               className="bg-popover rounded-xl overflow-hidden"
               style={continuousCorners}
             >
-              <View className="px-4 py-3 border-b border-border">
-                <Text className="text-base font-semibold text-foreground">
+              <View className="border-b border-border px-4 py-4">
+                <Text className="text-title font-semibold text-foreground">
                   {t("picker.title")}
                 </Text>
               </View>
@@ -62,7 +62,7 @@ export function AgentPickerSheet({
               <ScrollView className="max-h-96">
                 {agents.length === 0 ? (
                   <View className="px-4 py-8">
-                    <Text className="text-sm text-muted-foreground text-center">
+                    <Text className="text-center text-body-sm text-muted-foreground">
                       {t("picker.empty")}
                     </Text>
                   </View>
@@ -79,22 +79,22 @@ export function AgentPickerSheet({
                           onClose();
                         }}
                         className={cn(
-                          "flex-row items-center gap-3 px-4 py-3 active:bg-secondary",
-                          selected && "bg-secondary/60",
+                          "min-h-[60px] flex-row items-center gap-3 px-4 py-2.5 active:bg-secondary/60",
+                          selected && "bg-secondary/45",
                           !runtimeBound && "opacity-50",
                         )}
                       >
-                        <ActorAvatar type="agent" id={agent.id} size={32} showPresence />
+                        <ActorAvatar type="agent" id={agent.id} size={36} showPresence />
                         <View className="flex-1">
                           <Text
-                            className="text-sm font-medium text-foreground"
+                            className="text-body-sm font-medium text-foreground"
                             numberOfLines={1}
                           >
                             {agent.name}
                           </Text>
                           {agent.description ? (
                             <Text
-                              className="text-xs text-muted-foreground mt-0.5"
+                              className="mt-0.5 text-footnote text-tertiary"
                               numberOfLines={1}
                             >
                               {agent.description}
@@ -102,12 +102,12 @@ export function AgentPickerSheet({
                           ) : null}
                         </View>
                         {!runtimeBound ? (
-                          <Text className="text-xs font-medium text-warning">
+                          <Text className="text-caption font-medium text-warning">
                             {t("picker.needs_runtime")}
                           </Text>
                         ) : null}
                         {selected ? (
-                          <Text className="text-sm text-primary font-semibold">
+                          <Text className="text-body-sm font-semibold text-brand-text">
                             ✓
                           </Text>
                         ) : null}

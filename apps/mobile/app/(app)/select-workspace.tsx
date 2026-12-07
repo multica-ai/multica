@@ -26,14 +26,14 @@ export default function SelectWorkspace() {
     <SafeAreaView className="flex-1 bg-background">
       <ScrollView contentContainerClassName="px-6 py-6 gap-6">
         <View className="gap-1">
-          <Text className="text-xs uppercase tracking-wider text-muted-foreground">
+          <Text className="text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
             {t("auth.signed_in_as")}
           </Text>
-          <Text className="text-base text-foreground">{user?.email}</Text>
+          <Text className="text-body-sm text-foreground">{user?.email}</Text>
         </View>
 
         <View className="gap-3">
-          <Text className="text-2xl font-semibold text-foreground">
+          <Text className="text-display font-semibold tracking-[-0.02em] text-foreground">
             {t("title")}
           </Text>
 
@@ -43,7 +43,7 @@ export default function SelectWorkspace() {
             </View>
           ) : error ? (
             <View className="gap-3">
-              <Text className="text-sm text-destructive">
+              <Text className="text-footnote text-destructive">
                 {t("errors.load_failed", {
                   message:
                     error instanceof Error ? error.message : "unknown",
@@ -54,7 +54,7 @@ export default function SelectWorkspace() {
               </Button>
             </View>
           ) : !data || data.length === 0 ? (
-            <Text className="text-sm text-muted-foreground">
+            <Text className="text-body-sm text-muted-foreground">
               {t("empty")}
             </Text>
           ) : (
@@ -64,14 +64,14 @@ export default function SelectWorkspace() {
                   key={ws.id}
                   onPress={() => onSelect(ws.id, ws.slug)}
                 >
-                  <Text className="text-base font-semibold text-foreground">
+                  <Text className="text-body font-semibold text-foreground">
                     {ws.name}
                   </Text>
-                  <Text className="text-xs text-muted-foreground mt-1">
+                  <Text className="mt-1 text-caption text-tertiary">
                     /{ws.slug}
                   </Text>
                   {ws.description ? (
-                    <Text className="text-sm text-muted-foreground mt-2">
+                    <Text className="mt-2 text-footnote text-muted-foreground">
                       {ws.description}
                     </Text>
                   ) : null}

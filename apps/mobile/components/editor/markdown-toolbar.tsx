@@ -20,6 +20,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Text } from "@/components/ui/text";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 export interface MarkdownToolbarProps {
   /** Toolbar `@` button → hook.handlers.onAtButtonPress. */
@@ -40,8 +42,6 @@ export interface MarkdownToolbarProps {
   disabled?: boolean;
 }
 
-const ICON_COLOR = "#71717a"; // muted-foreground
-
 export function MarkdownToolbar({
   onAt,
   onList,
@@ -53,6 +53,8 @@ export function MarkdownToolbar({
   disabled,
 }: MarkdownToolbarProps) {
   const { t } = useT("editor");
+  const { colorScheme } = useColorScheme();
+  const iconColor = THEME[colorScheme].textTertiary;
   return (
     <View className="flex-row items-center gap-1 px-2 py-1.5 border-t border-border bg-background">
       <ToolbarButton
@@ -67,21 +69,21 @@ export function MarkdownToolbar({
         onPress={onList}
         disabled={disabled}
       >
-        <Ionicons name="list-outline" size={18} color={ICON_COLOR} />
+        <Ionicons name="list-outline" size={18} color={iconColor} />
       </ToolbarButton>
       <ToolbarButton
         accessibilityLabel={t("a11y.checklist")}
         onPress={onCheckbox}
         disabled={disabled}
       >
-        <Ionicons name="checkbox-outline" size={18} color={ICON_COLOR} />
+        <Ionicons name="checkbox-outline" size={18} color={iconColor} />
       </ToolbarButton>
       <ToolbarButton
         accessibilityLabel={t("a11y.code_block")}
         onPress={onCode}
         disabled={disabled}
       >
-        <Ionicons name="code-slash-outline" size={18} color={ICON_COLOR} />
+        <Ionicons name="code-slash-outline" size={18} color={iconColor} />
       </ToolbarButton>
       <ToolbarButton
         accessibilityLabel={t("a11y.quote")}
@@ -100,7 +102,7 @@ export function MarkdownToolbar({
           onPress={onImage}
           disabled={disabled}
         >
-          <Ionicons name="image-outline" size={18} color={ICON_COLOR} />
+          <Ionicons name="image-outline" size={18} color={iconColor} />
         </ToolbarButton>
       ) : null}
       {onFile ? (
@@ -109,7 +111,7 @@ export function MarkdownToolbar({
           onPress={onFile}
           disabled={disabled}
         >
-          <Ionicons name="attach-outline" size={18} color={ICON_COLOR} />
+          <Ionicons name="attach-outline" size={18} color={iconColor} />
         </ToolbarButton>
       ) : null}
     </View>

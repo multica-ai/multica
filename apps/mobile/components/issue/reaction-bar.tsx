@@ -81,7 +81,7 @@ export function ReactionBar({
           <Text
             className={cn(
               "text-xs tabular-nums",
-              g.reacted ? "text-brand" : "text-muted-foreground",
+              g.reacted ? "text-brand-text" : "text-muted-foreground",
             )}
           >
             {g.count}

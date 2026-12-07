@@ -79,8 +79,8 @@ export default function IssuesFilterRoute() {
 
   return (
     <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pt-4 pb-3">
-        <Text className="text-base font-semibold text-foreground">
+      <View className="flex-row items-center justify-between px-4 pb-3 pt-5">
+        <Text className="text-title font-semibold text-foreground">
           {t("filters.title")}
         </Text>
         {hasActive ? (
@@ -89,7 +89,7 @@ export default function IssuesFilterRoute() {
             hitSlop={8}
             className="px-2 py-1 active:opacity-60"
           >
-            <Text className="text-sm text-primary font-medium">
+            <Text className="text-footnote font-medium text-brand-text">
               {t("filters.clear")}
             </Text>
           </Pressable>
@@ -114,7 +114,7 @@ export default function IssuesFilterRoute() {
                 icon={option.icon} color={option.color}
                 size={16}
               />
-              <Text className="flex-1 text-sm text-foreground">
+              <Text className="flex-1 text-body-sm text-foreground">
                 {catalog.labelOf(option.key)}
               </Text>
               <CheckMark checked={checked} />
@@ -135,7 +135,7 @@ export default function IssuesFilterRoute() {
               )}
             >
               <PriorityIcon priority={priority} />
-              <Text className="flex-1 text-sm text-foreground">
+              <Text className="flex-1 text-body-sm text-foreground">
                 {t(PRIORITY_LABEL[priority])}
               </Text>
               <CheckMark checked={checked} />
@@ -171,8 +171,8 @@ function useScopedFilters(
 
 function SectionLabel({ children }: { children: string }) {
   return (
-    <View className="px-4 pt-3 pb-1.5">
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
+    <View className="px-4 pb-1.5 pt-4">
+      <Text className="text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
         {children}
       </Text>
     </View>
@@ -181,5 +181,5 @@ function SectionLabel({ children }: { children: string }) {
 
 function CheckMark({ checked }: { checked: boolean }) {
   if (!checked) return null;
-  return <Text className="text-sm text-primary font-semibold">✓</Text>;
+  return <Text className="text-body-sm font-semibold text-brand-text">✓</Text>;
 }

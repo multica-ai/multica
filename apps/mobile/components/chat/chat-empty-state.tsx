@@ -51,16 +51,16 @@ export function ChatEmptyState({ hasSessions, agent, onPickPrompt }: Props) {
   return (
     <View className="flex-1 items-center justify-center px-6 py-8 gap-5">
       <View className="items-center gap-1">
-        <Text className="text-base font-semibold text-foreground text-center">
+        <Text className="text-title text-center font-semibold text-foreground">
           {title}
         </Text>
         {agent?.description ? (
-          <Text className="text-sm text-muted-foreground text-center">
+          <Text className="max-w-[300px] text-center text-body-sm text-muted-foreground">
             {agent.description}
           </Text>
         ) : null}
         {!hasSessions ? (
-          <Text className="text-sm text-muted-foreground text-center">
+          <Text className="text-center text-footnote text-tertiary">
             {t("empty.examples")}
           </Text>
         ) : null}
@@ -72,10 +72,10 @@ export function ChatEmptyState({ hasSessions, agent, onPickPrompt }: Props) {
               key={index}
               variant="outline"
               onPress={() => onPickPrompt(item.prompt)}
-              className="h-auto justify-start px-3 py-2.5"
+              className="h-auto min-h-12 justify-start rounded-xl px-4 py-3"
               accessibilityLabel={item.label}
             >
-              <Text className="text-sm text-foreground">{item.label}</Text>
+              <Text className="text-body-sm text-foreground">{item.label}</Text>
             </Button>
           ))}
         </View>

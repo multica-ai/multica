@@ -30,7 +30,12 @@ export function IconButton({
 }: Props) {
   const { colors } = useTheme();
   return (
-    <Button variant="ghost" size="icon" {...buttonProps}>
+    <Button
+      variant="ghost"
+      size="icon"
+      hitSlop={buttonProps.hitSlop ?? 2}
+      {...buttonProps}
+    >
       <Ionicons name={name} size={iconSize} color={color ?? colors.text} />
     </Button>
   );

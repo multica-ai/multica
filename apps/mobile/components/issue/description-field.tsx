@@ -36,8 +36,8 @@ export function DescriptionField({
       className={cn(
         "rounded-xl border px-3",
         focused
-          ? "border-primary/30 bg-secondary"
-          : "border-transparent bg-secondary/40",
+          ? "border-brand/40 bg-card"
+          : "border-border bg-card",
       )}
       style={continuousCorners}
     >

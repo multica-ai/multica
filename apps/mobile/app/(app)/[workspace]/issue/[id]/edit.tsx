@@ -34,18 +34,20 @@ import { stripChannelMediaMarkers } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { DescriptionField } from "@/components/issue/description-field";
 import { MentionSuggestionBar } from "@/components/issue/mention-suggestion-bar";
-import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { issueDetailOptions } from "@/data/queries/issues";
 import { useUpdateIssue } from "@/data/mutations/issues";
 import { buildIssueTextUpdate } from "@/data/issue-edit";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useT } from "@/lib/i18n";
 import { useMentionInput } from "@/lib/use-mention-input";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 export default function EditIssue() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
   const detail = useQuery(issueDetailOptions(wsId, id));
   const update = useUpdateIssue(id);
 
@@ -123,7 +125,7 @@ export default function EditIssue() {
   const headerLeft = useCallback(
     () => (
       <Pressable onPress={onCancel} className="px-1 py-1">
-      <Text className="text-base text-brand">{t("common:actions.cancel")}</Text>
+      <Text className="text-base text-brand-text">{t("common:actions.cancel")}</Text>
       </Pressable>
     ),
     [onCancel, t],
@@ -136,7 +138,7 @@ export default function EditIssue() {
         disabled={!canSave}
         className={canSave ? "px-1 py-1" : "px-1 py-1 opacity-40"}
       >
-        <Text className="text-base text-brand font-semibold">
+        <Text className="text-base font-semibold text-brand-text">
           {update.isPending ? t("edit.saving") : t("edit.save")}
         </Text>
       </Pressable>
@@ -167,7 +169,7 @@ export default function EditIssue() {
                   value={title}
                   onChangeText={setTitle}
                   placeholder={t("new.title_placeholder")}
-                  placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
+                  placeholderTextColor={THEME[colorScheme].textPlaceholder}
                   className="text-base text-foreground bg-secondary/50 rounded-md px-3 py-2"
                   returnKeyType="next"
                   editable={!update.isPending}

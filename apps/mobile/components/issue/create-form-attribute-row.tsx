@@ -25,6 +25,8 @@ import { useWorkspaceStore } from "@/data/workspace-store";
 import { PRIORITY_LABEL } from "@/lib/issue-status";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 /**
  * Picker fields the new-issue draft form can open. Bound to a typed map
@@ -48,6 +50,8 @@ const NEW_ISSUE_PICKER_PATHNAMES = {
 
 export function CreateFormAttributeRow() {
   const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
+  const placeholderColor = THEME[colorScheme].textPlaceholder;
   const wsSlug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
   const status = useNewIssueDraftStore((s) => s.status);
   const priority = useNewIssueDraftStore((s) => s.priority);
@@ -107,7 +111,7 @@ export function CreateFormAttributeRow() {
               <Ionicons
                 name="person-circle-outline"
                 size={16}
-                color="#a1a1aa"
+                color={placeholderColor}
               />
             )
           }
@@ -120,7 +124,7 @@ export function CreateFormAttributeRow() {
             <Ionicons
               name="calendar-outline"
               size={14}
-              color={dueDate ? undefined : "#a1a1aa"}
+              color={dueDate ? undefined : placeholderColor}
             />
           }
           label={
@@ -136,7 +140,11 @@ export function CreateFormAttributeRow() {
             project ? (
               <ProjectIcon icon={project.icon} size="sm" />
             ) : (
-              <Ionicons name="folder-outline" size={14} color="#a1a1aa" />
+              <Ionicons
+                name="folder-outline"
+                size={14}
+                color={placeholderColor}
+              />
             )
           }
           label={project?.title ?? t("common:fields.project")}

@@ -188,7 +188,7 @@ export default function SettingsPage() {
                   className="flex-row items-center px-4 py-3.5 active:bg-secondary gap-3"
                 >
                   <RadioGroupItem value={opt} />
-                  <Text className="flex-1 text-base font-medium text-foreground">
+                  <Text className="flex-1 text-body-sm font-medium text-foreground">
                     {t(`appearance.${opt}`)}
                   </Text>
                 </Pressable>
@@ -214,7 +214,7 @@ export default function SettingsPage() {
                   className="flex-row items-center px-4 py-3.5 active:bg-secondary gap-3"
                 >
                   <RadioGroupItem value={opt} />
-                  <Text className="flex-1 text-base font-medium text-foreground">
+                  <Text className="flex-1 text-body-sm font-medium text-foreground">
                     {localeLabels[opt]}
                   </Text>
                 </Pressable>
@@ -256,9 +256,9 @@ function NavRow({
     >
       {leading}
       <View className="flex-1">
-        <Text className="text-base font-medium text-foreground">{title}</Text>
+        <Text className="text-body-sm font-medium text-foreground">{title}</Text>
         {subtitle ? (
-          <Text className="text-sm text-muted-foreground mt-0.5">
+          <Text className="mt-0.5 text-footnote text-tertiary">
             {subtitle}
           </Text>
         ) : null}
@@ -277,10 +277,10 @@ function SectionGroup({
 }) {
   return (
     <View className="gap-2">
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground px-1">
+      <Text className="px-1 text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
         {title}
       </Text>
-      <View className="rounded-md border border-border bg-card overflow-hidden">
+      <View className="overflow-hidden rounded-xl border border-border bg-card">
         {children}
       </View>
     </View>
@@ -307,8 +307,8 @@ function WorkspaceRow({
       className="flex-row items-center px-4 py-3.5 active:bg-secondary"
     >
       <View className="flex-1">
-        <Text className="text-base font-medium text-foreground">{name}</Text>
-        <Text className="text-xs text-muted-foreground mt-0.5">/{slug}</Text>
+        <Text className="text-body-sm font-medium text-foreground">{name}</Text>
+        <Text className="mt-0.5 text-caption text-tertiary">/{slug}</Text>
       </View>
       <Ionicons
         name={isActive ? "checkmark" : "chevron-forward"}

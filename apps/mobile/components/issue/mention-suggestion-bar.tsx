@@ -284,7 +284,7 @@ export function MentionSuggestionBar({
                 className="flex-row items-center gap-3 px-3 py-2 active:bg-secondary"
               >
                 <View className="size-7 rounded-full bg-brand/15 items-center justify-center">
-                  <Text className="text-xs font-medium text-brand">@</Text>
+                  <Text className="text-xs font-medium text-brand-text">@</Text>
                 </View>
                 <Text className="flex-1 text-sm text-foreground">
                   {t("suggestions.everyone")}
@@ -433,7 +433,7 @@ function Badge({
       <Text
         className={cn(
           "text-[10px] uppercase tracking-wide",
-          tone === "brand" ? "text-brand" : "text-muted-foreground",
+          tone === "brand" ? "text-brand-text" : "text-muted-foreground",
         )}
       >
         {label}

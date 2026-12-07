@@ -22,9 +22,11 @@ import { useIsGuest } from "@/lib/use-is-guest";
 export function IssueHeaderCard({ issue }: { issue: Issue }) {
   const guest = useIsGuest();
   return (
-    <View className="px-4 pt-4 pb-3 gap-3">
-      <Text className="text-xs text-muted-foreground">{issue.identifier}</Text>
-      <Text className="text-2xl font-bold text-foreground">
+    <View className="gap-3 px-4 pb-4 pt-5">
+      <Text className="text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
+        {issue.identifier}
+      </Text>
+      <Text className="text-headline font-semibold tracking-[-0.01em] text-foreground">
         {issue.title}
       </Text>
       {/* Activity row sits between title and attributes — it represents

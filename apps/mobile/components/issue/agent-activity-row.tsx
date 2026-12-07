@@ -70,7 +70,7 @@ export function AgentActivityRow({ issueId }: Props) {
           params: { workspace: wsSlug, id: issueId },
         });
       }}
-      className="flex-row items-center gap-2 -mx-2 px-2 py-2 rounded-lg active:bg-secondary"
+      className="flex-row items-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5 active:bg-secondary/60"
     >
       {activeCount > 0 ? (
         <ActiveContent
@@ -82,7 +82,7 @@ export function AgentActivityRow({ issueId }: Props) {
       ) : (
         <IdleContent count={pastCount} mutedFg={mutedFg} />
       )}
-      <Ionicons name="chevron-forward" size={16} color={mutedFg} />
+      <Ionicons name="chevron-forward" size={14} color={mutedFg} />
     </Pressable>
   );
 }
@@ -93,7 +93,7 @@ function ActiveContent({ actors }: { actors: StackActor[] }) {
     <View className="flex-1 flex-row items-center gap-2">
       <AvatarStack actors={actors} max={3} size={24} />
       <PulseDot />
-      <Text className="text-sm font-medium text-foreground">
+      <Text className="text-body-sm font-medium text-foreground">
         {t("runs.working")}
       </Text>
     </View>
@@ -105,7 +105,7 @@ function IdleContent({ count, mutedFg }: { count: number; mutedFg: string }) {
   return (
     <View className="flex-1 flex-row items-center gap-2">
       <Ionicons name="time-outline" size={16} color={mutedFg} />
-      <Text className="text-sm text-foreground">
+      <Text className="text-body-sm text-foreground">
         {t("runs.count", { count })}
       </Text>
     </View>

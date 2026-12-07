@@ -136,9 +136,9 @@ function fallbackSummary(
 const STATUS_CLASS: Record<AgentTask["status"], string> = {
   queued: "text-muted-foreground",
   deferred: "text-muted-foreground",
-  dispatched: "text-brand",
+  dispatched: "text-brand-text",
   waiting_local_directory: "text-muted-foreground",
-  running: "text-brand",
+  running: "text-brand-text",
   completed: "text-muted-foreground",
   failed: "text-destructive",
   cancelled: "text-muted-foreground",

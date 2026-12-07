@@ -36,7 +36,8 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { Issue, PinnedItem, Project } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
-import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/state-view";
 import { IssueRow } from "@/components/issue/issue-row";
 import { ProjectRow } from "@/components/project/project-row";
 import { pinListOptions } from "@/data/queries/pins";
@@ -76,25 +77,25 @@ export default function PinsPage() {
 
   if (error) {
     return (
-      <View className="flex-1 bg-background px-4 gap-3 pt-4">
-        <Text className="text-sm text-destructive">
-          {t("pins.errors.load_failed", {
+      <View className="flex-1 bg-background">
+        <ErrorState
+          message={t("pins.errors.load_failed", {
             message: error instanceof Error ? error.message : "unknown",
           })}
-        </Text>
-        <Button variant="outline" onPress={() => refetch()}>
-          <Text>{t("common:actions.retry")}</Text>
-        </Button>
+          onRetry={() => refetch()}
+          retryLabel={t("common:actions.retry")}
+        />
       </View>
     );
   }
 
   if (pins.length === 0) {
     return (
-      <View className="flex-1 items-center justify-center bg-background px-6">
-        <Text className="text-sm text-muted-foreground text-center">
-          {t("pins.empty")}
-        </Text>
+      <View className="flex-1 bg-background">
+        <EmptyState
+          icon="pin-outline"
+          title={t("pins.empty")}
+        />
       </View>
     );
   }
@@ -113,7 +114,7 @@ export default function PinsPage() {
     >
       {pins.map((pin, idx) => (
         <View key={pin.id}>
-          {idx > 0 ? <View className="h-px bg-border ml-4" /> : null}
+          {idx > 0 ? <View className="ml-[64px] h-px bg-border/80" /> : null}
           <PinRow pin={pin} wsId={wsId} wsSlug={wsSlug} />
         </View>
       ))}
@@ -234,7 +235,7 @@ function MissingPinRow({
         size={18}
         color={THEME[colorScheme].mutedForeground}
       />
-      <Text className="flex-1 text-sm text-muted-foreground" numberOfLines={1}>
+      <Text className="flex-1 text-body-sm text-tertiary" numberOfLines={1}>
         {itemType === "issue"
           ? t("pins.unavailable_issue")
           : t("pins.unavailable_project")}

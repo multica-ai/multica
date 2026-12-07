@@ -80,10 +80,10 @@ export default function Verify() {
           <View className="items-center gap-3">
             <MulticaLogo size={30} />
             <View className="gap-1 items-center">
-              <Text className="text-2xl font-semibold text-foreground">
+              <Text className="text-headline font-semibold text-foreground">
                 {t("verify.enter_title")}
               </Text>
-              <Text className="text-sm text-muted-foreground text-center">
+              <Text className="max-w-[300px] text-center text-body-sm text-muted-foreground">
                 {t("verify.sent_to", { email })}
               </Text>
             </View>
@@ -100,7 +100,7 @@ export default function Verify() {
               editable={!submitting}
             />
             {error ? (
-              <Text className="text-sm text-destructive">{error}</Text>
+              <Text className="text-footnote text-destructive">{error}</Text>
             ) : null}
           </View>
 

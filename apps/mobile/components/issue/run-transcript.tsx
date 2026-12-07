@@ -171,7 +171,7 @@ function ToolResultContent({ item }: { item: TaskMessagePayload }) {
           onPress={() => setShowFullOutput(!showFullOutput)}
           className="mt-2 py-1"
         >
-          <Text className="text-sm text-brand">
+          <Text className="text-sm text-brand-text">
             {t(showFullOutput ? "runs.transcript.show_less" : "runs.transcript.show_full_output")}
           </Text>
         </Pressable>

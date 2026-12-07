@@ -17,6 +17,8 @@ import { View } from "react-native";
 import type { AgentAvailability } from "@multica/core/agents";
 import { Text } from "@/components/ui/text";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 interface Props {
   /** Display name for the copy. */
@@ -31,15 +33,20 @@ interface Props {
 
 export function OfflineBanner({ agentName, availability }: Props) {
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   if (availability !== "offline" && availability !== "unstable") return null;
   const name = agentName?.trim() || t("title.this_agent");
 
   if (availability === "unstable") {
     return (
-      <View className="mx-3 mb-1.5 flex-row items-center gap-1.5 rounded-md bg-warning/15 px-2.5 py-1.5">
-        <Ionicons name="alert-circle-outline" size={14} color="#a16207" />
+      <View className="mx-3 mb-1.5 flex-row items-center gap-1.5 rounded-lg bg-warning/15 px-3 py-2">
+        <Ionicons
+          name="alert-circle-outline"
+          size={14}
+          color={THEME[colorScheme].warning}
+        />
         <Text
-          className="flex-1 text-xs text-warning"
+          className="flex-1 text-footnote text-warning"
           numberOfLines={1}
         >
           {t("banners.offline_unstable", { name })}
@@ -49,10 +56,14 @@ export function OfflineBanner({ agentName, availability }: Props) {
   }
 
   return (
-    <View className="mx-3 mb-1.5 flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 py-1.5">
-      <Ionicons name="cloud-offline-outline" size={14} color="#71717a" />
+    <View className="mx-3 mb-1.5 flex-row items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
+      <Ionicons
+        name="cloud-offline-outline"
+        size={14}
+        color={THEME[colorScheme].textTertiary}
+      />
       <Text
-        className="flex-1 text-xs text-muted-foreground"
+        className="flex-1 text-footnote text-muted-foreground"
         numberOfLines={1}
       >
         {t("banners.offline", { name })}

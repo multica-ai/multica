@@ -14,7 +14,6 @@
  */
 import { useCallback, useMemo } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   RefreshControl,
   View,
@@ -22,8 +21,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 import { Stack, router } from "expo-router";
-import { Text } from "@/components/ui/text";
-import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState, ListSkeleton } from "@/components/ui/state-view";
 import { IconButton } from "@/components/ui/icon-button";
 import { ProjectRow } from "@/components/project/project-row";
 import { projectListOptions } from "@/data/queries/projects";
@@ -60,28 +59,23 @@ export default function ProjectsPage() {
       <Stack.Screen options={{ headerRight }} />
 
       {isLoading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator />
-        </View>
+        <ListSkeleton rows={5} avatarSize={36} />
       ) : error ? (
-        <View className="px-4 gap-3 pt-4">
-          <Text className="text-sm text-destructive">
-            {t("errors.load_failed", {
-              message: error instanceof Error ? error.message : "unknown",
-            })}
-          </Text>
-          <Button variant="outline" onPress={() => refetch()}>
-            <Text>{t("common:actions.retry")}</Text>
-          </Button>
-        </View>
+        <ErrorState
+          message={t("errors.load_failed", {
+            message: error instanceof Error ? error.message : "unknown",
+          })}
+          onRetry={() => refetch()}
+          retryLabel={t("common:actions.retry")}
+        />
       ) : sorted.length === 0 ? (
-        <EmptyState onCreate={goCreate} />
+        <ProjectsEmpty onCreate={goCreate} />
       ) : (
         <FlatList
           data={sorted}
           keyExtractor={(item) => item.id}
           ItemSeparatorComponent={() => (
-            <View className="h-px bg-border ml-4" />
+            <View className="ml-[64px] h-px bg-border/80" />
           )}
           renderItem={({ item }) => (
             <ProjectRow
@@ -112,16 +106,14 @@ function PlusButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function ProjectsEmpty({ onCreate }: { onCreate: () => void }) {
   const { t } = useT("projects");
   return (
-    <View className="flex-1 items-center justify-center px-6 gap-4">
-      <Text className="text-base font-medium text-foreground">
-        {t("list.empty")}
-      </Text>
-      <Button variant="default" onPress={onCreate}>
-        <Text>{t("common:actions.create")}</Text>
-      </Button>
-    </View>
+    <EmptyState
+      icon="albums-outline"
+      title={t("list.empty")}
+      actionLabel={t("common:actions.create")}
+      onAction={onCreate}
+    />
   );
 }

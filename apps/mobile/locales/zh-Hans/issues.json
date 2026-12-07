@@ -124,6 +124,7 @@
     "load_failed": "任务加载失败：{{message}}"
   },
   "empty": {
+    "title": "这里没有任务",
     "filtered": "没有符合当前筛选条件的任务。",
     "assigned": "没有分配给你的任务。",
     "created": "你还没有创建任务。",

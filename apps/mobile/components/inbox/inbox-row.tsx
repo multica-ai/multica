@@ -34,22 +34,22 @@ export function InboxRow({ item, onPress }: Props) {
   const actorId = item.actor_id ?? item.recipient_id;
 
   return (
-    <Pressable onPress={onPress} className="bg-background active:bg-secondary px-4 py-3">
-      <View className="flex-row gap-3">
-        <ActorAvatar type={actorType} id={actorId} size={36} showPresence />
+    <Pressable onPress={onPress} className="bg-background active:bg-secondary px-4 py-3.5">
+      <View className="flex-row gap-3.5">
+        <ActorAvatar type={actorType} id={actorId} size={38} showPresence />
         <View className="flex-1 min-w-0">
           {/* Top row: [unread dot + title] (left) | [status icon] (right) */}
           <View className="flex-row items-center gap-2">
             <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
               {isUnread ? (
-                <View className="size-1.5 rounded-full bg-brand shrink-0" />
+                <View className="size-1.5 shrink-0 rounded-full bg-brand" />
               ) : null}
               <Text
                 className={cn(
-                  "flex-1 text-sm",
+                  "flex-1 text-body-sm",
                   isUnread
                     ? "font-medium text-foreground"
-                    : "text-muted-foreground",
+                    : "text-foreground",
                 )}
                 numberOfLines={1}
               >
@@ -75,23 +75,23 @@ export function InboxRow({ item, onPress }: Props) {
               Detail label mirrors web InboxDetailLabel — same per-type
               wording (Mentioned / Set status to ... / Assigned to ... / etc),
               not the raw markdown body. */}
-          <View className="flex-row items-center gap-2 mt-0.5">
+          <View className="mt-0.5 flex-row items-center gap-2">
             <View className="flex-1 min-w-0">
               <InboxDetailLabel
                 item={item}
                 className={
                   isUnread
                     ? "text-muted-foreground"
-                    : "text-muted-foreground/60"
+                    : "text-tertiary"
                 }
               />
             </View>
             <Text
               className={cn(
-                "text-xs shrink-0",
+                "shrink-0 text-caption",
                 isUnread
                   ? "text-muted-foreground"
-                  : "text-muted-foreground/60",
+                  : "text-tertiary",
               )}
             >
               {timeAgo(item.created_at)}

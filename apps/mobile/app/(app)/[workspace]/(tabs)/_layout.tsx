@@ -23,7 +23,8 @@
 import { useRef } from "react";
 import { Tabs } from "expo-router";
 import { Image } from "expo-image";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { TriggerRef } from "@rn-primitives/dropdown-menu";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -47,6 +48,7 @@ const BADGE_STYLE = {
 export default function TabsLayout() {
   const { colorScheme } = useColorScheme();
   const theme = THEME[colorScheme];
+  const insets = useSafeAreaInsets();
   const { t } = useT("navigation");
 
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -71,9 +73,21 @@ export default function TabsLayout() {
         screenOptions={{
           headerShown: false,
           tabBarActiveTintColor: theme.foreground,
-          tabBarInactiveTintColor: theme.mutedForeground,
-          tabBarStyle: { backgroundColor: theme.background },
-          tabBarLabelStyle: { fontSize: 11 },
+          tabBarInactiveTintColor: theme.textTertiary,
+          tabBarStyle: {
+            backgroundColor: theme.background,
+            borderTopColor: theme.border,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: 52 + insets.bottom,
+            paddingTop: 6,
+            paddingBottom: insets.bottom + 4,
+          },
+          tabBarLabelStyle: {
+            fontSize: 10,
+            fontWeight: "600",
+            letterSpacing: 0.1,
+          },
+          tabBarItemStyle: { paddingVertical: 0 },
         }}
       >
         <Tabs.Screen

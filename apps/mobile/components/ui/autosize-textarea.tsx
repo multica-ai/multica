@@ -28,7 +28,8 @@ import {
   type TextInputProps,
 } from "react-native";
 import { cn } from "@/lib/utils";
-import { MOBILE_PLACEHOLDER_COLOR } from "./input-tokens";
+import { THEME } from "@/lib/theme";
+import { useColorScheme } from "@/lib/use-color-scheme";
 
 export interface AutosizeTextAreaProps extends TextInputProps {
   /** Floor for the input's height (px). Default 40. */
@@ -52,6 +53,7 @@ export const AutosizeTextArea = React.forwardRef<TextInput, AutosizeTextAreaProp
     ref,
   ) => {
     const [height, setHeight] = useState(minHeight);
+    const { colorScheme } = useColorScheme();
 
     const handleContentSizeChange = (
       e: NativeSyntheticEvent<TextInputContentSizeChangeEventData>,
@@ -69,7 +71,7 @@ export const AutosizeTextArea = React.forwardRef<TextInput, AutosizeTextAreaProp
         ref={ref}
         multiline
         scrollEnabled={height >= maxHeight}
-        placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
+        placeholderTextColor={THEME[colorScheme].textPlaceholder}
         onContentSizeChange={handleContentSizeChange}
         style={[
           {

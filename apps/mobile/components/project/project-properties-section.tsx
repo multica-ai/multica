@@ -46,7 +46,7 @@ export function ProjectPropertiesSection({
       : null;
 
   return (
-    <View className="border-y border-border bg-background">
+    <View className="mx-4 overflow-hidden rounded-xl border border-border bg-card">
       <Row
         label={t("properties.status")}
         onPress={onPressStatus}
@@ -114,9 +114,9 @@ function Row({
   return (
     <Pressable
       onPress={onPress}
-      className="flex-row items-center gap-3 px-4 py-3 active:bg-secondary"
+      className="min-h-12 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-secondary/60"
     >
-      <Text className="text-sm text-muted-foreground w-20">{label}</Text>
+      <Text className="w-16 text-footnote text-tertiary">{label}</Text>
       <View className="flex-row items-center gap-2 flex-1">
         {left}
         {right}
@@ -127,7 +127,7 @@ function Row({
 }
 
 function Separator() {
-  return <View className="h-px bg-border ml-4" />;
+  return <View className="ml-3.5 h-px bg-border" />;
 }
 
 function Chevron() {

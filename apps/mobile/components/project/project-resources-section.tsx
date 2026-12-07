@@ -22,6 +22,7 @@ import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
+import { SectionHeader } from "@/components/ui/section-header";
 
 interface Props {
   projectId: string;
@@ -46,32 +47,39 @@ export function ProjectResourcesSection({ projectId, onAdd }: Props) {
 
   return (
     <View>
-      <View className="flex-row items-center justify-between px-4 py-2 bg-background">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-          {t("resources.title")}
-        </Text>
-        <Pressable onPress={onAdd} className="px-2 py-1 active:bg-secondary rounded-xs">
-            <Text className="text-xs text-brand">{t("resources.add")}</Text>
-        </Pressable>
-      </View>
+      <SectionHeader
+        title={t("resources.title")}
+        right={
+          <Pressable
+            onPress={onAdd}
+            className="rounded-full px-2 py-1 active:bg-secondary"
+          >
+            <Text className="text-footnote font-medium text-brand-text">
+              {t("resources.add")}
+            </Text>
+          </Pressable>
+        }
+      />
       {isLoading ? (
         <View className="px-4 py-4 items-center">
           <ActivityIndicator size="small" />
         </View>
       ) : !resources || resources.length === 0 ? (
         <View className="px-4 py-3">
-          <Text className="text-sm text-muted-foreground/70">
+          <Text className="text-footnote text-tertiary">
             {t("resources.empty")}
           </Text>
         </View>
       ) : (
-        resources.map((resource) => (
-          <ResourceRow
-            key={resource.id}
-            resource={resource}
-            onPress={() => onOpen(resource)}
-          />
-        ))
+        <View className="mx-4 overflow-hidden rounded-xl border border-border bg-card">
+          {resources.map((resource) => (
+            <ResourceRow
+              key={resource.id}
+              resource={resource}
+              onPress={() => onOpen(resource)}
+            />
+          ))}
+        </View>
       )}
     </View>
   );
@@ -109,7 +117,7 @@ function ResourceRow({
       disabled={remove.isPending}
       accessibilityState={{ disabled: remove.isPending, busy: remove.isPending }}
       delayLongPress={400}
-      className="flex-row items-center gap-3 px-4 py-2.5 active:bg-secondary border-t border-border"
+      className="min-h-12 flex-row items-center gap-3 border-t border-border/70 px-3.5 py-2.5 first:border-t-0 active:bg-secondary/60"
     >
       {remove.isPending ? (
         <ActivityIndicator size="small" />
@@ -121,11 +129,11 @@ function ResourceRow({
         />
       )}
       <View className="flex-1">
-        <Text className="text-sm text-foreground" numberOfLines={1}>
+        <Text className="text-body-sm font-medium text-foreground" numberOfLines={1}>
           {resource.label ?? describeResource(resource)}
         </Text>
         {resource.label ? (
-          <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+          <Text className="text-footnote text-tertiary" numberOfLines={1}>
             {describeResource(resource)}
           </Text>
         ) : null}

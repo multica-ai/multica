@@ -170,7 +170,7 @@ export function CommentCard({
          *  body — mirrors web's muted resolved card visual. */}
         <View
           className={cn(
-            "bg-surface-1 rounded-xl px-4 py-3 gap-3 border-2 border-transparent transition-colors",
+            "gap-3 rounded-xl border border-border/70 bg-card px-4 py-3 transition-colors",
             resolved && "opacity-70",
             isHighlighted && "border-primary/30",
             isSelectingHere && "bg-primary/5 border-primary/30",
@@ -273,7 +273,7 @@ function ResolvedThreadBar({
     <View className="px-4">
       <Pressable
         onPress={onExpand}
-        className="flex-row items-center gap-2.5 px-4 py-3 rounded-xl bg-surface-1 active:opacity-70"
+        className="flex-row items-center gap-2.5 rounded-xl border border-border/70 bg-card px-4 py-3 active:opacity-70"
         style={continuousCorners}
         accessibilityRole="button"
         accessibilityLabel={t("resolved.a11y_folded", {
@@ -283,7 +283,7 @@ function ResolvedThreadBar({
       >
         <Ionicons name="checkmark-circle" size={18} color={mutedFg} />
         <Text
-          className="flex-1 text-sm text-muted-foreground"
+          className="flex-1 text-body-sm text-muted-foreground"
           numberOfLines={1}
         >
           {t("resolved.summary", {
@@ -542,8 +542,8 @@ function CommentBody({
           size={24}
           showPresence
         />
-        <Text className="text-sm font-medium text-foreground">{name}</Text>
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-body-sm font-medium text-foreground">{name}</Text>
+        <Text className="text-caption text-tertiary">
           · {timeAgo(entry.created_at)}
           {edited ? " · (edited)" : ""}
         </Text>

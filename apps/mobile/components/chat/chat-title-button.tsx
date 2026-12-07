@@ -5,11 +5,14 @@
  * — tap opens the sessions + agent picker sheet.
  */
 import { Pressable, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { chatSessionDisplayTitle } from "@/lib/chat-session-title";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 interface Props {
   currentSession: ChatSession | null;
@@ -23,6 +26,7 @@ export function ChatTitleButton({
   onPress,
 }: Props) {
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   const agentName = currentAgent?.name ?? t("title.fallback");
   const subtitle = chatSessionDisplayTitle(currentSession?.title, t);
 
@@ -30,30 +34,28 @@ export function ChatTitleButton({
     <Pressable
       onPress={onPress}
       hitSlop={4}
-      className="flex-row items-center gap-2 px-2 py-1 rounded-lg active:bg-secondary"
+      className="flex-row items-center gap-2.5 rounded-full px-2 py-1 active:bg-secondary/60"
       accessibilityRole="button"
       accessibilityLabel={t("a11y.sessions_agent_picker")}
     >
       <ActorAvatar
         type={currentAgent ? "agent" : null}
         id={currentAgent?.id ?? null}
-        size={24}
+        size={30}
         showPresence
       />
       <View>
         <View className="flex-row items-center gap-1">
-          <Text
-            className="text-base font-semibold text-foreground"
-            numberOfLines={1}
-          >
+          <Text className="text-body font-semibold text-foreground" numberOfLines={1}>
             {agentName}
           </Text>
-          <Text className="text-xs text-muted-foreground">▼</Text>
+          <Ionicons
+            name="chevron-down"
+            size={12}
+            color={THEME[colorScheme].textTertiary}
+          />
         </View>
-        <Text
-          className="text-xs text-muted-foreground"
-          numberOfLines={1}
-        >
+        <Text className="text-caption text-tertiary" numberOfLines={1}>
           {subtitle}
         </Text>
       </View>

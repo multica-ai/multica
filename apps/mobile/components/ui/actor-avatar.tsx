@@ -186,7 +186,7 @@ function BareAvatar({
       <Text
         className={cn(
           "text-xs font-medium",
-          isAgent ? "text-brand" : "text-muted-foreground",
+          isAgent ? "text-brand-text" : "text-muted-foreground",
         )}
       >
         {getInitials(displayName)}

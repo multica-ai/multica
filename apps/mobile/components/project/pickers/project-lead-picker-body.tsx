@@ -18,7 +18,6 @@ import { useColorScheme } from "nativewind";
 import type { Agent, MemberWithUser } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
-import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { agentListOptions } from "@/data/queries/agents";
 import { memberListOptions } from "@/data/queries/members";
 import { useWorkspaceStore } from "@/data/workspace-store";
@@ -61,6 +60,10 @@ export function ProjectLeadPickerBody({ value, query, onChange }: Props) {
   const { colorScheme } = useColorScheme();
   const checkColor =
     colorScheme === "dark" ? THEME.dark.primary : THEME.light.primary;
+  const placeholderColor =
+    colorScheme === "dark"
+      ? THEME.dark.textPlaceholder
+      : THEME.light.textPlaceholder;
 
   const rows = useMemo<Row[]>(() => {
     const q = query.trim().toLowerCase();
@@ -120,7 +123,7 @@ export function ProjectLeadPickerBody({ value, query, onChange }: Props) {
               <Ionicons
                 name="close-circle-outline"
                 size={20}
-                color={MOBILE_PLACEHOLDER_COLOR}
+                color={placeholderColor}
               />
             </View>
           ) : item.kind === "member" ? (

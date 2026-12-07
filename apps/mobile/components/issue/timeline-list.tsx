@@ -23,6 +23,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { Issue, TimelineEntry } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
+import { SectionHeader } from "@/components/ui/section-header";
 import { IssueHeaderCard } from "./issue-header-card";
 import { IssueDescription } from "./issue-description";
 import { IssueReactionRow } from "./issue-reaction-row";
@@ -309,10 +310,8 @@ export function TimelineList({
       <IssueHeaderCard issue={issue} />
       <IssueDescription issueId={issue.id} description={issue.description} />
       <IssueReactionRow issue={issue} />
-      <View className="px-4 pt-4 pb-2 border-t border-border">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-          {t("detail.activity")}
-        </Text>
+      <View className="border-t border-border">
+        <SectionHeader title={t("detail.activity")} />
       </View>
       {timelineLoading && (!entries || entries.length === 0) ? (
         <View className="py-6 items-center">
@@ -431,12 +430,12 @@ export function TimelineList({
 }
 
 /**
- * 12 px vertical gap between every timeline row. FlashList ignores
+ * 14 px vertical gap between every timeline row. FlashList ignores
  * `gap-*` on `contentContainer`, so the spacing is supplied via this
  * separator component — same pattern as chat-message-list.tsx.
  */
 function RowSeparator() {
-  return <View style={{ height: 12 }} />;
+  return <View style={{ height: 14 }} />;
 }
 
 /**

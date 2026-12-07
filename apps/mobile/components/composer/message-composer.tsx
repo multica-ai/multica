@@ -557,7 +557,7 @@ export function MessageComposer({
       )}
 
       <View
-        className="rounded-2xl border border-border bg-secondary"
+        className="rounded-xl border border-border bg-card"
         style={continuousCorners}
       >
         {(mentions.length > 0 || attachments.length > 0) ? (
@@ -578,7 +578,7 @@ export function MessageComposer({
           onChangeText={setText}
           onBlur={onBlur}
           placeholder={resolvedPlaceholder}
-          placeholderTextColor={theme.mutedForeground}
+          placeholderTextColor={theme.textPlaceholder}
           multiline
           editable={!disabled}
           className="px-4 pt-3 pb-1 text-base text-foreground"
@@ -595,21 +595,21 @@ export function MessageComposer({
             color={mentions.length > 0 ? theme.primary : undefined}
             onPress={onAtPress}
             accessibilityLabel={t("composer.mention")}
-            className="h-8 w-8"
+            className="h-9 w-9"
           />
           <IconButton
             name="image-outline"
             iconSize={20}
             onPress={onImagePress}
             accessibilityLabel={t("composer.upload_image")}
-            className="h-8 w-8"
+            className="h-9 w-9"
           />
           <IconButton
             name="attach-outline"
             iconSize={20}
             onPress={onFilePress}
             accessibilityLabel={t("composer.upload_file")}
-            className="h-8 w-8"
+            className="h-9 w-9"
           />
           <View className="flex-1" />
           {showQueue && queueAction ? (
@@ -621,7 +621,7 @@ export function MessageComposer({
               // No trailing slop: Send's 12pt slop already reaches into the
               // gap, and an overlap would let a Queue tap land on Send.
               hitSlop={{ top: 12, bottom: 12, left: 8, right: 0 }}
-              className="mr-4 h-8 w-8"
+              className="mr-4 h-9 w-9"
               accessibilityLabel={queueAction.accessibilityLabel}
               accessibilityState={{ disabled: !canSend }}
             />
@@ -637,7 +637,7 @@ export function MessageComposer({
               onPress={() => void handleSubmit(false)}
               disabled={!canSend}
               hitSlop={12}
-              className="h-8 w-8 rounded-full"
+              className="size-9 rounded-full"
               accessibilityLabel={t("composer.send")}
               accessibilityState={{ disabled: !canSend }}
             />

@@ -27,14 +27,16 @@ import { SubmitIssueButton } from "@/components/issue/submit-issue-button";
 import { CreateFormAttributeRow } from "@/components/issue/create-form-attribute-row";
 import { MentionSuggestionBar } from "@/components/issue/mention-suggestion-bar";
 import { DescriptionField } from "@/components/issue/description-field";
-import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { useCreateIssue } from "@/data/mutations/issues";
 import { useNewIssueDraftStore } from "@/data/stores/new-issue-draft-store";
 import { useMentionInput } from "@/lib/use-mention-input";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 export default function NewIssueModal() {
   const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
   const [title, setTitle] = useState("");
   const description = useMentionInput();
   // Attribute chips (status / priority / assignee / due date / project)
@@ -123,8 +125,8 @@ export default function NewIssueModal() {
             value={title}
             onChangeText={setTitle}
             placeholder={t("new.title_placeholder")}
-            placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
-            className="text-2xl font-semibold text-foreground py-2"
+            placeholderTextColor={THEME[colorScheme].textPlaceholder}
+            className="border-b border-border py-2 pb-3 text-headline font-semibold text-foreground"
             autoFocus
             returnKeyType="next"
             editable={!isSubmitting}

@@ -29,17 +29,17 @@ export function AttributeChip({
   className,
 }: Props) {
   const containerClass = cn(
-    "flex-row items-center gap-1.5 rounded-full border px-2.5 py-1",
+    "h-8 flex-row items-center gap-1.5 rounded-full border px-3",
     variant === "filled"
-      ? "border-border bg-secondary/60"
-      : "border-dashed border-muted-foreground/30 bg-transparent",
+      ? "border-border bg-card"
+      : "border-dashed border-border-strong/40 bg-transparent",
     className,
   );
   const labelClass = cn(
-    "text-xs",
+    "text-footnote",
     variant === "filled"
       ? "text-foreground"
-      : "text-muted-foreground/70",
+      : "text-tertiary",
   );
 
   const inner = (
@@ -55,7 +55,7 @@ export function AttributeChip({
     return (
       <Pressable
         onPress={onPress}
-        className={cn(containerClass, "active:bg-secondary")}
+        className={cn(containerClass, "active:bg-secondary/70")}
         hitSlop={4}
       >
         {inner}

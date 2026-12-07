@@ -14,7 +14,6 @@ import { useColorScheme } from "nativewind";
 import type { Project } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ProjectIcon } from "@/components/ui/project-icon";
-import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { projectListOptions } from "@/data/queries/projects";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useScrollToTopOnChange } from "@/lib/use-scroll-to-top-on-change";
@@ -37,6 +36,10 @@ export function ProjectPickerBody({ value, query, onChange }: Props) {
   const { colorScheme } = useColorScheme();
   const checkColor =
     colorScheme === "dark" ? THEME.dark.primary : THEME.light.primary;
+  const placeholderColor =
+    colorScheme === "dark"
+      ? THEME.dark.textPlaceholder
+      : THEME.light.textPlaceholder;
 
   const rows = useMemo<Row[]>(() => {
     const q = query.trim().toLowerCase();
@@ -90,7 +93,7 @@ export function ProjectPickerBody({ value, query, onChange }: Props) {
             <Ionicons
               name="close-circle-outline"
               size={28}
-              color={MOBILE_PLACEHOLDER_COLOR}
+              color={placeholderColor}
             />
           ) : (
             <ProjectIcon icon={item.project.icon} size="md" />

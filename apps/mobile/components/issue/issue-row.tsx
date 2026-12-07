@@ -52,38 +52,45 @@ export function IssueRow({ issue, onPress, showStatus = false }: Props) {
   // divergence note in `custom-status-chip.tsx`.
   const catalog = useIssueStatuses();
   return (
-    <Pressable onPress={onPress} className="active:bg-secondary px-4 py-3">
-      <View className="flex-row items-center gap-3">
-        {/* The glyph is per CATEGORY, so a custom status draws its category's
-            icon rather than falling back to Todo's; the colour is what tells
-            two statuses of one category apart. (MUL-6243) */}
-        {showStatus ? (
-          <StatusIcon
-            status={issue.status}
-            category={issueColumnCategory(issue)}
-            icon={catalog.iconOf(issue.status)} color={catalog.colorOf(issue.status)}
-            size={14}
-          />
-        ) : null}
-        <PriorityIcon priority={issue.priority} size={14} />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
-          {issue.identifier}
-        </Text>
-        <View className="flex-1 flex-row items-center gap-1.5 min-w-0">
-          <Text className="text-sm text-foreground shrink" numberOfLines={1}>
-            {issue.title}
+    <Pressable
+      onPress={onPress}
+      className="min-h-[60px] flex-row items-center gap-3 px-4 py-3 active:bg-secondary/60"
+    >
+      {/* The glyph is per CATEGORY, so a custom status draws its category's
+          icon rather than falling back to Todo's; the colour is what tells
+          two statuses of one category apart. (MUL-6243) */}
+      {showStatus ? (
+        <StatusIcon
+          status={issue.status}
+          category={issueColumnCategory(issue)}
+          icon={catalog.iconOf(issue.status)}
+          color={catalog.colorOf(issue.status)}
+          size={15}
+        />
+      ) : null}
+      <View className="flex-1 gap-0.5">
+        <View className="flex-row items-center gap-2">
+          <PriorityIcon priority={issue.priority} size={13} />
+          <Text className="text-micro font-medium tracking-[0.04em] text-tertiary">
+            {issue.identifier}
           </Text>
           <CustomStatusChip status={issue.status} catalog={catalog} />
         </View>
-        {issue.assignee_type && issue.assignee_id ? (
-          <ActorAvatar
-            type={issue.assignee_type}
-            id={issue.assignee_id}
-            size={20}
-            showPresence
-          />
-        ) : null}
+        <Text
+          className="text-body-sm font-medium text-foreground"
+          numberOfLines={2}
+        >
+          {issue.title}
+        </Text>
       </View>
+      {issue.assignee_type && issue.assignee_id ? (
+        <ActorAvatar
+          type={issue.assignee_type}
+          id={issue.assignee_id}
+          size={24}
+          showPresence
+        />
+      ) : null}
     </Pressable>
   );
 }

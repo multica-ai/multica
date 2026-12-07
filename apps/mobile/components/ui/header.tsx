@@ -10,6 +10,11 @@
  * (`bg-background`, `text-foreground`, `border-border`) so dark mode flips
  * via NativeWind without any logic here.
  *
+ * Tab roots use the large-title treatment: one control row (workspace /
+ * actions) above a 28pt title, like the iOS large-title navigation bar.
+ * Screens with a custom `center` (chat's session picker) fall back to a
+ * compact 56pt bar so the switch control stays vertically centred.
+ *
  * For push screens (issue/[id], more/issues, etc.) keep using the native
  * Stack header — that's where the iOS back button + swipe-to-dismiss come
  * from. This component is for tab roots only.
@@ -33,37 +38,52 @@ interface Props {
 }
 
 export function Header({ title, subtitle, center, left, right }: Props) {
+  if (center) {
+    return (
+      <SafeAreaView
+        edges={["top"]}
+        className="border-b border-border/70 bg-background"
+      >
+        <View className="h-14 flex-row items-center px-2">
+          {left ? <View className="flex-row items-center">{left}</View> : null}
+          <View className="flex-1 justify-center px-2">{center}</View>
+          {right ? (
+            <View className="flex-row items-center gap-1">{right}</View>
+          ) : null}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView
       edges={["top"]}
-      className="bg-background border-b border-border"
+      className="border-b border-border/70 bg-background"
     >
-      <View className="flex-row items-center h-12 px-2">
-        {left ? <View className="flex-row items-center">{left}</View> : null}
-        <View className="flex-1 px-2 justify-center">
-          {center ?? (
-            title ? (
-              <>
-                <Text
-                  className="text-lg font-semibold text-foreground"
-                  numberOfLines={1}
-                >
-                  {title}
-                </Text>
-                {subtitle ? (
-                  <Text
-                    className="text-xs text-muted-foreground"
-                    numberOfLines={1}
-                  >
-                    {subtitle}
-                  </Text>
-                ) : null}
-              </>
-            ) : null
-          )}
-        </View>
-        {right ? (
-          <View className="flex-row items-center gap-1">{right}</View>
+      <View className="px-4 pb-3 pt-1">
+        {left || right ? (
+          <View className="min-h-10 flex-row items-center justify-between">
+            <View className="flex-row items-center">{left}</View>
+            <View className="flex-row items-center gap-0.5">{right}</View>
+          </View>
+        ) : null}
+        {title ? (
+          <View className="mt-1 gap-0.5">
+            <Text
+              className="text-display font-semibold tracking-[-0.02em] text-foreground"
+              numberOfLines={1}
+            >
+              {title}
+            </Text>
+            {subtitle ? (
+              <Text
+                className="text-footnote text-muted-foreground"
+                numberOfLines={1}
+              >
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
         ) : null}
       </View>
     </SafeAreaView>

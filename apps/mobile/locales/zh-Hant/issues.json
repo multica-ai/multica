@@ -124,6 +124,7 @@
     "load_failed": "任務載入失敗：{{message}}"
   },
   "empty": {
+    "title": "這裡沒有任務",
     "filtered": "沒有符合當前篩選條件的任務。",
     "assigned": "沒有分配給你的任務。",
     "created": "你還沒有建立任務。",

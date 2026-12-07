@@ -126,6 +126,7 @@
     "load_failed": "Failed to load issues: {{message}}"
   },
   "empty": {
+    "title": "No tasks here",
     "filtered": "No issues match the current filters.",
     "assigned": "No issues assigned to you.",
     "created": "You haven't created any issues.",

@@ -25,9 +25,12 @@ import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { Header } from "@/components/ui/header";
 import { HeaderActions } from "@/components/ui/app-header-actions";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState, ListSkeleton } from "@/components/ui/state-view";
+import { SectionHeader } from "@/components/ui/section-header";
+import { IssueScopeTabs } from "@/components/issue/issue-scope-tabs";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { IssueRow } from "@/components/issue/issue-row";
-import { IssuesLoading } from "@/components/issue/issues-loading";
 import {
   buildMyIssuesFilter,
   myIssueListOptions,
@@ -134,25 +137,18 @@ export default function MyIssues() {
         />
       ) : null}
       {isLoading ? (
-        <IssuesLoading />
+        <ListSkeleton rows={7} avatarSize={20} />
       ) : error ? (
-        <View className="px-4 gap-3 pt-4">
-          <Text className="text-sm text-destructive">
-            {t("errors.load_failed", {
-              message: error instanceof Error ? error.message : "unknown",
-            })}
-          </Text>
-          <Button variant="outline" onPress={() => refetch()}>
-            <Text>{t("common:actions.retry")}</Text>
-          </Button>
-        </View>
+        <ErrorState
+          message={t("errors.load_failed", {
+            message: error instanceof Error ? error.message : "unknown",
+          })}
+          onRetry={() => refetch()}
+          retryLabel={t("common:actions.retry")}
+        />
       ) : showEmptyState ? (
-        <EmptyState
-          message={
-            hasActiveFilters
-              ? t("empty.filtered")
-              : t(`empty.${scope}`)
-          }
+        <MyIssuesEmpty
+          message={hasActiveFilters ? t("empty.filtered") : t(`empty.${scope}`)}
         />
       ) : (
         <SectionList
@@ -163,7 +159,7 @@ export default function MyIssues() {
             <View className="h-px bg-border ml-4" />
           )}
           renderSectionHeader={({ section }) => (
-            <SectionHeader
+            <IssueSectionHeader
               status={section.status}
               count={section.data.length}
             />
@@ -204,17 +200,17 @@ function FilterButton({
   const { t } = useT("issues");
   const { colorScheme } = useColorScheme();
   return (
-    <View style={{ position: "relative" }} className="ml-2">
+    <View style={{ position: "relative" }}>
       <Button
         variant="outline"
-        size="sm"
+        size="icon"
         onPress={onPress}
         accessibilityLabel={t("header_filter")}
-        className="w-9 px-0"
+        className="size-11"
       >
         <Ionicons
           name="options-outline"
-          size={16}
+          size={18}
           color={THEME[colorScheme].mutedForeground}
         />
       </Button>
@@ -250,29 +246,13 @@ function ScopeToolbar<S extends string>({
   hasActiveFilters: boolean;
 }) {
   return (
-    <View className="flex-row items-center justify-between px-4 pt-2 pb-2">
-      <View className="flex-row items-center gap-1 flex-shrink min-w-0">
-        {scopes.map((s) => {
-          const active = scope === s.value;
-          return (
-            <Button
-              key={s.value}
-              variant="outline"
-              size="sm"
-              onPress={() => onChange(s.value)}
-              className={active ? "bg-accent" : ""}
-              accessibilityState={{ selected: active }}
-            >
-              <Text
-                numberOfLines={1}
-                className={active ? "text-accent-foreground" : "text-muted-foreground"}
-              >
-                {s.label}
-              </Text>
-            </Button>
-          );
-        })}
-      </View>
+    <View className="flex-row items-center gap-2 px-4 pb-3 pt-1">
+      <IssueScopeTabs
+        items={scopes}
+        value={scope}
+        onChange={onChange}
+        className="flex-1"
+      />
       <FilterButton
         onPress={onOpenFilter}
         hasActiveFilters={hasActiveFilters}
@@ -313,20 +293,20 @@ function Chip({ label, onClear }: { label: string; onClear: () => void }) {
   return (
     <Pressable
       onPress={onClear}
-      className="flex-row items-center gap-1 pl-2.5 pr-2 py-1 rounded-full border border-border bg-secondary/40 active:bg-secondary"
+      className="flex-row items-center gap-1 rounded-full border border-brand/20 bg-brand-soft py-1 pl-2.5 pr-2 active:opacity-70"
     >
-      <Text className="text-xs text-foreground">{label}</Text>
+      <Text className="text-footnote font-medium text-foreground">{label}</Text>
       <Ionicons
         name="close"
         size={12}
-        color={THEME[colorScheme].mutedForeground}
+        color={THEME[colorScheme].brand}
       />
     </Pressable>
   );
 }
 
 // The section header names its concrete built-in or custom status.
-function SectionHeader({
+function IssueSectionHeader({
   status,
   count,
 }: {
@@ -335,23 +315,30 @@ function SectionHeader({
 }) {
   const catalog = useIssueStatuses();
   return (
-    <View className="flex-row items-center gap-2 px-4 py-2 bg-background">
-      {/* Category keys resolve to their canonical lifecycle glyph. */}
-      <StatusIcon status={status} category={catalog.categoryOf(status)} icon={catalog.iconOf(status)} color={catalog.colorOf(status)} size={14} />
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-        {catalog.labelOf(status)}
-      </Text>
-      <Text className="text-xs text-muted-foreground/60">{count}</Text>
-    </View>
+    <SectionHeader
+      title={catalog.labelOf(status)}
+      count={count}
+      icon={
+        <StatusIcon
+          status={status}
+          category={catalog.categoryOf(status)}
+          icon={catalog.iconOf(status)}
+          color={catalog.colorOf(status)}
+          size={14}
+        />
+      }
+      className="bg-background"
+    />
   );
 }
 
-function EmptyState({ message }: { message: string }) {
+function MyIssuesEmpty({ message }: { message: string }) {
+  const { t } = useT("issues");
   return (
-    <View className="flex-1 items-center justify-center px-6">
-      <Text className="text-sm text-muted-foreground text-center">
-        {message}
-      </Text>
-    </View>
+    <EmptyState
+      icon="list-outline"
+      title={t("empty.title")}
+      description={message}
+    />
   );
 }

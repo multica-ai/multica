@@ -9,6 +9,8 @@ import { ActivityIndicator, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 interface Props {
   disabled: boolean;
@@ -18,6 +20,7 @@ interface Props {
 
 export function SubmitIssueButton({ disabled, onPress, loading }: Props) {
   const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
   const interactive = !disabled && !loading;
   return (
     <Pressable
@@ -34,12 +37,19 @@ export function SubmitIssueButton({ disabled, onPress, loading }: Props) {
         )}
       >
         {loading ? (
-          <ActivityIndicator size="small" color="#ffffff" />
+          <ActivityIndicator
+            size="small"
+            color={THEME[colorScheme].brandForeground}
+          />
         ) : (
           <Ionicons
             name="arrow-up"
             size={18}
-            color={interactive ? "#ffffff" : "#a1a1aa"}
+            color={
+              interactive
+                ? THEME[colorScheme].brandForeground
+                : THEME[colorScheme].textPlaceholder
+            }
           />
         )}
       </View>

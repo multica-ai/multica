@@ -64,7 +64,7 @@ import { cn } from "@/lib/utils";
 // across Expo Router 55 / RN Screens 4 — see BottomTabBar.tsx in
 // @react-navigation/bottom-tabs (`styles.tab` has no explicit height;
 // the container settles at 49 from the inner padding + icon size).
-const TAB_BAR_HEIGHT = 49;
+const TAB_BAR_HEIGHT = 52;
 
 interface NavItem {
   labelKey: "more_menu.pinned" | "more_menu.issues" | "more_menu.projects";
@@ -156,7 +156,7 @@ export function MoreTabDropdownAnchor({
               onPress={() => slug && router.push(`/${slug}${item.path}`)}
               accessibilityLabel={t(item.labelKey)}
               className={cn(
-                "h-9 gap-3",
+                "h-11 gap-3",
                 isActive(item.path) && "bg-secondary",
               )}
             >
@@ -165,7 +165,9 @@ export function MoreTabDropdownAnchor({
                 tintColor={theme.foreground}
                 style={{ width: 18, height: 18 }}
               />
-              <Text className="text-sm text-foreground">{t(item.labelKey)}</Text>
+              <Text className="text-body-sm font-medium text-foreground">
+                {t(item.labelKey)}
+              </Text>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -194,7 +196,7 @@ function UserCard({
   return (
     <DropdownMenuItem
       onPress={onPress}
-      className="h-12 gap-3"
+      className="h-14 gap-3"
       accessibilityLabel={t("more_menu.account_settings")}
     >
       {user?.avatar_url ? (
@@ -211,14 +213,14 @@ function UserCard({
       )}
       <View className="flex-1 min-w-0">
         <Text
-          className="text-sm font-medium text-foreground"
+          className="text-body-sm font-medium text-foreground"
           numberOfLines={1}
         >
           {user?.name ?? "—"}
         </Text>
         {user?.email ? (
           <Text
-            className="text-xs text-muted-foreground"
+            className="text-caption text-tertiary"
             numberOfLines={1}
           >
             {user.email}
@@ -282,7 +284,7 @@ function WorkspaceCard({
       />
       <View className="flex-1 min-w-0">
         <Text
-          className="text-sm font-medium text-foreground"
+          className="text-body-sm font-medium text-foreground"
           numberOfLines={1}
         >
           {currentWorkspaceName ?? t("settings:account.workspace")}

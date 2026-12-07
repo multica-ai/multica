@@ -50,6 +50,8 @@ import { issueColumnCategory } from "@/lib/issue-status";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import { projectStatusLabel } from "@/lib/project-status";
 import { buildSearchRows, type RowItem } from "@/lib/search-rows";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 const DEBOUNCE_MS = 300;
 const ISSUE_LIMIT = 20;
@@ -105,13 +107,9 @@ function HighlightText({
     <Text className={className} numberOfLines={numberOfLines}>
       {parts.map((p, i) =>
         p.hit ? (
-          // Inline hex (yellow-200) instead of a Tailwind class because the
-          // mobile tailwind.config.js intentionally curates its own palette
-          // (no `yellow-*`) — see apps/mobile/CLAUDE.md "Visual tokens".
           <Text
             key={i}
-            className="text-foreground"
-            style={{ backgroundColor: "#fef08a" }}
+            className="text-foreground bg-warning/20"
           >
             {p.text}
           </Text>
@@ -166,6 +164,7 @@ function SearchIssueRow({ item, query, slug }: SearchIssueRowProps) {
   const showSnippet =
     item.match_source === "comment" && !!item.matched_snippet;
   const { colorOf, labelOf, iconOf } = useIssueStatuses();
+  const { colorScheme } = useColorScheme();
   const category = issueColumnCategory(item);
   const statusLabel = labelOf(item.status);
   return (
@@ -181,18 +180,18 @@ function SearchIssueRow({ item, query, slug }: SearchIssueRowProps) {
           size={14}
         />
         <PriorityIcon priority={item.priority} size={14} />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
+        <Text className="w-16 shrink-0 text-caption text-tertiary">
           {item.identifier}
         </Text>
         <View className="flex-1">
           <HighlightText
             text={item.title}
             query={query}
-            className="text-sm text-foreground"
+            className="text-body-sm text-foreground"
             numberOfLines={1}
           />
         </View>
-        <Text className={`text-xs shrink-0 ${issueIconColor(category)}`}>
+        <Text className={`shrink-0 text-caption ${issueIconColor(category)}`}>
           {statusLabel}
         </Text>
       </View>
@@ -201,14 +200,14 @@ function SearchIssueRow({ item, query, slug }: SearchIssueRowProps) {
           <Ionicons
             name="chatbubble-outline"
             size={12}
-            color="#71717a"
+            color={THEME[colorScheme].textTertiary}
             style={{ marginTop: 2 }}
           />
           <View className="flex-1">
             <HighlightText
               text={item.matched_snippet ?? ""}
               query={query}
-              className="text-xs text-muted-foreground"
+              className="text-footnote text-muted-foreground"
               numberOfLines={1}
             />
           </View>
@@ -238,13 +237,13 @@ function SearchProjectRow({ item, query, slug }: SearchProjectRowProps) {
           <HighlightText
             text={item.title}
             query={query}
-            className="text-sm text-foreground"
+            className="text-body-sm text-foreground"
             numberOfLines={1}
           />
         </View>
         <View className="flex-row items-center gap-1.5 shrink-0">
           <ProjectStatusIcon status={item.status} size={12} />
-          <Text className="text-xs text-muted-foreground">
+          <Text className="text-caption text-tertiary">
             {projectStatusLabel(item.status)}
           </Text>
         </View>
@@ -255,7 +254,7 @@ function SearchProjectRow({ item, query, slug }: SearchProjectRowProps) {
             <HighlightText
               text={item.matched_snippet ?? ""}
               query={query}
-              className="text-xs text-muted-foreground"
+              className="text-footnote text-muted-foreground"
               numberOfLines={1}
             />
           </View>
@@ -286,13 +285,13 @@ function RecentRow({ item, slug }: RecentRowProps) {
           icon={iconOf(item.status)} color={colorOf(item.status)}
           size={14}
         />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
+        <Text className="w-16 shrink-0 text-caption text-tertiary">
           {item.identifier}
         </Text>
-        <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+        <Text className="flex-1 text-body-sm text-foreground" numberOfLines={1}>
           {item.title}
         </Text>
-        <Text className={`text-xs shrink-0 ${issueIconColor(category)}`}>
+        <Text className={`shrink-0 text-caption ${issueIconColor(category)}`}>
           {statusLabel}
         </Text>
       </View>
@@ -313,6 +312,7 @@ export default function SearchModal() {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const slug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
   const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultsState>(EMPTY_RESULTS);
@@ -423,7 +423,7 @@ export default function SearchModal() {
       switch (item.kind) {
         case "header":
           return (
-            <Text className="px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground uppercase">
+            <Text className="px-4 pb-1 pt-5 text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
               {t(SEARCH_HEADER_LABELS[item.key] ?? item.title)}
             </Text>
           );
@@ -446,18 +446,22 @@ export default function SearchModal() {
       >
         {/* Search input row */}
         <View className="flex-row items-center gap-3 border-b border-border px-4 py-2">
-          <Ionicons name="search" size={20} color="#71717a" />
+          <Ionicons
+            name="search"
+            size={20}
+            color={THEME[colorScheme].textTertiary}
+          />
           <TextInput
             value={query}
             onChangeText={handleChange}
             placeholder={t("list.search_placeholder")}
-            placeholderTextColor="#a1a1aa"
+            placeholderTextColor={THEME[colorScheme].textPlaceholder}
             autoFocus
             autoCorrect={false}
             autoCapitalize="none"
             returnKeyType="search"
             clearButtonMode="while-editing"
-            className="flex-1 text-base text-foreground"
+            className="flex-1 text-body text-foreground"
           />
         </View>
 
@@ -471,11 +475,11 @@ export default function SearchModal() {
           ListEmptyComponent={
             isLoading ? (
               <View className="items-center justify-center py-12">
-                <ActivityIndicator color="#71717a" />
+                <ActivityIndicator color={THEME[colorScheme].textTertiary} />
               </View>
             ) : trimmedQuery && !hasResults ? (
               <View className="items-center justify-center py-12 px-6">
-                <Text className="text-sm text-muted-foreground text-center">
+                <Text className="text-center text-body-sm text-muted-foreground">
                   {t("list.search_no_results", { query: trimmedQuery })}
                 </Text>
               </View>
@@ -484,7 +488,7 @@ export default function SearchModal() {
           ListFooterComponent={
             isLoading && hasResults ? (
               <View className="items-center justify-center py-4">
-                <ActivityIndicator color="#71717a" />
+                <ActivityIndicator color={THEME[colorScheme].textTertiary} />
               </View>
             ) : null
           }

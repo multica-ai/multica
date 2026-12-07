@@ -30,6 +30,8 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { useT } from "@/lib/i18n";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 
 interface Props {
   items: TaskMessagePayload[];
@@ -41,6 +43,7 @@ interface Props {
 export function ChatTimeline({ items, isStreaming = false }: Props) {
   const processSteps = items.filter((i) => i.type !== "text");
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   if (processSteps.length === 0) return null;
 
   return (
@@ -53,7 +56,11 @@ export function ChatTimeline({ items, isStreaming = false }: Props) {
           })}
           className="flex-row items-center gap-1 active:opacity-70"
         >
-          <Ionicons name="chevron-forward" size={12} color="#71717a" />
+          <Ionicons
+            name="chevron-forward"
+            size={12}
+            color={THEME[colorScheme].textTertiary}
+          />
           {isStreaming ? <StreamingDot /> : null}
           <Text className="text-xs text-muted-foreground">
             {t("timeline.steps_count", { count: processSteps.length })}
@@ -94,6 +101,7 @@ function StepRow({ item }: { item: TaskMessagePayload }) {
 }
 
 function ThinkingRow({ item }: { item: TaskMessagePayload }) {
+  const { colorScheme } = useColorScheme();
   const text = item.content ?? "";
   if (!text) return null;
   const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text;
@@ -104,7 +112,7 @@ function ThinkingRow({ item }: { item: TaskMessagePayload }) {
           <Ionicons
             name="bulb-outline"
             size={12}
-            color="#a1a1aa"
+            color={THEME[colorScheme].textPlaceholder}
             style={{ marginTop: 2 }}
           />
           <Text
@@ -127,6 +135,7 @@ function ThinkingRow({ item }: { item: TaskMessagePayload }) {
 function ToolCallRow({ item }: { item: TaskMessagePayload }) {
   const summary = getToolSummary(item);
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   const hasInput = !!item.input && Object.keys(item.input).length > 0;
   // If the call has no expandable input, render a non-interactive row —
   // wrapping a static row in Collapsible adds a wasted tap target.
@@ -152,7 +161,11 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
     <Collapsible>
       <CollapsibleTrigger asChild>
         <View className="py-0.5 flex-row items-center gap-1.5 active:opacity-70">
-          <Ionicons name="chevron-forward" size={12} color="#71717a" />
+          <Ionicons
+            name="chevron-forward"
+            size={12}
+            color={THEME[colorScheme].textTertiary}
+          />
           <Text className="text-xs font-medium text-foreground">
             {item.tool ?? t("timeline.tool")}
           </Text>
@@ -180,6 +193,7 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
 function ToolResultRow({ item }: { item: TaskMessagePayload }) {
   const output = item.output ?? "";
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   if (!output) return null;
   const preview = output.length > 80 ? `${output.slice(0, 80)}…` : output;
   const prefix = item.tool
@@ -192,7 +206,7 @@ function ToolResultRow({ item }: { item: TaskMessagePayload }) {
           <Ionicons
             name="chevron-forward"
             size={12}
-            color="#71717a"
+            color={THEME[colorScheme].textTertiary}
             style={{ marginTop: 2 }}
           />
           <Text
@@ -219,12 +233,13 @@ function ToolResultRow({ item }: { item: TaskMessagePayload }) {
 
 function ErrorRow({ item }: { item: TaskMessagePayload }) {
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
   return (
     <View className="py-0.5 flex-row items-start gap-1.5">
       <Ionicons
         name="alert-circle"
         size={12}
-        color="#dc2626"
+        color={THEME[colorScheme].destructive}
         style={{ marginTop: 2 }}
       />
       <Text className="flex-1 text-xs text-destructive" numberOfLines={3}>

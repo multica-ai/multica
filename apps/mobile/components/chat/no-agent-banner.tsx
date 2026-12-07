@@ -24,14 +24,14 @@ export function NoAgentBanner() {
   return (
     <Pressable
       onPress={handlePress}
-      className="mx-3 mt-2 mb-1 rounded-xl border border-border bg-secondary/50 px-3 py-2 active:opacity-80"
+      className="mx-3 mb-1 mt-2 rounded-xl border border-border bg-card px-3 py-2.5 active:opacity-80"
       accessibilityRole="button"
       accessibilityLabel={t("a11y.no_agents")}
     >
-      <Text className="text-sm font-medium text-foreground">
+      <Text className="text-body-sm font-medium text-foreground">
         {t("banners.no_agent")}
       </Text>
-      <Text className="text-xs text-muted-foreground mt-0.5">
+      <Text className="mt-0.5 text-footnote text-tertiary">
         {t("banners.no_agent_action")}
       </Text>
     </Pressable>

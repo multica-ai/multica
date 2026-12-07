@@ -30,12 +30,12 @@ export function ProjectHeaderCard({ project, onEdit }: Props) {
     <Pressable
       onPress={onEdit}
       disabled={!onEdit}
-      className="px-4 pt-4 pb-3 active:bg-secondary/40"
+      className="gap-3 px-4 pb-4 pt-5 active:bg-secondary/40"
     >
-      <View className="items-start gap-2">
+      <View className="items-start gap-3">
         <ProjectIcon icon={project.icon} size="lg" />
         <Text
-          className="text-2xl font-bold text-foreground"
+          className="text-headline font-semibold tracking-[-0.01em] text-foreground"
           selectable
         >
           {project.title}
@@ -66,14 +66,14 @@ function ProgressSection({ done, total }: { done: number; total: number }) {
   return (
     <View className="w-full pt-2 gap-1.5">
       <View className="flex-row items-center justify-between">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground">
+        <Text className="text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
           {t("detail.progress")}
         </Text>
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-caption tabular-nums text-tertiary">
           {done} / {total} · {pct}%
         </Text>
       </View>
-      <View className="h-1.5 bg-secondary rounded-full overflow-hidden">
+      <View className="h-1 overflow-hidden rounded-full bg-secondary">
         <View
           className="h-full bg-brand rounded-full"
           style={{ width: `${pct}%` }}

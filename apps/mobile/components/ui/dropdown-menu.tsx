@@ -56,7 +56,7 @@ function DropdownMenuContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          "bg-popover border-border z-50 min-w-[12rem] overflow-hidden rounded-md border p-1 shadow-md shadow-black/10",
+          "z-50 min-w-[12rem] overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-lg shadow-black/10",
           className,
         )}
         {...props}
@@ -77,7 +77,7 @@ function DropdownMenuItem({
   return (
     <TextClassContext.Provider
       value={cn(
-        "text-sm",
+        "text-body-sm",
         variant === "destructive"
           ? "text-destructive group-active:text-destructive"
           : "text-popover-foreground group-active:text-accent-foreground",
@@ -85,7 +85,7 @@ function DropdownMenuItem({
     >
       <DropdownMenuPrimitive.Item
         className={cn(
-          "group flex-row items-center gap-2 rounded-sm px-2 py-2 active:bg-accent",
+          "group flex-row items-center gap-2 rounded-lg px-2.5 py-2.5 active:bg-secondary",
           variant === "destructive" && "active:bg-destructive/10",
           inset && "pl-8",
           className,
@@ -106,7 +106,7 @@ function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       className={cn(
-        "text-muted-foreground px-2 py-1.5 text-xs font-medium",
+        "px-2 py-1.5 text-micro font-semibold uppercase tracking-[0.08em] text-tertiary",
         inset && "pl-8",
         className,
       )}

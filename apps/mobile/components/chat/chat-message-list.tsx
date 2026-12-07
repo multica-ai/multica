@@ -245,7 +245,7 @@ export function ChatMessageList({
 }
 
 function MessageSeparator() {
-  return <View style={{ height: 12 }} />;
+  return <View style={{ height: 14 }} />;
 }
 
 /**
@@ -261,7 +261,7 @@ function QueuedMessageRow({ message }: { message: QueuedChatMessage }) {
   return (
     <View className="self-end max-w-[80%] items-end gap-1 opacity-60">
       <View
-        className="gap-1.5 rounded-xl border-2 border-transparent bg-muted px-3.5 py-2"
+        className="gap-1.5 rounded-xl border border-transparent bg-secondary px-3.5 py-2"
         style={continuousCorners}
       >
         {message.content.trim() ? (
@@ -330,12 +330,12 @@ function MessageRow({
     const body = (
       <View
         className={cn(
-          "self-end max-w-[80%] gap-1.5 rounded-xl border-2 px-3.5 py-2 transition-colors",
+          "self-end max-w-[80%] gap-1.5 rounded-xl border px-3.5 py-2 transition-colors",
           isSelecting
-            ? "bg-primary/5 border-primary/30"
+            ? "bg-secondary border-brand/40"
             : longPress.isPressed
-              ? "bg-muted border-primary/30"
-              : "bg-muted border-transparent",
+              ? "bg-secondary border-brand/30"
+              : "bg-secondary border-transparent",
         )}
         style={continuousCorners}
       >
@@ -587,6 +587,7 @@ function FailureBubble({
 }) {
   const hasRawError = rawError.trim().length > 0;
   const { t } = useT("chat");
+  const { colorScheme } = useColorScheme();
 
   // B6: pass `selectable={isSelecting}` rather than hard-coding
   // `selectable` — otherwise UIKit's text-selection gesture pre-empts
@@ -597,7 +598,7 @@ function FailureBubble({
     <View className="self-start max-w-[80%]">
       <View
         className={cn(
-          "rounded-xl border-2 bg-destructive/10 px-3.5 py-2 transition-colors",
+          "rounded-xl border bg-destructive/10 px-3.5 py-2 transition-colors",
           isSelecting || longPress.isPressed
             ? "border-primary/30"
             : "border-destructive/30",
@@ -618,7 +619,7 @@ function FailureBubble({
                 <Ionicons
                   name="chevron-forward"
                   size={12}
-                  color="#71717a"
+                  color={THEME[colorScheme].textTertiary}
                 />
                 <Text className="text-xs text-muted-foreground">
                   {t("details.show")}
