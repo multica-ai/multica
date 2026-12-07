@@ -14,7 +14,7 @@ import { DOCKED_PEEK_WIDTH, useIssueOpeningStore } from "./issue-opening-store";
 
 beforeEach(() => {
   storage.clear();
-  useIssueOpeningStore.setState({ openMode: "page", seenPeekHints: [], dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
+  useIssueOpeningStore.setState({ openMode: "page", dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
 });
 
 describe("issue opening preference", () => {
@@ -35,25 +35,9 @@ describe("issue opening preference", () => {
     expect(useIssueOpeningStore.getState().openMode).toBe("page");
   });
 
-  it("remembers which peek hints were shown, once each", async () => {
-    const { markPeekHintSeen } = useIssueOpeningStore.getState();
-    markPeekHintSeen("card");
-    markPeekHintSeen("card");
-    expect(useIssueOpeningStore.getState().seenPeekHints).toEqual(["card"]);
-    const saved = storage.get("multica_issue_opening")!;
-    useIssueOpeningStore.setState({ seenPeekHints: [] });
-    storage.set("multica_issue_opening", saved);
+  it("restores a clamped docked width from storage", async () => {
+    storage.set("multica_issue_opening", JSON.stringify({ state: { dockedPeekWidth: 99999 }, version: 0 }));
     await useIssueOpeningStore.persist.rehydrate();
-    expect(useIssueOpeningStore.getState().seenPeekHints).toEqual(["card"]);
-  });
-
-  it("keeps only known hints and a clamped width from storage", async () => {
-    storage.set(
-      "multica_issue_opening",
-      JSON.stringify({ state: { seenPeekHints: ["mention", "bogus"], dockedPeekWidth: 99999 }, version: 0 }),
-    );
-    await useIssueOpeningStore.persist.rehydrate();
-    expect(useIssueOpeningStore.getState().seenPeekHints).toEqual(["mention"]);
     expect(useIssueOpeningStore.getState().dockedPeekWidth).toBe(DOCKED_PEEK_WIDTH.max);
   });
 

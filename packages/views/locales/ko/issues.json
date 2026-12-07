@@ -455,17 +455,8 @@
     "close": "미리보기 닫기",
     "open": "미리보기",
     "click_key": "클릭",
-    "space_key": "스페이스",
     "conversation_scope": "이 채팅의 태스크",
-    "resize": "미리보기 너비 조절",
-    "hint": {
-      "mention_title": "이 자리에서 바로 볼 수 있어요",
-      "mention_body": "「미리보기」를 누르면 이 페이지를 떠나지 않고 옆에서 열립니다. 다음부터는 태스크 멘션을 [[shift]] 클릭해도 됩니다.",
-      "card_title": "스페이스로 미리보기",
-      "card_body": "태스크에 마우스를 올리고 [[space]]를 누르면 옆에서 열립니다. [[shift]] 클릭도 됩니다.",
-      "once": "한 번만 표시됩니다",
-      "dismiss": "확인"
-    }
+    "resize": "미리보기 너비 조절"
   },
   "detail": {
     "metadata_close": "메타데이터 닫기",

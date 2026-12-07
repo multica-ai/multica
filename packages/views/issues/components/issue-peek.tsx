@@ -48,7 +48,6 @@ import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
-import { useCardPeekHint } from "./peek-hints";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -161,14 +160,6 @@ export function IssuePeekHost({
     return origin;
   }, []);
 
-  // Someone who has opened a peek needs no hint about how to.
-  useEffect(() => {
-    if (!openId) return;
-    const { markPeekHintSeen } = useIssueOpeningStore.getState();
-    markPeekHintSeen("card");
-    markPeekHintSeen("mention");
-  }, [openId]);
-  const cardHint = useCardPeekHint(!!openId);
 
   const storedWidth = useIssueOpeningStore((state) => state.dockedPeekWidth);
   // Follows the pointer while the divider is dragged; saved on release. It
@@ -263,13 +254,12 @@ export function IssuePeekHost({
               docked ? "flex-row" : "flex-col",
             )}
             onPointerOver={(event) => {
-              const target = (event.target as Element).closest<HTMLElement>(`[${PEEK_TARGET_ATTR}]`);
-              hoveredCardRef.current = target?.getAttribute(PEEK_TARGET_ATTR) || null;
-              cardHint.onTargetHover(target, event);
+              hoveredCardRef.current =
+                (event.target as Element).closest(`[${PEEK_TARGET_ATTR}]`)?.getAttribute(PEEK_TARGET_ATTR) ||
+                null;
             }}
-            onPointerLeave={(event) => {
+            onPointerLeave={() => {
               hoveredCardRef.current = null;
-              cardHint.onTargetHover(null, event);
             }}
           >
             {docked ? (
@@ -301,7 +291,6 @@ export function IssuePeekHost({
                 />
               )}
             </AnimatePresence>
-            {cardHint.node}
           </div>
           </IssuePeekColumnsContext.Provider>
         </IssuePeekPositionContext.Provider>
@@ -695,6 +684,7 @@ function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: Issu
     // Measure the settled box; a rerun (Strict Mode) finds the last run's start.
     panel.style.transform = "";
     panel.style.clipPath = "";
+    panel.style.boxShadow = "";
     const box = panel.getBoundingClientRect();
     if (box.width === 0) return;
     const width = Math.min(origin.width, box.width);
@@ -706,6 +696,9 @@ function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: Issu
     // the next one, and a frame of the full panel would flash before it.
     panel.style.transform = fromTransform;
     panel.style.clipPath = fromClip;
+    // The clip cuts off the panel's border and shadow; an inset rule keeps an
+    // edge on it, like the card it grows from, until it settles.
+    panel.style.boxShadow = "inset 0 0 0 1px var(--border)";
     const growth = animate(
       panel,
       {
@@ -722,6 +715,7 @@ function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: Issu
       settle = requestAnimationFrame(() => {
         panel.style.transform = "";
         panel.style.clipPath = "";
+        panel.style.boxShadow = "";
       });
     });
     return () => {

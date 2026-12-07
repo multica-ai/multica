@@ -159,7 +159,7 @@ function ListRowContent({
           <IssueAgentActivityIndicator issueId={issue.id} />
 
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="truncate" data-peek-hint-anchor="">{issue.title}</span>
+            <span className="truncate">{issue.title}</span>
             {/* Keep custom names visible when this row appears outside a status section. */}
             <CustomStatusChip status={issue.status} className="shrink-0" />
             <IssueBlockedMarker issue={issue} />

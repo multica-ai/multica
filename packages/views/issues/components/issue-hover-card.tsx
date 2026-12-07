@@ -37,7 +37,6 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { LabelChip } from "../../labels/label-chip";
 import { selectIssueTasks } from "../surface/activity";
 import { useIsIssuePeeked, useIssuePeekActions, type IssuePeekOrigin } from "../surface/peek-context";
-import { MentionPeekHint } from "./peek-hints";
 import { descriptionPreview } from "./description-preview";
 import { PriorityIcon } from "./priority-icon";
 import { ProgressRing } from "./progress-ring";
@@ -88,7 +87,6 @@ interface IssueHoverCardProps {
  *
  * Inside a peek host the card's last line ends with Preview, the visible
  * counterpart of Shift+Click on the mention: the peek grows out of the card.
- * The first time, a one-time hint beside it names the gesture.
  */
 export function IssueHoverCard({
   issueId,
@@ -431,7 +429,6 @@ function IssueHoverCardDetails({
           </button>
         )}
       </div>
-      {onPeek && <MentionPeekHint />}
     </div>
   );
 }

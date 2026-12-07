@@ -463,17 +463,8 @@
     "close": "Fechar prévia",
     "open": "Pré-visualizar",
     "click_key": "Clique",
-    "space_key": "Espaço",
     "conversation_scope": "Neste chat",
-    "resize": "Redimensionar a pré-visualização",
-    "hint": {
-      "mention_title": "Veja aqui mesmo",
-      "mention_body": "Escolha Pré-visualizar para abrir a tarefa ao lado desta página. Da próxima vez, use [[shift]]+clique na menção.",
-      "card_title": "Pressione Espaço para pré-visualizar",
-      "card_body": "Passe o mouse sobre uma tarefa e pressione [[space]] para abri-la ao lado, ou use [[shift]]+clique.",
-      "once": "Mostrado só uma vez",
-      "dismiss": "Entendi"
-    }
+    "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
     "metadata_close": "Fechar metadados",

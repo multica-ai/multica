@@ -413,11 +413,11 @@ describe("IssuePeekHost", () => {
 
 // Before the prefetch suite: it runs fake timers, which leave Motion's frame
 // loop stuck for the rest of the file, and these tests wait out exit animations.
-describe("IssuePeekHost docked and hints", () => {
+describe("IssuePeekHost docked", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    useIssueOpeningStore.setState({ seenPeekHints: [], dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
+    useIssueOpeningStore.setState({ dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
   });
 
   function renderDocked() {
@@ -487,41 +487,6 @@ describe("IssuePeekHost docked and hints", () => {
     expect(dockWidth()).toBe(`${widened}px`);
     // The arrow sized the panel; it did not step to another issue.
     expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
-  });
-
-  it("counts an opened peek as knowing how, so no hint follows", () => {
-    renderHost();
-    openCard("i-1");
-    expect(useIssueOpeningStore.getState().seenPeekHints).toEqual(expect.arrayContaining(["card", "mention"]));
-  });
-
-  it("shows the card hint once, after the pointer rests on a card", async () => {
-    renderHost();
-    const card = screen.getByText("card i-2");
-
-    fireEvent.pointerOver(card, { pointerType: "mouse", buttons: 0 });
-
-    const hint = await screen.findByText("Press Space to preview", undefined, { timeout: 2000 });
-    expect(useIssueOpeningStore.getState().seenPeekHints).toContain("card");
-    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
-    await waitFor(() => expect(hint).not.toBeInTheDocument());
-  });
-
-  it("gives no card hint for a passing pointer, a drag, or once it has been shown", async () => {
-    renderHost();
-    const card = screen.getByText("card i-2");
-
-    fireEvent.pointerOver(card, { pointerType: "mouse", buttons: 1 });
-    fireEvent.pointerOver(screen.getByText("card i-1"), { pointerType: "mouse", buttons: 0 });
-    // On to the board between cards.
-    fireEvent.pointerOver(card.parentElement!.parentElement!, { pointerType: "mouse", buttons: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(screen.queryByText("Press Space to preview")).toBeNull();
-
-    useIssueOpeningStore.setState({ seenPeekHints: ["card"] });
-    fireEvent.pointerOver(card, { pointerType: "mouse", buttons: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(screen.queryByText("Press Space to preview")).toBeNull();
   });
 });
 

@@ -4,7 +4,6 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { useQuery } from "@tanstack/react-query";
 import { renderWithI18n } from "../../test/i18n";
 import { IssuePeekActionsContext, type IssuePeekActions } from "../surface/peek-context";
-import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { IssueHoverCard } from "./issue-hover-card";
 
 vi.mock("@tanstack/react-query", () => ({
@@ -609,7 +608,6 @@ describe("IssueHoverCard", () => {
   }
 
   it("opens the side peek from Preview, growing out of the card, and closes itself", async () => {
-    useIssueOpeningStore.setState({ seenPeekHints: ["mention"] });
     const user = userEvent.setup();
     const peek = renderInPeekHost();
     await user.hover(screen.getByText("MUL-3405"));
@@ -620,29 +618,6 @@ describe("IssueHoverCard", () => {
       origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument());
-  });
-
-  it("names the gesture once, beside Preview, the first time it is offered", async () => {
-    useIssueOpeningStore.setState({ seenPeekHints: [] });
-    const user = userEvent.setup();
-    renderInPeekHost();
-    await user.hover(screen.getByText("MUL-3405"));
-
-    const hint = await screen.findByRole("note");
-    expect(hint).toHaveTextContent("Preview it right here");
-    expect(useIssueOpeningStore.getState().seenPeekHints).toContain("mention");
-    await user.click(within(hint).getByRole("button", { name: "Got it" }));
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
-  });
-
-  it("does not repeat the hint once it has been shown", async () => {
-    useIssueOpeningStore.setState({ seenPeekHints: ["mention"] });
-    const user = userEvent.setup();
-    renderInPeekHost();
-    await user.hover(screen.getByText("MUL-3405"));
-
-    await screen.findByRole("button", { name: "Preview" });
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
   it("replaces the skeleton with the not-found state when the query settles with no issue", async () => {

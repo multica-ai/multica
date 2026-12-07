@@ -455,17 +455,8 @@
     "close": "プレビューを閉じる",
     "open": "プレビュー",
     "click_key": "クリック",
-    "space_key": "スペース",
     "conversation_scope": "このチャットのタスク",
-    "resize": "プレビューの幅を変更",
-    "hint": {
-      "mention_title": "その場で確認できます",
-      "mention_body": "「プレビュー」を押すと、このページのまま横に開きます。次からはタスクのメンションを [[shift]] クリックしても同じです。",
-      "card_title": "スペースでプレビュー",
-      "card_body": "タスクにマウスを重ねて [[space]] を押すと横に開きます。[[shift]] クリックでも開けます。",
-      "once": "この案内は一度だけ表示されます",
-      "dismiss": "OK"
-    }
+    "resize": "プレビューの幅を変更"
   },
   "detail": {
     "metadata_close": "メタデータを閉じる",
