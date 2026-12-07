@@ -1205,6 +1205,24 @@ export class ApiClient {
   async deleteDocFolder(id: string): Promise<void> {
     await this.fetch(`/api/doc-folders/${id}`, { method: "DELETE" });
   }
+  async reorderDocTree({
+    kind,
+    parentId,
+    orderedIds,
+  }: {
+    kind: "folder" | "doc";
+    parentId: string | null;
+    orderedIds: string[];
+  }): Promise<void> {
+    await this.fetch("/api/docs/reorder", {
+      method: "POST",
+      body: JSON.stringify({
+        kind,
+        parent_id: parentId,
+        ordered_ids: orderedIds,
+      }),
+    });
+  }
   private baseUrl: string;
   private token: string | null = null;
   private logger: Logger;

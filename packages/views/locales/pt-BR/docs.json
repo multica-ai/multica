@@ -12,7 +12,8 @@
     "cancel": "Cancelar",
     "history": "Histórico",
     "more": "Mais",
-    "copy_link": "Copiar link"
+    "copy_link": "Copiar link",
+    "open_folder": "Abrir pasta"
   },
   "errors": {
     "move": "Não foi possível mover o item",
@@ -37,7 +38,17 @@
     "more": "Mais ações para {{title}}",
     "empty": "Nenhum documento ainda",
     "new_doc_in": "Novo documento em {{title}}",
-    "empty_folder": "Pasta vazia"
+    "empty_folder": "Pasta vazia",
+    "settings": "Configurações de exibição",
+    "sort_label": "Ordem",
+    "sort_manual": "Ordem da equipe (manual)",
+    "sort_name": "Nome (A–Z)",
+    "sort_updated": "Atualizado recentemente",
+    "sort_created": "Data de criação",
+    "show_count": "Mostrar quantidade",
+    "collapse_all": "Recolher tudo",
+    "expand_all": "Expandir tudo",
+    "folder_name_placeholder": "Nome da pasta..."
   },
   "editor": {
     "placeholder": "Escreva ou digite / para ver os comandos...",

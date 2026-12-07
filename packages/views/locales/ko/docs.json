@@ -12,7 +12,8 @@
     "cancel": "취소",
     "history": "기록",
     "more": "더 보기",
-    "copy_link": "링크 복사"
+    "copy_link": "링크 복사",
+    "open_folder": "폴더 열기"
   },
   "errors": {
     "move": "항목을 이동할 수 없습니다",
@@ -37,7 +38,17 @@
     "more": "{{title}} 더 보기",
     "empty": "아직 문서가 없습니다",
     "new_doc_in": "'{{title}}'에 새 문서",
-    "empty_folder": "빈 폴더"
+    "empty_folder": "빈 폴더",
+    "settings": "표시 및 정렬 설정",
+    "sort_label": "정렬",
+    "sort_manual": "팀 순서(수동)",
+    "sort_name": "이름순 (A–Z)",
+    "sort_updated": "최근 업데이트",
+    "sort_created": "생성일",
+    "show_count": "문서 수 표시",
+    "collapse_all": "모두 접기",
+    "expand_all": "모두 펼치기",
+    "folder_name_placeholder": "폴더 이름..."
   },
   "editor": {
     "placeholder": "입력하거나 /로 명령어...",
