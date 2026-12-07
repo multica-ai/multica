@@ -85,8 +85,28 @@ type HealthResponse struct {
 	// version change on disk but hasn't restarted into it yet — it was busy at
 	// the last barrier check and will retry when idle. Omitted when empty, so
 	// older consumers see no change. Diagnostic only: nothing keys off it.
-	ReloadPendingReason string            `json:"reload_pending_reason,omitempty"`
-	Workspaces          []healthWorkspace `json:"workspaces"`
+	ReloadPendingReason string `json:"reload_pending_reason,omitempty"`
+	// Disk is the disk pressure guard's last reading of the workspaces root's
+	// filesystem. Omitted while the guard is disabled or before its first
+	// successful check.
+	Disk       *HealthDisk       `json:"disk,omitempty"`
+	Workspaces []healthWorkspace `json:"workspaces"`
+}
+
+// HealthDisk is the disk pressure guard's state in the health response. A zero
+// threshold means that level is disabled.
+type HealthDisk struct {
+	// Level is ok, low or critical. The daemon claims no tasks unless it is
+	// ok; after a low reading it stays low until free space is past the low
+	// threshold by the recovery margin.
+	Level                  string `json:"level"`
+	FreeBytes              uint64 `json:"free_bytes"`
+	TotalBytes             uint64 `json:"total_bytes"`
+	LowThresholdBytes      uint64 `json:"low_threshold_bytes"`
+	CriticalThresholdBytes uint64 `json:"critical_threshold_bytes"`
+	// StatFailed means the latest check could not read free space; the other
+	// fields hold the last successful reading.
+	StatFailed bool `json:"stat_failed,omitempty"`
 }
 
 type healthWorkspace struct {
@@ -401,6 +421,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			SkippedAgents:         d.skippedAgentsSnapshot(),
 
 			ReloadPendingReason: d.reloadPending(),
+			Disk:                d.diskGuard.health(),
 			Workspaces:          wsList,
 		}
 		if reporter, ok := d.repoCache.(interface{ Activity() repocache.Activity }); ok {

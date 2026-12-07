@@ -272,9 +272,12 @@ type Handler struct {
 	IssueStatusCatalog issuestatus.Querier
 	LivenessStore      LivenessStore
 	HeartbeatScheduler HeartbeatScheduler
-	Storage            storage.Storage
-	CFSigner           *auth.CloudFrontSigner
-	Analytics          analytics.Client
+	// runtimeDiskStatus skips storing heartbeat disk reports that have not
+	// changed; see recordRuntimeDiskStatus.
+	runtimeDiskStatus *runtimeDiskStatusCache
+	Storage           storage.Storage
+	CFSigner          *auth.CloudFrontSigner
+	Analytics         analytics.Client
 	// DaemonPendingWork pushes "heartbeat now" hints for queued
 	// heartbeat-carried requests (MUL-5444). Optional: when nil,
 	// requestDaemonPendingWork falls back to the local DaemonHub, which is the
@@ -570,6 +573,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		LocalSkillImportStore:        NewInMemoryLocalSkillImportStore(),
 		LivenessStore:                NewNoopLivenessStore(),
 		HeartbeatScheduler:           NewPassthroughHeartbeatScheduler(queries),
+		runtimeDiskStatus:            newRuntimeDiskStatusCache(),
 		Storage:                      store,
 		CFSigner:                     cfSigner,
 		Analytics:                    analyticsClient,

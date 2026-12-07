@@ -17,8 +17,7 @@ import (
 const chatArtifactSweepFile = ".gc_chat_artifacts"
 
 func (d *Daemon) idleChatArtifactEligible(meta *execenv.GCMeta) bool {
-	return !meta.LocalDirectory && d.cfg.GCArtifactTTL > 0 &&
-		!meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > d.cfg.GCArtifactTTL
+	return !meta.LocalDirectory && d.artifactRetentionElapsed(meta.CompletedAt)
 }
 
 // cleanIdleChatArtifacts runs under the env root reservation. A chat can run
