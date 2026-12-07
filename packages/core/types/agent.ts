@@ -367,6 +367,10 @@ export interface AgentTask {
   failure_reason?: TaskFailureReason | (string & {}) | "";
   /** The input comment was edited or deleted, invalidating this run. */
   cancelled_by_comment_change?: boolean;
+  /** Non-empty when this queued run was cancelled because it was switched to another agent. */
+  reassigned_to_task_id?: string;
+  /** Target agent ID when this queued run was switched to another agent. */
+  reassigned_to_agent_id?: string;
   /** Present on cancellations recorded by a backend with actor provenance. */
   cancelled_by?: TaskCancellationActor;
   created_at: string;
@@ -569,6 +573,13 @@ export interface TaskContextReceiptResponse {
   /** Null when the run has none: an older daemon, or a run that never launched. */
   receipt: ContextReceipt | null;
   recorded_at?: string;
+}
+
+export interface ReassignTaskResponse {
+  cancelled_task: AgentTask;
+  task: AgentTask;
+  coalesced: boolean;
+  assignee_updated: boolean;
 }
 
 /**

@@ -9,7 +9,10 @@ import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issu
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useCancelIssueRun, useRetryIssueRun } from "@multica/core/issues/mutations";
-import { issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { agentTaskSnapshotOptions, deriveAgentPresenceDetail } from "@multica/core/agents";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
@@ -31,6 +34,8 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
+import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
 import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun } from "./comment-runs";
@@ -207,7 +212,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
     : current?.kind === "error" ? t(($) => $.inline_run.error)
     : t(($) => $.inline_run.waiting_response);
-  const summary = task.status === "queued" ? t(($) => $.inline_run.queued)
+  const wsId = useWorkspaceId();
+  const queuedSummary = useQueuedWaitSummary(wsId, task, name);
+  const summary = task.status === "queued" ? queuedSummary
     : task.status === "dispatched" ? t(($) => $.inline_run.starting)
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
     : activitySummary;
@@ -349,6 +356,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
         </button>
         <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
+        {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
         {hasTranscript && fullLogButton}
         {stopButton}
         {(!hasReply || replacesFailureNotice) && ended && <Button
@@ -376,6 +384,55 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
 }
 
 const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waiting_local_directory"];
+
+/**
+ * Reads already-cached workspace presence / runtime / issue-task data so a
+ * queued run row can explain WHY it is waiting without issuing extra fetches.
+ */
+function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
+  const { t } = useT("issues");
+  const isQueued = task.status === "queued";
+  const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
+  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
+  const { data: snapshot } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
+  const { data: issueTasks } = useQuery({ ...issueTasksOptions(task.issue_id), enabled: false });
+
+  return useMemo(() => {
+    if (!isQueued) return t(($) => $.inline_run.queued);
+    const agent = agents?.find((a) => a.id === task.agent_id);
+    const runtime = agent ? (runtimes?.find((r) => r.id === agent.runtime_id) ?? null) : null;
+    const presence =
+      agent && snapshot
+        ? deriveAgentPresenceDetail({
+            agent,
+            runtime,
+            tasks: snapshot.filter((entry) => entry.agent_id === agent.id),
+            now: Date.now(),
+          })
+        : null;
+    const runtimeActiveCount =
+      runtime && snapshot ? (countActiveRuntimeTasks(snapshot).get(runtime.id) ?? 0) : 0;
+    const waitKind = deriveQueuedWaitKind({
+      task,
+      presence,
+      issueTasks,
+      runtime,
+      runtimeActiveCount,
+    });
+    switch (waitKind) {
+      case "offline":
+        return t(($) => $.inline_run.queued_offline, { name });
+      case "busy_same_issue":
+        return t(($) => $.inline_run.queued_busy_same_issue, { name });
+      case "runtime_full":
+        return t(($) => $.inline_run.queued_runtime_full, { name });
+      case "agent_busy":
+        return t(($) => $.inline_run.queued_agent_busy, { name });
+      default:
+        return t(($) => $.inline_run.queued);
+    }
+  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t]);
+}
 
 interface DeliveredSteer {
   id: string;
