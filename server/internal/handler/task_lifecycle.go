@@ -331,3 +331,146 @@ func (h *Handler) RetrySourceContextQuickCreate(w http.ResponseWriter, r *http.R
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
 	writeJSON(w, http.StatusAccepted, resp)
 }
+
+// ReassignTaskRequest is the body of POST /api/tasks/{taskId}/reassign.
+type ReassignTaskRequest struct {
+	AgentID string `json:"agent_id"`
+}
+
+// ReassignTaskResponse returns both the cancelled source task and the
+// replacement (or coalesced) task for the newly chosen agent.
+type ReassignTaskResponse struct {
+	CancelledTask   AgentTaskResponse `json:"cancelled_task"`
+	Task            AgentTaskResponse `json:"task"`
+	Coalesced       bool              `json:"coalesced"`
+	AssigneeUpdated bool              `json:"assignee_updated"`
+}
+
+// ReassignTaskByUser atomically switches a still-queued issue task to another
+// agent the caller is allowed to invoke.
+func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceIDStr := ctxWorkspaceID(r.Context())
+	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDStr, "workspace id")
+	if !ok {
+		return
+	}
+	taskID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "taskId"), "task id")
+	if !ok {
+		return
+	}
+
+	var req ReassignTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	targetAgentID, ok := parseUUIDOrBadRequest(w, req.AgentID, "agent_id")
+	if !ok {
+		return
+	}
+
+	source, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{
+		ID:          taskID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	if !h.requireTaskVisible(w, r, workspaceIDStr, source, http.StatusNotFound, "task not found") {
+		return
+	}
+	if !source.IssueID.Valid || source.ChatSessionID.Valid || source.AutopilotRunID.Valid || source.DocID.Valid || computeTaskKind(source) == "quick_create" {
+		writeError(w, http.StatusBadRequest, "only queued issue tasks can be reassigned")
+		return
+	}
+
+	actorType, actorID := h.resolveActor(r, userID, workspaceIDStr)
+	// Caller must be able to act on the source agent (mirrors CancelTaskByUser).
+	sourceAgent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          source.AgentID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	if !h.canAccessPrivateAgent(r.Context(), sourceAgent, actorType, actorID, workspaceIDStr) {
+		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+		return
+	}
+
+	issue, ok := h.loadIssueForUser(w, r, uuidToString(source.IssueID))
+	if !ok {
+		return
+	}
+
+	actorUserID := memberActorUserID(actorType, actorID)
+	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	canInvoke := func(agent db.Agent) bool {
+		return h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceIDStr)
+	}
+	cancelledBy := h.taskCancellationActor(r.Context(), actorType, actorID)
+
+	res, err := h.TaskService.ReassignQueuedIssueTask(
+		r.Context(),
+		issue,
+		source.ID,
+		targetAgentID,
+		actorUserID,
+		cancelledBy,
+		canInvoke,
+	)
+	switch {
+	case errors.Is(err, service.ErrTaskNoLongerQueued):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":  "task_no_longer_queued",
+			"error": err.Error(),
+		})
+		return
+	case errors.Is(err, service.ErrReassignTargetPendingSlotTaken):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":  "target_already_pending",
+			"error": err.Error(),
+		})
+		return
+	case errors.Is(err, service.ErrRerunInvokeNotAllowed):
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	case errors.Is(err, service.ErrIssueInTriage):
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonIssueInTriage)
+		return
+	case errors.Is(err, service.ErrProjectAccessDenied):
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+		return
+	case errors.Is(err, service.ErrReassignSameAgent),
+		errors.Is(err, service.ErrReassignUnsupportedTask),
+		errors.Is(err, service.ErrReassignTargetUnavailable):
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		slog.Warn("queued task reassign failed", "task_id", uuidToString(source.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "reassign queued task failed")
+		return
+	}
+
+	if res.AssigneeUpdated && res.UpdatedIssue != nil {
+		h.publishIssueSnapshots(r.Context(), []db.Issue{*res.UpdatedIssue}, actorType, actorID)
+	}
+	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceIDStr, uuidToString(issue.ID), actorType, actorID)
+
+	cancelledResp := taskToResponse(res.CancelledTask, workspaceIDStr)
+	newResp := taskToResponse(res.Task, workspaceIDStr)
+	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{cancelledResp.Attribution, newResp.Attribution})
+
+	writeJSON(w, http.StatusOK, ReassignTaskResponse{
+		CancelledTask:   cancelledResp,
+		Task:            newResp,
+		Coalesced:       res.Coalesced,
+		AssigneeUpdated: res.AssigneeUpdated,
+	})
+}

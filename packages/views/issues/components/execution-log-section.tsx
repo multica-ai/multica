@@ -35,6 +35,7 @@ import {
   summarizeTaskUsageAcross,
 } from "../../runtimes/utils";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { IssueRunsDialog } from "./issue-runs-dialog";
 import { buildRunTimeline } from "./issue-run-timeline";
 import { canRetryRun, RetryRunButton } from "./retry-run-button";
@@ -447,6 +448,9 @@ export function ActiveTaskRow({
             onOpenChange={onTranscriptOpenChange}
           />
         )}
+        {task.status === "queued" && (
+          <SwitchQueuedAgentPicker task={task} issueId={issueId} variant="icon" />
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -532,11 +536,17 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   // A failed run always explains itself. A cancelled one only when the SERVER
   // cancelled it for a persisted reason (worktree claim gate, preserved-work
   // delivery). Actor provenance is rendered independently below.
+  const reassignedLabel =
+    task.status === "cancelled" && task.reassigned_to_agent_id
+      ? t(($) => $.inline_run.reassigned_to_agent, {
+          name: getActorName("agent", task.reassigned_to_agent_id),
+        })
+      : null;
   const failureLabel =
     task.status === "failed"
       ? failureReasonLabel(task.failure_reason, tAgents)
-      : cancelReasonLabel(task, tAgents);
-  const cancellationLabel = cancellationActorLabel(task, tAgents);
+      : reassignedLabel ?? cancelReasonLabel(task, tAgents);
+  const cancellationLabel = reassignedLabel ? null : cancellationActorLabel(task, tAgents);
   // Hovering the status mark reveals the localized reason, never the raw
   // `task.error`. That field is operator-facing English prose the daemon and
   // server write for classification and logs (#7411) — pasting it into a

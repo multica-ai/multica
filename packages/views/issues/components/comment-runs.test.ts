@@ -248,6 +248,22 @@ describe("groupCommentRuns", () => {
     expect(buildCommentRunView([run], [reply]).standaloneRuns).toHaveLength(1);
     expect(buildCommentRunView([run], []).standaloneRuns).toEqual([]);
   });
+
+  it("hides an unstarted queued run that was switched to another agent", () => {
+    const cancelled = task("old", {
+      status: "cancelled",
+      trigger_comment_id: "root",
+      reassigned_to_task_id: "new",
+      reassigned_to_agent_id: "codex",
+    });
+    const replacement = task("new", {
+      agent_id: "codex",
+      status: "queued",
+      trigger_comment_id: "root",
+    });
+    const view = buildCommentRunView([cancelled, replacement], [comment("root")]);
+    expect(view.runs.get("root")?.map((run) => run.task.id)).toEqual(["new"]);
+  });
   it("keeps merged runs after their latest delivered input, including nested replies", () => {
     const timeline = [comment("root"), comment("reply", { parent_id: "root" }), comment("nested", { parent_id: "reply" })];
     const run = task("run", { trigger_comment_id: "nested", coalesced_comment_ids: ["root", "reply"], delivered_comment_ids: ["root", "reply", "nested"] });
