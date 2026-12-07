@@ -147,6 +147,7 @@ Quando `S3_BUCKET` não está definida, o Multica usa o disco local.
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `S3_BUCKET` | vazio | Nome do bucket; não use o hostname completo |
+| `S3_KEY_PREFIX` | `""` | Namespace de todos os objetos; vazio mantém as chaves na raiz do bucket |
 | `S3_REGION` | `us-west-2` | Região onde o bucket está localizado |
 | `AWS_ACCESS_KEY_ID` | cadeia padrão de credenciais do SDK | Chave de acesso estática |
 | `AWS_SECRET_ACCESS_KEY` | cadeia padrão de credenciais do SDK | Chave secreta estática |
@@ -158,6 +159,23 @@ Quando `S3_BUCKET` não está definida, o Multica usa o disco local.
 Quando `AWS_ENDPOINT_URL` aponta para o Google Cloud Storage, `Accept-Encoding` é automaticamente excluído da assinatura da requisição.
 
 Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por exemplo — não for acessível pelo navegador.
+
+### Prefixo em bucket compartilhado
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+As barras iniciais e finais são normalizadas; prefixos aninhados são aceitos. Uploads S3, leituras, prévias, URLs assinadas e limpeza de workspaces ficam nesse namespace. O armazenamento local não muda. Restrinja as credenciais ao prefixo e mantenha `ATTACHMENT_DOWNLOAD_MODE=proxy` para endpoints internos.
+
+As chaves preservam o prefixo literal; as URLs codificam os caracteres reservados. Um segmento `.` ou `..` no prefixo impede a inicialização da API.
+
+1. Pare todas as réplicas da API e workers do Multica e faça backup do banco e dos objetos antes de alterar a configuração.
+2. Copie todos os objetos do Multica preservando a chave relativa: `workspaces/<id>/file` vira `multica-platform/workspaces/<id>/file`. A migração precisa de credenciais que possam ler as chaves antigas.
+3. Atualize as URLs persistidas com um mapeamento exato de URL antiga para nova: metadados de anexos, miniaturas e avatares, além de links diretos no conteúdo e histórico. Preserve IDs de anexos, links `/api/attachments/...` e valores lógicos `storage_key` / `pending_object_keys`. Objetos e referências não são migrados automaticamente.
+4. Ative o prefixo, reinicie e confira uploads, avatares, prévias e downloads. Teste a limpeza em um workspace descartável sem alterar outros namespaces. Guarde os objetos antigos e o backup até concluir a verificação. Ativar o prefixo antes de migrar as referências torna os objetos existentes inacessíveis.
 
 ### Disco local
 

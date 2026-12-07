@@ -147,6 +147,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `S3_BUCKET` | 空 | Bucket 名称，不要填写完整 hostname |
+| `S3_KEY_PREFIX` | `""` | 所有对象的公共前缀；留空时保持 bucket 根目录布局 |
 | `S3_REGION` | `us-west-2` | Bucket 所在区域 |
 | `AWS_ACCESS_KEY_ID` | SDK 默认凭据链 | 静态 access key |
 | `AWS_SECRET_ACCESS_KEY` | SDK 默认凭据链 | 静态 secret key |
@@ -158,6 +159,23 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 当 `AWS_ENDPOINT_URL` 指向 Google Cloud Storage 时，会自动将 `Accept-Encoding` 排除在请求签名之外。
 
 内网 MinIO 等 endpoint 无法被浏览器直接访问时，使用 `ATTACHMENT_DOWNLOAD_MODE=proxy`。
+
+### 共享 bucket 前缀
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+会规范化开头和结尾的斜杠，并支持多级前缀。S3 上传、读取、预览、签名 URL 和工作区清理都在此前缀内进行，不影响本地存储。请使用仅允许访问此前缀的凭据；内部 endpoint 继续使用 `ATTACHMENT_DOWNLOAD_MODE=proxy`。
+
+对象 key 保留前缀原文，URL 会对保留字符进行百分号编码。前缀包含独立的 `.` 或 `..` 路径段时，API 会拒绝启动。
+
+1. 修改配置前先停止所有 Multica API 副本和 worker，再备份数据库和对象。
+2. 保持相对 key，将全部现有 Multica 对象复制到前缀下：`workspaces/<id>/file` 变为 `multica-platform/workspaces/<id>/file`。迁移需要能读取旧 key 的凭据。
+3. 按精确的旧 URL 到新 URL 映射更新持久化引用，包括附件、缩略图和头像元数据，以及正文和历史中的直接存储链接。保留附件 ID、`/api/attachments/...` 链接和逻辑 `storage_key` / `pending_object_keys` 值。系统不会自动迁移对象或引用。
+4. 启用前缀、重启并验证上传、头像、预览和下载。用临时工作区测试清理，确保其他命名空间不受影响。验证完成前保留旧对象和数据库备份。未迁移引用就启用前缀会使现有对象无法访问。
 
 ### 本地磁盘
 

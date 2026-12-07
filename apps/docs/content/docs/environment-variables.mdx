@@ -147,6 +147,7 @@ When `S3_BUCKET` is unset, Multica uses local disk.
 | Variable | Default | Description |
 |---|---|---|
 | `S3_BUCKET` | empty | Bucket name; do not use the full hostname |
+| `S3_KEY_PREFIX` | `""` | Optional namespace for every object; empty keeps the bucket-root layout |
 | `S3_REGION` | `us-west-2` | Region the bucket lives in |
 | `AWS_ACCESS_KEY_ID` | SDK default credential chain | Static access key |
 | `AWS_SECRET_ACCESS_KEY` | SDK default credential chain | Static secret key |
@@ -158,6 +159,23 @@ When `S3_BUCKET` is unset, Multica uses local disk.
 When `AWS_ENDPOINT_URL` points to Google Cloud Storage, `Accept-Encoding` is automatically excluded from request signing.
 
 Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, for example — is not reachable from the browser.
+
+### Shared bucket prefix
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+Leading and trailing slashes are normalized; nested prefixes are supported. All S3 uploads, reads, previews, signed URLs and workspace cleanup stay inside this namespace. Local disk storage is unaffected. Use credentials restricted to this prefix; keep `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint is internal.
+
+Object keys retain the literal prefix; URLs percent-encode reserved characters. A prefix containing a standalone `.` or `..` path segment stops API startup.
+
+1. Stop all Multica API replicas and workers, then back up the database and objects before changing this setting.
+2. Copy every existing Multica object below the prefix, preserving its relative key: `workspaces/<id>/file` becomes `multica-platform/workspaces/<id>/file`. This copy needs migration credentials that can read the old keys.
+3. Rewrite persisted object URLs using an exact old-URL to new-URL mapping, including attachment/thumbnail/avatar metadata and any direct storage links in content or history. Keep attachment IDs, stable `/api/attachments/...` links and logical `storage_key` / `pending_object_keys` values unchanged. There is no automatic object or reference migration.
+4. Enable the prefix, restart, and verify uploads, avatars, previews and downloads. Test workspace cleanup on a disposable workspace; other namespaces must remain intact. Retain the old objects and database backup until verification is complete. Enabling the prefix before migrating references makes existing objects inaccessible.
 
 ### Local disk
 

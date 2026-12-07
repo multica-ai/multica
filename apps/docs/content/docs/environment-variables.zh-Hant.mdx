@@ -143,6 +143,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `S3_BUCKET` | 空 | Bucket 名稱，不要填寫完整 hostname |
+| `S3_KEY_PREFIX` | `""` | 所有物件的共用前綴；留空時保留 bucket 根目錄配置 |
 | `S3_REGION` | `us-west-2` | Bucket 所在區域 |
 | `AWS_ACCESS_KEY_ID` | SDK 預設憑據鏈 | 靜態 access key |
 | `AWS_SECRET_ACCESS_KEY` | SDK 預設憑據鏈 | 靜態 secret key |
@@ -154,6 +155,23 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 當 `AWS_ENDPOINT_URL` 指向 Google Cloud Storage 時，會自動將 `Accept-Encoding` 排除在請求籤名之外。
 
 內網 MinIO 等 endpoint 無法被瀏覽器直接訪問時，使用 `ATTACHMENT_DOWNLOAD_MODE=proxy`。
+
+### 共用 bucket 前綴
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+會正規化開頭與結尾的斜線，並支援多層前綴。S3 上傳、讀取、預覽、簽署 URL 與工作區清理皆在此前綴內進行，不影響本機儲存。請使用僅允許存取此前綴的憑證；內部 endpoint 請保留 `ATTACHMENT_DOWNLOAD_MODE=proxy`。
+
+物件 key 保留前綴原文，URL 會對保留字元進行百分比編碼。前綴包含獨立的 `.` 或 `..` 路徑區段時，API 會拒絕啟動。
+
+1. 變更設定前先停止所有 Multica API 副本與 worker，再備份資料庫與物件。
+2. 保留相對 key，將所有現有 Multica 物件複製至前綴下：`workspaces/<id>/file` 變為 `multica-platform/workspaces/<id>/file`。移轉需要能讀取舊 key 的憑證。
+3. 依精確的舊 URL 至新 URL 對照更新持久化參照，包括附件、縮圖與頭像中繼資料，以及內容與歷史中的直接儲存連結。保留附件 ID、`/api/attachments/...` 連結與邏輯 `storage_key` / `pending_object_keys` 值。系統不會自動移轉物件或參照。
+4. 啟用前綴、重新啟動並驗證上傳、頭像、預覽與下載。以臨時工作區測試清理，確保其他命名空間不受影響。驗證完成前請保留舊物件與資料庫備份。若在移轉參照前啟用前綴，既有物件將無法存取。
 
 ### 本地磁碟
 
