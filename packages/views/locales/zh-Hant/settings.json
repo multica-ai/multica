@@ -1349,7 +1349,6 @@
     "deleted_agent": "已刪除的 AI 代理",
     "loading": "載入中…",
     "empty_title": "尚未連線機器人",
-    "identity_label": "已關聯的 Staff ID：{{identity}}",
     "disconnect": "斷開連線",
     "disconnecting": "正在斷開…",
     "disconnect_confirm_title": "斷開此釘釘機器人？",

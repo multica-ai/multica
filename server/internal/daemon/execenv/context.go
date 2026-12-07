@@ -975,12 +975,6 @@ func writeSkillFilesTracked(skillsDir string, skills []SkillContextForEnv, manif
 	return err
 }
 
-// writeSkillFilesWithNames returns the allocated invocation names in input
-// order, including suffixes needed to preserve user-owned skill directories.
-func writeSkillFilesWithNames(skillsDir string, skills []SkillContextForEnv, manifest *sidecarManifest) ([]string, error) {
-	return writeSkillFilesWithNamesTracked(skillsDir, skills, manifest, nil)
-}
-
 // writeSkillFilesWithNamesTracked additionally records, when installed is
 // non-nil, each successful write's absolute directory by skill ID, so
 // explicit invocation never has to repeat the allocator.
