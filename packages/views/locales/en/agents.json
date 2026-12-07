@@ -174,7 +174,9 @@
     "rename_title": "Rename agent",
     "rename_required": "Name is required",
     "description_placeholder": "What does this agent do?",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "section_fallback": "Fallback runtimes",
+    "fallback_description": "Automatically fall back in priority order when the primary runtime or model is offline or fails."
   },
   "overview": {
     "attention_queued_one": "{{count}} run is queued while the runtime is unavailable.",
@@ -1108,5 +1110,23 @@
   "lifecycle": {
     "danger_zone": "Danger zone",
     "restore_label": "Restore agent"
+  },
+  "fallback": {
+    "add": "Add fallback",
+    "empty": "No fallback runtimes configured. Runs fail if the primary runtime or model is unavailable.",
+    "max_reached": "Up to {{max}} fallback runtimes",
+    "priority_label": "Fallback #{{index}}",
+    "runtime_label": "Runtime",
+    "model_label": "Model",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "remove": "Remove fallback",
+    "duplicate_error": "Duplicate configuration or matches the primary runtime.",
+    "status_online": "Online",
+    "status_offline": "Offline",
+    "badge_label": "Fallback #{{index}}",
+    "reason_primary_unavailable": "Primary runtime unavailable",
+    "reason_primary_cooling_down": "Primary cooling down after error",
+    "tooltip_switched": "Switched automatically: {{reason}}"
   }
 }

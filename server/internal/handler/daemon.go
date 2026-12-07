@@ -2691,7 +2691,7 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID {
+		if !service.AgentPermitsRuntime(agent, task.RuntimeID) {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
@@ -3246,7 +3246,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID {
+	if !service.AgentPermitsRuntime(agent, task.RuntimeID) {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3389,6 +3389,24 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if rc := bytes.TrimSpace(agent.RuntimeConfig); len(rc) > 0 && !bytes.Equal(rc, []byte("{}")) && !bytes.Equal(rc, []byte("null")) {
 		runtimeConfig = json.RawMessage(agent.RuntimeConfig)
 	}
+	effectiveModel := agent.Model.String
+	effectiveThinking := agent.ThinkingLevel.String
+	effectiveServiceTier := agent.ServiceTier.String
+	if task.FallbackIndex > 0 {
+		effectiveModel = task.Model.String
+		effectiveThinking = task.ThinkingLevel.String
+		effectiveServiceTier = task.ServiceTier.String
+	} else {
+		if task.Model.Valid && task.Model.String != "" {
+			effectiveModel = task.Model.String
+		}
+		if task.ThinkingLevel.Valid && task.ThinkingLevel.String != "" {
+			effectiveThinking = task.ThinkingLevel.String
+		}
+		if task.ServiceTier.Valid && task.ServiceTier.String != "" {
+			effectiveServiceTier = task.ServiceTier.String
+		}
+	}
 	resp.Agent = &TaskAgentData{
 		ID:                    uuidToString(agent.ID),
 		Name:                  agent.Name,
@@ -3396,9 +3414,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		CustomEnv:             customEnv,
 		CustomArgs:            customArgs,
 		McpConfig:             mcpConfig,
-		Model:                 agent.Model.String,
-		ThinkingLevel:         agent.ThinkingLevel.String,
-		ServiceTier:           agent.ServiceTier.String,
+		Model:                 effectiveModel,
+		ThinkingLevel:         effectiveThinking,
+		ServiceTier:           effectiveServiceTier,
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
 	}
@@ -3406,7 +3424,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// It applies to every claim until changed or cleared; later edits do not
 	// affect payloads already delivered to the daemon.
 	if runtime.Provider == "openclaw" {
-		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
+		if task.FallbackIndex > 0 {
+			resp.ModelOverride = task.Model.String
+		} else {
+			resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
+		}
 	}
 	// System agents carry a product-owned instruction layer that ships with
 	// this binary instead of being copied into their row at creation. That
