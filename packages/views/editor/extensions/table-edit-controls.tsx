@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEditorState, type Editor } from "@tiptap/react";
+import type { Editor } from "@tiptap/react";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   ArrowDown,
   ArrowLeft,
@@ -20,147 +21,170 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useT } from "../../i18n";
-import { DeferredTooltip } from "../../common/deferred-tooltip";
+import type { RichTableActionTarget } from "../../rich-content/rich-table";
 
 const triggerClass =
-  "flex h-6 items-center justify-center gap-0.5 rounded-sm px-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
-
-// Keep the editor selection without asking ProseMirror to scroll it into view.
-// A NodeView toolbar is already visible; scrolling would also make the commands
-// depend on layout APIs that are absent in the test DOM.
-function commandChain(editor: Editor) {
-  return editor.chain().focus(undefined, { scrollIntoView: false });
-}
+  "flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-border bg-background px-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function TableActionMenu({
   label,
   icon,
-  disabled,
+  align = "start",
+  onOpenChange,
   children,
 }: {
   label: string;
   icon: ReactNode;
-  disabled: boolean;
+  align?: "start" | "end";
+  onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) {
   return (
-    <DropdownMenu>
-      <DeferredTooltip
-        content={label}
-        openOnFocus
-        trigger={
-          <DropdownMenuTrigger
-            disabled={disabled}
-            onMouseDown={(event) => event.preventDefault()}
-            render={<button type="button" className={triggerClass} aria-label={label} />}
-          >
-            {icon}
-            <ChevronDown className="size-3" />
-          </DropdownMenuTrigger>
-        }
-      />
-      <DropdownMenuContent align="end" side="bottom" className="w-48">
+    <DropdownMenu onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger
+        onMouseDown={(event) => event.preventDefault()}
+        render={<button type="button" className={triggerClass} aria-label={label} title={label} />}
+      >
+        {icon}
+        <ChevronDown className="size-3" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={align} side="bottom" className="w-48">
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-export function TableEditControls({
+/** The cursor inside one specific table cell, rather than the editor's previous selection. */
+function cellCursorPosition(
+  node: ProseMirrorNode,
+  getPos: () => number | undefined,
+  rowIndex: number,
+  columnIndex: number,
+): number | null {
+  const tableStart = getPos();
+  const row = node.child(rowIndex);
+  if (tableStart == null || row.childCount === 0) return null;
+
+  let rowOffset = 0;
+  for (let index = 0; index < rowIndex; index++) rowOffset += node.child(index).nodeSize;
+
+  const cellIndex = Math.min(columnIndex, row.childCount - 1);
+  const cell = row.child(cellIndex);
+  let cellOffset = 0;
+  for (let index = 0; index < cellIndex; index++) cellOffset += row.child(index).nodeSize;
+
+  const cellStart = tableStart + 1 + rowOffset + 1 + cellOffset;
+  return Math.min(cellStart + 2, cellStart + cell.nodeSize - 2);
+}
+
+export function TableRowActions({
   editor,
+  node,
   getPos,
-  nodeSize,
+  target,
+  onOpenChange,
 }: {
   editor: Editor;
+  node: ProseMirrorNode;
   getPos: () => number | undefined;
-  nodeSize: number;
+  target: RichTableActionTarget;
+  onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useT("editor");
-  const selectionInTable = useEditorState({
-    editor,
-    selector: ({ editor: current }) => {
-      const start = getPos();
-      if (start == null) return false;
-      const { from, to, $from, $to } = current.state.selection;
-      const endpointInCell = (resolved: typeof $from) => {
-        for (let depth = resolved.depth; depth > 0; depth--) {
-          const name = resolved.node(depth).type.name;
-          if (name === "tableCell" || name === "tableHeader") return true;
-          if (name === "table") return false;
-        }
-        return false;
-      };
-      return from >= start && to <= start + nodeSize && endpointInCell($from) && endpointInCell($to);
-    },
-  });
-
-  const canAddRowBefore = selectionInTable && editor.can().addRowBefore();
-  const canAddRowAfter = selectionInTable && editor.can().addRowAfter();
-  const canDeleteRow = selectionInTable && editor.can().deleteRow();
-  const canAddColumnBefore = selectionInTable && editor.can().addColumnBefore();
-  const canAddColumnAfter = selectionInTable && editor.can().addColumnAfter();
-  const canDeleteColumn = selectionInTable && editor.can().deleteColumn();
+  const position = cellCursorPosition(node, getPos, target.rowIndex, target.columnIndex);
+  if (position == null) return null;
+  const label = `${t(($) => $.table.row_actions)} ${target.rowIndex + 1}`;
+  const canDelete = node.childCount > 1;
 
   return (
-    <>
-      <TableActionMenu
-        label={t(($) => $.table.row_actions)}
-        icon={<Rows3 className="size-3.5" />}
-        disabled={!selectionInTable}
+    <TableActionMenu
+      label={label}
+      icon={<Rows3 className="size-3.5" />}
+      onOpenChange={onOpenChange}
+    >
+      <DropdownMenuItem
+        onClick={() =>
+          editor.chain().focus(position, { scrollIntoView: false }).addRowBefore().run()
+        }
       >
-        <DropdownMenuItem
-          disabled={!canAddRowBefore}
-          onClick={() => commandChain(editor).addRowBefore().run()}
-        >
-          <ArrowUp className="size-3.5" />
-          {t(($) => $.table.insert_row_above)}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={!canAddRowAfter}
-          onClick={() => commandChain(editor).addRowAfter().run()}
-        >
-          <ArrowDown className="size-3.5" />
-          {t(($) => $.table.insert_row_below)}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={!canDeleteRow}
-          onClick={() => commandChain(editor).deleteRow().run()}
-        >
-          <Trash2 className="size-3.5" />
-          {t(($) => $.table.delete_row)}
-        </DropdownMenuItem>
-      </TableActionMenu>
-      <TableActionMenu
-        label={t(($) => $.table.column_actions)}
-        icon={<Columns3 className="size-3.5" />}
-        disabled={!selectionInTable}
+        <ArrowUp className="size-3.5" />
+        {t(($) => $.table.insert_row_above)}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={() =>
+          editor.chain().focus(position, { scrollIntoView: false }).addRowAfter().run()
+        }
       >
-        <DropdownMenuItem
-          disabled={!canAddColumnBefore}
-          onClick={() => commandChain(editor).addColumnBefore().run()}
-        >
-          <ArrowLeft className="size-3.5" />
-          {t(($) => $.table.insert_column_left)}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={!canAddColumnAfter}
-          onClick={() => commandChain(editor).addColumnAfter().run()}
-        >
-          <ArrowRight className="size-3.5" />
-          {t(($) => $.table.insert_column_right)}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={!canDeleteColumn}
-          onClick={() => commandChain(editor).deleteColumn().run()}
-        >
-          <Trash2 className="size-3.5" />
-          {t(($) => $.table.delete_column)}
-        </DropdownMenuItem>
-      </TableActionMenu>
-    </>
+        <ArrowDown className="size-3.5" />
+        {t(($) => $.table.insert_row_below)}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        variant="destructive"
+        disabled={!canDelete}
+        onClick={() => editor.chain().focus(position, { scrollIntoView: false }).deleteRow().run()}
+      >
+        <Trash2 className="size-3.5" />
+        {t(($) => $.table.delete_row)}
+      </DropdownMenuItem>
+    </TableActionMenu>
+  );
+}
+
+export function TableColumnActions({
+  editor,
+  node,
+  getPos,
+  target,
+  onOpenChange,
+}: {
+  editor: Editor;
+  node: ProseMirrorNode;
+  getPos: () => number | undefined;
+  target: RichTableActionTarget;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useT("editor");
+  const position = cellCursorPosition(node, getPos, target.rowIndex, target.columnIndex);
+  if (position == null) return null;
+  const label = `${t(($) => $.table.column_actions)} ${target.columnIndex + 1}`;
+  const canDelete = (node.firstChild?.childCount ?? 0) > 1;
+
+  return (
+    <TableActionMenu
+      label={label}
+      icon={<Columns3 className="size-3.5" />}
+      align="end"
+      onOpenChange={onOpenChange}
+    >
+      <DropdownMenuItem
+        onClick={() =>
+          editor.chain().focus(position, { scrollIntoView: false }).addColumnBefore().run()
+        }
+      >
+        <ArrowLeft className="size-3.5" />
+        {t(($) => $.table.insert_column_left)}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={() =>
+          editor.chain().focus(position, { scrollIntoView: false }).addColumnAfter().run()
+        }
+      >
+        <ArrowRight className="size-3.5" />
+        {t(($) => $.table.insert_column_right)}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        variant="destructive"
+        disabled={!canDelete}
+        onClick={() =>
+          editor.chain().focus(position, { scrollIntoView: false }).deleteColumn().run()
+        }
+      >
+        <Trash2 className="size-3.5" />
+        {t(($) => $.table.delete_column)}
+      </DropdownMenuItem>
+    </TableActionMenu>
   );
 }

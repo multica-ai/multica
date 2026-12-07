@@ -172,17 +172,71 @@ export interface RichTableFrameProps {
   model: RichTableModel;
   /** The table's Markdown, read when it is copied. */
   getMarkdown: () => string;
-  /** Editor-only controls rendered before the shared table actions. */
-  editActions?: ReactNode;
+  /** Editor-only actions anchored to the hovered row. */
+  rowAction?: (target: RichTableActionTarget, options: RichTableActionOptions) => ReactNode;
+  /** Editor-only actions anchored to the hovered column's header. */
+  columnAction?: (target: RichTableActionTarget, options: RichTableActionOptions) => ReactNode;
   /** Receives the `<table>`, for rows rendered outside React. */
   tableRef?: (table: HTMLTableElement | null) => void;
   children?: ReactNode;
 }
 
+export interface RichTableActionOptions {
+  onOpenChange: (open: boolean) => void;
+}
+
+export interface RichTableActionTarget {
+  rowIndex: number;
+  columnIndex: number;
+  rowTop: number;
+  rowLeft: number;
+  columnTop: number;
+  columnLeft: number;
+}
+
+function measureActionTarget(
+  root: HTMLElement,
+  table: HTMLTableElement,
+  cell: HTMLTableCellElement,
+): RichTableActionTarget | null {
+  const row = cell.parentElement;
+  if (!(row instanceof HTMLTableRowElement) || !table.contains(row)) return null;
+  const rowIndex = Array.from(table.rows).indexOf(row);
+  const columnIndex = cell.cellIndex;
+  const header = table.rows[0]?.cells[columnIndex];
+  if (rowIndex < 0 || columnIndex < 0 || !header) return null;
+
+  const rootRect = root.getBoundingClientRect();
+  const tableRect = table.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  return {
+    rowIndex,
+    columnIndex,
+    rowTop: rowRect.top - rootRect.top + rowRect.height / 2,
+    rowLeft: tableRect.left - rootRect.left - 32,
+    columnTop: headerRect.top - rootRect.top + 4,
+    columnLeft: headerRect.right - rootRect.left - 32,
+  };
+}
+
+function sameActionTarget(a: RichTableActionTarget | null, b: RichTableActionTarget): boolean {
+  return (
+    a !== null &&
+    a.rowIndex === b.rowIndex &&
+    a.columnIndex === b.columnIndex &&
+    a.rowTop === b.rowTop &&
+    a.rowLeft === b.rowLeft &&
+    a.columnTop === b.columnTop &&
+    a.columnLeft === b.columnLeft
+  );
+}
+
 export function RichTableFrame({
   model,
   getMarkdown,
-  editActions,
+  rowAction,
+  columnAction,
   tableRef: onTable,
   children,
 }: RichTableFrameProps) {
@@ -194,8 +248,12 @@ export function RichTableFrame({
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const [actionTarget, setActionTarget] = useState<RichTableActionTarget | null>(null);
+  const [actionsVisible, setActionsVisible] = useState(false);
+  const [openAction, setOpenAction] = useState<"row" | "column" | null>(null);
   const setTable = useCallback(
     (table: HTMLTableElement | null) => {
       tableRef.current = table;
@@ -400,8 +458,31 @@ export function RichTableFrame({
   const toolbarButton =
     "flex h-6 items-center justify-center gap-1 rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+  const syncActionTarget = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const root = rootRef.current;
+    const table = tableRef.current;
+    const cell = (event.target as Element).closest<HTMLTableCellElement>("th, td");
+    if (!root || !table || !cell || !table.contains(cell)) return;
+    const next = measureActionTarget(root, table, cell);
+    if (!next) return;
+    setActionTarget((previous) => (sameActionTarget(previous, next) ? previous : next));
+    setActionsVisible(true);
+  };
+  const setRowMenuOpen = (open: boolean) => {
+    setOpenAction((current) => (open ? "row" : current === "row" ? null : current));
+  };
+  const setColumnMenuOpen = (open: boolean) => {
+    setOpenAction((current) => (open ? "column" : current === "column" ? null : current));
+  };
+
   return (
-    <div className="rich-table group/table relative" data-resized={resized ? "" : undefined}>
+    <div
+      ref={rootRef}
+      className="rich-table group/table relative"
+      data-resized={resized ? "" : undefined}
+      onPointerMove={rowAction || columnAction ? syncActionTarget : undefined}
+      onPointerLeave={rowAction || columnAction ? () => setActionsVisible(false) : undefined}
+    >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
           would make the space above the table taller than the space below. */}
@@ -409,7 +490,6 @@ export function RichTableFrame({
         {...chrome}
         className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
       >
-        {editActions}
         {resized && (
           <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
             <RotateCcw className="size-3.5" />
@@ -498,6 +578,32 @@ export function RichTableFrame({
           />
         )}
       </div>
+      {rowAction && actionTarget && (
+        <div
+          {...chrome}
+          className={cn(
+            "absolute z-20 -translate-y-1/2 transition-opacity",
+            actionsVisible || openAction === "row" ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+          style={{ left: actionTarget.rowLeft, top: actionTarget.rowTop }}
+        >
+          {rowAction(actionTarget, { onOpenChange: setRowMenuOpen })}
+        </div>
+      )}
+      {columnAction && actionTarget && (
+        <div
+          {...chrome}
+          className={cn(
+            "absolute z-20 transition-opacity",
+            actionsVisible || openAction === "column"
+              ? "opacity-100"
+              : "pointer-events-none opacity-0",
+          )}
+          style={{ left: actionTarget.columnLeft, top: actionTarget.columnTop }}
+        >
+          {columnAction(actionTarget, { onOpenChange: setColumnMenuOpen })}
+        </div>
+      )}
       {expanded && (
         <RichTableDialog model={model} open={expanded} onOpenChange={setExpanded} getMarkdown={getMarkdown} />
       )}

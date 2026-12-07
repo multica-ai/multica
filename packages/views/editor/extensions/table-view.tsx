@@ -13,7 +13,7 @@ import { RichContent } from "../../rich-content/rich-content";
 import { RichTableFrame } from "../../rich-content/rich-table";
 import type { RichTableModel } from "../../rich-content/rich-table-model";
 import { BaseMentionExtension, mentionText } from "./mention-extension";
-import { TableEditControls } from "./table-edit-controls";
+import { TableColumnActions, TableRowActions } from "./table-edit-controls";
 
 function serialize(editor: Editor, content: ProseMirrorNode[]): string {
   return (
@@ -77,7 +77,24 @@ export function TableView({ node, editor, getPos }: NodeViewProps) {
       <RichTableFrame
         model={model}
         getMarkdown={() => serialize(editor, [node])}
-        editActions={<TableEditControls editor={editor} getPos={getPos} nodeSize={node.nodeSize} />}
+        rowAction={(target, { onOpenChange }) => (
+          <TableRowActions
+            editor={editor}
+            node={node}
+            getPos={getPos}
+            target={target}
+            onOpenChange={onOpenChange}
+          />
+        )}
+        columnAction={(target, { onOpenChange }) => (
+          <TableColumnActions
+            editor={editor}
+            node={node}
+            getPos={getPos}
+            target={target}
+            onOpenChange={onOpenChange}
+          />
+        )}
         tableRef={nodeViewContentRef}
       />
     </NodeViewWrapper>
