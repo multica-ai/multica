@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Table2, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,97 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.2",
+    date: "2026-12-07",
+    highlights: [
+      {
+        id: "pinned-comments",
+        icon: Pin,
+        hero: PINNED_COMMENTS_HERO,
+        copy: {
+          en: {
+            title: "Pin the comments that matter",
+            body: "Open a comment's ⋯ menu or right-click it, then choose Pin to top. Up to three pinned comments sit at the top of Activity; click one to jump to it. Agents read them first.",
+          },
+          "zh-Hans": {
+            title: "置顶关键评论",
+            body: "在评论的 ⋯ 菜单或右键菜单中选择「置顶」。每个任务最多置顶三条，显示在「动态」顶部，点击即可跳到原评论。智能体也会先读这些评论。",
+          },
+          "zh-Hant": {
+            title: "置頂關鍵留言",
+            body: "在留言的 ⋯ 選單或右鍵選單中選擇「置頂」。每個任務最多置頂三則，顯示在「動態」頂部，點選即可跳到原留言。AI 代理也會先讀這些留言。",
+          },
+          ja: {
+            title: "大事なコメントをピン留め",
+            body: "コメントの ⋯ メニューか右クリックで「ピン留め」を選びます。1 つのタスクで最大 3 件が「アクティビティ」の上部に並び、クリックすると元のコメントに移動します。エージェントもまずピン留めされたコメントを読みます。",
+          },
+          ko: {
+            title: "중요한 댓글 고정하기",
+            body: "댓글의 ⋯ 메뉴나 오른쪽 클릭 메뉴에서 '상단에 고정'을 고르세요. 태스크마다 최대 3개가 '활동' 맨 위에 표시되고, 누르면 원래 댓글로 이동합니다. 에이전트도 고정된 댓글을 먼저 읽습니다.",
+          },
+          fr: {
+            title: "Épinglez les commentaires importants",
+            body: "Dans le menu ⋯ d'un commentaire ou d'un clic droit, choisissez Épingler en haut. Jusqu'à trois commentaires s'affichent en haut d'Activité ; cliquez sur l'un d'eux pour y aller. Les agents les lisent en premier.",
+          },
+          es: {
+            title: "Fija los comentarios importantes",
+            body: "En el menú ⋯ de un comentario o con clic derecho, elige Fijar arriba. Hasta tres comentarios quedan al principio de Actividad; haz clic en uno para ir a él. Los agentes los leen primero.",
+          },
+          ru: {
+            title: "Закрепляйте важные комментарии",
+            body: "В меню ⋯ комментария или по правому клику выберите «Закрепить наверху». До трёх комментариев показываются вверху раздела «Активность»; нажмите на любой, чтобы перейти к нему. Агенты читают их первыми.",
+          },
+          "pt-BR": {
+            title: "Fixe os comentários importantes",
+            body: "No menu ⋯ de um comentário ou com o botão direito, escolha Fixar no topo. Até três comentários ficam no topo de Atividade; clique em um para ir até ele. Os agentes os leem primeiro.",
+          },
+        },
+      },
+      {
+        id: "table-rows-columns",
+        icon: Table2,
+        copy: {
+          en: {
+            title: "Edit table rows and columns in place",
+            body: "While editing a table in an issue description, doc, or comment, point at a cell to show its row and column buttons, then insert or delete from their menus.",
+          },
+          "zh-Hans": {
+            title: "直接增删表格的行和列",
+            body: "在任务描述、文档或评论中编辑表格时，把鼠标移到单元格上，会出现该行和该列的按钮，从菜单中即可插入或删除。",
+          },
+          "zh-Hant": {
+            title: "直接增刪表格的行和列",
+            body: "在任務描述、文件或留言中編輯表格時，把滑鼠移到儲存格上，會出現該行和該列的按鈕，從選單中即可插入或刪除。",
+          },
+          ja: {
+            title: "表の行と列をその場で編集",
+            body: "タスクの説明、ドキュメント、コメントで表を編集するとき、セルにポインターを合わせると行と列のボタンが表示され、メニューから挿入・削除できます。",
+          },
+          ko: {
+            title: "표의 행과 열을 바로 편집하기",
+            body: "태스크 설명, 문서, 댓글에서 표를 편집할 때 셀에 포인터를 올리면 행과 열 버튼이 나타나고, 메뉴에서 넣거나 지울 수 있습니다.",
+          },
+          fr: {
+            title: "Modifiez les lignes et colonnes d'un tableau",
+            body: "Quand vous modifiez un tableau dans la description d'une tâche, un document ou un commentaire, survolez une cellule pour afficher les boutons de sa ligne et de sa colonne, puis insérez ou supprimez depuis leurs menus.",
+          },
+          es: {
+            title: "Edita filas y columnas de una tabla",
+            body: "Al editar una tabla en la descripción de una tarea, un documento o un comentario, pasa el puntero por una celda para ver los botones de su fila y columna, e inserta o elimina desde sus menús.",
+          },
+          ru: {
+            title: "Меняйте строки и столбцы таблицы",
+            body: "Редактируя таблицу в описании задачи, документе или комментарии, наведите указатель на ячейку: появятся кнопки её строки и столбца, а в их меню можно вставить или удалить.",
+          },
+          "pt-BR": {
+            title: "Edite linhas e colunas de uma tabela",
+            body: "Ao editar uma tabela na descrição de uma tarefa, em um documento ou em um comentário, passe o cursor sobre uma célula para ver os botões da linha e da coluna, e insira ou exclua pelos menus.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.14.0",
     date: "2026-12-02",

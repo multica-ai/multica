@@ -302,6 +302,33 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.14.2",
+        date: "2026-12-07",
+        title: "Pin comments in an Issue, edit Markdown table rows and columns, and richer DingTalk messages",
+        changes: [],
+        features: [
+          "Pin up to three comments to the top of an Issue, where teammates and agents see them first.",
+          "Insert or delete table rows and columns right from the table in Issue descriptions, docs, and comments.",
+          "DingTalk bots pass files, voice messages and transcripts, videos, forwarded chats, and shared doc cards to agents.",
+          "Antigravity and Cursor accept extra instructions mid-run when they work in an isolated worktree of a local directory.",
+          "New in the CLI: set a custom runtime's fixed launch arguments.",
+        ],
+        improvements: [
+          "Docs hold up to 65,536 characters; longer existing docs are edited without live co-editing and can be shortened.",
+          "Agents create workspace docs only when asked and keep task results in their Issue comments.",
+          "Agent working status, wakeups, and PR check tracking are lighter on the server.",
+          "In the CLI, issue list leaves out cancelled and other closed Issues by default.",
+        ],
+        fixes: [
+          "A Lark bot @mentioned in a group tells you when it sends your binding card to a private chat.",
+          "Agents in Lark see the text of quoted or forwarded cards, and images in the bot's own cards.",
+          "The CLI warns when a comment's @name is plain text or a refused mention that won't reach anyone.",
+          "If a squad member's handoff mentions only refused agents or squads, the Issue goes back to the squad leader.",
+          "Remote MCP servers no longer fail to list tools without an input schema, and tool calls no longer time out.",
+          "The daemon no longer starts mise installs when checking agent CLI versions.",
+        ],
+      },
+      {
         version: "0.14.1",
         date: "2026-12-04",
         title: "Delete your own account, fold runs that left no comment, and steadier task delivery to daemons",
