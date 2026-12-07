@@ -674,3 +674,39 @@ func TestChatWakeupRescheduleReminderAndCondition(t *testing.T) {
 		t.Fatalf("interval on a condition: %v", err)
 	}
 }
+
+// Checks that another GitHub App adds to the head after the wakeup was created
+// are a new result even when the rollup read SUCCESS before and after (#12213).
+func TestChatWakeupPRChecksFireWhenTheSuiteGrows(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	f.svc.Tasks.PRSnapshotsEnabled = true
+	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.fx.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "growing-suite", "pr_number": 12,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/12",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "SUCCESS",
+	})
+	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	checks := func(n int) {
+		f.fx.Exec(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+		for i := range n {
+			f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+				VALUES($1,'head',$2,$3,'completed','success')`, pr, i, fmt.Sprintf("check-%d", i))
+		}
+	}
+	checks(1)
+	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/growing-suite", "number": 12, "event": "checks_finished"})
+	w := f.create(t, ChatWakeupInput{Condition: cond})
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("the result from before creation fired: %+v", got)
+	}
+
+	checks(3)
+	f.dueNow(t, w.ID)
+	got := f.process(t, w.ID)
+	if got.Status != "fired" || got.EndReason.String != ChatWakeupReasonCondition {
+		t.Fatalf("checks that finished after creation = %+v, want fired", got)
+	}
+}
