@@ -973,6 +973,38 @@ func TestWSConnectorPingFailureUnblocksRead(t *testing.T) {
 	})
 }
 
+func TestWSConnectorPongFailureExitsRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := newFakeWSConn()
+		conn.writeErr = errors.New("injected pong write failure")
+		decoder := FrameDecoderFunc(func([]byte, Installation) (InboundMessage, bool, error) {
+			return InboundMessage{}, false, nil
+		})
+		connector := quietConnector(t, conn, decoder, time.Hour)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() { done <- connector.Run(ctx, Installation{}, nil) }()
+		conn.Push(NewPingFrame(7).Marshal())
+		synctest.Wait()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, conn.writeErr) {
+				t.Fatalf("Run error = %v, want wrapped pong write failure", err)
+			}
+		default:
+			t.Fatal("Run stayed blocked after pong write failure")
+		}
+		select {
+		case <-conn.closed:
+		default:
+			t.Error("failed socket was not closed")
+		}
+	})
+}
+
 func TestWSConnectorPongArmsUnarmedPingLoop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := newFakeWSConn()

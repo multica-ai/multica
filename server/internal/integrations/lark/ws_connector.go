@@ -298,6 +298,7 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 			case FrameHeaderTypePing:
 				if werr := c.writeFrame(&writeMu, conn, NewPongFrame(endpoint.ServiceID)); werr != nil {
 					log.Warn("lark ws connector: pong write failed", "err", werr.Error())
+					return fmt.Errorf("write pong: %w", werr)
 				}
 			case FrameHeaderTypePong:
 				if len(frame.Payload) == 0 {
