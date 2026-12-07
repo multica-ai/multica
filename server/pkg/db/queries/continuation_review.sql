@@ -49,19 +49,3 @@ RETURNING *;
 -- archived, excluded, or the reviewer itself) keeps no watcher pair.
 DELETE FROM issue_wakeup WHERE issue_id = @issue_id AND review_watch IS NOT NULL;
 
--- name: ListIssuesWithoutReviewWatch :many
--- Open agent-assigned issues in a workspace that actually wants the pair, for
--- the one-time backfill. A workspace with no reviewer named is excluded here
--- rather than armed and skipped, so a pass that creates nothing really means
--- every candidate has its pair — otherwise those issues stay candidates forever
--- and the pass never retires.
-SELECT i.* FROM issue i
-JOIN workspace ws ON ws.id = i.workspace_id
-WHERE i.assignee_type = 'agent' AND i.assignee_id IS NOT NULL
- AND ws.settings->>'continuation_review_reviewer_agent_id' IS NOT NULL
- AND COALESCE(ws.settings->>'continuation_review', 'true') <> 'false'
- AND i.status NOT IN ('done','cancelled')
- AND NOT EXISTS (SELECT 1 FROM issue_status s WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done','closed'))
- AND NOT EXISTS (SELECT 1 FROM issue_wakeup watch WHERE watch.issue_id = i.id AND watch.review_watch = 'forward')
-ORDER BY i.id
-LIMIT @page_limit;

@@ -114,15 +114,19 @@ func mirrorReviewInstruction(reviewerName string) string {
 }
 
 // ArmContinuationReview registers the pair for one issue, or re-points the
-// existing pair when the assignee changed. It is idempotent: the partial unique
-// indexes make a second row of the same kind impossible, so a racing writer loses
-// the insert and re-points the row that won. An issue whose assignee is not an
-// armable agent (member, squad, unassigned, archived, no runtime, excluded, or
-// the reviewer itself) keeps no pair, so a card moved off the coder pool does not
-// leave a watcher dispatching a reviewer nobody asked for.
+// existing pair when the assignee changed. It is called by the create write and
+// by the assign write — the two events that decide who owns a card — and by
+// nothing else: the pair has to exist before the assignee's first run ends, and a
+// cadence that notices missing pairs later is the failure this change removes.
+// It is idempotent: the partial unique indexes make a second row of the same kind
+// impossible, so a racing writer loses the insert and re-points the row that won.
+// An issue whose assignee is not an armable agent (member, squad, unassigned,
+// archived, no runtime, excluded, or the reviewer itself) keeps no pair, so a
+// card moved off the coder pool does not leave a watcher dispatching a reviewer
+// nobody asked for.
 //
-// It reports whether a watcher is in force afterwards, which is what the backfill
-// counts to know when it is done.
+// It reports whether a watcher is in force afterwards so the caller can log a
+// miss; nothing retries a miss on a schedule.
 func (s *IssueWakeupService) ArmContinuationReview(ctx context.Context, issue db.Issue) (bool, error) {
 	ws, err := s.Tasks.Queries.GetWorkspace(ctx, issue.WorkspaceID)
 	if err != nil {
@@ -258,27 +262,4 @@ func (s *IssueWakeupService) reviewWatchCreator(ctx context.Context, workspaceID
 		return pgtype.UUID{}, false, nil
 	}
 	return a.OwnerID, true, nil
-}
-
-// BackfillContinuationReview arms open agent-assigned issues that predate the
-// pair. It returns how many it armed; zero means every open issue has one, which
-// is what retires the backfill pass.
-func (s *IssueWakeupService) BackfillContinuationReview(ctx context.Context, limit int32) (int, error) {
-	issues, err := s.Tasks.Queries.ListIssuesWithoutReviewWatch(ctx, limit)
-	if err != nil {
-		return 0, err
-	}
-	armed := 0
-	for _, issue := range issues {
-		ok, err := s.ArmContinuationReview(ctx, issue)
-		if err != nil {
-			slog.Warn("continuation review backfill: arming failed; will retry",
-				"error", err, "issue_id", util.UUIDToString(issue.ID))
-			continue
-		}
-		if ok {
-			armed++
-		}
-	}
-	return armed, nil
 }

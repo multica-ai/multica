@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -312,32 +313,93 @@ func TestContinuationReviewPairIsArmedWhenTheWorkspaceIsAtItsWakeupCap(t *testin
 	}
 }
 
-func TestContinuationReviewBackfillArmsOpenIssuesThatPredateThePair(t *testing.T) {
+// The create funnel is the other half of the pair's contract: a card that is born
+// assigned to an agent has to be watched before that agent's first run ends, and
+// the only event that can arm it is the create write itself. Driving Create is
+// the point — a test that called ArmContinuationReview directly would still pass
+// if nothing at create ever called it.
+func TestContinuationReviewArmsThePairAtCreate(t *testing.T) {
 	r := reviewWatchFixture(t, defaultReviewSettings)
+
+	issueSvc := NewIssueService(r.q, r.Pool, events.New(), nil, r.svc.Tasks)
+	created, err := issueSvc.Create(context.Background(), IssueCreateParams{
+		WorkspaceID:  parseTestUUID(t, r.WorkspaceID),
+		Title:        "born assigned to an agent",
+		Status:       "todo",
+		Priority:     "none",
+		AssigneeType: pgtype.Text{String: "agent", Valid: true},
+		AssigneeID:   r.assignee,
+		CreatorType:  "member",
+		CreatorID:    parseTestUUID(t, r.UserID),
+	}, IssueCreateOpts{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	issueID := util.UUIDToString(created.Issue.ID)
+	r.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issueID)
+	r.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issueID)
+	r.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
+	r.Cleanup(t, "DELETE FROM issue WHERE id=$1", issueID)
+
+	if n := r.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND review_watch='forward'", issueID); n != 1 {
+		t.Fatalf("creating an agent-assigned card left %d forward watchers, want 1", n)
+	}
+	if n := r.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND review_watch='mirror'", issueID); n != 1 {
+		t.Fatalf("creating an agent-assigned card left %d mirror watchers, want 1", n)
+	}
+	forward, err := r.q.GetReviewWatchRule(context.Background(), db.GetReviewWatchRuleParams{
+		IssueID: created.Issue.ID, ReviewWatch: pgtype.Text{String: ReviewWatchForward, Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("forward watcher at create: %v", err)
+	}
+	if util.UUIDToString(forward.FilterAgentID) != util.UUIDToString(r.assignee) {
+		t.Fatalf("forward watcher at create filters %s, not the assignee", util.UUIDToString(forward.FilterAgentID))
+	}
+	if forward.ExpiresAt.Valid {
+		t.Fatalf("forward watcher at create carries an expiry: %v", forward.ExpiresAt)
+	}
+	mirror, err := r.q.GetReviewWatchRule(context.Background(), db.GetReviewWatchRuleParams{
+		IssueID: created.Issue.ID, ReviewWatch: pgtype.Text{String: ReviewWatchMirror, Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("mirror watcher at create: %v", err)
+	}
+	if util.UUIDToString(mirror.AgentID) != util.UUIDToString(r.assignee) {
+		t.Fatalf("mirror watcher at create wakes %s, not the assignee", util.UUIDToString(mirror.AgentID))
+	}
+	if mirror.ExpiresAt.Valid {
+		t.Fatalf("mirror watcher at create carries an expiry: %v", mirror.ExpiresAt)
+	}
+}
+
+// Nothing arms a pair on a schedule. A card created while the workspace named no
+// reviewer stays unarmed until its next create/assign write, and no pass in the
+// server creates it in the background.
+func TestContinuationReviewArmsNothingWithoutACreateOrAssignWrite(t *testing.T) {
+	r := reviewWatchFixture(t, func(string, string) map[string]any { return map[string]any{} })
 	r.assertNoPair(t)
 
-	armed, err := r.svc.BackfillContinuationReview(context.Background(), 200)
+	issueSvc := NewIssueService(r.q, r.Pool, events.New(), nil, r.svc.Tasks)
+	created, err := issueSvc.Create(context.Background(), IssueCreateParams{
+		WorkspaceID:  parseTestUUID(t, r.WorkspaceID),
+		Title:        "born assigned with no reviewer named",
+		Status:       "todo",
+		Priority:     "none",
+		AssigneeType: pgtype.Text{String: "agent", Valid: true},
+		AssigneeID:   r.assignee,
+		CreatorType:  "member",
+		CreatorID:    parseTestUUID(t, r.UserID),
+	}, IssueCreateOpts{})
 	if err != nil {
-		t.Fatalf("BackfillContinuationReview: %v", err)
+		t.Fatalf("Create: %v", err)
 	}
-	if armed < 1 {
-		t.Fatal("the backfill skipped the open agent-assigned issue in front of it")
-	}
-	forward, mirror := r.rule(t, ReviewWatchForward), r.rule(t, ReviewWatchMirror)
-	if util.UUIDToString(forward.FilterAgentID) != util.UUIDToString(r.assignee) || util.UUIDToString(mirror.AgentID) != util.UUIDToString(r.assignee) {
-		t.Fatalf("the backfill armed the pair against the wrong agent: %+v / %+v", forward, mirror)
-	}
+	issueID := util.UUIDToString(created.Issue.ID)
+	r.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issueID)
+	r.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
+	r.Cleanup(t, "DELETE FROM issue WHERE id=$1", issueID)
 
-	// A pass that creates nothing is what retires the backfill: the pair is not
-	// re-created on the next pass.
-	armed, err = r.svc.BackfillContinuationReview(context.Background(), 200)
-	if err != nil {
-		t.Fatalf("second BackfillContinuationReview: %v", err)
-	}
-	if armed != 0 {
-		t.Fatalf("the second pass armed %d issues; the first pass left candidates behind", armed)
-	}
-	if f, m := r.pairCount(t); f != 1 || m != 1 {
-		t.Fatalf("the second pass changed the pair to %d/%d", f, m)
+	if n := r.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND review_watch IS NOT NULL", issueID); n != 0 {
+		t.Fatalf("a workspace with no reviewer named armed %d watchers", n)
 	}
 }
