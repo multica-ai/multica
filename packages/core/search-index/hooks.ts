@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "../issues/projection-refresh";
 import type { WSEventType } from "../types";
 import { workspaceListOptions } from "../workspace/queries";
 import { getLocalSearchIndex } from "./instance";
@@ -10,8 +11,10 @@ const SEARCH_INDEX_EVENTS: WSEventType[] = [
   "issue:created",
   "issue:updated",
   "issue:deleted",
+  "issue_labels:changed",
   "issue_metadata:changed",
   "issue_properties:changed",
+  "issue_workflow:changed",
   "comment:created",
   "comment:updated",
   "comment:deleted",
@@ -23,7 +26,9 @@ const SEARCH_INDEX_EVENTS: WSEventType[] = [
 /**
  * Keeps the local search index attached to the workspace this tab shows and
  * nudges it to catch up after realtime events, reconnects, and returning to
- * the tab. The worker also catches up on its own every few minutes.
+ * the tab. The worker also catches up on its own every few minutes; when such
+ * a catch-up changes issues, the issue table queries answered from the copy
+ * refresh (MUL-10738).
  */
 export function useLocalSearchIndexSync(
   wsClient: WSClient | null,
@@ -31,6 +36,8 @@ export function useLocalSearchIndexSync(
   workspaceId: string | null,
   workspaceSlug: string | null,
 ): void {
+  const qc = useQueryClient();
+
   useEffect(() => {
     if (!userId || !workspaceId || !workspaceSlug) return;
     const index = getLocalSearchIndex();
@@ -53,11 +60,19 @@ export function useLocalSearchIndexSync(
 
   useEffect(() => {
     if (!wsClient) return;
-    const poke = () => getLocalSearchIndex().poke();
-    const unsubscribes = SEARCH_INDEX_EVENTS.map((event) => wsClient.on(event, poke));
-    unsubscribes.push(wsClient.onReconnect(poke));
+    const dirty = () => getLocalSearchIndex().markDirty();
+    const unsubscribes = SEARCH_INDEX_EVENTS.map((event) => wsClient.on(event, dirty));
+    unsubscribes.push(wsClient.onReconnect(dirty));
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [wsClient]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    return getLocalSearchIndex().onChanged(() => {
+      refreshIssueTableQueries(qc, workspaceId);
+      refreshSidebarIssueQueries(qc, workspaceId);
+    });
+  }, [qc, workspaceId]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;

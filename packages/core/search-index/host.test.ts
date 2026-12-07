@@ -97,7 +97,7 @@ describe("SearchIndexHost", () => {
     await settle();
 
     expect(tab.received.filter((m) => m.type === "fetch").every((m) => m.type === "fetch" && m.workspaceSlug === "acme")).toBe(true);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true, table: false });
 
     tab.send({ type: "search", id: 7, kind: "issues", params: { q: "hosted" } });
     await settle();
@@ -195,7 +195,7 @@ describe("SearchIndexHost", () => {
     await vi.advanceTimersByTimeAsync(4_000);
     tab.send({ type: "ping" });
     await vi.advanceTimersByTimeAsync(10);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true, table: false });
 
     tab.send({ type: "search", id: 77, kind: "issues", params: { q: "needle" } });
     await vi.advanceTimersByTimeAsync(10);
@@ -235,7 +235,7 @@ describe("SearchIndexHost", () => {
     await settle();
     expect(store.destroyed).toBe(true);
     expect(stores.has("user:ws")).toBe(false);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: false });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: false, table: false });
 
     tab.send({ type: "search", id: 9, kind: "issues", params: { q: "gone" } });
     await settle();

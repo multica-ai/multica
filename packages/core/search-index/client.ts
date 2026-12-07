@@ -7,6 +7,7 @@ import type {
   SearchProjectsResponse,
 } from "../types";
 import type { IssueSearchParams } from "./engine";
+import type { IssueTableContext, IssueTableRequest, IssueTableResponse } from "./table-engine";
 import { indexTargetKey, type IndexTarget, type TabMessage, type WorkerMessage } from "./protocol";
 import { deleteAllSearchIndexDatabases, deleteSearchIndexDatabases } from "./store";
 
@@ -33,6 +34,10 @@ export interface WorkerChannel {
 }
 
 const SEARCH_TIMEOUT_MS = 1500;
+/** A table answer slower than this is asked of the server instead. */
+const TABLE_TIMEOUT_MS = 3000;
+/** How long a table query waits for the catch-up a write or event asked for. */
+const SYNC_TIMEOUT_MS = 4000;
 const PING_INTERVAL_MS = 20_000;
 
 export class LocalSearchIndexClient {
@@ -41,9 +46,18 @@ export class LocalSearchIndexClient {
   private helloReceived = false;
   private target: IndexTarget | null = null;
   private serving = false;
+  private tableServing = false;
   private nextId = 1;
   private readonly searches = new Map<number, (result: SearchIssuesResponse | SearchProjectsResponse | null) => void>();
+  private readonly tables = new Map<number, (result: IssueTableResponse | null) => void>();
+  private readonly syncs = new Map<number, (table: boolean) => void>();
   private readonly wipes = new Map<number, () => void>();
+  /**
+   * Settles once a catch-up asked for after this tab's latest write or event
+   * is done: true when the copy then answers the table.
+   */
+  private fresh: Promise<boolean> | null = null;
+  private readonly changedListeners = new Set<() => void>();
 
   constructor(
     private readonly getApi: () => SearchIndexApi,
@@ -60,7 +74,7 @@ export class LocalSearchIndexClient {
     ) {
       return;
     }
-    if (!current || indexTargetKey(current) !== indexTargetKey(target)) this.serving = false;
+    if (!current || indexTargetKey(current) !== indexTargetKey(target)) this.stopServing();
     this.target = target;
     const channel = this.ensureChannel();
     channel?.post({ type: "attach", target });
@@ -70,7 +84,7 @@ export class LocalSearchIndexClient {
   detach(): void {
     if (!this.target) return;
     this.target = null;
-    this.serving = false;
+    this.stopServing();
     this.channel?.post({ type: "detach" });
   }
 
@@ -79,9 +93,101 @@ export class LocalSearchIndexClient {
     if (this.target) this.channel?.post({ type: "poke" });
   }
 
+  /**
+   * This tab made a write or heard of one that the copy may not hold yet. A
+   * copy answering the issue table catches up right away, and table queries
+   * wait for it, so they never answer from before the write.
+   */
+  markDirty(): void {
+    if (!this.target) return;
+    if (!this.isTableServing(this.target.workspaceId)) {
+      this.poke();
+      return;
+    }
+    this.fresh = this.requestSync();
+  }
+
+  /**
+   * Waits for the catch-up the latest `markDirty` asked for. False when it
+   * failed or took too long: answer from the server then.
+   */
+  async awaitFresh(): Promise<boolean> {
+    const pending = this.fresh;
+    if (!pending) return true;
+    const ok = await pending;
+    if (this.fresh === pending) this.fresh = null;
+    return ok;
+  }
+
   /** Whether the attached workspace can currently be searched locally. */
   isServing(): boolean {
     return this.serving && this.helloReceived && !this.failed;
+  }
+
+  /** The user a copy of this workspace belongs to, while the tab shows it. */
+  attachedUserId(workspaceId: string): string | null {
+    return this.target?.workspaceId === workspaceId ? this.target.userId : null;
+  }
+
+  /** Whether issue table queries of this workspace can be answered locally. */
+  isTableServing(workspaceId: string): boolean {
+    return this.tableServing && this.isServing() && this.target?.workspaceId === workspaceId;
+  }
+
+  /**
+   * Answers an issue table request from the copy, or null to ask the server.
+   * `continuation` pages a local cursor, which only the copy can answer.
+   */
+  queryTable(
+    workspaceId: string,
+    request: IssueTableRequest,
+    context: IssueTableContext,
+    continuation: boolean,
+  ): Promise<IssueTableResponse | null> {
+    const channel = this.channel;
+    if (!channel || this.target?.workspaceId !== workspaceId) return Promise.resolve(null);
+    if (!continuation && !this.isTableServing(workspaceId)) return Promise.resolve(null);
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.tables.delete(id);
+        resolve(null);
+      }, TABLE_TIMEOUT_MS);
+      this.tables.set(id, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      channel.post({ type: "table", id, request, context, continuation });
+    });
+  }
+
+  /** Called when the copy changed in a way this tab did not ask about. */
+  onChanged(listener: () => void): () => void {
+    this.changedListeners.add(listener);
+    return () => this.changedListeners.delete(listener);
+  }
+
+  private requestSync(): Promise<boolean> {
+    const channel = this.channel;
+    if (!channel) return Promise.resolve(false);
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.syncs.delete(id);
+        resolve(false);
+      }, SYNC_TIMEOUT_MS);
+      this.syncs.set(id, (table) => {
+        clearTimeout(timer);
+        resolve(table);
+      });
+      channel.post({ type: "sync", id });
+    });
+  }
+
+  private stopServing(): void {
+    this.serving = false;
+    this.tableServing = false;
+    this.fresh = null;
   }
 
   searchIssues(params: IssueSearchParams): Promise<SearchIssuesResponse | null> {
@@ -98,7 +204,7 @@ export class LocalSearchIndexClient {
    */
   async wipe(): Promise<void> {
     this.target = null;
-    this.serving = false;
+    this.stopServing();
     const channel = this.usableChannel();
     if (channel) {
       const id = this.nextId++;
@@ -121,7 +227,7 @@ export class LocalSearchIndexClient {
   forget(workspaceId: string): Promise<void> {
     if (this.target?.workspaceId === workspaceId) {
       this.target = null;
-      this.serving = false;
+      this.stopServing();
     }
     // The worker drops the copy from memory and stops syncing it. The tab
     // deletes the database itself as well: this usually runs just before a
@@ -188,9 +294,13 @@ export class LocalSearchIndexClient {
     channel.onMessage((message) => this.handle(message));
     channel.onError(() => {
       this.failed = true;
-      this.serving = false;
+      this.stopServing();
       for (const resolve of this.searches.values()) resolve(null);
       this.searches.clear();
+      for (const resolve of this.tables.values()) resolve(null);
+      this.tables.clear();
+      for (const resolve of this.syncs.values()) resolve(false);
+      this.syncs.clear();
     });
     // Lets the worker tell a live tab from one that closed without pagehide.
     setInterval(() => this.channel?.post({ type: "ping" }), PING_INTERVAL_MS);
@@ -211,11 +321,28 @@ export class LocalSearchIndexClient {
         this.helloReceived = true;
         return;
       case "serving":
-        if (this.target && indexTargetKey(this.target) === message.key) this.serving = message.serving;
+        if (this.target && indexTargetKey(this.target) === message.key) {
+          this.serving = message.serving;
+          this.tableServing = message.table;
+        }
         return;
       case "search-result":
         this.searches.get(message.id)?.(message.result);
         this.searches.delete(message.id);
+        return;
+      case "table-result":
+        this.tables.get(message.id)?.(message.result);
+        this.tables.delete(message.id);
+        return;
+      case "synced":
+        this.tableServing = message.table;
+        this.syncs.get(message.id)?.(message.table);
+        this.syncs.delete(message.id);
+        return;
+      case "changed":
+        if (this.target && indexTargetKey(this.target) === message.key) {
+          for (const listener of this.changedListeners) listener();
+        }
         return;
       case "wiped":
         this.wipes.get(message.id)?.();

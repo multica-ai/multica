@@ -42,6 +42,8 @@ interface PortEntry {
    * keeps the worker alive; its next message restores the attachment.
    */
   suspended: IndexTarget | null;
+  /** Catch-ups this tab asked for and is waiting on. */
+  syncs: number;
 }
 
 interface IndexEntry {
@@ -81,7 +83,7 @@ export class SearchIndexHost {
 
   /** Registers a tab's port and returns the handler for its messages. */
   connect(port: PortLike): (message: TabMessage) => void {
-    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null };
+    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null, syncs: 0 };
     this.ports.set(port, entry);
     this.sweepTimer ??= setInterval(() => this.sweep(), Math.min(this.portTimeoutMs, 60_000));
     port.postMessage({ type: "hello" });
@@ -129,6 +131,12 @@ export class SearchIndexHost {
       case "search":
         void this.search(entry, message.id, message.kind, message.params);
         return;
+      case "table":
+        void this.table(entry, message);
+        return;
+      case "sync":
+        void this.syncFor(entry, message.id);
+        return;
       case "fetch-result": {
         const pending = this.pending.get(message.id);
         if (!pending) return;
@@ -166,6 +174,7 @@ export class SearchIndexHost {
       created.index = new WorkspaceIndex(key, this.deps.createStore(target), this.fetcherFor(key), {
         ...this.deps.indexOptions,
         onChange: () => this.broadcastServing(key),
+        onApplied: () => this.broadcastChanged(key),
       });
       indexEntry = created;
       this.indexes.set(key, indexEntry);
@@ -178,7 +187,12 @@ export class SearchIndexHost {
       indexEntry.releaseTimer = null;
     }
     indexEntry.ports.add(entry);
-    entry.port.postMessage({ type: "serving", key, serving: indexEntry.index.isServing() });
+    entry.port.postMessage({
+      type: "serving",
+      key,
+      serving: indexEntry.index.isServing(),
+      table: indexEntry.index.isTableServing(),
+    });
     indexEntry.index.requestSync();
   }
 
@@ -218,6 +232,31 @@ export class SearchIndexHost {
     entry.port.postMessage({ type: "search-result", id, result });
   }
 
+  private async table(entry: PortEntry, message: Extract<TabMessage, { type: "table" }>): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    let result = null;
+    try {
+      if (indexEntry) result = await indexEntry.index.queryTable(message.request, message.context, message.continuation);
+    } catch {
+      // The tab asks the server.
+      result = null;
+    }
+    entry.port.postMessage({ type: "table-result", id: message.id, result });
+  }
+
+  private async syncFor(entry: PortEntry, id: number): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    if (indexEntry) {
+      entry.syncs++;
+      try {
+        await indexEntry.index.sync();
+      } finally {
+        entry.syncs--;
+      }
+    }
+    entry.port.postMessage({ type: "synced", id, table: indexEntry?.index.isTableServing() ?? false });
+  }
+
   private async wipe(entry: PortEntry, id: number): Promise<void> {
     await this.destroyIndexes(() => true);
     await this.deps.deleteDatabases(() => true).catch(() => undefined);
@@ -252,7 +291,7 @@ export class SearchIndexHost {
       if (indexEntry.releaseTimer) clearTimeout(indexEntry.releaseTimer);
       for (const port of indexEntry.ports) {
         port.target = null;
-        port.port.postMessage({ type: "serving", key, serving: false });
+        port.port.postMessage({ type: "serving", key, serving: false, table: false });
       }
       doomed.push(indexEntry);
     }
@@ -263,7 +302,20 @@ export class SearchIndexHost {
     const indexEntry = this.indexes.get(key);
     if (!indexEntry) return;
     const serving = indexEntry.index.isServing();
-    for (const port of indexEntry.ports) port.port.postMessage({ type: "serving", key, serving });
+    const table = indexEntry.index.isTableServing();
+    for (const port of indexEntry.ports) port.port.postMessage({ type: "serving", key, serving, table });
+  }
+
+  /**
+   * A tab waiting on a catch-up it asked for already refreshes its queries
+   * after the write or event that made it ask; the others learn here.
+   */
+  private broadcastChanged(key: string): void {
+    const indexEntry = this.indexes.get(key);
+    if (!indexEntry) return;
+    for (const port of indexEntry.ports) {
+      if (port.syncs === 0) port.port.postMessage({ type: "changed", key });
+    }
   }
 
   private fetcherFor(key: string): IndexFetcher {

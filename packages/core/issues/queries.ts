@@ -18,6 +18,7 @@ import type {
   ListIssuesCache,
   ListIssuesResponse,
 } from "../types";
+import { listIssueTableFacets, listIssueTableGroups, listIssueTableRows } from "../search-index/table";
 import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
@@ -293,12 +294,12 @@ export function issueTableGroupsOptions(
   return infiniteQueryOptions({
     queryKey: issueKeys.tableGroups(wsId, query, group),
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) =>
-      api.listIssueTableGroups({
+    queryFn: ({ client, pageParam }) =>
+      listIssueTableGroups(client, wsId, {
         query,
         group,
         page: { limit: 100, cursor: pageParam },
-    }),
+      }),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
     retry: false,
@@ -329,7 +330,7 @@ export function issueTableRowPageOptions(
       "page",
       cursor,
     ] as const,
-    queryFn: () => api.listIssueTableRows(request),
+    queryFn: ({ client }) => listIssueTableRows(client, wsId, request),
     placeholderData: keepPreviousData,
     retry: false,
     // Dynamic useQueries observers detach/reinstall as sibling branches enter
@@ -355,7 +356,7 @@ export function issueTableFacetsOptions(
 ) {
   return queryOptions({
     queryKey: issueKeys.tableFacets(wsId, request),
-    queryFn: () => api.listIssueTableFacets(request),
+    queryFn: ({ client }) => listIssueTableFacets(client, wsId, request),
   });
 }
 
@@ -451,12 +452,17 @@ export function projectGanttIssuesOptions(
 /** The table endpoint caps a page here, so a longer sidebar list is fetched in pages. */
 const SIDEBAR_MAX_PAGE = 100;
 
-async function listSidebarTableIssues(query: IssueTableQuerySpec, limit: number): Promise<ListIssuesResponse> {
+async function listSidebarTableIssues(
+  client: QueryClient,
+  wsId: string,
+  query: IssueTableQuerySpec,
+  limit: number,
+): Promise<ListIssuesResponse> {
   const issues: Issue[] = [];
   let total = 0;
   let cursor: string | null = null;
   do {
-    const page = await api.listIssueTableRows({
+    const page: Awaited<ReturnType<typeof listIssueTableRows>> = await listIssueTableRows(client, wsId, {
       query,
       group: { kind: "none" },
       group_key: null,
@@ -480,7 +486,7 @@ export function sidebarIssuesOptions(
 ) {
   return queryOptions({
     queryKey: issueKeys.sidebar(wsId, source, request, limit),
-    queryFn: () => listSidebarTableIssues(request.table, limit),
+    queryFn: ({ client }) => listSidebarTableIssues(client, wsId, request.table, limit),
   });
 }
 

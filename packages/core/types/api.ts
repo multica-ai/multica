@@ -600,6 +600,11 @@ export interface SearchProjectsResponse {
 export interface SearchIndexIssue extends Issue {
   /** Sub-second `updated_at`, which server search breaks ranking ties with. */
   search_updated_at: string;
+  /**
+   * Sub-second `created_at`, which the issue table breaks ordering ties with.
+   * Absent from servers before MUL-10738, whose copies cannot answer the table.
+   */
+  search_created_at?: string;
 }
 
 /** Project as the local index stores it. Issue and resource counts are not synced. */
@@ -623,6 +628,8 @@ export interface SearchIndexManifest {
   project_count: number;
   /** UTF-8 bytes of every title, description, and live comment. */
   text_bytes: number;
+  /** Whether the copy may answer the issue table (absent: no). */
+  issue_table?: boolean;
 }
 
 export interface SearchIndexSnapshotPage {
@@ -645,6 +652,8 @@ export interface SearchIndexChanges {
   };
   cursor: string;
   has_more: boolean;
+  /** Whether the copy may answer the issue table (absent: no). */
+  issue_table?: boolean;
 }
 
 export interface UpdateMeRequest {

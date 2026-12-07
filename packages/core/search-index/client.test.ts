@@ -72,7 +72,7 @@ describe("LocalSearchIndexClient", () => {
     expect(await client.searchIssues({ q: "early" })).toBeNull();
 
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
     expect(client.isServing()).toBe(true);
 
     const pending = client.searchIssues({ q: "needle", limit: 5, include_closed: true });
@@ -88,7 +88,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     const pending = client.searchIssues({ q: "slow" });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -100,10 +100,10 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:other", serving: true });
+    worker.deliver({ type: "serving", key: "user:other", serving: true, table: false });
     expect(client.isServing()).toBe(false);
 
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
     client.attach({ ...target, workspaceId: "ws2", workspaceSlug: "beta" });
     expect(client.isServing()).toBe(false);
   });
@@ -130,7 +130,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     worker.fail();
     expect(client.isServing()).toBe(false);
@@ -142,7 +142,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     const pending = client.searchIssues({ q: "lost" });
     const request = worker.posted.at(-1) as { id: number };
@@ -157,7 +157,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     await client.forget("ws");
 
