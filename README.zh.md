@@ -64,9 +64,9 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 
 - **多人共用同一批智能体**，需要控制谁能运行哪个、看到每个在做什么，并审查它交付的结果。见
   [团队共享智能体池](https://multica.ai/docs/zh/team-agent-pool)。
-- **团队混用多种智能体 CLI**——有人用 Claude Code，有人用 Codex 或 Cursor——希望所有智能体在一个看板上，
+- **团队混用多种智能体 CLI**——有人用 Antigravity，有人用 Claude Code、Codex 或 Cursor——希望所有智能体在一个看板上，
   而不是每家供应商各开一个应用。
-- **智能体要跑在你能掌控的机器上**——笔记本、构建服务器、虚拟机——用的是你已经付费的工具账号，平台本身也能自托管。
+- **智能体要跑在你能掌控的机器上**——笔记本、构建服务器、虚拟机——用的是你已经付费的工具账号，Multica 本身也能自托管。
 - **有重复性的工作**——分诊、巡检、依赖升级——需要按计划或 webhook 自动跑。
 
 这些情况可能不需要它：
@@ -156,7 +156,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 在组织内部自托管使用是免费的，详见[许可协议](#许可协议)。
 
 唯一的前提：跑智能体的那台机器上，得装好、登录好至少一个[受支持的智能体 CLI](#支持的智能体-cli)——
-Claude Code、Codex、Cursor 都行。Multica 负责驱动它们，但不替你安装。
+Antigravity、Claude Code、Codex、Cursor 都行。Multica 负责驱动它们，但不替你安装。
 
 <details>
 <summary><b>整套自托管</b></summary>
@@ -239,7 +239,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | 接上 Git 和聊天工具 | [GitHub](https://multica.ai/docs/zh/github-integration) · [自建 Git](https://multica.ai/docs/zh/vcs-integration) · [消息渠道](https://multica.ai/docs/zh/channels) |
 | 部署在自己的基础设施上 | [自托管快速上手](https://multica.ai/docs/zh/self-host-quickstart) · [安全模型](https://multica.ai/docs/zh/security-model) · [环境变量](https://multica.ai/docs/zh/environment-variables) · [完整自托管指南（英文）](SELF_HOSTING.md) |
 | 用脚本驱动它 | [CLI 参考](https://multica.ai/docs/zh/cli) · [CLI 与守护进程指南](CLI_AND_DAEMON.md) · [认证令牌](https://multica.ai/docs/zh/auth-tokens) |
-| 在 Codex、Claude Code 或 Cursor 里驱动 Multica | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| 在 Antigravity、Claude Code、Codex 或 Cursor 里驱动 Multica | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | 和其他工具对比 | [Linear 与 Jira](https://multica.ai/docs/zh/compare/linear-jira) · [OpenHands、Devin 与 Factory](https://multica.ai/docs/zh/compare/openhands-devin-factory) · [worktree 管理工具](https://multica.ai/docs/zh/compare/worktree-managers) |
 | 查智能体为什么卡住了 | [运行](https://multica.ai/docs/zh/tasks) · [问题排查](https://multica.ai/docs/zh/troubleshooting) |
 
@@ -268,9 +268,9 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
                         │    守护进程    │  跑在你的机器上，紧挨着你的代码
                         └───────┬────────┘
                                 │  拉起
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | 层级 | 技术栈 |

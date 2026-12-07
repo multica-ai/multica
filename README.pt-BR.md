@@ -69,11 +69,11 @@ O Multica faz sentido quando:
 - **Várias pessoas compartilham os mesmos agentes** e precisam controlar quem pode executar cada um,
   acompanhar no que cada agente está trabalhando e revisar o que ele entrega. Veja
   [Compartilhe um pool de agentes com a equipe](https://multica.ai/docs/pt-BR/team-agent-pool).
-- **Sua equipe mistura CLIs de agentes** — Claude Code para uns, Codex ou Cursor para outros — e
-  quer um único quadro para todos eles, em vez de um aplicativo por fornecedor.
+- **Sua equipe mistura CLIs de agentes** — Antigravity para uns, Claude Code, Codex ou Cursor para
+  outros — e quer um único quadro para todos eles, em vez de um aplicativo por fornecedor.
 - **Os agentes precisam rodar em máquinas sob seu controle** — notebooks, servidores de build, VMs —
-  usando as contas das ferramentas pelas quais você já paga, com a opção de auto-hospedar a própria
-  plataforma.
+  usando as contas das ferramentas pelas quais você já paga, com a opção de auto-hospedar o próprio
+  Multica.
 - **O trabalho se repete** — triagem, auditorias, atualizações de dependências — e deve rodar em um
   agendamento ou por webhook.
 
@@ -167,8 +167,8 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 Auto-hospedar para uso interno na sua organização é gratuito sob a [licença](#licença).
 
 O único pré-requisito: a máquina que vai rodar os agentes precisa ter pelo menos uma
-[CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Claude Code,
-Codex, Cursor e companhia. O Multica controla essas ferramentas; ele não as empacota.
+[CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Antigravity,
+Claude Code, Codex, Cursor e companhia. O Multica controla essas ferramentas; ele não as empacota.
 
 <details>
 <summary><b>Auto-hospedando a stack completa</b></summary>
@@ -261,7 +261,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Conectar Git e ferramentas de chat | [GitHub](https://multica.ai/docs/pt-BR/github-integration) · [Git auto-hospedado](https://multica.ai/docs/pt-BR/vcs-integration) · [Canais](https://multica.ai/docs/pt-BR/channels) |
 | Rodar na minha própria infraestrutura | [Auto-hospedagem](SELF_HOSTING.md) · [Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) · [Variáveis de ambiente](https://multica.ai/docs/pt-BR/environment-variables) |
 | Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](CLI_AND_DAEMON.md) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
-| Operar o Multica pelo Codex, Claude Code ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
+| Operar o Multica pelo Antigravity, Claude Code, Codex ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
 | Comparar o Multica com outras ferramentas | [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linear-jira) · [OpenHands, Devin e Factory](https://multica.ai/docs/pt-BR/compare/openhands-devin-factory) · [Gerenciadores de worktrees](https://multica.ai/docs/pt-BR/compare/worktree-managers) |
 | Descobrir por que um agente travou | [Execuções](https://multica.ai/docs/pt-BR/tasks) · [Solução de problemas](https://multica.ai/docs/pt-BR/troubleshooting) |
 
@@ -292,9 +292,9 @@ A documentação está disponível em [Português (Brasil)](https://multica.ai/d
                         │  Daemon local  │  roda na sua máquina, ao lado do código
                         └───────┬────────┘
                                 │  inicia
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | Camada | Stack |

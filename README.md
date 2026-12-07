@@ -68,10 +68,10 @@ Multica fits when:
 - **Several people share the same agents** and need to control who can run each one, see what each
   is working on, and review what it delivers. See
   [Share an agent pool across a team](https://multica.ai/docs/team-agent-pool).
-- **Your team mixes agent CLIs** — Claude Code for some, Codex or Cursor for others — and wants one
-  board for all of them instead of one app per vendor.
+- **Your team mixes agent CLIs** — Antigravity for some, Claude Code, Codex, or Cursor for others —
+  and wants one board for all of them instead of one app per vendor.
 - **Agents should run on machines you control** — laptops, build servers, VMs — with the tool
-  logins you already pay for, and the platform itself can be self-hosted.
+  logins you already pay for, and Multica itself can be self-hosted.
 - **Work repeats** — triage, audits, dependency bumps — and should run on a schedule or webhook.
 
 It's probably not what you need when:
@@ -163,8 +163,8 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 Self-hosting for use inside your organization is free under the [license](#license).
 
 The one prerequisite: the machine that will run agents needs at least one
-[supported agent CLI](#supported-agent-clis-31) installed and signed in — Claude Code, Codex, Cursor, and
-friends. Multica drives them; it doesn't ship them.
+[supported agent CLI](#supported-agent-clis-31) installed and signed in — Antigravity, Claude Code,
+Codex, Cursor, and friends. Multica drives them; it doesn't ship them.
 
 <details>
 <summary><b>Self-hosting the whole thing</b></summary>
@@ -254,7 +254,7 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | Connect Git and chat tools | [GitHub](https://multica.ai/docs/github-integration) · [Self-hosted Git](https://multica.ai/docs/vcs-integration) · [Channels](https://multica.ai/docs/channels) |
 | Run it on my own infrastructure | [Self-hosting](SELF_HOSTING.md) · [Security model](https://multica.ai/docs/security-model) · [Environment variables](https://multica.ai/docs/environment-variables) |
 | Script it | [CLI reference](https://multica.ai/docs/cli) · [CLI and daemon guide](CLI_AND_DAEMON.md) · [Auth tokens](https://multica.ai/docs/auth-tokens) |
-| Drive Multica from Codex, Claude Code, or Cursor | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Drive Multica from Antigravity, Claude Code, Codex, or Cursor | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | Compare Multica with other tools | [Linear and Jira](https://multica.ai/docs/compare/linear-jira) · [OpenHands, Devin, Factory](https://multica.ai/docs/compare/openhands-devin-factory) · [Worktree managers](https://multica.ai/docs/compare/worktree-managers) |
 | Work out why an agent is stuck | [Runs](https://multica.ai/docs/tasks) · [Troubleshooting](https://multica.ai/docs/troubleshooting) |
 
@@ -284,9 +284,9 @@ and [Português (Brasil)](https://multica.ai/docs/pt-BR).
                         │  Agent daemon  │  runs on your machine, next to your code
                         └───────┬────────┘
                                 │  spawns
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | Layer | Stack |
