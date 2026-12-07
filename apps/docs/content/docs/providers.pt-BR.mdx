@@ -1,12 +1,12 @@
 ---
 title: Ferramentas de código com IA compatíveis
-description: As 31 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
+description: As 32 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-O Multica trabalha com 31 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
+O Multica trabalha com 32 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
 
 - se ela já está instalada no computador;
 - quais modelos a sua conta pode usar;
@@ -39,6 +39,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
 | OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
+| San | `san` | ✓ | ✓ | — | — |
 | Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
 | Oh-My-Pi | `omp` | ✓ | ✓ | ✓ | `.omp/skills/` |
 | Qoder CLI | `qodercli` | ✓ | ✓ | ✓ | `.qoder/skills/` |
@@ -118,7 +119,7 @@ O seletor do Devin lista as opções de modelo anunciadas pela sessão ACP dele.
 
 O Devin lê `WINDSURF_API_KEY` quando definida; caso contrário, usa o login salvo por `devin auth login`; métodos de autenticação ACP desconhecidos não bloqueiam esse login armazenado. A descoberta de modelos usa as credenciais do usuário do daemon: uma chave definida apenas no ambiente personalizado de um agente fica indisponível para o seletor de modelos do runtime. Uma lista vazia de modelos da sessão solicita que você verifique essas credenciais e a lista de modelos permitidos da sua equipe. O Multica preserva o modo de sessão configurado do Devin em vez de elevar permissões. Se o padrão dele for `plan`, troque para um modo de edição no Devin antes de despachar trabalho que precise alterar arquivos.
 
-QwenPaw, MiniMax Code e ZeroClaw são exceções: eles não aceitam um modelo escolhido no Multica, então o seletor fica inativo e exibe "Gerenciado pelo runtime". Em vez disso, escolha o modelo na configuração própria da ferramenta. Uma lista de modelos vazia para essas ferramentas é esperada e não significa que o runtime esteja offline.
+QwenPaw, MiniMax Code, ZeroClaw e San são exceções: eles não aceitam um modelo escolhido no Multica, então o seletor fica inativo e exibe "Gerenciado pelo runtime". Em vez disso, escolha o modelo na configuração própria da ferramenta. Uma lista de modelos vazia para essas ferramentas é esperada e não significa que o runtime esteja offline.
 
 Para o Antigravity, use o seletor de modelos para escolher a variante exata de raciocínio exibida por `agy models`, incluindo qualquer sufixo. O Multica não possui uma configuração separada de **Raciocínio** para o Antigravity. Se você passar `--effort` em argumentos personalizados, o Antigravity verifica se ele pode ser combinado com o modelo selecionado.
 
