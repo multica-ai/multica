@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -523,6 +524,52 @@ func TestRunAuthStatusReportsServerVersion(t *testing.T) {
 				t.Fatalf("warning shown = %v, want %v:\n%s", got, tc.wantWarning, out)
 			}
 		})
+	}
+}
+
+func TestRunAuthStatusDoesNotWaitOnAHangingVersionLookup(t *testing.T) {
+	previous := authStatusVersionTimeout
+	authStatusVersionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { authStatusVersionTimeout = previous })
+
+	redirectTestHome(t, t.TempDir())
+	t.Chdir(t.TempDir())
+	clearDaemonTaskEnv(t)
+	t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/me":
+			_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+		case "/api/config":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	stderr := captureStderr(t)
+	done := make(chan error, 1)
+	go func() { done <- runAuthStatus(testCmd(), nil) }()
+	select {
+	case err := <-done:
+		out := stderr.read()
+		if err != nil {
+			t.Fatalf("runAuthStatus: %v", err)
+		}
+		if !strings.Contains(out, "Server:  "+srv.URL+"\nUser:    Human (human@example.test)\n") {
+			t.Fatalf("auth status should fall back to the bare server URL:\n%s", out)
+		}
+	case <-time.After(3 * time.Second):
+		stderr.restore()
+		t.Fatal("auth status waited on the hanging /api/config lookup")
 	}
 }
 

@@ -487,6 +487,10 @@ func runAuthLoginToken(cmd *cobra.Command, providedToken string) error {
 	return nil
 }
 
+// authStatusVersionTimeout caps the optional server version lookup in
+// auth status, so a slow /api/config never delays the identity output.
+var authStatusVersionTimeout = time.Second
+
 func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	if err := requireTaskLocalConfigRoot(); err != nil {
 		return err
@@ -531,7 +535,10 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	// error.
 	serverLine := serverURL
 	versionWarning := ""
-	if serverVersion, err := client.FetchServerVersion(ctx); err == nil && serverVersion != "" {
+	versionCtx, cancelVersion := context.WithTimeout(ctx, authStatusVersionTimeout)
+	serverVersion, err := client.FetchServerVersion(versionCtx)
+	cancelVersion()
+	if err == nil && serverVersion != "" {
 		serverLine = fmt.Sprintf("%s (%s)", serverURL, serverVersion)
 		versionWarning = cli.CLINewerThanServerWarning(cli.ClientVersion, serverVersion)
 	}
