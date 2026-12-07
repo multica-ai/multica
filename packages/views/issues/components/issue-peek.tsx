@@ -1,10 +1,21 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, animate, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronDown, ChevronUp, Maximize2, X } from "@multica/ui/icons";
+import { ChevronDown, ChevronUp, Maximize2, MessageSquare, X } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
@@ -21,6 +32,10 @@ import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
 import { useIsGuest } from "@multica/core/permissions";
 import {
+  clampDockedPeekWidth,
+  useIssueOpeningStore,
+} from "@multica/core/issues/stores/issue-opening-store";
+import {
   createShortcutChord,
   isEditableShortcutTarget,
   isPortalLayerShortcutTarget,
@@ -32,6 +47,7 @@ import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
+import { useCardPeekHint } from "./peek-hints";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -45,6 +61,7 @@ import {
   useIssuePeekPosition,
   type IssuePeekActions,
   type IssuePeekColumns,
+  type IssuePeekOrigin,
   type IssuePeekPosition,
 } from "../surface/peek-context";
 
@@ -74,21 +91,67 @@ const ARROW_STEPS: Record<string, Step> = {
  *
  * Besides a focused card's own Space (see DraggableBoardCard), Space peeks the
  * issue under the pointer, so mouse users need not Tab to it first.
+ *
+ * `layout="dock"` docks the panel beside the content instead of over it: the
+ * panel takes the host's full height at its right edge, and the content gives
+ * up that width, so both stay whole. The Chat page uses it to keep the
+ * conversation readable next to the issue it mentions.
+ *
+ * `scopeLabel` names what the published order is (the issues a conversation
+ * mentions) when that is not the obvious view, beside the panel's position.
  */
-export function IssuePeekHost({ children }: { children: ReactNode }) {
+export function IssuePeekHost({
+  children,
+  layout = "float",
+  scopeLabel,
+}: {
+  children: ReactNode;
+  layout?: "float" | "dock";
+  scopeLabel?: string;
+}) {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
+  // Where the next opening grows from; consumed by the panel as it mounts.
+  const originRef = useRef<IssuePeekOrigin | null>(null);
 
   const actions = useMemo<IssuePeekActions>(
     () => ({
-      open: (issueId) => setPeekId(issueId),
-      toggle: (issueId) => setPeekId((current) => (current === issueId ? null : issueId)),
+      open: (issueId, options) => {
+        originRef.current = options?.origin ?? null;
+        setPeekId(issueId);
+      },
+      toggle: (issueId, options) => {
+        originRef.current = options?.origin ?? null;
+        setPeekId((current) => (current === issueId ? null : issueId));
+      },
       close: () => setPeekId(null),
       publishColumns: setColumns,
     }),
     [],
   );
   const openId = peekId;
+  const docked = layout === "dock";
+  const takeOrigin = useCallback(() => {
+    const origin = originRef.current;
+    originRef.current = null;
+    return origin;
+  }, []);
+
+  // Someone who has opened a peek needs no hint about how to.
+  useEffect(() => {
+    if (!openId) return;
+    const { markPeekHintSeen } = useIssueOpeningStore.getState();
+    markPeekHintSeen("card");
+    markPeekHintSeen("mention");
+  }, [openId]);
+  const cardHint = useCardPeekHint(!!openId);
+
+  const storedWidth = useIssueOpeningStore((state) => state.dockedPeekWidth);
+  // Follows the pointer while the divider is dragged; saved on release. It
+  // reaches the panel and the content as a CSS variable, so a drag re-renders
+  // neither the panel nor the issue inside it.
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const dockWidth = dragWidth ?? storedWidth;
   const position = useMemo(() => locateInColumns(columns, openId), [columns, openId]);
 
   // Keep the latest columns and last known neighbours for the open issue so
@@ -161,25 +224,52 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
           <IssuePeekColumnsContext.Provider value={columns}>
           <div
             data-peek-open={openId ? "" : undefined}
-            className="group/peek relative flex min-h-0 flex-1 flex-col [--issue-peek-width:520px]"
+            data-peek-layout={layout}
+            style={docked ? ({ "--issue-peek-dock-width": `${dockWidth}px` } as CSSProperties) : undefined}
+            className={cn(
+              "group/peek relative flex min-h-0 flex-1 [--issue-peek-width:520px]",
+              docked ? "flex-row" : "flex-col",
+            )}
             onPointerOver={(event) => {
-              hoveredCardRef.current =
-                (event.target as Element).closest(`[${PEEK_TARGET_ATTR}]`)?.getAttribute(PEEK_TARGET_ATTR) ||
-                null;
+              const target = (event.target as Element).closest<HTMLElement>(`[${PEEK_TARGET_ATTR}]`);
+              hoveredCardRef.current = target?.getAttribute(PEEK_TARGET_ATTR) || null;
+              cardHint.onTargetHover(target, event);
             }}
-            onPointerLeave={() => {
+            onPointerLeave={(event) => {
               hoveredCardRef.current = null;
+              cardHint.onTargetHover(null, event);
             }}
           >
-            {children}
+            {docked ? (
+              // The content gives up the panel's width, easing along with the
+              // panel's entry; it follows the divider without easing.
+              <div
+                data-resizing={dragWidth !== null ? "" : undefined}
+                className="flex min-h-0 min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none data-[resizing]:transition-none"
+                style={{ marginRight: openId ? "var(--issue-peek-dock-width)" : 0 }}
+              >
+                {children}
+              </div>
+            ) : (
+              children
+            )}
             {/* One stable key: switching issues swaps the content in place
                 (J / K is keyboard navigation — it must not animate); only
                 opening and closing the panel does. */}
             <AnimatePresence initial={false}>
               {openId && (
-                <IssuePeekPanel key="issue-peek" issueId={openId} onDelete={handleDelete} />
+                <IssuePeekPanel
+                  key="issue-peek"
+                  issueId={openId}
+                  onDelete={handleDelete}
+                  takeOrigin={takeOrigin}
+                  docked={docked}
+                  onDockDrag={setDragWidth}
+                  scopeLabel={scopeLabel}
+                />
               )}
             </AnimatePresence>
+            {cardHint.node}
           </div>
           </IssuePeekColumnsContext.Provider>
         </IssuePeekPositionContext.Provider>
@@ -194,9 +284,18 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
 const IssuePeekPanel = memo(function IssuePeekPanel({
   issueId,
   onDelete,
+  takeOrigin,
+  docked,
+  onDockDrag,
+  scopeLabel,
 }: {
   issueId: string;
   onDelete: (issueId: string) => void;
+  takeOrigin: () => IssuePeekOrigin | null;
+  /** Docks beside the content (see IssuePeekHost) instead of floating. */
+  docked: boolean;
+  onDockDrag: (width: number | null) => void;
+  scopeLabel?: string;
 }) {
   const { t } = useT("issues");
   const panelRef = useRef<HTMLElement>(null);
@@ -205,6 +304,11 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const handleDelete = useCallback(() => onDelete(issueId), [onDelete, issueId]);
+  const [growing] = useState(() => {
+    const origin = takeOrigin();
+    return reduceMotion ? null : origin;
+  });
+  useGrowFromOrigin(panelRef, growing);
 
   return (
     <motion.aside
@@ -212,23 +316,36 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       aria-label={t(($) => $.peek.panel_label)}
       data-issue-peek=""
       className={cn(
-        "absolute right-2 top-2 z-30 flex w-[min(var(--issue-peek-width),calc(100%-1rem))] flex-col overflow-hidden",
-        "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
-        // Stops above the chat launcher, which owns the dashboard's
-        // bottom-right corner — the panel's composer would sit under it.
-        "above-chat-launcher",
+        "absolute z-30 flex flex-col",
+        docked
+          ? // Docked: the full height of the host's right edge, divided from
+            // the content by a rule rather than floating over it.
+            "inset-y-0 right-0 w-(--issue-peek-dock-width) border-l border-border bg-background"
+          : cn(
+              "right-2 top-2 w-[min(var(--issue-peek-width),calc(100%-1rem))] overflow-hidden",
+              "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+              // Stops above the chat launcher, which owns the dashboard's
+              // bottom-right corner — the panel's composer would sit under it.
+              "above-chat-launcher",
+            ),
         // Floats over the top of the page, which may be the window's drag
         // region (the Desktop issue window); without this, its header's
         // controls would move the window instead of taking the click.
         "[-webkit-app-region:no-drag]",
         !isPresent && "pointer-events-none",
       )}
-      // Slides in from the edge it is anchored to; the exit is shorter and
-      // travels half as far. Reduced motion keeps only the fade.
-      initial={{ opacity: 0, transform: reduceMotion ? "translateX(0)" : "translateX(16px)" }}
+      // Slides in from the edge it is anchored to, unless it grows out of
+      // where it was asked for (useGrowFromOrigin owns the transform then);
+      // the exit is shorter and travels half as far. Reduced motion keeps
+      // only the fade.
+      initial={
+        growing
+          ? { opacity: 1 }
+          : { opacity: 0, transform: reduceMotion ? "translateX(0)" : "translateX(16px)" }
+      }
       animate={{
         opacity: 1,
-        transform: "translateX(0)",
+        ...(growing ? {} : { transform: "translateX(0)" }),
         transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
       }}
       exit={{
@@ -238,6 +355,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       }}
     >
       {isPresent && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
+      {docked && isPresent && <DockDivider panelRef={panelRef} onDrag={onDockDrag} />}
       <WindowTitleBarProvider value={null}>
         <ErrorBoundary
           resetKeys={[issueId]}
@@ -259,7 +377,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             issueId={issueId}
             variant="peek"
             defaultSidebarOpen={false}
-            leadingAction={<IssuePeekNav />}
+            leadingAction={<IssuePeekNav scopeLabel={scopeLabel} />}
             trailingActions={<IssuePeekTrailingActions issueId={issueId} />}
             onDelete={handleDelete}
           />
@@ -436,7 +554,7 @@ function isControlTarget(target: EventTarget | null) {
 }
 
 /** Previous / next card in the peeked issue's board column. */
-function IssuePeekNav() {
+function IssuePeekNav({ scopeLabel }: { scopeLabel?: string }) {
   const { t } = useT("issues");
   const actions = useIssuePeekActions()!;
   const position = useIssuePeekPosition();
@@ -469,11 +587,18 @@ function IssuePeekNav() {
           </TooltipContent>
         </Tooltip>
       ))}
-      {position && (
-        <span className="ml-1 text-caption tabular-nums text-muted-foreground">
-          {`${position.index} / ${position.total}`}
-        </span>
-      )}
+      {position &&
+        (scopeLabel ? (
+          <span className="ml-1.5 inline-flex h-5.5 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-caption text-muted-foreground">
+            <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
+            {scopeLabel}
+            <span className="tabular-nums">{`${position.index} / ${position.total}`}</span>
+          </span>
+        ) : (
+          <span className="ml-1 text-caption tabular-nums text-muted-foreground">
+            {`${position.index} / ${position.total}`}
+          </span>
+        ))}
     </div>
   );
 }
@@ -520,5 +645,103 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
         </TooltipContent>
       </Tooltip>
     </>
+  );
+}
+
+/**
+ * Grows an opening panel out of `origin`, the element the peek was asked for
+ * from: the panel starts at the origin's place and width and eases into its
+ * own, so the issue reads as that element opened up. Measured before paint,
+ * from the panel's settled box.
+ */
+function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: IssuePeekOrigin | null) {
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || !origin) return;
+    // Measure the settled box; a rerun (Strict Mode) finds the last run's start.
+    panel.style.transform = "none";
+    const box = panel.getBoundingClientRect();
+    if (box.width === 0) return;
+    const scale = Math.min(1, origin.width / box.width);
+    const from = `translate(${origin.left - box.left}px, ${origin.top - box.top}px) scale(${scale})`;
+    panel.style.transformOrigin = "0 0";
+    // The first frame must already be at the origin: the animation starts on
+    // the next one, and a frame of the full panel would flash before it.
+    panel.style.transform = from;
+    const growth = animate(
+      panel,
+      { transform: [from, "translate(0px, 0px) scale(1)"] },
+      { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+    );
+    return () => growth.stop();
+    // Once, as the panel mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+const DOCK_DIVIDER_STEP = 16;
+/** Room the content keeps beside a docked panel. */
+const DOCK_MIN_CONTENT = 360;
+
+/**
+ * The docked panel's left edge, dragged (or moved with the arrow keys) to set
+ * its width. The width follows the pointer without easing and is saved on
+ * release; the content always keeps `DOCK_MIN_CONTENT`.
+ */
+function DockDivider({
+  panelRef,
+  onDrag,
+}: {
+  panelRef: RefObject<HTMLElement | null>;
+  onDrag: (width: number | null) => void;
+}) {
+  const { t } = useT("issues");
+  const width = useIssueOpeningStore((state) => state.dockedPeekWidth);
+  const setDockedPeekWidth = useIssueOpeningStore((state) => state.setDockedPeekWidth);
+  const fit = (next: number) => {
+    const host = panelRef.current?.parentElement?.getBoundingClientRect().width ?? 0;
+    return clampDockedPeekWidth(host > 0 ? Math.min(next, host - DOCK_MIN_CONTENT) : next);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t(($) => $.peek.resize)}
+      aria-valuenow={width}
+      tabIndex={0}
+      className="group/divider absolute inset-y-0 -left-1.5 z-10 w-3 cursor-col-resize touch-none outline-none"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const handle = event.currentTarget;
+        handle.setPointerCapture(event.pointerId);
+        const startX = event.clientX;
+        const startWidth = width;
+        let latest = startWidth;
+        const onMove = (move: PointerEvent) => {
+          latest = fit(startWidth + startX - move.clientX);
+          onDrag(latest);
+        };
+        const onUp = () => {
+          handle.removeEventListener("pointermove", onMove);
+          handle.removeEventListener("pointerup", onUp);
+          handle.removeEventListener("pointercancel", onUp);
+          setDockedPeekWidth(latest);
+          onDrag(null);
+        };
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+      }}
+      onKeyDown={(event) => {
+        const step = event.key === "ArrowLeft" ? DOCK_DIVIDER_STEP : event.key === "ArrowRight" ? -DOCK_DIVIDER_STEP : 0;
+        if (!step) return;
+        event.preventDefault();
+        setDockedPeekWidth(fit(width + step));
+      }}
+    >
+      <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover/divider:bg-brand/50 group-focus-visible/divider:bg-brand group-active/divider:bg-brand" />
+    </div>
   );
 }

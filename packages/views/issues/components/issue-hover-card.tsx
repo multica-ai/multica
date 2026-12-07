@@ -36,9 +36,8 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { LabelChip } from "../../labels/label-chip";
 import { selectIssueTasks } from "../surface/activity";
-import { useIssuePeekActions } from "../surface/peek-context";
-import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { useShiftClickChord } from "./issue-peek-button";
+import { useIssuePeekActions, type IssuePeekOrigin } from "../surface/peek-context";
+import { MentionPeekHint } from "./peek-hints";
 import { descriptionPreview } from "./description-preview";
 import { PriorityIcon } from "./priority-icon";
 import { ProgressRing } from "./progress-ring";
@@ -87,9 +86,9 @@ interface IssueHoverCardProps {
  * mention on render. (The chip inside the trigger has its own
  * unresolved-issue fetch; that is independent of this.)
  *
- * Inside a peek host the card ends with a Preview action: the visible
- * counterpart of Shift+Click on the mention, which it names, so the gesture
- * can be learned from the card.
+ * Inside a peek host the card's last line ends with Preview, the visible
+ * counterpart of Shift+Click on the mention: the peek grows out of the card.
+ * The first time, a one-time hint beside it names the gesture.
  */
 export function IssueHoverCard({
   issueId,
@@ -101,9 +100,9 @@ export function IssueHoverCard({
   // Controlled so the Preview action can dismiss the card it was chosen from.
   const [open, setOpen] = useState(false);
   const openPeek = peek
-    ? () => {
+    ? (origin: IssuePeekOrigin) => {
         setOpen(false);
-        peek.open(issueId);
+        peek.open(issueId, { origin });
       }
     : undefined;
 
@@ -128,7 +127,7 @@ function IssueHoverCardBody({
 }: {
   issueId: string;
   fallbackLabel?: string;
-  onPeek?: () => void;
+  onPeek?: (origin: IssuePeekOrigin) => void;
 }) {
   const wsId = useWorkspaceId();
   const detail = useQuery(issueDetailOptions(wsId, issueId));
@@ -204,7 +203,13 @@ function leadPullRequest(prs: GitHubPullRequest[]): GitHubPullRequest | undefine
  * The loaded card. Split from IssueHoverCardBody so the queries keyed on the
  * issue's own fields (project, parent) mount only after the detail settles.
  */
-function IssueHoverCardDetails({ issue, onPeek }: { issue: Issue; onPeek?: () => void }) {
+function IssueHoverCardDetails({
+  issue,
+  onPeek,
+}: {
+  issue: Issue;
+  onPeek?: (origin: IssuePeekOrigin) => void;
+}) {
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
   const locale = useLocale();
@@ -379,37 +384,32 @@ function IssueHoverCardDetails({ issue, onPeek }: { issue: Issue; onPeek?: () =>
           profileLink={false}
           className="shrink-0"
         />
-        <span className="min-w-0 truncate text-foreground">
+        {/* With Preview at the end of the line, the times give way first:
+            the name is the part worth reading. */}
+        <span className="max-w-32 shrink-0 truncate text-foreground">
           {getActorName(issue.creator_type, issue.creator_id)}
         </span>
-        <span className="shrink-0 whitespace-nowrap">
+        <span className="min-w-0 truncate whitespace-nowrap">
           {t(($) => $.hover_card.created_updated, {
             created: timeAgo(issue.created_at),
             updated: timeAgo(issue.updated_at),
           })}
         </span>
+        {onPeek && (
+          <button
+            type="button"
+            onClick={(event) => {
+              const card = event.currentTarget.closest("[data-slot=hover-card-content]") ?? event.currentTarget;
+              onPeek(card.getBoundingClientRect());
+            }}
+            className="-my-1 -mr-1.5 ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <PanelRight className="size-3.5 shrink-0" aria-hidden="true" />
+            {t(($) => $.peek.open)}
+          </button>
+        )}
       </div>
-
-      {onPeek && <PeekAction onPeek={onPeek} />}
-    </div>
-  );
-}
-
-function PeekAction({ onPeek }: { onPeek: () => void }) {
-  const { t } = useT("issues");
-  const shiftClick = useShiftClickChord();
-
-  return (
-    <div className="-mx-3 -mb-1.5 border-t border-border px-1.5 pt-1.5">
-      <button
-        type="button"
-        onClick={onPeek}
-        className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <PanelRight className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="flex-1 text-left">{t(($) => $.peek.open)}</span>
-        <ShortcutKeycaps shortcut={shiftClick} decorative />
-      </button>
+      {onPeek && <MentionPeekHint />}
     </div>
   );
 }

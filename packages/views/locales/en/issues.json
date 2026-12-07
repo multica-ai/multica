@@ -462,7 +462,18 @@
     "open_full_page": "Open full page",
     "close": "Close preview",
     "open": "Preview",
-    "click_key": "Click"
+    "click_key": "Click",
+    "space_key": "Space",
+    "conversation_scope": "In this chat",
+    "resize": "Resize preview",
+    "hint": {
+      "mention_title": "Preview it right here",
+      "mention_body": "Choose Preview to open the issue beside this page. Next time, [[shift]]-click an issue mention to do the same.",
+      "card_title": "Press Space to preview",
+      "card_body": "Hover an issue and press [[space]] to open it on the side, or [[shift]]-click it.",
+      "once": "Shown once",
+      "dismiss": "Got it"
+    }
   },
   "detail": {
     "metadata_close": "Close metadata",

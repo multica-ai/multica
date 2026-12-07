@@ -454,7 +454,18 @@
     "open_full_page": "開啟完整頁面",
     "close": "關閉預覽",
     "open": "預覽",
-    "click_key": "點選"
+    "click_key": "點選",
+    "space_key": "空白鍵",
+    "conversation_scope": "本對話的任務",
+    "resize": "調整預覽寬度",
+    "hint": {
+      "mention_title": "可以直接在側邊看",
+      "mention_body": "點「預覽」，不離開目前頁面。以後在任務標籤上按 [[shift]] 點選，效果一樣。",
+      "card_title": "按空白鍵，快速預覽",
+      "card_body": "懸停在任務上按 [[space]]，在側邊開啟詳情；[[shift]] 點選也可以。",
+      "once": "只提示這一次",
+      "dismiss": "知道了"
+    }
   },
   "detail": {
     "metadata_close": "關閉後設資料",

@@ -462,7 +462,18 @@
     "open_full_page": "Ouvrir la page complète",
     "close": "Fermer l'aperçu",
     "open": "Aperçu",
-    "click_key": "Clic"
+    "click_key": "Clic",
+    "space_key": "Espace",
+    "conversation_scope": "Dans cette discussion",
+    "resize": "Redimensionner l'aperçu",
+    "hint": {
+      "mention_title": "Consultez-la sans quitter la page",
+      "mention_body": "Choisissez Aperçu pour ouvrir la tâche à côté de cette page. La prochaine fois, faites [[shift]]+clic sur la mention.",
+      "card_title": "Appuyez sur Espace pour l'aperçu",
+      "card_body": "Survolez une tâche et appuyez sur [[space]] pour l'ouvrir sur le côté, ou faites [[shift]]+clic.",
+      "once": "Affiché une seule fois",
+      "dismiss": "Compris"
+    }
   },
   "detail": {
     "metadata_close": "Fermer les métadonnées",

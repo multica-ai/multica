@@ -48,6 +48,7 @@ import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -70,6 +71,7 @@ import { IssuePeekHost } from "../issues/components/issue-peek";
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -416,58 +418,54 @@ export function ChatPage() {
           {null}
         </PageHeader>
       ) : null}
-      {/* Shift+Click on an issue mention peeks it over the messages, leaving
-          the composer usable. A new session starts without a peek. */}
-      <IssuePeekHost key={c.activeSessionId ?? "new"}>
-        {c.showSkeleton ? (
-          <ChatMessageSkeleton />
-        ) : c.hasMessages ? (
-          <ChatMessageList
-            key={c.activeSessionId}
-            revealKey={c.activeSessionId}
-            enterTransition={activeTransition}
-            messages={c.messages}
-            pendingTask={c.pendingTask}
-            availability={c.availability}
-            firstItemIndex={c.firstItemIndex}
-            hasOlderMessages={c.hasOlderMessages}
-            isFetchingOlderMessages={c.isFetchingOlderMessages}
-            onLoadOlderMessages={() => void c.fetchOlderMessages()}
-            onQuickAction={(action) => c.handleSend(action.prompt)}
-            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-            quickActionsDisabled={
-              !!c.pendingTaskId ||
-              c.isSessionArchived ||
-              c.isAgentArchived ||
-              c.isAgentAccessRevoked ||
-              !c.isAgentRuntimeBound ||
-              c.noAgent
-            }
-            onRegenerateQuickActions={(message) =>
-              c.activeSessionId
-                ? regenerateQuickActions.mutateAsync({
-                    sessionId: c.activeSessionId,
-                    messageId: message.id,
-                  })
-                : undefined
-            }
-            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-            annotations={annotations}
-            wakeups={wakeups}
+      {c.showSkeleton ? (
+        <ChatMessageSkeleton />
+      ) : c.hasMessages ? (
+        <ChatMessageList
+          key={c.activeSessionId}
+          revealKey={c.activeSessionId}
+          enterTransition={activeTransition}
+          messages={c.messages}
+          pendingTask={c.pendingTask}
+          availability={c.availability}
+          firstItemIndex={c.firstItemIndex}
+          hasOlderMessages={c.hasOlderMessages}
+          isFetchingOlderMessages={c.isFetchingOlderMessages}
+          onLoadOlderMessages={() => void c.fetchOlderMessages()}
+          onQuickAction={(action) => c.handleSend(action.prompt)}
+          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+          quickActionsDisabled={
+            !!c.pendingTaskId ||
+            c.isSessionArchived ||
+            c.isAgentArchived ||
+            c.isAgentAccessRevoked ||
+            !c.isAgentRuntimeBound ||
+            c.noAgent
+          }
+          onRegenerateQuickActions={(message) =>
+            c.activeSessionId
+              ? regenerateQuickActions.mutateAsync({
+                  sessionId: c.activeSessionId,
+                  messageId: message.id,
+                })
+              : undefined
+          }
+          quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+          annotations={annotations}
+          wakeups={wakeups}
+        />
+      ) : (
+        <div
+          key={c.activeSessionId ?? "new"}
+          className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+        >
+          <EmptyState
+            agent={c.activeAgent}
+            hasSessions={c.sessions.length > 0}
+            onPickPrompt={c.sendConversationStarter}
           />
-        ) : (
-          <div
-            key={c.activeSessionId ?? "new"}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-          >
-            <EmptyState
-              agent={c.activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </div>
-        )}
-      </IssuePeekHost>
+        </div>
+      )}
 
       <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
         {statusBanner}
@@ -527,6 +525,19 @@ export function ChatPage() {
     </div>
   );
 
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      {conversation}
+    </IssuePeekHost>
+  );
+
   // -- Compact: list / conversation toggle -----------------------------------
   if (isCompact) {
     if (compactConversation) {
@@ -547,7 +558,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -577,7 +588,7 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (

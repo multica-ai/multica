@@ -454,7 +454,18 @@
     "open_full_page": "打开完整页面",
     "close": "关闭预览",
     "open": "预览",
-    "click_key": "点击"
+    "click_key": "点击",
+    "space_key": "空格",
+    "conversation_scope": "本对话的任务",
+    "resize": "调整预览宽度",
+    "hint": {
+      "mention_title": "可以直接在侧边看",
+      "mention_body": "点\"预览\"，不离开当前页面。以后在任务标签上按 [[shift]] 点击，效果一样。",
+      "card_title": "按空格，快速预览",
+      "card_body": "悬停在任务上按 [[space]]，在侧边打开详情；[[shift]] 点击也可以。",
+      "once": "只提示这一次",
+      "dismiss": "知道了"
+    }
   },
   "detail": {
     "metadata_close": "关闭元数据",

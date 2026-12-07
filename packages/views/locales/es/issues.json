@@ -1552,7 +1552,18 @@
     "open_full_page": "Abrir página completa",
     "close": "Cerrar vista previa",
     "open": "Vista previa",
-    "click_key": "Clic"
+    "click_key": "Clic",
+    "space_key": "Espacio",
+    "conversation_scope": "En este chat",
+    "resize": "Cambiar el ancho de la vista previa",
+    "hint": {
+      "mention_title": "Ábrela aquí mismo",
+      "mention_body": "Elige Vista previa para abrir la tarea junto a esta página. La próxima vez, haz [[shift]]+clic en la mención para lo mismo.",
+      "card_title": "Pulsa Espacio para la vista previa",
+      "card_body": "Pasa el cursor por una tarea y pulsa [[space]] para abrirla al lado, o haz [[shift]]+clic.",
+      "once": "Solo se muestra una vez",
+      "dismiss": "Entendido"
+    }
   },
   "runs_timeline": {
     "title": "Ejecuciones",
