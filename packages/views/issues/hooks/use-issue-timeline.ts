@@ -362,7 +362,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   );
 
   const submitReply = useCallback(
-    async (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]): Promise<string | false> => {
+    async (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], idempotencyKey?: string): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
       try {
         const comment = await createComment({
@@ -372,6 +372,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           attachmentIds,
           suppressAgentIds,
           steerTaskIds,
+          idempotencyKey,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;

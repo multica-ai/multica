@@ -266,5 +266,20 @@
   "plain_text": {
     "notice": "Too long to format, shown as plain text.",
     "download": "Download as .txt"
+  },
+  "question_round": {
+    "title": "Questions",
+    "other": "Other answer",
+    "recommendation": "Recommendation: {{answer}}",
+    "decided": "Decisions already made",
+    "question": "Question",
+    "decided_answer": "Decided answer",
+    "answered": "Answers sent",
+    "superseded": "Round replaced",
+    "send": "Send answers",
+    "sending": "Sending answers...",
+    "incomplete": "Answer all questions and fill in each selected Other answer.",
+    "too_long": "Shorten your answers before sending.",
+    "send_failed": "Couldn't send answers. Try again."
   }
 }

@@ -16,7 +16,7 @@
 
 import { memo } from "react";
 import type { Attachment } from "@multica/core/types";
-import { RichContent } from "../rich-content";
+import { RichContent, type RichContentProps } from "../rich-content";
 
 interface ReadonlyContentProps {
   content: string;
@@ -27,17 +27,20 @@ interface ReadonlyContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  questionSourceId?: RichContentProps["questionSourceId"];
 }
 
 export const ReadonlyContent = memo(function ReadonlyContent({
   content,
   className,
   attachments,
+  questionSourceId,
 }: ReadonlyContentProps) {
   return (
     <RichContent
       content={content}
       attachments={attachments}
+      questionSourceId={questionSourceId}
       density="document"
       phase="settled"
       className={className}
