@@ -94,6 +94,41 @@ function applyCommentSnapshot(
   }
 }
 
+function appendTimelineEntry(
+  qc: QueryClient,
+  issueId: string,
+  entry: TimelineEntry,
+) {
+  const queryKey = issueKeys.timeline(issueId);
+  const fetching =
+    typeof qc.isFetching === "function" &&
+    qc.isFetching({ queryKey, exact: true }) > 0;
+  let missingCache = false;
+  qc.setQueryData<TLCache>(queryKey, (old) => {
+    if (!old) {
+      missingCache = true;
+      return old;
+    }
+    if (old.some((e) => e.id === entry.id)) return old;
+    return sortTimelineEntriesAsc([...old, entry]);
+  });
+  if (missingCache) {
+    // Do not seed a 1-entry stub when the full timeline has not loaded yet:
+    // cancel any in-flight initial load (which may predate this event) and
+    // refetch the authoritative timeline instead.
+    void Promise.resolve(qc.cancelQueries({ queryKey, exact: true })).then(() =>
+      qc.invalidateQueries({ queryKey, exact: true }),
+    );
+    return;
+  }
+  if (fetching) {
+    // An HTTP listTimeline fetch that started before this event committed is
+    // still in flight; its older response would overwrite this entry when it
+    // resolves. Invalidate so TanStack cancels it and fetches post-event state.
+    qc.invalidateQueries({ queryKey, exact: true });
+  }
+}
+
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
   const qc = useQueryClient();
@@ -142,12 +177,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentCreatedPayload;
         if (comment.issue_id !== issueId) return;
-        qc.setQueryData<TLCache>(issueKeys.timeline(issueId), (old) => {
-          const entry = commentToTimelineEntry(comment);
-          if (!old) return [entry];
-          if (old.some((e) => e.id === comment.id)) return old;
-          return sortTimelineEntriesAsc([...old, entry]);
-        });
+        appendTimelineEntry(qc, issueId, commentToTimelineEntry(comment));
       },
       [qc, issueId],
     ),
@@ -220,11 +250,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         if (p.issue_id !== issueId) return;
         const entry = p.entry;
         if (!entry || !entry.id) return;
-        qc.setQueryData<TLCache>(issueKeys.timeline(issueId), (old) => {
-          if (!old) return [entry];
-          if (old.some((e) => e.id === entry.id)) return old;
-          return sortTimelineEntriesAsc([...old, entry]);
-        });
+        appendTimelineEntry(qc, issueId, entry);
       },
       [qc, issueId],
     ),

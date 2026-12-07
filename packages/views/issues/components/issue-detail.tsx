@@ -104,6 +104,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { ProcessActivityBlock } from "./process-activity-block";
 import {
@@ -1407,6 +1408,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const scrollToTimelineBottom = useCallback((commentId: string) => {
     // Posting a comment while filtered to Activity-only reveals it in All.
     setTimelineFilter((prev) => (prev === "activity" ? "all" : prev));
+    // Keep the user's freshly posted comment expanded for the current session.
+    useCommentBodyFoldStore.getState().expand(commentId);
     setPendingPostedCommentId(commentId);
   }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -1829,10 +1832,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
   }, []);
+  const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
+  const revealCollapsedCommentBody = useCallback((commentId: string) => {
+    useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
+  }, []);
   const find = useInPageFind({
     container: scrollContainerEl,
     contentKey: items.length,
-    enabled: !!issue,
+    enabled: !!issue && !readerOpen,
+    onRevealCollapsed: revealCollapsedCommentBody,
     virtual: {
       root: () => virtualTimelineRef.current,
       units: findUnits,
@@ -1845,6 +1853,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     closeFind();
   }, [id, closeFind]);
+  // Close the page FindBar when opening the comment reader so the reader's
+  // scoped Cmd/Ctrl+F does not overwrite or clear the page's shared highlights.
+  useEffect(() => {
+    if (readerOpen) closeFind();
+  }, [readerOpen, closeFind]);
 
   // ID of the trailing process block — ONLY when nothing (comment or active/
   // failed run) follows it.
