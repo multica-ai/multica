@@ -21,6 +21,7 @@ import { UpdateNotification } from "./components/update-notification";
 import { NativeContextMenu } from "./components/native-context-menu";
 import { IssueWindow } from "./components/issue-window";
 import { DesktopDevToolbar } from "./components/desktop-dev-toolbar";
+import { useWindowsTitleBar } from "./components/use-windows-title-bar";
 import {
   DESKTOP_EMERGENCY_COPY,
   resolveDesktopEmergencyLocale,
@@ -532,6 +533,9 @@ export default function App() {
   const windowContext =
     window.desktopAPI.windowContext ?? { kind: "main" as const };
   useCmdWCloseTab();
+  // Windows only: keeps the top row clear of the caption buttons and repaints
+  // their strip in the resolved theme. A no-op on macOS and Linux.
+  useWindowsTitleBar();
   // Mounted at the App root for the same reason as Cmd+W: the chord has to
   // work in every renderer state, not only inside the tab shell.
   useOpenSettingsShortcut();

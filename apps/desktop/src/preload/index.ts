@@ -231,6 +231,10 @@ const desktopAPI = {
   /** Toggle immersive mode — hide macOS traffic lights for full-screen modals */
   setImmersiveMode: (immersive: boolean) =>
     ipcRenderer.invoke("window:setImmersive", immersive),
+  /** Repaint the Windows caption-button strip in the renderer's theme colors.
+   *  Ignored on macOS and Linux. */
+  setTitleBarOverlay: (color: string, symbolColor: string) =>
+    ipcRenderer.send("window:setTitleBarOverlay", { color, symbolColor }),
   /**
    * Show a native OS notification. The source workspace and either the inbox
    * selector or chat session are round-tripped on click. Main owns focus

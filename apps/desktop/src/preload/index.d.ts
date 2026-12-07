@@ -87,6 +87,9 @@ interface DesktopAPI {
   downloadURL: (url: string) => Promise<void>;
   /** Hide macOS traffic lights for full-screen modals; restore when false. */
   setImmersiveMode: (immersive: boolean) => Promise<void>;
+  /** Repaint the Windows caption-button strip in the renderer's theme colors.
+   *  Ignored on macOS and Linux. */
+  setTitleBarOverlay: (color: string, symbolColor: string) => void;
   /** Show a native OS notification for an inbox item or chat reply. */
   showNotification: (payload: {
     slug: string;

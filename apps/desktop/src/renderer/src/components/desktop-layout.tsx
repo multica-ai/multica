@@ -86,7 +86,12 @@ function MainTopBar({ railMounted }: { railMounted: boolean }) {
       data-slot="main-top-bar"
       data-mc="tab-bar"
       className={cn("relative shrink-0 flex items-center gap-2", TOP_BAR_HEIGHT_CLASS)}
-      style={{ paddingLeft: toolbarClearance }}
+      style={{
+        paddingLeft: toolbarClearance,
+        // Windows draws its caption buttons over the client area at the end of
+        // the row; the inset is 0 everywhere the overlay is not in use.
+        paddingRight: "var(--win-caption-inset, 0px)",
+      }}
     >
       <div
         aria-hidden

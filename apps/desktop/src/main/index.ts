@@ -32,6 +32,11 @@ import { installNavigationGestures } from "./navigation-gestures";
 import { installNavigationGuard } from "./navigation-guard";
 import { installWindowForegroundEvents, windowForeground } from "./window-foreground";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
+import {
+  applyTitleBarOverlay,
+  parseTitleBarOverlayColors,
+  windowTitleBarOptions,
+} from "./title-bar-overlay";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
@@ -484,9 +489,8 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
       : {}),
     minWidth: 900,
     minHeight: 600,
-    titleBarStyle: "hiddenInset",
     // Center the native controls in the main window's 40px tab toolbar.
-    trafficLightPosition: { x: 16, y: 13 },
+    ...windowTitleBarOptions(40),
     show: false,
     autoHideMenuBar: true,
     // Windows/Linux pick up the window/taskbar icon from this option.
@@ -643,10 +647,9 @@ function createIssueWindow(context: IssueWindowContext): void {
     minWidth: 720,
     minHeight: 520,
     title: context.title,
-    titleBarStyle: "hiddenInset",
     // Center the native controls in the issue page's 48px header, which is
     // this window's title bar.
-    trafficLightPosition: { x: 16, y: 17 },
+    ...windowTitleBarOptions(48),
     show: false,
     autoHideMenuBar: true,
     ...(is.dev || process.platform === "linux"
@@ -1038,6 +1041,15 @@ if (!gotTheLock) {
     ipcMain.handle("window:foreground", (event) =>
       windowForeground(BrowserWindow.fromWebContents(event.sender)),
     );
+
+    // Windows draws its caption buttons over the client area, so the renderer
+    // repaints their strip whenever the resolved theme changes. Colors only:
+    // the overlay's height is fixed by the window constructor.
+    ipcMain.on("window:setTitleBarOverlay", (event, value: unknown) => {
+      const overlay = parseTitleBarOverlayColors(value);
+      if (!overlay) return;
+      applyTitleBarOverlay(BrowserWindow.fromWebContents(event.sender), overlay);
+    });
 
     // Main owns foreground detection and item-level dedupe. Every renderer
     // has its own WebSocket and `document.hasFocus()` only describes that one

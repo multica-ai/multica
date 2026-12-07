@@ -46,5 +46,8 @@ export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
   return {
     WebkitAppRegion: "drag",
     paddingLeft: titleBar.leadingInset,
+    // Windows draws its caption buttons over the client area at the end of the
+    // row; the inset is 0 everywhere the overlay is not in use.
+    paddingRight: "var(--win-caption-inset, 0px)",
   } as CSSProperties;
 }
