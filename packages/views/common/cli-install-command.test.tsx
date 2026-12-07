@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { configStore } from "@multica/core/config";
 import {
   CLI_INSTALL_COMMANDS,
   CliInstallCommand,
@@ -21,6 +22,10 @@ function renderSwitch() {
 }
 
 describe("CliInstallCommand", () => {
+  beforeEach(() => {
+    configStore.getState().setCliInstallCommands({});
+  });
+
   it("defaults to the macOS / Linux installer", () => {
     renderSwitch();
 
@@ -49,6 +54,26 @@ describe("CliInstallCommand", () => {
     );
     expect(screen.getByText(CLI_INSTALL_COMMANDS.windows)).toBeInTheDocument();
     expect(screen.queryByText(CLI_INSTALL_COMMANDS.macosLinux)).toBeNull();
+  });
+
+  it("uses deployment-provided commands when the server advertises them", async () => {
+    configStore.getState().setCliInstallCommands({
+      unix: "curl -fsSL https://multica.internal/api/cli/install.sh | bash",
+      windows: "irm https://multica.internal/api/cli/install.ps1 | iex",
+    });
+    const user = userEvent.setup();
+    renderSwitch();
+
+    expect(
+      screen.getByText(
+        "curl -fsSL https://multica.internal/api/cli/install.sh | bash",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Windows" }));
+    expect(
+      screen.getByText("irm https://multica.internal/api/cli/install.ps1 | iex"),
+    ).toBeInTheDocument();
   });
 
   // A real tablist: arrow keys move between platforms without a click.

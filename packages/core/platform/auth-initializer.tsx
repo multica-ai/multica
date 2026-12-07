@@ -64,6 +64,10 @@ export function AuthInitializer({
 
     configStore.getState().setConfigStatus("loading");
     configStore.getState().setDaemonConfigStatus("loading");
+    // Drop a previous deployment's commands before the new response lands, so
+    // a server that omits them falls back to GitHub instead of keeping a
+    // stale self-hosted path.
+    configStore.getState().setCliInstallCommands({});
     const request = getApi()
       .getConfig()
       .then((cfg) => {
@@ -97,6 +101,10 @@ export function AuthInitializer({
           daemonServerUrl: cfg.daemon_server_url,
           daemonAppUrl: cfg.daemon_app_url,
           daemonSetupTarget,
+        });
+        configStore.getState().setCliInstallCommands({
+          unix: cfg.cli_install_command_unix,
+          windows: cfg.cli_install_command_windows,
         });
         configStore.getState().setFeatureFlags(cfg.feature_flags);
         configStore.getState().setServerVersion(cfg.server_version);

@@ -1048,6 +1048,29 @@ describe("ApiClient schema fallback", () => {
       expect(config.daemon_setup_target).toBe(target);
     });
 
+    it("preserves deployment CLI install commands and drops malformed values", async () => {
+      stubFetchJson({
+        cli_install_command_unix: "curl -fsSL https://multica.internal/api/cli/install.sh | bash",
+        cli_install_command_windows: "irm https://multica.internal/api/cli/install.ps1 | iex",
+      });
+      const client = new ApiClient("https://api.example.test");
+      const config = await client.getConfig();
+      expect(config.cli_install_command_unix).toBe(
+        "curl -fsSL https://multica.internal/api/cli/install.sh | bash",
+      );
+      expect(config.cli_install_command_windows).toBe(
+        "irm https://multica.internal/api/cli/install.ps1 | iex",
+      );
+
+      stubFetchJson({
+        cli_install_command_unix: {},
+        cli_install_command_windows: 123,
+      });
+      const malformed = await client.getConfig();
+      expect(malformed.cli_install_command_unix).toBeUndefined();
+      expect(malformed.cli_install_command_windows).toBeUndefined();
+    });
+
     it("drops malformed daemon setup URLs instead of throwing", async () => {
       stubFetchJson({
         cdn_domain: "cdn.example.com",

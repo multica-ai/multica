@@ -560,6 +560,51 @@ docker compose -f docker-compose.selfhost.yml pull
 docker compose -f docker-compose.selfhost.yml up -d
 ```
 
+## Hosting the CLI Installer (Airgapped Networks)
+
+Runtime machines in a network without internet access cannot reach
+`raw.githubusercontent.com` to install the Multica CLI. The backend image
+serves the canonical installers itself, so the **Runtimes → Add computer**
+dialog and onboarding show commands that point at your deployment instead of
+GitHub.
+
+For this to work, set the deployment's public origin (the same
+`MULTICA_PUBLIC_URL` or `MULTICA_APP_URL` used for daemon setup commands). The
+API then publishes `curl <your-origin>/api/cli/install.sh | bash` and the
+PowerShell equivalent through `/api/config`.
+
+The API always serves `/api/cli/install.sh`, `/api/cli/install.ps1`, and the
+Linux CLI built into the backend image at `/api/cli/releases/<tag>/...`. The
+dialog keeps the GitHub commands until a release directory is configured: the
+bundled CLI only matches Linux on the image's own architecture, and advertising
+it on every existing deployment would break macOS and Windows users whose
+GitHub install works today. The release directory is the opt-in.
+
+Mirror the release assets from the GitHub release into
+`MULTICA_CLI_RELEASES_DIR` (Compose mounts this host directory read-only at
+`/app/cli-releases`; the default is `./cli-releases`):
+
+```
+v0.4.20/
+  checksums.txt
+  multica-cli-0.4.20-darwin-arm64.tar.gz
+  multica-cli-0.4.20-darwin-amd64.tar.gz
+  multica-cli-0.4.20-linux-amd64.tar.gz
+  multica-cli-0.4.20-linux-arm64.tar.gz
+  multica-cli-0.4.20-windows-amd64.zip
+  multica-cli-0.4.20-windows-arm64.zip
+```
+
+The newest `v*` directory is served by default. Set `MULTICA_CLI_VERSION` to
+pin a tag instead. Operators who already publish their own installer can
+override both commands with `MULTICA_CLI_INSTALL_COMMAND_UNIX` and
+`MULTICA_CLI_INSTALL_COMMAND_WINDOWS`; an empty value keeps the hosted
+platform command.
+
+Served installers still honor `MULTICA_RELEASE_DOWNLOAD_BASE_URL` and
+`MULTICA_CLI_VERSION`, so the same scripts work against any static mirror laid
+out as `<tag>/checksums.txt` plus `<tag>/<archive>`.
+
 ## Manual CLI Configuration
 
 If you prefer configuring the CLI step by step instead of `multica setup`:

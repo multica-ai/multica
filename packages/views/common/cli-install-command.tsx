@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useConfigStore } from "@multica/core/config";
 import {
   Tabs,
   TabsContent,
@@ -58,6 +59,16 @@ export function CliInstallCommand({
   classNames?: { list?: string; trigger?: string };
   children: (command: string) => ReactNode;
 }) {
+  // A self-hosted deployment can serve its own installer and release assets,
+  // so show its commands instead of sending operators to GitHub. Absent
+  // fields — managed cloud, older servers, or a deployment without hosted
+  // installers — keep the public commands.
+  const unixCommand = useConfigStore((s) => s.cliInstallCommandUnix);
+  const windowsCommand = useConfigStore((s) => s.cliInstallCommandWindows);
+  const commands = {
+    macosLinux: unixCommand || CLI_INSTALL_COMMANDS.macosLinux,
+    windows: windowsCommand || CLI_INSTALL_COMMANDS.windows,
+  };
   return (
     <Tabs defaultValue={PLATFORMS[0]}>
       <TabsList
@@ -77,7 +88,7 @@ export function CliInstallCommand({
       </TabsList>
       {PLATFORMS.map((platform) => (
         <TabsContent key={platform} value={platform}>
-          {children(CLI_INSTALL_COMMANDS[platform])}
+          {children(commands[platform])}
         </TabsContent>
       ))}
     </Tabs>

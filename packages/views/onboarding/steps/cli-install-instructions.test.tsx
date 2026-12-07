@@ -25,6 +25,8 @@ function renderInstructions() {
 
 function resetConfigStore() {
   configStore.setState({
+    cliInstallCommandUnix: "",
+    cliInstallCommandWindows: "",
     cdnDomain: "",
     allowSignup: true,
     googleClientId: "",
