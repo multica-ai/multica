@@ -93,8 +93,33 @@ describe("CollapsibleCommentBody", () => {
     expect(container.querySelector('[data-comment-body-collapsed="c-ann"]')).not.toBeNull();
 
     // Programmatic expand (e.g. Cmd+F hit or annotation jump) overrides manual collapse
-    useCommentBodyFoldStore.getState().expand("c-ann");
+    useCommentBodyFoldStore.getState().expand("c-ann", { instant: true });
     expect(useCommentBodyFoldStore.getState().expandedIds.has("c-ann")).toBe(true);
+    expect(useCommentBodyFoldStore.getState().instantExpandedIds.has("c-ann")).toBe(true);
     expect(useCommentBodyFoldStore.getState().manuallyCollapsedIds.has("c-ann")).toBe(false);
+  });
+
+  it("clears maxHeight immediately when expanded with { instant: true } so scroll targets are never clipped", () => {
+    mockScrollHeight(1400);
+
+    const { container, rerender } = renderWithI18n(
+      <CollapsibleCommentBody commentId="c-instant" content={LONG_CJK_CONTENT}>
+        <div>Long content</div>
+      </CollapsibleCommentBody>,
+    );
+
+    const clamped = container.querySelector<HTMLElement>('[data-comment-body-collapsed="c-instant"]');
+    expect(clamped?.style.maxHeight).toBe("440px");
+
+    useCommentBodyFoldStore.getState().expand("c-instant", { instant: true });
+    rerender(
+      <CollapsibleCommentBody commentId="c-instant" content={LONG_CJK_CONTENT}>
+        <div>Long content</div>
+      </CollapsibleCommentBody>,
+    );
+
+    expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
+    expect(clamped?.style.maxHeight).toBe("");
+    expect(clamped?.className).not.toContain("overflow-hidden");
   });
 });

@@ -156,6 +156,42 @@ describe("CommentReaderModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("moves focus into the reader dialog on open and restores focus to the trigger on close", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open reader";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    const { rerender } = renderWithI18n(
+      <CommentReaderModal
+        open
+        entry={makeEntry()}
+        issueId="issue-1"
+        draftKey="reply:issue-1:comment-reader-1"
+        currentUserId="user-1"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    rerender(
+      <CommentReaderModal
+        open={false}
+        entry={null}
+        issueId="issue-1"
+        draftKey="reply:issue-1:comment-reader-1"
+        currentUserId="user-1"
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
   it("shows deleted placeholder when the comment is deleted while open", () => {
     renderWithI18n(
       <CommentReaderModal

@@ -21,7 +21,7 @@ describe("looksLikeLongComment", () => {
 });
 
 describe("estimateCommentMetrics", () => {
-  it("omits rounded count when content has fewer than 200 units (e.g. image-heavy)", () => {
+  it("omits approx count when content has fewer than 200 units (e.g. image-heavy)", () => {
     const md = "![chart](https://example.com/chart.png)\n\nShort caption only.";
     const metrics = estimateCommentMetrics(md);
     expect(metrics.count).toBeGreaterThan(0);

@@ -34,6 +34,7 @@ import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
  */
 function useCommentExpandStyle(
   collapsed: boolean,
+  instant: boolean,
   clampPx: number,
   innerRef: React.RefObject<HTMLDivElement | null>,
 ): {
@@ -47,7 +48,7 @@ function useCommentExpandStyle(
   useLayoutEffect(() => {
     const wasCollapsed = prevCollapsed.current;
     prevCollapsed.current = collapsed;
-    if (wasCollapsed && !collapsed && !prefersReducedMotion()) {
+    if (wasCollapsed && !collapsed && !instant && !prefersReducedMotion()) {
       const fullHeight = innerRef.current?.scrollHeight;
       if (fullHeight && fullHeight > clampPx) {
         setTargetHeight(fullHeight);
@@ -55,7 +56,7 @@ function useCommentExpandStyle(
       }
     }
     setTargetHeight(null);
-  }, [collapsed, clampPx, innerRef]);
+  }, [collapsed, instant, clampPx, innerRef]);
 
   const onTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && event.propertyName === "max-height") {
@@ -135,6 +136,7 @@ export function CollapsibleCommentBody({
   const clampPx = isMobile ? COMMENT_FOLD_HEIGHT_MOBILE_PX : COMMENT_FOLD_HEIGHT_PX;
 
   const isExpandedInStore = useCommentBodyFoldStore((s) => s.expandedIds.has(commentId));
+  const isInstantExpand = useCommentBodyFoldStore((s) => s.instantExpandedIds.has(commentId));
   const isManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(commentId));
   const expand = useCommentBodyFoldStore((s) => s.expand);
   const collapse = useCommentBodyFoldStore((s) => s.collapse);
@@ -142,10 +144,6 @@ export function CollapsibleCommentBody({
   const innerRef = useRef<HTMLDivElement>(null);
   const preClamp = useMemo(() => looksLikeLongComment(content), [content]);
   const [measuredOverflowing, setMeasuredOverflowing] = useState<boolean | null>(null);
-  // Once a comment has been explicitly expanded in this session, async media
-  // finishing late must never snap it back closed.
-  const everExpandedRef = useRef(isExpandedInStore);
-  if (isExpandedInStore) everExpandedRef.current = true;
 
   useLayoutEffect(() => {
     const el = innerRef.current;
@@ -174,7 +172,7 @@ export function CollapsibleCommentBody({
   const expanded = isExpandedInStore || exemptByAnnotations;
   const collapsed = overflowing && !expanded;
 
-  const expandMotion = useCommentExpandStyle(collapsed, clampPx, innerRef);
+  const expandMotion = useCommentExpandStyle(collapsed, isInstantExpand, clampPx, innerRef);
   const metrics = useMemo(() => (overflowing ? estimateCommentMetrics(content) : null), [overflowing, content]);
 
   const formattedCount = useMemo(() => {

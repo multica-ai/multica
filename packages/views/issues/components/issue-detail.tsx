@@ -2068,7 +2068,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, []);
   const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
-    useCommentBodyFoldStore.getState().expand(commentId);
+    useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
   }, []);
   const find = useInPageFind({
     container: scrollContainerEl,
@@ -2087,6 +2087,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     closeFind();
   }, [id, closeFind]);
+  // Close the page FindBar when opening the comment reader so the reader's
+  // scoped Cmd/Ctrl+F does not overwrite or clear the page's shared highlights.
+  useEffect(() => {
+    if (readerOpen) closeFind();
+  }, [readerOpen, closeFind]);
 
   // ID of the trailing activity block — the only one expanded by default.
   const lastActivityGroupId = useMemo(() => {

@@ -117,12 +117,22 @@ export function CommentReaderModal({
     };
   }, [activeEntryId, setActiveReader]);
 
-  // Capture trigger element on open, restore focus when closing normally.
+  // Capture trigger element on open, move focus into the reader so keyboard
+  // scrolling (Space/PageDown/Arrows) and Tab act on the overlay, and restore
+  // focus on normal close.
   useEffect(() => {
     if (open) {
       skipFocusRestoreRef.current = false;
       triggerElRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      return;
+      const focusTarget = () => {
+        const target = scrollRef.current ?? dialogRef.current;
+        if (target?.isConnected && !dialogRef.current?.contains(document.activeElement)) {
+          target.focus({ preventScroll: true });
+        }
+      };
+      focusTarget();
+      const raf = requestAnimationFrame(focusTarget);
+      return () => cancelAnimationFrame(raf);
     }
     setAnnotationsPopoverOpen(false);
     setOutlinePopoverOpen(false);
@@ -130,6 +140,7 @@ export function CommentReaderModal({
       triggerElRef.current.focus({ preventScroll: true });
     }
     triggerElRef.current = null;
+    return undefined;
   }, [open]);
 
   const deleted = activeEntry ? isDeletedComment(activeEntry) : false;
@@ -296,6 +307,7 @@ export function CommentReaderModal({
         >
           <motion.div
             ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={t(($) => $.comment.reader.dialog_label, { name: actorName })}
@@ -533,7 +545,8 @@ export function CommentReaderModal({
 
                 <div
                   ref={attachScrollRef}
-                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-12 pt-7 pb-14 max-md:px-4 max-md:pt-5 max-md:pb-10"
+                  tabIndex={-1}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-12 pt-7 pb-14 outline-none max-md:px-4 max-md:pt-5 max-md:pb-10"
                 >
                   {deleted ? (
                     <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-3 py-20 text-center">

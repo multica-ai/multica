@@ -1365,7 +1365,7 @@ function CommentCardImpl({
       .map((e) => ({ id: e.id, name: e.actor_name || getActorName(e.actor_type, e.actor_id), revision: e.revision })),
     enabled: !!currentUserId && !readerEntry,
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
-    onRevealCollapsed: expandBody,
+    onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
   });
   const isCollapsed = useCommentCollapseStore((s) => s.isCollapsed(issueId, entry.id));
   const toggleCollapse = useCommentCollapseStore((s) => s.toggle);
