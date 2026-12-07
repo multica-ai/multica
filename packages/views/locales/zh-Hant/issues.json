@@ -800,7 +800,24 @@
     "actions_label": "評論操作",
     "create_issue_from_selection": "用選取內容建立子任務",
     "guest_placeholder": "回覆… 可以 @ 成員",
-    "guest_hint": "訪客不能 @ 智慧體，也不能分配任務給智慧體"
+    "guest_hint": "訪客不能 @ 智慧體，也不能分配任務給智慧體",
+    "fold": {
+      "show_all": "展開全部",
+      "collapse_body": "收合內文",
+      "collapse_short": "收合",
+      "approx_chars": "約 {{value}} 字",
+      "approx_words": "約 {{value}} 詞"
+    },
+    "reader": {
+      "open_button": "閱讀模式",
+      "open_action": "在閱讀模式中開啟",
+      "dialog_label": "{{name}} 的評論 · 閱讀模式",
+      "reading_minutes": "約 {{minutes}} 分鐘閱讀",
+      "go_to_reply": "去回覆",
+      "find_action": "內文搜尋",
+      "locate_action": "定位到評論",
+      "close_action": "關閉"
+    }
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",

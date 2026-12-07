@@ -800,7 +800,24 @@
     "actions_label": "コメントの操作",
     "create_issue_from_selection": "選択内容からサブタスクを作成",
     "guest_placeholder": "返信… メンバーを @ できます",
-    "guest_hint": "ゲストはエージェントを @ したり、タスクを割り当てたりできません"
+    "guest_hint": "ゲストはエージェントを @ したり、タスクを割り当てたりできません",
+    "fold": {
+      "show_all": "すべて表示",
+      "collapse_body": "折りたたむ",
+      "collapse_short": "折りたたむ",
+      "approx_chars": "約 {{value}} 文字",
+      "approx_words": "約 {{value}} 語"
+    },
+    "reader": {
+      "open_button": "リーダーモード",
+      "open_action": "リーダーモードで開く",
+      "dialog_label": "{{name}} のコメント · リーダーモード",
+      "reading_minutes": "約 {{minutes}} 分",
+      "go_to_reply": "返信する",
+      "find_action": "コメント内を検索",
+      "locate_action": "コメントへ移動",
+      "close_action": "閉じる"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",

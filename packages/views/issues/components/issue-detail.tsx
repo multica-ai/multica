@@ -114,6 +114,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { QuietRunFold } from "./quiet-run-fold";
 import { foldQuietRuns, type QuietRunFold as QuietRunFoldGroup } from "../utils/fold-quiet-runs";
@@ -1654,6 +1655,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const [pendingPostedCommentId, setPendingPostedCommentId] = useState<string | null>(null);
   const scrollToTimelineBottom = useCallback((commentId: string) => {
+    // Keep the user's freshly posted comment expanded for the current session.
+    useCommentBodyFoldStore.getState().expand(commentId);
     setPendingPostedCommentId(commentId);
   }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -2063,10 +2066,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
   }, []);
+  const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
+  const revealCollapsedCommentBody = useCallback((commentId: string) => {
+    useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
+  }, []);
   const find = useInPageFind({
     container: scrollContainerEl,
     contentKey: items.length,
-    enabled: !!issue,
+    enabled: !!issue && !readerOpen,
+    onRevealCollapsed: revealCollapsedCommentBody,
     virtual: {
       root: () => virtualTimelineRef.current,
       units: findUnits,
@@ -2079,6 +2087,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     closeFind();
   }, [id, closeFind]);
+  // Close the page FindBar when opening the comment reader so the reader's
+  // scoped Cmd/Ctrl+F does not overwrite or clear the page's shared highlights.
+  useEffect(() => {
+    if (readerOpen) closeFind();
+  }, [readerOpen, closeFind]);
 
   // ID of the trailing activity block — the only one expanded by default.
   const lastActivityGroupId = useMemo(() => {
