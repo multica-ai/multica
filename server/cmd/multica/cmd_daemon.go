@@ -794,7 +794,7 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
 		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
-	case strings.Contains(strings.ToLower(daemonStartupExitReason(crashLines, joined)), "tls handshake timeout"):
+	case strings.Contains(strings.ToLower(daemonStartupExitReason(lines, crashLines)), "tls handshake timeout"):
 		return fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
@@ -833,19 +833,24 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 	return errors.New(b.String())
 }
 
-// daemonStartupExitReason returns the child's final cobra "Error: ..." line
-// from the crash sink — the error the daemon actually exited with — or the
-// whole joined output when there is none. Startup also logs failures it
-// survives (the opening token renewal only logs at debug level), so matching
-// a network symptom against everything can blame a hiccup that was not the
-// exit cause.
-func daemonStartupExitReason(crashLines []string, joined string) string {
-	for i := len(crashLines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(crashLines[i], "Error: ") {
-			return crashLines[i]
+// daemonStartupExitReason returns the text that describes why the child
+// exited. The child prints its final error (already formatted, with no
+// "Error: " prefix) to raw stderr, so whatever this attempt wrote to the
+// crash sink is the exit cause. Only when the crash sink is empty does it
+// fall back to the structured log, minus DBG lines: startup logs failures it
+// survives at debug level (the opening token renewal does), and matching a
+// network symptom there could blame a hiccup that was not the exit cause.
+func daemonStartupExitReason(lines, crashLines []string) string {
+	if len(crashLines) > 0 {
+		return strings.Join(crashLines, "\n")
+	}
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, " DBG ") {
+			kept = append(kept, line)
 		}
 	}
-	return joined
+	return strings.Join(kept, "\n")
 }
 
 // filterDaemonLogNoise drops DBG/INF log lines from an excerpt, keeping
