@@ -8,7 +8,7 @@
 
 # Visão
 
-**Fazer com que pessoas e agentes de IA trabalhem como uma só equipe.**
+**Onde pessoas e agentes de IA fazem entregas como uma só equipe.**
 
 **[English](VISION.md) | [简体中文](VISION.zh.md) | Português (Brasil)**
 
@@ -57,6 +57,12 @@ As pessoas definem a direção e continuam responsáveis. Os agentes dão andame
 **É isso que significa fazer com que pessoas e agentes de IA trabalhem como uma só equipe e criar o sistema onde esse trabalho é registrado e realizado.**
 
 ---
+
+## Por onde começamos
+
+A visão de longo prazo abrange todo tipo de trabalho intelectual, e estamos avançando por etapas. Hoje, o Multica é desenvolvido como **o espaço de trabalho em equipe para agentes de código**. Ele atende primeiro a equipes de engenharia e produto de 3 a 30 pessoas que já usam Antigravity, Claude Code, Codex, Cursor e outras CLIs e querem reunir contexto compartilhado, trabalho recorrente em segundo plano e revisão humana em um só lugar.
+
+Esse foco define nossas prioridades: fluxos de trabalho compartilhados pela equipe antes de melhorias para quem trabalha sozinho no terminal, execução real de agentes antes do gerenciamento de projetos feito apenas por pessoas e equipes técnicas antes de fluxos sem configuração para equipes de outras áreas. À medida que essa base fica mais simples e rápida, o mesmo espaço de trabalho pode atender também a equipes de suporte, crescimento e operações.
 
 ## Onde estamos nesse caminho
 
