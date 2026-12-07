@@ -85,7 +85,29 @@ async function renderEditor(content?: string, column = "Relation") {
   return { ...view, table, handle, editor: current };
 }
 
+// React reports a render error that no boundary catches on the window.
+let stopCollecting: (() => void) | null = null;
+function collectWindowErrors(): unknown[] {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => errors.push(event.error);
+  window.addEventListener("error", onError);
+  stopCollecting = () => window.removeEventListener("error", onError);
+  return errors;
+}
+
+function textPosition(editor: Editor, text: string): number {
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (found < 0 && node.isText && node.text === text) found = pos + 1;
+    return found < 0;
+  });
+  if (found < 0) throw new Error(`no text ${text}`);
+  return found;
+}
+
 afterEach(() => {
+  stopCollecting?.();
+  stopCollecting = null;
   current?.destroy();
   current = null;
   window.localStorage.clear();
@@ -158,6 +180,114 @@ describe("editor TableView", () => {
     ]);
 
     expect(editor.getMarkdown()).toContain("harness switch");
+  });
+
+  it("keeps the header row: nothing above it, and it cannot be deleted", async () => {
+    const { table, editor } = await renderEditor();
+
+    fireEvent.pointerMove(table.rows[0]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 1" }));
+    expect(await screen.findByRole("menuitem", { name: "Insert row above" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "Delete row" })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Insert row below" }));
+
+    await waitFor(() => expect(table.rows).toHaveLength(4));
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual([
+      "GitHub",
+      "",
+      "harness switch",
+      "agent registry",
+    ]);
+    expect(editor.getMarkdown().trimStart().split("\n")[0]).toMatch(/^\| GitHub\s+\| Relation/);
+  });
+
+  it("deletes the last row without a handle left on it", async () => {
+    const errors = collectWindowErrors();
+    const { table, editor } = await renderEditor();
+
+    fireEvent.pointerMove(table.rows[2]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 3" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete row" }));
+
+    await waitFor(() => expect(table.rows).toHaveLength(2));
+    expect(table.isConnected).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Row actions/ })).toBeNull();
+    expect(editor.getMarkdown()).not.toContain("agent registry");
+    expect(errors).toEqual([]);
+  });
+
+  it("acts on the chosen row after the document changes under its open menu", async () => {
+    const { table, editor } = await renderEditor();
+
+    fireEvent.pointerMove(table.rows[2]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 3" }));
+    const deleteRow = await screen.findByRole("menuitem", { name: "Delete row" });
+    // A collaborator's paragraph above the table moves every position in it.
+    act(() => {
+      editor.commands.insertContentAt(0, "<p>intro</p>");
+    });
+    await userEvent.click(deleteRow);
+
+    await waitFor(() => expect(table.rows).toHaveLength(2));
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual(["GitHub", "harness switch"]);
+    expect(editor.getMarkdown()).toMatch(/^intro/);
+  });
+
+  it("does nothing when the chosen row is gone before the click", async () => {
+    const errors = collectWindowErrors();
+    const { table, editor } = await renderEditor();
+
+    fireEvent.pointerMove(table.rows[2]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 3" }));
+    const insertBelow = await screen.findByRole("menuitem", { name: "Insert row below" });
+    act(() => {
+      editor.chain().setTextSelection(textPosition(editor, "agent registry")).deleteRow().run();
+    });
+    await waitFor(() => expect(table.rows).toHaveLength(2));
+    fireEvent.click(insertBelow);
+
+    expect(table.isConnected).toBe(true);
+    expect(table.rows).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+
+  it("targets the column of a cell under a merged header", async () => {
+    const { container, editor } = await renderEditor();
+    act(() => {
+      editor.commands.setContent(
+        "<table><tr><th colspan=\"2\"><p>AB</p></th><th><p>C</p></th></tr>" +
+          "<tr><td><p>a</p></td><td><p>b</p></td><td><p>c</p></td></tr></table>",
+      );
+    });
+    const table = container.querySelector<HTMLTableElement>(".rich-table table")!;
+
+    fireEvent.pointerMove(table.rows[1]!.cells[2]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Column actions 3" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete column" }));
+
+    await waitFor(() => expect(table.rows[1]?.cells).toHaveLength(2));
+    expect(Array.from(table.rows, (row) => Array.from(row.cells, (cell) => cell.textContent))).toEqual([
+      ["AB"],
+      ["a", "b"],
+    ]);
+  });
+
+  it("shows the handles for the caret's cell, and hides them from focus after blur", async () => {
+    const { container, editor } = await renderEditor();
+
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "harness switch"));
+    });
+    expect(await screen.findByRole("button", { name: "Row actions 2" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Column actions 1" })).toBeVisible();
+
+    act(() => {
+      editor.view.dom.blur();
+    });
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-rich-table-chrome][inert]")).toHaveLength(2),
+    );
   });
 
   it("filters and exports mentions as they display", async () => {

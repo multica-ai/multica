@@ -294,10 +294,12 @@ export interface RichTableFrameProps {
   model: RichTableModel;
   /** The table's Markdown, read when it is copied. */
   getMarkdown: () => string;
-  /** Editor-only actions anchored to the hovered row. */
-  rowAction?: (target: RichTableActionTarget, options: RichTableActionOptions) => ReactNode;
-  /** Editor-only actions anchored to the hovered column's header. */
-  columnAction?: (target: RichTableActionTarget, options: RichTableActionOptions) => ReactNode;
+  /** Editor-only actions for the row of the targeted cell. */
+  rowAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** Editor-only actions for the column of the targeted cell, on its header. */
+  columnAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** The cell holding the editor's caret; targeted when no cell is hovered. */
+  caretCell?: HTMLTableCellElement | null;
   /** Receives the `<table>`, for rows rendered outside React. */
   tableRef?: (table: HTMLTableElement | null) => void;
   children?: ReactNode;
@@ -307,50 +309,73 @@ export interface RichTableActionOptions {
   onOpenChange: (open: boolean) => void;
 }
 
-export interface RichTableActionTarget {
-  rowIndex: number;
-  columnIndex: number;
-  rowTop: number;
-  rowLeft: number;
-  columnTop: number;
-  columnLeft: number;
+// The frame sizes each handle's slot; the handle fills it.
+const ACTION_HANDLE_SIZE = 24;
+const ACTION_HANDLE_GAP = 4;
+
+interface ActionAnchor {
+  cell: HTMLTableCellElement;
+  row: { left: number; top: number };
+  /** Null while the cell is scrolled out of the table's visible width. */
+  column: { left: number; top: number } | null;
 }
 
-function measureActionTarget(
+/** The left edge of the nearest ancestor that clips overflow, if any. */
+function clippingLeft(element: HTMLElement): number {
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (/hidden|clip|auto|scroll/.test(getComputedStyle(node).overflowX)) return node.getBoundingClientRect().left;
+  }
+  return -Infinity;
+}
+
+function measureActionAnchor(
   root: HTMLElement,
+  wrapper: HTMLElement,
   table: HTMLTableElement,
   cell: HTMLTableCellElement,
-): RichTableActionTarget | null {
+): ActionAnchor | null {
   const row = cell.parentElement;
-  if (!(row instanceof HTMLTableRowElement) || !table.contains(row)) return null;
-  const rowIndex = Array.from(table.rows).indexOf(row);
-  const columnIndex = cell.cellIndex;
-  const header = table.rows[0]?.cells[columnIndex];
-  if (rowIndex < 0 || columnIndex < 0 || !header) return null;
-
+  const header = table.rows[0];
+  if (!cell.isConnected || !(row instanceof HTMLTableRowElement) || !header || !table.contains(row)) {
+    return null;
+  }
   const rootRect = root.getBoundingClientRect();
-  const tableRect = table.getBoundingClientRect();
+  const wrapperRect = wrapper.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
   const headerRect = header.getBoundingClientRect();
+  const cellRect = cell.getBoundingClientRect();
+  // The row handle sits left of the table, or just inside its edge where the
+  // table has no room beside it (a comment box clips its padding).
+  const rowLeft = Math.max(
+    wrapperRect.left - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
+    clippingLeft(root) + ACTION_HANDLE_GAP / 2,
+  );
+  // The column handle sits on the header above the cell, inside the part of
+  // the cell the scroll box shows and clear of the next column's resize
+  // handle; a merged cell spans all of its columns.
+  const visibleLeft = Math.max(cellRect.left, wrapperRect.left);
+  const visibleRight = Math.min(cellRect.right, wrapperRect.right);
   return {
-    rowIndex,
-    columnIndex,
-    rowTop: rowRect.top - rootRect.top + rowRect.height / 2,
-    rowLeft: tableRect.left - rootRect.left - 32,
-    columnTop: headerRect.top - rootRect.top + 4,
-    columnLeft: headerRect.right - rootRect.left - 32,
+    cell,
+    row: { left: rowLeft - rootRect.left, top: rowRect.top - rootRect.top + rowRect.height / 2 },
+    column:
+      visibleRight < visibleLeft
+        ? null
+        : {
+            left: visibleRight - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE - rootRect.left,
+            top: headerRect.top - rootRect.top + ACTION_HANDLE_GAP,
+          },
   };
 }
 
-function sameActionTarget(a: RichTableActionTarget | null, b: RichTableActionTarget): boolean {
+function sameActionAnchor(a: ActionAnchor | null, b: ActionAnchor | null): boolean {
+  if (a === null || b === null) return a === b;
   return (
-    a !== null &&
-    a.rowIndex === b.rowIndex &&
-    a.columnIndex === b.columnIndex &&
-    a.rowTop === b.rowTop &&
-    a.rowLeft === b.rowLeft &&
-    a.columnTop === b.columnTop &&
-    a.columnLeft === b.columnLeft
+    a.cell === b.cell &&
+    a.row.left === b.row.left &&
+    a.row.top === b.row.top &&
+    a.column?.left === b.column?.left &&
+    a.column?.top === b.column?.top
   );
 }
 
@@ -359,6 +384,7 @@ export function RichTableFrame({
   getMarkdown,
   rowAction,
   columnAction,
+  caretCell = null,
   tableRef: onTable,
   children,
 }: RichTableFrameProps) {
@@ -373,9 +399,14 @@ export function RichTableFrame({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const [actionTarget, setActionTarget] = useState<RichTableActionTarget | null>(null);
-  const [actionsVisible, setActionsVisible] = useState(false);
-  const [openAction, setOpenAction] = useState<"row" | "column" | null>(null);
+  const hasActions = rowAction !== undefined || columnAction !== undefined;
+  const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
+  // While a menu is open its cell stays the target, wherever the pointer or caret goes.
+  const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
+  const activeCell = hasActions ? (menuCell ?? hoverCell ?? caretCell) : null;
+  const activeCellRef = useRef(activeCell);
+  // Kept after the target goes, so the handles fade out where they were.
+  const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
   const setTable = useCallback(
     (table: HTMLTableElement | null) => {
       tableRef.current = table;
@@ -453,6 +484,22 @@ export function RichTableFrame({
     return () => observer.disconnect();
   }, [syncEdges]);
 
+  // Measured when the target changes, not on every pointer move. Edits,
+  // resizing and horizontal scrolling move the target too.
+  const syncActionAnchor = useCallback(() => {
+    const root = rootRef.current;
+    const wrapper = wrapperRef.current;
+    const table = tableRef.current;
+    const cell = activeCellRef.current;
+    if (!root || !wrapper || !table || !cell) return;
+    const next = measureActionAnchor(root, wrapper, table, cell);
+    setActionAnchor((prev) => (sameActionAnchor(prev, next) ? prev : next));
+  }, []);
+  useLayoutEffect(() => {
+    activeCellRef.current = activeCell;
+    syncActionAnchor();
+  }, [activeCell, syncActionAnchor, model, columnWidths]);
+
   const [overflow, setOverflow] = useState({ start: false, end: false });
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -461,6 +508,7 @@ export function RichTableFrame({
       const start = wrapper.scrollLeft > 0;
       const end = wrapper.scrollLeft + wrapper.clientWidth < wrapper.scrollWidth - 1;
       setOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+      syncActionAnchor();
     };
     sync();
     wrapper.addEventListener("scroll", sync, { passive: true });
@@ -471,7 +519,7 @@ export function RichTableFrame({
       wrapper.removeEventListener("scroll", sync);
       observer?.disconnect();
     };
-  }, []);
+  }, [syncActionAnchor]);
 
   const resize = useMemo(() => {
     const renderedWidths = (): number[] => {
@@ -576,30 +624,27 @@ export function RichTableFrame({
   const toolbarButton =
     "flex h-6 items-center justify-center gap-1 rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-  const syncActionTarget = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const root = rootRef.current;
-    const table = tableRef.current;
+  const trackHoverCell = (event: ReactPointerEvent<HTMLDivElement>) => {
     const cell = (event.target as Element).closest<HTMLTableCellElement>("th, td");
-    if (!root || !table || !cell || !table.contains(cell)) return;
-    const next = measureActionTarget(root, table, cell);
-    if (!next) return;
-    setActionTarget((previous) => (sameActionTarget(previous, next) ? previous : next));
-    setActionsVisible(true);
+    const next = cell && tableRef.current?.contains(cell) ? cell : null;
+    if (next) setHoverCell((prev) => (prev === next ? prev : next));
   };
-  const setRowMenuOpen = (open: boolean) => {
-    setOpenAction((current) => (open ? "row" : current === "row" ? null : current));
+  const actionOptions: RichTableActionOptions = {
+    onOpenChange: (open) => setMenuCell(open ? activeCellRef.current : null),
   };
-  const setColumnMenuOpen = (open: boolean) => {
-    setOpenAction((current) => (open ? "column" : current === "column" ? null : current));
-  };
+  const actionsVisible = activeCell !== null && actionAnchor?.cell === activeCell;
+  const actionHandleClass = cn(
+    "absolute z-20 flex size-6 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+    !actionsVisible && "pointer-events-none opacity-0",
+  );
 
   return (
     <div
       ref={rootRef}
       className="rich-table group/table relative"
       data-resized={resized ? "" : undefined}
-      onPointerMove={rowAction || columnAction ? syncActionTarget : undefined}
-      onPointerLeave={rowAction || columnAction ? () => setActionsVisible(false) : undefined}
+      onPointerMove={hasActions ? trackHoverCell : undefined}
+      onPointerLeave={hasActions ? () => setHoverCell(null) : undefined}
     >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
@@ -700,30 +745,19 @@ export function RichTableFrame({
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}
         />
       </div>
-      {rowAction && actionTarget && (
+      {rowAction && actionAnchor && (
         <div
           {...chrome}
-          className={cn(
-            "absolute z-20 -translate-y-1/2 transition-opacity",
-            actionsVisible || openAction === "row" ? "opacity-100" : "pointer-events-none opacity-0",
-          )}
-          style={{ left: actionTarget.rowLeft, top: actionTarget.rowTop }}
+          inert={!actionsVisible}
+          className={cn(actionHandleClass, "-translate-y-1/2")}
+          style={actionAnchor.row}
         >
-          {rowAction(actionTarget, { onOpenChange: setRowMenuOpen })}
+          {rowAction(actionAnchor.cell, actionOptions)}
         </div>
       )}
-      {columnAction && actionTarget && (
-        <div
-          {...chrome}
-          className={cn(
-            "absolute z-20 transition-opacity",
-            actionsVisible || openAction === "column"
-              ? "opacity-100"
-              : "pointer-events-none opacity-0",
-          )}
-          style={{ left: actionTarget.columnLeft, top: actionTarget.columnTop }}
-        >
-          {columnAction(actionTarget, { onOpenChange: setColumnMenuOpen })}
+      {columnAction && actionAnchor?.column && (
+        <div {...chrome} inert={!actionsVisible} className={actionHandleClass} style={actionAnchor.column}>
+          {columnAction(actionAnchor.cell, actionOptions)}
         </div>
       )}
       {expanded && (
