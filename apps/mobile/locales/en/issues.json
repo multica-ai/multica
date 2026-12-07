@@ -42,9 +42,7 @@
     "assignee": "Assignee",
     "project": "Project",
     "label": "Label",
-    "clear": "Clear filters",
-    "apply": "Apply",
-    "due_date": "Due date"
+    "clear": "Clear filters"
   },
   "list": {
     "empty": "No issues match your filters",
@@ -73,7 +71,6 @@
     "title": "New issue",
     "title_placeholder": "Issue title",
     "create": "Create issue",
-    "creating": "Creating...",
     "description_placeholder": "Description... (type @ to mention)"
   },
   "edit": {
@@ -118,8 +115,7 @@
     "squad_handoff_round": "round {{round}}",
     "squad_handoff_reason_round_limit": "{{limit}}-round limit reached",
     "squad_handoff_reason_daily_limit": "daily handoff limit reached",
-    "squad_handoff_reason_run_failed": "run failed",
-    "commented": "commented"
+    "squad_handoff_reason_run_failed": "run failed"
   },
   "errors": {
     "create_failed": "Failed to create issue",

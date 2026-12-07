@@ -128,7 +128,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 </p>
 
 - **[Log de execução](https://multica.ai/docs/pt-BR/tasks) →** Revise cada chamada de ferramenta, comando e erro com horário registrado.
-- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Responda enquanto ele trabalha e a mensagem entra na execução atual, não na próxima. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, Pi e Antigravity.
+- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Responda enquanto ele trabalha e a mensagem entra na execução atual, não na próxima. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, Pi e Antigravity.
 - **Análises de uso →** Veja quanto cada execução custou, por agente e por tarefa.
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.

@@ -1672,7 +1672,6 @@
     "deleted_agent": "삭제된 에이전트",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "identity_label": "연결된 Staff ID: {{identity}}",
     "disconnect": "연결 해제",
     "disconnecting": "연결 해제 중…",
     "disconnect_confirm_title": "이 DingTalk 봇을 연결 해제할까요?",

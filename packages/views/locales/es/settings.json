@@ -1360,7 +1360,6 @@
     "deleted_agent": "Agente eliminado",
     "loading": "Cargando…",
     "empty_title": "Aún no hay bots conectados",
-    "identity_label": "ID de empleado vinculado: {{identity}}",
     "disconnect": "Desconectar",
     "disconnecting": "Desconectando…",
     "disconnect_confirm_title": "¿Desconectar este bot de DingTalk?",
