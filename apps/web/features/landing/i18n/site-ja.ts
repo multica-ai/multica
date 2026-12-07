@@ -36,12 +36,6 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "Multica をダウンロード",
       ogDescription: "デーモン同梱の Multica デスクトップアプリを入手するか、サーバーやリモート開発環境に CLI をインストールしましょう。",
     },
-    licensing: {
-      title: "ライセンス",
-      description: "Multica を無料で使える場合と商用ライセンスが必要な場合を、よくあるケースで説明します。",
-      ogTitle: "ライセンス — Multica",
-      ogDescription: "組織内でのセルフホストは無料です。Multica をホスティングサービスとして他者に提供するには商用ライセンスが必要です。",
-    },
     privacy: {
       title: "プライバシーポリシー",
       description: "Multica が multica.ai と Multica Cloud で個人情報をどのように収集、利用、保護するか。",
@@ -68,7 +62,6 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       contactSales: "営業に問い合わせる",
       trust: "トラスト",
       security: "セキュリティ",
-      licensing: "ライセンス",
       privacy: "プライバシー",
     },
     header: {

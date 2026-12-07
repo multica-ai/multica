@@ -229,7 +229,6 @@
       "most_accurate": "Most accurate",
       "fastest": "Fastest",
       "by": "By {{author}}",
-      "license": "License",
       "downloading": "Downloading, {{percent}}%",
       "failed": "Download failed. Retry to pick up where it stopped.",
       "download": "Download",

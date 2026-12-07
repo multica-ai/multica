@@ -16,7 +16,6 @@ export interface CatalogModel {
   id: string;
   name: string;
   author: string;
-  licenseUrl: string;
   repo: string;
   revision: string;
   languages: string[];
@@ -36,7 +35,6 @@ export const VOICE_MODELS: readonly CatalogModel[] = [
     id: "qwen3-asr-0.6b",
     name: "Qwen3-ASR 0.6B",
     author: "Alibaba Qwen",
-    licenseUrl: "https://huggingface.co/Qwen/Qwen3-ASR-0.6B",
     repo: "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
     revision: "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
     languages: [
@@ -84,7 +82,6 @@ export const VOICE_MODELS: readonly CatalogModel[] = [
     id: "sensevoice-small",
     name: "SenseVoice Small",
     author: "Alibaba FunAudioLLM",
-    licenseUrl: "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE",
     repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
     revision: "2365baeacb507f821a0c8120fcee3d484dba7a07",
     languages: ["zh", "en", "ja", "ko", "yue"],
@@ -109,7 +106,6 @@ export const VOICE_MODELS: readonly CatalogModel[] = [
     id: "parakeet-tdt-0.6b-v3",
     name: "Parakeet V3",
     author: "NVIDIA",
-    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
     repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
     revision: "ed5d745623472f97cfc2e6c2916ee248798fc5a8",
     languages: [

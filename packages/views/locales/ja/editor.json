@@ -225,7 +225,6 @@
       "most_accurate": "高精度",
       "fastest": "高速",
       "by": "提供: {{author}}",
-      "license": "ライセンス",
       "downloading": "ダウンロード中 {{percent}}%",
       "failed": "ダウンロードに失敗しました。再試行すると中断したところから再開します。",
       "download": "ダウンロード",

@@ -71,7 +71,7 @@
     "retry_with_context": "Tentar novamente com o contexto",
     "edit_advanced": "Abrir formulário completo",
     "autopilot_quota_exceeded_body": "Este espaço de trabalho atingiu o limite de {{limit}} execuções de automação no período atual. Novas execuções de automação não serão iniciadas até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou compre mais execuções.",
-    "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as {{limit}} chamadas de apps deste mês. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
+    "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as {{limit}} chamadas de apps deste mês. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione assentos.",
     "app_tool_calls_quota_action": "Gerenciar faturamento",
     "project_owner_joined_body": "{{name}} é proprietário do espaço de trabalho e adicionou a si mesmo a este projeto privado. Agora pode ver suas tarefas, comentários e anexos.",
     "open_project": "Abrir projeto",

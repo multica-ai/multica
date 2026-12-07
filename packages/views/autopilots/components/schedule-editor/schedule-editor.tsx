@@ -434,7 +434,7 @@ export function ScheduleEditor({
     if (liveRejection !== null) {
       verdictRef.current = { key: committedKey, rejection: liveRejection, accepted: false };
     } else if (preview.isSuccess) {
-      // `accepted` licenses the advanced notice: "the server accepts this
+      // `accepted` backs the advanced notice: "the server accepts this
       // expression", not "has not rejected it". An unreadable 200 (schema
       // drift) accepts nothing.
       verdictRef.current = { key: committedKey, rejection: null, accepted: nextRuns !== null };

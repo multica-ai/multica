@@ -229,7 +229,6 @@
       "most_accurate": "Le plus précis",
       "fastest": "Le plus rapide",
       "by": "Par {{author}}",
-      "license": "Licence",
       "downloading": "Téléchargement, {{percent}} %",
       "failed": "Le téléchargement a échoué. Réessayez pour reprendre là où il s’est arrêté.",
       "download": "Télécharger",

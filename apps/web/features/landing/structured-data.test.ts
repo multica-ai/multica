@@ -30,7 +30,7 @@ describe("faqPageJsonLd", () => {
 
 describe("plainInlineText", () => {
   it("keeps link labels and drops their targets", () => {
-    expect(plainInlineText("See the [licensing FAQ](/licensing) for more.")).toBe("See the licensing FAQ for more.");
+    expect(plainInlineText("See the [privacy policy](/privacy) for more.")).toBe("See the privacy policy for more.");
   });
 });
 

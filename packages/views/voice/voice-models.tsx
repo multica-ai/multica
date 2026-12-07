@@ -25,7 +25,6 @@ import { formatBytes } from "../common/format-bytes";
 import { useEditorOverlayOwner } from "../editor/overlay-owner";
 import { useLocale, useT } from "../i18n";
 import { localVoiceAPI } from "../platform/local-voice";
-import { openExternal } from "../platform/open-external";
 import { useVoiceModels } from "./engine";
 import type { ComposerVoice } from "./use-composer-voice";
 
@@ -95,14 +94,7 @@ function ModelRow({
           {languages} · <span className="whitespace-nowrap">{formatBytes(model.sizeBytes)}</span>
         </div>
         <div className="text-caption leading-5 text-muted-foreground">
-          {t(($) => $.voice.models.by, { author: model.author })} ·{" "}
-          <button
-            type="button"
-            className="underline underline-offset-3 hover:text-foreground"
-            onClick={() => openExternal(model.licenseUrl)}
-          >
-            {t(($) => $.voice.models.license)}
-          </button>
+          {t(($) => $.voice.models.by, { author: model.author })}
         </div>
         {model.status === "downloading" && (
           <Progress value={percent} className="mt-2" aria-label={t(($) => $.voice.models.downloading, { percent })} />

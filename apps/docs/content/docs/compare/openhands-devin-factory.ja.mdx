@@ -10,7 +10,7 @@ OpenHands、Devin、Factory は、それぞれコーディングエージェン�
 ## 結論
 
 - **Devin か Factory を選ぶ**：1 社のベンダーのエージェントとマネージドなクラウド環境を使い、そのベンダーに統一してよい場合。
-- **OpenHands を選ぶ**：変更、セルフホスト、SDK での拡張ができる MIT ライセンスのエージェントが欲しい場合。
+- **OpenHands を選ぶ**：変更、セルフホスト、SDK での拡張ができる MIT エージェントが欲しい場合。
 - **Multica を選ぶ**：チームが Claude Code、Codex、Cursor Agent、Copilot CLI、Devin CLI、Factory Droid など複数のコーディングツールを使っていて、それらをチームメイトとして 1 つのボードで管理し、自分のマシンで動かし、エージェントごとのアクセス制御とレビューの手順を持ちたい場合。Multica はセルフホストできます。
 
 ## 比較
@@ -24,14 +24,12 @@ OpenHands、Devin、Factory は、それぞれコーディングエージェン�
 | 作業の入り口 | 自身のタスク、コメント、チャット、オートパイロット、Slack や Feishu などのチャット連携 | Git ホスティング、Jira、Slack との連携 | Slack や Linear などとの連携。Enterprise では Jira | Factory のアプリ、CLI、連携 |
 | チームのアクセス制御 | エージェントごとの Access、ワークスペースのロール、ゲスト、プライベートプロジェクト | Teams と Enterprise でマルチユーザーの RBAC | Team プランで SSO とコスト管理 | Business と Enterprise で管理機能 |
 | セルフホスト | 可能。Docker Compose または Helm | 可能 | ホスト型サービス。Devin CLI はローカルで動く | Enterprise でオンプレミスの選択肢 |
-| ライセンス | ソースアベイラブル（source-available）。組織内での利用は無料 | MIT | プロプライエタリ | プロプライエタリ |
 | 支払い方法 | 社内利用のセルフホストは無料。各ツールはそれぞれのサブスクリプションか API キーで課金 | オープンソースは無料。Teams と Enterprise は有料 | 使用量の枠付きのサブスクリプション。Enterprise は ACU で課金 | 席数ごとのプラン。Enterprise は個別見積もり |
 
 ## Multica は Devin のオープンソース代替か
 
 部分的にはそうですが、違いは重要です。
 
-- **Multica はソースアベイラブルで、OSI 定義のオープンソースではありません。** [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE)、つまり追加条件付きの Apache License 2.0 で公開されています。組織内での利用は、チーム全体のためのセルフホストを含めて無料です。ホスト型サービスとして他者に提供する場合や、販売する製品に組み込む場合は商用ライセンスが必要です。OSI ライセンスのエージェントが必要なら、OpenHands は MIT です。
 - **Multica 自体は自律型エージェントではありません。** 作業の割り当て、進捗の把握、レビュー、定期的な作業の実行といった、Devin のチーム向けの部分を担い、コーディングそのものは Claude Code や Codex など、すでに持っているエージェントが行います。
 
 ## OpenHands、Devin、Factory が向いている場合

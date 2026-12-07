@@ -125,9 +125,9 @@ describe("resolveTabPresentation — direct resources", () => {
       title: { kind: "tab", tabKey: "attachment" },
     });
     // Unknown / extensionless → generic File, but still shows the filename.
-    expect(present("/acme/attachments/att1/preview?name=LICENSE")).toEqual({
+    expect(present("/acme/attachments/att1/preview?name=README")).toEqual({
       visual: { kind: "icon", icon: "File" },
-      title: { kind: "text", text: "LICENSE" },
+      title: { kind: "text", text: "README" },
     });
   });
 
@@ -233,7 +233,7 @@ describe("iconForAttachment", () => {
 
   it("falls back to the generic File icon", () => {
     expect(iconForAttachment(null)).toBe("File");
-    expect(iconForAttachment("LICENSE")).toBe("File"); // no extension
+    expect(iconForAttachment("README")).toBe("File"); // no extension
     expect(iconForAttachment("archive.")).toBe("File"); // trailing dot
     expect(iconForAttachment("data.unknownext")).toBe("File");
   });

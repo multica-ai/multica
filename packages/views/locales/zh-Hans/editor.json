@@ -225,7 +225,6 @@
       "most_accurate": "最准确",
       "fastest": "最快",
       "by": "来自 {{author}}",
-      "license": "许可协议",
       "downloading": "正在下载，{{percent}}%",
       "failed": "下载失败。重试会从中断处继续。",
       "download": "下载",

@@ -52,7 +52,7 @@
     "joining": "Entrando...",
     "log_in_to_join": "Entrar para participar",
     "join_failed": "Falha ao entrar no espaço de trabalho. O link pode ter expirado.",
-    "seats_full": "Todas as licenças de membro contratadas estão em uso. Peça a um administrador do espaço de trabalho para adicionar uma licença antes de tentar novamente.",
+    "seats_full": "Todos os assentos de membro contratados estão em uso. Peça a um administrador do espaço de trabalho para adicionar um assento antes de tentar novamente.",
     "seats_unavailable": "Não foi possível verificar a capacidade de membros. Tente novamente.",
     "full_title": "{{workspace}} está cheio",
     "full_description": "Fale com quem enviou o convite. Este link voltará a funcionar assim que o espaço de trabalho atualizar o plano.",

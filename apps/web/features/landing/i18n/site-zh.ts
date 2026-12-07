@@ -34,12 +34,6 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "下载 Multica",
       ogDescription: "获取自带守护进程的 Multica 桌面应用，或在服务器和远程开发机上安装 CLI。",
     },
-    licensing: {
-      title: "许可协议",
-      description: "什么时候可以免费使用 Multica，什么时候需要商业许可，用常见场景讲清楚。",
-      ogTitle: "许可协议 — Multica",
-      ogDescription: "在组织内部自托管免费。把 Multica 作为托管服务提供给他人，需要商业许可。",
-    },
     privacy: {
       title: "隐私政策",
       description: "Multica 如何在 multica.ai 和 Multica Cloud 上收集、使用和保护个人信息。",
@@ -66,7 +60,6 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       contactSales: "联系销售",
       trust: "信任与合规",
       security: "安全",
-      licensing: "许可协议",
       privacy: "隐私政策",
     },
     header: {

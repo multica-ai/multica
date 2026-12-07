@@ -468,8 +468,7 @@ export function isIgnoredArchiveEntry(rel: string): boolean {
   for (const seg of segments) {
     if (seg === "" || seg === "__MACOSX" || seg.startsWith(".")) return true;
   }
-  const base = (segments[segments.length - 1] ?? "").toLowerCase();
-  return base === "license" || base === "license.md" || base === "license.txt";
+  return false;
 }
 
 export function isLikelyBinaryFilePath(path: string): boolean {

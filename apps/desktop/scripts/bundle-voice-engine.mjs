@@ -14,7 +14,7 @@
 // a failure fatal so a release never ships without it.
 
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -26,39 +26,6 @@ const destDir = join(desktopRoot, "resources", "voice-engine");
 const NATIVE_FILE = /\.(node|dylib|dll|so(\.\d+)*)$/;
 const SUPPORTED = new Set(["darwin-x64", "darwin-arm64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"]);
 
-// The npm packages carry no license files, so the binaries ship with this.
-const NOTICES = `Third-party software in this directory
-
-sherpa-onnx (sherpa-onnx.node, libsherpa-onnx-*)
-https://github.com/k2-fsa/sherpa-onnx
-Copyright (c) 2022-2025 Xiaomi Corporation
-Licensed under the Apache License, Version 2.0:
-https://www.apache.org/licenses/LICENSE-2.0
-
-ONNX Runtime (libonnxruntime*, onnxruntime*)
-https://github.com/microsoft/onnxruntime
-Copyright (c) Microsoft Corporation
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-`;
 
 function argValue(flag, fallback) {
   const index = process.argv.indexOf(flag);
@@ -110,7 +77,6 @@ async function main() {
   await rm(destDir, { recursive: true, force: true });
   await mkdir(destDir, { recursive: true });
   for (const name of files) await copyFile(join(sourceDir, name), join(destDir, name));
-  await writeFile(join(destDir, "THIRD_PARTY_NOTICES.txt"), NOTICES);
   console.log(`[bundle-voice-engine] ${pkg}@${version} → resources/voice-engine (${files.length} files)`);
 }
 

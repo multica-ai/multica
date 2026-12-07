@@ -36,14 +36,6 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "Download Multica",
       ogDescription: "Get the Multica desktop app with a bundled daemon, or install the CLI for servers and remote dev boxes.",
     },
-    licensing: {
-      title: "Licensing",
-      description:
-        "When you can use Multica for free and when you need a commercial license, explained with common scenarios.",
-      ogTitle: "Licensing — Multica",
-      ogDescription:
-        "Free to self-host inside your organization. Offering Multica to others as a hosted service needs a commercial license.",
-    },
     privacy: {
       title: "Privacy Policy",
       description: "How Multica collects, uses, and protects personal information on multica.ai and Multica Cloud.",
@@ -70,7 +62,6 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       contactSales: "Contact sales",
       trust: "Trust",
       security: "Security",
-      licensing: "Licensing",
       privacy: "Privacy",
     },
     header: {

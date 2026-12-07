@@ -32,7 +32,6 @@ export interface VoiceModelInfo {
   name: string;
   /** Who trained the model, for attribution. */
   author: string;
-  licenseUrl: string;
   /** BCP 47 codes the model transcribes. */
   languages: string[];
   /** The model takes a spoken-language hint; others always detect. */

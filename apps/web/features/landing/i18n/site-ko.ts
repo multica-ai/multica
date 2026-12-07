@@ -35,12 +35,6 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "Multica 다운로드",
       ogDescription: "데몬이 포함된 Multica 데스크톱 앱을 받거나, 서버와 원격 개발 환경에 CLI를 설치하세요.",
     },
-    licensing: {
-      title: "라이선스",
-      description: "Multica를 무료로 쓸 수 있는 경우와 상용 라이선스가 필요한 경우를 흔한 사례로 설명합니다.",
-      ogTitle: "라이선스 — Multica",
-      ogDescription: "조직 내부에서 자체 호스팅하는 것은 무료입니다. Multica를 다른 사람에게 호스팅 서비스로 제공하려면 상용 라이선스가 필요합니다.",
-    },
     privacy: {
       title: "개인정보 처리방침",
       description: "Multica가 multica.ai와 Multica Cloud에서 개인정보를 수집, 이용, 보호하는 방법.",
@@ -67,7 +61,6 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       contactSales: "영업팀 문의",
       trust: "신뢰",
       security: "보안",
-      licensing: "라이선스",
       privacy: "개인정보 처리방침",
     },
     header: {

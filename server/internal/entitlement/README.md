@@ -309,7 +309,7 @@ running, Remote MCP calls and every call while the gate is off have none.
 A paid feature is restricted for a workspace whose plan does not include it.
 Cloud decides which workspaces that is and sends one action per feature; this
 consumer never sees plan names. `FeatureProvider` is the only interface
-callers use, so a self-hosted license provider can replace the Cloud client
+callers use, so a self-hosted entitlement provider can replace the Cloud client
 without changing them. A nil provider (no `MULTICA_CLOUD_URL`) leaves every
 feature usable.
 

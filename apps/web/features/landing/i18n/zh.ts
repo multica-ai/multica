@@ -23,7 +23,7 @@ export function createZhDict(): LandingDict {
       {
         question: "可以商用吗？",
         answer:
-          "可以。在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
+          "可以。在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。",
       },
       {
         question: "这和直接用编码智能体有什么区别？",
@@ -73,93 +73,14 @@ export function createZhDict(): LandingDict {
       title: "Multica 背后的团队",
       paragraphs: [
         "Multica 由一支从 2021 年起就一起工作的小团队打造。在 Multica 之前，我们做过面向开发者的 AI 搜索引擎 devv.ai。2025 年，我们开始解决自己反复遇到的问题：一个小团队到底该怎样和 AI 智能体一起把事情做完。这就是 Multica。",
-        "Multica 的源代码公开，也可以自托管：在基于它构建之前，你可以读完每一行代码；自托管的部署完全运行在你自己的基础设施上。商业使用的规则，我们在[许可协议](/licensing)里写清楚了。",
+        "Multica 的源代码公开，也可以自托管：在基于它构建之前，你可以读完每一行代码；自托管的部署完全运行在你自己的基础设施上。",
       ],
       contacts: [
-        { label: "商业授权与合作", linkLabel: "联系销售", href: "/contact-sales" },
-        { label: "授权规则", linkLabel: "许可协议", href: "/licensing" },
+        { label: "商业合作", linkLabel: "联系销售", href: "/contact-sales" },
         { label: "社区与支持", linkLabel: "Discord", href: discordUrl },
         { label: "源代码与问题反馈", linkLabel: "GitHub", href: githubUrl },
       ],
     },
-  },
-
-  licensing: {
-    title: "许可协议",
-    intro: [
-      "Multica 采用 [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE) 发布：在 Apache License 2.0 的基础上附加了几项条件。源代码公开，在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。",
-      "最主要的附加条件针对托管使用：把 Multica 提供给组织外部的人使用，需要商业授权。这一页用大家最常问的问题，说明这条线划在哪里。这是一份通俗说明，不构成法律意见；如与 LICENSE 原文不一致，以 LICENSE 为准。",
-    ],
-    rule: {
-      title: "一条判断标准",
-      text: "看组织外部的人有没有在驱动这个实例——创建任务、和智能体对话、触发工作。只要有，不管通过什么界面（Web、Slack 还是 API），都算托管服务；如果他们只是收到你的团队用 Multica 做出来的成果，就属于内部使用。",
-    },
-    scenarios: {
-      title: "常见场景",
-      scenarioColumn: "场景",
-      licenseColumn: "商业授权",
-      required: "需要",
-      notRequired: "不需要",
-      items: [
-        {
-          scenario: "你的组织内部使用 Multica",
-          example: "自托管，不限工作区数量。",
-          required: false,
-        },
-        {
-          scenario: "你帮客户部署 Multica，由客户自己拥有、在其组织内部使用",
-          example: "实施、培训、咨询或定制开发。",
-          required: false,
-        },
-        {
-          scenario: "你的团队用 Multica 为客户干活，客户只收到交付物",
-          example: "例如 agency 在 Multica 里管理内容生产，向客户交付成品。",
-          required: false,
-        },
-        {
-          scenario: "智能体只向客户的 Slack 频道单向推送报告或通知",
-          example: "客户只看消息，不与实例做任何交互。",
-          required: false,
-        },
-        {
-          scenario: "你在自己的基础设施上替客户运行和管理 Multica 实例",
-          example: "即代运维服务（managed service），无论是否收费。",
-          required: true,
-        },
-        {
-          scenario: "组织外部的人登录你的实例",
-          example: "客户、合作伙伴或公众拥有自己的账号。",
-          required: true,
-        },
-        {
-          scenario: "组织外部的人通过其他入口驱动你的实例",
-          example: "例如接入 Multica 后端的公开网站、Slack 集成或 API，免费提供也一样。",
-          required: true,
-        },
-        {
-          scenario: "你把 Multica 嵌入到你销售或分发的产品中",
-          example: "Multica 作为另一个商业产品的组件一起交付。",
-          required: true,
-        },
-      ],
-    },
-    sections: [
-      {
-        heading: "其他条件",
-        bullets: [
-          "品牌：除非获得我们的书面品牌豁免，请保留 Multica 界面中显示的 Multica Logo、产品名称以及版权和署名信息。",
-          "署名：如果你只基于 Multica 的后端、守护进程或 CLI 构建产品、不使用 Multica 界面，需要保留版权和 NOTICE 信息，并在面向用户的文档中注明产品基于 Multica 构建，附上 [GitHub 仓库](https://github.com/multica-ai/multica)链接。",
-          "Fork：公开发布 fork 的源代码不算托管服务，不需要商业授权。但任何用这个 fork 运营托管服务的人，都需要各自获得商业授权。",
-          "商业授权和品牌豁免是两项独立的授权，获得其中一项不代表获得另一项。",
-        ],
-      },
-      {
-        heading: "获取商业授权",
-        paragraphs: [
-          "通过[联系销售](/contact-sales)告诉我们你的使用场景，我们会在三个工作日内回复。不确定自己的情况是否需要授权？可以在 [Discord](" + discordUrl + ") 上问我们，也可以通过同一个表单咨询。",
-        ],
-      },
-    ],
   },
 
   privacy: {
@@ -1212,7 +1133,7 @@ export function createZhDict(): LandingDict {
           "Grok Build 的任务在运行过程中也能补充新的指导。",
           "任务的附件可以在全屏视图里逐个翻看。",
           "文档站现在有完整的法语内容。",
-          "官网可以查到许可说明、隐私政策，以及 Multica 背后的团队。",
+          "官网可以查到隐私政策，以及 Multica 背后的团队。",
           "自托管的管理员可以让自动标题和快捷操作响应更快。",
         ],
         improvements: [
@@ -2165,7 +2086,6 @@ export function createZhDict(): LandingDict {
           "命令行遇到冲突会直接告诉你怎么改，不再让你反复重试。",
           "创建自动化时会明确指出还差哪个必填项。",
           "任务侧栏先显示执行日志，详情放到下面。",
-          "许可证里写明了：免费的公开托管同样需要商业授权。",
         ],
         fixes: [
           "Kimi 接着上次的对话回复时，不再把上一轮的回答重复一遍。",
@@ -3455,7 +3375,7 @@ export function createZhDict(): LandingDict {
           "桌面端在长任务和聊天中切换标签页时，会更好地保留滚动位置，并避免重复的历史记录",
           "代码和富文本内容更容易阅读，命令文本会按原样显示，编辑器样式也拆分得更清晰",
           "工作区仓库描述会进入智能体的任务上下文，让分配的工作带上更有用的项目背景",
-          "文档和 README 补充了移动端支持、自动化、授权说明和自托管选项",
+          "文档和 README 补充了移动端支持、自动化和自托管选项",
         ],
         fixes: [
           "实时评论和动态连续到达时，任务时间线仍会按正确时间顺序显示",
@@ -4435,7 +4355,6 @@ export function createZhDict(): LandingDict {
           "\u7edf\u4e00\u5934\u50cf\u6e32\u67d3\uff0c\u6240\u6709\u9009\u62e9\u5668\u4f7f\u7528 ActorAvatar \u7ec4\u4ef6",
           "\u843d\u5730\u9875 SEO \u4f18\u5316\u548c\u767b\u5f55\u6d41\u7a0b\u6539\u8fdb",
           "CLI \u9ed8\u8ba4\u4f7f\u7528\u751f\u4ea7\u73af\u5883 API \u5730\u5740",
-          "\u8bb8\u53ef\u8bc1\u53d8\u66f4\u4e3a Apache 2.0",
         ],
       },
       {

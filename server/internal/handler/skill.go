@@ -1632,9 +1632,9 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 
 	// Select the eligible supporting-file blobs under skillDir, mirroring the
 	// filters the download loop / addFile would otherwise apply: skip the
-	// skill's own SKILL.md, LICENSE files, and binary assets (which addFile
-	// drops anyway). Keeping the filter here makes the arithmetic cap check
-	// below match what actually gets imported.
+	// skill's own SKILL.md and binary assets (which addFile drops anyway).
+	// Keeping the filter here makes the arithmetic cap check below match
+	// what actually gets imported.
 	type treeFile struct {
 		repoPath string
 		relPath  string
@@ -1653,7 +1653,7 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 			continue
 		}
 		lowerBase := strings.ToLower(filepath.Base(relPath))
-		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
+		if lowerBase == "skill.md" {
 			continue
 		}
 		if skillpkg.IsLikelyBinaryFilePath(relPath) {
@@ -1724,7 +1724,7 @@ func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []
 			return fmt.Errorf("github import: directory crawl aborted: %w", ctx.Err())
 		}
 		lower := strings.ToLower(entry.Name)
-		if lower == "skill.md" || lower == "license" || lower == "license.txt" || lower == "license.md" {
+		if lower == "skill.md" {
 			continue
 		}
 		if entry.isSubmodule() {

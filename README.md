@@ -159,7 +159,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 | Who runs the server | Multica | Whoever runs the server it connects to | You, including upgrades and backups |
 | Choose it when | You want to start without hosting anything | You want agents on your own computer without a terminal | Workspace data must stay on your infrastructure |
 
-Self-hosting for use inside your organization is free under the [license](#license).
+Self-hosting for use inside your organization is free.
 
 The one prerequisite: the machine that will run agents needs at least one
 [supported agent CLI](#supported-agent-clis-31) installed and signed in — Claude Code, Codex, Cursor, and
@@ -331,11 +331,3 @@ at a time. We think agents make time-sharing relevant again, except the users mu
 system are now both humans and machines. A small team shouldn't feel small.
 
 The longer argument, and where we think this goes: **[VISION.md](VISION.md)**.
-
----
-
-## License
-
-[Multica License](LICENSE) — the complete Apache License 2.0 text plus additional conditions
-covering hosted services, commercial embedding, and branding. Self-host it, modify it, build on
-it; the exact terms are in the [LICENSE](LICENSE), attribution notices in [NOTICE](NOTICE).

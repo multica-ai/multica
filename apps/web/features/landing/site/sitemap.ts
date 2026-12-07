@@ -106,7 +106,6 @@ const EXISTING_ROUTES = [
   "/changelog",
   "/contact-sales",
   "/download",
-  "/licensing",
   "/privacy",
   "/usecases",
 ] as const;
@@ -211,7 +210,6 @@ export function buildFooterGroups(docsHref: string, nav: NavLabels, isLive: IsLi
         title: nav.trust,
         links: [
           { label: nav.security, href: "/security" },
-          { label: nav.licensing, href: "/licensing" },
           { label: nav.privacy, href: "/privacy" },
         ],
       },

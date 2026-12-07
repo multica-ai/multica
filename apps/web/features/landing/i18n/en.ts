@@ -23,7 +23,7 @@ export function createEnDict(): LandingDict {
       {
         question: "Can I use Multica commercially?",
         answer:
-          "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
+          "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team.",
       },
       {
         question:
@@ -74,109 +74,18 @@ export function createEnDict(): LandingDict {
       title: "Who\u2019s behind Multica",
       paragraphs: [
         "Multica is built by a small team that has been working together since 2021. Before Multica, we built devv.ai, an AI search engine for developers. In 2025 we turned to the problem we kept running into ourselves: how a small team actually gets work done alongside AI agents. That became Multica.",
-        "The source code is public and you can self-host it, so you can read every line before you build on Multica, and a self-hosted deployment runs entirely on your own infrastructure. How commercial use works is spelled out on our [licensing page](/licensing).",
+        "The source code is public and you can self-host it, so you can read every line before you build on Multica, and a self-hosted deployment runs entirely on your own infrastructure.",
       ],
       contacts: [
         {
-          label: "Commercial licensing & sales",
+          label: "Commercial use & sales",
           linkLabel: "Contact Sales",
           href: "/contact-sales",
-        },
-        {
-          label: "How licensing works",
-          linkLabel: "Licensing FAQ",
-          href: "/licensing",
         },
         { label: "Community & support", linkLabel: "Discord", href: discordUrl },
         { label: "Source code & issues", linkLabel: "GitHub", href: githubUrl },
       ],
     },
-  },
-
-  licensing: {
-    title: "Licensing",
-    intro: [
-      "Multica is released under the [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE): the Apache License 2.0 with a few additional conditions. The source code is public, and using Multica inside your own organization is free, including self-hosting it for your whole team.",
-      "The main additional condition covers hosted use: offering Multica to people outside your organization requires a commercial license. This page shows where that line falls, using the questions we hear most often. It is a plain-language guide, not legal advice. If anything here differs from the LICENSE, the LICENSE controls.",
-    ],
-    rule: {
-      title: "The rule of thumb",
-      text: "Is anyone outside your organization driving the instance — creating issues, talking to agents, or triggering work? If so, through any interface (web, Slack, or API), that is a hosted service. If they only receive results your team produced with Multica, that is internal use.",
-    },
-    scenarios: {
-      title: "Common scenarios",
-      scenarioColumn: "Scenario",
-      licenseColumn: "Commercial license",
-      required: "Required",
-      notRequired: "Not required",
-      items: [
-        {
-          scenario: "Your organization uses Multica internally",
-          example: "Self-hosted, across any number of workspaces.",
-          required: false,
-        },
-        {
-          scenario:
-            "You deploy Multica for a client, who owns it and uses it internally",
-          example: "Implementation, training, consulting, or customization work.",
-          required: false,
-        },
-        {
-          scenario:
-            "Your team uses Multica to do work for clients, who only receive the deliverables",
-          example:
-            "An agency that runs its content production in Multica and ships the finished work.",
-          required: false,
-        },
-        {
-          scenario:
-            "Agents only push reports or notifications to a client\u2019s Slack channel",
-          example:
-            "The client reads them but never interacts with the instance.",
-          required: false,
-        },
-        {
-          scenario:
-            "You run and manage Multica instances for clients on your own infrastructure",
-          example: "A managed service, whether or not you charge for it.",
-          required: true,
-        },
-        {
-          scenario: "People outside your organization sign in to your instance",
-          example: "Clients, partners, or the public get their own accounts.",
-          required: true,
-        },
-        {
-          scenario:
-            "People outside your organization drive your instance through another entry point",
-          example:
-            "A public website backed by Multica, a Slack integration, or an API \u2014 even when it is free.",
-          required: true,
-        },
-        {
-          scenario: "You embed Multica in a product you sell or distribute",
-          example: "Multica ships as a component of another commercial offering.",
-          required: true,
-        },
-      ],
-    },
-    sections: [
-      {
-        heading: "Other conditions",
-        bullets: [
-          "Branding: keep the Multica logo, product name, and the copyright and attribution information shown in the Multica interface, unless we have given you a written branding waiver.",
-          "Attribution: if you build on Multica\u2019s backend, daemon, or CLI without the Multica interface, keep the copyright and NOTICE information, and state in your user-facing documentation that your product is built on Multica, with a link to the [GitHub repository](https://github.com/multica-ai/multica).",
-          "Forks: publishing the source code of a fork is not a hosted service and needs no commercial license. Anyone who operates a hosted service from that fork needs their own.",
-          "A commercial license and a branding waiver are separate grants. One does not include the other.",
-        ],
-      },
-      {
-        heading: "Getting a commercial license",
-        paragraphs: [
-          "Tell us about your use case through [Contact Sales](/contact-sales) and we\u2019ll get back to you within three business days. Not sure whether your setup needs a license? Ask us on [Discord](" + discordUrl + ") or through the same form.",
-        ],
-      },
-    ],
   },
 
   privacy: {
@@ -1228,7 +1137,7 @@ export function createEnDict(): LandingDict {
           "Add new instructions to a Grok Build task while it is still running.",
           "Browse every attachment on an Issue full-window and page through them.",
           "Read the whole documentation site in French.",
-          "Find licensing answers, the privacy policy, and the team behind Multica on the site.",
+          "Find the privacy policy and the team behind Multica on the site.",
           "Self-hosted admins can make automatic titles and quick actions respond faster.",
         ],
         improvements: [
@@ -2185,7 +2094,6 @@ export function createEnDict(): LandingDict {
           "The command line now tells you how to fix a conflict instead of asking you to retry.",
           "Creating an autopilot now points at the required field that is still missing.",
           "The Issue sidebar puts the execution log first and Details underneath.",
-          "The license now says plainly that free public hosting still needs a commercial license.",
         ],
         fixes: [
           "Kimi replies no longer repeat the previous answer when a conversation picks back up.",
@@ -3475,7 +3383,7 @@ export function createEnDict(): LandingDict {
           "Desktop tabs better preserve position in long Issues and chats when switching views, with navigation that avoids duplicate history entries",
           "Code and rich-text content are easier to read, with literal command text preserved and editor styling split into focused areas",
           "Repository descriptions now travel with the workspace context given to agents, so assigned work can include more useful project background",
-          "Documentation and README content now better reflect mobile support, automatic workflows, license details, and self-host options",
+          "Documentation and README content now better reflect mobile support, automatic workflows, and self-host options",
         ],
         fixes: [
           "Issue timelines stay in chronological order when live comments and activity arrive close together",
@@ -4456,7 +4364,6 @@ export function createEnDict(): LandingDict {
           "Unified avatar rendering with ActorAvatar across all pickers",
           "SEO optimization and auth flow improvements for landing pages",
           "CLI defaults to production API URLs",
-          "License changed to Apache 2.0",
         ],
       },
       {

@@ -3,7 +3,6 @@
   "version": "0.1.0",
   "description": "Client SDK for Multica plugin surfaces.",
   "type": "module",
-  "license": "Apache-2.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."

@@ -33,7 +33,7 @@ const (
 	sealUnknown
 
 	// sealNotOnScreen: proof the words are not in the bubble, which is the
-	// only thing that licenses saying them again. Two kinds of proof —
+	// only thing that allows saying them again. Two kinds of proof —
 	// streamUnusable (846605 / 846608: this stream will never take another
 	// frame, so nothing was written into it) and provablyNotSent (the failure
 	// was raised before any byte reached the socket).

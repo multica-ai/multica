@@ -27,7 +27,7 @@ export function createKoDict(): LandingDict {
         {
           question: "Multica를 상업적으로 사용할 수 있나요?",
           answer:
-            "네. 조직 내부에서 Multica를 사용하는 것은 무료이며, 팀 전체를 위해 셀프 호스팅하는 경우도 마찬가지입니다. 상용 라이선스는 호스팅 서비스나 매니지드 서비스처럼 조직 외부 사람들에게 Multica를 제공하거나, 판매·배포하는 제품에 Multica를 포함할 때만 필요합니다. 자주 묻는 사례는 [라이선스 안내](/licensing)에서 확인하세요.",
+            "네. 조직 내부에서 Multica를 사용하는 것은 무료이며, 팀 전체를 위해 셀프 호스팅하는 경우도 마찬가지입니다.",
         },
         {
           question: "코딩 에이전트를 직접 쓰는 것과 무엇이 다른가요?",
@@ -988,7 +988,7 @@ export function createKoDict(): LandingDict {
             "Grok Build 작업이 실행 중일 때도 새 지시를 더할 수 있습니다.",
             "Issue의 첨부 파일을 전체 화면에서 차례대로 넘겨 볼 수 있습니다.",
             "문서 사이트를 전부 프랑스어로 읽을 수 있습니다.",
-            "사이트에서 라이선스 설명, 개인정보 처리방침, 팀 소개를 볼 수 있습니다.",
+            "사이트에서 개인정보 처리방침과 팀 소개를 볼 수 있습니다.",
             "셀프 호스팅 관리자는 자동 제목과 빠른 작업의 응답을 더 빠르게 만들 수 있습니다.",
           ],
           improvements: [
@@ -1941,7 +1941,6 @@ export function createKoDict(): LandingDict {
             "명령줄이 다시 시도하라고 하는 대신 충돌을 어떻게 고칠지 알려 줍니다.",
             "자동 운행을 만들 때 아직 비어 있는 필수 항목을 짚어 줍니다.",
             "태스크 사이드바가 실행 로그를 먼저 보여 주고 상세 정보는 그 아래로 내려갔습니다.",
-            "무료 공개 호스팅에도 상용 라이선스가 필요하다는 점이 라이선스에 명시됐습니다.",
           ],
           fixes: [
             "Kimi가 대화를 이어 갈 때 이전 답변을 다시 반복하지 않습니다.",
@@ -3828,92 +3827,14 @@ export function createKoDict(): LandingDict {
         title: "Multica를 만드는 사람들",
         paragraphs: [
           "Multica는 2021년부터 함께 일해 온 작은 팀이 만들고 있습니다. Multica 이전에는 개발자를 위한 AI 검색 엔진 devv.ai를 만들었습니다. 2025년, 저희가 계속 부딪혀 온 문제, 즉 작은 팀이 AI 에이전트와 함께 실제로 일을 해내는 방법에 집중하기 시작했고, 그 결과가 Multica입니다.",
-          "소스 코드가 공개되어 있고 셀프 호스팅도 가능하므로, Multica 위에 무언가를 만들기 전에 모든 코드를 직접 확인할 수 있습니다. 셀프 호스팅한 배포는 전부 여러분의 인프라에서 실행됩니다. 상업적 이용 방식은 [라이선스 안내](/licensing) 페이지에서 자세히 설명합니다.",
+          "소스 코드가 공개되어 있고 셀프 호스팅도 가능하므로, Multica 위에 무언가를 만들기 전에 모든 코드를 직접 확인할 수 있습니다. 셀프 호스팅한 배포는 전부 여러분의 인프라에서 실행됩니다.",
         ],
         contacts: [
-          { label: "상용 라이선스 및 영업", linkLabel: "영업팀 문의", href: "/contact-sales" },
-          { label: "라이선스 안내", linkLabel: "라이선스 FAQ", href: "/licensing" },
+          { label: "상용 이용 및 영업", linkLabel: "영업팀 문의", href: "/contact-sales" },
           { label: "커뮤니티 및 지원", linkLabel: "Discord", href: discordUrl },
           { label: "소스 코드 및 이슈", linkLabel: "GitHub", href: githubUrl },
         ],
       },
-    },
-    licensing: {
-      title: "라이선스",
-      intro: [
-        "Multica는 [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE)로 배포됩니다. Apache License 2.0에 몇 가지 추가 조건을 더한 라이선스입니다. 소스 코드는 공개되어 있으며, 조직 내부에서 Multica를 사용하는 것은 무료입니다. 팀 전체를 위해 셀프 호스팅하는 경우도 마찬가지입니다.",
-        "가장 중요한 추가 조건은 호스팅 방식의 이용에 관한 것입니다. 조직 외부 사람들에게 Multica를 제공하려면 상용 라이선스가 필요합니다. 이 페이지에서는 자주 받는 질문을 바탕으로 그 기준을 설명합니다. 이해를 돕기 위한 안내일 뿐 법률 자문이 아니며, LICENSE 원문과 다른 부분이 있다면 LICENSE가 우선합니다.",
-      ],
-      rule: {
-        title: "판단 기준",
-        text: "조직 외부의 누군가가 이 인스턴스를 움직이고 있나요? 즉 태스크를 만들거나, 에이전트와 대화하거나, 작업을 실행시키고 있나요? 그렇다면 웹, Slack, API 등 어떤 경로를 통하든 호스팅 서비스에 해당합니다. 여러분의 팀이 Multica로 만든 결과물만 받아 본다면 내부 사용입니다.",
-      },
-      scenarios: {
-        title: "자주 묻는 사례",
-        scenarioColumn: "사례",
-        licenseColumn: "상용 라이선스",
-        required: "필요",
-        notRequired: "불필요",
-        items: [
-          {
-            scenario: "조직 내부에서 Multica 사용",
-            example: "셀프 호스팅, 워크스페이스 수와 관계없이.",
-            required: false,
-          },
-          {
-            scenario: "고객을 위해 Multica를 구축하고, 고객이 직접 소유하며 내부에서 사용",
-            example: "도입 지원, 교육, 컨설팅, 커스터마이징 등.",
-            required: false,
-          },
-          {
-            scenario: "우리 팀이 Multica로 고객 업무를 하고, 고객은 결과물만 받음",
-            example: "예: Multica로 콘텐츠 제작을 관리하고 완성본을 납품하는 에이전시.",
-            required: false,
-          },
-          {
-            scenario: "에이전트가 고객의 Slack 채널로 리포트나 알림을 일방적으로 보내기만 함",
-            example: "고객은 메시지를 읽기만 하고 인스턴스와 상호작용하지 않습니다.",
-            required: false,
-          },
-          {
-            scenario: "자체 인프라에서 고객을 위해 Multica 인스턴스를 운영·관리",
-            example: "매니지드 서비스. 요금 부과 여부와 관계없습니다.",
-            required: true,
-          },
-          {
-            scenario: "조직 외부 사람이 여러분의 인스턴스에 로그인",
-            example: "고객, 파트너, 일반 사용자가 자신의 계정을 갖는 경우.",
-            required: true,
-          },
-          {
-            scenario: "조직 외부 사람이 다른 경로로 여러분의 인스턴스를 움직임",
-            example: "Multica를 백엔드로 쓰는 공개 웹사이트, Slack 연동, API 등. 무료로 제공하더라도 마찬가지입니다.",
-            required: true,
-          },
-          {
-            scenario: "판매하거나 배포하는 제품에 Multica를 포함",
-            example: "Multica가 다른 상용 제품의 구성 요소로 제공되는 경우.",
-            required: true,
-          },
-        ],
-      },
-      sections: [
-        {
-          heading: "기타 조건",
-          bullets: [
-            "브랜딩: 서면으로 브랜딩 면제를 받지 않았다면, Multica 인터페이스에 표시되는 Multica 로고, 제품명, 저작권 및 출처 표시를 제거하거나 변경하지 마세요.",
-            "출처 표시: Multica 인터페이스 없이 백엔드, 데몬, CLI를 기반으로 제품을 만든다면 저작권 및 NOTICE 정보를 유지하고, 사용자용 문서에 Multica를 기반으로 만들었다는 사실을 [GitHub 저장소](https://github.com/multica-ai/multica) 링크와 함께 밝혀 주세요.",
-            "포크: 포크의 소스 코드를 공개하는 것 자체는 호스팅 서비스가 아니므로 상용 라이선스가 필요하지 않습니다. 다만 그 포크로 호스팅 서비스를 운영하는 사람은 각자 상용 라이선스를 받아야 합니다.",
-            "상용 라이선스와 브랜딩 면제는 별개의 허가입니다. 하나를 받았다고 다른 하나가 포함되지는 않습니다.",
-          ],
-        },
-        {
-          heading: "상용 라이선스 받기",
-          paragraphs: [
-            "[영업팀 문의](/contact-sales)로 사용 사례를 알려 주시면 영업일 기준 3일 이내에 답변드립니다. 라이선스가 필요한지 잘 모르겠다면 [Discord](" + discordUrl + ")나 같은 양식으로 편하게 물어보세요.",
-          ],
-        },
-      ],
     },
     privacy: {
       title: "개인정보 처리방침",

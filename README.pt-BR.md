@@ -164,7 +164,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 | Quem opera o servidor | O Multica | Quem opera o servidor ao qual ele se conecta | Você, incluindo atualizações e backups |
 | Escolha quando | Você quer começar sem hospedar nada | Você quer agentes no seu próprio computador sem usar terminal | Os dados do espaço de trabalho precisam ficar na sua infraestrutura |
 
-Auto-hospedar para uso interno na sua organização é gratuito sob a [licença](#licença).
+Auto-hospedar para uso interno na sua organização é gratuito.
 
 O único pré-requisito: a máquina que vai rodar os agentes precisa ter pelo menos uma
 [CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Claude Code,
@@ -343,11 +343,3 @@ novamente — só que agora os usuários multiplexando o sistema são tanto huma
 equipe pequena não deveria parecer pequena.
 
 O argumento completo e para onde achamos que isso vai: **[VISION.md](VISION.md)**.
-
----
-
-## Licença
-
-[Multica License](LICENSE) — o texto completo da Apache License 2.0 mais condições adicionais que
-cobrem serviços hospedados, incorporação comercial e uso da marca. Auto-hospede, modifique e construa
-sobre ele; os termos exatos estão em [LICENSE](LICENSE) e os avisos de atribuição em [NOTICE](NOTICE).

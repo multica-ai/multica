@@ -215,8 +215,8 @@ type FeatureDecision struct {
 func (d FeatureDecision) Restricted() bool { return d.Action == ActionEnforce }
 
 // FeatureProvider is the source of paid-feature decisions. The Cloud policy
-// client implements it today; a self-hosted license provider can replace it
-// without changing any caller. Like Provider it has no error return: every
+// client implements it today; a self-hosted entitlement provider can replace
+// it without changing any caller. Like Provider it has no error return: every
 // failure is a fail-open decision.
 type FeatureProvider interface {
 	Feature(ctx context.Context, workspaceID uuid.UUID, name FeatureName) FeatureDecision

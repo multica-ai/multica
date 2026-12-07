@@ -45,7 +45,7 @@ beforeAll(() => {
 beforeEach(() => {
   act(() => useVoiceModelsStore.getState().setModels({
     engineAvailable: true,
-    models: [{ id: "m", name: "M", author: "A", licenseUrl: "https://example.com", languages: ["zh"],
+    models: [{ id: "m", name: "M", author: "A", languages: ["zh"],
       languageHint: true, sizeBytes: 1, status: "ready", receivedBytes: 1 }],
   }));
   act(() => useVoiceSettingsStore.getState().update({ enabled: true }));

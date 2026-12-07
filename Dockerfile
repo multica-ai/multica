@@ -41,7 +41,6 @@ COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
 COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
 COPY server/migrations/ ./migrations/
-COPY LICENSE NOTICE ./
 COPY docker/entrypoint.sh .
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 

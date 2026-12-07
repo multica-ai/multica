@@ -139,8 +139,8 @@ func setupFailureWithholdsSessionID(opts ExecOptions) bool {
 //
 // Cancellation and timeout are checked FIRST, and that ordering is deliberate.
 // A user who cancels mid-resume, or a turn that runs out of budget, must never
-// be reported as a rejected session: ResumeRejected licenses the daemon to
-// abandon the recorded conversation and re-run the whole task from a fresh one,
+// be reported as a rejected session: ResumeRejected lets the daemon abandon
+// the recorded conversation and re-run the whole task from a fresh one,
 // which is the opposite of what a cancel asked for. When a real rejection and a
 // cancel race, reading it as a cancel is the recoverable mistake — the pointer
 // survives, and the next turn resumes, gets the same rejection with no cancel

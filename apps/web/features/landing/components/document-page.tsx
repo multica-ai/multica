@@ -6,8 +6,8 @@ import { SiteFooter } from "../site/site-footer";
 import { InlineLinks } from "./inline-links";
 import type { DocumentSection } from "../i18n";
 
-// Shared shell for long-form pages (licensing, privacy): same reading column
-// and type scale as the About page.
+// Shared shell for long-form pages (privacy): same reading column and type
+// scale as the About page.
 export function DocumentPage({
   title,
   meta,

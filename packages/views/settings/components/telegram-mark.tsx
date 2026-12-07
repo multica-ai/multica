@@ -1,7 +1,6 @@
 // The Telegram brand mark below comes from Simple Icons and is available
 // under CC0 1.0. Source:
 // https://github.com/simple-icons/simple-icons/blob/develop/icons/telegram.svg
-// https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md
 export function TelegramMark({ className }: { className?: string }) {
   return (
     <svg

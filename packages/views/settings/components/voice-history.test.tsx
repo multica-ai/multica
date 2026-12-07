@@ -39,7 +39,7 @@ beforeEach(() => {
   useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
   useVoiceModelsStore.getState().setModels({
     engineAvailable: true,
-    models: [{ id: "m", name: "M", author: "A", licenseUrl: "", languages: ["zh"], languageHint: true,
+    models: [{ id: "m", name: "M", author: "A", languages: ["zh"], languageHint: true,
       sizeBytes: 1, status: "ready", receivedBytes: 1 }],
   });
   (window as unknown as { desktopAPI: unknown }).desktopAPI = {

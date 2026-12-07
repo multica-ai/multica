@@ -332,7 +332,7 @@ export interface WorkspaceSeatPurchaseSummary {
 /** Display-safe subset of a configured Stripe Price. IDs stay server-side. */
 export interface WorkspaceSubscriptionPrice {
   currency: string;
-  /** Minor currency units per licensed seat, e.g. 2000 for $20.00. */
+  /** Minor currency units per seat, e.g. 2000 for $20.00. */
   unitAmount: number;
   interval: WorkspaceSubscriptionInterval;
   intervalCount: number;

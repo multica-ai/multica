@@ -324,7 +324,7 @@ func sameWin32Path(final, cand string) bool {
 // (a cloud placeholder is not hydrated), and passes FILE_FLAG_BACKUP_SEMANTICS
 // because directories cannot be opened without it. An error here means the
 // resolution is genuinely unknowable to this process; it is the caller's
-// fail-closed signal, not a license to judge the lexical form.
+// fail-closed signal, not room to judge the lexical form.
 func finalPathByHandle(p string) (string, error) {
 	pUTF16, err := windows.UTF16PtrFromString(p)
 	if err != nil {

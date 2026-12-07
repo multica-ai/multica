@@ -107,7 +107,7 @@ describe("wrapsByDefault", () => {
   it("wraps prose and logs, keeps code lines intact", () => {
     expect(wrapsByDefault("server.log")).toBe(true);
     expect(wrapsByDefault("notes.txt")).toBe(true);
-    expect(wrapsByDefault("LICENSE")).toBe(true);
+    expect(wrapsByDefault("README")).toBe(true);
     expect(wrapsByDefault("main.go")).toBe(false);
     expect(wrapsByDefault("page.html")).toBe(false);
   });

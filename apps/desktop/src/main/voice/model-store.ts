@@ -99,7 +99,6 @@ export class ModelStore {
         id: model.id,
         name: model.name,
         author: model.author,
-        licenseUrl: model.licenseUrl,
         languages: [...model.languages],
         languageHint: model.languageHint,
         ...(model.highlight ? { highlight: model.highlight } : {}),

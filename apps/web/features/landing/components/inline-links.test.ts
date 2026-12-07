@@ -12,16 +12,16 @@ describe("parseInlineLinks", () => {
 
   it("splits links at any position in the sentence", () => {
     expect(
-      parseInlineLinks("See [Licensing](/licensing) or [Discord](https://x.y)."),
+      parseInlineLinks("See [Privacy](/privacy) or [Discord](https://x.y)."),
     ).toEqual([
       { type: "text", text: "See " },
-      { type: "link", label: "Licensing", href: "/licensing" },
+      { type: "link", label: "Privacy", href: "/privacy" },
       { type: "text", text: " or " },
       { type: "link", label: "Discord", href: "https://x.y" },
       { type: "text", text: "." },
     ]);
-    expect(parseInlineLinks("[授权说明](/licensing)里写清楚了。")).toEqual([
-      { type: "link", label: "授权说明", href: "/licensing" },
+    expect(parseInlineLinks("[隐私政策](/privacy)里写清楚了。")).toEqual([
+      { type: "link", label: "隐私政策", href: "/privacy" },
       { type: "text", text: "里写清楚了。" },
     ]);
   });
@@ -44,26 +44,17 @@ describe("trust pages copy", () => {
     }
   });
 
-  it("keeps every locale's FAQ in step, including the licensing link", () => {
+  it("keeps every locale's FAQ in step", () => {
     const [en, ...others] = dicts;
     for (const t of others) {
       expect(t.faq.items).toHaveLength(en!.faq.items.length);
     }
-    for (const t of dicts) {
-      expect(t.faq.items.some((i) => i.answer.includes("](/licensing)"))).toBe(
-        true,
-      );
-    }
   });
 
-  it("translates the licensing and privacy pages in every locale", () => {
+  it("translates the privacy page in every locale", () => {
     const [en, ...others] = dicts;
     for (const t of others) {
-      expect(t.licensing.title).not.toBe(en!.licensing.title);
       expect(t.privacy.title).not.toBe(en!.privacy.title);
-      expect(t.licensing.scenarios.items.map((i) => i.required)).toEqual(
-        en!.licensing.scenarios.items.map((i) => i.required),
-      );
       expect(t.privacy.sections).toHaveLength(en!.privacy.sections.length);
     }
   });

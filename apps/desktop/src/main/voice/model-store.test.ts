@@ -23,7 +23,6 @@ const MODEL: CatalogModel = {
   id: "tiny",
   name: "Tiny",
   author: "Test",
-  licenseUrl: "https://example.com/license",
   repo: "org/tiny",
   revision: "rev1",
   languages: ["en"],

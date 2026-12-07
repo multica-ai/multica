@@ -201,7 +201,6 @@ func TestParseSkillArchive_DropsTraversalAndJunk(t *testing.T) {
 		"s/.git/config":  "secret",    // dotfile dir
 		"s/.DS_Store":    "junk",      // dotfile
 		"__MACOSX/s/._x": "applemeta", // mac noise (outside root anyway)
-		"s/LICENSE":      "MIT",       // license excluded
 		"s/keep.md":      "real",      // legitimate asset
 	})
 	imported, err := parseSkillArchive(data, "s.skill")

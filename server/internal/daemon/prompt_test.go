@@ -286,7 +286,7 @@ func TestBuildPromptSquadLeaderReplyCarveOutIgnoresTriggerAuthor(t *testing.T) {
 	}
 
 	// A non-leader gets the unconditional imperative: the carve-out is a
-	// leader-only exception, and offering it to an ordinary agent would licence
+	// leader-only exception, and offering it to an ordinary agent would allow
 	// a silent exit no `squad activity` call ever records.
 	nonLeader := BuildPrompt(Task{
 		IssueID:               "issue-123",
@@ -393,7 +393,7 @@ func TestTaskIsSquadLeaderReadsProtocolFields(t *testing.T) {
 // negative regression for MUL-5811: on a current server, a plain agent that
 // happens to document a "## Squad Operating Protocol" section in its own
 // instructions must get the ordinary comment prompt — no squad activity
-// obligation, no silent-exit licence, and the unconditional reply imperative
+// obligation, no silent-exit allowance, and the unconditional reply imperative
 // intact.
 func TestBuildPromptProtocolHeadingInInstructionsIsNotALeader(t *testing.T) {
 	t.Parallel()

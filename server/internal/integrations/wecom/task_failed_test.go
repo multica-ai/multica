@@ -181,7 +181,7 @@ func TestAClosingNoticeWhoseOutcomeIsUnknownIsNotSaidAgain(t *testing.T) {
 }
 
 // The other half of the same rule: a STATED refusal is proof the words are not
-// on screen, and that is what licenses saying them again. StreamFailed is the
+// on screen, and that is what permits saying them again. StreamFailed is the
 // only "that run did not go through" WeCom ever produces, so a frame refused
 // for good must not leave the asker with a spinner and no explanation.
 func TestAClosingNoticeThatWasRefusedIsSaidAsAMessage(t *testing.T) {

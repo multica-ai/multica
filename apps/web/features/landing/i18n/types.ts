@@ -67,7 +67,6 @@ export type SiteDict = {
     contactSales: string;
     trust: string;
     security: string;
-    licensing: string;
     privacy: string;
   };
   header: {
@@ -206,7 +205,7 @@ export type DemoDict = {
 /** A page's title, search description, and the card shown when its link is shared. */
 export type PageMeta = { title: string; description: string; ogTitle: string; ogDescription: string };
 
-export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "licensing" | "privacy";
+export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "privacy";
 
 /** Copy for the home page. */
 export type HomeDict = {
@@ -270,20 +269,6 @@ export type LandingDict = {
       paragraphs: string[];
       contacts: { label: string; linkLabel: string; href: string }[];
     };
-  };
-  licensing: {
-    title: string;
-    intro: string[];
-    rule: { title: string; text: string };
-    scenarios: {
-      title: string;
-      scenarioColumn: string;
-      licenseColumn: string;
-      required: string;
-      notRequired: string;
-      items: { scenario: string; example?: string; required: boolean }[];
-    };
-    sections: DocumentSection[];
   };
   privacy: {
     title: string;

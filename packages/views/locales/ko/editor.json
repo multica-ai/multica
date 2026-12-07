@@ -225,7 +225,6 @@
       "most_accurate": "가장 정확함",
       "fastest": "가장 빠름",
       "by": "제공: {{author}}",
-      "license": "라이선스",
       "downloading": "다운로드 중 {{percent}}%",
       "failed": "다운로드에 실패했습니다. 다시 시도하면 중단된 지점부터 이어서 받습니다.",
       "download": "다운로드",

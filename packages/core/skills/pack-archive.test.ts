@@ -152,10 +152,9 @@ describe("isSkillArchiveFilename", () => {
 });
 
 describe("isIgnoredArchiveEntry", () => {
-  it("drops editor/OS noise and license files", () => {
+  it("drops editor/OS noise", () => {
     expect(isIgnoredArchiveEntry("skill/.DS_Store")).toBe(true);
     expect(isIgnoredArchiveEntry("__MACOSX/foo")).toBe(true);
-    expect(isIgnoredArchiveEntry("skill/LICENSE")).toBe(true);
     expect(isIgnoredArchiveEntry("skill/scripts/run.sh")).toBe(false);
   });
 });

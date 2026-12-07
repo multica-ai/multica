@@ -22,7 +22,6 @@ const INSTALLED: VoiceModels = {
       id: "sensevoice-small",
       name: "SenseVoice Small",
       author: "FunAudioLLM",
-      licenseUrl: "https://example.com/license",
       languages: ["zh", "en"],
       languageHint: true,
       sizeBytes: 1,

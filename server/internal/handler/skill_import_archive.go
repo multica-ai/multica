@@ -257,17 +257,13 @@ func skillNameFromArchive(rootPrefix, filename string) string {
 	return strings.TrimSpace(base)
 }
 
-// isIgnoredArchiveEntry filters editor/OS noise and license files out of the
-// supporting bundle, mirroring the daemon's local-skill discovery rules.
+// isIgnoredArchiveEntry filters editor/OS noise out of the supporting bundle,
+// mirroring the daemon's local-skill discovery rules.
 func isIgnoredArchiveEntry(rel string) bool {
 	for _, seg := range strings.Split(rel, "/") {
 		if seg == "" || seg == "__MACOSX" || strings.HasPrefix(seg, ".") {
 			return true
 		}
-	}
-	switch strings.ToLower(path.Base(rel)) {
-	case "license", "license.md", "license.txt":
-		return true
 	}
 	return false
 }

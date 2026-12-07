@@ -84,7 +84,7 @@ skill folder works too. The server:
 - takes the name/description from `SKILL.md` frontmatter, falling back to the
   wrapper directory name and then the uploaded filename;
 - carries the supporting files — dropping any `SKILL.md`, dotfiles, `__MACOSX`,
-  license files, and binary assets — under the same per-file (1 MiB),
+  and binary assets — under the same per-file (1 MiB),
   per-bundle (8 MiB), and file-count (512) caps as URL imports, and rejects path
   traversal (zip-slip);
 - returns the same structured result envelope and honors the same

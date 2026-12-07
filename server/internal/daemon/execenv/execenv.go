@@ -1680,7 +1680,7 @@ func removeStaleEnvRootOwnerTemps(envRoot string) error {
 // readEnvRootOwner returns the task id that owns envRoot, or "" when no marker
 // is present or it was never written through. An unreadable marker is an
 // error, not an empty owner: treating it as unowned would hand the caller a
-// licence to delete the very directory it could not identify.
+// reason to delete the very directory it could not identify.
 func readEnvRootOwner(envRoot string) (string, error) {
 	owner, err := ReadEnvRootOwner(envRoot)
 	if err != nil {

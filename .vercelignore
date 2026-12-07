@@ -80,8 +80,6 @@ dist-electron
 /.env.example
 /.gitattributes
 /.gitignore
-/LICENSE
-/NOTICE
 
 *.app
 *.dmg

@@ -345,12 +345,7 @@ func isIgnoredLocalSkillEntry(name string) bool {
 	if strings.HasPrefix(name, ".") {
 		return true
 	}
-	switch strings.ToLower(name) {
-	case "license", "license.md", "license.txt":
-		return true
-	default:
-		return false
-	}
+	return false
 }
 
 func normalizeLocalSkillKey(key string) (string, error) {

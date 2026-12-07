@@ -77,7 +77,6 @@ func TestListRuntimeLocalSkills_Claude(t *testing.T) {
 	writeTestLocalSkill(t, filepath.Join(home, ".claude", "skills"), "review-helper", map[string]string{
 		"SKILL.md":           "---\nname: Review Helper\ndescription: Review pull requests\n---\n# Review Helper\n",
 		"templates/check.md": "checklist",
-		"LICENSE":            "ignored",
 		".secret":            "ignored",
 	})
 

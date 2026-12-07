@@ -10,7 +10,7 @@ OpenHands、Devin 和 Factory 各自打造一個程式設計 AI 代理，以及�
 ## 簡短回答
 
 - **選 Devin 或 Factory**：如果你想要由一家供應商提供 AI 代理和託管的雲端環境，並且願意統一用這家。
-- **選 OpenHands**：如果你想要一個 MIT 授權的 AI 代理，可以修改、自託管，或基於它的 SDK 二次開發。
+- **選 OpenHands**：如果你想要一個 MIT AI 代理，可以修改、自託管，或基於它的 SDK 二次開發。
 - **選 Multica**：如果團隊同時在用多種程式設計工具，例如 Claude Code、Codex、Cursor Agent、Copilot CLI、Devin CLI 或 Factory Droid，並希望把它們當作隊友放在同一個看板上管理，執行在自己的機器上，按 AI 代理控制存取，並設定審查環節。Multica 可以自託管。
 
 ## 比較
@@ -24,14 +24,12 @@ OpenHands、Devin 和 Factory 各自打造一個程式設計 AI 代理，以及�
 | 工作從哪裡來 | 自己的任務、評論、對話、自動化，以及 Slack、飛書等聊天整合 | Git 託管平台、Jira 和 Slack 整合 | Slack、Linear 等整合；Enterprise 支援 Jira | Factory 應用、CLI 和整合 |
 | 團隊存取控制 | 按 AI 代理設定 Access、工作區角色、訪客、私有專案 | Teams 和 Enterprise 提供多使用者 RBAC | Team 方案提供 SSO 和成本控制 | Business 和 Enterprise 提供管理控制 |
 | 自託管 | 支援，使用 Docker Compose 或 Helm | 支援 | 託管服務；Devin CLI 在本機執行 | Enterprise 提供本地部署選項 |
-| 授權 | 原始碼可用（source-available），在組織內部免費使用 | MIT | 專有 | 專有 |
 | 付費方式 | 內部自託管免費；各工具透過自己的訂閱或 API key 計費 | 開源免費；Teams 和 Enterprise 付費 | 帶用量額度的訂閱方案；Enterprise 按 ACU 計費 | 按席位付費；Enterprise 客製 |
 
 ## Multica 是 Devin 的開源替代品嗎？
 
 部分是，差別很重要：
 
-- **Multica 是原始碼可用，不是 OSI 定義的開源。** 它使用 [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE)，即帶附加條件的 Apache License 2.0。在你的組織內部使用免費，包括為整個團隊自託管；作為託管服務提供給他人，或嵌入你出售的產品，需要商業授權。如果你需要 OSI 授權的 AI 代理，OpenHands 是 MIT。
 - **Multica 本身不是自主 AI 代理。** 它涵蓋的是 Devin 團隊側的能力，例如分配工作、跟進進度、審查、執行重複性工作；實際寫程式碼由你已有的 AI 代理完成，例如 Claude Code 或 Codex。
 
 ## 什麼時候 OpenHands、Devin 或 Factory 更合適

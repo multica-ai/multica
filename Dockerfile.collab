@@ -41,8 +41,6 @@ ENV COLLAB_PORT=8095
 
 WORKDIR /app
 COPY --from=deps /app ./
-# Ship the license and attribution notices with the image (LICENSE condition 1b)
-COPY LICENSE NOTICE ./
 
 USER node
 WORKDIR /app/apps/collab

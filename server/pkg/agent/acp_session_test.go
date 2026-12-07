@@ -206,7 +206,7 @@ func TestIsACPResumeRejected(t *testing.T) {
 
 // TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections pins the
 // ordering that keeps a cancel from being read as a dead session.
-// ResumeRejected licenses the daemon to abandon the recorded conversation and
+// ResumeRejected lets the daemon abandon the recorded conversation and
 // re-run the task from a fresh session — precisely what a user who just hit
 // cancel did not ask for.
 func TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections(t *testing.T) {

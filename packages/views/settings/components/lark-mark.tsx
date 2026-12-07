@@ -1,38 +1,18 @@
 // The SVG paths in LarkMark below are copied verbatim from
 // `packages/semi-icons/src/svgs/feishu_logo.svg` in ByteDance's Semi Design
-// icon set, used under the MIT License. Source:
+// icon set. Source:
 // https://github.com/DouyinFE/semi-design/blob/a542506ab2b9d6976d51e5e2df074e7ff09ece42/packages/semi-icons/src/svgs/feishu_logo.svg
 // The original per-path `fill="black"` was hoisted to currentColor on the root
 // for theme compatibility.
-//
-// Copyright (c) 2021 DouyinFE
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
 
 // The Lark (飞书) brand mark. lucide-react carries no brand icons, so the
 // Settings → Integrations channel icon fell back to the generic Webhook glyph,
 // which neither says which platform the section is for nor describes the flow
 // (Lark binds over a QR device flow — there is no webhook). Feishu is a
 // ByteDance product and Semi Design is ByteDance's own design system, so the
-// artwork is the vendor's own mark rather than a redrawing of it; see the
-// license notice above. Same 24x24 box and currentColor fill as WecomMark next
-// door, so every channel mark shares one sizing contract.
+// artwork is the vendor's own mark rather than a redrawing of it. Same 24x24
+// box and currentColor fill as WecomMark next door, so every channel mark
+// shares one sizing contract.
 export function LarkMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="currentColor">

@@ -10,7 +10,7 @@ OpenHands, Devin, Factory는 각각 코딩 에이전트와 그 주변 플랫폼�
 ## 짧은 답
 
 - **Devin이나 Factory를 고르세요**: 한 벤더의 에이전트와 관리형 클라우드 환경을 원하고, 그 벤더로 통일해도 괜찮다면.
-- **OpenHands를 고르세요**: 수정하고, 자체 호스팅하고, SDK로 확장할 수 있는 MIT 라이선스 에이전트를 원한다면.
+- **OpenHands를 고르세요**: 수정하고, 자체 호스팅하고, SDK로 확장할 수 있는 MIT 에이전트를 원한다면.
 - **Multica를 고르세요**: 팀이 Claude Code, Codex, Cursor Agent, Copilot CLI, Devin CLI, Factory Droid 등 여러 코딩 도구를 쓰고 있고, 이들을 동료처럼 하나의 보드에서 관리하며, 자기 머신에서 실행하고, 에이전트별 접근 제어와 리뷰 단계를 두고 싶다면. Multica는 자체 호스팅할 수 있습니다.
 
 ## 비교
@@ -24,14 +24,12 @@ OpenHands, Devin, Factory는 각각 코딩 에이전트와 그 주변 플랫폼�
 | 작업이 들어오는 경로 | 자체 태스크, 댓글, 채팅, 오토파일럿, Slack·Feishu 같은 채팅 연동 | Git 호스팅, Jira, Slack 연동 | Slack, Linear 등 연동. Enterprise에서 Jira | Factory 앱, CLI, 연동 |
 | 팀 접근 제어 | 에이전트별 Access, 워크스페이스 역할, 게스트, 비공개 프로젝트 | Teams와 Enterprise에서 다중 사용자 RBAC | Team 플랜에서 SSO와 비용 관리 | Business와 Enterprise에서 관리 기능 |
 | 자체 호스팅 | 가능. Docker Compose 또는 Helm | 가능 | 호스팅 서비스. Devin CLI는 로컬에서 실행 | Enterprise에서 온프레미스 옵션 |
-| 라이선스 | 소스 공개(source-available), 조직 내부 사용은 무료 | MIT | 독점 | 독점 |
 | 비용 지불 방식 | 내부용 자체 호스팅은 무료. 각 도구는 자체 구독이나 API 키로 과금 | 오픈 소스는 무료. Teams와 Enterprise는 유료 | 사용량 한도가 있는 구독 플랜. Enterprise는 ACU 단위 과금 | 좌석당 플랜. Enterprise는 별도 협의 |
 
 ## Multica는 Devin의 오픈 소스 대안인가요?
 
 부분적으로는 그렇지만, 차이가 중요합니다.
 
-- **Multica는 소스 공개이며 OSI 정의의 오픈 소스가 아닙니다.** [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE), 즉 추가 조건이 붙은 Apache License 2.0으로 공개됩니다. 조직 내부 사용은 팀 전체를 위한 자체 호스팅을 포함해 무료입니다. 다른 사람에게 호스팅 서비스로 제공하거나 판매하는 제품에 넣으려면 상용 라이선스가 필요합니다. OSI 라이선스 에이전트가 필요하다면 OpenHands는 MIT입니다.
 - **Multica 자체는 자율 에이전트가 아닙니다.** 작업 할당, 진행 상황 확인, 리뷰, 반복 작업 실행처럼 Devin의 팀 쪽 기능을 다루고, 코딩 자체는 Claude Code나 Codex처럼 이미 가진 에이전트가 합니다.
 
 ## OpenHands, Devin, Factory가 더 맞는 경우

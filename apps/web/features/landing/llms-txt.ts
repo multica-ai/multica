@@ -13,7 +13,6 @@ const ROUTE_META: Readonly<Record<string, MetaPage>> = {
   "/changelog": "changelog",
   "/contact-sales": "contactSales",
   "/download": "download",
-  "/licensing": "licensing",
   "/privacy": "privacy",
 };
 

@@ -253,7 +253,7 @@ function base64(data: Uint8Array): string {
   return btoa(binary);
 }
 
-const IGNORED = /(^|\/)(\.|__MACOSX\/)|(^|\/)(README|LICENSE)[^/]*$/i;
+const IGNORED = /(^|\/)(\.|__MACOSX\/)|(^|\/)(README)[^/]*$/i;
 
 /**
  * Finds the parts of a theme among its files, unchecked: the parsed
