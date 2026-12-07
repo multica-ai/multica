@@ -176,6 +176,10 @@
       "full": "Tamaño completo",
       "hint": "Las miniaturas acortan los hilos largos; haz clic en una imagen para verla a tamaño completo."
     },
+    "auto_fold_comments": {
+      "title": "Plegar comentarios largos automáticamente",
+      "hint": "Contrae los comentarios largos anteriores para mantener la línea de tiempo legible. El último comentario, los fijados y el comentario enlazado permanecen expandidos."
+    },
     "comments_title": "Comentarios",
     "inbox_title": "Bandeja de entrada",
     "inbox_bar": {

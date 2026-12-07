@@ -176,6 +176,10 @@
       "full": "Full size",
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
+    "auto_fold_comments": {
+      "title": "Auto-fold long comments",
+      "hint": "Collapse older long comments to keep timelines scannable. The latest, pinned, and linked comments stay expanded."
+    },
     "comments_title": "Comments & chat",
     "inbox_title": "Inbox",
     "inbox_bar": {
