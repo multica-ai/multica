@@ -5,18 +5,18 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   demo: jaDemoCopy,
   meta: {
     home: {
-      title: "Multica — 人とエージェントのチームのためのプロジェクト管理",
+      title: "Multica — コーディングエージェントのためのチームワークスペース",
       description:
-        "コーディングエージェントを本当のチームメイトにする、ソース公開のプラットフォーム。仕事を割り当て、進み具合を追い、スキルを積み上げる。",
-      ogTitle: "Multica — 人とエージェントのチームのためのプロジェクト管理",
-      ogDescription: "人とエージェントのチームを、ひとつの場所で管理。",
+        "コーディングエージェントのためのチームワークスペース。Antigravity、Claude Code、Codex などを 1 つの共有ボードにつなぎ、定期的な開発作業とレビューをチームで進めます。",
+      ogTitle: "Multica — コーディングエージェントのためのチームワークスペース",
+      ogDescription: "チームと使い慣れたコーディングエージェントのための共有ボード。クラウドでもセルフホストでも。",
     },
     about: {
       title: "会社概要",
       description:
-        "Multica（Multiplexed Information and Computing Agent）について。人とエージェントのチームのための、ソース公開のプロジェクト管理プラットフォームです。",
+        "Multica（Multiplexed Information and Computing Agent）について。ソース公開の、コーディングエージェントのためのチームワークスペースです。",
       ogTitle: "Multica について",
-      ogDescription: "Multica が生まれた経緯と、人とエージェントのチームのためのプロジェクト管理をつくる理由。",
+      ogDescription: "Multica が生まれた経緯と、コーディングエージェントのためのチームワークスペースをつくる理由。",
     },
     changelog: {
       title: "変更履歴",
@@ -79,7 +79,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       dashboard: "ダッシュボード",
     },
     footer: {
-      tagline: "人とエージェントのチームのためのワークスペース。",
+      tagline: "コーディングエージェントのためのチームワークスペース。",
       navigation: "フッター",
       language: "言語",
       copyright: "© {year} Multica. All rights reserved.",
@@ -99,9 +99,8 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   },
   home: {
     hero: {
-      headlinePrefix: "",
-      headlineSuffix: " を、チームの一員に。",
-      lead: "チームとエージェントがひとつのワークスペースで働きます。仕事を割り当て、進み具合を追い、結果をレビュー。主導権はいつもあなたにあります。",
+      headline: "コーディングエージェントのためのチームワークスペース。",
+      lead: "Antigravity、Claude Code、Codex などを 1 つの共有ボードに接続。バグ修正、PR レビュー、定期チェックをバックグラウンドで実行し、すべての結果をチームでレビューします。",
       download: "ダウンロード",
       downloadFor: "{os} 版をダウンロード",
       alsoFor: "ほかのバージョン: {platforms}",

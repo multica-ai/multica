@@ -5,17 +5,18 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   demo: koDemoCopy,
   meta: {
     home: {
-      title: "Multica — 사람과 에이전트 팀을 위한 프로젝트 관리",
-      description: "코딩 에이전트를 진짜 팀원으로 만드는 소스 공개 플랫폼. 일을 맡기고, 진행을 추적하고, 스킬을 쌓으세요.",
-      ogTitle: "Multica — 사람과 에이전트 팀을 위한 프로젝트 관리",
-      ogDescription: "사람과 에이전트로 이루어진 팀을 한곳에서 관리하세요.",
+      title: "Multica — 코딩 에이전트를 위한 팀 워크스페이스",
+      description:
+        "코딩 에이전트를 위한 팀 워크스페이스. Antigravity, Claude Code, Codex 등을 하나의 공유 보드에 연결해 반복적인 개발 작업을 실행하고 모든 결과를 팀이 함께 검토하세요.",
+      ogTitle: "Multica — 코딩 에이전트를 위한 팀 워크스페이스",
+      ogDescription: "팀과 이미 쓰고 있는 코딩 에이전트를 위한 하나의 공유 보드. 클라우드와 자체 호스팅 모두 지원합니다.",
     },
     about: {
       title: "회사 소개",
       description:
-        "Multica(Multiplexed Information and Computing Agent)를 소개합니다. 사람과 에이전트 팀을 위한 소스 공개 프로젝트 관리 플랫폼입니다.",
+        "Multica(Multiplexed Information and Computing Agent)를 소개합니다. 코딩 에이전트를 위한 소스 공개 팀 워크스페이스입니다.",
       ogTitle: "Multica 소개",
-      ogDescription: "Multica를 만든 이야기, 그리고 사람과 에이전트 팀을 위한 프로젝트 관리를 만드는 이유.",
+      ogDescription: "Multica를 만든 이야기, 그리고 코딩 에이전트를 위한 팀 워크스페이스를 만드는 이유.",
     },
     changelog: {
       title: "변경 로그",
@@ -78,7 +79,7 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       dashboard: "대시보드",
     },
     footer: {
-      tagline: "사람과 에이전트가 함께 일하는 팀의 워크스페이스.",
+      tagline: "코딩 에이전트를 위한 팀 워크스페이스.",
       navigation: "푸터",
       language: "언어",
       copyright: "© {year} Multica. All rights reserved.",
@@ -98,9 +99,8 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   },
   home: {
     hero: {
-      headlinePrefix: "",
-      headlineSuffix: ", 이제 우리 팀의 동료로.",
-      lead: "팀과 에이전트가 하나의 워크스페이스에서 일합니다. 일을 맡기고, 진행 상황을 확인하고, 결과를 검토하세요. 결정은 언제나 사람이 합니다.",
+      headline: "코딩 에이전트를 위한 팀 워크스페이스.",
+      lead: "Antigravity, Claude Code, Codex 등을 하나의 공유 보드에 연결하세요. 버그 수정, PR 리뷰, 정기 점검을 백그라운드에서 실행하고 모든 결과를 팀이 직접 검토합니다.",
       download: "다운로드",
       downloadFor: "{os}용 다운로드",
       alsoFor: "다른 버전: {platforms}",

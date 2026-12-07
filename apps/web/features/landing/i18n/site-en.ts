@@ -5,18 +5,18 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   demo: enDemoCopy,
   meta: {
     home: {
-      title: "Multica — Project Management for Human + Agent Teams",
+      title: "Multica — The Team Workspace for Coding Agents",
       description:
-        "Source-available platform that turns coding agents into real teammates. Assign tasks, track progress, compound skills.",
-      ogTitle: "Multica — Project Management for Human + Agent Teams",
-      ogDescription: "Manage your human + agent workforce in one place.",
+        "The team workspace for coding agents. Connect Antigravity, Claude Code, Codex, and more to one shared board — run recurring engineering work and review every result.",
+      ogTitle: "Multica — The Team Workspace for Coding Agents",
+      ogDescription: "One shared board for your team and the coding agents you already use. Self-hostable or cloud.",
     },
     about: {
       title: "About",
       description:
-        "Learn about Multica — multiplexed information and computing agent. A source-available project management platform for human + agent teams.",
+        "Learn about Multica — multiplexed information and computing agent. A source-available team workspace for coding agents.",
       ogTitle: "About Multica",
-      ogDescription: "The story behind Multica and why we're building project management for human + agent teams.",
+      ogDescription: "The story behind Multica and why we're building the team workspace for coding agents.",
     },
     changelog: {
       title: "Changelog",
@@ -81,7 +81,7 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       dashboard: "Dashboard",
     },
     footer: {
-      tagline: "The workspace for human and agent teams.",
+      tagline: "The team workspace for coding agents.",
       navigation: "Footer",
       language: "Language",
       copyright: "© {year} Multica. All rights reserved.",
@@ -101,9 +101,8 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   },
   home: {
     hero: {
-      headlinePrefix: "Turn ",
-      headlineSuffix: " into a teammate.",
-      lead: "One workspace for your team and its agents: assign the work, track it, and review it. You stay in control.",
+      headline: "The team workspace for your coding agents.",
+      lead: "Connect Antigravity, Claude Code, Codex, and more to one shared board. Run bug fixes, PR reviews, and scheduled checks in the background — your team reviews every result.",
       download: "Download",
       downloadFor: "Download for {os}",
       alsoFor: "Also for {platforms}",

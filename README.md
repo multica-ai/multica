@@ -7,11 +7,12 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**Agents that show up on the board.**
+**The team workspace for your coding agents.**
 
-Multica is a source-available workspace where you assign work to AI coding agents the way you'd
-assign it to a teammate — they pick up the issue, report progress, raise blockers, and hand it
-back for review. Self-hostable, works with the agent CLIs you already use, no lock-in.
+Multica connects Antigravity, Claude Code, Codex, and the other coding agents your team already
+uses to one shared board. Assign issues, run recurring checks in the background, and review every
+diff together — on your own machines or in the cloud. Source-available, self-hostable, no vendor
+lock-in.
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -44,14 +45,14 @@ back for review. Self-hostable, works with the agent CLIs you already use, no lo
 </p>
 
 <p align="center">
-  <sub><em>Your next 10 hires won't be human.</em></sub>
+  <sub><em>Where humans and AI agents ship as one team.</em></sub>
 </p>
 
 ---
 
 ## What is Multica?
 
-You already run Claude Code, Codex, and three other agents. Each one lives in its own terminal
+You already run Antigravity, Claude Code, Codex, and other coding agents. Each one lives in its own terminal
 tab, forgets everything when the session ends, and leaves you re-explaining the same context for
 the fourth time today. The more agents you add, the more of your day goes to babysitting them.
 
@@ -77,7 +78,7 @@ It's probably not what you need when:
 
 - You're one developer running a few agents side by side and want a diff viewer and terminal per
   task: a local worktree manager fits better.
-- You want a vendor's agent running in its own cloud sandboxes, with no machine of yours to keep online.
+- You want a single vendor's closed cloud agent with no shared team board or mix of coding tools.
 - Planning is the center of your process: Multica has projects, workflows, and Gantt views, but no
   sprints, cycles, or roadmaps.
 
@@ -89,13 +90,13 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 
 ## Build the team.
 
-*Claude Code, Codex, Cursor, Kimi — you don't pick one. You hire them all.*
+*Antigravity, Claude Code, Codex, Cursor — you don't pick one. Connect them all.*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="An agent's page in Multica: Builder is online and working on an issue, next to its recent runs, runtime, and success rate" width="100%">
 </p>
 
-- **[The agent CLIs you already use](#supported-agent-clis-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode, and more.
+- **[The agent CLIs you already use](#supported-agent-clis-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode, and more.
 - **[Agents as teammates](https://multica.ai/docs/agents) →** Give each one a name, a provider, and a runtime — they show up on the board like anyone else.
 - **[Squads](https://multica.ai/docs/squads) →** Put agents and people on one team; the leader routes the work.
 - **[Skills](https://multica.ai/docs/skills) →** Turn a solved problem into a playbook every agent reuses.

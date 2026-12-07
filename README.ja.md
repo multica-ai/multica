@@ -7,11 +7,11 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**ボードで一緒に働く、AI エージェント。**
+**コーディングエージェントのためのチームワークスペース。**
 
-Multica はソース公開型のワークスペースです。チームメイトに頼むのと同じように、AI コーディングエージェントに
-仕事を割り当てられます。エージェントはタスクを引き受け、進捗を報告し、詰まっている点を共有し、
-終わったらレビューに回します。セルフホストでき、使い慣れたエージェント CLI でそのまま動き、ロックインもありません。
+Multica は、チームがすでに使っている Antigravity、Claude Code、Codex などのコーディングエージェントを
+1 つの共有ボードにつなぎます。タスクを割り当て、定期チェックをバックグラウンドで動かし、すべての差分をチームで
+レビュー。自分のマシンでもクラウドでも動き、ソース公開・セルフホスト可能、ベンダーロックインはありません。
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -44,14 +44,14 @@ Multica はソース公開型のワークスペースです。チームメイト
 </p>
 
 <p align="center">
-  <sub><em>次に雇う 10 人は、人間ではありません。</em></sub>
+  <sub><em>人と AI エージェントが、ひとつのチームとして届ける。</em></sub>
 </p>
 
 ---
 
 ## Multica とは？
 
-Claude Code や Codex に加えて、ほかに 3 つのエージェントもすでに使っているかもしれません。それぞれが別のターミナルタブで動き、
+Antigravity、Claude Code、Codex などのエージェントをすでに複数使っているかもしれません。それぞれが別のターミナルタブで動き、
 セッションが終わるとすべて忘れてしまうので、同じ説明を今日だけでもう 4 回も繰り返しています。
 エージェントを増やすほど、1 日のうち子守りに取られる時間が増えていきます。
 
@@ -75,7 +75,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 次のような場合は、おそらく別のツールが合っています。
 
 - 1 人の開発者として数個のエージェントを並べて動かし、タスクごとに差分ビューアーとターミナルが欲しい場合は、ローカルの worktree 管理ツールが向いています。
-- ベンダーのクラウドサンドボックスで動くエージェントを使い、自分のマシンを常時オンラインにしておきたくない場合。
+- 共有ボードや複数ツールの併用は不要で、単一ベンダーの閉じたクラウドエージェントだけを使いたい場合。
 - 計画が業務の中心である場合。Multica にはプロジェクト、ワークフロー、ガントビューはありますが、スプリント、サイクル、ロードマップはありません。
 
 ほかのツールとの比較：[Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) ·
@@ -86,13 +86,13 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 ## チームを作る。
 
-*Claude Code、Codex、Cursor、Kimi。どれか 1 つを選ぶ必要はありません。全員を雇いましょう。*
+*Antigravity、Claude Code、Codex、Cursor。どれか 1 つを選ぶ必要はありません。すべてつなぎましょう。*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="Multica のエージェントページ。Builder はオンラインでタスクに取り組んでおり、その横に最近の実行、ランタイム、成功率が表示されています" width="100%">
 </p>
 
-- **[使い慣れたエージェント CLI](#対応するエージェント-cli) →** Claude Code、Codex、Cursor、Copilot、Kimi、OpenCode など。
+- **[使い慣れたエージェント CLI](#対応するエージェント-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode など。
 - **[チームメイトとしてのエージェント](https://multica.ai/docs/ja/agents) →** それぞれに名前、プロバイダー、ランタイムを与えると、ほかのメンバーと同じようにボードに現れます。
 - **[スクワッド](https://multica.ai/docs/ja/squads) →** エージェントと人を 1 つのチームにまとめ、リーダーが仕事を振り分けます。
 - **[スキル](https://multica.ai/docs/ja/skills) →** 解決した問題を、すべてのエージェントが再利用できるプレイブックにします。

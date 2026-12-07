@@ -5,16 +5,17 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   demo: zhDemoCopy,
   meta: {
     home: {
-      title: "Multica — 人和智能体团队的项目管理平台",
-      description: "源码公开的平台，把编码智能体变成真正的队友。分派任务、跟进进度、沉淀技能。",
-      ogTitle: "Multica — 人和智能体团队的项目管理平台",
-      ogDescription: "在一个地方管理你的人和智能体团队。",
+      title: "Multica — 研发团队的 Agent 工作台",
+      description:
+        "面向研发团队的 Agent 工作台。将 Antigravity、Claude Code、Codex 等 Coding Agent 接入同一张共享看板，后台持续跑开发、Review 与定时巡检，人工把关每一次交付。",
+      ogTitle: "Multica — 研发团队的 Agent 工作台",
+      ogDescription: "把团队和现有的 Coding Agent 放进同一张共享看板，支持云端与自部署。",
     },
     about: {
       title: "关于我们",
-      description: "了解 Multica（Multiplexed Information and Computing Agent）：一个源码公开、为人和智能体团队打造的项目管理平台。",
+      description: "了解 Multica（Multiplexed Information and Computing Agent）：源码可用、面向研发团队的 Agent 工作台。",
       ogTitle: "关于 Multica",
-      ogDescription: "Multica 背后的故事，以及我们为什么要为人和智能体团队做项目管理。",
+      ogDescription: "Multica 背后的故事，以及我们为什么要打造研发团队的 Agent 工作台。",
     },
     changelog: {
       title: "更新日志",
@@ -77,7 +78,7 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       dashboard: "进入工作台",
     },
     footer: {
-      tagline: "人和智能体一起工作的工作区。",
+      tagline: "研发团队的 Agent 工作台。",
       navigation: "页脚导航",
       language: "语言",
       copyright: "© {year} Multica. 保留所有权利。",
@@ -97,9 +98,8 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   },
   home: {
     hero: {
-      headlinePrefix: "让 ",
-      headlineSuffix: " 成为你的队友。",
-      lead: "你的团队和智能体共用一个工作区：指派任务、跟进进度、审核结果，主动权始终在你手里。",
+      headline: "研发团队的 Agent 工作台。",
+      lead: "把团队已经在用的 Antigravity、Claude Code、Codex 等 Agent 接到同一张共享看板。常规修 Bug、PR Review 和定时巡检在后台持续运转，每一步都由人把关验收。",
       download: "下载",
       downloadFor: "下载 {os} 版",
       alsoFor: "其他版本：{platforms}",

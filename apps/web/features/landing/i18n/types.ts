@@ -211,9 +211,7 @@ export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "downlo
 /** Copy for the home page. */
 export type HomeDict = {
   hero: {
-    /** The headline reads `{headlinePrefix}{agent}{headlineSuffix}`. */
-    headlinePrefix: string;
-    headlineSuffix: string;
+    headline: string;
     lead: string;
     download: string;
     /** `{os}` is macOS, Windows or Linux. */
