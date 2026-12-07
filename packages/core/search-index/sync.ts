@@ -342,9 +342,13 @@ export class WorkspaceIndex {
         meta = await this.bootstrap(meta);
         if (!meta.cursor) return;
       } else if (this.loadedCursor !== meta.cursor) {
+        // Another context (a dedicated worker in another tab) caught the copy
+        // up, or this is the first load.
+        const reloaded = this.loadedCursor !== null;
         await this.reloadFromStore();
         this.checkBudget();
         this.loadedCursor = meta.cursor;
+        if (reloaded) this.options.onApplied?.();
       }
       this.setState("ready");
       await this.catchUp(meta);
