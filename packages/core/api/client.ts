@@ -1517,6 +1517,16 @@ export class ApiClient {
     });
   }
 
+  async getBootstrap(workspaceSlug?: string): Promise<import("../sync-engine/idb-cache").BootstrapPayload> {
+    const qs = workspaceSlug ? `?workspace_slug=${encodeURIComponent(workspaceSlug)}` : "";
+    return this.fetch(`/api/bootstrap${qs}`);
+  }
+
+  async getSyncDelta(cursor?: string): Promise<import("../sync-engine/idb-cache").SyncDeltaPayload> {
+    const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+    return this.fetch(`/api/sync/delta${qs}`);
+  }
+
   /**
    * Resolve which user a candidate bearer token belongs to without mutating
    * this client's active token or invoking `onUnauthorized` on 401. Used by
@@ -3671,8 +3681,8 @@ export class ApiClient {
   }
 
   // Inbox
-  async listInbox(signal?: AbortSignal): Promise<InboxItem[]> {
-    const raw = await this.fetch<unknown>("/api/inbox", { signal });
+  async listInbox(signal?: AbortSignal, limit = 200): Promise<InboxItem[]> {
+    const raw = await this.fetch<unknown>(`/api/inbox?limit=${limit}`, { signal });
     return parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
       endpoint: "GET /api/inbox",
     });

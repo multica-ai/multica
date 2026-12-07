@@ -46,6 +46,12 @@ export interface WSClientIdentity {
 /** `connecting` covers the first attempt; any later attempt is `reconnecting`. */
 export type WSConnectionStatus = "connecting" | "connected" | "reconnecting";
 
+let activeWSClient: WSClient | null = null;
+
+export function getActiveWSClient(): WSClient | null {
+  return activeWSClient;
+}
+
 export class WSClient {
   private ws: WebSocket | null = null;
   private baseUrl: string;
@@ -80,6 +86,45 @@ export class WSClient {
    * looked up now, not captured once (MUL-7436).
    */
   private getToken: (() => string | null) | undefined;
+  private activeScopes = new Map<string, { type: string; id: string; refs: number }>();
+
+  /**
+   * Subscribe to a resource-scoped realtime stream (e.g. `("task", taskId)`).
+   * Reference-counted and automatically replayed after reconnect.
+   */
+  subscribeScope(scopeType: string, scopeId: string): () => void {
+    const key = `${scopeType}:${scopeId}`;
+    const existing = this.activeScopes.get(key);
+    if (existing) {
+      existing.refs++;
+    } else {
+      this.activeScopes.set(key, { type: scopeType, id: scopeId, refs: 1 });
+      this.sendScopeFrame("subscribe", scopeType, scopeId);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const cur = this.activeScopes.get(key);
+      if (!cur) return;
+      cur.refs--;
+      if (cur.refs <= 0) {
+        this.activeScopes.delete(key);
+        this.sendScopeFrame("unsubscribe", scopeType, scopeId);
+      }
+    };
+  }
+
+  private sendScopeFrame(action: "subscribe" | "unsubscribe", scopeType: string, scopeId: string) {
+    if (this.status !== "connected" || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    try {
+      this.ws.send(JSON.stringify({ type: action, payload: { scope: scopeType, id: scopeId } }));
+    } catch {
+      // ignore transient socket errors
+    }
+  }
 
   constructor(
     url: string,
@@ -103,6 +148,7 @@ export class WSClient {
   }
 
   connect() {
+    activeWSClient = this;
     this.disconnected = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -253,6 +299,10 @@ export class WSClient {
     this.lastActivityAt = Date.now();
     this.setStatus("connected");
     this.startHeartbeat();
+    // Replay any active resource scope subscriptions (e.g. ScopeTask).
+    for (const s of this.activeScopes.values()) {
+      this.sendScopeFrame("subscribe", s.type, s.id);
+    }
     if (recoveredConnection) {
       const runCallbacks = () => {
         for (const cb of this.onReconnectCallbacks) {

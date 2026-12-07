@@ -21,6 +21,16 @@ import { workspaceListOptions } from "../workspace/queries";
 import { createLogger } from "../logger";
 import { clearClientSessionData } from "./session-cleanup";
 import { defaultStorage } from "./storage";
+import {
+  attachIDBQueryPersistence,
+  clearIDBQueryCache,
+  getCachedUser,
+  hydrateFromBootstrap,
+  hydrateQueryClientFromIDB,
+  reconcileWorkspaceDelta,
+  setCachedUser,
+} from "../sync-engine/idb-cache";
+import { workspaceKeys } from "../workspace/queries";
 import type { ClientIdentity } from "./types";
 import type { StorageAdapter } from "../types/storage";
 import type { User } from "../types";
@@ -261,6 +271,7 @@ export function AuthInitializer({
 
     const rejectSession = (reason?: SessionEndReason) => {
       settled = true;
+      clearIDBQueryCache();
       window.removeEventListener("online", retryNow);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       // One teardown for every dead session, whether it died at boot or
@@ -301,6 +312,27 @@ export function AuthInitializer({
       });
     };
 
+    const detachIDB = attachIDBQueryPersistence(qc);
+
+    const resolveInitialSlug = (): string | undefined => {
+      if (typeof window === "undefined") return undefined;
+      const seg = window.location.pathname.split("/").filter(Boolean)[0];
+      if (
+        !seg ||
+        seg === "login" ||
+        seg === "onboarding" ||
+        seg === "invitations" ||
+        seg === "invite" ||
+        seg === "join" ||
+        seg === "workspaces" ||
+        seg === "auth" ||
+        seg === "api"
+      ) {
+        return undefined;
+      }
+      return seg;
+    };
+
     const attempt = async (): Promise<void> => {
       if (cancelled || settled || inFlight) return;
       if (retryTimer !== undefined) {
@@ -310,6 +342,66 @@ export function AuthInitializer({
       inFlight = true;
 
       try {
+        // Local-first warm start: hydrate React Query from IndexedDB (~2-5ms).
+        // If we already hold a cached user + workspace list, unblock UI immediately
+        // and reconcile via 1 lightweight delta/bootstrap check in the background.
+        const slug = resolveInitialSlug();
+        const hydratedCount = await hydrateQueryClientFromIDB(qc);
+        if (cancelled) return;
+        const cachedUser = getCachedUser();
+        const cachedWorkspaces = qc.getQueryData<import("../types").Workspace[]>(
+          workspaceKeys.list(),
+        );
+        if (cachedUser && hydratedCount > 0 && Array.isArray(cachedWorkspaces) && cachedWorkspaces.length > 0) {
+          settled = true;
+          window.removeEventListener("online", retryNow);
+          onAuthSuccess(cachedUser);
+          const matchedWs = slug ? cachedWorkspaces.find((w) => w.slug === slug) : cachedWorkspaces[0];
+          void (async () => {
+            try {
+              if (matchedWs?.id) {
+                const ok = await reconcileWorkspaceDelta(
+                  qc,
+                  (cursor) => api.getSyncDelta(cursor),
+                  matchedWs.id,
+                );
+                if (ok) return;
+              }
+              const boot = await api.getBootstrap(slug);
+              if (!cancelled && boot?.me?.id) {
+                hydrateFromBootstrap(qc, boot);
+              }
+            } catch (bgErr) {
+              if (bgErr instanceof ApiError && bgErr.status === 401) {
+                rejectSession();
+              }
+            }
+          })();
+          return;
+        }
+
+        // Cold start: single compressed GET /api/bootstrap collapses the
+        // serial getMe -> listWorkspaces -> 20+ shell REST waterfall into 1 RTT.
+        try {
+          const boot = await api.getBootstrap(slug);
+          if (cancelled) return;
+          if (boot?.me?.id) {
+            settled = true;
+            window.removeEventListener("online", retryNow);
+            hydrateFromBootstrap(qc, boot);
+            onAuthSuccess(boot.me);
+            if (!Array.isArray(boot.workspaces)) {
+              warmWorkspaces();
+            }
+            return;
+          }
+        } catch (bootErr) {
+          if (bootErr instanceof ApiError && (bootErr.status === 401 || isAccessNotAllowedError(bootErr))) {
+            throw bootErr;
+          }
+          // Fall back cleanly to legacy getMe + warmWorkspaces on older servers.
+        }
+
         const user = await api.getMe();
         if (cancelled) return;
 
@@ -317,6 +409,7 @@ export function AuthInitializer({
         // on both platforms. Publish the verified user immediately; route and
         // shell consumers own the shared workspace query and its recovery.
         settled = true;
+        setCachedUser(user);
         window.removeEventListener("online", retryNow);
         onAuthSuccess(user);
         warmWorkspaces();
@@ -388,6 +481,7 @@ export function AuthInitializer({
 
     return () => {
       cancelled = true;
+      detachIDB();
       window.removeEventListener("online", retryNow);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
@@ -427,6 +521,7 @@ export function AuthInitializer({
       return;
     }
     clearedForThisSession.current = true;
+    clearIDBQueryCache();
     clearClientSessionData(qc, storage);
   }, [authStatus, qc, storage]);
 

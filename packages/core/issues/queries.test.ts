@@ -116,7 +116,9 @@ describe("childIssuesOptions", () => {
       issues: [oldChild, newChild],
     });
     installFakeChildApi(listChildIssues);
-    qc.setQueryData(issueKeys.children(WS_ID, parentId), [oldChild]);
+    qc.setQueryData(issueKeys.children(WS_ID, parentId), [oldChild], {
+      updatedAt: Date.now() - 60_000,
+    });
 
     const observer = new QueryObserver(
       qc,

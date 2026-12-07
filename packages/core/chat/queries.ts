@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "../api";
+import { getActiveWSClient } from "../api/ws-client";
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
@@ -308,6 +309,12 @@ export function useTaskMessages(taskId: string, isLive: boolean, enabled = true)
     }
     previous.current = { isLive, enabled };
   }, [taskId, isLive, enabled, refetch]);
+  useEffect(() => {
+    if (!enabled || !isLive || !isTaskMessageTaskId(taskId)) return;
+    const ws = getActiveWSClient();
+    if (!ws) return;
+    return ws.subscribeScope("task", taskId);
+  }, [taskId, isLive, enabled]);
   return query;
 }
 

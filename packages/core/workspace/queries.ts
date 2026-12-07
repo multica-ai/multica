@@ -62,7 +62,7 @@ export function agentListOptions(wsId: string) {
           (agent.runtime_availability === "online" ||
             agent.runtime_availability === "unstable"),
       )
-        ? 30_000
+        ? 120_000
         : false,
   });
 }

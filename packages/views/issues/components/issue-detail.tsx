@@ -1458,7 +1458,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     members.find((m) => m.user_id === user?.id)?.role ?? null;
   const canModerateComments =
     currentUserRole === "owner" || currentUserRole === "admin";
-  const { data: allIssues = [] } = useQuery(issueListOptions(wsId));
+  // Read only from already-cached list data; never fire GET /api/issues?limit=50
+  // on every issue detail mount.
+  const { data: allIssues = [] } = useQuery({
+    ...issueListOptions(wsId),
+    enabled: false,
+  });
   const { getActorName } = useActorName();
   const resolveStatusLabel = useStatusLabel(wsId);
   // Activity and issue visuals share the catalog's custom geometry and color;

@@ -393,8 +393,12 @@ export function useUpdateIssue() {
           vars.status !== undefined ||
           Object.prototype.hasOwnProperty.call(vars, "project_id"),
       });
-      qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
-      flushIssueProjectionRefresh(qc, wsId);
+      // Avoid double-refetching all 6-10 table columns on settle: optimistic
+      // patch + WS coalesced refresh already reconcile the affected row.
+      if (err !== null) {
+        qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+        flushIssueProjectionRefresh(qc, wsId);
+      }
       if (ctx) {
         invalidateStaleListKeys(qc, ctx.change.staleKeys);
       }
