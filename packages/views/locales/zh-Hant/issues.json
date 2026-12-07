@@ -621,7 +621,13 @@
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",
-    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論"
+    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論",
+    "filter_label": "篩選時間軸",
+    "filter_all": "全部",
+    "filter_comments": "僅留言",
+    "filter_activity": "系統動態",
+    "quiet_run_single": "完成了靜默執行（無留言）",
+    "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
   },
   "activity": {
     "created": "建立了這個任務",
@@ -691,7 +697,10 @@
     "task_completed_single": "完成了執行",
     "task_failed_single": "執行失敗",
     "wakeup_child_done_all_single": "子任務已結束",
-    "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束"
+    "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束",
+    "summary_status_to": "狀態改為 {{status}}",
+    "summary_handed_off": "交給了 {{name}}",
+    "summary_assigned_to": "指派給 {{name}}"
   },
   "comment": {
     "add_reaction": "新增表情回應",

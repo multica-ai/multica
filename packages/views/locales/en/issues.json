@@ -635,7 +635,14 @@
     "quiet_runs_one": "ran once without commenting",
     "quiet_runs_other": "ran {{count}} times without commenting",
     "quiet_runs_mixed_one": "{{count}} run without comments",
-    "quiet_runs_mixed_other": "{{count}} runs without comments"
+    "quiet_runs_mixed_other": "{{count}} runs without comments",
+    "filter_label": "Filter timeline",
+    "filter_all": "All",
+    "filter_comments": "Comments",
+    "filter_activity": "Activity",
+    "quiet_run_single": "ran without commenting",
+    "quiet_runs_summary_one": "{{count}} quiet run",
+    "quiet_runs_summary_other": "{{count}} quiet runs"
   },
   "activity": {
     "created": "created this issue",
@@ -712,7 +719,10 @@
     "task_completed_single": "completed a run",
     "task_failed_single": "run failed",
     "wakeup_child_done_all_single": "The sub-issue finished",
-    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished"
+    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Handed off to {{name}}",
+    "summary_assigned_to": "Assigned to {{name}}"
   },
   "comment": {
     "add_reaction": "Add reaction",

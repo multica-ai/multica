@@ -635,7 +635,14 @@
     "quiet_runs_one": "executou uma vez sem comentar",
     "quiet_runs_other": "executou {{count}} vezes sem comentar",
     "quiet_runs_mixed_one": "{{count}} execução sem comentários",
-    "quiet_runs_mixed_other": "{{count}} execuções sem comentários"
+    "quiet_runs_mixed_other": "{{count}} execuções sem comentários",
+    "filter_label": "Filtrar linha do tempo",
+    "filter_all": "Tudo",
+    "filter_comments": "Comentários",
+    "filter_activity": "Atividade",
+    "quiet_run_single": "executou sem comentar",
+    "quiet_runs_summary_one": "{{count}} execução silenciosa",
+    "quiet_runs_summary_other": "{{count}} execuções silenciosas"
   },
   "activity": {
     "created": "criou esta tarefa",
@@ -712,7 +719,10 @@
     "task_completed_single": "concluiu uma execução",
     "task_failed_single": "a execução falhou",
     "wakeup_child_done_all_single": "A subtarefa foi concluída",
-    "wakeup_child_done_stage_single": "A subtarefa da etapa {{stage}} foi concluída"
+    "wakeup_child_done_stage_single": "A subtarefa da etapa {{stage}} foi concluída",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Passado para {{name}}",
+    "summary_assigned_to": "Atribuído a {{name}}"
   },
   "comment": {
     "add_reaction": "Adicionar reação",

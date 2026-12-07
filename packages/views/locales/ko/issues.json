@@ -621,7 +621,13 @@
     "jump_to_latest": "최신으로 이동",
     "new_comments_other": "새 댓글 {{count}}개",
     "quiet_runs_other": "{{count}}회 실행, 댓글 없음",
-    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회"
+    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회",
+    "filter_label": "타임라인 필터",
+    "filter_all": "전체",
+    "filter_comments": "댓글",
+    "filter_activity": "활동",
+    "quiet_run_single": "댓글 없이 실행을 마쳤습니다",
+    "quiet_runs_summary_other": "무응답 실행 {{count}}회"
   },
   "activity": {
     "created": "이 태스크를 만들었습니다",
@@ -691,7 +697,10 @@
     "task_completed_single": "실행을 완료했습니다",
     "task_failed_single": "실행 실패",
     "wakeup_child_done_all_single": "하위 이슈가 완료되었습니다",
-    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다"
+    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다",
+    "summary_status_to": "상태: {{status}}",
+    "summary_handed_off": "{{name}}에게 인계",
+    "summary_assigned_to": "{{name}}에게 할당"
   },
   "comment": {
     "add_reaction": "반응 추가",
