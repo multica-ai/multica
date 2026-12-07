@@ -314,11 +314,20 @@ func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool)
 }
 
 // workdirSupplementHookCommand gates hook-based steering. The provider's hooks
-// file lands in the workdir, so steering is offered only for daemon-managed
-// workdirs, never inside a user's own directory or worktree, and only when the
-// workdir has no hooks file of its own.
+// file lands in the workdir, so steering is offered for daemon-managed workdirs
+// and for a local worktree run from the worktree root, never inside a user's
+// own directory, and only when the workdir has no hooks file of its own.
+//
+// The worktree is a disposable checkout inside the env root. The hooks file
+// stays out of the agent's commits through the agent's git excludes, and is
+// removed before Finalize commits (removeLocalWorktreeSupplementHooks). A cwd
+// below the worktree root (a resource pointing at a subdirectory) stays
+// excluded: there the CLI may look for project hooks at the repository root.
 func workdirSupplementHookCommand(env *execenv.Environment, installable func(string) error, helperArg string) ([]string, bool) {
-	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory || env.LocalWorktree != nil {
+	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory {
+		return nil, false
+	}
+	if wt := env.LocalWorktree; wt != nil && (wt.Path == "" || filepath.Clean(env.WorkDir) != filepath.Clean(wt.Path)) {
 		return nil, false
 	}
 	if installable(env.WorkDir) != nil {
@@ -329,6 +338,36 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 		return nil, false
 	}
 	return []string{executable, helperArg}, true
+}
+
+// localWorktreeSupplementHooksFile returns the managed hooks file, relative to
+// the worktree root, that a steerable run installs in a local worktree, or ""
+// when the run installs none there. workdirSupplementHookCommand guarantees the
+// run's cwd is the worktree root.
+func localWorktreeSupplementHooksFile(provider string, env *execenv.Environment, hookCommand []string) string {
+	if len(hookCommand) == 0 || env == nil || env.LocalWorktree == nil {
+		return ""
+	}
+	switch provider {
+	case "cursor":
+		return agent.CursorHooksFile
+	case "antigravity":
+		return agent.AntigravityHooksFile
+	}
+	return ""
+}
+
+// removeLocalWorktreeSupplementHooks deletes the managed hooks file before
+// Finalize commits the worktree. The provider removes it when its process
+// exits, but a run whose provider has not returned by the drain deadline
+// reaches Finalize first, and Finalize's `git add -A` does not use the agent's
+// excludes. The gate refused any hooks file of the repository's own, so the
+// file at this path is the run's.
+func removeLocalWorktreeSupplementHooks(workDir, hooksFile string) error {
+	if err := os.Remove(filepath.Join(workDir, filepath.FromSlash(hooksFile))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func defaultExecutionEnvironmentCommand() ([]string, error) {
@@ -9202,6 +9241,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
 		}
 	}
+	localWorktreeHooksFile := localWorktreeSupplementHooksFile(provider, env, supplementHookCommand)
+	if localWorktreeHooksFile != "" {
+		// Registered after the Finalize defer, so LIFO removes the hooks file
+		// before Finalize commits. A failure aborts the delivery like a failed
+		// sidecar cleanup does.
+		defer func() {
+			if err := removeLocalWorktreeSupplementHooks(env.WorkDir, localWorktreeHooksFile); err != nil {
+				d.logger.Warn("execenv: remove steering hooks file failed", "error", err)
+				env.LocalWorktree.AbortWithReason(fmt.Errorf(
+					"could not remove the steering hooks file from the worktree before committing: %w", err))
+			}
+		}()
+	}
 	if supplementSupported {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityTaskSupplementV1)
 	}
@@ -9396,12 +9448,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	// In the user's repository, keep the runtime brief's rule files out of
-	// the agent's own `git add -A`. After custom env, which may carry its own
-	// GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files and the
+	// steering hooks file out of the agent's own `git add -A`. After custom
+	// env, which may carry its own GIT_CONFIG_* entries.
+	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
-		if err := execenv.ExcludeRuntimeRuleFilesFromGit(agentEnv, env.WorkDir, env.RootDir); err != nil {
-			return TaskResult{}, fmt.Errorf("exclude runtime brief rule files from git: %w", err)
+		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
+	}
+	if localWorktreeHooksFile != "" {
+		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if len(agentGitExcludes) > 0 {
+		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
+			return TaskResult{}, fmt.Errorf("exclude runtime files from git: %w", err)
 		}
 	}
 	if provider == "reasonix" {
