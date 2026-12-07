@@ -268,6 +268,10 @@ func localSkillRootsForProvider(provider string) ([]localSkillRoot, bool, error)
 			providerRoot = filepath.Join(configHome, "muse", "skills")
 		case "zcode":
 			providerRoot = filepath.Join(home, ".zcode", "skills")
+		case "commandcode":
+			// cmdc's user-level skill root mirrors its project-level
+			// .commandcode/skills layout.
+			providerRoot = filepath.Join(home, ".commandcode", "skills")
 		default:
 			return nil, false, nil
 		}

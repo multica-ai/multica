@@ -375,6 +375,13 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}
 		}
 	}
+	// Command Code CLI (`cmdc`). The env prefix is deliberately MULTICA_CMDC_*,
+	// never MULTICA_CMD_*: `cmd` on Windows is the OS shell, so a MULTICA_CMD_PATH
+	// override would read as "the shell lives here" and would be honoured by any
+	// operator or script that sets it for that reason.
+	if e, ok := probe("MULTICA_CMDC_PATH", "cmdc", "MULTICA_CMDC_MODEL"); ok {
+		agents["commandcode"] = e
+	}
 	return agents
 }
 
