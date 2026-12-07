@@ -11,12 +11,14 @@ describe("looksLikeLongComment", () => {
     expect(looksLikeLongComment("Line 1\nLine 2\nLine 3")).toBe(false);
   });
 
-  it("returns true when character length exceeds 1200", () => {
-    expect(looksLikeLongComment("a".repeat(1201))).toBe(true);
+  it("returns true when character length exceeds 2400", () => {
+    expect(looksLikeLongComment("a".repeat(2400))).toBe(false);
+    expect(looksLikeLongComment("a".repeat(2401))).toBe(true);
   });
 
-  it("returns true when line count exceeds 22", () => {
-    expect(looksLikeLongComment(Array.from({ length: 24 }, (_, i) => `- item ${i}`).join("\n"))).toBe(true);
+  it("returns true when line count exceeds 42", () => {
+    expect(looksLikeLongComment(Array.from({ length: 42 }, (_, i) => `- item ${i}`).join("\n"))).toBe(false);
+    expect(looksLikeLongComment(Array.from({ length: 44 }, (_, i) => `- item ${i}`).join("\n"))).toBe(true);
   });
 });
 

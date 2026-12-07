@@ -176,6 +176,10 @@
       "full": "Taille réelle",
       "hint": "Les miniatures raccourcissent les longs fils ; cliquez sur une image pour l’afficher en taille réelle."
     },
+    "auto_fold_comments": {
+      "title": "Replier automatiquement les longs commentaires",
+      "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
+    },
     "comments_title": "Commentaires et discussion",
     "inbox_title": "Boîte de réception",
     "inbox_bar": {

@@ -10,7 +10,7 @@ import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
-import { useCommentCollapseStore } from "@multica/core/issues/stores";
+import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import {
   DEFAULT_SUB_ISSUE_ROW_PROPERTIES,
   useSubIssueDisplayStore,
@@ -486,15 +486,25 @@ vi.mock("@multica/core/issues/stores", async () => ({
       }),
     },
   ),
-  useCommentComposerStore: Object.assign(
-    (selector?: any) => {
-      const state = { sticky: true, runningAgentReply: "steer", toggleSticky: () => {} };
-      return selector ? selector(state) : state;
-    },
-    {
-      getState: () => ({ sticky: true, runningAgentReply: "steer", toggleSticky: () => {} }),
-    },
-  ),
+  useCommentComposerStore: (() => {
+    const state = {
+      sticky: true,
+      runningAgentReply: "steer",
+      imageLayout: "thumbnails",
+      autoFoldLongComments: false,
+      toggleSticky: () => {},
+      setRunningAgentReply: () => {},
+      setImageLayout: () => {},
+      setAutoFoldLongComments: (value: boolean) => { state.autoFoldLongComments = value; },
+    };
+    return Object.assign(
+      (selector?: any) => (selector ? selector(state) : state),
+      {
+        getState: () => state,
+        setState: (partial: Partial<typeof state>) => { Object.assign(state, partial); },
+      },
+    );
+  })(),
 }));
 
 // Mock react-virtuoso: jsdom has no real layout, so the real Virtuoso would
@@ -637,6 +647,7 @@ beforeEach(() => {
   useResolvedExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
+  useCommentComposerStore.setState({ autoFoldLongComments: false });
 });
 
 // Mock modals
@@ -4987,6 +4998,57 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
+  });
+
+  it("folds only older non-focus long comments when auto-fold preference is enabled (MUL-10733)", async () => {
+    const longMarkdown = (title: string) =>
+      `## ${title}\n\n` + `${title} detailed analysis content. `.repeat(120);
+    const entries: TimelineEntry[] = [
+      {
+        ...mockTimeline[0]!,
+        id: "old-long",
+        content: longMarkdown("Older report"),
+        created_at: "2026-01-16T01:00:00Z",
+        updated_at: "2026-01-16T01:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "pinned-long",
+        content: longMarkdown("Pinned decision"),
+        pinned_at: "2026-01-16T02:00:00Z",
+        pinned_by_type: "member",
+        pinned_by_id: "user-1",
+        created_at: "2026-01-16T02:00:00Z",
+        updated_at: "2026-01-16T02:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "linked-long",
+        content: longMarkdown("Deep-linked review"),
+        created_at: "2026-01-16T03:00:00Z",
+        updated_at: "2026-01-16T03:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "latest-long",
+        content: longMarkdown("Latest update"),
+        created_at: "2026-01-16T04:00:00Z",
+        updated_at: "2026-01-16T04:00:00Z",
+      },
+    ];
+    mockApiObj.listTimeline.mockResolvedValue(entries);
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    const heightSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1600);
+    try {
+      const { container } = renderIssueDetailWithHighlight("linked-long");
+      await screen.findByText(/Latest update/);
+      expect(container.querySelector('[data-comment-body-collapsed="old-long"]')).not.toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="pinned-long"]')).toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="linked-long"]')).toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="latest-long"]')).toBeNull();
+    } finally {
+      heightSpy.mockRestore();
+    }
   });
 
   // MUL-10723: a single quiet run merges into adjacent activities as an inline
