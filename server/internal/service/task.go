@@ -5623,9 +5623,10 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// retry chain self-describes (e.g. provider_network → max_attempts=3),
 			// rather than leaking a contradictory attempt=N/max_attempts=2 row.
 			retryMaxAttempts = pgtype.Int4{Int32: retryAttemptCeiling(failureReason, parent.MaxAttempts), Valid: true}
-			// Defer this attempt when the reason's schedule calls for a backoff
-			// (provider_network's final attempt waits ~5s); a zero delay leaves
-			// fire_at NULL so the child is created immediately-claimable.
+			// Defer this attempt by the reason's backoff (retryDelayForAttempt:
+			// zero for a first retry, doubling from retryBackoffBase after
+			// that); a zero delay leaves fire_at NULL so the child is created
+			// immediately-claimable.
 			if delay := retryDelayForAttempt(failureReason, parent.Attempt); delay > 0 {
 				retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
 			}
@@ -6008,25 +6009,47 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 // etc.) are intentionally excluded — those are real problems that the user
 // should see, not infrastructure flakiness.
 //
-// The one agent_error.* exception is provider_network: a mid-stream provider
-// disconnect (e.g. Claude Code's "API Error: Connection closed mid-response")
-// is transient infrastructure flakiness, not an agent decision. Unattended
-// issue runs otherwise terminate on it, while interactive chat only survives
-// because the CLI's own in-process retry happens to recover first — so we make
-// the platform retry it directly (MUL-4910). It is resume-safe (not in
-// resumeUnsafeFailureReason), so the retry child inherits the session and
-// continues the truncated conversation rather than restarting from scratch.
-// skill_bundle_unavailable is retryable for the same reason: the agent process
-// never started, so there is nothing to be idempotent about, and every bundle
-// that did download is already cached on disk — a retry resumes from there
-// instead of re-fetching the whole set (MUL-5370).
+// The agent_error.* members are exactly the ones the taxonomy in
+// pkg/taskfailure itself calls transient, and no others:
+//
+//   - provider_network: a mid-stream provider disconnect (e.g. Claude Code's
+//     "API Error: Connection closed mid-response") is transient
+//     infrastructure flakiness, not an agent decision. Unattended issue runs
+//     otherwise terminate on it, while interactive chat only survives because
+//     the CLI's own in-process retry happens to recover first — so we make the
+//     platform retry it directly (MUL-4910). It is resume-safe (not in
+//     resumeUnsafeFailureReason), so the retry child inherits the session and
+//     continues the truncated conversation rather than restarting from scratch.
+//   - provider_capacity_or_rate_limit: 429 / 529, "rate limited",
+//     "overloaded", "no capacity available". failure.go's verdict is
+//     "Transient — backoff + retry is appropriate": the upstream is asking us
+//     to slow down, not telling us the request is wrong, and nothing in the
+//     task has to change for a later attempt to succeed.
+//   - provider_server_error: provider 5xx, "internal error", "service
+//     unavailable", "bad gateway". failure.go: "Transient — short backoff" —
+//     the provider failed to serve a request it accepted.
+//
+// The other agent_error.* values stay out on the taxonomy's own terms, not for
+// want of interest: provider_quota_limit ("not retryable until the account is
+// topped up"), provider_auth_or_access ("user must re-auth"),
+// context_overflow ("not retryable on the same session") and
+// provider_content_filter ("repeating the same request gets the same verdict")
+// all need a human or a different request. environment_prepare_failed and
+// local_directory_missing are platform-side but just as terminal — their
+// comments say a retry reproduces the failure identically.
+// skill_bundle_unavailable is retryable for a different reason: the agent
+// process never started, so there is nothing to be idempotent about, and every
+// bundle that did download is already cached on disk — a retry resumes from
+// there instead of re-fetching the whole set (MUL-5370).
 var retryableReasons = map[string]bool{
-	string(taskfailure.ReasonRuntimeOffline):         true,
-	string(taskfailure.ReasonRuntimeRecovery):        true,
-	string(taskfailure.ReasonTimeout):                true,
-	"codex_semantic_inactivity":                      true,
-	string(taskfailure.ReasonAgentProviderNetwork):   true,
-	string(taskfailure.ReasonSkillBundleUnavailable): true,
+	string(taskfailure.ReasonRuntimeOffline):                   true,
+	string(taskfailure.ReasonRuntimeRecovery):                  true,
+	string(taskfailure.ReasonTimeout):                          true,
+	"codex_semantic_inactivity":                                true,
+	string(taskfailure.ReasonAgentProviderNetwork):             true,
+	string(taskfailure.ReasonAgentProviderCapacityOrRateLimit): true,
+	string(taskfailure.ReasonAgentProviderServerError):         true,
+	string(taskfailure.ReasonSkillBundleUnavailable):           true,
 }
 
 // runtime_offline retries start deferred, not queued: their positive fire_at
@@ -6036,15 +6059,53 @@ var retryableReasons = map[string]bool{
 // delay is only a state marker, not the reconnect policy; the heartbeat gate is
 // authoritative.
 //
-// Transient provider stream cuts (provider_network) get a bespoke three-tier
-// schedule (MUL-4910): first run + immediate retry + one retry deferred ~5s.
-// A blip that survives the immediate retry gets a short cooldown before the
-// final attempt instead of firing back-to-back. Every other retryable reason
-// keeps the task's generic max_attempts ceiling and retries immediately.
+// Every other retryable reason backs off exponentially from its SECOND retry
+// (see retryBackoffForAttempt). The first retry stays immediate so a one-off
+// blip is picked up without waiting, and a failure that survives it earns a
+// growing cooldown instead of firing back-to-back. That generalises the
+// bespoke three-tier provider_network schedule of MUL-4910 — first run +
+// immediate retry + one retry deferred ~5s — to the whole allowlist, and leaves
+// provider_network's own schedule unchanged (retryBackoffBase is its 5s).
 const (
-	runtimeOfflineRetryDeferral   = time.Second
-	providerNetworkMaxAttempts    = 3
-	providerNetworkFinalRetryWait = 5 * time.Second
+	// runtimeOfflineRetryDeferral is the deferred-state marker itself, not a
+	// backoff: the heartbeat gate decides when this retry actually runs, so it
+	// is deliberately outside the ladder below.
+	runtimeOfflineRetryDeferral = time.Second
+
+	// retryBackoffBase is the cooldown before the second retry, and the unit
+	// every later one doubles from. 5s is the provider_network final-attempt
+	// cooldown MUL-4910 shipped, so the ladder starts from a value already in
+	// production rather than a fresh guess: short enough that a provider that
+	// merely hiccuped is retried inside the user's attention span, long enough
+	// to escape a 429 burst window or a rolling deploy's 5xx.
+	retryBackoffBase = 5 * time.Second
+
+	// retryBackoffCap bounds the doubling. A transient provider fault resolves
+	// in tens of seconds; past a minute the retry is no longer recovering a
+	// blip, and the deferred child is invisible work holding the issue open in
+	// the meantime. The cap lands on the sixth attempt (5s→10s→20s→40s→60s),
+	// so every ceiling below stays on the doubling part of the curve.
+	retryBackoffCap = 60 * time.Second
+
+	// Attempt ceilings per reason. Each only ever WIDENS a task's max_attempts;
+	// see retryAttemptCeiling.
+	//
+	// provider_network: 3 = first run + immediate retry + one backed-off retry,
+	// the MUL-4910 shape.
+	providerNetworkMaxAttempts = 3
+	// provider_capacity_or_rate_limit: 4. A rate limit clears on its own, so
+	// the attempts are the thing worth spending — the whole point of "backoff +
+	// retry is appropriate" is that a later attempt, spaced further out,
+	// succeeds. It is the one transient reason where giving up at the default
+	// 2 (a single retry, and the first one immediate) would routinely land back
+	// inside the same rate-limit window.
+	providerCapacityOrRateLimitMaxAttempts = 4
+	// provider_server_error: 3, sharing provider_network's bound rather than
+	// the rate-limit one. "Short backoff" is the taxonomy's word for it: one
+	// extra attempt rides out a single dropped request, while a 5xx that
+	// survives two attempts means the provider is down, and further attempts
+	// only delay the failure the user needs to see.
+	providerServerErrorMaxAttempts = 3
 )
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
@@ -6062,27 +6123,62 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
 	}
-	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
-		return providerNetworkMaxAttempts
+	var widened int32
+	switch reason {
+	case string(taskfailure.ReasonAgentProviderNetwork):
+		widened = providerNetworkMaxAttempts
+	case string(taskfailure.ReasonAgentProviderCapacityOrRateLimit):
+		widened = providerCapacityOrRateLimitMaxAttempts
+	case string(taskfailure.ReasonAgentProviderServerError):
+		widened = providerServerErrorMaxAttempts
+	default:
+		return taskMaxAttempts
 	}
-	return taskMaxAttempts
+	if taskMaxAttempts > widened {
+		return taskMaxAttempts
+	}
+	return widened
 }
 
 // retryDelayForAttempt reports how long to defer the NEXT attempt after a
-// failure at failedAttempt. runtime_offline always gets a positive fire_at so
-// it waits for the health-gated promotion path. provider_network's final
-// attempt is deferred ~5s; every other retry remains immediate (zero delay →
-// the child is created 'queued', claimable at once). Callers pass the returned
-// delay to CreateRetryTask via fire_at.
+// failure at failedAttempt. It is a pure function of (reason, failedAttempt):
+// no clock read and no randomness, so the schedule is reproducible in tests and
+// identical on every server in the fleet.
+//
+// runtime_offline always gets its fixed short deferral, because that fire_at is
+// a state marker handing the retry to the heartbeat gate rather than a backoff
+// (see the comment above). Every other retryable reason retries immediately
+// after its first failure and then follows retryBackoffForAttempt's doubling
+// ladder. Callers pass a non-zero result to CreateRetryTask as fire_at, which
+// creates the child 'deferred' for PromoteDueDeferredTasksForRuntime to release;
+// zero leaves fire_at NULL and the child immediately claimable.
 func retryDelayForAttempt(reason string, failedAttempt int32) time.Duration {
 	if reason == string(taskfailure.ReasonRuntimeOffline) {
 		return runtimeOfflineRetryDeferral
 	}
-	if reason == string(taskfailure.ReasonAgentProviderNetwork) &&
-		failedAttempt >= providerNetworkMaxAttempts-1 {
-		return providerNetworkFinalRetryWait
+	return retryBackoffForAttempt(failedAttempt)
+}
+
+// retryBackoffForAttempt is the exponential ladder itself: attempt n waits
+// retryBackoffBase * 2^(n-2) for n >= 2, clamped to retryBackoffCap, and the
+// first retry (n <= 1) waits nothing. failedAttempt counts the attempt that
+// just failed, and the child it schedules is attempt+1.
+//
+// The loop returns as soon as another doubling would pass the cap, which both
+// clamps and keeps a bogus huge failedAttempt — a hand-edited row, a retried
+// retry chain — from overflowing time.Duration.
+func retryBackoffForAttempt(failedAttempt int32) time.Duration {
+	if failedAttempt < 2 {
+		return 0
 	}
-	return 0
+	delay := retryBackoffBase
+	for attempt := int32(3); attempt <= failedAttempt; attempt++ {
+		if delay >= retryBackoffCap/2 {
+			return retryBackoffCap
+		}
+		delay *= 2
+	}
+	return delay
 }
 
 func resumeUnsafeFailureReason(reason string) bool {
@@ -6251,9 +6347,9 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		runtimeMCPOverlay = overlay
 	}
 	// Mirror FailTask's in-tx backoff + effective-budget persistence: defer the
-	// final provider_network attempt ~5s via fire_at (zero delay leaves fire_at
-	// NULL for an immediate child), and write the reason-aware ceiling into the
-	// child's max_attempts so the retry chain stays self-consistent.
+	// attempt retryDelayForAttempt calls for via fire_at (zero delay leaves
+	// fire_at NULL for an immediate child), and write the reason-aware ceiling
+	// into the child's max_attempts so the retry chain stays self-consistent.
 	var retryFireAt pgtype.Timestamptz
 	if delay := retryDelayForAttempt(reason, parent.Attempt); delay > 0 {
 		retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
