@@ -1250,12 +1250,32 @@ export function useRealtimeSync(
           if (wsId) debouncedRefresh(`doc-task:${docId}`, () => {
             qc.invalidateQueries({ queryKey: docKeys.tasks(wsId, docId) });
           });
-        } else debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
-          qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
-          // Events don't carry the ancestor chain needed to scope subtree projections.
-          if (issueId) qc.invalidateQueries({ queryKey: issueKeys.tasksAll(), predicate: (q) => q.queryKey[3] === "subtree" });
-          qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
-        });
+        } else {
+          const isTerminalTaskEvent =
+            msg.type === "task:completed" ||
+            msg.type === "task:failed" ||
+            msg.type === "task:cancelled";
+          debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
+            qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
+            // Events don't carry the ancestor chain needed to scope subtree projections.
+            if (issueId) qc.invalidateQueries({ queryKey: issueKeys.tasksAll(), predicate: (q) => q.queryKey[3] === "subtree" });
+            qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
+          });
+          if (isTerminalTaskEvent && issueId) {
+            // Reconcile the issue timeline and detail when a run terminates.
+            // Task lifecycle events use workspace fanout, while comment:created
+            // and activity:created can be dropped or delayed independently
+            // (e.g. private project audience lookups, cross-shard relay lag,
+            // or a transient disconnect). Use a dedicated debounce key so a
+            // follow-up task:queued/task:usage cannot cancel this reconcile.
+            debouncedRefresh(`issue-task-terminal:${issueId}`, () => {
+              qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+              if (wsId) {
+                qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+              }
+            });
+          }
+        }
       }
       // task:usage reports a live run's token totals again on a timer for as
       // long as the run lasts. It changes usage numbers, not which tasks exist
