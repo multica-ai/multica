@@ -1604,6 +1604,12 @@
     "expiry_title": "Заканчивается",
     "expiry_at": "{{time}}",
     "expiry_timed_out": "Истекло в {{time}}",
+    "disabled_by_member": "Отключено: {{name}}, {{time}}",
+    "disabled_by_agent": "Отключено: {{agent}} от имени {{name}}, {{time}}",
+    "disabled_agent_unknown": "агент",
+    "disabled_issue_closed": "Отключено при завершении задачи, {{time}}",
+    "disabled_creator_left": "Отключено, когда создатель покинул рабочее пространство, {{time}}",
+    "disabled_access_lost": "Отключено {{time}}: создатель больше не может запускать этого агента здесь",
     "timeout_then_wake": "Затем разбудить {{agent}} для обработки",
     "timeout_then_end": "Затем завершить без запуска",
     "create": {

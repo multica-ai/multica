@@ -1428,6 +1428,12 @@
     "expiry_title": "有效期",
     "expiry_at": "{{time}} 結束",
     "expiry_timed_out": "已於 {{time}} 超時",
+    "disabled_by_member": "由 {{name}} 於 {{time}} 關閉",
+    "disabled_by_agent": "由 {{agent}}（代表 {{name}}）於 {{time}} 關閉",
+    "disabled_agent_unknown": "AI 代理",
+    "disabled_issue_closed": "任務結束，已於 {{time}} 關閉",
+    "disabled_creator_left": "建立者離開工作區，已於 {{time}} 關閉",
+    "disabled_access_lost": "建立者已無權在此執行該 AI 代理，已於 {{time}} 關閉",
     "timeout_then_wake": "超時後喚醒 {{agent}} 處理",
     "timeout_then_end": "超時後直接結束",
     "create": {

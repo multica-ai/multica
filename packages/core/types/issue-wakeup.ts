@@ -42,9 +42,25 @@ export interface IssueWakeup {
   fire_count?: number;
   /** Why the platform, not a person, stopped the rule. */
   paused_reason?: WakeupPausedReason | null;
+  /** Why the rule was turned off; null for rules turned off before this was recorded. */
+  disabled_reason?: WakeupDisabledReason | null;
+  /** The person a manual turn-off ran as. */
+  disabled_by?: string | null;
+  disabled_by_name?: string | null;
+  /** The agent run that sent the turn-off, which may be on another issue. */
+  disabled_by_task_id?: string | null;
+  disabled_by_agent_id?: string | null;
+  disabled_by_agent_name?: string | null;
 }
 
 export type WakeupPausedReason = "max_fires" | "loop" | "rate";
+
+export type WakeupDisabledReason =
+  | "manual"
+  | "issue_closed"
+  | "creator_left"
+  | "platform_stopped"
+  | "access_lost";
 
 /** Structured predicates the platform evaluates (see WakeupCondition in Go). */
 export type WakeupCondition =

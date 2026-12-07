@@ -1487,6 +1487,12 @@
     "expiry_title": "Ends",
     "expiry_at": "{{time}}",
     "expiry_timed_out": "Timed out at {{time}}",
+    "disabled_by_member": "Turned off by {{name}} at {{time}}",
+    "disabled_by_agent": "Turned off by {{agent}} for {{name}} at {{time}}",
+    "disabled_agent_unknown": "an agent",
+    "disabled_issue_closed": "Turned off when the issue ended at {{time}}",
+    "disabled_creator_left": "Turned off when its creator left the workspace at {{time}}",
+    "disabled_access_lost": "Turned off at {{time}}: its creator can no longer run this agent here",
     "timeout_then_wake": "Then wake {{agent}} to handle it",
     "timeout_then_end": "Then end without a run",
     "create": {
