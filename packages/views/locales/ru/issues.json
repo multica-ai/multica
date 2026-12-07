@@ -880,7 +880,24 @@
     "actions_label": "Действия с комментарием",
     "create_issue_from_selection": "Создать подзадачу из выделенного",
     "guest_placeholder": "Ответить… можно упомянуть участников через @",
-    "guest_hint": "Гости не могут упоминать агентов и назначать им задачи"
+    "guest_hint": "Гости не могут упоминать агентов и назначать им задачи",
+    "fold": {
+      "show_all": "Показать полностью",
+      "collapse_body": "Свернуть",
+      "collapse_short": "Свернуть",
+      "approx_chars": "~{{value}} симв.",
+      "approx_words": "~{{value}} сл."
+    },
+    "reader": {
+      "open_button": "Режим чтения",
+      "open_action": "Открыть в режиме чтения",
+      "dialog_label": "Комментарий {{name}} — Режим чтения",
+      "reading_minutes": "~{{minutes}} мин чтения",
+      "go_to_reply": "Ответить",
+      "find_action": "Поиск в комментарии",
+      "locate_action": "Перейти к комментарию",
+      "close_action": "Закрыть"
+    }
   },
   "reply": {
     "recipients_changed": "Адресат ответа изменился. Проверьте получателей перед повторной отправкой.",

@@ -101,7 +101,7 @@ export const zhDemoCopy: DemoDict = {
       },
       focus: {
         title: "夜间 CI 结账单测连续失败",
-        description: "由「夜间巡检」自动化于 02:00 在 main 分支连续 3 次失败后自动建单。复现定位竞态问题，提 Draft PR 等早上团队审核。",
+        description: "由夜间巡检自动化于 02:00 在 main 分支连续 3 次失败后自动建单。复现定位竞态问题，提 Draft PR 等早上团队审核。",
         label: "巡检",
       },
       autopilot: "夜间巡检",

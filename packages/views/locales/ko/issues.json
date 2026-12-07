@@ -800,7 +800,24 @@
     "actions_label": "댓글 작업",
     "create_issue_from_selection": "선택한 내용으로 하위 태스크 만들기",
     "guest_placeholder": "답글… 멤버를 @ 할 수 있습니다",
-    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다"
+    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다",
+    "fold": {
+      "show_all": "전체 보기",
+      "collapse_body": "접기",
+      "collapse_short": "접기",
+      "approx_chars": "약 {{value}}자",
+      "approx_words": "약 {{value}}단어"
+    },
+    "reader": {
+      "open_button": "읽기 모드",
+      "open_action": "읽기 모드로 열기",
+      "dialog_label": "{{name}}의 댓글 · 읽기 모드",
+      "reading_minutes": "약 {{minutes}}분 소요",
+      "go_to_reply": "답글 쓰기",
+      "find_action": "댓글 내 검색",
+      "locate_action": "댓글로 이동",
+      "close_action": "닫기"
+    }
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",
