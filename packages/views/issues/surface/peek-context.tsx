@@ -142,10 +142,6 @@ export function useIsIssuePeeked(issueId: string) {
   return useContext(IssuePeekIdContext) === issueId;
 }
 
-export function useIssuePeekOpen() {
-  return useContext(IssuePeekIdContext) !== null;
-}
-
 export function useIssuePeekPosition() {
   return useContext(IssuePeekPositionContext);
 }

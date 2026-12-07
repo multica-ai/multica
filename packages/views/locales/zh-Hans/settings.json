@@ -1349,7 +1349,6 @@
     "deleted_agent": "已删除的智能体",
     "loading": "加载中...",
     "empty_title": "尚未连接机器人",
-    "identity_label": "已关联的 Staff ID：{{identity}}",
     "disconnect": "断开连接",
     "disconnecting": "正在断开...",
     "disconnect_confirm_title": "断开此钉钉机器人？",

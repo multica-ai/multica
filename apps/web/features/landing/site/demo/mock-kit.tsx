@@ -134,34 +134,6 @@ export function usePrefersReducedMotion() {
   );
 }
 
-/**
- * Steps through a looping story, holding step `i` for `holds[i]` ms. The loop
- * runs only while the element behind `ref` is on screen; under reduced motion
- * it rests on `still`, the one frame that tells the story on its own.
- */
-export function useStoryLoop(holds: readonly number[], still: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [step, setStep] = useState(0);
-  const reducedMotion = usePrefersReducedMotion();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const intersection = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting ?? false));
-    intersection.observe(el);
-    return () => intersection.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!visible || reducedMotion) return;
-    const timer = setTimeout(() => setStep((current) => (current + 1) % holds.length), holds[step]);
-    return () => clearTimeout(timer);
-  }, [holds, step, visible, reducedMotion]);
-
-  return { ref, step: reducedMotion ? still : step };
-}
-
 // Window chrome and small product atoms shared by the mockups.
 
 export const ENTER = "animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none";

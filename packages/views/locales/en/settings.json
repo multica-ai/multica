@@ -1360,7 +1360,6 @@
     "deleted_agent": "Deleted Agent",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "identity_label": "Linked staff ID: {{identity}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this DingTalk bot?",

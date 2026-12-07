@@ -1380,7 +1380,6 @@
     "deleted_agent": "Удалённый агент",
     "loading": "Загрузка…",
     "empty_title": "Пока нет подключённых ботов",
-    "identity_label": "Связанный ID сотрудника: {{identity}}",
     "disconnect": "Отключить",
     "disconnecting": "Отключение…",
     "disconnect_confirm_title": "Отключить этого бота DingTalk?",
