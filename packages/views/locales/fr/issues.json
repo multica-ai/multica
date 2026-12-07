@@ -833,9 +833,7 @@
       "collapse_body": "Réduire",
       "collapse_short": "Réduire",
       "approx_chars": "~{{value}} caractères",
-      "approx_words": "~{{value}} mots",
-      "expanded_label": "Déplié",
-      "expanded_with_count": "Déplié · {{value}}"
+      "approx_words": "~{{value}} mots"
     },
     "reader": {
       "open_button": "Mode lecture",

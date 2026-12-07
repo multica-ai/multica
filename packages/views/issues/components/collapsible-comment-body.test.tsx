@@ -63,19 +63,20 @@ describe("CollapsibleCommentBody", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reading mode" }));
     expect(onOpenReader).toHaveBeenCalledTimes(1);
 
-    // Expanding clears data-comment-body-collapsed and reveals the collapse footer
+    // Expanding clears data-comment-body-collapsed cleanly without adding an extra bottom bar
     fireEvent.click(screen.getByRole("button", { name: /Show all/i }));
     expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collapse" })).toBeNull();
 
-    const collapseBtn = screen.getByRole("button", { name: "Collapse" });
-    fireEvent.click(collapseBtn);
-    expect(container.querySelector('[data-comment-body-collapsed="c-long"]')).not.toBeNull();
+    // Collapsing back via store (driven by the sticky header button) re-folds the body
+    useCommentBodyFoldStore.getState().collapse("c-long");
+    expect(useCommentBodyFoldStore.getState().manuallyCollapsedIds.has("c-long")).toBe(true);
   });
 
   it("exempts comments with active draft annotations unless manually collapsed, and honors store expand()", () => {
     mockScrollHeight(1200);
 
-    const { container } = renderWithI18n(
+    const { container, rerender } = renderWithI18n(
       <CollapsibleCommentBody
         commentId="c-ann"
         content={LONG_CJK_CONTENT}
@@ -88,8 +89,17 @@ describe("CollapsibleCommentBody", () => {
     // Exempt while draft annotations exist
     expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
 
-    // User manually collapses it
-    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    // User manually collapses it (via sticky header)
+    useCommentBodyFoldStore.getState().collapse("c-ann");
+    rerender(
+      <CollapsibleCommentBody
+        commentId="c-ann"
+        content={LONG_CJK_CONTENT}
+        hasDraftAnnotations
+      >
+        <div>Annotated long content</div>
+      </CollapsibleCommentBody>,
+    );
     expect(container.querySelector('[data-comment-body-collapsed="c-ann"]')).not.toBeNull();
 
     // Programmatic expand (e.g. Cmd+F hit or annotation jump) overrides manual collapse

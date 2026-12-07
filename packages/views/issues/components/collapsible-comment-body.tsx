@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type TransitionEvent,
 } from "react";
-import { BookOpen, ChevronDown, ChevronUp } from "@multica/ui/icons";
+import { BookOpen, ChevronDown } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -139,7 +139,6 @@ export function CollapsibleCommentBody({
   const isInstantExpand = useCommentBodyFoldStore((s) => s.instantExpandedIds.has(commentId));
   const isManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(commentId));
   const expand = useCommentBodyFoldStore((s) => s.expand);
-  const collapse = useCommentBodyFoldStore((s) => s.collapse);
 
   const innerRef = useRef<HTMLDivElement>(null);
   const preClamp = useMemo(() => looksLikeLongComment(content), [content]);
@@ -186,11 +185,6 @@ export function CollapsibleCommentBody({
   const handleExpand = useCallback(() => {
     expand(commentId);
   }, [expand, commentId]);
-
-  const handleCollapse = useCallback(() => {
-    anchorCommentTopOnCollapse(commentId, innerRef.current);
-    collapse(commentId);
-  }, [collapse, commentId]);
 
   return (
     <div className={cn("relative", className)}>
@@ -248,39 +242,6 @@ export function CollapsibleCommentBody({
           </>
         )}
       </div>
-
-      {overflowing && !collapsed && (
-        <div
-          data-find-ignore
-          className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-caption text-muted-foreground"
-        >
-          <span className="truncate">
-            {formattedCount
-              ? t(($) => $.comment.fold.expanded_with_count, { value: formattedCount })
-              : t(($) => $.comment.fold.expanded_label)}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            {onOpenReader && (
-              <button
-                type="button"
-                onClick={onOpenReader}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-              >
-                <BookOpen className="size-3.5" aria-hidden />
-                <span>{t(($) => $.comment.reader.open_button)}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleCollapse}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-            >
-              <ChevronUp className="size-3.5" aria-hidden />
-              <span>{t(($) => $.comment.fold.collapse_body)}</span>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

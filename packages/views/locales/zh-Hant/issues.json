@@ -806,9 +806,7 @@
       "collapse_body": "收合內文",
       "collapse_short": "收合",
       "approx_chars": "約 {{value}} 字",
-      "approx_words": "約 {{value}} 詞",
-      "expanded_label": "全文已展開",
-      "expanded_with_count": "全文已展開 · {{value}}"
+      "approx_words": "約 {{value}} 詞"
     },
     "reader": {
       "open_button": "閱讀模式",

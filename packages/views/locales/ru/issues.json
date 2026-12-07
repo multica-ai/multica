@@ -886,9 +886,7 @@
       "collapse_body": "Свернуть",
       "collapse_short": "Свернуть",
       "approx_chars": "~{{value}} симв.",
-      "approx_words": "~{{value}} сл.",
-      "expanded_label": "Развёрнуто",
-      "expanded_with_count": "Развёрнуто · {{value}}"
+      "approx_words": "~{{value}} сл."
     },
     "reader": {
       "open_button": "Режим чтения",

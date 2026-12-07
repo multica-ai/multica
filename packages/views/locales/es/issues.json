@@ -816,9 +816,7 @@
       "collapse_body": "Contraer",
       "collapse_short": "Contraer",
       "approx_chars": "~{{value}} caracteres",
-      "approx_words": "~{{value}} palabras",
-      "expanded_label": "Expandido",
-      "expanded_with_count": "Expandido · {{value}}"
+      "approx_words": "~{{value}} palabras"
     },
     "reader": {
       "open_button": "Modo lectura",

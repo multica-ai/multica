@@ -806,9 +806,7 @@
       "collapse_body": "접기",
       "collapse_short": "접기",
       "approx_chars": "약 {{value}}자",
-      "approx_words": "약 {{value}}단어",
-      "expanded_label": "전체 펼쳐짐",
-      "expanded_with_count": "전체 펼쳐짐 · {{value}}"
+      "approx_words": "약 {{value}}단어"
     },
     "reader": {
       "open_button": "읽기 모드",
