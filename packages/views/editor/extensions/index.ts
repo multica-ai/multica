@@ -62,6 +62,7 @@ import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
 import { TableView } from "./table-view";
 import { RICH_TABLE_CHROME_ATTRIBUTE } from "../../rich-content/rich-table";
+import { focusTableActions } from "./table-edit-controls";
 import { PatchedListItem, PatchedOrderedList, PatchedTaskItem } from "./list-item";
 import { createMarkdownPasteExtension } from "./markdown-paste";
 import { createMarkdownCopyExtension } from "./markdown-copy";
@@ -199,6 +200,14 @@ export function createEditorExtensions(
     // page-level scroll container instead of the table itself. That covers
     // renderHTML; the editor itself draws TableView, the readonly tables' frame.
     Table.extend({
+      addKeyboardShortcuts() {
+        return {
+          ...this.parent?.(),
+          // The editor convention for "focus the toolbar"; Shift+F10 stays
+          // the browser's context menu.
+          "Alt-F10": () => focusTableActions(this.editor),
+        };
+      },
       addNodeView() {
         return ReactNodeViewRenderer(TableView, {
           contentDOMElementTag: "tbody",

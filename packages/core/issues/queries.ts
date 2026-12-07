@@ -651,6 +651,11 @@ export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
     queryFn: () => api.listTimeline(issueId),
+    // Keep focus freshness aligned with issueTasksOptions so returning to a
+    // window after sleep or a missed WS event never shows a newly completed
+    // task card without its conclusion comment and activities.
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 

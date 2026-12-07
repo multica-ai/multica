@@ -827,7 +827,24 @@
     "actions_label": "Ações do comentário",
     "create_issue_from_selection": "Criar subtarefa a partir da seleção",
     "guest_placeholder": "Responder... você pode mencionar membros com @",
-    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles"
+    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles",
+    "fold": {
+      "show_all": "Mostrar tudo",
+      "collapse_body": "Recolher",
+      "collapse_short": "Recolher",
+      "approx_chars": "~{{value}} caracteres",
+      "approx_words": "~{{value}} palavras"
+    },
+    "reader": {
+      "open_button": "Modo leitura",
+      "open_action": "Abrir no modo leitura",
+      "dialog_label": "Comentário de {{name}} — Modo leitura",
+      "reading_minutes": "~{{minutes}} min de leitura",
+      "go_to_reply": "Responder",
+      "find_action": "Buscar no comentário",
+      "locate_action": "Ir para o comentário",
+      "close_action": "Fechar"
+    }
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
