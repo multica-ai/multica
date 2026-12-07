@@ -177,6 +177,7 @@ function WakeupRow({
   const trigger = useTriggerIssueWakeup(workspaceId, wakeup.issue_id);
   const paused = text.paused(wakeup);
   const fires = text.fires(wakeup);
+  const disabledNote = text.disabled(wakeup);
   // A finished, successful run is the expected outcome and goes unsaid here.
   const showRunState = !!status && (activeRun || status !== "completed");
   return (
@@ -245,6 +246,9 @@ function WakeupRow({
             <p className="break-words text-caption text-muted-foreground">
               {t(($) => $.wakeups.source_title)}: {text.source(wakeup)}
             </p>
+          )}
+          {disabledNote && (
+            <p className="break-words text-caption text-muted-foreground">{disabledNote}</p>
           )}
           {wakeup.expires_at && (
             <p className="break-words text-caption text-muted-foreground">

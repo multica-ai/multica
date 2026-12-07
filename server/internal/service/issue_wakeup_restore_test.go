@@ -16,7 +16,7 @@ import (
 func wakeCancelAndUndo(t *testing.T, s *IssueWakeupService, w db.IssueWakeup, by pgtype.UUID) db.IssueWakeup {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.Disable(ctx, w.IssueID, w.ID, by); err != nil {
+	if _, err := s.Disable(ctx, w.IssueID, w.ID, by, pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Restore(ctx, w.IssueID, w.ID, by, WakeupRestoreInput{Revision: w.Revision})
@@ -46,7 +46,7 @@ func TestIssueWakeupRestoreKeepsTheCreatorAndSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := wakeCancelAndUndo(t, s, w, parseTestUUID(t, f.UserID))
-			if !got.Enabled || got.DisabledAt.Valid || got.CreatedBy != w.CreatedBy || got.SourceTaskID != w.SourceTaskID || got.Revision != w.Revision {
+			if !got.Enabled || got.DisabledAt.Valid || got.DisabledReason.Valid || got.DisabledBy.Valid || got.DisabledByTaskID.Valid || got.CreatedBy != w.CreatedBy || got.SourceTaskID != w.SourceTaskID || got.Revision != w.Revision {
 				t.Fatalf("restored = %+v", got)
 			}
 
@@ -135,7 +135,7 @@ func TestIssueWakeupRestoreKeepsWhatItWaitedFor(t *testing.T) {
 	for _, mode := range []string{"once", "continuous"} {
 		run := f.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "running", "runtime_id": runtime})
 		w = wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: mode, EventTypes: []string{"task.completed"}, FilterTaskID: run, Instruction: "inspect"})
-		if _, err := s.Disable(ctx, issue, w.ID, owner); err != nil {
+		if _, err := s.Disable(ctx, issue, w.ID, owner, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", run)
@@ -176,7 +176,7 @@ func TestIssueWakeupRestoreOnlyUndoesTheCallersRecentCancel(t *testing.T) {
 	cancelled := func(by pgtype.UUID) db.IssueWakeup {
 		t.Helper()
 		w := create()
-		if _, err := s.Disable(ctx, issue, w.ID, by); err != nil {
+		if _, err := s.Disable(ctx, issue, w.ID, by, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		return w
@@ -212,7 +212,7 @@ func TestIssueWakeupRestoreOnlyUndoesTheCallersRecentCancel(t *testing.T) {
 		t.Fatalf("timeline entries = %d, want 1", n)
 	}
 	// Cancelled again by an admin, the creator's earlier Undo no longer applies.
-	if _, err := s.Disable(ctx, issue, w.ID, owner); err != nil {
+	if _, err := s.Disable(ctx, issue, w.ID, owner, pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	refuse("a later cancel by someone else", w, creator, w.Revision, ErrWakeupInput)
