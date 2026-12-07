@@ -635,7 +635,14 @@
     "quiet_runs_one": "s’est exécuté une fois sans commenter",
     "quiet_runs_other": "s’est exécuté {{count}} fois sans commenter",
     "quiet_runs_mixed_one": "{{count}} exécution sans commentaire",
-    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire"
+    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire",
+    "filter_label": "Filtrer la chronologie",
+    "filter_all": "Tout",
+    "filter_comments": "Commentaires",
+    "filter_activity": "Activité",
+    "quiet_run_single": "s'est exécuté sans commenter",
+    "quiet_runs_summary_one": "{{count}} exécution silencieuse",
+    "quiet_runs_summary_other": "{{count}} exécutions silencieuses"
   },
   "activity": {
     "created": "a créé cette tâche",
@@ -712,7 +719,10 @@
     "task_completed_single": "a terminé une exécution",
     "task_failed_single": "l'exécution a échoué",
     "wakeup_child_done_all_single": "La sous-tâche est terminée",
-    "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée"
+    "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée",
+    "summary_status_to": "Statut : {{status}}",
+    "summary_handed_off": "Transmis à {{name}}",
+    "summary_assigned_to": "Assigné à {{name}}"
   },
   "comment": {
     "add_reaction": "Ajouter une réaction",

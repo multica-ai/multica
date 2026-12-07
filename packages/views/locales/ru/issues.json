@@ -662,7 +662,16 @@
     "quiet_runs_mixed_one": "{{count}} запуск без комментариев",
     "quiet_runs_mixed_few": "{{count}} запуска без комментариев",
     "quiet_runs_mixed_many": "{{count}} запусков без комментариев",
-    "quiet_runs_mixed_other": "{{count}} запуска без комментариев"
+    "quiet_runs_mixed_other": "{{count}} запуска без комментариев",
+    "filter_label": "Фильтр ленты",
+    "filter_all": "Все",
+    "filter_comments": "Комментарии",
+    "filter_activity": "События",
+    "quiet_run_single": "выполнил запуск без комментариев",
+    "quiet_runs_summary_one": "{{count}} тихий запуск",
+    "quiet_runs_summary_few": "{{count}} тихих запуска",
+    "quiet_runs_summary_many": "{{count}} тихих запусков",
+    "quiet_runs_summary_other": "{{count}} тихих запуска"
   },
   "activity": {
     "created": "создал(а) эту задачу",
@@ -753,7 +762,10 @@
     "task_completed_single": "завершил запуск",
     "task_failed_single": "запуск завершился с ошибкой",
     "wakeup_child_done_all_single": "Подзадача завершена",
-    "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена"
+    "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена",
+    "summary_status_to": "Статус: {{status}}",
+    "summary_handed_off": "Передано {{name}}",
+    "summary_assigned_to": "Назначено {{name}}"
   },
   "comment": {
     "add_reaction": "Добавить реакцию",
