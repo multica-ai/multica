@@ -2,8 +2,6 @@
 
 import { useMemo } from "react";
 import type { CommandBarContext } from "@multica/core/command-bar";
-import { useFeatureEnabled } from "@multica/core/config";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -14,6 +12,7 @@ import { useT } from "../i18n";
 import { useAgentCommandGroup, useAutopilotCommandGroup, useChatCommandGroup, useInboxCommandGroup, useProjectCommandGroup } from "./commands/context-commands";
 import { useGlobalCommands } from "./commands/global-commands";
 import { useIssueCommandGroup } from "./commands/issue-commands";
+import { withCursorLast } from "./issue-target";
 import { parseScope, scoreRow, scoreText, type SearchScope } from "./matching";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "./types";
 import type { AgentEntry } from "./use-actor-directory";
@@ -157,9 +156,10 @@ function maxScore(entries: readonly { score: number }[]) {
 
 export function useRootModel(
   rawQuery: string,
-  contexts: readonly CommandBarContext[],
+  registeredContexts: readonly CommandBarContext[],
   options: { active: boolean },
 ): RootModel {
+  const contexts = useMemo(() => withCursorLast(registeredContexts), [registeredContexts]);
   const { t: tNav } = useT("layout");
   const { scope, text } = parseScope(rawQuery);
   const q = text.toLowerCase();
@@ -194,22 +194,21 @@ export function useRootModel(
 
   const searching = active && scope !== "commands" && scope !== "people" ? text : "";
   const server = useServerSearch(searching, { projects: scope === "all" });
-  const docsEnabled = useFeatureEnabled(DOCS_V1_FLAG, false);
   // A guest (MUL-9420) has no docs; the server refuses doc search.
   const guest = useIsGuest(useWorkspaceId());
-  const docSearch = useDocSearch(searching, scope === "all" && docsEnabled && !guest);
+  const docSearch = useDocSearch(searching, scope === "all" && !guest);
   const objects = useObjectSearch(scope === "issues" || scope === "commands" ? "" : q, active);
   const recent = useRecentItems(active && !rawQuery.trim());
 
   const appsAvailable = useComposioAvailable();
   const navPages = useMemo<NavPage[]>(
     () =>
-      NAV_PAGE_KEYS.filter((key) => (key !== "docs" || docsEnabled) && (key !== "apps" || appsAvailable)).map((key) => ({
+      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({
         key,
         label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
         keywords: PAGE_KEYWORDS[key],
       })),
-    [docsEnabled, tNav, appsAvailable],
+    [tNav, appsAvailable],
   );
 
   return useMemo<RootModel>(() => {

@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Liste des squads", "Leader et membres", "Instructions d'équipe"],
     caption: "Assigner une tâche à un squad confie la coordination à son leader, qui répartit le travail entre spécialistes.",
   },
+  "pt-BR": {
+    title: "Coordene vários agentes com um Squad",
+    chapters: ["Lista de squads", "Líder e membros", "Instruções do fluxo"],
+    caption: "Atribuir uma tarefa a um squad entrega a coordenação ao seu líder, que distribui o trabalho entre os membros especialistas.",
+  },
 };
 
 export function SquadDemo() {

@@ -90,6 +90,7 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
+import { PendingDesktopAuthManager } from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
@@ -177,6 +178,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
     if (!window.isDestroyed()) window.close();
   },
 );
+const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
@@ -324,10 +326,19 @@ function handleDeepLink(url: string): void {
     const parsed = new URL(url);
     if (parsed.protocol !== `${PROTOCOL}:`) return;
 
-    // multica://auth/callback?token=<jwt>
+    // multica://auth/callback?token=<jwt>&nonce=<nonce>
     if (parsed.hostname === "auth" && parsed.pathname === "/callback") {
       const token = parsed.searchParams.get("token");
-      if (token) dispatchToMainRenderer("auth:token", token);
+      const nonce = parsed.searchParams.get("nonce");
+      const result = pendingDesktopAuth.verifyCallback(token, nonce);
+      if (result.ok) {
+        dispatchToMainRenderer("auth:token", result.token);
+      } else {
+        console.warn(
+          `[security] ignored auth deep link (${result.reason}) without a matching pending login nonce`,
+        );
+        dispatchToMainRenderer("auth:callback-rejected", result.reason);
+      }
       return;
     }
 
@@ -832,6 +843,20 @@ if (!gotTheLock) {
     // (the renderer itself runs sandboxed).
     ipcMain.handle("shell:openExternal", (_event, url: string) => {
       return openExternalSafely(url);
+    });
+
+    // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
+    // the main process. The callback deep link is accepted only if it returns
+    // this exact nonce while the login is pending.
+    ipcMain.handle("auth:start-browser-login", () => {
+      if (!runtimeConfigResult.ok) {
+        return { ok: false, reason: "no_runtime_config" } as const;
+      }
+      const { url } = pendingDesktopAuth.beginLogin(
+        runtimeConfigResult.config.appUrl,
+      );
+      void openExternalSafely(url);
+      return { ok: true } as const;
     });
 
     // Renderer requests its own window close (e.g. Cmd+W on the last main

@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { focusManager, infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 import type {
   WorkspaceWorkingAgentMineRelation,
@@ -61,7 +61,15 @@ export function agentTaskSnapshotOptions(wsId: string) {
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
+}
+
+// The presence projections stay mounted for the whole workspace session, so
+// every open tab answers a browser `online` event. A hidden tab skips it and
+// catches up through `refetchOnWindowFocus` when it is shown.
+function refetchOnReconnectWhileShown(): boolean {
+  return focusManager.isFocused();
 }
 
 // Working-agent summaries, optionally narrowed to a My Issues relation or to
@@ -86,6 +94,7 @@ export function workspaceWorkingAgentsOptions(
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
 }
 

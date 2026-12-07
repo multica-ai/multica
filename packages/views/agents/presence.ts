@@ -106,6 +106,3 @@ export const workloadConfig: Record<Workload, WorkloadVisual> = {
     icon: AlertCircle,
   },
 };
-
-// Order used in any future workload chip group; actionable signals first.
-export const workloadOrder: Workload[] = ["working", "queued", "idle"];

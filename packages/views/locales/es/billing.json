@@ -105,7 +105,10 @@
       "unit_price_month": "{{price}} por puesto humano / mes",
       "unit_price_year_monthly": "{{price}} por puesto humano / mes, facturado anualmente",
       "unit_price_year": "{{price}} por puesto humano / año",
-      "price_at_checkout": "Los miembros humanos activos se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
+      "launch_discount_badge": "{{percent}} % de descuento",
+      "launch_discount_first_year": "{{percent}} % de descuento el primer año si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_yearly": "{{percent}} % de descuento si te suscribes al plan anual antes del {{date}}",
+      "price_at_checkout": "Los miembros humanos activos y las invitaciones pendientes se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Miembros ilimitados",
@@ -114,9 +117,8 @@
         "pro_dashboard": "90 días de historial de analítica",
         "business_everything": "Todo lo incluido en Pro",
         "business_access": "Proyectos privados y acceso por miembro",
-        "business_apps": "Cuentas de apps del equipo y reglas de aprobación",
-        "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes",
-        "business_reports": "Informes de uso y coste por miembro"
+        "business_apps": "Cuentas de apps del equipo",
+        "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes"
       }
     },
     "management": {
@@ -205,6 +207,7 @@
       "seats_after": "Puestos tras la compra",
       "charge_today": "Cobro estimado hoy",
       "next_invoice": "Próxima renovación estimada",
+      "renewal_note": "La renovación factura solo los puestos que ocupen entonces los miembros y las invitaciones pendientes; los puestos sin ocupar no se renuevan.",
       "tax_notice": "Stripe determina los impuestos, créditos y detalles finales de la factura. Los puestos quedan disponibles después de que Stripe confirme la actualización de la suscripción.",
       "confirm_one": "Añadir {{count}} puesto",
       "confirm_other": "Añadir {{count}} puestos",
@@ -247,7 +250,9 @@
     },
     "confirm": {
       "title": "¿Continuar a Stripe Checkout?",
-      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Puestos: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description_members": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "pending": "Las invitaciones pendientes también ocupan un puesto de pago ({{pending}} ahora).",
       "held_invite": "Incluye un puesto de pago más para la invitación a {{email}}. Cuando se complete el pago, envíala desde Facturación."
     },
     "held_invite": {
@@ -299,6 +304,7 @@
       "free": "Free",
       "upgrade": "Actualizar",
       "ended_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para actualizar.",
+      "ended_member_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para ver el plan.",
       "ending": "termina ya",
       "ending_label": "La prueba de Business está terminando. Abrir Facturación."
     },
@@ -357,6 +363,34 @@
         "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Pro o Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Multica Pro · Business",
+    "headline": "Pago por miembro. Agentes y runtimes ilimitados.",
+    "intro": "Multica Cloud ahora tiene tres planes: Free, Pro y Business. Los agentes, los runtimes y las ejecuciones que inicias tú son ilimitados en todos los planes.",
+    "trial_title_one": "{{workspace}} puede probar Business gratis durante {{count}} día",
+    "trial_title_other": "{{workspace}} puede probar Business gratis durante {{count}} días",
+    "trial_title_without_name_one": "Este espacio de trabajo puede probar Business gratis durante {{count}} día",
+    "trial_title_without_name_other": "Este espacio de trabajo puede probar Business gratis durante {{count}} días",
+    "trial_body": "No hace falta tarjeta. Los proyectos privados, el acceso por miembro y las cuentas de apps del equipo funcionan desde el primer día.",
+    "unchanged_title": "Hoy no cambia nada",
+    "unchanged_body": "Por ahora, los límites solo se cuentan, nunca se aplican.",
+    "enforced_title": "Se aplican los límites de Free",
+    "enforced_body": "Al superar un límite de Free que se aplica, no se puede añadir más hasta que el espacio de trabajo cambie de plan.",
+    "discount_title_first_year": "Oferta de lanzamiento: {{percent}} % de descuento el primer año",
+    "discount_title_yearly": "Oferta de lanzamiento: {{percent}} % de descuento",
+    "discount_body": "Suscríbete a Pro o Business con pago anual antes del {{date}}.",
+    "view_plans": "Ver planes",
+    "later": "Más tarde",
+    "start": "Probar Business",
+    "started_one": "Tu prueba de Business de {{count}} día ha comenzado",
+    "started_other": "Tu prueba de Business de {{count}} días ha comenzado",
+    "unavailable_title": "Este espacio de trabajo no puede iniciar una prueba",
+    "unavailable_body": "Ya tuvo una o tiene un plan de pago.",
+    "failed": "No se pudo iniciar la prueba. Inténtalo de nuevo.",
+    "card_title": "Prueba Business gratis",
+    "card_description_one": "{{count}} día de Business sin tarjeta. El espacio de trabajo vuelve a Free cuando termina la prueba.",
+    "card_description_other": "{{count}} días de Business sin tarjeta. El espacio de trabajo vuelve a Free cuando termina la prueba."
   },
   "storage_limit": {
     "title": "{{filename}} no se subió",

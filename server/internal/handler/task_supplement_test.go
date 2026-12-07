@@ -118,7 +118,7 @@ func TestTaskSupplementLateDeliveryAndDeletion(t *testing.T) {
 func TestTaskSupplementSubmissionBoundsAndConflicts(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
 	const requestID = "0199a4e8-22ce-7b01-bba5-111111111111"
-	supplementRequest(t, f, requestID, strings.Repeat("x", maxCommentContentBytes+1)).Want(http.StatusBadRequest)
+	wantCommentTooLong(t, supplementRequest(t, f, requestID, strings.Repeat("界", commentMax+1)), commentMax+1)
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id=$1`, f.taskID); n != 0 {
 		t.Fatal("oversized input was persisted")
 	}

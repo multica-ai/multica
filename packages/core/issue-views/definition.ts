@@ -43,6 +43,7 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       agentRunningFilter: state.agentRunningFilter,
       agentIdleFilter: state.agentIdleFilter,
       unreadFilter: state.unreadFilter,
+      dateFilter: state.dateFilter,
     },
     display: {
       showSubIssues: state.showSubIssues,
@@ -155,6 +156,7 @@ export function modifiedFilterDimensions(
   if (seed.advancedFilter !== live.advancedFilter) modified.add("advanced");
   if (seed.agentRunningFilter !== live.agentRunningFilter || seed.agentIdleFilter !== live.agentIdleFilter) modified.add("agentRunning");
   if (seed.unreadFilter !== live.unreadFilter) modified.add("unread");
+  if (stableStringify(seed.dateFilter) !== stableStringify(live.dateFilter)) modified.add("date");
   return modified;
 }
 

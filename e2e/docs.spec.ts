@@ -1,6 +1,4 @@
 import { test, expect, type FileChooser, type Page } from "@playwright/test";
-// Docs sits behind the docs_v1 flag: run the server with FF_DOCS_V1=true.
-//
 // The spec passes with or without collab, and each covers a different save path:
 // - `make up` (API + collab + Web): docs edit live, the header says "Live",
 //   and collab stores the body. Reads pass `flush` so they see what was typed
@@ -23,17 +21,8 @@ async function docMode(page: Page): Promise<DocMode> {
 
 let api: TestApiClient;
 let slug: string;
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
-let docsEnabledPromise: Promise<boolean> | null = null;
-function isDocsEnabled() {
-  return (docsEnabledPromise ??= fetch(`${API_BASE}/api/config`)
-    .then((res) => (res.ok ? res.json() : null))
-    .then((body: { feature_flags?: { docs_v1?: boolean } } | null) => body?.feature_flags?.docs_v1 === true)
-    .catch(() => false));
-}
 
 test.beforeEach(async ({ page }) => {
-  test.skip(!(await isDocsEnabled()), "Docs is off; start the API with FF_DOCS_V1=true.");
   page.on("pageerror", (error) => {
     throw error;
   });
@@ -205,8 +194,10 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.goto(`/${slug}/docs`);
   await page.getByRole("button", {name: "New", exact: true}).click();
   await page.getByRole("menuitem", {name: "New folder", exact: true}).click();
-  await page.getByRole("dialog").getByRole("textbox", {name: "Title", exact: true}).fill("Product");
-  await page.getByRole("dialog").getByRole("button", {name: "New", exact: true}).click();
+  const folderInput = page.getByRole("textbox", {name: "New folder", exact: true});
+  await folderInput.fill("Product");
+  await folderInput.press("Enter");
+  await page.getByRole("complementary").getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "New doc", exact: true}).click();
   await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
@@ -223,6 +214,7 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
   await expect(page).toHaveURL(new RegExp(`/${slug}/docs$`));
   await expect(api.getDoc(id)).rejects.toThrow(/404/);
+  await page.getByRole("complementary").getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "Delete", exact: true}).click();
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
@@ -359,10 +351,13 @@ test("docs link from issues, show up in Cmd+K, and reorganize from the tree", as
   await page.getByRole("group", { name: "Docs" }).getByRole("option", { name: /Release runbook/ }).click();
   await expect(page).toHaveURL(new RegExp(`/docs/${doc.id}$`));
 
-  // Drag the doc onto the folder in the tree.
-  await page
-    .getByRole("link", { name: "Release runbook", exact: true })
-    .dragTo(page.getByText("Engineering", { exact: true }));
+  // Drag the doc onto the folder in the tree (smooth pointer move activates @dnd-kit).
+  const sourceBox = (await page.getByRole("link", { name: "Release runbook", exact: true }).boundingBox())!;
+  const targetBox = (await page.getByRole("complementary").getByRole("button", { name: "Engineering", exact: true }).boundingBox())!;
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 10 });
+  await page.mouse.up();
   await expect.poll(async () => (await api.getDoc(doc.id)).folder_id).toBe(folder.id);
 
   // The folder's "+" opens a new untitled doc inside it, caret in the title.
@@ -494,4 +489,11 @@ test("comment on selected text, reply, find it again after reload, resolve and r
   await panel.getByRole("button", { name: "Reopen", exact: true }).click();
   await expect(panel.getByRole("tab", { name: "Open 1" })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("group", { name: selected! })).toBeVisible();
+
+  // Clicking elsewhere in the text lets go of it: the card folds to its first
+  // message and a reply count.
+  await expect(panel.getByRole("group", { name: selected! }).getByText("Yes, with CONCURRENTLY.", { exact: true })).toBeVisible();
+  await editor.getByText("Confirm the rollback owner.").click();
+  await expect(panel.getByRole("group", { name: selected! }).getByText("Yes, with CONCURRENTLY.", { exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("group", { name: selected! })).toContainText("1 reply");
 });
