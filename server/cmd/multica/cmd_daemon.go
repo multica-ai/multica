@@ -788,12 +788,12 @@ type daemonStartupLogs struct {
 }
 
 // daemonStartupFailureError turns a daemon child that exited before ever
-// reporting ready into a friendly, actionable error. The two failure modes
+// reporting ready into a friendly, actionable error. The failure modes
 // users actually hit — stored token rejected by the server, server not
-// reachable — are recognized from what this startup attempt appended to the
-// structured log and the crash sink, and rendered as one reason line plus a
-// next step. Anything else falls back to a log excerpt with DBG/INF noise
-// dropped.
+// reachable, and a TLS handshake timeout — are recognized from what this
+// startup attempt appended to the structured log and the crash sink, and
+// rendered as one reason line plus a next step. Anything else falls back
+// to a log excerpt with DBG/INF noise dropped.
 func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, serverURL string) error {
 	lines := readLogTailSince(logs.logPath, logs.logOffset, 40)
 	crashLines := readLogTailSince(logs.errLogPath, logs.errLogOffset, 40)
@@ -809,6 +809,12 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
 		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
+	case strings.Contains(joined, "TLS handshake timeout"):
+		target := "the Multica server"
+		if serverURL != "" {
+			target += " at " + serverURL
+		}
+		return fmt.Errorf("daemon failed to start: TLS handshake with %s timed out.\nRetry with the environment variable GODEBUG=tlsmlkem=0 set, and keep it set for the CLI and the daemon if that fixes it. MULTICA_HTTP_TIMEOUT does not affect the handshake.\nFull log: %s", target, logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
 		strings.Contains(joined, "i/o timeout") ||

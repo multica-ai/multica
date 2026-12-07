@@ -277,6 +277,88 @@ func TestXdgAutostartContent(t *testing.T) {
 	}
 }
 
+// TestAutostartContentPersistsGoDebug pins that a GODEBUG set in the
+// registering environment is written into LaunchAgent and systemd units
+// (and the XDG env wrapper), and that an unset GODEBUG leaves no such
+// entry — we must not default every autostart unit to tlsmlkem=0.
+func TestAutostartContentPersistsGoDebug(t *testing.T) {
+	t.Parallel()
+
+	with := autostartSpec{
+		Exe:        "/usr/local/bin/multica",
+		Args:       autostartArgs(""),
+		PathEnv:    "/usr/bin",
+		GoDebugEnv: "tlsmlkem=0",
+	}
+	without := autostartSpec{
+		Exe:     "/usr/local/bin/multica",
+		Args:    autostartArgs(""),
+		PathEnv: "/usr/bin",
+	}
+
+	plist := launchAgentPlistContent(with, launchAgentLabel(""))
+	for _, want := range []string{
+		"<key>EnvironmentVariables</key>",
+		"<key>PATH</key>",
+		"<string>/usr/bin</string>",
+		"<key>GODEBUG</key>",
+		"<string>tlsmlkem=0</string>",
+	} {
+		if !strings.Contains(plist, want) {
+			t.Errorf("plist with GODEBUG missing %q:\n%s", want, plist)
+		}
+	}
+	plistOff := launchAgentPlistContent(without, launchAgentLabel(""))
+	if strings.Contains(plistOff, "GODEBUG") {
+		t.Errorf("plist without GODEBUG must not mention it:\n%s", plistOff)
+	}
+	if !strings.Contains(plistOff, "<key>PATH</key>") {
+		t.Errorf("plist without GODEBUG must still embed PATH:\n%s", plistOff)
+	}
+
+	unit := systemdUnitContent(with)
+	if !strings.Contains(unit, `Environment="PATH=/usr/bin"`) {
+		t.Errorf("unit with GODEBUG missing PATH:\n%s", unit)
+	}
+	if !strings.Contains(unit, `Environment="GODEBUG=tlsmlkem=0"`) {
+		t.Errorf("unit with GODEBUG missing the GODEBUG Environment line:\n%s", unit)
+	}
+	unitOff := systemdUnitContent(without)
+	if strings.Contains(unitOff, "GODEBUG") {
+		t.Errorf("unit without GODEBUG must not mention it:\n%s", unitOff)
+	}
+
+	desktop := xdgAutostartContent(with)
+	if !strings.Contains(desktop, "Exec=env PATH=/usr/bin GODEBUG=tlsmlkem=0 /usr/local/bin/multica daemon start --foreground") {
+		t.Errorf("desktop entry with GODEBUG has unexpected Exec:\n%s", desktop)
+	}
+	desktopOff := xdgAutostartContent(without)
+	if strings.Contains(desktopOff, "GODEBUG") {
+		t.Errorf("desktop entry without GODEBUG must not mention it:\n%s", desktopOff)
+	}
+}
+
+func TestLaunchAgentPlistContentPersistsGoDebugWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	// PATH is almost always set, but EnvironmentVariables must still
+	// render when only GODEBUG was captured.
+	spec := autostartSpec{
+		Exe:        "/opt/homebrew/bin/multica",
+		Args:       autostartArgs(""),
+		GoDebugEnv: "tlsmlkem=0",
+	}
+	content := launchAgentPlistContent(spec, launchAgentLabel(""))
+	if !strings.Contains(content, "<key>EnvironmentVariables</key>") ||
+		!strings.Contains(content, "<key>GODEBUG</key>") ||
+		!strings.Contains(content, "<string>tlsmlkem=0</string>") {
+		t.Errorf("plist with only GODEBUG missing the env dict:\n%s", content)
+	}
+	if strings.Contains(content, "<key>PATH</key>") {
+		t.Errorf("plist with no PathEnv must not invent a PATH key:\n%s", content)
+	}
+}
+
 // stubAutostartPlatform replaces the platform seams for the duration of the
 // test so no registry / LaunchAgents / systemd state is touched.
 type stubAutostartPlatform struct {
@@ -526,6 +608,7 @@ func TestSyncDaemonAutostart(t *testing.T) {
 func TestRunDaemonAutostartEnableDisableStatus(t *testing.T) {
 	t.Run("enable registers and reports the PATH-only caveat", func(t *testing.T) {
 		mkProfiles(t, "staging")
+		t.Setenv("GODEBUG", "")
 		var gotProfile string
 		stubPlatform(t, stubAutostartPlatform{
 			supported: true,
@@ -561,6 +644,46 @@ func TestRunDaemonAutostartEnableDisableStatus(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Errorf("enable output %q missing %q", out, want)
 			}
+		}
+		if strings.Contains(out, "PATH and GODEBUG") {
+			t.Errorf("enable output %q, want the PATH-only caveat when GODEBUG is unset", out)
+		}
+	})
+
+	t.Run("enable reports GODEBUG passthrough when it was captured", func(t *testing.T) {
+		mkProfiles(t)
+		t.Setenv("GODEBUG", "tlsmlkem=0")
+		var gotSpec autostartSpec
+		stubPlatform(t, stubAutostartPlatform{
+			supported: true,
+			read: func(string) (autostartState, error) {
+				return autostartState{Mechanism: autostartMechanismLaunchd}, nil
+			},
+			write: func(_ string, spec autostartSpec) (autostartState, bool, error) {
+				gotSpec = spec
+				return autostartState{
+					Enabled:   true,
+					Managed:   true,
+					Mechanism: autostartMechanismLaunchd,
+					Location:  "/tmp/agent.plist",
+				}, true, nil
+			},
+		})
+
+		sc := captureStderr(t)
+		err := runDaemonAutostartEnable(autostartCmdFor(t, "", ""), nil)
+		out := sc.read()
+		if err != nil {
+			t.Fatalf("runDaemonAutostartEnable = %v", err)
+		}
+		if gotSpec.GoDebugEnv != "tlsmlkem=0" {
+			t.Errorf("registered GoDebugEnv = %q, want the value from the enabling shell", gotSpec.GoDebugEnv)
+		}
+		if !strings.Contains(out, "PATH and GODEBUG are carried") {
+			t.Errorf("enable output %q, want the GODEBUG passthrough caveat", out)
+		}
+		if strings.Contains(out, "only PATH is carried") {
+			t.Errorf("enable output %q, want not to claim only PATH is carried when GODEBUG was snapshotted", out)
 		}
 	})
 
@@ -904,4 +1027,37 @@ func TestAutostartSpecForUsesStableBrewPath(t *testing.T) {
 	if got, want := strings.Join(spec.Args, " "), "daemon start --foreground"; got != want {
 		t.Errorf("autostartSpecFor args = %q, want %q", got, want)
 	}
+}
+
+func TestAutostartSpecForSnapshotsGoDebug(t *testing.T) {
+	orig := daemonExecutable
+	daemonExecutable = func() (string, error) {
+		return "/usr/local/bin/multica", nil
+	}
+	t.Cleanup(func() { daemonExecutable = orig })
+
+	t.Run("present", func(t *testing.T) {
+		t.Setenv("GODEBUG", "tlsmlkem=0")
+		spec, err := autostartSpecFor("staging")
+		if err != nil {
+			t.Fatalf("autostartSpecFor = %v", err)
+		}
+		if spec.GoDebugEnv != "tlsmlkem=0" {
+			t.Errorf("GoDebugEnv = %q, want the registering shell's value", spec.GoDebugEnv)
+		}
+		if got, want := strings.Join(spec.Args, " "), "daemon start --foreground --profile staging"; got != want {
+			t.Errorf("args = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("absent", func(t *testing.T) {
+		t.Setenv("GODEBUG", "")
+		spec, err := autostartSpecFor("")
+		if err != nil {
+			t.Fatalf("autostartSpecFor = %v", err)
+		}
+		if spec.GoDebugEnv != "" {
+			t.Errorf("GoDebugEnv = %q, want empty when the registering shell has no GODEBUG", spec.GoDebugEnv)
+		}
+	})
 }

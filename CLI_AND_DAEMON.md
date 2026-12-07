@@ -189,8 +189,10 @@ Daemon settings are read from the profile's config (`multica config set ...`)
 at start. On Windows, the daemon inherits the environment of the user signing
 in. Add agent CLI directories to your Windows user `PATH` so the daemon can
 find them at login. On macOS and Linux, registration captures `PATH` from the
-shell and refreshes it when Multica rewrites the entry. Set other environment
-variables in your user environment. On Linux, `enable` also tells
+shell, and `GODEBUG` if it is already set, and refreshes those values when
+Multica rewrites the entry. Set other environment variables in your user
+environment. The Windows Run key has no environment map, so a `GODEBUG`
+set only in the enabling shell is not persisted there. On Linux, `enable` also tells
 you (it does not run it for you) how to `loginctl enable-linger $USER` so a
 headless machine starts the unit at boot rather than at first login.
 

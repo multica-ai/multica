@@ -333,10 +333,11 @@ func TestReadLogTailSince(t *testing.T) {
 }
 
 // TestDaemonStartupFailureError pins the friendly classification of a daemon
-// child that died during startup: the two failure modes users actually hit
-// (token rejected, server unreachable) get a one-line reason plus an
-// actionable next step instead of a raw log dump; only unrecognized failures
-// fall back to a log excerpt, and even that excerpt drops DBG/INF noise.
+// child that died during startup: the failure modes users actually hit
+// (token rejected, server unreachable, TLS handshake timeout) get a one-line
+// reason plus an actionable next step instead of a raw log dump; only
+// unrecognized failures fall back to a log excerpt, and even that excerpt
+// drops DBG/INF noise.
 // Classification reads both sinks: structured slog lines land in daemon.log,
 // while the child's final cobra "Error: ..." line and panics land in the
 // crash sink (daemon.err.log).
@@ -392,6 +393,33 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 			t.Fatalf("error = %q, want server-unreachable reason with URL", msg)
 		}
 		if strings.Contains(msg, "dial tcp") || strings.Contains(msg, "component=daemon") {
+			t.Fatalf("error = %q, want no raw log lines for a classified failure", msg)
+		}
+	})
+
+	t.Run("tls handshake timeout via crash sink", func(t *testing.T) {
+		t.Parallel()
+		// The child's final cobra error is the raw net/http string and
+		// lands in the crash sink. Without this classification the user
+		// only sees "daemon exited during startup (exit status 1)" plus
+		// that raw line, with no hint that GODEBUG=tlsmlkem=0 is the
+		// documented workaround.
+		logPath := writeLog(t, "daemon.log", `18:40:46.588 DBG token renewal failed; will retry on next cycle component=daemon error="Post \"https://api.multica.ai/api/tokens/current/renew\": net/http: TLS handshake timeout"
+`)
+		errLogPath := writeLog(t, "daemon.err.log", `Error: list workspaces: Get "https://api.multica.ai/api/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if !strings.Contains(msg, "TLS handshake with the Multica server at https://api.multica.ai timed out") {
+			t.Fatalf("error = %q, want TLS handshake timeout reason with URL", msg)
+		}
+		if !strings.Contains(msg, "GODEBUG=tlsmlkem=0") || !strings.Contains(msg, "MULTICA_HTTP_TIMEOUT does not affect the handshake") {
+			t.Fatalf("error = %q, want the GODEBUG workaround and the HTTP-timeout caveat", msg)
+		}
+		if strings.Contains(msg, "cannot reach") {
+			t.Fatalf("error = %q, want the TLS hint, not the generic unreachable classification", msg)
+		}
+		if strings.Contains(msg, "dial tcp") || strings.Contains(msg, "component=daemon") || strings.Contains(msg, "net/http: TLS handshake timeout") {
 			t.Fatalf("error = %q, want no raw log lines for a classified failure", msg)
 		}
 	})

@@ -113,19 +113,23 @@ type autostartState struct {
 }
 
 // autostartSpec is the login command to register: the resolved executable,
-// its argv, and the PATH captured from the registering shell.
+// its argv, and environment captured from the registering shell.
 //
-// PathEnv matters on macOS and Linux, where launchd / the systemd user
-// manager start daemons with a minimal PATH that would miss agent CLIs
-// installed through Homebrew, nvm, or a user-level bin directory. Windows
-// needs no capture: a Run-key entry inherits the user's registry environment.
-// The snapshot refreshes whenever an entry is written, so it tracks the shell
-// the user actually runs from — and it is the ONLY environment that survives
-// into the login session; `enable` says so explicitly.
+// PathEnv and GoDebugEnv matter on macOS and Linux, where launchd / the
+// systemd user manager start daemons with a minimal environment. PATH is
+// snapshotted so agent CLIs installed through Homebrew, nvm, or a user-level
+// bin directory stay discoverable. GODEBUG is snapshotted only when the
+// registering shell already has it set, so a workaround such as
+// GODEBUG=tlsmlkem=0 survives into autostart (it is not written by default).
+// Windows needs no capture: a Run-key entry inherits the user's registry
+// environment and has no env map. The snapshot refreshes whenever an entry
+// is written, so it tracks the shell the user actually runs from; `enable`
+// says so explicitly.
 type autostartSpec struct {
-	Exe     string
-	Args    []string
-	PathEnv string
+	Exe        string
+	Args       []string
+	PathEnv    string
+	GoDebugEnv string
 }
 
 // Platform seams. Each build defines the platform* functions; they are
@@ -263,8 +267,14 @@ func runDaemonAutostartEnable(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(os.Stderr, "Location: %s\n", state.Location)
 	}
 	pathNote := "only PATH is carried into the login session; shell-exported variables (API keys, HTTPS_PROXY, ...) are not."
+	if spec.GoDebugEnv != "" {
+		pathNote = "PATH and GODEBUG are carried into the login session; other shell-exported variables (API keys, HTTPS_PROXY, ...) are not."
+	}
 	if state.Mechanism == autostartMechanismWindowsRun {
 		pathNote = "The daemon inherits PATH from your Windows sign-in environment. Add agent CLI directories to your Windows user PATH."
+		if spec.GoDebugEnv != "" {
+			pathNote += " GODEBUG set in this shell is not written into the Run key; set it in your user environment if the daemon needs it."
+		}
 	}
 	fmt.Fprintf(os.Stderr, "Note: %s Persist daemon settings with 'multica config set' and put other variables in your user environment.\n", pathNote)
 	if state.Note != "" {
@@ -414,7 +424,7 @@ func shouldManageAutostart() bool {
 //     can see it) pointing at `multica daemon autostart enable`;
 //   - an enabled Multica-owned entry exists → silently rewrite it so a
 //     moved executable (Homebrew upgrade, self-update) or a refreshed PATH
-//     heals;
+//     or GODEBUG heals;
 //   - an entry exists at our path but is disabled or not ours, or we are
 //     under an external supervisor → leave it completely alone (never
 //     re-link what a disable turned off, never hint at a foreign file).
@@ -472,9 +482,10 @@ func autostartSpecFor(profile string) (autostartSpec, error) {
 		return autostartSpec{}, fmt.Errorf("resolve executable path: %w", err)
 	}
 	return autostartSpec{
-		Exe:     cli.StableSelfExecutable(exe),
-		Args:    autostartArgs(profile),
-		PathEnv: os.Getenv("PATH"),
+		Exe:        cli.StableSelfExecutable(exe),
+		Args:       autostartArgs(profile),
+		PathEnv:    os.Getenv("PATH"),
+		GoDebugEnv: os.Getenv("GODEBUG"),
 	}, nil
 }
 
@@ -597,12 +608,18 @@ func launchAgentPlistContent(spec autostartSpec, label string) string {
 		fmt.Fprintf(&b, "\t\t<string>%s</string>\n", xmlEscape(arg))
 	}
 	b.WriteString("\t</array>\n")
-	// The login session's PATH is the only environment launchd does not
-	// provide; embed the snapshot the registering shell handed us so agent
-	// CLIs outside the system directories stay discoverable.
-	if spec.PathEnv != "" {
+	// Embed the PATH (and, when present, GODEBUG) snapshot the registering
+	// shell handed us. launchd starts agents with a minimal environment,
+	// so agent CLIs outside the system directories and a GODEBUG workaround
+	// would otherwise be lost.
+	if spec.PathEnv != "" || spec.GoDebugEnv != "" {
 		b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
-		writePlistEntry(&b, "PATH", spec.PathEnv)
+		if spec.PathEnv != "" {
+			writePlistEntry(&b, "PATH", spec.PathEnv)
+		}
+		if spec.GoDebugEnv != "" {
+			writePlistEntry(&b, "GODEBUG", spec.GoDebugEnv)
+		}
 		b.WriteString("\t</dict>\n")
 	}
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
@@ -767,6 +784,9 @@ func systemdUnitContent(spec autostartSpec) string {
 	if spec.PathEnv != "" {
 		b.WriteString(`Environment="PATH=` + systemdEscapeEnvValue(spec.PathEnv) + "\"\n")
 	}
+	if spec.GoDebugEnv != "" {
+		b.WriteString(`Environment="GODEBUG=` + systemdEscapeEnvValue(spec.GoDebugEnv) + "\"\n")
+	}
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=10\n")
 	b.WriteString(fmt.Sprintf("RestartForceExitStatus=%d\n", daemonSystemdHandoffExitStatus))
@@ -809,13 +829,17 @@ func desktopExecArg(s string) string {
 
 // xdgAutostartContent renders the fallback entry used when systemd is not
 // available. The session manager starts it at login with the session's
-// environment, which — like launchd — may lack the shell-only PATH pieces,
-// so PATH is injected through `env`. NoDisplay keeps it out of application
-// menus; it exists only to autostart.
+// environment, which — like launchd — may lack the shell-only PATH pieces
+// and any GODEBUG the registering shell set, so those snapshots are
+// injected through `env`. NoDisplay keeps it out of application menus; it
+// exists only to autostart.
 func xdgAutostartContent(spec autostartSpec) string {
 	execWords := []string{"env"}
 	if spec.PathEnv != "" {
 		execWords = append(execWords, "PATH="+spec.PathEnv)
+	}
+	if spec.GoDebugEnv != "" {
+		execWords = append(execWords, "GODEBUG="+spec.GoDebugEnv)
 	}
 	execWords = append(execWords, spec.Exe)
 	execWords = append(execWords, spec.Args...)
