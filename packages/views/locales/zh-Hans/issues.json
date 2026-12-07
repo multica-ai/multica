@@ -479,7 +479,11 @@
     "previous": "上一个任务",
     "next": "下一个任务",
     "open_full_page": "打开完整页面",
-    "close": "关闭预览"
+    "close": "关闭预览",
+    "open": "预览",
+    "click_key": "点击",
+    "conversation_scope": "本对话的任务",
+    "resize": "调整预览宽度"
   },
   "detail": {
     "metadata_close": "关闭元数据",

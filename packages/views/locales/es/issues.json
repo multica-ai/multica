@@ -1604,7 +1604,11 @@
     "previous": "Tarea anterior",
     "next": "Tarea siguiente",
     "open_full_page": "Abrir página completa",
-    "close": "Cerrar vista previa"
+    "close": "Cerrar vista previa",
+    "open": "Vista previa",
+    "click_key": "Clic",
+    "conversation_scope": "En este chat",
+    "resize": "Cambiar el ancho de la vista previa"
   },
   "runs_timeline": {
     "title": "Ejecuciones",

@@ -487,7 +487,11 @@
     "previous": "Tarefa anterior",
     "next": "Próxima tarefa",
     "open_full_page": "Abrir página completa",
-    "close": "Fechar prévia"
+    "close": "Fechar prévia",
+    "open": "Pré-visualizar",
+    "click_key": "Clique",
+    "conversation_scope": "Neste chat",
+    "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
     "metadata_close": "Fechar metadados",

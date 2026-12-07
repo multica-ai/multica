@@ -479,7 +479,11 @@
     "previous": "이전 태스크",
     "next": "다음 태스크",
     "open_full_page": "전체 페이지로 열기",
-    "close": "미리보기 닫기"
+    "close": "미리보기 닫기",
+    "open": "미리보기",
+    "click_key": "클릭",
+    "conversation_scope": "이 채팅의 태스크",
+    "resize": "미리보기 너비 조절"
   },
   "detail": {
     "metadata_close": "메타데이터 닫기",
