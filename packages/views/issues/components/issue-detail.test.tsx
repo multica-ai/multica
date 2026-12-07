@@ -5038,6 +5038,96 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(screen.getByText("Ready for decision")).toBeInTheDocument());
   });
 
+  it("lets the reader switch timeline filters after a deep link has landed", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c1", actor_type: "member", actor_id: "user-1",
+        content: "Deep-linked target comment", parent_id: null,
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+    ] as TimelineEntry[]);
+
+    const onHighlightLanded = vi.fn();
+    const queryClient = createTestQueryClient();
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" highlightCommentId="c1" onHighlightLanded={onHighlightLanded} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(onHighlightLanded).toHaveBeenCalledTimes(1));
+
+    const activityTab = screen.getByRole("tab", { name: /Activity/i });
+    fireEvent.click(activityTab);
+    await waitFor(() => expect(activityTab).toHaveAttribute("aria-selected", "true"));
+    expect(screen.queryByText("Deep-linked target comment")).not.toBeInTheDocument();
+  });
+
+  it("switches out of Activity filter and scrolls when jumping to a pinned comment", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c-pinned", actor_type: "member", actor_id: "user-1",
+        content: "Pinned decision summary", parent_id: null,
+        pinned_at: "2026-01-18T00:00:00Z", pinned_by_type: "member", pinned_by_id: "user-1",
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+    ] as TimelineEntry[]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).toBeNull());
+    scrollToIndexSpy.mockClear();
+
+    const pinned = screen.getByRole("region", { name: "Pinned comments" });
+    fireEvent.click(within(pinned).getByRole("button", { name: /Pinned decision summary/ }));
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
+  });
+
+  it("switches out of Activity filter and scrolls when jumping to an active run from the header chip", async () => {
+    const activeTask: AgentTask = {
+      id: "task-active-1", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "running", priority: 0, created_at: "2026-01-17T01:00:00Z",
+      started_at: "2026-01-17T01:00:01Z", dispatched_at: "2026-01-17T01:00:01Z",
+      completed_at: null, result: null, error: null, delivered_comment_ids: [],
+    };
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+    ] as TimelineEntry[]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([activeTask]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).toBeNull());
+    scrollToIndexSpy.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {

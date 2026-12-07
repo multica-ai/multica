@@ -1405,6 +1405,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const [pendingPostedCommentId, setPendingPostedCommentId] = useState<string | null>(null);
   const scrollToTimelineBottom = useCallback((commentId: string) => {
+    // Posting a comment while filtered to Activity-only reveals it in All.
+    setTimelineFilter((prev) => (prev === "activity" ? "all" : prev));
     setPendingPostedCommentId(commentId);
   }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -1447,6 +1449,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [collapsedActivityIds, setCollapsedActivityIds] = useState<Set<string>>(() => new Set());
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
+  const cancelActiveLandingRef = useRef<(() => void) | null>(null);
+  const handleTimelineFilterChange = useCallback((next: TimelineFilter) => {
+    cancelActiveLandingRef.current?.();
+    setTimelineFilter(next);
+  }, []);
   useEffect(() => {
     setTimelineFilter("all");
   }, [id]);
@@ -1860,18 +1867,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return map;
   }, [timelineView.threadReplies]);
 
-  // A deep link to a quiet run inside a process group expands that group (and
-  // resets an excluding filter) so the run has a DOM anchor to land on.
+  // Process group holding a deep-linked quiet run, if any. Expansion and filter
+  // reset happen inside the one-shot deep-link landing effect below so manual
+  // filter toggles are never overwritten after the deep link has landed.
   const highlightProcessGroupId = highlightCommentId ? processGroupByTask.get(highlightCommentId) : undefined;
-  useEffect(() => {
-    if (!highlightCommentId) return;
-    if (highlightProcessGroupId) {
-      expandActivityBlock(highlightProcessGroupId);
-      if (effectiveTimelineFilter === "comments") setTimelineFilter("all");
-    } else if (effectiveTimelineFilter === "activity") {
-      setTimelineFilter("all");
-    }
-  }, [highlightCommentId, highlightProcessGroupId, expandActivityBlock, effectiveTimelineFilter]);
 
   // The anchor a deep-link target renders under. A failed run's notification
   // names its task, but a run that left a reply (its failure notice included)
@@ -2226,12 +2225,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
   );
+  // Deferred comment jump when switching off the Activity-only filter so
+  // `jumpToMinimapTarget` runs against the unfiltered `items` array.
+  const [pendingCommentJumpId, setPendingCommentJumpId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingCommentJumpId || effectiveTimelineFilter === "activity") return;
+    const target = pendingCommentJumpId;
+    setPendingCommentJumpId(null);
+    jumpToMinimapTarget(target);
+  }, [pendingCommentJumpId, effectiveTimelineFilter, jumpToMinimapTarget]);
+
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
   // itself. A reply's folds are opened by jumpToReply.
   const jumpToPinnedComment = useCallback(
     (commentId: string) => {
-      if (effectiveTimelineFilter === "activity") setTimelineFilter("all");
       if (!replyToRoot.has(commentId)) {
         const item = allItems.find((it) => it.id === commentId);
         if (item?.kind === "resolved-bar" || (item?.kind === "run" && item.entry?.resolved_at && !expandedResolved.has(commentId))) {
@@ -2239,6 +2247,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         }
         const collapse = useCommentCollapseStore.getState();
         if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+      }
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingCommentJumpId(commentId);
+        return;
       }
       jumpToMinimapTarget(commentId);
     },
@@ -2252,48 +2265,61 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const onJumpToLatest = useCallback(() => {
     if (firstNewCommentId) {
       clearNewComments();
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingCommentJumpId(firstNewCommentId);
+        return;
+      }
       jumpToMinimapTarget(firstNewCommentId);
     } else {
       jumpLatest();
     }
-  }, [firstNewCommentId, clearNewComments, jumpToMinimapTarget, jumpLatest]);
+  }, [firstNewCommentId, clearNewComments, effectiveTimelineFilter, jumpToMinimapTarget, jumpLatest]);
   const jumpToLatestLabel = newComments.ids.length > 0
     ? t(($) => $.timeline.new_comments, { count: newComments.ids.length })
     : t(($) => $.timeline.jump_to_latest);
-  // Header chip jump to a run's block. A run is either its own top-level row
-  // or a slot inside the thread it answers, so find that row, undo whatever
-  // folds the thread, scroll the row into place, then let the effect below
-  // align the block itself once it mounts.
-  const [pendingRunJump, setPendingRunJump] = useState<{ taskId: string; rootId: string; flashId: string } | null>(null);
+  // Header chip jump to a run's block. A run is either its own top-level row,
+  // a quiet run inside a process group, or a slot inside the thread it answers,
+  // so find that row in `allItems`, undo whatever hides or folds it, scroll the
+  // row into place (deferring when a filter switch must commit first), then let
+  // the effect below align the block itself once it mounts.
+  const [pendingRunJump, setPendingRunJump] = useState<{
+    taskId: string;
+    rootId: string;
+    flashId: string;
+    scrollItemId?: string;
+  } | null>(null);
   const jumpToRun = useCallback(
     (taskId: string) => {
-      let index = items.findIndex((it) => it.kind === "run" && it.run.task.id === taskId);
-      let run = index >= 0 ? (items[index] as Extract<TimelineItem, { kind: "run" }>).run : undefined;
       const groupId = processGroupByTask.get(taskId);
-      if (!run && groupId) {
-        if (effectiveTimelineFilter === "comments") setTimelineFilter("all");
+      if (groupId) {
         expandActivityBlock(groupId);
-        const groupIndex = allItems.findIndex((it) => it.id === groupId);
+        if (effectiveTimelineFilter === "comments") {
+          setTimelineFilter("all");
+          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId, scrollItemId: groupId });
+          return;
+        }
+        const groupIndex = items.findIndex((it) => it.id === groupId);
         if (groupIndex >= 0) {
-          requestAnimationFrame(() =>
-            virtuosoRef.current?.scrollToIndex({ index: groupIndex, align: "start", offset: -16 }),
-          );
+          virtuosoRef.current?.scrollToIndex({ index: groupIndex, align: "start", offset: -16 });
         }
         setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
         return;
       }
+
+      let rootItem = allItems.find((it) => it.kind === "run" && it.run.task.id === taskId);
+      let run = rootItem?.kind === "run" ? rootItem.run : undefined;
       if (!run) {
         for (const [rootId, runs] of commentRuns) {
           run = runs.find((candidate) => candidate.task.id === taskId);
           if (run) {
-            if (effectiveTimelineFilter === "activity") setTimelineFilter("all");
-            index = items.findIndex((it) => it.id === rootId);
+            rootItem = allItems.find((it) => it.id === rootId);
             break;
           }
         }
       }
-      const rootItem = items[index];
       if (!run || !rootItem) return;
+
       const root = "entry" in rootItem ? rootItem.entry : undefined;
       const headsThread = run.hasReply && run.commentId === rootItem.id;
       if (root && !headsThread) {
@@ -2306,8 +2332,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       ) {
         toggleResolvedExpand(root.id, true);
       }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingRunJump({ taskId, rootId: rootItem.id, flashId: run.hasReply && run.commentId ? run.commentId : taskId });
+      const flashId = run.hasReply && run.commentId ? run.commentId : taskId;
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
+        return;
+      }
+      const index = items.findIndex((it) => it.id === rootItem.id);
+      if (index >= 0) {
+        virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
+      }
+      setPendingRunJump({ taskId, rootId: rootItem.id, flashId });
     },
     [id, items, allItems, commentRuns, processGroupByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
@@ -2316,7 +2351,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     const container = scrollContainerEl;
     if (!pendingRunJump || !container) return;
-    const { taskId, rootId, flashId } = pendingRunJump;
+    const { taskId, rootId, flashId, scrollItemId } = pendingRunJump;
+    if (scrollItemId) {
+      const idx = items.findIndex((it) => it.id === scrollItemId);
+      if (idx < 0) return;
+      virtuosoRef.current?.scrollToIndex({ index: idx, align: "start", offset: -16 });
+    }
     let rafId = 0;
     let frames = 0;
     let last = -1;
@@ -2348,7 +2388,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     };
     rafId = requestAnimationFrame(align);
     return () => cancelAnimationFrame(rafId);
-  }, [pendingRunJump, scrollContainerEl, flashJumpTarget]);
+  }, [pendingRunJump, items, scrollContainerEl, flashJumpTarget]);
 
   const {
     reactions: issueReactions,
@@ -2506,7 +2546,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // ref populates only on the post-loading render, so it's the signal that
   // the timeline (and the deep-link target id) has actually rendered.
   useEffect(() => {
-    if (!highlightCommentId || items.length === 0 || timelineLoading || commentTasksLoading) return;
+    if (!highlightCommentId || allItems.length === 0 || timelineLoading || commentTasksLoading) return;
     // An explicit replay request (re-click on the already-open notification
     // row): the host cleared the memento entry and bumped the token, so
     // re-arm the landing guard and fall through to the jump.
@@ -2523,6 +2563,39 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // clears the entry, so this only ever suppresses a *repeat* landing.
     if (!resuming && !activeDeliverableJump && highlightConsumedRef.current) {
       didHighlightRef.current = highlightCommentId;
+      return;
+    }
+
+    // One-shot filter reset / process-group expansion for an unconsumed deep
+    // link. Kept inside the landing guard so manual filter changes after
+    // landing are never bounced back.
+    if (highlightProcessGroupId) {
+      if (effectiveTimelineFilter === "comments") {
+        setTimelineFilter("all");
+        return;
+      }
+      const groupItem = items.find(
+        (it): it is Extract<TimelineItem, { kind: "activity-group" }> =>
+          it.kind === "activity-group" && it.id === highlightProcessGroupId,
+      );
+      if (groupItem) {
+        const display = resolveProcessGroupDisplay({
+          events: groupItem.events,
+          isTrailing: groupItem.id === lastActivityGroupId,
+          manuallyExpanded: expandedActivityIds.has(groupItem.id),
+          manuallyCollapsed: collapsedActivityIds.has(groupItem.id),
+          showOlder: showOlderActivityIds.has(groupItem.id),
+        });
+        const visible = display.visibleEvents.some(
+          (ev) => ev.kind === "quiet-run" && ev.run.task.id === highlightCommentId,
+        );
+        if (!visible) {
+          expandActivityBlock(highlightProcessGroupId);
+          return;
+        }
+      }
+    } else if (effectiveTimelineFilter === "activity") {
+      setTimelineFilter("all");
       return;
     }
 
@@ -2566,6 +2639,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
       writeViewState(issueHighlightMementoKey(id), highlightCommentId);
@@ -2575,11 +2649,20 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       releaseLandingOverscan();
     };
     let completed = false;
+    cancelActiveLandingRef.current = markUserCancelled;
     if (!timelineSized) {
       // Virtuoso measures nothing while the list is below the viewport, and
       // without height estimates it cannot place the target until it does.
       const list = virtualTimelineRef.current;
-      return list ? revealTimelineList(container, list, markUserCancelled) : undefined;
+      if (!list) {
+        cancelActiveLandingRef.current = null;
+        return undefined;
+      }
+      const stopReveal = revealTimelineList(container, list, markUserCancelled);
+      return () => {
+        stopReveal();
+        cancelActiveLandingRef.current = null;
+      };
     }
 
     interruptedLandingRef.current = null;
@@ -2599,6 +2682,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
       onComplete: () => {
         completed = true;
+        cancelActiveLandingRef.current = null;
         // After the aligned frame paints, not inside it.
         window.setTimeout(releaseLandingOverscan, 0);
       },
@@ -2606,6 +2690,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     });
     return () => {
       cancel();
+      cancelActiveLandingRef.current = null;
       // A commit while the landing is still aligning (a realtime comment, a
       // run refresh, the refetch of a cached timeline) re-runs this effect and
       // cancels the loop here. Once the anchor has mounted, the guards above
@@ -2616,7 +2701,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -4234,7 +4319,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           type="button"
                           role="tab"
                           aria-selected={active}
-                          onClick={() => setTimelineFilter(tab.value)}
+                          onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
                             "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
