@@ -827,7 +827,24 @@
     "actions_label": "Comment actions",
     "create_issue_from_selection": "Create sub-issue from selection",
     "guest_placeholder": "Reply... you can @ members",
-    "guest_hint": "Guests cannot @ agents or assign issues to them"
+    "guest_hint": "Guests cannot @ agents or assign issues to them",
+    "fold": {
+      "show_all": "Show all",
+      "collapse_body": "Collapse",
+      "collapse_short": "Collapse",
+      "approx_chars": "~{{value}} chars",
+      "approx_words": "~{{value}} words"
+    },
+    "reader": {
+      "open_button": "Reading mode",
+      "open_action": "Open in reading mode",
+      "dialog_label": "{{name}}’s comment — Reading mode",
+      "reading_minutes": "~{{minutes}} min read",
+      "go_to_reply": "Reply",
+      "find_action": "Find in comment",
+      "locate_action": "Jump to comment",
+      "close_action": "Close"
+    }
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",

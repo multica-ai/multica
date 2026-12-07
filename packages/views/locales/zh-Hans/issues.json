@@ -800,7 +800,24 @@
     "actions_label": "评论操作",
     "create_issue_from_selection": "用选中内容创建子任务",
     "guest_placeholder": "回复... 可以 @ 成员",
-    "guest_hint": "访客不能 @ 智能体，也不能分配任务给智能体"
+    "guest_hint": "访客不能 @ 智能体，也不能分配任务给智能体",
+    "fold": {
+      "show_all": "展开全部",
+      "collapse_body": "收起正文",
+      "collapse_short": "收起",
+      "approx_chars": "约 {{value}} 字",
+      "approx_words": "约 {{value}} 词"
+    },
+    "reader": {
+      "open_button": "阅读模式",
+      "open_action": "在阅读模式中打开",
+      "dialog_label": "{{name}} 的评论 · 阅读模式",
+      "reading_minutes": "约 {{minutes}} 分钟阅读",
+      "go_to_reply": "去回复",
+      "find_action": "正文内查找",
+      "locate_action": "定位到评论",
+      "close_action": "关闭"
+    }
   },
   "reply": {
     "recipients_changed": "回复目标已变更。重新发送前请先确认接收方。",
