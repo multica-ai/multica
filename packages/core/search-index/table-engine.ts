@@ -130,6 +130,39 @@ const WIRE_CATEGORY: Record<string, string> = {
 };
 const MEMO_SIZE = 24;
 
+/**
+ * Whether a request reads only what the copy holds. A cheap check on the
+ * request alone, so the tab can send the rest to the server right away;
+ * answering may still decline (an unknown status key, a missing name).
+ */
+export function readsOnlyLocalData(request: IssueTableRequest): boolean {
+  if (!queryReadsOnlyLocalData(request.request.query)) return false;
+  switch (request.op) {
+    case "groups":
+      return request.request.group.kind !== "property";
+    case "facets":
+      return request.request.facets.every((facet) => facet.kind !== "property" && facet.kind !== "working_agents");
+    case "rows":
+      return request.request.group.kind !== "property";
+  }
+}
+
+const LOCAL_RELATIONS = new Set(["assigned", "created", "my_agents"]);
+
+function queryReadsOnlyLocalData(query: IssueTableQuerySpec): boolean {
+  const filters = query.filters ?? {};
+  if (query.sort?.field?.startsWith("property:")) return false;
+  if (filters.properties && Object.keys(filters.properties).length > 0) return false;
+  if (filters.working_only || filters.idle_only) return false;
+  if (filters.relations?.some((relation) => !LOCAL_RELATIONS.has(relation))) return false;
+  const advancedLocal = (node: IssueTableFilterNode): boolean =>
+    isCondition(node)
+      ? !node.field.startsWith("property:") &&
+        (node.field !== "relations" || node.values.every((value) => typeof value === "string" && LOCAL_RELATIONS.has(value.trim())))
+      : (node.children ?? []).every(advancedLocal);
+  return !filters.advanced || advancedLocal(filters.advanced);
+}
+
 /** Whether a cursor came from this engine rather than the server. */
 export function isLocalTableCursor(cursor: string | null | undefined): boolean {
   return !!cursor && cursor.startsWith(LOCAL_CURSOR_PREFIX);

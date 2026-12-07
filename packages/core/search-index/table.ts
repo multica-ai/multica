@@ -21,6 +21,7 @@ import {
 import { getLocalSearchIndex } from "./instance";
 import {
   isLocalTableCursor,
+  readsOnlyLocalData,
   type IssueTableContext,
   type IssueTableRequest,
   type IssueTableResponse,
@@ -38,7 +39,7 @@ export function listIssueTableRows(
   request: IssueTableRowsRequest,
 ): Promise<IssueTableRowsResponse> {
   const cursor = request.page?.cursor;
-  if (!mayAnswerLocally(wsId, cursor)) return api.listIssueTableRows(request);
+  if (!mayAnswerLocally(wsId, { op: "rows", request }, cursor)) return api.listIssueTableRows(request);
   return answerLocally(client, wsId, { op: "rows", request }, cursor).then(
     (local) => (local as IssueTableRowsResponse | null) ?? api.listIssueTableRows(request),
   );
@@ -50,7 +51,7 @@ export function listIssueTableGroups(
   request: IssueTableGroupsRequest,
 ): Promise<IssueTableGroupsResponse> {
   const cursor = request.page?.cursor;
-  if (!mayAnswerLocally(wsId, cursor)) return api.listIssueTableGroups(request);
+  if (!mayAnswerLocally(wsId, { op: "groups", request }, cursor)) return api.listIssueTableGroups(request);
   return answerLocally(client, wsId, { op: "groups", request }, cursor).then(
     (local) => (local as IssueTableGroupsResponse | null) ?? api.listIssueTableGroups(request),
   );
@@ -61,15 +62,16 @@ export function listIssueTableFacets(
   wsId: string,
   request: IssueTableFacetsRequest,
 ): Promise<IssueTableFacetsResponse> {
-  if (!mayAnswerLocally(wsId, null)) return api.listIssueTableFacets(request);
+  if (!mayAnswerLocally(wsId, { op: "facets", request }, null)) return api.listIssueTableFacets(request);
   return answerLocally(client, wsId, { op: "facets", request }, null).then(
     (local) => (local as IssueTableFacetsResponse | null) ?? api.listIssueTableFacets(request),
   );
 }
 
 /** Whether to try the copy at all; otherwise the server is asked right away. */
-function mayAnswerLocally(wsId: string, cursor: string | null | undefined): boolean {
-  return isLocalTableCursor(cursor) || getLocalSearchIndex().isTableServing(wsId);
+function mayAnswerLocally(wsId: string, request: IssueTableRequest, cursor: string | null | undefined): boolean {
+  if (isLocalTableCursor(cursor)) return true;
+  return getLocalSearchIndex().isTableServing(wsId) && readsOnlyLocalData(request);
 }
 
 /** A page after a local cursor the copy can no longer answer. */

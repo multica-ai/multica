@@ -8,7 +8,13 @@ import type {
   Label,
   SearchIndexIssue,
 } from "../types";
-import { IssueTableEngine, isLocalTableCursor, type IssueTableContext, type IssueTableStatus } from "./table-engine";
+import {
+  IssueTableEngine,
+  isLocalTableCursor,
+  readsOnlyLocalData,
+  type IssueTableContext,
+  type IssueTableStatus,
+} from "./table-engine";
 import { tableIssueRecord } from "./testing";
 
 // Engine semantics mirror server/internal/handler/issue_table_*.go; each case
@@ -235,7 +241,11 @@ describe("IssueTableEngine", () => {
       query({ sort: { field: "property:prop", direction: "asc" } }),
       query({ filters: { advanced: { match: "all", children: [{ field: "property:prop", values: ["x"] }] } } }),
     ];
-    for (const q of declined) expect(engine.rows(rowsRequest({ query: q }), context())).toBeNull();
+    for (const q of declined) {
+      expect(engine.rows(rowsRequest({ query: q }), context())).toBeNull();
+      expect(readsOnlyLocalData({ op: "rows", request: rowsRequest({ query: q }) })).toBe(false);
+    }
+    expect(readsOnlyLocalData({ op: "rows", request: rowsRequest({ query: query({ filters: { relations: ["my_agents"] } }) }) })).toBe(true);
     expect(engine.groups({ query: query(), group: { kind: "property", property_id: "prop" } }, context())).toBeNull();
     expect(engine.facets({ query: query(), facets: [{ kind: "working_agents" }] }, context())).toBeNull();
   });

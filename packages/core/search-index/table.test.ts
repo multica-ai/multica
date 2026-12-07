@@ -85,6 +85,13 @@ describe("listIssueTableRows", () => {
     await expect(listIssueTableRows(client(), "ws", request)).resolves.toBe(serverAnswer);
   });
 
+  it("sends a request the copy can never answer straight to the server", async () => {
+    const working = { ...request, query: { ...request.query, filters: { working_only: true } } };
+    await expect(listIssueTableRows(client(), "ws", working)).resolves.toBe(serverAnswer);
+    expect(index.awaitFresh).not.toHaveBeenCalled();
+    expect(index.queryTable).not.toHaveBeenCalled();
+  });
+
   it("never sends a local cursor to the server", async () => {
     index.isTableServing.mockReturnValue(false);
     index.queryTable.mockResolvedValue(null);
