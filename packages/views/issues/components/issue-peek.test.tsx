@@ -441,14 +441,38 @@ describe("IssuePeekHost docked and hints", () => {
     openCard("i-2");
 
     expect(dockWidth()).toBe(`${DOCKED_PEEK_WIDTH.default}px`);
-    expect(panel()!.className).toContain("w-(--issue-peek-dock-width)");
-    expect(content()).toHaveStyle({ marginRight: "var(--issue-peek-dock-width)" });
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+    expect(content().style.marginRight).toContain("var(--issue-peek-dock-width)");
     // The scope names what J / K step through.
     expect(panel()).toHaveTextContent("In this chat2 / 3");
 
     openCard("i-2");
     await waitForClosed();
     expect(content()).toHaveStyle({ marginRight: "0px" });
+  });
+
+  it("never takes more than leaves the content its room", () => {
+    renderDocked();
+    openCard("i-2");
+    expect(content().style.marginRight).toBe("min(var(--issue-peek-dock-width), calc(100% - 360px))");
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+  });
+
+  it("floats instead in a host too narrow for two columns", () => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-peek-layout") ? 700 : 0;
+        return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    try {
+      renderDocked();
+      openCard("i-2");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("float");
+      expect(panel()!.className).not.toContain("dock-render-width");
+    } finally {
+      measured.mockRestore();
+    }
   });
 
   it("resizes from the divider with the arrow keys and remembers the width", () => {

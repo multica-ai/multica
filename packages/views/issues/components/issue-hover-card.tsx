@@ -3,7 +3,7 @@
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "./../utils/status-label";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -36,7 +36,7 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { LabelChip } from "../../labels/label-chip";
 import { selectIssueTasks } from "../surface/activity";
-import { useIssuePeekActions, type IssuePeekOrigin } from "../surface/peek-context";
+import { useIsIssuePeeked, useIssuePeekActions, type IssuePeekOrigin } from "../surface/peek-context";
 import { MentionPeekHint } from "./peek-hints";
 import { descriptionPreview } from "./description-preview";
 import { PriorityIcon } from "./priority-icon";
@@ -97,23 +97,45 @@ export function IssueHoverCard({
   delay,
 }: IssueHoverCardProps) {
   const peek = useIssuePeekActions();
-  // Controlled so the Preview action can dismiss the card it was chosen from.
+  // Controlled so Preview can dismiss the card it was chosen from. The peek
+  // takes the card's place, so the card goes at once instead of fading out
+  // beside it.
   const [open, setOpen] = useState(false);
+  const [handedOff, setHandedOff] = useState(false);
   const openPeek = peek
     ? (origin: IssuePeekOrigin) => {
+        setHandedOff(true);
         setOpen(false);
         peek.open(issueId, { origin });
       }
     : undefined;
+  // Once the issue is open in the peek (Preview, or Shift+Click on the
+  // mention), the card has nothing to add; it stays away until the peek moves on.
+  const peeked = useIsIssuePeeked(issueId);
+  useEffect(() => {
+    if (!peeked) return;
+    setHandedOff(true);
+    setOpen(false);
+  }, [peeked]);
 
   return (
-    <HoverCard open={open} onOpenChange={setOpen}>
+    <HoverCard
+      open={open && !peeked}
+      onOpenChange={(next) => {
+        if (next && peeked) return;
+        if (next) setHandedOff(false);
+        setOpen(next);
+      }}
+    >
       {/* Rendered as a span, not the trigger's default anchor: the children are
           already an AppLink, and an anchor inside an anchor is invalid. */}
       <HoverCardTrigger delay={delay} render={<span />}>
         {children}
       </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-85 max-w-[calc(100vw-1rem)] p-3">
+      <HoverCardContent
+        align="start"
+        className={cn("w-85 max-w-[calc(100vw-1rem)] p-3", handedOff && "invisible animate-none!")}
+      >
         <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} onPeek={openPeek} />
       </HoverCardContent>
     </HoverCard>

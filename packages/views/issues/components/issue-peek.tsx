@@ -32,6 +32,7 @@ import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
 import { useIsGuest } from "@multica/core/permissions";
 import {
+  DOCKED_PEEK_WIDTH,
   clampDockedPeekWidth,
   useIssueOpeningStore,
 } from "@multica/core/issues/stores/issue-opening-store";
@@ -68,6 +69,13 @@ import {
 const NEXT_KEY = createShortcutChord("J");
 const PREV_KEY = createShortcutChord("K");
 const CLOSE_KEY = createShortcutChord("Escape");
+
+/** Room the content keeps beside a docked panel. */
+const DOCK_MIN_CONTENT = 360;
+/** Narrower than this, a docked host floats its panel instead. */
+const DOCK_MIN_HOST = DOCKED_PEEK_WIDTH.min + DOCK_MIN_CONTENT;
+/** The docked width as rendered: never more than leaves the content its room. */
+const DOCK_WIDTH = `min(var(--issue-peek-dock-width), calc(100% - ${DOCK_MIN_CONTENT}px))`;
 
 type Step = "prevId" | "nextId" | "leftId" | "rightId";
 // Vim keys work wherever focus is not in a text field; the arrows mirror them
@@ -130,7 +138,23 @@ export function IssuePeekHost({
     [],
   );
   const openId = peekId;
-  const docked = layout === "dock";
+  // A dock needs room for both columns; in a narrower host the panel floats.
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [tooNarrowToDock, setTooNarrowToDock] = useState(false);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (layout !== "dock" || !host) return;
+    const measure = () => {
+      const width = host.getBoundingClientRect().width;
+      setTooNarrowToDock(width > 0 && width < DOCK_MIN_HOST);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [layout]);
+  const docked = layout === "dock" && !tooNarrowToDock;
   const takeOrigin = useCallback(() => {
     const origin = originRef.current;
     originRef.current = null;
@@ -223,9 +247,17 @@ export function IssuePeekHost({
         <IssuePeekPositionContext.Provider value={position}>
           <IssuePeekColumnsContext.Provider value={columns}>
           <div
+            ref={hostRef}
             data-peek-open={openId ? "" : undefined}
-            data-peek-layout={layout}
-            style={docked ? ({ "--issue-peek-dock-width": `${dockWidth}px` } as CSSProperties) : undefined}
+            data-peek-layout={docked ? "dock" : "float"}
+            style={
+              docked
+                ? ({
+                    "--issue-peek-dock-width": `${dockWidth}px`,
+                    "--issue-peek-dock-render-width": DOCK_WIDTH,
+                  } as CSSProperties)
+                : undefined
+            }
             className={cn(
               "group/peek relative flex min-h-0 flex-1 [--issue-peek-width:520px]",
               docked ? "flex-row" : "flex-col",
@@ -246,7 +278,7 @@ export function IssuePeekHost({
               <div
                 data-resizing={dragWidth !== null ? "" : undefined}
                 className="flex min-h-0 min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none data-[resizing]:transition-none"
-                style={{ marginRight: openId ? "var(--issue-peek-dock-width)" : 0 }}
+                style={{ marginRight: openId ? DOCK_WIDTH : 0 }}
               >
                 {children}
               </div>
@@ -320,7 +352,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
         docked
           ? // Docked: the full height of the host's right edge, divided from
             // the content by a rule rather than floating over it.
-            "inset-y-0 right-0 w-(--issue-peek-dock-width) border-l border-border bg-background"
+            "inset-y-0 right-0 w-(--issue-peek-dock-render-width) border-l border-border bg-background"
           : cn(
               "right-2 top-2 w-[min(var(--issue-peek-width),calc(100%-1rem))] overflow-hidden",
               "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
@@ -650,38 +682,61 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
 
 /**
  * Grows an opening panel out of `origin`, the element the peek was asked for
- * from: the panel starts at the origin's place and width and eases into its
- * own, so the issue reads as that element opened up. Measured before paint,
- * from the panel's settled box.
+ * from (an issue mention's hover card, or the mention). The panel starts
+ * clipped to the origin's box at the origin's place, then moves into its own
+ * place while the clip opens to its full size, so the issue reads as that
+ * element opening up. Nothing is scaled, so the content never distorts.
+ * Measured before paint, from the panel's settled box.
  */
 function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: IssuePeekOrigin | null) {
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel || !origin) return;
     // Measure the settled box; a rerun (Strict Mode) finds the last run's start.
-    panel.style.transform = "none";
+    panel.style.transform = "";
+    panel.style.clipPath = "";
     const box = panel.getBoundingClientRect();
     if (box.width === 0) return;
-    const scale = Math.min(1, origin.width / box.width);
-    const from = `translate(${origin.left - box.left}px, ${origin.top - box.top}px) scale(${scale})`;
-    panel.style.transformOrigin = "0 0";
+    const width = Math.min(origin.width, box.width);
+    const height = Math.min(origin.height, box.height);
+    const fromTransform = `translate(${origin.left - box.left}px, ${origin.top - box.top}px)`;
+    const fromClip = `inset(0px ${box.width - width}px ${box.height - height}px 0px round ${ORIGIN_RADIUS}px)`;
+    const toClip = `inset(0px 0px 0px 0px round ${getComputedStyle(panel).borderRadius || "0px"})`;
     // The first frame must already be at the origin: the animation starts on
     // the next one, and a frame of the full panel would flash before it.
-    panel.style.transform = from;
+    panel.style.transform = fromTransform;
+    panel.style.clipPath = fromClip;
     const growth = animate(
       panel,
-      { transform: [from, "translate(0px, 0px) scale(1)"] },
+      {
+        transform: [fromTransform, "translate(0px, 0px)"],
+        clipPath: [fromClip, toClip],
+      },
       { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
     );
-    return () => growth.stop();
+    // Hand the box back once settled: a clip left in place would cut off the
+    // floating panel's ring and shadow. The animation commits its last frame
+    // as it finishes, so this waits a frame past that.
+    let settle = 0;
+    growth.then(() => {
+      settle = requestAnimationFrame(() => {
+        panel.style.transform = "";
+        panel.style.clipPath = "";
+      });
+    });
+    return () => {
+      growth.stop();
+      cancelAnimationFrame(settle);
+    };
     // Once, as the panel mounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
 
+/** The hover card's corner radius, which the growing panel starts from. */
+const ORIGIN_RADIUS = 8;
+
 const DOCK_DIVIDER_STEP = 16;
-/** Room the content keeps beside a docked panel. */
-const DOCK_MIN_CONTENT = 360;
 
 /**
  * The docked panel's left edge, dragged (or moved with the arrow keys) to set

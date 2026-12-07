@@ -59,7 +59,9 @@ function PeekHintBody({ hint, onDismiss }: { hint: PeekHint; onDismiss: () => vo
 }
 
 const HINT_SURFACE =
-  "dark w-68 rounded-lg bg-(--hint-fill) p-3 text-tooltip-foreground shadow-(--hint-elevation)";
+  "dark relative w-68 rounded-lg bg-(--hint-fill) p-3 text-tooltip-foreground shadow-(--hint-elevation)";
+/** The small point on the hint's edge that marks what it is about. */
+const HINT_ARROW = "absolute size-2.5 rotate-45 rounded-xs bg-(--hint-fill)";
 // Read outside `dark`, so the fill follows the page's theme like a tooltip does.
 const HINT_FILL = "[--hint-fill:var(--tooltip)] [--hint-elevation:var(--tooltip-shadow)]";
 
@@ -108,6 +110,8 @@ export function MentionPeekHint() {
       )}
     >
       <div className={HINT_SURFACE}>
+        {/* Level with the card's last line, where Preview is. */}
+        <span aria-hidden="true" className={cn(HINT_ARROW, "bottom-3", side === "right" ? "-left-1" : "-right-1")} />
         <PeekHintBody hint="mention" onDismiss={dismiss} />
       </div>
     </div>
@@ -115,13 +119,16 @@ export function MentionPeekHint() {
 }
 
 const CARD_HINT_DWELL_MS = 900;
-const WIDE_ANCHOR = 480;
+/** Room the hint needs beside its anchor, with its offset. */
+const HINT_ROOM = 300;
 
 /**
  * The card hint, beside a board card or list row the first time the pointer
  * rests on one inside a peek host. The host reports what the pointer is over;
- * a rest of `CARD_HINT_DWELL_MS` on the same item shows the hint, anchored to
- * it. Touch screens never see it: they have no hover to dwell with.
+ * a rest of `CARD_HINT_DWELL_MS` on the same item shows the hint beside it, or
+ * beside the part the item marks with `data-peek-hint-anchor` (a list row's
+ * title, short of the row's full width). Touch screens never see it: they
+ * have no hover to dwell with.
  */
 export function useCardPeekHint(peekOpen: boolean) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -150,30 +157,33 @@ export function useCardPeekHint(peekOpen: boolean) {
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         if (hoveredRef.current !== target || !target.isConnected || seen()) return;
-        setAnchor(target);
+        setAnchor(target.querySelector<HTMLElement>("[data-peek-hint-anchor]") ?? target);
         useIssueOpeningStore.getState().markPeekHintSeen("card");
       }, CARD_HINT_DWELL_MS);
     },
     [anchor, peekOpen],
   );
 
-  // A board card has room beside it; a list row spans the view, so the hint
-  // goes under it, at the start where the title is.
-  const wide = anchor ? anchor.getBoundingClientRect().width > WIDE_ANCHOR : false;
+  // Beside the anchor, or under it where the view ends too close on the right
+  // (a board's last column). Flipping to the left would cover the next column.
+  const below = anchor ? anchor.getBoundingClientRect().right + HINT_ROOM > window.innerWidth : false;
   const node = anchor ? (
     <Popover open onOpenChange={(open) => !open && setAnchor(null)}>
       <PopoverContent
         anchor={anchor}
-        side={wide ? "bottom" : "right"}
+        side={below ? "bottom" : "right"}
         align="start"
-        alignOffset={wide ? 48 : 0}
-        sideOffset={wide ? 6 : 10}
+        sideOffset={10}
         initialFocus={false}
         finalFocus={false}
         data-peek-hint="card"
         className={cn("w-auto gap-0 bg-transparent p-0 shadow-none ring-0", HINT_FILL)}
       >
         <div className={HINT_SURFACE}>
+          <span
+            aria-hidden="true"
+            className={cn(HINT_ARROW, below ? "-top-1 left-4" : "-left-1 top-3")}
+          />
           <PeekHintBody hint="card" onDismiss={() => setAnchor(null)} />
         </div>
       </PopoverContent>
