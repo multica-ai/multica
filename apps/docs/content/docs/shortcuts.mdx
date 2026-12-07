@@ -19,7 +19,7 @@ Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the se
 | **Commands** | New Issue, New Project, and switching to the light, dark, or system theme. On an issue page you also get Copy Issue Link, Copy Identifier, Fold All Comments, and Unfold All Comments. |
 | **Members** | Matches by name or email. |
 | **Workspaces** | Other workspaces you belong to; selecting one switches to it. |
-| **Projects**, **Issues** | Matches titles as well as project descriptions, issue descriptions, and comments. The matching snippet shows under the result, and done issues are included. |
+| **Projects**, **Issues** | Matches titles as well as project descriptions, issue descriptions, and comments. The matching snippet shows under the result, and done issues are included. A full identifier such as `MUL-123` finds just that issue; a number on its own matches issue numbers, titles, and descriptions, but not comments. |
 | **Docs** | Matches workspace doc titles and content, with the matching snippet under the result. Guests cannot search docs. See [Workspace docs](/workspace-docs). |
 | **Cancelled** | Cancelled projects and issues are grouped at the end instead of mixing in with the rest. |
 | **Hand to agent** | Always the last row while you type. It opens **Create with agent** with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
@@ -102,6 +102,16 @@ On an issue list, table, or board, the keys below move a cursor over the issues.
 | Extend selection | `⇧↓` / `⇧↑` | `Shift+↓` / `Shift+↑` | |
 | Select all | `⌘A` | `Ctrl+A` | Once the cursor is showing or something is selected. |
 | Clear selection | `Esc` | `Esc` | A second `Esc` hides the cursor. |
+
+### Edit a table
+
+In a table you're editing, pointing at a row or putting the cursor in a cell shows a button for that row, left of the table, and one for that column, on its header. Their menus insert and delete rows and columns. The header row can't be deleted, and no row can be inserted above it.
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| Focus the row button of the cell with the cursor | `⌥F10` | `Alt+F10` |
+
+From the row button, `Tab` moves to the column button, `↵` opens a button's menu, and `Esc` goes back to the cell. Inside a table `Tab` moves between cells, so to reach the buttons with `Tab` instead, press `Esc` to leave the editor, then `Tab` past the table's toolbar and column resize handles: the buttons are for the cell the cursor was last in. Use that route where the desktop takes `Alt+F10`, as GNOME does. On a Mac keyboard whose top row controls brightness and volume, hold `Fn` or 🌐 with `⌥F10`.
 
 ### Fixed system shortcuts
 

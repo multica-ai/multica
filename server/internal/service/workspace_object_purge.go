@@ -47,6 +47,13 @@ const (
 // workspace_object_purge row written by the delete transaction is the durable
 // intent: it is removed only after the final pass succeeds, so a crash or a
 // storage failure after the delete commits is retried by Run.
+//
+// The final pass also deletes the workspace's leftover task_usage_hourly rows.
+// The delete transaction does not wait on the usage rollup, so it can leave
+// rows a running tick held, and a tick that overlapped it can write rows back
+// after it commits. The final pass runs at least
+// workspaceObjectPurgeRedeleteDelay after the commit, longer than the scheduler
+// lets a tick run, so no tick writes the workspace's rows after it.
 type WorkspaceObjectPurger struct {
 	Queries *db.Queries
 	Storage storage.PrefixStorage
@@ -129,8 +136,14 @@ func (p *WorkspaceObjectPurger) runPass(ctx context.Context, row db.WorkspaceObj
 	if timeout <= 0 {
 		timeout = workspaceObjectPurgePassTimeout
 	}
+	final := int(row.PassesDone)+1 >= WorkspaceObjectPurgePasses
 	passCtx, cancel := context.WithTimeout(ctx, timeout)
 	deleted, err := storage.DeletePrefix(passCtx, p.Storage, storage.WorkspacePrefix(workspaceID))
+	if err == nil && final {
+		if usageErr := p.Queries.DeleteWorkspaceUsageRollupLeftovers(passCtx, row.WorkspaceID); usageErr != nil {
+			err = fmt.Errorf("delete usage rollup leftovers: %w", usageErr)
+		}
+	}
 	cancel()
 	if err != nil {
 		p.release(ctx, row, leaseToken, err)
@@ -144,7 +157,7 @@ func (p *WorkspaceObjectPurger) runPass(ctx context.Context, row db.WorkspaceObj
 	settleCtx, cancelSettle := context.WithTimeout(context.WithoutCancel(ctx), workspaceObjectPurgeReleaseTimeout)
 	defer cancelSettle()
 	var changed int64
-	if int(row.PassesDone)+1 >= WorkspaceObjectPurgePasses {
+	if final {
 		changed, err = p.Queries.DeleteWorkspaceObjectPurge(settleCtx, db.DeleteWorkspaceObjectPurgeParams{
 			WorkspaceID: row.WorkspaceID, LeaseToken: leaseToken,
 		})

@@ -204,6 +204,7 @@
       "seats_after": "구매 후 좌석",
       "charge_today": "오늘 예상 결제액",
       "next_invoice": "다음 갱신 예상액",
+      "renewal_note": "갱신 시에는 그 시점에 멤버와 대기 중인 초대가 차지한 좌석만 청구되며, 비어 있는 좌석은 갱신되지 않습니다.",
       "tax_notice": "세금, 크레딧 및 최종 청구 세부 정보는 Stripe가 결정합니다. Stripe가 구독 업데이트를 확인한 후 새 좌석을 사용할 수 있습니다.",
       "confirm_other": "좌석 {{count}}개 추가",
       "pending_title": "좌석 구매 처리 중",

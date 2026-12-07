@@ -9,11 +9,15 @@ export function createEnDict(): LandingDict {
     label: "FAQ",
     headline: "Questions & answers.",
     items: [
-      { question: "Can I chat with an agent from WeChat?", answer: "Yes. Open an agent you own, choose Add messaging channel under Messaging, pick WeChat, and scan the QR code with your own WeChat. Private messages from the scanning account run with your workspace permissions, and replies and supported attachments return to the same conversation. Group chats are not supported; self-hosted servers must enable the WeChat integration." },
+      {
+        question: "How is this different from just using coding agents directly?",
+        answer:
+          "Personal CLIs like Antigravity, Claude Code, and Codex speed up solo coding, but prompts, progress, and context stay trapped in private terminals. Multica gives engineering teams a shared workspace across 31 coding tools — with shared issues, scheduled background checks, run logs, and human review on your own machines or in the cloud.",
+      },
       {
         question: "What coding agents does Multica support?",
         answer:
-          "Multica supports 31 coding tools out of the box: Amp, Antigravity, Claude Code, CodeBuddy, CodeArts, Codex, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
+          "Multica supports 31 coding tools out of the box: Antigravity, Claude Code, Codex, Amp, CodeBuddy, CodeArts, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
       },
       {
         question: "Do I need to self-host, or is there a cloud version?",
@@ -26,13 +30,7 @@ export function createEnDict(): LandingDict {
           "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
       },
       {
-        question:
-          "How is this different from just using coding agents directly?",
-        answer:
-          "Coding agents are great at executing. Multica adds the management layer: task queues, team coordination, skill reuse, runtime monitoring, and a unified view of what every agent is doing. Think of it as the project manager for your agents.",
-      },
-      {
-        question: "Can agents work on long-running tasks autonomously?",
+        question: "Can agents work on long-running tasks in the background?",
         answer:
           "Yes. Multica manages the full task lifecycle \u2014 enqueue, claim, execute, complete or fail. Agents report blockers proactively and stream progress in real time. You can check in whenever you want or let them run overnight.",
       },
@@ -301,6 +299,38 @@ export function createEnDict(): LandingDict {
       fixes: "Bug Fixes",
     },
     entries: [
+      {
+        version: "0.14.1",
+        date: "2026-12-04",
+        title: "Delete your own account, fold runs that left no comment, and steadier task delivery to daemons",
+        changes: [],
+        features: [
+          "Delete your account from Settings → Profile on web and desktop. On servers connected to Multica Cloud, this needs Cloud's pre-deletion check to be available.",
+          "Consecutive runs that left no comment fold into one line in an Issue; click it to see them.",
+          "Open a runtime's settings from the ⋯ menu on its machine's row in the Runtimes list.",
+          "Turn off the Inbox action bar in Settings → Preferences; Inbox shortcuts keep working.",
+        ],
+        improvements: [
+          "Searching a full Issue key returns just that Issue at once, and tables and sidebars refresh less often.",
+          "The Inbox, Issue lists, comments, chat, run history, and agent status are lighter on the server.",
+          "Issue descriptions, comments, and Autopilot prompts are limited to 65,536 characters, and longer existing text can still be shortened. Self-hosted servers running the collab service should update it before the API.",
+          "Empty Docs pages and folders let you start a doc right there, and a failed load can be retried.",
+          "Agents follow squad handoff modes, project progress, and mention rules more closely, and CLI help lists doc and environment commands.",
+        ],
+        fixes: [
+          "Tasks lost on their way to a daemon are delivered again instead of staying stuck. Update the daemon for immediate redelivery.",
+          "Deleting a workspace no longer stalls, even a large one, and its attachments are removed.",
+          "Comment-triggered runs no longer trip Azure OpenAI content filters, and runs a provider blocks say so without retrying.",
+          "Brief server errors no longer make the CLI or a running agent treat its token as invalid.",
+          "OpenCode retries automatically when Bun briefly drops its connection.",
+          "Lark no longer sends a failure card while a task is still being retried.",
+          "The Inbox shows an Issue's new title right after a rename, on web, desktop, mobile, and in the CLI.",
+          "Switching back to a Docs tab on desktop keeps your reading position.",
+          "Chat keeps its follow-up suggestions when the model writes extra text after them.",
+          "On Windows, daemon autostart says where to add agent CLI paths so the daemon finds them after sign-in.",
+          "Plugin requests with ambiguous paths are refused, so permission checks match the route that handles them.",
+        ],
+      },
       {
         version: "0.14.0",
         date: "2026-12-02",
@@ -4586,7 +4616,7 @@ export function createEnDict(): LandingDict {
   contactSales: {
     pageTitle: "Contact Sales",
     pageDescription:
-      "Talk to the Multica team about rolling out human + agent workflows at your company.",
+      "Talk to the Multica team about bringing your engineering team and coding agents onto one workspace.",
     eyebrow: "Contact Sales",
     title: "Let’s understand your needs",
     fields: {

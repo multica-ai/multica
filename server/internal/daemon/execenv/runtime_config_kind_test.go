@@ -76,20 +76,43 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
-// TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command
-// and the mention://doc form reach the brief only when the claim says the
-// server serves Docs, so an older server with Docs off never points agents at
-// it.
+// TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command,
+// the Docs SSOT boundary in ## Output, and the mention://doc form reach the
+// brief only when the claim says the server serves Docs, so an older server
+// with Docs off never points agents at it.
 func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 	t.Parallel()
 
 	for _, enabled := range []bool{false, true} {
 		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", DocsEnabled: enabled})
-		for _, line := range []string{"`multica doc list|search|get|create|edit|update|move|history|restore|comment|folder`", "mention://doc/<doc-id>"} {
+		for _, line := range []string{
+			"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
+			"mention://doc/<doc-id>",
+			"Workspace Docs are the shared knowledge base (SSOT)",
+			"Only run `multica doc create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask to create a doc",
+		} {
 			if got := strings.Contains(out, line); got != enabled {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
 			}
 		}
+		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
+			t.Errorf("DocsEnabled=%v: issue Docs boundary points at the comment = %v\n---\n%s", enabled, got, out)
+		}
+		// MUL-10694: long deliverables stay in the comment body, where they
+		// can be annotated and searched, not in a `.md` attachment.
+		if strings.Contains(out, "<name>.md") {
+			t.Errorf("DocsEnabled=%v: issue brief routes long output to a Markdown attachment\n---\n%s", enabled, out)
+		}
+	}
+
+	// Run-only autopilot Output is text-only: its Docs boundary must stay
+	// present without pointing the agent at an issue comment.
+	apOut := buildMetaSkillContent("claude", TaskContextForEnv{AutopilotRunID: "run-1", DocsEnabled: true})
+	if !strings.Contains(apOut, "Workspace Docs are the shared knowledge base (SSOT)") {
+		t.Errorf("run-only autopilot brief missing Docs SSOT boundary\n---\n%s", apOut)
+	}
+	if strings.Contains(apOut, "on the issue instead") {
+		t.Errorf("run-only autopilot brief must not suggest issue delivery\n---\n%s", apOut)
 	}
 }
 

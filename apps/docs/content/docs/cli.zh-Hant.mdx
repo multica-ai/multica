@@ -114,6 +114,8 @@ multica issue assign MUL-123 --to "Backend Agent"
 multica issue comment list MUL-123
 multica issue comment add MUL-123 --content "請先檢查迴歸測試"
 multica issue comment update <comment-id> --expected-revision 2 --content "請檢查迴歸測試和釋出說明"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
@@ -124,6 +126,8 @@ multica issue create --title "升級說明" --description-stdin < notes.md
 multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
+
+一條評論最多 65,536 個字元，各種語言按同樣的方式計數。`issue comment add` 遇到更長的內容會在傳送前直接報錯；把很長的日誌或匯出內容存成檔案，用 `--attachment <path>` 附上。
 
 檢視某次執行的訊息、停止執行或重試：
 
@@ -140,6 +144,8 @@ multica issue rerun-task <run-id> --issue MUL-123 --fresh
 multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
+
+留言正文中單獨的 `@名稱` 是純文字。CLI 會在 stderr 輸出警告，但不會解析名稱、修改留言或讓命令失敗。若要提及 AI 代理、成員或小隊，請使用包含目標類型和 ID 的標準連結，例如 `[@名稱](mention://agent/<id>)`。程式碼、連結、電子郵件地址，以及套件名稱或路徑不在此診斷範圍內。
 
 如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在智慧體執行中，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容和附件產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
@@ -313,10 +319,10 @@ multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30
 multica runtime update <runtime-id> --target-version <version> --wait
 multica runtime profile create --display-name "內部 Claude 封裝" \
-  --command-name ccms --runtime-type claude
+  --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
-`daemon autostart` 為當前 profile 登記開機自啟，平臺差異見[開機自啟](/daemon-runtimes#autostart)。`runtime usage` 預設統計 90 天，`--days` 最多 365。`runtime update` 讓那臺電腦上的守護程序把 CLI 更新到指定版本。與在**執行時**頁面點選**更新**（忙碌時會[排隊等待閒置](/daemon-runtimes#updating-cli)）不同，這項請求不會排隊：如果機器正在執行任務，這次更新會直接失敗，而不會等待。`--wait` 等待更新結束；更新失敗、更新逾時或等待本身逾時時，命令會以非零狀態退出。`runtime profile create` 用 `--runtime-type` 指定相容的工具（舊的 `--protocol-family` 仍可用）；固定引數目前只能在網頁端填寫。 `runtime profile create` 預設綁定目前機器；使用 `--daemon-id <id>` 可以選擇另一臺已登記的本機。 舊配置可以透過 `multica runtime profile update <profile-id> --daemon-id <id>` 綁定機器。
+`daemon autostart` 為當前 profile 登記開機自啟，平臺差異見[開機自啟](/daemon-runtimes#autostart)。`runtime usage` 預設統計 90 天，`--days` 最多 365。`runtime update` 讓那臺電腦上的守護程序把 CLI 更新到指定版本。與在**執行時**頁面點選**更新**（忙碌時會[排隊等待閒置](/daemon-runtimes#updating-cli)）不同，這項請求不會排隊：如果機器正在執行任務，這次更新會直接失敗，而不會等待。`--wait` 等待更新結束；更新失敗、更新逾時或等待本身逾時時，命令會以非零狀態退出。`runtime profile create` 用 `--runtime-type` 指定相容的工具（舊的 `--protocol-family` 仍可用）。`--command-name` 只填可執行檔；固定引數用 `--fixed-args` 設定，值是 JSON 字串陣列，寫法同 `--custom-args`。`update` 時兩個參數各改各的：只改 `--command-name` 會保留原有固定引數，`--fixed-args '[]'` 會清空固定引數。 `runtime profile create` 預設綁定目前機器；使用 `--daemon-id <id>` 可以選擇另一臺已登記的本機。 舊配置可以透過 `multica runtime profile update <profile-id> --daemon-id <id>` 綁定機器。
 
 刪除仍繫結活躍 AI 代理的執行時時，命令預設拒絕。`multica runtime delete <id> --cascade` 會解綁這些 AI 代理、保留其配置與歷史記錄，並取消它們的活動執行。
 
@@ -476,8 +482,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 | 命令 | 子命令 | 用途 | 關鍵 flag |
 | --- | --- | --- | --- |
-| `issue` | `list` | 列出任務 | `--status`、`--priority`、`--assignee`、`--project`、`--blocked`（僅列出等待未結束前置任務或前置階段的任務）、`--updated-since` / `--updated-until`（配套的 RFC3339 時間範圍）、`--metadata`（可重複）、`--property`（可重複，`"名稱=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 這樣的比較；`__none__` 匹配未設定）、`--limit`、`--offset`、`--sort`（支援 `property:<名稱或 id>`）、`--full-id`、`--fields`（僅 JSON；逗號分隔，只輸出這些欄位）、`--resolve-properties`（僅 JSON；在儲存的 id 旁附上屬性、選項和成員名稱） |
-| | `get <id>` | 檢視單個任務 | `--resolve-properties`（僅 JSON；在儲存的 id 旁附上屬性、選項和成員名稱） |
+| `issue` | `list` | 列出任務 | `--status`、`--include-closed`（同時列出預設隱藏的已取消任務）、`--priority`、`--assignee`、`--project`、`--blocked`（僅列出等待未結束前置任務或前置階段的任務）、`--updated-since` / `--updated-until`（配套的 RFC3339 時間範圍）、`--metadata`（可重複）、`--property`（可重複，`"名稱=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 這樣的比較；`__none__` 匹配未設定）、`--limit`、`--offset`、`--sort`（支援 `property:<名稱或 id>`）、`--full-id`、`--fields`（僅 JSON；逗號分隔，只輸出這些欄位）、`--resolve-properties`（僅 JSON；在儲存的 id 旁附上屬性、選項和成員名稱） |
+| | `get <id>` | 檢視單個任務（包含 `pinned_comments`） | `--resolve-properties`（僅 JSON；在儲存的 id 旁附上屬性、選項和成員名稱） |
 | | `create` | 建立任務 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（可重複；開始前需等待的任務編號或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重複）、`--property`（可重複）、`--allow-duplicate`（已有同名未關閉任務時仍建立） |
 | | `update <id>` | 更新任務欄位 | 與 `create` 同類欄位，另有 `--remove-blocked-by`（可重複；移除手動阻塞）、`--description-base-revision`（取自 `issue get`，描述已變更時拒絕覆寫）、`--position`、`--no-start`、`--duplicate-of` |
 | | `edit-description <id>` | 精確替換任務描述中的局部文字，無需整篇重寫 | `--old` / `--old-file`（必填）、`--new` / `--new-file`（必填）、`--replace-all` |
@@ -491,7 +497,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `pull-requests <id>` | 列出關聯的 PR | |
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除關聯的 PR，之後不會再自動關聯 | `<pr>` 可以是 PR 連結、編號或 id |
-| | `comment list/add/update/delete/resolve/unresolve` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：每個任務最多置頂 3 則評論 |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理訂閱者 | `--user`、`--user-id`（預設為當前使用者） |
@@ -571,7 +577,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `disk-usage` | 檢視本機磁碟佔用 | `--by-workspace`、`--by-task`、`--top` |
 | | `autostart enable/disable/status` | 登記或取消當前 profile 的開機自啟 | `status`：`--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade`（解綁繫結的 AI 代理、保留其資料並取消其執行） |
-| | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--description`；`update`：`--enabled` |
+| | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | |
 | `env` | `start <name>` / `stop <name>` / `list` | 啟動、停止或列出這條任務的宣告式環境；只能在 AI 代理的執行中使用。見[環境](/environments) | `start`：`--wait`（預設 `true`）；全部：`--output`（`table` 或 `json`） |
 

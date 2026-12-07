@@ -20,8 +20,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/chattitle"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -50,6 +52,9 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// ReadSelector routes the reads that opt into eventual consistency to the
+	// read replica when one is configured. Nil keeps them on Queries.
+	ReadSelector *dbreader.Selector
 	// PRSnapshotsEnabled reports whether the server can refresh GitHub check snapshots.
 	PRSnapshotsEnabled bool
 	// SourceContextStorage is used only by the bounded 30-day cleanup pass for
@@ -201,6 +206,13 @@ const (
 	// stretching this global crash-recovery window.
 	claimResponseRecoveryWindow = 90 * time.Second
 	prepareLeaseDuration        = 45 * time.Second
+	// DispatchDeliveryWindow bounds how long a claim generation may keep being
+	// redelivered after it was first dispatched (GH #12028). Redelivery
+	// refreshes dispatched_at, so the sweeper's dispatch timeout alone never
+	// fires for a task whose claim responses keep getting lost; past this
+	// window reclaim stops and FailUndeliveredDispatchedTasks fails the task
+	// with a visible reason (and the usual auto-retry).
+	DispatchDeliveryWindow = 10 * time.Minute
 )
 
 func (s *TaskService) trackTaskForReclaim(task db.AgentTaskQueue, checkAfter time.Time) {
@@ -3092,6 +3104,10 @@ type CancelTaskOptions struct {
 	ErrorMessage  string
 	FailureReason string
 	CancelledBy   TaskCancellationActor
+	// ClaimGeneration, when set, cancels only if the task is still the
+	// unstarted dispatch generation a claim handler is settling; otherwise the
+	// cancel fails with ErrClaimGenerationSuperseded and changes nothing.
+	ClaimGeneration *ClaimGenerationFence
 	// UserInitiated distinguishes the issue UI/API cancel action from automatic
 	// server repairs. An explicit user cancellation terminally acknowledges any
 	// delegated-failure recovery signal planned into the task; automatic
@@ -3120,6 +3136,19 @@ func (s *TaskService) CancelTask(ctx context.Context, taskID pgtype.UUID) (*db.A
 // automatic server cancellation, it terminally acknowledges any delegated-
 // failure recovery signal carried by the task so the sweeper respects the
 // user's decision instead of recreating the task.
+// CancelClaimedTask cancels a task a claim handler rejected before launch,
+// fenced on the exact claim generation it was handed (see ClaimGenerationFence).
+func (s *TaskService) CancelClaimedTask(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	result, err := s.CancelTaskWithResult(ctx, task.ID, CancelTaskOptions{
+		ClientSupportsDraftRestore: true,
+		ClaimGeneration:            claimGenerationOf(task),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result.Task, nil
+}
+
 func (s *TaskService) CancelTaskByUser(ctx context.Context, taskID pgtype.UUID, actor TaskCancellationActor) (*db.AgentTaskQueue, error) {
 	result, err := s.CancelTaskWithResult(ctx, taskID, CancelTaskOptions{
 		ClientSupportsDraftRestore: true,
@@ -3208,6 +3237,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		// session, and a queued follow-up can resume that older session.
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
 			if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
+				return err
+			}
+			if err := lockClaimGeneration(ctx, qtx, taskID, opts.ClaimGeneration); err != nil {
 				return err
 			}
 			var (
@@ -4065,10 +4097,11 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	if due := s.ReclaimCheck.DueRuntimeIDs(ctx, []string{runtimeKey}, checkStarted); len(due) > 0 {
 		reclaimCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		stale, err := s.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-			RuntimeID:         runtimeID,
-			ClaimRecoverySecs: claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:  prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+			RuntimeID:          runtimeID,
+			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 		})
 		if err == nil {
 			s.ReclaimCheck.MarkChecked(
@@ -4221,6 +4254,44 @@ func (e *ClaimDeliveryAuthzError) Error() string {
 // identity fields from the locked rows before the token is inserted. It
 // returns a *ClaimDeliveryAuthzError to reject delivery (every other error
 // rolls the claim back like any other finalize failure).
+// ErrClaimGenerationSuperseded is returned when a claim handler acts on a
+// claim generation the task has since left (it was redelivered, requeued, or
+// started): the handler's response is stale, so it must neither carry a token
+// nor settle the task.
+var ErrClaimGenerationSuperseded = errors.New("task claim generation superseded")
+
+// ClaimGenerationFence identifies one dispatch of a task: dispatched_at changes
+// on every claim and redelivery, so it names the generation a handler holds.
+type ClaimGenerationFence struct {
+	RuntimeID    pgtype.UUID
+	DispatchedAt pgtype.Timestamptz
+}
+
+func claimGenerationOf(task db.AgentTaskQueue) *ClaimGenerationFence {
+	return &ClaimGenerationFence{RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt}
+}
+
+// lockClaimGeneration holds the task row FOR SHARE for the rest of the
+// transaction if it is still the fenced, unstarted dispatch generation, so a
+// concurrent redelivery or StartTask waits for this transaction. A nil fence
+// is a no-op.
+func lockClaimGeneration(ctx context.Context, qtx *db.Queries, taskID pgtype.UUID, fence *ClaimGenerationFence) error {
+	if fence == nil {
+		return nil
+	}
+	if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
+		TaskID:       taskID,
+		RuntimeID:    fence.RuntimeID,
+		DispatchedAt: fence.DispatchedAt,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrClaimGenerationSuperseded
+		}
+		return fmt.Errorf("lock task claim generation: %w", err)
+	}
+	return nil
+}
+
 func (s *TaskService) FinalizeTaskClaim(
 	ctx context.Context,
 	task db.AgentTaskQueue,
@@ -4240,6 +4311,11 @@ func (s *TaskService) FinalizeTaskClaim(
 			if err := authorize(qtx, &token); err != nil {
 				return fmt.Errorf("authorize claim delivery: %w", err)
 			}
+		}
+		// Taken after authorize so the agent row is still locked before the
+		// task row, the order the comment-receipt CAS below already uses.
+		if err := lockClaimGeneration(ctx, qtx, task.ID, claimGenerationOf(task)); err != nil {
+			return err
 		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)
@@ -4379,6 +4455,24 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 // so a daemon can tell "this server acknowledged nothing" from "this server does
 // not know the field at all".
 func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
+	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, nil, forceRecheckRuntimeIDs...)
+}
+
+// UndeliveredClaimRecovery is a daemon's report that it may have lost a claim
+// response (GH #12028). HeldTaskIDs is every task the daemon holds; RuntimeIDs
+// is the subset of the claimed runtimes pinned to that daemon, so no other
+// process can hold their dispatched rows.
+type UndeliveredClaimRecovery struct {
+	RuntimeIDs  []pgtype.UUID
+	HeldTaskIDs []pgtype.UUID
+}
+
+// ClaimTasksForRuntimesWithRecovery is ClaimTasksForRuntimes plus an optional
+// step 2a: when recovery is non-nil, every dispatched, never-started task on
+// recovery.RuntimeIDs that the daemon does not hold is redelivered at once,
+// ahead of the time-based stale reclaim, instead of after the 90s recovery
+// window. A nil recovery is exactly ClaimTasksForRuntimes.
+func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
 	if len(runtimeIDs) == 0 || maxTasks <= 0 {
 		return nil, nil, nil
 	}
@@ -4441,6 +4535,48 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 		s.NotifyTaskEnqueued(ctx, task)
 	}
 
+	// A recovering daemon told us what it holds; step 2 must not hand any of
+	// it back either, even when its prepare lease has lapsed.
+	var heldTaskIDs []pgtype.UUID
+	if recovery != nil {
+		heldTaskIDs = recovery.HeldTaskIDs
+	}
+
+	// 2a. Redeliver what the daemon reports it never received. Not gated by
+	// ReclaimCheck: the daemon only asks after a claim whose response it may
+	// have lost, so this UPDATE runs once per such event, not per poll. Its
+	// tasks go through the same tracking as a stale reclaim below.
+	if recovery != nil && len(recovery.RuntimeIDs) > 0 {
+		recoverCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
+		recovered, err := s.Queries.RecoverUndeliveredDispatchedTasks(ctx, db.RecoverUndeliveredDispatchedTasksParams{
+			RuntimeIds:         recovery.RuntimeIDs,
+			HeldTaskIds:        recovery.HeldTaskIDs,
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
+			MaxTasks:           int32(maxTasks),
+		})
+		if err != nil {
+			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			return nil, nil, fmt.Errorf("recover undelivered dispatched tasks: %w", err)
+		}
+		for i := range recovered {
+			s.trackTaskForReclaim(recovered[i], recoverCheckAfter)
+			claimed = append(claimed, recovered[i])
+			s.recordClaimDecision(recovered[i].AgentID, recovered[i].RuntimeID, "reclaimed_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			slog.Info("undelivered dispatched task recovered (batch)",
+				"task_id", util.UUIDToString(recovered[i].ID),
+				"runtime_id", util.UUIDToString(recovered[i].RuntimeID),
+				"agent_id", util.UUIDToString(recovered[i].AgentID),
+			)
+		}
+		if len(claimed) >= maxTasks {
+			// Same early return as a full stale reclaim below: nothing was
+			// scanned, so no forced runtime is acknowledged.
+			return claimed[:maxTasks], nil, nil
+		}
+	}
+
 	// 2. Reclaim lost-response dispatched tasks when any runtime's task schedule
 	// or bounded DB backstop is due. The query always receives the complete
 	// machine-level set so per-runtime backstops stay aligned and fixed UPDATE
@@ -4457,14 +4593,23 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 	if len(dueKeys) > 0 {
 		reclaimCheckAfter = time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		reclaimed, err = s.Queries.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
-			RuntimeIds:        uniqueIDs,
-			ClaimRecoverySecs: claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:  prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
-			MaxTasks:          int32(maxTasks),
+			RuntimeIds:         uniqueIDs,
+			ExcludeTaskIds:     heldTaskIDs,
+			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
+			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
+			MaxTasks:           int32(maxTasks - len(claimed)),
 		})
 		if err != nil {
 			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
+			if len(claimed) > 0 {
+				// Step 2a already committed redeliveries; dropping them here
+				// would lose the response a second time.
+				slog.Error("batch claim: stale reclaim failed after recovering undelivered tasks; returning them to avoid loss",
+					"error", err, "claimed", len(claimed))
+				return claimed, nil, nil
+			}
 			return nil, nil, fmt.Errorf("reclaim stale dispatched tasks: %w", err)
 		}
 		// The UPDATE's fixed setup/locking cost dominates array width. Query and
@@ -5410,6 +5555,21 @@ func (s *TaskService) FailTask(ctx context.Context, taskID pgtype.UUID, errMsg, 
 // CompleteTaskWithTransition. The bool is false for an idempotent replay that
 // observed an already-terminal row.
 func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
+	return s.failTaskWithTransition(ctx, taskID, report, nil)
+}
+
+// FailClaimedTask fails a task a claim handler rejected before launch, fenced
+// on the exact claim generation it was handed: if the task has since been
+// redelivered, requeued or started, nothing is written and the error is
+// ErrClaimGenerationSuperseded.
+func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string) (*db.AgentTaskQueue, error) {
+	failed, _, err := s.failTaskWithTransition(ctx, task.ID, protocol.TaskFailRequest{
+		Error: errMsg, FailureReason: failureReason,
+	}, claimGenerationOf(task))
+	return failed, err
+}
+
+func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
 	// text we will actually persist (GH #7098). Kept at the service boundary
@@ -5494,6 +5654,9 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 	var queuedChat []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
+			return err
+		}
+		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
@@ -6586,6 +6749,14 @@ func (s *TaskService) FailStaleTasks(ctx context.Context, arg db.FailStaleTasksP
 	})
 }
 
+// FailUndeliveredDispatchedTasks fails dispatched work that never reached its
+// runtime within DispatchDeliveryWindow (GH #12028).
+func (s *TaskService) FailUndeliveredDispatchedTasks(ctx context.Context, arg db.FailUndeliveredDispatchedTasksParams) ([]db.AgentTaskQueue, error) {
+	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
+		return qtx.FailUndeliveredDispatchedTasks(ctx, arg)
+	})
+}
+
 // ExpireStaleQueuedTasks fails queued work whose runtime never came back.
 func (s *TaskService) ExpireStaleQueuedTasks(ctx context.Context, arg db.ExpireStaleQueuedTasksParams) ([]db.AgentTaskQueue, error) {
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
@@ -7432,14 +7603,33 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+	// The scan only nominates signals, so it may lag primary. Each signal is
+	// re-read on primary below, and dispatch re-checks the failed task, issue,
+	// coordinator and task coverage there, so a signal withdrawn, settled or
+	// covered since the replica last caught up is not dispatched.
+	pending, err := dbreader.Read(ctx, s.readSelector(), dbreader.BusinessDelegatedFailureRecovery, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.Comment, error) {
+			return q.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
+		})
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
 	}
 	result.Scanned = len(pending)
 
 	errs := make([]error, 0)
-	for _, comment := range pending {
+	for _, candidate := range pending {
+		comment, err := s.Queries.GetComment(ctx, candidate.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reload recovery comment %s: %w", util.UUIDToString(candidate.ID), err))
+			continue
+		}
+		// Deleting the comment withdraws the signal.
+		if comment.DeletedAt.Valid || comment.RecoverySettledAt.Valid {
+			continue
+		}
 		outcome, recoveryErr := s.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{})
 		if recoveryErr != nil {
 			errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
@@ -7453,6 +7643,13 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 		}
 	}
 	return result, errors.Join(errs...)
+}
+
+func (s *TaskService) readSelector() *dbreader.Selector {
+	if s.ReadSelector != nil {
+		return s.ReadSelector
+	}
+	return dbreader.NewPrimaryOnly(s.Queries)
 }
 
 // DispatchDelegatedFailureRecoveryComment is used by completion reconciliation
@@ -8256,6 +8453,9 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 	if content == "" {
 		return
 	}
+	// The content is what the daemon reported, e.g. a run's error. Nobody can
+	// resend it shorter, so it is cut to the comment limit, not refused.
+	content = fieldlimit.TruncateCommentContent(content)
 	// Look up issue to get workspace ID for mention expansion and broadcasting.
 	issue, err := s.Queries.GetIssue(ctx, issueID)
 	if err != nil {
@@ -8356,6 +8556,9 @@ func (s *TaskService) AutoUnresolveThreadOnReply(ctx context.Context, parent *db
 				"resolved_at":      util.TimestampToPtr(updated.ResolvedAt),
 				"resolved_by_type": util.TextToPtr(updated.ResolvedByType),
 				"resolved_by_id":   util.UUIDToPtr(updated.ResolvedByID),
+				"pinned_at":        util.TimestampToPtr(updated.PinnedAt),
+				"pinned_by_type":   util.TextToPtr(updated.PinnedByType),
+				"pinned_by_id":     util.UUIDToPtr(updated.PinnedByID),
 				"revision":         updated.Revision,
 			},
 		},

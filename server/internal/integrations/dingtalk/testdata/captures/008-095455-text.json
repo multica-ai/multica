@@ -1,0 +1,34 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694830,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-10>",
+  "msgtype": "text",
+  "openThreadId": "<conversationId-1>",
+  "originalMsgId": "<originalMsgId-2>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>",
+  "text": {
+    "content": "这能看见吗",
+    "isReplyMsg": true,
+    "repliedMsg": {
+      "content": {
+        "downloadCode": "<downloadCode-6>",
+        "duration": "2000",
+        "recognition": "这是语音测试"
+      },
+      "createdAt": 1796146845189,
+      "msgId": "<originalMsgId-2>",
+      "msgType": "audio",
+      "senderId": "<senderId-1>"
+    }
+  }
+}

@@ -212,3 +212,64 @@ WHERE workspace_id = $1`, f.workspaceID); err != nil {
 		t.Fatalf("objects left = %d, want %d untouched", left, len(f.keys))
 	}
 }
+
+// A delete that ran while a usage rollup tick held some of the workspace's
+// task_usage_hourly rows skips them, and a tick that overlapped it can write
+// rows back after it commits. The final pass removes them; the first pass,
+// which runs right after the commit while that tick may still be running,
+// leaves them alone.
+func TestWorkspaceObjectPurgeFinalPassDeletesUsageRollupLeftovers(t *testing.T) {
+	f := newPurgeFixture(t)
+	pool := sharedTestPool(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM task_usage_hourly WHERE workspace_id = $1`, f.workspaceID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM task_usage_hourly_dirty WHERE workspace_id = $1`, f.workspaceID)
+	})
+	// The dirty row's key differs from the hourly row's, so a rollup tick from
+	// a parallel test binary that consumes it cannot delete the hourly row.
+	if _, err := pool.Exec(ctx, `
+INSERT INTO task_usage_hourly (bucket_hour, workspace_id, runtime_id, agent_id, provider, model)
+VALUES (date_trunc('hour', now()), $1, gen_random_uuid(), gen_random_uuid(), 'test', 'written-back')
+`, f.workspaceID); err != nil {
+		t.Fatalf("seed task_usage_hourly: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO task_usage_hourly_dirty (bucket_hour, workspace_id, runtime_id, agent_id, provider, model)
+VALUES (date_trunc('hour', now()), $1, gen_random_uuid(), gen_random_uuid(), 'test', 'skipped')
+`, f.workspaceID); err != nil {
+		t.Fatalf("seed task_usage_hourly_dirty: %v", err)
+	}
+	hourlyLeft := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM task_usage_hourly WHERE workspace_id = $1`, f.workspaceID).Scan(&n); err != nil {
+			t.Fatalf("count task_usage_hourly: %v", err)
+		}
+		return n
+	}
+
+	p := f.purger(f.store)
+	if !p.PurgeNow(ctx, f.workspaceID) {
+		t.Fatal("PurgeNow did not run the first pass")
+	}
+	if n := hourlyLeft(); n != 1 {
+		t.Fatalf("task_usage_hourly rows after the first pass = %d, want 1 (only the final pass cleans usage)", n)
+	}
+
+	f.makeDue()
+	f.runUntilSettled(p, 1)
+	if _, ok := f.row(); ok {
+		t.Fatal("purge row survived its final pass")
+	}
+	if n := hourlyLeft(); n != 0 {
+		t.Fatalf("task_usage_hourly rows after the final pass = %d, want 0", n)
+	}
+	var dirtyLeft int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM task_usage_hourly_dirty WHERE workspace_id = $1`, f.workspaceID).Scan(&dirtyLeft); err != nil {
+		t.Fatalf("count task_usage_hourly_dirty: %v", err)
+	}
+	if dirtyLeft != 0 {
+		t.Fatalf("task_usage_hourly_dirty rows after the final pass = %d, want 0", dirtyLeft)
+	}
+}

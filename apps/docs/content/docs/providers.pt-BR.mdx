@@ -102,6 +102,8 @@ Você pode [adicionar uma mensagem a uma execução que ainda está trabalhando]
 | Kiro CLI | 2.33.0 |
 | Pi | 1.4.0 |
 
+Antigravity e Cursor Agent são direcionados por meio de um arquivo de hooks que o Multica coloca no diretório de trabalho da execução (`.agents/hooks.json` ou `.cursor/hooks.json`) e remove quando a execução termina. Eles também exigem um runtime fora do Windows e um diretório de trabalho gerenciado pelo daemon, ou um diretório local no modo `worktree`, em que o arquivo de hooks fica fora da branch entregue pela execução. O direcionamento não está disponível para diretórios locais no modo `in_place`, para um diretório local que aponta para um subdiretório de um repositório, nem para um diretório de trabalho que já tem seu próprio arquivo de hooks.
+
 Em outras ferramentas ou versões anteriores, **Adicionar à execução atual** não é oferecido: uma resposta é tratada em uma nova execução após a atual, ou você interrompe a execução atual e começa novamente.
 
 ## Fontes de modelos [#model-sources]

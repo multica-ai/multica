@@ -1,0 +1,20 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "downloadCode": "<downloadCode-12>",
+    "recognition": "这是一条测试"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147862682,
+  "isAdmin": true,
+  "msgId": "<msgId-22>",
+  "msgtype": "audio",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderStaffId": "<senderStaffId-1>"
+}

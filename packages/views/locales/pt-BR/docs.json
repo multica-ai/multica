@@ -12,7 +12,8 @@
     "cancel": "Cancelar",
     "history": "Histórico",
     "more": "Mais",
-    "copy_link": "Copiar link"
+    "copy_link": "Copiar link",
+    "open_folder": "Abrir pasta"
   },
   "errors": {
     "move": "Não foi possível mover o item",
@@ -37,7 +38,17 @@
     "more": "Mais ações para {{title}}",
     "empty": "Nenhum documento ainda",
     "new_doc_in": "Novo documento em {{title}}",
-    "empty_folder": "Pasta vazia"
+    "empty_folder": "Pasta vazia",
+    "settings": "Configurações de exibição",
+    "sort_label": "Ordem",
+    "sort_manual": "Ordem da equipe (manual)",
+    "sort_name": "Nome (A–Z)",
+    "sort_updated": "Atualizado recentemente",
+    "sort_created": "Data de criação",
+    "show_count": "Mostrar quantidade",
+    "collapse_all": "Recolher tudo",
+    "expand_all": "Expandir tudo",
+    "folder_name_placeholder": "Nome da pasta..."
   },
   "editor": {
     "placeholder": "Escreva ou digite / para ver os comandos...",
@@ -47,6 +58,8 @@
     "save_failed": "Não salvo · Tentar novamente",
     "retry": "Tentar novamente",
     "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
+    "too_long": "Um documento pode ter até {{max}} caracteres; este tem {{actual}}. As alterações só serão salvas depois que você o encurtar.",
+    "too_long_uncounted": "Um documento pode ter até {{max}} caracteres. As alterações só serão salvas depois que você encurtar este.",
     "reload": "Recarregar versão mais recente",
     "draft": "Seu rascunho salvo",
     "unsaved_changes": "Alterações não salvas",

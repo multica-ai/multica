@@ -204,6 +204,7 @@
       "seats_after": "购买后席位",
       "charge_today": "预计今日费用",
       "next_invoice": "预计下次续费",
+      "renewal_note": "续费时只按当时成员和待接受邀请占用的席位收费，没人占用的席位不会续费。",
       "tax_notice": "税费、抵扣和最终账单明细由 Stripe 确定。Stripe 确认订阅更新后，新席位才可用。",
       "confirm_other": "添加 {{count}} 个席位",
       "pending_title": "席位购买处理中",
