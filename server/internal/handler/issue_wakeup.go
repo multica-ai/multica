@@ -265,7 +265,7 @@ func (h *Handler) DisableIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	}
 	member := parseUUID(originator)
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
-	result, err := svc.Disable(r.Context(), issue.ID, id, member)
+	result, err := svc.Disable(r.Context(), issue.ID, id, member, h.wakeupSourceTaskID(r))
 	if err != nil {
 		wakeupError(w, err)
 		return

@@ -14,11 +14,16 @@ SELECT w.id,w.workspace_id,w.issue_id,w.agent_id,w.created_by,w.source_task_id,w
  w.expires_at,w.expiry_seconds,w.on_timeout,w.timed_out_at,
  w.condition,w.max_fires,w.fire_count,w.paused_reason,
  (w.source_task_id IS NOT NULL)::bool AS created_by_agent,creator.name AS created_by_name,
- (CASE WHEN creator_agent.id IS NOT NULL THEN creator_agent.id END)::uuid AS source_agent_id,creator_agent.name AS source_agent_name
+ (CASE WHEN creator_agent.id IS NOT NULL THEN creator_agent.id END)::uuid AS source_agent_id,creator_agent.name AS source_agent_name,
+ w.disabled_reason,w.disabled_by,w.disabled_by_task_id,disabler.name AS disabled_by_name,
+ (CASE WHEN disabler_agent.id IS NOT NULL THEN disabler_agent.id END)::uuid AS disabled_by_agent_id,disabler_agent.name AS disabled_by_agent_name
 FROM issue_wakeup w JOIN agent a ON a.id=w.agent_id AND a.workspace_id=w.workspace_id
 LEFT JOIN "user" creator ON creator.id=w.created_by
 LEFT JOIN agent_task_queue creator_task ON creator_task.id=w.source_task_id
 LEFT JOIN agent creator_agent ON creator_agent.id=creator_task.agent_id AND creator_agent.workspace_id=w.workspace_id AND creator_agent.id=ANY(@agent_ids::uuid[])
+LEFT JOIN "user" disabler ON disabler.id=w.disabled_by
+LEFT JOIN agent_task_queue disabler_task ON disabler_task.id=w.disabled_by_task_id
+LEFT JOIN agent disabler_agent ON disabler_agent.id=disabler_task.agent_id AND disabler_agent.workspace_id=w.workspace_id AND disabler_agent.id=ANY(@agent_ids::uuid[])
 LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id=w.workspace_id AND actor_agent.id=ANY(@agent_ids::uuid[])
 LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id=w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
@@ -67,11 +72,11 @@ WHERE context->>'wakeup_id'= @wakeup_id::text AND status IN ('queued','deferred'
 -- name: DisableIssueWakeups :exec
 -- Closing wins over every subscription on the issue; reopening does not rearm.
 -- A system rule only rests while its issue is closed and resumes on reopen.
-UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
+UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),disabled_reason='issue_closed',updated_at=clock_timestamp()
 WHERE issue_id= @issue_id AND disabled_at IS NULL AND system_rule IS NULL;
 -- name: DisableIssueWakeupsByCreator :execrows
 -- A departing member's wakeups would keep waking agents on their behalf.
-UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
+UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),disabled_reason='creator_left',updated_at=clock_timestamp()
 WHERE workspace_id= @workspace_id AND created_by= @created_by AND disabled_at IS NULL AND system_rule IS NULL;
 -- name: CancelUnstartedIssueWakeupTasks :many
 UPDATE agent_task_queue SET status='cancelled',completed_at=now(),error='Issue closed; wakeup disabled'
@@ -255,6 +260,7 @@ UPDATE issue_wakeup SET condition_state= @condition_state,next_fire_at=sqlc.narg
 -- not, because the run that reached it is legitimate.
 UPDATE issue_wakeup SET enabled=false,next_fire_at=NULL,paused_reason= @paused_reason,
  disabled_at=CASE WHEN @block_runs::bool THEN COALESCE(disabled_at,clock_timestamp()) ELSE disabled_at END,
+ disabled_reason=CASE WHEN @block_runs::bool AND disabled_at IS NULL THEN 'platform_stopped' ELSE disabled_reason END,
  updated_at=clock_timestamp() WHERE id= @id;
 
 -- name: CountWakeupFires :exec

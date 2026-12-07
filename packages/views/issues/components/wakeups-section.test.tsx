@@ -444,6 +444,53 @@ describe("v2 sidebar", () => {
 
 });
 
+describe("turned-off rules", () => {
+  it("names the agent run and person that turned a rule off", async () => {
+    Object.assign(wakeup, {
+      kind: "at", mode: "once", interval_seconds: null, next_fire_at: "2026-12-04T01:00:00Z",
+      enabled: false, disabled_at: "2026-12-03T20:05:29Z", disabled_reason: "manual",
+      disabled_by_name: "Jiayuan", disabled_by_task_id: "run", disabled_by_agent_name: "Emacs",
+    });
+    status = "completed";
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeup history · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Wake Emacs/ }));
+    expect(await screen.findByText(/Turned off by Emacs for Jiayuan at \S/)).toBeVisible();
+  });
+
+  it("says the issue ending turned a rule off, and stays quiet for older rules", async () => {
+    Object.assign(wakeup, {
+      kind: "at", mode: "once", interval_seconds: null, next_fire_at: "2026-12-04T01:00:00Z",
+      enabled: false, disabled_at: "2026-12-03T06:27:58Z", disabled_reason: "issue_closed",
+    });
+    status = "completed";
+    const { unmount } = renderWithI18n(<WakeupsSection issueId="issue" />, { locale: "zh-Hans" });
+    fireEvent.click(screen.getByRole("button", { name: /历史唤醒/ }));
+    fireEvent.click(screen.getByRole("button", { name: /唤醒 Emacs/ }));
+    expect(await screen.findByText(/任务结束，已于 .* 关闭/)).toBeVisible();
+    unmount();
+    Object.assign(wakeup, { disabled_reason: undefined });
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeup history · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Wake Emacs/ }));
+    await screen.findByRole("dialog");
+    expect(screen.queryByText(/Turned off (by|when|at)/)).toBeNull();
+  });
+
+  it("names who turned off a rule the platform had paused at its cap", async () => {
+    Object.assign(wakeup, {
+      kind: "event", mode: "continuous", event_types: ["comment.created"], interval_seconds: null,
+      enabled: false, paused_reason: "max_fires", max_fires: 5, fire_count: 5,
+      disabled_at: "2026-12-03T20:05:29Z", disabled_reason: "manual", disabled_by_name: "Jiayuan",
+    });
+    status = "completed";
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeup history · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Wake Emacs/ }));
+    expect(await screen.findByText(/Turned off by Jiayuan at \S/)).toBeVisible();
+  });
+});
+
 describe("conditions, limits and history", () => {
   it("reads a platform condition as its own sentence, without the hint events", async () => {
     Object.assign(wakeup, {

@@ -347,6 +347,30 @@ export function useWakeupText(workspaceId?: string) {
         })
       : t(($) => $.wakeups.source_member, { name });
   };
+  // Who turned the rule off and why. A platform stop already has its paused
+  // line, and rules turned off before this was recorded have no reason.
+  const disabled = (w: Omit<IssueWakeup, "instruction">) => {
+    if (w.enabled || !w.disabled_at) return null;
+    const at = time(w.disabled_at);
+    switch (w.disabled_reason) {
+      case "manual":
+        return w.disabled_by_task_id
+          ? t(($) => $.wakeups.disabled_by_agent, {
+              agent: w.disabled_by_agent_name || t(($) => $.wakeups.disabled_agent_unknown),
+              name: w.disabled_by_name ?? "",
+              time: at,
+            })
+          : t(($) => $.wakeups.disabled_by_member, { name: w.disabled_by_name ?? "", time: at });
+      case "issue_closed":
+        return t(($) => $.wakeups.disabled_issue_closed, { time: at });
+      case "creator_left":
+        return t(($) => $.wakeups.disabled_creator_left, { time: at });
+      case "access_lost":
+        return t(($) => $.wakeups.disabled_access_lost, { time: at });
+      default:
+        return null;
+    }
+  };
   const expiry = (w: Omit<IssueWakeup, "instruction">) => {
     if (!w.expires_at) return null;
     const at = time(w.expires_at);
@@ -418,5 +442,5 @@ export function useWakeupText(workspaceId?: string) {
       ? t(($) => $.wakeups.detail.fires_max, { count, max: w.max_fires })
       : t(($) => $.wakeups.detail.fires, { count });
   };
-  return { eventName, eventCondition, actorName, trigger, schedule, frequency, runState, state, error, remaining, ending, summary, source, expiry, condition, conditionWait, waiting, headline, paused, pausedReason, fires };
+  return { eventName, eventCondition, actorName, trigger, schedule, frequency, runState, state, error, remaining, ending, summary, source, disabled, expiry, condition, conditionWait, waiting, headline, paused, pausedReason, fires };
 }

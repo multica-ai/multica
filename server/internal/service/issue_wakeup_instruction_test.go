@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -64,7 +65,7 @@ func TestIssueWakeupInstructionPreservesStateAndPendingEvents(t *testing.T) {
 					t.Fatal("pending event lost or dispatched old instructions")
 				}
 			}
-			if _, err = s.Disable(ctx, issue, w.ID, owner); err != nil {
+			if _, err = s.Disable(ctx, issue, w.ID, owner, pgtype.UUID{}); err != nil {
 				t.Fatal(err)
 			}
 			in.ExpectedInstruction = in.Instruction

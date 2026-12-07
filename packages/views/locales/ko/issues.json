@@ -1428,6 +1428,12 @@
     "expiry_title": "종료",
     "expiry_at": "{{time}}에 종료",
     "expiry_timed_out": "{{time}}에 시간 초과",
+    "disabled_by_member": "{{name}}님이 {{time}}에 끔",
+    "disabled_by_agent": "{{agent}}({{name}} 대리)이(가) {{time}}에 끔",
+    "disabled_agent_unknown": "에이전트",
+    "disabled_issue_closed": "작업 종료로 {{time}}에 꺼짐",
+    "disabled_creator_left": "만든 사람이 워크스페이스를 떠나 {{time}}에 꺼짐",
+    "disabled_access_lost": "만든 사람이 여기서 이 에이전트를 더 이상 실행할 수 없어 {{time}}에 꺼짐",
     "timeout_then_wake": "시간 초과 시 {{agent}}를 깨워 처리",
     "timeout_then_end": "시간 초과 시 그대로 종료",
     "create": {

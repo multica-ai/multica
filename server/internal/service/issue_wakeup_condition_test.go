@@ -768,7 +768,7 @@ func TestWakeupConditionPRDiagnosticsRecover(t *testing.T) {
 				assertWaiting(wakeTick(t, f, s, w.ID), errPRSnapshotPending)
 				assertRecoveredFailure(errPRSnapshotPending)
 				// Re-enabling also accepts a transiently missing snapshot.
-				disabled, err := s.Disable(ctx, issue, w.ID, parseTestUUID(t, f.UserID))
+				disabled, err := s.Disable(ctx, issue, w.ID, parseTestUUID(t, f.UserID), pgtype.UUID{})
 				if err != nil {
 					t.Fatal(err)
 				}
