@@ -121,6 +121,7 @@
     "server/cmd/multica/cmd_auth.go",
     "docs/assets/logo-*.svg",
     ".github/workflows/mobile-verify.yml",
+    ".github/workflows/harmony-verify.yml",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json"
   ],
