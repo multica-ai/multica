@@ -716,4 +716,37 @@ describe("WSClient liveness heartbeat and recovery probes", () => {
     expect(onReconnect).toHaveBeenCalledTimes(1);
     ws.disconnect();
   });
+
+  it("probe() reuses an in-flight reconnect dial on back-to-back calls, while force: true still redials", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const sock1 = authenticate(ws);
+
+    // Drop into reconnect backoff, then simulate visibilitychange -> focus.
+    sock1.onclose?.();
+    expect(ws.getStatus()).toBe("reconnecting");
+
+    ws.probe();
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock2).not.toBe(sock1);
+    expect(sock2.closed).toBe(false);
+
+    // Second non-forced probe while sock2 is still dialing must reuse sock2.
+    ws.probe();
+    expect(FakeWebSocket.lastInstance).toBe(sock2);
+    expect(sock2.closed).toBe(false);
+
+    // Forced probe (online event) still replaces the in-flight socket.
+    ws.probe({ force: true });
+    const sock3 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock3).not.toBe(sock2);
+    expect(sock2.closed).toBe(true);
+
+    sock3.onopen?.();
+    sock3.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(ws.getStatus()).toBe("connected");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
 });
