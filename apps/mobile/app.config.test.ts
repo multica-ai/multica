@@ -27,10 +27,10 @@ describe("iOS scene lifecycle configuration", () => {
   });
 
   it.each([
-    [undefined, "Multica (Dev)", "ai.multica.mobile.dev"],
-    ["development", "Multica (Dev)", "ai.multica.mobile.dev"],
-    ["staging", "Multica (Staging)", "ai.multica.mobile.staging"],
-    ["production", "Multica", "ai.multica.mobile"],
+    [undefined, "Multica (Dev)", "ai.letoo.mobile.dev"],
+    ["development", "Multica (Dev)", "ai.letoo.mobile.dev"],
+    ["staging", "Multica (Staging)", "ai.letoo.mobile.staging"],
+    ["production", "Multica", "ai.letoo.mobile"],
   ])("enables scene support for %s without changing app identity", (env, name, bundleIdentifier) => {
     vi.stubEnv("APP_ENV", env);
     vi.stubEnv("EXPO_BUNDLE_IDENTIFIER_DEV", undefined);

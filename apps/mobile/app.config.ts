@@ -57,10 +57,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // auto-loads `.env.<mode>.local` regardless of APP_ENV) and collapse
       // dev / staging / prod onto a single id.
       bundleIdentifier: isProd
-        ? (process.env.EXPO_BUNDLE_IDENTIFIER_PROD ?? "ai.multica.mobile")
+        ? (process.env.EXPO_BUNDLE_IDENTIFIER_PROD ?? "ai.letoo.mobile")
         : isStaging
-          ? (process.env.EXPO_BUNDLE_IDENTIFIER_STAGING ?? "ai.multica.mobile.staging")
-          : (process.env.EXPO_BUNDLE_IDENTIFIER_DEV ?? "ai.multica.mobile.dev"),
+          ? (process.env.EXPO_BUNDLE_IDENTIFIER_STAGING ?? "ai.letoo.mobile.staging")
+          : (process.env.EXPO_BUNDLE_IDENTIFIER_DEV ?? "ai.letoo.mobile.dev"),
     },
     plugins: [
       "expo-router",

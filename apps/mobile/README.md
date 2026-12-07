@@ -16,7 +16,7 @@ This connects to the same backend as `multica.ai`, so your existing account just
 
 Xcode signs the build with the "Personal Team" your Apple ID automatically owns — created silently the first time you signed into Xcode, no setup needed. The first build downloads CocoaPods + compiles React Native from source — expect 10–20 minutes. Subsequent builds reuse Xcode's cache.
 
-**If Xcode rejects signing with "No matching provisioning profiles found"** — rare, happens if someone has claimed the default bundle id `ai.multica.mobile` on Apple's developer portal. Pick any reverse-domain you own and re-run:
+**If Xcode rejects signing with "No matching provisioning profiles found"** — rare, happens if someone has claimed the default bundle id `ai.letoo.mobile` on Apple's developer portal. Pick any reverse-domain you own and re-run:
 
 ```bash
 export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica

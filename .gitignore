@@ -59,6 +59,10 @@ apps/web/test-results/
 .agent_context/
 .multica/*
 !.multica/environments.toml
+# agent scratch: screenshots, capture scripts, draft PR bodies written while working
+screenshots/
+pr-body.md
+pr-body-*.md
 
 # local settings
 .claude/
