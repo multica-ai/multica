@@ -299,7 +299,8 @@ describe("editor TableView", () => {
     fireEvent.pointerMove(table.rows[0]!.cells[0]!, { bubbles: true });
     await userEvent.click(await screen.findByRole("button", { name: "Column actions 1" }));
     expect(await screen.findByRole("menuitem", { name: "Delete column" })).toHaveAttribute("aria-disabled", "true");
-    await userEvent.keyboard("{Escape}");
+    await userEvent.click(document.body);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
     fireEvent.pointerMove(table.rows[1]!.cells[2]!, { bubbles: true });
     await userEvent.click(await screen.findByRole("button", { name: "Column actions 3" }));
@@ -338,7 +339,7 @@ describe("editor TableView", () => {
     });
     const rowActions = await screen.findByRole("button", { name: "Row actions 2" });
 
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.keyboard("{Alt>}{F10}{/Alt}");
     expect(rowActions).toHaveFocus();
     await userEvent.tab();
     expect(screen.getByRole("button", { name: "Column actions 1" })).toHaveFocus();
@@ -360,6 +361,58 @@ describe("editor TableView", () => {
     ]);
   });
 
+  it("acts on the caret's row from the keyboard while the pointer rests on another row", async () => {
+    const { table, editor } = await renderEditor();
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "harness switch"));
+    });
+    fireEvent.pointerMove(table.rows[2]!.cells[0]!, { bubbles: true });
+    await screen.findByRole("button", { name: "Row actions 3" });
+
+    await userEvent.keyboard("{Alt>}{F10}{/Alt}");
+    const rowActions = screen.getByRole("button", { name: "Row actions 2" });
+    expect(rowActions).toHaveFocus();
+    fireEvent.pointerMove(table.rows[2]!.cells[1]!, { bubbles: true });
+    expect(rowActions).toHaveFocus();
+    expect(rowActions).toHaveAccessibleName("Row actions 2");
+
+    await userEvent.keyboard("{Enter}");
+    const deleteRow = await screen.findByRole("menuitem", { name: "Delete row" });
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await waitFor(() => expect(deleteRow).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(table.rows).toHaveLength(2));
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual(["GitHub", "agent registry"]);
+  });
+
+  it("leaves Shift+F10 to the browser's context menu", async () => {
+    const { editor } = await renderEditor();
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "harness switch"));
+    });
+    await screen.findByRole("button", { name: "Row actions 2" });
+
+    const notPrevented = fireEvent.keyDown(editor.view.dom, { key: "F10", shiftKey: true });
+    expect(notPrevented).toBe(true);
+    expect(editor.view.dom).toHaveFocus();
+  });
+
+  it("follows the pointer again after a menu is closed with the pointer", async () => {
+    const { table } = await renderEditor();
+
+    fireEvent.pointerMove(table.rows[1]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 2" }));
+    await screen.findByRole("menu");
+    await userEvent.click(document.body);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.pointerMove(table.rows[2]!.cells[0]!, { bubbles: true });
+    expect(await screen.findByRole("button", { name: "Row actions 3" })).toBeVisible();
+  });
+
   it("returns focus from a handle to the editor on Escape", async () => {
     const { editor } = await renderEditor();
     act(() => {
@@ -367,7 +420,7 @@ describe("editor TableView", () => {
       editor.commands.setTextSelection(textPosition(editor, "harness switch"));
     });
     await screen.findByRole("button", { name: "Row actions 2" });
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.keyboard("{Alt>}{F10}{/Alt}");
     await userEvent.keyboard("{Escape}");
 
     await waitFor(() => expect(editor.view.dom).toHaveFocus());

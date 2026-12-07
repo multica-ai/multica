@@ -22,12 +22,13 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useT } from "../../i18n";
-import type { RichTableActionOptions } from "../../rich-content/rich-table";
+import {
+  RICH_TABLE_FOCUS_ACTIONS_EVENT,
+  type RichTableActionOptions,
+} from "../../rich-content/rich-table";
 
 const triggerClass =
   "flex size-6 items-center justify-center rounded-md border border-border bg-background px-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-const TABLE_ACTION_ATTRIBUTE = "data-table-action";
 
 interface TableCellTarget {
   /** Position before the cell, in the current document. */
@@ -144,7 +145,6 @@ function useCellMenu(
 
 function TableActionMenu({
   editor,
-  kind,
   label,
   icon,
   align = "start",
@@ -153,7 +153,6 @@ function TableActionMenu({
   children,
 }: {
   editor: Editor;
-  kind: "row" | "column";
   label: string;
   icon: ReactNode;
   align?: "start" | "end";
@@ -172,19 +171,18 @@ function TableActionMenu({
             editor.commands.focus(null, { scrollIntoView: false });
           }
         }}
-        render={
-          <button
-            type="button"
-            className={triggerClass}
-            aria-label={label}
-            title={label}
-            {...{ [TABLE_ACTION_ATTRIBUTE]: kind }}
-          />
-        }
+        render={<button type="button" className={triggerClass} aria-label={label} title={label} />}
       >
         {icon}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} side="bottom" className="w-48">
+      {/* Closed from the keyboard, focus goes back to the handle; closed with
+          the pointer, it does not, so the handles go on following the pointer. */}
+      <DropdownMenuContent
+        align={align}
+        side="bottom"
+        className="w-48"
+        finalFocus={(closeType) => closeType === "keyboard"}
+      >
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -193,20 +191,18 @@ function TableActionMenu({
 
 /**
  * The keyboard way to the handles: with the caret in a table cell, moves
- * focus to its row handle; Tab then reaches the column handle, and Escape
- * comes back. Tab inside a table moves between cells, so it cannot.
+ * focus to that cell's row handle; Tab then reaches the column handle, and
+ * Escape comes back. Tab inside a table moves between cells, so it cannot.
  */
 export function focusTableActions(editor: Editor): boolean {
   const $cell = cellAround(editor.state.selection.$head);
   if (!$cell) return false;
   const table = editor.view.nodeDOM($cell.before(-1));
-  const handle =
-    table instanceof HTMLElement
-      ? table.querySelector<HTMLButtonElement>(`[${TABLE_ACTION_ATTRIBUTE}="row"]`)
-      : null;
-  if (!handle) return false;
-  handle.focus();
-  return true;
+  const cell = editor.view.nodeDOM($cell.pos);
+  const frame = table instanceof HTMLElement ? table.querySelector(".rich-table") : null;
+  if (!frame || !(cell instanceof HTMLTableCellElement)) return false;
+  const event = new CustomEvent(RICH_TABLE_FOCUS_ACTIONS_EVENT, { detail: cell, cancelable: true });
+  return !frame.dispatchEvent(event);
 }
 
 interface TableActionsProps extends RichTableActionOptions {
@@ -225,7 +221,6 @@ export function TableRowActions({ editor, getPos, cell, onOpenChange }: TableAct
   return (
     <TableActionMenu
       editor={editor}
-      kind="row"
       label={label}
       icon={<Rows3 className="size-3.5" />}
       open={menu.open}
@@ -265,7 +260,6 @@ export function TableColumnActions({ editor, getPos, cell, onOpenChange }: Table
   return (
     <TableActionMenu
       editor={editor}
-      kind="column"
       label={label}
       icon={<Columns3 className="size-3.5" />}
       align="end"

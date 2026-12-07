@@ -59,6 +59,11 @@ export const RichTableSourceContext = createContext<RichTableSource>({ source: "
 
 /** Marks the frame's own controls, which the editor must leave to the browser. */
 export const RICH_TABLE_CHROME_ATTRIBUTE = "data-rich-table-chrome";
+/**
+ * Dispatched on a table frame, with a cell of its table as `detail`, to move
+ * keyboard focus to that cell's row handle. Cancelled when the frame did.
+ */
+export const RICH_TABLE_FOCUS_ACTIONS_EVENT = "rich-table:focus-actions";
 
 const RESIZE_DRAG_THRESHOLD = 4;
 const MIN_COLUMN_WIDTH = 64;
@@ -404,14 +409,15 @@ export function RichTableFrame({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const rowSlotRef = useRef<HTMLDivElement | null>(null);
   const hasActions = rowAction !== undefined || columnAction !== undefined;
   const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
-  // While a menu is open its cell stays the target, wherever the pointer or
-  // caret goes. A focused handle keeps its cell when the caret leaves for it,
-  // but the pointer still moves the handles.
+  // While a menu is open, or a handle has focus, its cell stays the target
+  // wherever the pointer or caret goes. Handles only keep focus from the
+  // keyboard: a menu closed with the pointer does not return focus to them.
   const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
   const [focusCell, setFocusCell] = useState<HTMLTableCellElement | null>(null);
-  const activeCell = hasActions ? (menuCell ?? hoverCell ?? focusCell ?? caretCell) : null;
+  const activeCell = hasActions ? (menuCell ?? focusCell ?? hoverCell ?? caretCell) : null;
   const activeCellRef = useRef(activeCell);
   // Kept after the target goes, so the handles fade out where they were.
   const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
@@ -512,6 +518,21 @@ export function RichTableFrame({
     activeCellRef.current = activeCell;
     syncActionAnchor();
   }, [activeCell, syncActionAnchor, model, columnWidths]);
+
+  // The keyboard way in: target the given cell, then focus its row handle.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !hasActions) return;
+    const focusActions = (event: Event) => {
+      const cell = (event as CustomEvent<unknown>).detail;
+      if (!(cell instanceof HTMLTableCellElement) || !tableRef.current?.contains(cell)) return;
+      event.preventDefault();
+      flushSync(() => setFocusCell(cell));
+      rowSlotRef.current?.querySelector<HTMLElement>("button")?.focus();
+    };
+    root.addEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+    return () => root.removeEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+  }, [hasActions]);
 
   const [overflow, setOverflow] = useState({ start: false, end: false });
   useEffect(() => {
@@ -650,8 +671,13 @@ export function RichTableFrame({
     ...chrome,
     [ACTION_SLOT_ATTRIBUTE]: "",
     inert: !actionsVisible,
-    onFocus: () => setFocusCell(actionAnchor.cell),
+    // A handle's menu is portaled out of the slot, but React still bubbles its
+    // focus events here; only the handle itself counts.
+    onFocus: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (event.currentTarget.contains(event.target)) setFocusCell(actionAnchor.cell);
+    },
     onBlur: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.target)) return;
       const next = event.relatedTarget;
       if (!(next instanceof Element && next.closest(`[${ACTION_SLOT_ATTRIBUTE}]`))) setFocusCell(null);
     },
@@ -769,7 +795,12 @@ export function RichTableFrame({
         />
       </div>
       {rowAction && actionAnchor && actionSlot && (
-        <div {...actionSlot} className={cn(actionHandleClass, "-translate-y-1/2")} style={actionAnchor.row}>
+        <div
+          {...actionSlot}
+          ref={rowSlotRef}
+          className={cn(actionHandleClass, "-translate-y-1/2")}
+          style={actionAnchor.row}
+        >
           {rowAction(actionAnchor.cell, actionOptions)}
         </div>
       )}

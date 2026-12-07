@@ -203,7 +203,9 @@ export function createEditorExtensions(
       addKeyboardShortcuts() {
         return {
           ...this.parent?.(),
-          "Shift-F10": () => focusTableActions(this.editor),
+          // The editor convention for "focus the toolbar"; Shift+F10 stays
+          // the browser's context menu.
+          "Alt-F10": () => focusTableActions(this.editor),
         };
       },
       addNodeView() {
