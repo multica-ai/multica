@@ -5,6 +5,8 @@ import { docsLocalePrefix } from "./docs-locale";
 describe("docsLocalePrefix", () => {
   it.each([
     ["en", ""],
+    ["de", ""],
+    ["de-DE", ""],
     [undefined, ""],
     ["zh-Hans", "/zh"],
     ["zh-Hant", "/zh-Hant"],

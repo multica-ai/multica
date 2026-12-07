@@ -1,0 +1,11 @@
+{
+  "attach_file": "Datei anhängen",
+  "toggle_sidebar": "Linke Seitenleiste ein-/ausblenden",
+  "copy_code": "Code kopieren",
+  "plain_text": "Klartext",
+  "error_boundary": {
+    "title": "Dieser Bereich konnte nicht angezeigt werden.",
+    "description": "Ein unerwarteter Fehler ist aufgetreten.",
+    "try_again": "Erneut versuchen"
+  }
+}

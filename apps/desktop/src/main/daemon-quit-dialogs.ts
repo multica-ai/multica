@@ -19,6 +19,22 @@ interface QuitLabels {
 }
 
 const labels: Record<DialogLocale, QuitLabels> = {
+  de: {
+    title: "Multica beenden",
+    activeRuns: (count) => `${count} ${count === 1 ? "Ausführung ist" : "Ausführungen sind"} auf diesem Gerät aktiv.`,
+    unknownRuns: "Es konnte nicht geprüft werden, ob auf diesem Gerät Ausführungen aktiv sind.",
+    interruptRuns: "Wenn du den Daemon jetzt stoppst, werden aktive Ausführungen unterbrochen.",
+    interruptUnknownRuns: "Das Stoppen des Daemons kann Ausführungen auf diesem Gerät unterbrechen.",
+    cancel: "Abbrechen",
+    stopAndQuit: "Jetzt stoppen und beenden",
+    failureTitle: "Beenden nicht bestätigt",
+    daemonStopped: "Der Daemon wurde gestoppt. Ob auch seine Ausführungen beendet wurden, konnte nicht bestätigt werden.",
+    shutdownUnknown: "Es konnte nicht bestätigt werden, ob der Daemon und seine Ausführungen gestoppt wurden.",
+    cancelAfterStop: "Wenn du abbrichst, bleibt Multica geöffnet und der Daemon gestoppt. Ausführungen im Hintergrund können weiterlaufen.",
+    cancelUnconfirmed: "Wenn du abbrichst, bleibt Multica geöffnet. Der automatische Neustart des Daemons bleibt deaktiviert. Ausführungen im Hintergrund können weiterlaufen.",
+    cancelQuit: "Beenden abbrechen",
+    ignoreAndQuit: "Ignorieren und beenden",
+  },
   en: {
     title: "Quit Multica",
     activeRuns: (count) => `${count} ${count === 1 ? "run is" : "runs are"} active on this device.`,

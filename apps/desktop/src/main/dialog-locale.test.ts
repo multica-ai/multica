@@ -32,6 +32,10 @@ describe("resolveDialogLocale", () => {
     expect(resolveDialogLocale("pt_BR")).toBe("pt-BR");
   });
 
+  it.each(["de", "de-DE", "de_AT", "de-CH"])("resolves German dialog locale %s", (locale) => {
+    expect(resolveDialogLocale(locale)).toBe("de");
+  });
+
   it("distinguishes Simplified and Traditional Chinese across hyphen and underscore separators", () => {
     expect(resolveDialogLocale("zh-CN")).toBe("zh-Hans");
     expect(resolveDialogLocale("zh_CN")).toBe("zh-Hans");
@@ -44,6 +48,6 @@ describe("resolveDialogLocale", () => {
 
   it("falls back to English for unknown or empty locales", () => {
     expect(resolveDialogLocale("")).toBe("en");
-    expect(resolveDialogLocale("de-DE")).toBe("en");
+    expect(resolveDialogLocale("it-IT")).toBe("en");
   });
 });

@@ -1,0 +1,62 @@
+{
+  "header": {
+    "back": "Zurück",
+    "log_out": "Abmelden"
+  },
+  "list": {
+    "title": "Du wurdest eingeladen",
+    "subtitle": "Beim Beitritt öffnet sich der Arbeitsbereich. Andere Einladungen bleiben offen.",
+    "workspace_fallback": "Arbeitsbereich",
+    "inviter_fallback": "Jemand",
+    "invited_admin": "{{inviter}} hat dich als Administrator eingeladen",
+    "invited_member": "{{inviter}} hat dich als Mitglied eingeladen",
+    "accept": "Beitreten",
+    "joining": "Beitritt läuft...",
+    "decline": "Ablehnen",
+    "declining": "Wird abgelehnt...",
+    "skip": "Überspringen und eigenen Arbeitsbereich einrichten"
+  },
+  "empty": {
+    "title": "Keine offenen Einladungen",
+    "hint": "Fahre fort, um deinen eigenen Arbeitsbereich einzurichten.",
+    "continue": "Weiter zur Einrichtung",
+    "go_to_dashboard": "Zum Arbeitsbereich"
+  },
+  "linked": {
+    "not_found": "Diese Einladung ist möglicherweise abgelaufen, wurde widerrufen oder gehört nicht zu deinem Konto.",
+    "accepted": "Diese Einladung wurde bereits angenommen.",
+    "declined": "Diese Einladung wurde bereits abgelehnt.",
+    "expired": "Diese Einladung ist abgelaufen."
+  },
+  "errors": {
+    "accept_failed": "Einladung konnte nicht angenommen werden",
+    "decline_failed": "Einladung konnte nicht abgelehnt werden",
+    "member_limit_reached": "{{workspace}} ist voll. Wende dich an die Person, die dich eingeladen hat. Nach einem Tarif-Upgrade des Arbeitsbereichs kannst du beitreten.",
+    "guest_limit_reached": "{{workspace}} hat das Gästelimit erreicht. Bitte einen Administrator, weitere Plätze hinzuzufügen."
+  },
+  "join": {
+    "no_code": "Kein Einladungscode gefunden. Bitte verwende einen gültigen Freigabelink.",
+    "invalid": "Dieser Einladungslink ist ungültig oder abgelaufen.",
+    "joined_title": "Beigetreten!",
+    "redirecting": "Du wirst zu deinem Arbeitsbereich weitergeleitet...",
+    "error_title": "Einladung konnte nicht geöffnet werden",
+    "go_home": "Zur Startseite",
+    "loading": "Einladungsdetails werden geladen...",
+    "title": "Du bist zu {{workspace}} eingeladen",
+    "invited_by": "Eingeladen von {{name}}",
+    "join_as": "Du trittst diesem Arbeitsbereich bei als",
+    "role_admin": "Administrator",
+    "role_member": "Mitglied",
+    "login_required": "Du musst dich anmelden, um diesem Arbeitsbereich beizutreten.",
+    "join": "Arbeitsbereich beitreten",
+    "joining": "Beitritt läuft...",
+    "log_in_to_join": "Anmelden und beitreten",
+    "join_failed": "Beitritt zum Arbeitsbereich fehlgeschlagen. Der Link ist möglicherweise abgelaufen.",
+    "seats_full": "Alle gebuchten Mitgliederplätze sind belegt. Bitte einen Administrator des Arbeitsbereichs, einen Platz hinzuzufügen, bevor du es erneut versuchst.",
+    "seats_unavailable": "Die verfügbaren Mitgliederplätze konnten nicht geprüft werden. Bitte versuche es erneut.",
+    "full_title": "{{workspace}} ist voll",
+    "full_description": "Wende dich an die Person, die dich eingeladen hat. Nach einem Tarif-Upgrade des Arbeitsbereichs funktioniert dieser Link wieder.",
+    "retry": "Erneut versuchen",
+    "guest_limit_reached": "Dieser Arbeitsbereich hat das Gästelimit erreicht. Bitte einen Administrator, weitere Plätze hinzuzufügen."
+  }
+}

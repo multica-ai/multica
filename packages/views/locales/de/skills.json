@@ -1,0 +1,433 @@
+{
+  "page": {
+    "title": "Skills",
+    "search": "Skills suchen",
+    "new_skill": "Neuer Skill",
+    "scopes": {
+      "all": {
+        "label": "Alle Skills",
+        "description": "Alle Skills in diesem Arbeitsbereich"
+      },
+      "used": {
+        "label": "In Verwendung",
+        "description": "Skills, die mindestens einem Agenten zugewiesen sind"
+      },
+      "unused": {
+        "label": "Ungenutzt",
+        "description": "Skills, die keinem Agenten zugewiesen sind"
+      },
+      "mine": {
+        "label": "Meine Skills",
+        "description": "Von dir erstellte Skills"
+      }
+    },
+    "no_matches": {
+      "title": "Keine Treffer",
+      "with_query": "Keine Skills für „{{query}}“{{filterSuffix}} gefunden.",
+      "with_query_filter_suffix": " mit diesem Filter",
+      "filter_only": "Keine Skills entsprechen diesem Filter.",
+      "try_different": " Versuche einen anderen Suchbegriff."
+    },
+    "list_error": {
+      "title": "Skills konnten nicht geladen werden",
+      "fallback": "Beim Laden der Skill-Liste ist ein Fehler aufgetreten.",
+      "retry": "Erneut versuchen"
+    },
+    "supporting_data_warning": "Einige Daten des Arbeitsbereichs konnten nicht geladen werden. Angaben zu Erstellern, Namen von Laufzeitumgebungen oder Bearbeitungsrechten können unvollständig sein."
+  },
+  "table": {
+    "name": "Name",
+    "created_by": "Hinzugefügt von",
+    "used_by": "Verwendet von",
+    "source": "Quelle",
+    "updated": "Aktualisiert",
+    "created": "Erstellt",
+    "lock_tooltip": "Schreibgeschützt — nur der Ersteller oder ein Administrator kann Änderungen vornehmen",
+    "unused": "— ungenutzt",
+    "source_manual": "Manuell erstellt",
+    "source_runtime_named": "Von {{name}}",
+    "source_runtime_provider": "Aus der Laufzeitumgebung {{provider}}",
+    "source_runtime_unknown": "Aus einer Laufzeitumgebung",
+    "source_clawhub": "Von ClawHub",
+    "source_skills_sh": "Von Skills.sh",
+    "source_github": "Von GitHub"
+  },
+  "actions": {
+    "row_menu": "Aktionen",
+    "add_to_agent": "Zu Agent hinzufügen",
+    "refresh": "Aus Quelle aktualisieren",
+    "my_agents": "Meine Agenten",
+    "other_agents": "Andere Agenten",
+    "no_agents": "Keine Agenten verfügbar",
+    "search_placeholder": "Agenten suchen...",
+    "no_agents_match": "Keine Agenten entsprechen deiner Suche.",
+    "has_partial": "{{owned}}/{{total}} hinzugefügt",
+    "added_toast": "Zu {{name}} hinzugefügt",
+    "add_failed_toast": "Skill konnte nicht hinzugefügt werden",
+    "delete": "Löschen",
+    "delete_no_permission": "Die Auswahl enthält Skills, die nur ihr Ersteller oder ein Administrator löschen kann",
+    "delete_dialog_title_one": "{{count}} Skill löschen?",
+    "delete_dialog_title_other": "{{count}} Skills löschen?",
+    "delete_dialog_desc_one": "Der ausgewählte Skill wird endgültig gelöscht und von allen Agenten entfernt.",
+    "delete_dialog_desc_other": "Die {{count}} ausgewählten Skills werden endgültig gelöscht und von allen Agenten entfernt.",
+    "deleted_toast_one": "{{count}} Skill gelöscht",
+    "deleted_toast_other": "{{count}} Skills gelöscht",
+    "delete_failed_toast": "Skills konnten nicht gelöscht werden",
+    "update": "Aktualisieren",
+    "update_none": "Die Auswahl enthält keine importierten Skills, die du aktualisieren kannst",
+    "update_dialog_title": "Skills aus der Quelle aktualisieren?",
+    "update_summary_selected_one": "{{count}} Skill wird aus seiner Quelle aktualisiert",
+    "update_summary_selected_other": "{{count}} Skills werden aus ihren Quellen aktualisiert",
+    "update_summary_skipped_one": "{{count}} kann nicht aus einer Quelle aktualisiert werden — übersprungen",
+    "update_summary_skipped_other": "{{count}} können nicht aus einer Quelle aktualisiert werden — übersprungen",
+    "update_confirm": "{{count}} aktualisieren",
+    "update_updating": "{{done}}/{{total}} werden aktualisiert...",
+    "updated_toast_one": "{{count}} Skill aus der Quelle aktualisiert",
+    "updated_toast_other": "{{count}} Skills aus der Quelle aktualisiert",
+    "update_partial_toast": "{{count}} aktualisiert, {{failed}} fehlgeschlagen",
+    "cancel": "Abbrechen",
+    "add_confirm": "Hinzufügen ({{num}})",
+    "adding": "Wird hinzugefügt...",
+    "added_multi_toast_one": "Zu {{count}} Agenten hinzugefügt",
+    "added_multi_toast_other": "Zu {{count}} Agenten hinzugefügt"
+  },
+  "toolbar": {
+    "section_usage": "Verwendung",
+    "section_labels": "Labels",
+    "filter_search_placeholder": "Filtern...",
+    "no_labels": "Noch keine Labels",
+    "no_results": "Keine Ergebnisse"
+  },
+  "detail": {
+    "read_only": "Schreibgeschützt",
+    "supporting_data_warning": "Einige Daten des Arbeitsbereichs konnten nicht geladen werden. Angaben zu Erstellern, Namen von Laufzeitumgebungen oder Bearbeitungsrechten können bis zur nächsten Aktualisierung unvollständig sein.",
+    "delete_file": "Datei löschen",
+    "name_placeholder": "skill-name",
+    "description_placeholder": "Beschreibe in einem Satz, wann ein Agent diesen Skill verwenden soll...",
+    "subline": {
+      "origin_runtime_named": "Lokale Laufzeitumgebung · {{name}}",
+      "origin_runtime_provider": "Lokale Laufzeitumgebung · {{provider}}",
+      "origin_runtime_unknown": "Lokale Laufzeitumgebung",
+      "origin_clawhub": "Importiert · ClawHub",
+      "origin_skills_sh": "Importiert · Skills.sh",
+      "origin_github": "Importiert · GitHub",
+      "origin_workspace": "Manuell erstellt"
+    },
+    "conflict_banner": {
+      "title": "Jemand anderes hat diesen Skill aktualisiert",
+      "body": "Deine Änderungen bleiben erhalten. Wähle Verwerfen, um die anderen Änderungen zu übernehmen, oder Speichern, um sie zu überschreiben."
+    },
+    "save_bar": {
+      "changed_summary": "Geändert: {{parts}}",
+      "changed_files_one": "{{count}} Datei",
+      "changed_files_other": "{{count}} Dateien",
+      "discard": "Verwerfen",
+      "save": "Änderungen speichern",
+      "saving": "Wird gespeichert..."
+    },
+    "not_found": {
+      "title": "Skill nicht gefunden",
+      "fallback": "Dieser Skill wurde möglicherweise gelöscht oder du hast keinen Zugriff mehr.",
+      "back": "Zurück zu Skills"
+    },
+    "toast_saved": "Skill gespeichert",
+    "toast_save_failed": "Skill konnte nicht gespeichert werden",
+    "toast_saved_version": "Als v{{version}} gespeichert",
+    "toast_view_history": "Verlauf anzeigen",
+    "toast_deleted": "Skill gelöscht",
+    "toast_delete_failed": "Skill konnte nicht gelöscht werden",
+    "refresh": {
+      "source_github": "GitHub",
+      "source_skills_sh": "Skills.sh",
+      "source_clawhub": "ClawHub",
+      "toast_success": "Skill von {{source}} aktualisiert",
+      "toast_failed": "Skill konnte nicht aktualisiert werden",
+      "dialog": {
+        "title": "Aus Quelle aktualisieren?",
+        "description": "„{{name}}“ wird erneut von {{source}} heruntergeladen. Name, Beschreibung, SKILL.md und Dateien werden durch die aktuelle Version ersetzt.",
+        "warning": "Lokale Änderungen an diesem Skill werden überschrieben. Agentenzuweisungen, Labels und Ersteller bleiben erhalten.",
+        "cancel": "Abbrechen",
+        "confirm": "Aktualisieren",
+        "refreshing": "Wird aktualisiert..."
+      }
+    },
+    "delete_dialog": {
+      "title": "Skill löschen?",
+      "description_with_agents_one": "„{{name}}“ wird endgültig gelöscht und von {{count}} Agenten entfernt, der den Skill derzeit verwendet.",
+      "description_with_agents_other": "„{{name}}“ wird endgültig gelöscht und von {{count}} Agenten entfernt, die den Skill derzeit verwenden.",
+      "description_no_agents": "„{{name}}“ wird endgültig gelöscht und von allen Agenten entfernt.",
+      "warning": "Diese Aktion kann nicht rückgängig gemacht werden.",
+      "cancel": "Abbrechen",
+      "confirm": "Endgültig löschen",
+      "deleting": "Wird gelöscht..."
+    },
+    "add_file": {
+      "placeholder": "templates/review.md",
+      "add": "Hinzufügen",
+      "cancel": "Abbrechen",
+      "errors": {
+        "empty": "Der Pfad darf nicht leer sein.",
+        "absolute": "Absolute Pfade sind nicht zulässig.",
+        "double_dot": "Pfade dürfen kein „..“ enthalten.",
+        "reserved": "SKILL.md ist für die Hauptdatei reserviert.",
+        "exists": "Unter diesem Pfad existiert bereits eine Datei.",
+        "is_directory": "Ein Ordner mit diesem Namen existiert bereits",
+        "under_file": "An dieser Stelle existiert bereits eine Datei"
+      }
+    },
+    "header": {
+      "files_one": "{{count}} Datei",
+      "files_other": "{{count}} Dateien"
+    },
+    "overview": {
+      "properties": "Eigenschaften",
+      "name": "Name",
+      "description": "Beschreibung",
+      "description_hint": "Agenten entscheiden anhand dieser Beschreibung, wann sie den Skill laden.",
+      "labels": "Labels",
+      "used_by_empty": "Noch keinem Agenten zugewiesen. Öffne den Tab Skills eines Agenten, um ihn zuzuweisen.",
+      "permissions_owner": "Du kannst diesen Skill bearbeiten und löschen. Änderungen werden bei der nächsten Ausführung des Agenten wirksam.",
+      "permissions_locked_creator": "Nur der Ersteller ({{name}}) oder ein Administrator des Arbeitsbereichs kann diesen Skill bearbeiten.",
+      "permissions_locked": "Nur der Ersteller oder ein Administrator des Arbeitsbereichs kann diesen Skill bearbeiten.",
+      "character_count_one": "{{count}} Zeichen",
+      "character_count_other": "{{count}} Zeichen"
+    },
+    "files": {
+      "list_aria": "Skill-Dateien",
+      "main": "Hauptdatei",
+      "supporting_one": "{{count}} Zusatzdatei",
+      "supporting_other": "{{count}} Zusatzdateien",
+      "supporting_empty": "Keine Zusatzdateien.",
+      "add_file": "Neue Datei",
+      "mode_aria": "Dateiansicht",
+      "mode_preview": "Vorschau",
+      "mode_edit": "Bearbeiten",
+      "mode_raw": "Klartext"
+    },
+    "versions": {
+      "list_aria": "Skill-Versionen",
+      "version_label": "v{{version}}",
+      "current": "Aktuell",
+      "unknown_author": "Unbekannt",
+      "empty": "Noch keine Versionen. Bei der nächsten Änderung dieses Skills wird sein aktueller Inhalt als erste Version gespeichert.",
+      "load_failed": "Versionen konnten nicht geladen werden.",
+      "restore": "Wiederherstellen",
+      "toast_restored": "v{{version}} wiederhergestellt",
+      "toast_restore_failed": "Version konnte nicht wiederhergestellt werden",
+      "source": {
+        "baseline": "Früherer Inhalt",
+        "create": "Erstellt",
+        "update": "Bearbeitet",
+        "import": "Importiert",
+        "refresh": "Aus Quelle aktualisiert",
+        "restore": "Aus v{{version}} wiederhergestellt"
+      },
+      "dialog": {
+        "title": "v{{version}} wiederherstellen?",
+        "description": "Der Inhalt von v{{version}} wird als neue Version gespeichert. Agenten verwenden sie ab ihrer nächsten Ausführung. Neuere Versionen bleiben im Verlauf erhalten.",
+        "unsaved_warning": "Deine ungespeicherten Änderungen werden verworfen.",
+        "cancel": "Abbrechen",
+        "confirm": "Wiederherstellen",
+        "restoring": "Wird wiederhergestellt..."
+      }
+    },
+    "sections": {
+      "content": "Inhalt",
+      "files": "Dateien",
+      "edit": "Bearbeiten",
+      "open": "Öffnen",
+      "add": "Hinzufügen",
+      "history": "Verlauf"
+    },
+    "menu": {
+      "copy_link": "Link kopieren",
+      "link_copied": "Link kopiert",
+      "delete": "Skill löschen",
+      "version_history": "Versionsverlauf"
+    },
+    "panel": {
+      "add_description": "Beschreibung hinzufügen",
+      "version": "Version",
+      "no_versions": "Noch keine Versionen"
+    }
+  },
+  "create": {
+    "close": "Schließen",
+    "close_aria": "Schließen",
+    "method": {
+      "manual": {
+        "title": "Manuell erstellen",
+        "desc": "Mit einer leeren SKILL.md beginnen."
+      },
+      "local": {
+        "title": "Lokal importieren",
+        "desc": "Wähle einen Ordner mit SKILL.md oder ein .skill- / .zip-Archiv."
+      },
+      "url": {
+        "title": "Von URL importieren",
+        "desc": "Einen veröffentlichten Skill über seine URL abrufen."
+      },
+      "runtime": {
+        "title": "Aus Laufzeitumgebung kopieren",
+        "desc": "Einen auf deiner lokalen Laufzeitumgebung installierten Skill übernehmen."
+      }
+    },
+    "manual": {
+      "name_label": "Name",
+      "name_placeholder": "z. B. review-helper",
+      "name_hint": "Muss innerhalb des Arbeitsbereichs eindeutig sein.",
+      "description_label": "Beschreibung",
+      "description_placeholder": "Beschreibe in einem Satz, wann dieser Skill einem Agenten zugewiesen werden soll.",
+      "name_conflict_hint": " Versuche einen anderen Namen und sende erneut ab.",
+      "fallback_error": "Skill konnte nicht erstellt werden",
+      "cancel": "Abbrechen",
+      "submit": "Skill erstellen",
+      "submitting": "Wird erstellt...",
+      "toast_created": "Skill erstellt"
+    },
+    "local": {
+      "choose_folder": "Ordner auswählen",
+      "choose_archive": ".skill / .zip auswählen",
+      "files_one": "{{count}} Datei",
+      "files_other": "{{count}} Dateien",
+      "missing_skill_md": "Dieser Ordner ist kein Skill — er enthält keine SKILL.md.",
+      "too_large": "Dieser Skill ist zu groß für den Import.",
+      "empty": "Der Ordner ist leer.",
+      "too_many_files": "Dieser Skill enthält zu viele Dateien für den Import.",
+      "name_conflict_hint": " Der Name des importierten Skills existiert bereits — lösche den vorhandenen Skill, bevor du es erneut versuchst.",
+      "fallback_error": "Import fehlgeschlagen",
+      "cancel": "Abbrechen",
+      "import": "Importieren",
+      "importing": "Wird importiert...",
+      "toast_imported": "Skill importiert",
+      "select_all": "Alle auswählen",
+      "import_count": "{{count}} importieren",
+      "done": "Fertig",
+      "stop": "Nach dem aktuellen Import stoppen",
+      "unreadable": "Dieser Skill konnte nicht gelesen werden. Wähle den Ordner erneut aus.",
+      "uncertain": "Das Ergebnis ist unklar. Prüfe die aktualisierte Skill-Liste, bevor du es erneut versuchst. Bereits vorhandene Namen bleiben gesperrt; prüfe sie in der Liste.",
+      "check_results": "Ergebnisse prüfen",
+      "retry_ready": "Nicht in der aktualisierten Liste gefunden. Du kannst diesen Eintrag erneut versuchen.",
+      "uncertain_manual": "Das Ergebnis ist unklar und der Skill-Name im Archiv ist unbekannt. Prüfe die Skill-Liste manuell, bevor du dieses Archiv erneut importierst.",
+      "check_failed": "Die Skill-Liste konnte nicht überprüft werden. Importe mit unklarem Ergebnis bleiben gesperrt. Versuche die Prüfung erneut oder prüfe die Liste manuell.",
+      "workspace_changed": "Der Arbeitsbereich wurde gewechselt. Die verbleibenden Importe wurden gestoppt. Schließe diesen Dialog und öffne ihn im gewünschten Arbeitsbereich erneut.",
+      "summary": "Importiert: {{success}} · Fehlgeschlagen oder unklar: {{failed}}"
+    },
+    "url": {
+      "url_label": "Skill-URL",
+      "supported_sources": "Unterstützte Quellen",
+      "import": "Importieren",
+      "importing": "Wird importiert...",
+      "importing_clawhub": "Wird von ClawHub importiert...",
+      "importing_skills_sh": "Wird von Skills.sh importiert...",
+      "importing_github": "Wird von GitHub importiert...",
+      "name_conflict_hint": " Der Name des importierten Skills existiert bereits — lösche den vorhandenen Skill, bevor du es erneut versuchst.",
+      "fallback_error": "Import fehlgeschlagen",
+      "cancel": "Abbrechen",
+      "toast_imported": "Skill importiert"
+    }
+  },
+  "runtime_import": {
+    "runtime_label": "Laufzeitumgebung",
+    "runtime_placeholder": "Lokale Laufzeitumgebung auswählen",
+    "no_local_runtimes_title": "Keine lokalen Laufzeitumgebungen verfügbar",
+    "no_local_runtimes_hint": "Verbinde eine lokale Laufzeitumgebung, um ihre lokalen Skills zu durchsuchen und zu importieren.",
+    "choose_runtime": "Wähle eine Laufzeitumgebung, um fortzufahren",
+    "must_be_online": "Die Laufzeitumgebung muss online sein, um lokale Skills zu durchsuchen.",
+    "load_failed": "Lokale Skills der Laufzeitumgebung konnten nicht geladen werden",
+    "not_supported": "Dieser Anbieter von Laufzeitumgebungen stellt noch keine Liste lokaler Skills bereit.",
+    "no_skills_title": "Keine lokalen Skills gefunden",
+    "search_placeholder": "Lokale Skills suchen",
+    "no_search_results_hint": "Keine lokalen Skills für „{{query}}“ gefunden.",
+    "ignored_files_hint": "Symbolische Links, unlesbare oder übergroße Dateien und sehr große Pakete werden beim Import ignoriert.",
+    "ready": "Bereit zum Import",
+    "into_workspace": "in diesen Arbeitsbereich.",
+    "select_skill": "Wähle einen Skill, um fortzufahren.",
+    "import_button": "In Arbeitsbereich importieren",
+    "importing": "Wird importiert...",
+    "skill_files_one": "{{count}} Datei",
+    "skill_files_other": "{{count}} Dateien",
+    "skill_name_label": "Skill-Name im Arbeitsbereich",
+    "skill_description_label": "Beschreibung",
+    "skill_description_placeholder": "Optional — beschreibe, wann ein Agent diesen Skill verwenden soll.",
+    "toast_imported": "Skill importiert",
+    "toast_import_failed": "Skill konnte nicht importiert werden",
+    "select_all": "Alle auswählen ({{count}})",
+    "bulk_progress": "{{completed}} / {{total}} werden importiert...",
+    "bulk_cancel_button": "Abbrechen",
+    "bulk_complete_hint": "Import abgeschlossen.",
+    "bulk_cancelled_hint": "Import abgebrochen.",
+    "bulk_done_button": "Fertig",
+    "bulk_summary_created": "Erstellt",
+    "bulk_summary_updated": "Aktualisiert",
+    "bulk_summary_conflicts": "Konflikte",
+    "bulk_summary_skipped": "Übersprungen",
+    "bulk_summary_failed": "Fehlgeschlagen",
+    "conflict_single_title": "Ein Skill mit diesem Namen existiert bereits",
+    "conflict_hint": "Wähle, ob du den vorhandenen Skill im Arbeitsbereich überschreiben, unter einem neuen Namen importieren oder überspringen möchtest.",
+    "conflict_locked_creator": "Dieser Skill wurde von {{creator}} erstellt. Nur der Ersteller kann ihn durch einen lokalen Import überschreiben. Bearbeite ihn auf der Detailseite des Skills, wenn du ihn ändern möchtest.",
+    "conflict_locked": "Nur der Ersteller kann diesen Skill durch einen lokalen Import überschreiben. Bearbeite ihn auf der Detailseite des Skills, wenn du ihn ändern möchtest.",
+    "conflict_overwrite": "Überschreiben",
+    "conflict_rename": "Umbenennen",
+    "conflict_skip": "Überspringen",
+    "conflict_cancel": "Abbrechen",
+    "conflict_overwrite_all": "Alle überschreiben",
+    "conflict_skip_all": "Alle überspringen",
+    "conflict_rename_label": "Neuer Skill-Name",
+    "conflict_apply_button": "Entscheidungen anwenden",
+    "conflict_missing_resolution": "Wähle, wie dieser Konflikt gelöst werden soll.",
+    "conflict_name_still_exists": "Dieser Name existiert bereits. Wähle einen anderen Namen oder überspringe den Eintrag.",
+    "bulk_ready_one": "{{count}} Skill ausgewählt",
+    "bulk_ready_other": "{{count}} Skills ausgewählt",
+    "bulk_import_button_one": "{{count}} Skill importieren",
+    "bulk_import_button_other": "{{count}} Skills importieren",
+    "conflict_bulk_title_one": "Für {{count}} Skill ist eine Entscheidung erforderlich",
+    "conflict_bulk_title_other": "Für {{count}} Skills ist eine Entscheidung erforderlich",
+    "conflict_footer_one": "{{count}} Konfliktentscheidung ausstehend.",
+    "conflict_footer_other": "{{count}} Konfliktentscheidungen ausstehend."
+  },
+  "file_tree": {
+    "no_files": "Keine Dateien",
+    "actions": {
+      "label": "Aktionen für {{path}}",
+      "edit": "Bearbeiten",
+      "rename": "Umbenennen",
+      "delete": "Löschen"
+    }
+  },
+  "file_viewer": {
+    "no_content": "*Noch kein Inhalt*",
+    "markdown_placeholder": "Markdown-Inhalt schreiben...",
+    "raw_placeholder": "Dateiinhalt...",
+    "raw_aria": "Klartextinhalt von {{path}}"
+  },
+  "intro": {
+    "title": "Die Arbeitsweise deines Teams als Skills festhalten",
+    "description": "Ein Skill ist eine wiederverwendbare Sammlung von Anweisungen (SKILL.md). Füge ihn einmal zum Arbeitsbereich hinzu und weise ihn einem Agenten zu. Der Agent befolgt diese Anweisungen.",
+    "slides": {
+      "methods": {
+        "title": "Vier Wege, einen Skill hinzuzufügen",
+        "description": "Beginne mit einer leeren SKILL.md oder importiere einen vorhandenen Skill aus einem lokalen Ordner, einer URL oder einer Laufzeitumgebung."
+      },
+      "assign": {
+        "title": "Agenten zuweisen",
+        "description": "Ein Skill kann vielen Agenten dienen. Bearbeite ihn an einer Stelle, und jeder Agent, der ihn verwendet, erhält die Änderung."
+      },
+      "share": {
+        "title": "Im gesamten Arbeitsbereich geteilt",
+        "description": "Skills auf einer lokalen Laufzeitumgebung bleiben privat, bis du sie hierher kopierst. Danach kann jeder Agent sie verwenden."
+      }
+    },
+    "art": {
+      "skill_summary": "Führe zuerst die Tests aus und prüfe dann Barrierefreiheit und Leistung.",
+      "add_to_agent": "Zu Agent hinzufügen",
+      "local_skills": "Lokale Skills",
+      "private": "Privat",
+      "workspace_shared": "Arbeitsbereich",
+      "all_agents": "Jeder Agent kann ihn verwenden",
+      "role_reviewer": "Reviewer",
+      "role_fullstack": "Full Stack",
+      "copy_to_workspace": "In Arbeitsbereich kopieren"
+    }
+  }
+}

@@ -22,6 +22,7 @@ function matchSupportedLocale(raw: string): SupportedLocale {
   if (lang === "es") return "es";
   if (lang === "ru") return "ru";
   if (lang === "pt") return "pt-BR";
+  if (lang === "de") return "de";
   return "en";
 }
 
@@ -66,6 +67,15 @@ export const DESKTOP_EMERGENCY_COPY: Record<
     configDescriptionAfter: string;
   }
 > = {
+  de: {
+    crashTitle: "Etwas ist schiefgelaufen",
+    crashDescription: "Multica konnte die Oberfläche aufgrund eines unerwarteten Fehlers nicht weiter anzeigen. Neu laden hilft normalerweise. Deine Arbeit ist auf dem Server gespeichert.",
+    crashFallbackError: "Ein unerwarteter Fehler ist aufgetreten.",
+    reload: "Neu laden",
+    configTitle: "Fehler in der Desktopkonfiguration",
+    configDescriptionBefore: "Multica konnte ",
+    configDescriptionAfter: " nicht laden. Korrigiere oder entferne die Datei und starte die App neu.",
+  },
   en: {
     crashTitle: "Something went wrong",
     crashDescription:

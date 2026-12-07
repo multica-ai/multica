@@ -140,6 +140,18 @@ const RELOAD_PROMPT_COPY: Record<
     diagnosticsHeading: string;
   }
 > = {
+  de: {
+    reload: "Neu laden",
+    dismiss: "Schließen",
+    title: "Multica muss neu geladen werden",
+    gone: "Das Desktopfenster wurde unerwartet beendet.",
+    preload: "Das Desktopfenster konnte nicht vollständig gestartet werden.",
+    unresponsive: "Das Desktopfenster reagiert seit einigen Sekunden nicht mehr.",
+    guidanceRefresh: "Klicke auf Neu laden, um das Fenster zu aktualisieren und Multica weiter zu nutzen.",
+    guidanceReport: "Falls das erneut passiert, teile uns bitte mit, was du unmittelbar davor getan hast und ob Neu laden das Fenster wiederhergestellt hat.",
+    guidanceMacSample: "Bei macOS hilft uns eine Prozessanalyse von Multica Helper (Renderer) aus der Aktivitätsanzeige, die Ursache zu finden.",
+    diagnosticsHeading: "Diagnosedetails:",
+  },
   en: {
     reload: "Reload",
     dismiss: "Dismiss",

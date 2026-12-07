@@ -1,0 +1,28 @@
+{
+  "page": {
+    "breadcrumb": "Meine Aufgaben",
+    "workspace_fallback": "Arbeitsbereich",
+    "empty_title": "Noch keine Aufgaben",
+    "empty_description": "Hier erscheinen Aufgaben, die dir zugewiesen sind, von dir erstellt wurden oder deine Agenten und Agententeams betreffen."
+  },
+  "header": {
+    "scope": {
+      "all_label": "Alle",
+      "agents_description": "Aufgaben meiner Agenten und Agententeams"
+    },
+    "issue_count_one": "{{count}} Aufgabe",
+    "issue_count_other": "{{count}} Aufgaben",
+    "grouping": "Gruppierung",
+    "group_status": "Status",
+    "group_assignee": "Zuständig",
+    "ordering": "Sortierung",
+    "ascending": "Aufsteigend",
+    "descending": "Absteigend",
+    "view_board": "Board-Ansicht",
+    "view_label": "Ansicht",
+    "sort_manual": "Manuell"
+  },
+  "errors": {
+    "move_failed": "Aufgabe konnte nicht verschoben werden"
+  }
+}

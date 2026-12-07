@@ -1,0 +1,321 @@
+{
+  "page": {
+    "title": "Chat",
+    "no_agent_title": "Noch kein Agent zum Chatten vorhanden",
+    "no_agent_description": "Erstelle einen Agenten. Besprich dann hier dein Anliegen und lass ihn daraus Aufgaben erstellen.",
+    "no_agent_action": "Neuer Agent",
+    "select_prompt": "Wähle einen Chat oder starte mit + einen neuen",
+    "agent_link_no_access": "Du hast keinen Zugriff auf den Chat mit diesem Agenten."
+  },
+  "fab": {
+    "running": "Multica arbeitet...",
+    "unread_one": "{{count}} ungelesener Chat",
+    "unread_other": "{{count}} ungelesene Chats",
+    "default": "Multica fragen"
+  },
+  "bar": {
+    "history": "Chatverlauf",
+    "history_group": {
+      "today": "Heute",
+      "week": "Letzte 7 Tage",
+      "older": "Älter"
+    },
+    "close_chip": "{{title}} schließen",
+    "all_chats": "Alle Chats",
+    "more_one": "{{count}} weiterer Chat",
+    "more_other": "{{count}} weitere Chats"
+  },
+  "input": {
+    "page_context_add": "Diese Seite als Kontext hinzufügen",
+    "page_context_remove": "Seitenkontext entfernen",
+    "placeholder_no_agent": "Erstelle einen Agenten, um zu chatten",
+    "placeholder_archived": "Dieser Chat ist archiviert",
+    "placeholder_archived_agent": "Dieser Agent wurde archiviert",
+    "placeholder_runtime_required": "Verknüpfe eine Laufzeitumgebung, um fortzufahren",
+    "placeholder_access_revoked": "Du darfst diesen Agenten nicht mehr ausführen",
+    "placeholder_named": "Nachricht an {{name}}...",
+    "placeholder_default": "Nachricht schreiben...",
+    "send_tooltip": "Senden",
+    "stop_tooltip": "Stoppen",
+    "send_failed_toast": "Nachricht konnte nicht gesendet werden",
+    "send_blocked_toast": "Nachricht nicht gesendet — du darfst diesen Agenten nicht mehr verwenden",
+    "runtime_required_toast": "Nachricht nicht gesendet — verknüpfe zuerst eine Laufzeitumgebung mit diesem Agenten",
+    "runtime_access_denied_toast": "Die private Laufzeitumgebung dieses Agenten ist nicht zugänglich. Mache sie öffentlich oder verknüpfe den Agenten mit einer zugänglichen Laufzeitumgebung.",
+    "attachment_bind_failed_toast": "Nachricht gesendet, aber Dateien wurden nicht angehängt. Versuche es gleich noch einmal.",
+    "add_tooltip": "Hinzufügen",
+    "upload_file": "Bilder oder Dateien",
+    "project_context": "Projektkontext",
+    "change_project_context": "Projektkontext ändern",
+    "remove_project_context": "Projektkontext entfernen",
+    "no_projects": "Noch keine Projekte",
+    "project_context_unsupported": "Die Projektbeschreibung wird nicht berücksichtigt — der Daemon dieses Agenten muss aktualisiert werden"
+  },
+  "queue": {
+    "title_one": "{{count}} Nachricht in der Warteschlange",
+    "title_other": "{{count}} Nachrichten in der Warteschlange",
+    "clear": "Alle entfernen",
+    "steer": "Jetzt senden (stoppt die aktuelle Antwort)",
+    "steer_unavailable": "Verfügbar, sobald die aktuelle Antwort beginnt",
+    "steer_no_permission": "Du darfst diesen Agenten nicht mehr ausführen",
+    "steer_unavailable_toast": "Jetzt senden ist nicht verfügbar. Die Warteschlange wird aktualisiert.",
+    "edit": "Wartende Nachricht bearbeiten",
+    "remove": "Wartende Nachricht entfernen",
+    "more": "Weitere Aktionen für die Warteschlange",
+    "fallback": "Wartende Nachricht",
+    "action_failed_toast": "Die wartende Nachricht konnte nicht aktualisiert werden"
+  },
+  "message_list": {
+    "jump_to_latest": "Zur neuesten Nachricht",
+    "new_reply": "Neue Antwort",
+    "show_details": "Details anzeigen",
+    "replied_in": "Geantwortet in {{elapsed}}",
+    "failed_after": "Fehlgeschlagen nach {{elapsed}}",
+    "finished_in": "Abgeschlossen in {{elapsed}}",
+    "no_response": "Der Agent hat diesen Schritt ohne Textantwort abgeschlossen.",
+    "failure": {
+      "agent_error": "Beim Agenten ist ein Fehler aufgetreten. Er konnte seine Antwort nicht abschließen. Versuche es erneut.",
+      "timeout": "Der Agent hat zu lange gebraucht und vor dem Abschluss angehalten. Versuche es erneut oder teile deine Anfrage in kleinere Schritte auf.",
+      "codex_semantic_inactivity": "Der Agent wurde inaktiv und hat vor dem Abschluss angehalten. Versuche es erneut.",
+      "runtime_offline": "Der Agent ist gerade offline und konnte daher nicht antworten. Versuche es erneut, sobald er wieder online ist.",
+      "runtime_access_denied": "Die private Laufzeitumgebung dieses Agenten ist nicht zugänglich. Mache sie öffentlich oder verknüpfe den Agenten mit einer zugänglichen Laufzeitumgebung.",
+      "runtime_recovery": "Der Agent wurde neu gestartet, bevor er fertig war. Versuche es erneut.",
+      "runtime_access_revoked": "Der Zugriff auf die Laufzeitumgebung wurde entzogen. Verknüpfe den Agenten mit einer zugänglichen Laufzeitumgebung, bevor du eine weitere Ausführung startest.",
+      "manual": "Diese Antwort wurde abgebrochen.",
+      "skill_bundle_unavailable": "Die Skills des Agenten konnten nicht heruntergeladen werden, daher wurde er nicht gestartet. Meist liegt das an der Verbindung — versuche es erneut.",
+      "runtime_cli_timeout": "Die lokale OpenClaw-CLI hat vor ihrer Antwort das Zeitlimit überschritten. Prüfe deine lokale OpenClaw-CLI-Konfiguration oder erhöhe MULTICA_OPENCLAW_CLI_TIMEOUT, bevor du es erneut versuchst.",
+      "environment_prepare_failed": "Der Rechner des Agenten konnte diese Ausführung nicht vorbereiten, daher wurde sie nicht gestartet. Der Fehler unten zeigt die Ursache — oft fehlt Speicherplatz oder eine Berechtigung, ein Ordner wird noch verwendet oder eine lokale Konfiguration konnte nicht gelesen werden. Der Agent und der Modellanbieter sind nicht die Ursache.",
+      "local_directory_missing": "Der mit diesem Projekt verknüpfte lokale Ordner existiert auf dem Rechner des Agenten nicht mehr, daher wurde die Ausführung nicht gestartet. Stelle den Ordner wieder her und versuche es erneut. Um einen anderen Ordner zu verwenden, öffne das Projekt in der Desktop-App auf diesem Rechner, entferne den alten Ordner aus den Ressourcen und füge den neuen über Hinzufügen → Lokaler Ordner... hinzu — im Browser lassen sich keine Ordner auswählen.",
+      "provider_network": "Die Verbindung zum Modellanbieter wurde unterbrochen, bevor die Antwort fertig war. Prüfe deine Netzwerkverbindung und versuche es erneut.",
+      "provider_content_filter": "Der Inhaltsfilter des Modellanbieters hat diese Ausführung blockiert. Dieselbe Anfrage würde wahrscheinlich erneut blockiert. Formuliere sie um oder prüfe die Inhaltsfiltereinstellungen des Anbieters.",
+      "provider_auth_or_access": "Der Anbieter hat die Zugangsdaten oder den Zugriff dieses Agenten abgelehnt. Prüfe den API-Schlüssel oder das Konto — möglicherweise sind sie abgelaufen oder haben keinen Zugriff mehr.",
+      "provider_quota_limit": "Das Modellkonto des Agenten hat kein Guthaben mehr. Lade es auf oder wechsle das Konto und versuche es erneut.",
+      "provider_capacity_or_rate_limit": "Der Modellanbieter ist ausgelastet oder begrenzt die Anfragerate dieses Kontos. Versuche es gleich noch einmal.",
+      "context_overflow": "Dieser Chat ist für das Modell zu lang geworden. Starte einen neuen Chat, um fortzufahren.",
+      "runtime_missing_executable": "Die CLI des Agenten konnte auf diesem Rechner nicht ausgeführt werden. Prüfe, ob sie korrekt installiert und über PATH erreichbar ist, und versuche es erneut.",
+      "runtime_version_unsupported": "Die CLI des Agenten ist für diese Laufzeitumgebung zu alt. Aktualisiere sie und versuche es erneut.",
+      "fallback": "Etwas ist schiefgelaufen und der Agent konnte seine Antwort nicht abschließen. Versuche es erneut."
+    },
+    "tools_one": "{{count}} Werkzeug",
+    "tools_other": "{{count}} Werkzeuge",
+    "tool_result_named": "Ergebnis von {{tool}}: ",
+    "tool_result_unnamed": "Ergebnis: ",
+    "process_steps_one": "{{count}} Schritt",
+    "process_steps_other": "{{count}} Schritte",
+    "copy_action": "Kopieren",
+    "copied_toast": "Kopiert",
+    "copy_failed_toast": "Kopieren fehlgeschlagen",
+    "loading_older": "Ältere Nachrichten werden geladen...",
+    "quick_actions_heading": "Anschlussfragen",
+    "quick_actions_aria": "Vorgeschlagene Anschlussfragen",
+    "quick_actions_regenerate": "Neue Vorschläge erstellen",
+    "quick_actions_regenerate_failed": "Vorschläge konnten nicht aktualisiert werden. Versuche es erneut.",
+    "quick_actions_edit": "Bearbeiten",
+    "quick_actions_send": "Senden"
+  },
+  "session_history": {
+    "untitled": "Ohne Titel",
+    "time": {
+      "just_now": "gerade eben",
+      "minutes": "vor {{count}} Min.",
+      "hours": "vor {{count}} Std.",
+      "days": "vor {{count}} Tagen"
+    },
+    "row_delete_aria": "Chatsitzung löschen",
+    "row_rename_aria": "Chatsitzung umbenennen",
+    "row_stop_aria": "Aktuelle Ausführung stoppen",
+    "stop_action": "Stoppen",
+    "row_subtitle": {
+      "working": "In Arbeit",
+      "completed": "Abgeschlossen",
+      "new_reply": "Neue Antwort"
+    },
+    "stop_dialog": {
+      "title": "Diese Ausführung stoppen?",
+      "cancel": "Weiterlaufen lassen",
+      "confirm": "Ausführung stoppen",
+      "confirming": "Wird gestoppt..."
+    },
+    "delete_dialog": {
+      "title": "Chat löschen",
+      "cancel": "Abbrechen",
+      "confirm": "Löschen",
+      "confirming": "Wird gelöscht..."
+    },
+    "row_actions_aria": "Chataktionen"
+  },
+  "window": {
+    "new_chat_tooltip": "Neuer Chat",
+    "restore_tooltip": "Wiederherstellen",
+    "expand_tooltip": "Vergrößern",
+    "minimize_tooltip": "Minimieren",
+    "close_tooltip": "Schließen",
+    "another_running": "Ein anderer Chat läuft",
+    "another_unread": "Ein anderer Chat hat ungelesene Antworten",
+    "running": "Läuft",
+    "unread": "Ungelesen",
+    "no_previous": "Keine früheren Chats",
+    "untitled": "Neuer Chat",
+    "my_agents": "Meine Agenten",
+    "others": "Weitere",
+    "no_agents": "Keine Agenten",
+    "history_group": "Chatverlauf",
+    "agent_filter_placeholder": "Agenten suchen...",
+    "agent_needs_runtime": "Benötigt eine Laufzeitumgebung",
+    "agent_needs_runtime_hint": "Verknüpfe eine Laufzeitumgebung, bevor du mit diesem Agenten chattest"
+  },
+  "empty_state": {
+    "first_time_title": "Chatte mit deinen Agenten",
+    "first_time_actions": "Bitte um eine Zusammenfassung, plane deinen Tag oder delegiere eine kleine Aufgabe.",
+    "chat_with_named": "Mit {{name}} chatten"
+  },
+  "conversation_starters": {
+    "aria_label": "Gesprächseinstiege",
+    "capabilities": {
+      "label": "Wobei kannst du helfen?",
+      "prompt": "Wobei kannst du am besten helfen? Gib mir einen kurzen Überblick."
+    },
+    "first_task": {
+      "label": "Erste Aufgabe vorschlagen",
+      "prompt": "Schlage drei nützliche Aufgaben vor, die ich dir zuweisen könnte."
+    },
+    "recommend": {
+      "label": "Aktion empfehlen",
+      "prompt": "Schau dir an, was du über meinen Arbeitsbereich weißt, und empfiehl eine sinnvolle erste Aktion."
+    },
+    "uploading": "Warte, bis die Uploads abgeschlossen sind, bevor du einen Gesprächseinstieg verwendest.",
+    "draft_in_progress": "Sende oder lösche deinen Entwurf, bevor du einen Gesprächseinstieg verwendest."
+  },
+  "onboarding_cards": {
+    "aria_label": "Einstiegsmöglichkeiten",
+    "cta": "Starten",
+    "board": {
+      "title": "In wenigen Minuten zum Board",
+      "desc": "Nenne mir das Ziel — ich erstelle das Projekt, teile die Aufgaben auf und setze Prioritäten.",
+      "prompt": "Erstelle aus unseren aktuellen Zielen ein Projektboard"
+    },
+    "delegate": {
+      "title": "Gib mir zuerst eine Aufgabe",
+      "desc": "Zum Beispiel eine kurze Recherche — du bekommst die Ergebnisse als Aufgabe und Bericht.",
+      "prompt": "Nimm mir etwas ab: Recherchiere kurz zu einem Thema und schicke mir die Ergebnisse als Bericht"
+    },
+    "digest": {
+      "title": "Der Tagesüberblick schreibt sich selbst",
+      "desc": "Jeden Morgen eine Zusammenfassung der Fortschritte im Arbeitsbereich, direkt in deinen Posteingang.",
+      "prompt": "Richte eine tägliche Automatisierung ein, die jeden Morgen die Aktivitäten des Vortags im Arbeitsbereich zusammenfasst."
+    },
+    "digest_badge": "Täglich 9:00"
+  },
+  "no_agent_banner": "Du brauchst einen Agenten, um zu chatten.",
+  "archived_agent_banner": "{{name}} ist archiviert. Dieser Chat ist daher schreibgeschützt.",
+  "agent_access_revoked_banner": "Du darfst {{name}} nicht mehr ausführen — dieser Chat ist schreibgeschützt.",
+  "runtime_required_banner": {
+    "fallback_name": "Der Agent",
+    "message": "{{name}} benötigt eine Laufzeitumgebung, um antworten zu können.",
+    "action": "Laufzeitumgebung verknüpfen"
+  },
+  "offline_banner": {
+    "fallback_name": "Der Agent",
+    "unstable": "Die Verbindung von {{name}} ist instabil — Antworten können sich verzögern.",
+    "offline": "{{name}} ist offline — deine Nachricht wird zugestellt, sobald der Agent wieder online ist."
+  },
+  "status_pill": {
+    "stages": {
+      "offline": "Offline",
+      "reconnecting": "Verbindung wird wiederhergestellt",
+      "retrying": "Erneuter Versuch",
+      "queued": "In der Warteschlange",
+      "waiting_local_directory": "Wartet auf lokales Verzeichnis",
+      "waiting_local_directory_reason": "Wartet auf {{reason}}",
+      "starting_up": "Wird gestartet",
+      "thinking": "Denkt nach",
+      "typing": "Schreibt"
+    },
+    "tools": {
+      "running_command": "Führt einen Befehl aus",
+      "reading_files": "Liest Dateien",
+      "searching_code": "Durchsucht den Code",
+      "making_edits": "Nimmt Änderungen vor",
+      "searching_web": "Durchsucht das Web",
+      "fallback": "In Arbeit"
+    }
+  },
+  "list": {
+    "typing": "Schreibt...",
+    "failed": "Senden fehlgeschlagen",
+    "you_prefix": "Du: ",
+    "no_messages": "Noch keine Nachrichten",
+    "no_response_preview": "Keine Textantwort",
+    "add": "Hinzufügen",
+    "waiting": "Wartet auf Antwort",
+    "pin": "Anheften",
+    "unpin": "Lösen",
+    "pinned": "Angeheftet",
+    "archive": "Archivieren",
+    "unarchive": "Aus Archiv holen",
+    "archived_title": "Archiviert",
+    "row_actions_aria": "Chataktionen",
+    "wakeup_preview": "Hat sich zurückgemeldet",
+    "wakeup_active": "Wartet auf Rückmeldung"
+  },
+  "header": {
+    "agent_settings": "Agenteneinstellungen",
+    "rename": "Chat umbenennen",
+    "archive": "Chat archivieren",
+    "unarchive": "Chat aus Archiv holen",
+    "delete": "Chat löschen"
+  },
+  "wakeup": {
+    "panel_title": "Wiedervorlagen",
+    "panel_empty": "Keine Wiedervorlagen in diesem Chat",
+    "panel_ended": "Kürzlich beendet",
+    "strip_waiting": "Wartet: {{title}}",
+    "card": "Meldet sich zurück: {{title}}",
+    "ends": "endet {{relative}}",
+    "reminder_at": "Erinnerung {{relative}}",
+    "next_check": "nächste Prüfung {{relative}}",
+    "last_check": "Letzte Prüfung: {{note}}",
+    "cancel": "Wiedervorlage abbrechen",
+    "cancel_failed": "Wiedervorlage konnte nicht abgebrochen werden",
+    "retry": "Erneut versuchen",
+    "retry_failed": "Wiedervorlage konnte nicht erneut gestartet werden",
+    "change_timing": "Zeitplanung ändern",
+    "timing_interval": "Alle",
+    "timing_deadline": "Bis",
+    "timing_reminder": "Erinnern",
+    "timing_keep": "Unverändert",
+    "timing_custom": "Benutzerdefiniert",
+    "timing_check_limit": "Höchstens {{max}} Prüfungen",
+    "timing_failed": "Zeitplanung konnte nicht geändert werden",
+    "status": {
+      "active": "Wartet",
+      "fired": "Zurückgemeldet",
+      "expired": "Frist erreicht",
+      "cancelled": "Abgebrochen",
+      "failed": "Konnte nicht ausgeführt werden"
+    },
+    "report": {
+      "waiting": "Wartet auf Rückmeldung",
+      "running": "Meldet sich zurück...",
+      "failed": "Rückmeldung fehlgeschlagen"
+    },
+    "failure": {
+      "permission_revoked": "Die anfragende Person darf diesen Agenten nicht mehr ausführen",
+      "access_lost": "Das beobachtete Objekt wurde in ein privates Projekt verschoben",
+      "dispatch_failed": "Der Agent konnte nicht ausgeführt werden"
+    },
+    "kind": {
+      "condition": "Bei Eintritt",
+      "at": "Erinnerung",
+      "check": "Regelmäßige Prüfung"
+    },
+    "divider": {
+      "condition": "Rückmeldung · Ereignis eingetreten",
+      "at": "Rückmeldung · Erinnerung",
+      "check": "Rückmeldung · Prüfung",
+      "expired": "Rückmeldung · Frist erreicht",
+      "generic": "Rückmeldung"
+    },
+    "queue_label": "Wiedervorlage: {{title}}",
+    "queue_fallback": "Wiedervorlage"
+  }
+}

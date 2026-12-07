@@ -13,6 +13,17 @@ export interface DaemonErrorCopy {
 }
 
 const DAEMON_ERROR_COPY: Record<DialogLocale, DaemonErrorCopy> = {
+  de: {
+    updateInProgress: "Ein Update wird installiert. Versuche es gleich noch einmal.",
+    appQuitting: "Die Anwendung wird beendet.",
+    cliNotInstalled: "Die Multica CLI ist nicht installiert.",
+    waitingServiceAddress: "Warten auf die Dienstadresse.",
+    recoverySuperseded: "Die Wiederherstellung des Daemons wurde durch einen neueren Vorgang ersetzt.",
+    logFileNotFound: "Die Protokolldatei wurde noch nicht gefunden.",
+    cliNotAvailable: "Die Multica CLI ist nicht verfügbar.",
+    couldNotStopDaemon: "Der Daemon konnte nicht gestoppt werden.",
+    failedToRestartDaemon: "Der Daemon konnte nicht neu gestartet werden.",
+  },
   en: {
     updateInProgress: "An update is being installed. Try again shortly.",
     appQuitting: "Application is quitting.",

@@ -65,6 +65,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Write docs with your team and agents",
             body: "Click Docs in the app rail to keep notes, decisions, and runbooks. Select text and choose Comment to discuss it, and @-mention an agent there to hand it the edit.",
           },
+          de: {
+            title: "Dokumente mit deinem Team und Agenten schreiben",
+            body: "Klicke in der App-Leiste auf Dokumente, um Notizen, Entscheidungen und Anleitungen festzuhalten. Markiere Text und wähle Kommentieren, um ihn zu besprechen. Erwähne dort einen Agenten mit @, um ihm die Bearbeitung zu übertragen.",
+          },
           "zh-Hans": {
             title: "和团队、智能体一起写文档",
             body: "点击应用侧栏的「知识库」，记录笔记、决策和操作手册。选中文字后点「评论」即可讨论，在评论里 @ 智能体就能让它来改。",
@@ -114,6 +118,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Let an issue wait for others",
             body: "In an issue's menu, choose Relations → Wait for another task, or add one under Relations in its sidebar. When those issues end, an agent assignee starts on its own and a person is notified.",
           },
+          de: {
+            title: "Eine Aufgabe auf andere warten lassen",
+            body: "Wähle im Aufgabenmenü Beziehungen → Auf eine andere Aufgabe warten oder füge die Beziehung in der Seitenleiste hinzu. Sobald diese Aufgaben beendet sind, startet ein zugewiesener Agent automatisch; eine zugewiesene Person wird benachrichtigt.",
+          },
           "zh-Hans": {
             title: "让任务等其他任务完成再开始",
             body: "在任务菜单中选择「关系 → 等待其他任务」，或在侧栏的「关系」里添加。这些任务结束后，负责的智能体会自动开始，负责的成员会收到通知。",
@@ -157,6 +165,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Let squad members hand off directly",
             body: "If you manage a squad, open it and set Collaboration to Members hand off directly. Members then pass the issue to each other, and the leader steps in only when a limit is reached or a run fails.",
           },
+          de: {
+            title: "Mitglieder eines Agententeams direkt übergeben lassen",
+            body: "Öffne ein Agententeam, das du verwaltest, und wähle unter Zusammenarbeit die direkte Übergabe zwischen Mitgliedern. Die Mitglieder geben die Aufgabe dann untereinander weiter. Die Leitung greift nur ein, wenn ein Limit erreicht wird oder eine Ausführung fehlschlägt.",
+          },
           "zh-Hans": {
             title: "让小队成员直接交接",
             body: "如果你管理一个小队，打开它，把「协作方式」设为「成员直接交接」。成员之间会直接传递任务，只有达到上限或运行失败时才交回队长。",
@@ -199,6 +211,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Change when a wakeup checks back",
             body: "In a chat, open Wakeups from the strip above the message box or the alarm clock in the header, then click the clock beside a wakeup to change its timing.",
+          },
+          de: {
+            title: "Den Zeitpunkt einer Wiedervorlage ändern",
+            body: "Öffne im Chat die Wiedervorlagen über die Leiste über dem Nachrichtenfeld oder das Weckersymbol in der Kopfzeile. Klicke neben einer Wiedervorlage auf die Uhr, um ihren Zeitpunkt zu ändern.",
           },
           "zh-Hans": {
             title: "修改唤醒的时间",
@@ -249,6 +265,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Pick your usual agent in one keystroke",
             body: "When you create an issue with an agent, your three most-used agents and squads sit next to Created by. Click one or press Alt/Option+1–3 to switch, or click the arrow beside them to search them all.",
           },
+          de: {
+            title: "Deinen häufigsten Agenten per Tastendruck wählen",
+            body: "Wenn du eine Aufgabe mit einem Agenten erstellst, erscheinen deine drei meistgenutzten Agenten und Agententeams neben Erstellt von. Klicke auf einen Eintrag oder drücke Alt/Option+1–3 zum Wechseln. Über den Pfeil daneben kannst du alle durchsuchen.",
+          },
           "zh-Hans": {
             title: "一键切换常用智能体",
             body: "通过智能体创建任务时，「创建者」旁会列出你最常用的三个智能体或小队。点击或按 Alt/Option+1–3 即可切换，点旁边的箭头可以搜索全部。",
@@ -292,6 +312,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Keep squad handoffs out of your Inbox",
             body: "In Settings → Notifications, turn off Include squad handoffs under Comments to stop the comments a squad's leader and agents pass work with. @mentions of you and runs that need attention still arrive.",
           },
+          de: {
+            title: "Übergaben von Agententeams im Posteingang ausblenden",
+            body: "Deaktiviere unter Einstellungen → Benachrichtigungen → Kommentare die Übergaben von Agententeams. Dann erhältst du keine Kommentare mehr, mit denen Leitung und Agenten Aufgaben weitergeben. @Erwähnungen und Ausführungen, die Aufmerksamkeit benötigen, kommen weiterhin an.",
+          },
           "zh-Hans": {
             title: "让小队内部交接不进收件箱",
             body: "在「设置 → 通知」的「评论」下关闭「包含小队内部交接」，小队队长和成员之间派活、回报的评论就不再通知你。@你的评论和需要关注的运行照常通知。",
@@ -334,6 +358,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "See usage by squad",
             body: "On Analytics, pick a squad in the Attribution filter to scope every chart to it, or group the leaderboard and errors by squad. Expand a squad to see what each member spent.",
+          },
+          de: {
+            title: "Nutzung nach Agententeam ansehen",
+            body: "Wähle unter Analysen im Filter Zuordnung ein Agententeam, um alle Diagramme darauf zu beschränken, oder gruppiere Rangliste und Fehler nach Agententeam. Klappe ein Agententeam auf, um die Kosten seiner Mitglieder zu sehen.",
           },
           "zh-Hans": {
             title: "按小队查看用量",
@@ -385,6 +413,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Triage the Inbox from the keyboard",
             body: "On the Inbox page, press J and K to move to the next or previous notification without archiving, and U to mark the open one unread. Right-click a notification in the Work panel's Inbox to mark it unread, archive, or delete it.",
           },
+          de: {
+            title: "Den Posteingang per Tastatur bearbeiten",
+            body: "Drücke im Posteingang J oder K, um ohne Archivieren zur nächsten oder vorherigen Benachrichtigung zu wechseln, und U, um die geöffnete als ungelesen zu markieren. Per Rechtsklick im Posteingang des Arbeitsbereich-Panels kannst du Benachrichtigungen als ungelesen markieren, archivieren oder löschen.",
+          },
           "zh-Hans": {
             title: "用键盘处理收件箱",
             body: "在收件箱页面按 J、K 切换到下一条或上一条通知，不会归档；按 U 把当前通知标为未读。在「工作」面板的收件箱里右键一条通知，可以标为未读、归档或删除。",
@@ -435,6 +467,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Handle every notification on the Inbox page",
             body: "Click a notification in the Work panel's Inbox and it opens on the Inbox page, with its actions in one bar. Switch between the Inbox, Snoozed, and Archived tabs at the top of the section; press E to archive and H to snooze.",
           },
+          de: {
+            title: "Alle Benachrichtigungen im Posteingang bearbeiten",
+            body: "Klicke im Arbeitsbereich-Panel auf eine Benachrichtigung. Sie öffnet sich auf der Posteingangsseite mit allen Aktionen in einer Leiste. Oben wechselst du zwischen Posteingang, Zurückgestellt und Archiviert. Drücke E zum Archivieren oder H zum Zurückstellen.",
+          },
           "zh-Hans": {
             title: "在收件箱页面处理所有通知",
             body: "在「工作」面板的收件箱里点一条通知，它会在收件箱页面打开，相关操作都在同一个操作栏里。分区顶部可切换「收件箱」「已延后」「已归档」三个页签；按 E 归档，按 H 延后。",
@@ -479,6 +515,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "See how a project is going",
             body: "Open a project: the Overview tab shows its description at full width, next to progress, a weekly trend, and the finish date the recent pace points to. The Activity tab lists what changed. Cancelled issues don't count toward progress.",
           },
+          de: {
+            title: "Den Fortschritt eines Projekts sehen",
+            body: "Öffne ein Projekt: Übersicht zeigt die Beschreibung in voller Breite, dazu Fortschritt, Wochentrend und das anhand des aktuellen Tempos geschätzte Abschlussdatum. Aktivität zeigt die Änderungen. Abgebrochene Aufgaben zählen nicht zum Fortschritt.",
+          },
           "zh-Hans": {
             title: "随时了解项目进展",
             body: "打开一个项目，「概览」页签会整宽显示项目说明，旁边是进度、每周趋势，以及按近期速度预计的完成日期。「活动」页签列出项目的变化。已取消的任务不计入进度。",
@@ -520,6 +560,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Preview HTML and Mermaid while you edit",
             body: "In an issue description you're editing, start a code block with ```html or ```mermaid and the preview renders in place. Click its title bar to add or rename the title, and press Enter on the selected block to edit the source.",
+          },
+          de: {
+            title: "HTML und Mermaid beim Bearbeiten als Vorschau sehen",
+            body: "Beginne beim Bearbeiten einer Aufgabenbeschreibung einen Codeblock mit ```html oder ```mermaid. Die Vorschau erscheint direkt im Text. Klicke auf seine Titelleiste, um den Titel zu ändern, oder drücke beim ausgewählten Block die Eingabetaste, um den Quelltext zu bearbeiten.",
           },
           "zh-Hans": {
             title: "编辑时直接预览 HTML 和 Mermaid",
@@ -571,6 +615,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Agents come back to report in chat",
             body: "Ask an agent in chat to tell you when an issue is done or a PR merges, and it reports back in the same conversation; it also follows up when it asks someone else for you. The strip above the message box shows what it's waiting for.",
           },
+          de: {
+            title: "Agenten melden sich im Chat zurück",
+            body: "Bitte einen Agenten im Chat, dich zu informieren, wenn eine Aufgabe fertig oder ein PR zusammengeführt ist. Er meldet sich in derselben Unterhaltung zurück, auch wenn er jemanden für dich um etwas gebeten hat. Die Leiste über dem Nachrichtenfeld zeigt, worauf er wartet.",
+          },
           "zh-Hans": {
             title: "智能体会回到聊天里汇报",
             body: "在聊天中让智能体在任务完成或 PR 合并时告诉你，它会回到同一个对话里汇报；替你找人要答复或评审时，它也会自动跟进。输入框上方的提示条会显示它正在等什么。",
@@ -614,6 +662,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Add to a reply while it's running",
             body: "While an agent replies in chat, keep typing and send: when the box says Add to current run, your message joins that reply without stopping it. With an attachment, among other cases, it says Start after this run and waits for the next turn.",
+          },
+          de: {
+            title: "Eine laufende Antwort ergänzen",
+            body: "Du kannst weiter schreiben und senden, während ein Agent antwortet. Steht im Feld Zur aktuellen Ausführung hinzufügen, fließt deine Nachricht in die laufende Antwort ein. Unter anderem bei Anhängen steht dort Nach dieser Ausführung starten; die Nachricht wartet dann auf die nächste Runde.",
           },
           "zh-Hans": {
             title: "在回复进行中补充要求",
@@ -659,6 +711,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Chat with an agent from WeChat",
             body: "Open an agent you own, choose Add messaging channel under Messaging, pick WeChat, and scan the QR code with your own WeChat. Then message the bot privately in WeChat; replies and files come back there.",
           },
+          de: {
+            title: "Über WeChat mit einem Agenten chatten",
+            body: "Öffne einen eigenen Agenten, wähle unter Nachrichten einen neuen Nachrichtenkanal und dann WeChat. Scanne den QR-Code mit deinem eigenen WeChat. Schreibe dem Bot anschließend privat in WeChat; Antworten und Dateien kommen dort an.",
+          },
           "zh-Hans": {
             title: "在微信里和智能体对话",
             body: "打开你拥有的智能体，在「消息渠道」中选择「添加消息渠道」→「微信」，用你自己的微信扫码。之后在微信里私聊这个机器人，回复和文件都会发回微信。",
@@ -702,6 +758,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Organize projects into folders",
             body: "In the sidebar, click + next to Projects and choose New folder, then drag projects into it or pick Move to folder from a project's menu. On Projects, open Display settings to group by folder.",
+          },
+          de: {
+            title: "Projekte in Ordnern organisieren",
+            body: "Klicke in der Seitenleiste neben Projekte auf + und wähle Neuer Ordner. Ziehe Projekte hinein oder wähle im Projektmenü In Ordner verschieben. In der Projektübersicht kannst du unter Anzeigeeinstellungen nach Ordner gruppieren.",
           },
           "zh-Hans": {
             title: "用文件夹整理项目",
@@ -753,6 +813,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Snooze a notification until later",
             body: "Your Inbox now sits at the top of the Work panel. Hover a notification and click the clock, or press H on an open issue, to pick when it comes back; until then it waits in the Snoozed view.",
           },
+          de: {
+            title: "Eine Benachrichtigung zurückstellen",
+            body: "Der Posteingang steht oben im Arbeitsbereich-Panel. Fahre über eine Benachrichtigung und klicke auf die Uhr oder drücke H in einer geöffneten Aufgabe, um ihre Rückkehr festzulegen. Bis dahin bleibt sie unter Zurückgestellt.",
+          },
           "zh-Hans": {
             title: "把通知延后处理",
             body: "收件箱现在位于「工作」面板顶部。悬停一条通知并点闹钟按钮，或在打开的任务上按 H，选好它回来的时间；在那之前，它会待在「已延后」视图里。",
@@ -795,6 +859,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Dictate instead of typing on desktop",
             body: "In the desktop app, turn on Settings → Voice input, then tap the mic in chat, a comment, or a reply to dictate, or hold it while you talk. The first time, pick a speech model to download; audio is transcribed on your computer.",
+          },
+          de: {
+            title: "Am Desktop diktieren statt tippen",
+            body: "Aktiviere in der Desktop-App Einstellungen → Spracheingabe. Tippe im Chat, Kommentar oder einer Antwort auf das Mikrofon oder halte es beim Sprechen gedrückt. Lade beim ersten Mal ein Sprachmodell herunter. Die Transkription erfolgt auf deinem Computer.",
           },
           "zh-Hans": {
             title: "在桌面端用语音代替打字",
@@ -839,6 +907,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Plan projects on a board, and archive finished ones",
             body: "On Projects, open Display settings to switch to Board or group by status, priority, or lead, and search from the header. Archive a project from its menu to hide it, and restore it any time from Archived projects.",
           },
+          de: {
+            title: "Projekte auf einem Board planen und abgeschlossene archivieren",
+            body: "Öffne unter Projekte die Anzeigeeinstellungen, um zum Board zu wechseln oder nach Status, Priorität oder Leitung zu gruppieren. Die Suche findest du in der Kopfzeile. Archiviere ein Projekt über sein Menü. Unter Archivierte Projekte kannst du es jederzeit wiederherstellen.",
+          },
           "zh-Hans": {
             title: "用看板管理项目，并归档已完成的项目",
             body: "在「项目」页打开「显示设置」，可以切换到看板，或按状态、优先级、负责人分组，也可以在页头搜索。在项目菜单里选「归档」即可把它隐藏，之后随时可以在「已归档的项目」里恢复。",
@@ -881,6 +953,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Hear less from other people's issues",
             body: "At the top of someone else's issue, click Unsubscribe & archive or press Shift+E to stop its updates in one step. Their issues now send only key updates; to get everything, set Other people's issues to All activity in Settings → Notifications.",
+          },
+          de: {
+            title: "Weniger Meldungen zu fremden Aufgaben erhalten",
+            body: "Klicke oben in einer fremden Aufgabe auf Abbestellen und archivieren oder drücke Umschalt+E. Fremde Aufgaben senden nur noch wichtige Updates. Für alle Meldungen wähle unter Einstellungen → Benachrichtigungen bei Aufgaben anderer Personen die Option Alle Aktivitäten.",
           },
           "zh-Hans": {
             title: "少收一些别人任务的通知",
@@ -925,6 +1001,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Edit many issues at once",
             body: "Select issues in a list, then use the bar at the bottom to change labels, project, or due date; More actions covers start date, parent, and custom properties. If some are skipped, click Select only these to fix and retry them.",
           },
+          de: {
+            title: "Mehrere Aufgaben gleichzeitig bearbeiten",
+            body: "Wähle Aufgaben in einer Liste aus und ändere über die untere Leiste Labels, Projekt oder Fälligkeitsdatum. Weitere Aktionen bietet Startdatum, übergeordnete Aufgabe und benutzerdefinierte Eigenschaften. Werden Aufgaben übersprungen, wähle Nur diese auswählen, um sie zu korrigieren und es erneut zu versuchen.",
+          },
           "zh-Hans": {
             title: "一次修改多个任务",
             body: "在列表里选中多个任务，用底部的操作栏修改标签、项目或截止日期；开始日期、父任务和自定义属性在「更多操作」里。有任务被跳过时，点「只选中这些」单独处理它们。",
@@ -967,6 +1047,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Have an agent make your theme",
             body: "In a chat or an issue, ask any agent for a theme and describe the colors, background, or glass look you want. It builds and checks the theme and hands it to you; then switch to it in Settings → Appearance.",
+          },
+          de: {
+            title: "Ein Design von einem Agenten erstellen lassen",
+            body: "Bitte einen Agenten im Chat oder in einer Aufgabe um ein Design und beschreibe Farben, Hintergrund oder Glaseffekte. Er erstellt und prüft das Design und übergibt es dir. Wähle es anschließend unter Einstellungen → Erscheinungsbild aus.",
           },
           "zh-Hans": {
             title: "让智能体帮你做主题",
@@ -1018,6 +1102,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Install, import, or make a theme",
             body: "In Settings → Appearance, click Manage next to Theme to browse and install community themes, or use Import theme for a .zip or folder. Switch themes any time from Theme in the account menu.",
           },
+          de: {
+            title: "Ein Design installieren, importieren oder erstellen",
+            body: "Klicke unter Einstellungen → Erscheinungsbild neben Design auf Verwalten, um Community-Designs zu installieren. Über Design importieren kannst du eine ZIP-Datei oder einen Ordner laden. Im Kontomenü kannst du jederzeit das Design wechseln.",
+          },
           "zh-Hans": {
             title: "安装、导入或制作主题",
             body: "在「设置 → 外观」里点「主题」旁的「管理」，浏览并安装社区主题；也可以用「导入主题」导入 .zip 文件或文件夹。之后随时在账户菜单的「主题」里切换。",
@@ -1060,6 +1148,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Run an issue's services from its sidebar",
             body: "Open an issue and use Start an environment under Environments in its sidebar. Each service's menu can view its logs, restart, or stop it, and desktop apps can be brought forward with Switch to window.",
+          },
+          de: {
+            title: "Dienste einer Aufgabe über die Seitenleiste starten",
+            body: "Öffne eine Aufgabe und wähle in der Seitenleiste unter Umgebungen die Option Umgebung starten. Über das Menü eines Dienstes kannst du Protokolle öffnen, ihn neu starten oder stoppen. Desktop-Apps lassen sich mit Zum Fenster wechseln in den Vordergrund holen.",
           },
           "zh-Hans": {
             title: "在任务侧栏里管理服务",
@@ -1104,6 +1196,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Annotate an agent's chat reply",
             body: "In Chat, select text in an agent's reply and add a note. Saved notes wait in the message box and are sent with your next message, with or without more text.",
+          },
+          de: {
+            title: "Eine Agentenantwort im Chat kommentieren",
+            body: "Markiere im Chat Text in einer Agentenantwort und ergänze eine Notiz. Gespeicherte Notizen warten im Nachrichtenfeld und werden mit deiner nächsten Nachricht gesendet, mit oder ohne zusätzlichen Text.",
           },
           "zh-Hans": {
             title: "批注智能体的聊天回复",
@@ -1154,6 +1250,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Pick a theme and fonts in Appearance",
             body: "Go to Settings → Appearance to choose one of five built-in themes. You can also set fonts and sizes for the interface and for content, and adjust density and contrast. Your choices are saved on this device.",
           },
+          de: {
+            title: "Design und Schriften auswählen",
+            body: "Unter Einstellungen → Erscheinungsbild kannst du eines von fünf integrierten Designs wählen. Lege auch Schriftarten und Größen für Oberfläche und Inhalte fest und passe Dichte und Kontrast an. Die Auswahl wird auf diesem Gerät gespeichert.",
+          },
           "zh-Hans": {
             title: "在「外观」里选择主题和字体",
             body: "进入「设置 → 外观」，从 5 套内置主题中选一套。还可以分别设置界面文字和内容文字的字体与字号，并调整信息密度和对比度。这些选择保存在本设备上。",
@@ -1197,6 +1297,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Keep a project to its members",
             body: "When you create a project, or later in its properties, set Access to Project members only and add the people who need it. Its issues, comments, and attachments are then visible only to them and to workspace owners and admins.",
           },
+          de: {
+            title: "Ein Projekt auf seine Mitglieder beschränken",
+            body: "Wähle beim Erstellen oder später in den Projekteigenschaften unter Zugriff die Option Nur Projektmitglieder und füge die benötigten Personen hinzu. Aufgaben, Kommentare und Anhänge sehen dann nur diese Personen sowie Eigentümer und Administratoren des Arbeitsbereichs.",
+          },
           "zh-Hans": {
             title: "让项目只对成员可见",
             body: "创建项目时，或之后在项目属性里，把「访问权限」设为「仅项目成员」，再添加需要的人。项目中的任务、评论和附件就只有他们以及工作区所有者和管理员能看到。",
@@ -1238,6 +1342,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "See the services an issue started",
             body: "Open an issue and check Environments in its sidebar for the services its agent runs started, with status, link, and time left. On macOS and Linux, agents can keep a service running with multica env start.",
+          },
+          de: {
+            title: "Die gestarteten Dienste einer Aufgabe sehen",
+            body: "Öffne eine Aufgabe und sieh in der Seitenleiste unter Umgebungen nach. Dort stehen die von ihren Agentenausführungen gestarteten Dienste mit Status, Link und Restlaufzeit. Unter macOS und Linux können Agenten mit multica env start einen Dienst laufen lassen.",
           },
           "zh-Hans": {
             title: "查看任务启动的服务",
@@ -1288,6 +1396,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Restore an earlier version of a skill",
             body: "Open a skill and go to History to see what each saved version contained. Restore one, and it becomes the newest version for your agents' next runs.",
           },
+          de: {
+            title: "Eine frühere Skill-Version wiederherstellen",
+            body: "Öffne einen Skill und wähle Verlauf, um gespeicherte Versionen anzusehen. Wenn du eine davon wiederherstellst, wird sie zur neuesten Version für die nächsten Agentenausführungen.",
+          },
           "zh-Hans": {
             title: "把 skill 恢复到旧版本",
             body: "打开一个 skill，进入「历史」查看每个已保存版本的内容。恢复其中一个后，它会成为最新版本，智能体下次运行时使用。",
@@ -1331,6 +1443,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "See only unread issues",
             body: "In Views, star the built-in Unread view to add it to the sidebar. You can also filter any view by Read state → Unread.",
           },
+          de: {
+            title: "Nur ungelesene Aufgaben anzeigen",
+            body: "Markiere unter Ansichten die integrierte Ansicht Ungelesen als Favorit, um sie zur Seitenleiste hinzuzufügen. Du kannst jede Ansicht auch nach Lesestatus → Ungelesen filtern.",
+          },
           "zh-Hans": {
             title: "只看未读任务",
             body: "在「视图」里给内置的「未读」视图加星标，就能把它放进侧栏。也可以在任何视图里按「阅读状态 → 未读」筛选。",
@@ -1372,6 +1488,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Pin your main workspaces",
             body: "Open the workspace switcher and click the pin next to a workspace to keep it at the top. Unread dots still show on pinned workspaces.",
+          },
+          de: {
+            title: "Deine wichtigsten Arbeitsbereiche anheften",
+            body: "Öffne die Arbeitsbereichsauswahl und klicke neben einem Arbeitsbereich auf die Stecknadel, um ihn oben zu halten. Auch angeheftete Arbeitsbereiche zeigen ungelesene Inhalte an.",
           },
           "zh-Hans": {
             title: "置顶常用工作区",
@@ -1421,6 +1541,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "A new workspace layout",
             body: "The bar on the left switches between Work, Team, Chat, Inbox, and Auto. Collapse or resize the side panel next to it to make room.",
           },
+          de: {
+            title: "Eine neue Anordnung für den Arbeitsbereich",
+            body: "Über die linke Leiste wechselst du zwischen Arbeit, Team, Chat, Posteingang und Automatisierungen. Klappe das Panel daneben ein oder passe seine Breite an, um Platz zu schaffen.",
+          },
           "zh-Hans": {
             title: "全新工作区布局",
             body: "左侧的导航栏在 工作、团队、聊天、收件箱 和 自动化 之间切换，旁边的侧边面板可以折叠，也可以拖动调整宽度。",
@@ -1464,6 +1588,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Rebuilt views",
             body: "Save views as favorites, combine or exclude filters, and filter by agent status or “Me and my agents”.",
           },
+          de: {
+            title: "Überarbeitete Ansichten",
+            body: "Speichere Ansichten als Favoriten, kombiniere Filter oder schließe Ergebnisse aus. Filtere nach Agentenstatus oder Ich und meine Agenten.",
+          },
           "zh-Hans": {
             title: "重做的视图",
             body: "可以收藏视图、组合或排除筛选条件，还能按智能体状态或“我和我的智能体”筛选。",
@@ -1506,6 +1634,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Limit concurrent runs per runtime",
             body: "Open a runtime and set how many runs it handles at once. Extra runs wait in the queue.",
+          },
+          de: {
+            title: "Parallele Ausführungen pro Laufzeitumgebung begrenzen",
+            body: "Öffne eine Laufzeitumgebung und lege fest, wie viele Ausführungen sie gleichzeitig bearbeitet. Weitere Ausführungen warten in der Warteschlange.",
           },
           "zh-Hans": {
             title: "限制运行时的并发数",
@@ -1556,6 +1688,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "A new command bar",
             body: "Select a few issues and open the command bar to change them all at once. It also searches the workspace and turns a sentence into a new issue for an agent.",
           },
+          de: {
+            title: "Eine neue Befehlsleiste",
+            body: "Wähle mehrere Aufgaben aus und öffne die Befehlsleiste, um sie gemeinsam zu ändern. Du kannst damit auch den Arbeitsbereich durchsuchen oder aus einem Satz eine neue Aufgabe für einen Agenten erstellen.",
+          },
           "zh-Hans": {
             title: "全新命令栏",
             body: "选中几个任务后打开命令栏，就能一起修改。它还能搜索整个工作区，或把一句话变成交给智能体的新任务。",
@@ -1597,6 +1733,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Up to 200 property options",
             body: "Single- and multi-select properties can hold up to 200 options, searchable by text or pinyin.",
+          },
+          de: {
+            title: "Bis zu 200 Eigenschaftsoptionen",
+            body: "Eigenschaften mit Einfach- oder Mehrfachauswahl unterstützen bis zu 200 Optionen, durchsuchbar nach Text oder Pinyin.",
           },
           "zh-Hans": {
             title: "属性选项增至 200 个",
@@ -1647,6 +1787,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Run tasks on Devin CLI",
             body: "Agents can run on your local Devin CLI, with session resume, project skills, and MCP.",
           },
+          de: {
+            title: "Aufgaben mit der Devin CLI ausführen",
+            body: "Agenten können deine lokale Devin CLI verwenden, einschließlich Sitzungsfortsetzung, Projekt-Skills und MCP.",
+          },
           "zh-Hans": {
             title: "用本机的 Devin CLI 运行任务",
             body: "智能体可以在你本机的 Devin CLI 上运行，支持恢复会话、项目 skill 和 MCP。",
@@ -1689,6 +1833,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Multica in Traditional Chinese",
             body: "Switch the app language in Settings → Preferences.",
+          },
+          de: {
+            title: "Multica auf traditionellem Chinesisch",
+            body: "Ändere die App-Sprache unter Einstellungen → Voreinstellungen.",
           },
           "zh-Hans": {
             title: "支持繁体中文",
@@ -1739,6 +1887,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Every member can create workflows",
             body: "Any member can create and duplicate workflows. Creators and admins can edit them and set up handoffs.",
           },
+          de: {
+            title: "Alle Mitglieder können Workflows erstellen",
+            body: "Jedes Mitglied kann Workflows erstellen und duplizieren. Ersteller und Administratoren können sie bearbeiten und Übergaben einrichten.",
+          },
           "zh-Hans": {
             title: "所有成员都能创建工作流",
             body: "任何成员都可以创建和复制工作流，创建者和管理员可以编辑并设置交接。",
@@ -1781,6 +1933,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Share a runtime with chosen members",
             body: "Pick exactly who can use a runtime, not just everyone or only you. Tightening access shows the affected agents first.",
+          },
+          de: {
+            title: "Eine Laufzeitumgebung mit ausgewählten Mitgliedern teilen",
+            body: "Lege gezielt fest, wer eine Laufzeitumgebung nutzen darf. Wenn du den Zugriff einschränkst, werden zuerst die betroffenen Agenten angezeigt.",
           },
           "zh-Hans": {
             title: "把运行时共享给指定成员",

@@ -748,6 +748,15 @@ describe("TabBar context menu", () => {
 
 describe("TabBar locale", () => {
   const menus = {
+    de: {
+      pin: "Tab anheften",
+      unpin: "Tab lösen",
+      close: "Tab schließen",
+      closeOthers: "Andere Tabs schließen",
+      openWindow: "In neuem Fenster öffnen",
+      newTab: "Neuer Tab",
+      pinned: "Issues (angeheftet)",
+    },
     "zh-Hans": {
       pin: "固定标签页",
       unpin: "取消固定标签页",
