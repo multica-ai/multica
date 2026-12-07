@@ -813,3 +813,202 @@ func TestLooksLikeMcodeModelID(t *testing.T) {
 		}
 	}
 }
+
+// writeFakeMcodeACPWithSteer answers mcode/session/steer while session/prompt is
+// in flight. MCODE_STEER picks the reply: the default is a steered turn,
+// "error" is the -32602 MCode answers when no admitted turn can take the
+// message, and "queued" is a reply that does not steer the running turn.
+func writeFakeMcodeACPWithSteer(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mcode")
+	requests := filepath.Join(dir, "requests.jsonl")
+	script := "#!/bin/sh\n" + fmt.Sprintf("REQ=%q\n", requests) + `[ -n "$MCODE_STEER" ] || MCODE_STEER=steered
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$REQ"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"mcode-session-new"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      prompt_id=$id
+      while IFS= read -r followup; do
+        printf '%s\n' "$followup" >> "$REQ"
+        followup_id=$(printf '%s' "$followup" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+        case "$followup" in
+          *'"method":"mcode/session/steer"'*)
+            case "$MCODE_STEER" in
+              error)
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: Steering requires an admitted, active ACP prompt Turn for this Session."}}\n' "$followup_id"
+                ;;
+              queued)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"turnId":"t1","mode":"queued"}}\n' "$followup_id"
+                ;;
+              *)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"turnId":"t1","mode":"steered"}}\n' "$followup_id"
+                ;;
+            esac
+            ;;
+          *)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$followup_id"
+            ;;
+        esac
+        break
+      done
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mcode-session-new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id"
+      exit 0
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	return bin, requests
+}
+
+func TestMcodeSupplementTargetsActivePrompt(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if session.Supplement == nil || session.SupplementReady == nil {
+		t.Fatal("negotiated mcode session did not expose supplement callbacks")
+	}
+	if session.SupplementReady() {
+		t.Fatal("supplement became ready before session/prompt started")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !session.SupplementReady() {
+		t.Fatal("supplement never became ready during the active prompt")
+	}
+	if err := session.Supplement(ctx, "also say ORCHID-19"); err != nil {
+		t.Fatalf("supplement was not delivered: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	if session.SupplementReady() {
+		t.Fatal("supplement stayed ready after the turn ended")
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	raw := string(requests)
+	for _, want := range []string{`"method":"mcode/session/steer"`, `"sessionId":"mcode-session-new"`, `"text":"also say ORCHID-19"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("requests missing %s:\n%s", want, raw)
+		}
+	}
+}
+
+func TestMcodeSupplementReportsTurnEndedWhenMcodeRefuses(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+		Env:            map[string]string{"MCODE_STEER": "error"},
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	err = session.Supplement(ctx, "note")
+	if !errors.Is(err, ErrSupplementTurnEnded) {
+		t.Fatalf("supplement error = %v, want ErrSupplementTurnEnded", err)
+	}
+	for range session.Messages {
+	}
+	<-session.Result
+}
+
+func TestMcodeSupplementRequiresSteeredMode(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+		Env:            map[string]string{"MCODE_STEER": "queued"},
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	err = session.Supplement(ctx, "note")
+	if err == nil || errors.Is(err, ErrSupplementTurnEnded) {
+		t.Fatalf("supplement error = %v, want a refusal that is not turn-ended", err)
+	}
+	for range session.Messages {
+	}
+	<-session.Result
+}
+
+func TestMcodeWithoutNegotiatedSupplementExposesNoCallbacks(t *testing.T) {
+	t.Parallel()
+	bin, _, _ := writeFakeMcodeACP(t, false)
+	backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "keep going", ExecOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if session.Supplement != nil || session.SupplementReady != nil {
+		t.Fatal("a run without the negotiated capability must not expose supplement callbacks")
+	}
+	for range session.Messages {
+	}
+	<-session.Result
+}
