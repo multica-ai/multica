@@ -1,5 +1,11 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { parseWithFallback } from "../api/schema";
+import {
+  IssueTableFacetsResponseSchema,
+  IssueTableGroupsResponseSchema,
+  IssueTableRowsResponseSchema,
+} from "../api/schemas";
 import { issueStatusListOptions } from "../issue-statuses/queries";
 import { labelListOptions } from "../labels/queries";
 import type {
@@ -41,7 +47,7 @@ export function listIssueTableRows(
   const cursor = request.page?.cursor;
   if (!mayAnswerLocally(wsId, { op: "rows", request }, cursor)) return api.listIssueTableRows(request);
   return answerLocally(client, wsId, { op: "rows", request }, cursor).then(
-    (local) => (local as IssueTableRowsResponse | null) ?? api.listIssueTableRows(request),
+    (local) => parseLocal<IssueTableRowsResponse>(local, IssueTableRowsResponseSchema) ?? api.listIssueTableRows(request),
   );
 }
 
@@ -53,7 +59,8 @@ export function listIssueTableGroups(
   const cursor = request.page?.cursor;
   if (!mayAnswerLocally(wsId, { op: "groups", request }, cursor)) return api.listIssueTableGroups(request);
   return answerLocally(client, wsId, { op: "groups", request }, cursor).then(
-    (local) => (local as IssueTableGroupsResponse | null) ?? api.listIssueTableGroups(request),
+    (local) =>
+      parseLocal<IssueTableGroupsResponse>(local, IssueTableGroupsResponseSchema) ?? api.listIssueTableGroups(request),
   );
 }
 
@@ -64,14 +71,52 @@ export function listIssueTableFacets(
 ): Promise<IssueTableFacetsResponse> {
   if (!mayAnswerLocally(wsId, { op: "facets", request }, null)) return api.listIssueTableFacets(request);
   return answerLocally(client, wsId, { op: "facets", request }, null).then(
-    (local) => (local as IssueTableFacetsResponse | null) ?? api.listIssueTableFacets(request),
+    (local) =>
+      parseLocal<IssueTableFacetsResponse>(local, IssueTableFacetsResponseSchema) ?? api.listIssueTableFacets(request),
   );
 }
 
 /** Whether to try the copy at all; otherwise the server is asked right away. */
 function mayAnswerLocally(wsId: string, request: IssueTableRequest, cursor: string | null | undefined): boolean {
-  if (isLocalTableCursor(cursor)) return true;
+  if (cursor) return isLocalTableCursor(cursor);
   return getLocalSearchIndex().isTableServing(wsId) && readsOnlyLocalData(request);
+}
+
+/** Local answers pass the server responses' schema, so callers see one shape. */
+function parseLocal<T>(local: IssueTableResponse | null, schema: Parameters<typeof parseWithFallback>[1]): T | null {
+  if (local === null) return null;
+  return parseWithFallback<T | null>(local, schema, null, { endpoint: "local issue table" });
+}
+
+/**
+ * Whether a cached issue table or sidebar query is one the copy answers; a
+ * catch-up refreshes only those, the rest follow realtime events as before.
+ */
+export function isLocalIssueTableQuery(query: Query): boolean {
+  const key = query.queryKey;
+  if (key[0] !== "issues") return false;
+  if (key[2] === "sidebar") {
+    const request = key[4] as { table?: IssueTableQuerySpec } | undefined;
+    return !!request?.table && readsOnlyLocalData({ op: "rows", request: rowsOf(request.table) });
+  }
+  if (key[2] !== "table-query") return false;
+  switch (key[3]) {
+    case "facets":
+      return readsOnlyLocalData({ op: "facets", request: key[4] as IssueTableFacetsRequest });
+    case "groups":
+      return readsOnlyLocalData({
+        op: "groups",
+        request: { query: key[4], group: key[5] } as IssueTableGroupsRequest,
+      });
+    case "rows":
+      return readsOnlyLocalData({ op: "rows", request: { ...rowsOf(key[4] as IssueTableQuerySpec), group: key[5] } as IssueTableRowsRequest });
+    default:
+      return false;
+  }
+}
+
+function rowsOf(query: IssueTableQuerySpec): IssueTableRowsRequest {
+  return { query, group: { kind: "none" }, group_key: null, hierarchy: { enabled: false }, parent_id: null };
 }
 
 /** A page after a local cursor the copy can no longer answer. */

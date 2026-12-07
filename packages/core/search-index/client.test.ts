@@ -201,42 +201,43 @@ describe("LocalSearchIndexClient", () => {
       return { worker, client };
     }
 
-    it("catches up after a write and holds table queries until it is done", async () => {
+    it("catches up only when a table query needs it, and stays behind until a catch-up lands", async () => {
       const { worker, client } = servingTable();
       expect(client.isTableServing("ws")).toBe(true);
       expect(client.isTableServing("other-ws")).toBe(false);
+      // Attaching counts as behind: another tab's worker may have kept the copy.
+      const first = client.awaitFresh();
+      const sync = worker.posted.at(-1) as { type: string; id: number };
+      expect(sync.type).toBe("sync");
+      worker.deliver({ type: "synced", id: sync.id, key: "user:ws", table: true });
+      await expect(first).resolves.toBe(true);
       await expect(client.awaitFresh()).resolves.toBe(true);
+      expect(worker.posted.filter((m) => m.type === "sync")).toHaveLength(1);
 
-      client.markDirty();
-      const sync = worker.posted.at(-1);
-      expect(sync).toMatchObject({ type: "sync" });
-      let fresh: boolean | null = null;
-      void client.awaitFresh().then((value) => (fresh = value));
-      await Promise.resolve();
-      expect(fresh).toBeNull();
-      worker.deliver({ type: "synced", id: (sync as { id: number }).id, table: true });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(fresh).toBe(true);
-    });
-
-    it("pokes instead of waiting when the copy does not answer the table", () => {
-      const worker = fakeChannel();
-      const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
-      client.attach(target);
-      worker.deliver({ type: "hello" });
-      worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
+      // A write only marks the copy behind (and pokes the background catch-up).
       client.markDirty();
       expect(worker.posted.at(-1)).toEqual({ type: "poke" });
+      const second = client.awaitFresh();
+      const next = worker.posted.at(-1) as { type: string; id: number };
+      expect(next.type).toBe("sync");
+      // A reply for another workspace does not count.
+      worker.deliver({ type: "synced", id: next.id, key: "user:elsewhere", table: true });
+      await expect(second).resolves.toBe(false);
     });
 
     it("falls back when a catch-up it waits for fails, or a table answer is slow", async () => {
       vi.useFakeTimers();
       const { worker, client } = servingTable();
-      client.markDirty();
       const fresh = client.awaitFresh();
-      await vi.advanceTimersByTimeAsync(5_000);
+      const sync = worker.posted.at(-1) as { id: number };
+      await vi.advanceTimersByTimeAsync(3_500);
       await expect(fresh).resolves.toBe(false);
+      // Still behind: a later query does not answer from the copy either,
+      // until the slow catch-up lands.
+      await expect(client.awaitFresh()).resolves.toBe(false);
+      worker.deliver({ type: "synced", id: sync.id, key: "user:ws", table: true });
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(client.awaitFresh()).resolves.toBe(true);
 
       const ctx = { userId: "user", issuePrefix: "MUL", statuses: [], labels: [], myAgentIds: [], mySquadIds: [] };
       const request = {

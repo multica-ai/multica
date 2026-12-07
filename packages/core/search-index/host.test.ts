@@ -277,7 +277,7 @@ describe("SearchIndexHost", () => {
 
     tab.send({ type: "sync", id: 5 });
     await settle();
-    expect(tab.last("synced")).toEqual({ type: "synced", id: 5, table: true });
+    expect(tab.last("synced")).toEqual({ type: "synced", id: 5, key: "user:ws", table: true });
 
     tab.send({
       type: "table",
@@ -296,7 +296,7 @@ describe("SearchIndexHost", () => {
     expect(tab.last("table-result")).toMatchObject({ id: 6, result: { total: 1, facets: [{ kind: "status", values: [{ key: "todo", count: 1 }] }] } });
   });
 
-  it("tells only tabs that did not ask for a catch-up that it changed issues", async () => {
+  it("tells every tab when a catch-up changed issues", async () => {
     const server = new FakeServer();
     server.issueTable = true;
     server.apply({ kind: "issue", record: tableIssueRecord(1) });
@@ -306,11 +306,12 @@ describe("SearchIndexHost", () => {
     asking.send({ type: "attach", target });
     other.send({ type: "attach", target });
     await settle();
+    expect(other.last("changed")).toBeUndefined();
 
     server.apply({ kind: "issue", record: tableIssueRecord(1, { title: "Changed" }) });
     asking.send({ type: "sync", id: 1 });
     await settle();
-    expect(asking.last("changed")).toBeUndefined();
+    expect(asking.last("changed")).toEqual({ type: "changed", key: "user:ws" });
     expect(other.last("changed")).toEqual({ type: "changed", key: "user:ws" });
   });
 });

@@ -22,6 +22,11 @@ export interface IndexMeta {
   bootstrap: { cursor: string; afterNumber: number } | null;
   /** When the workspace last exceeded the memory budget, in epoch ms. */
   tooLargeAt: number | null;
+  /**
+   * Whether the copy was built by a server that sends what the issue table
+   * needs (MUL-10738). Absent from copies older than that.
+   */
+  builtForTable?: boolean;
 }
 
 export function emptyIndexMeta(): IndexMeta {

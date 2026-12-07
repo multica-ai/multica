@@ -58,7 +58,7 @@ beforeEach(() => {
 
 describe("listIssueTableRows", () => {
   it("answers from the copy with the catalogs this tab holds", async () => {
-    await expect(listIssueTableRows(client(), "ws", request)).resolves.toBe(localAnswer);
+    await expect(listIssueTableRows(client(), "ws", request)).resolves.toEqual(localAnswer);
     expect(api.listIssueTableRows).not.toHaveBeenCalled();
     expect(index.queryTable).toHaveBeenCalledWith(
       "ws",
@@ -84,6 +84,17 @@ describe("listIssueTableRows", () => {
   it("asks the server when the copy declines the request", async () => {
     index.queryTable.mockResolvedValue(null);
     await expect(listIssueTableRows(client(), "ws", request)).resolves.toBe(serverAnswer);
+  });
+
+  it("asks the server when a local answer does not pass the response schema", async () => {
+    index.queryTable.mockResolvedValue({ rows: "not rows" });
+    await expect(listIssueTableRows(client(), "ws", request)).resolves.toBe(serverAnswer);
+  });
+
+  it("continues a server cursor on the server without waiting for the copy", async () => {
+    const next = { ...request, page: { limit: 50, cursor: "eyJ2IjoxfQ" } };
+    await expect(listIssueTableRows(client(), "ws", next)).resolves.toBe(serverAnswer);
+    expect(index.awaitFresh).not.toHaveBeenCalled();
   });
 
   it("sends a request the copy can never answer straight to the server", async () => {

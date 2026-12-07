@@ -27,7 +27,7 @@ export type TabMessage =
   | { type: "search"; id: number; kind: "issues" | "projects"; params: IssueSearchParams }
   /** An issue table request; `continuation` pages a local cursor. */
   | { type: "table"; id: number; request: IssueTableRequest; context: IssueTableContext; continuation: boolean }
-  /** Catch up now, and say when a catch-up that started after this is done. */
+  /** Catch up now, and say when a catch-up that started after this one is done. */
   | { type: "sync"; id: number }
   | { type: "fetch-result"; id: number; ok: true; data: unknown }
   | { type: "fetch-result"; id: number; ok: false; status?: number; message: string }
@@ -51,10 +51,7 @@ export type WorkerMessage =
   | { type: "search-result"; id: number; result: SearchIssuesResponse | SearchProjectsResponse | null }
   | { type: "table-result"; id: number; result: IssueTableResponse | null }
   /** The catch-up a `sync` asked for finished; `table` as in `serving`. */
-  | { type: "synced"; id: number; table: boolean }
-  /**
-   * A catch-up this tab did not ask for changed issues or projects, so its
-   * issue table answers may be out of date.
-   */
+  | { type: "synced"; id: number; key: string; table: boolean }
+  /** A catch-up changed issues or projects: issue table answers may be out of date. */
   | { type: "changed"; key: string }
   | { type: "wiped"; id: number };

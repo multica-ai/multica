@@ -279,6 +279,54 @@ describe("WorkspaceIndex", () => {
       expect(index.isTableServing()).toBe(true);
     });
 
+    it("settles a fresh-sync request after the first run that starts after it, while events keep coming", async () => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: tableIssueRecord(1) });
+      const { index } = makeIndex(server);
+      await started(index);
+      const original = server.changes.bind(server);
+      let release: (() => void) | null = null;
+      server.changes = (cursor) => new Promise((resolve) => (release = () => resolve(original(cursor))));
+
+      const first = index.syncFresh();
+      let firstDone = false;
+      void first.then(() => (firstDone = true));
+      await Promise.resolve();
+      // A run is in flight; a request made now needs the next one.
+      const second = index.syncFresh();
+      let secondDone = false;
+      void second.then(() => (secondDone = true));
+      release!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(firstDone).toBe(true);
+      expect(secondDone).toBe(false);
+      // More requests keep arriving; the second still settles after its run.
+      void index.syncFresh();
+      release!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(secondDone).toBe(true);
+      release!();
+    });
+
+    it("rebuilds a copy only when it was built without table fields, across restarts", async () => {
+      const server = new FakeServer();
+      server.issueTable = true;
+      server.apply({ kind: "issue", record: tableIssueRecord(1) });
+      const store = new MemoryIndexStore();
+      const { index } = makeIndex(server, store);
+      await started(index);
+      expect(store.meta?.builtForTable).toBe(true);
+      // A rolling deploy hands this copy a record without the new fields.
+      server.apply({ kind: "issue", record: issueRecord(2, "From an old node") });
+      await index.sync();
+      expect(index.isTableServing()).toBe(false);
+      await index.dispose();
+
+      const restarted = makeIndex(server, store).index;
+      await started(restarted);
+      expect(server.calls.filter((call) => call === "manifest")).toHaveLength(1);
+    });
+
     it("reports catch-ups that changed issues, not ones that only changed comments", async () => {
       const server = new FakeServer();
       server.apply({ kind: "issue", record: tableIssueRecord(1) });

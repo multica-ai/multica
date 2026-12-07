@@ -42,8 +42,6 @@ interface PortEntry {
    * keeps the worker alive; its next message restores the attachment.
    */
   suspended: IndexTarget | null;
-  /** Catch-ups this tab asked for and is waiting on. */
-  syncs: number;
 }
 
 interface IndexEntry {
@@ -83,7 +81,7 @@ export class SearchIndexHost {
 
   /** Registers a tab's port and returns the handler for its messages. */
   connect(port: PortLike): (message: TabMessage) => void {
-    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null, syncs: 0 };
+    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null };
     this.ports.set(port, entry);
     this.sweepTimer ??= setInterval(() => this.sweep(), Math.min(this.portTimeoutMs, 60_000));
     port.postMessage({ type: "hello" });
@@ -245,16 +243,10 @@ export class SearchIndexHost {
   }
 
   private async syncFor(entry: PortEntry, id: number): Promise<void> {
-    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
-    if (indexEntry) {
-      entry.syncs++;
-      try {
-        await indexEntry.index.sync();
-      } finally {
-        entry.syncs--;
-      }
-    }
-    entry.port.postMessage({ type: "synced", id, table: indexEntry?.index.isTableServing() ?? false });
+    const key = entry.target ? indexTargetKey(entry.target) : "";
+    const indexEntry = this.indexes.get(key);
+    if (indexEntry) await indexEntry.index.syncFresh();
+    entry.port.postMessage({ type: "synced", id, key, table: indexEntry?.index.isTableServing() ?? false });
   }
 
   private async wipe(entry: PortEntry, id: number): Promise<void> {
@@ -306,16 +298,10 @@ export class SearchIndexHost {
     for (const port of indexEntry.ports) port.port.postMessage({ type: "serving", key, serving, table });
   }
 
-  /**
-   * A tab waiting on a catch-up it asked for already refreshes its queries
-   * after the write or event that made it ask; the others learn here.
-   */
   private broadcastChanged(key: string): void {
     const indexEntry = this.indexes.get(key);
     if (!indexEntry) return;
-    for (const port of indexEntry.ports) {
-      if (port.syncs === 0) port.port.postMessage({ type: "changed", key });
-    }
+    for (const port of indexEntry.ports) port.port.postMessage({ type: "changed", key });
   }
 
   private fetcherFor(key: string): IndexFetcher {

@@ -36,8 +36,8 @@ export interface WorkerChannel {
 const SEARCH_TIMEOUT_MS = 1500;
 /** A table answer slower than this is asked of the server instead. */
 const TABLE_TIMEOUT_MS = 3000;
-/** How long a table query waits for the catch-up a write or event asked for. */
-const SYNC_TIMEOUT_MS = 4000;
+/** How long a table query waits for a catch-up before asking the server. */
+const SYNC_TIMEOUT_MS = 3000;
 const PING_INTERVAL_MS = 20_000;
 
 export class LocalSearchIndexClient {
@@ -50,13 +50,14 @@ export class LocalSearchIndexClient {
   private nextId = 1;
   private readonly searches = new Map<number, (result: SearchIssuesResponse | SearchProjectsResponse | null) => void>();
   private readonly tables = new Map<number, (result: IssueTableResponse | null) => void>();
-  private readonly syncs = new Map<number, (table: boolean) => void>();
+  private readonly syncs = new Map<number, (message: { key: string; table: boolean }) => void>();
   private readonly wipes = new Map<number, () => void>();
-  /**
-   * Settles once a catch-up asked for after this tab's latest write or event
-   * is done: true when the copy then answers the table.
-   */
-  private fresh: Promise<boolean> | null = null;
+  /** Counts the writes and events the copy may not hold yet, and attaches. */
+  private dirty = 0;
+  /** The highest `dirty` a finished catch-up is known to cover. */
+  private fresh = 0;
+  /** The catch-up asked for last, until the worker answers it. */
+  private pendingSync: { upTo: number; startedAt: number; done: Promise<boolean> } | null = null;
   private readonly changedListeners = new Set<() => void>();
 
   constructor(
@@ -78,6 +79,10 @@ export class LocalSearchIndexClient {
     this.target = target;
     const channel = this.ensureChannel();
     channel?.post({ type: "attach", target });
+    // A copy kept by another tab may be minutes behind. Catch it up now, so
+    // the first table query after a navigation need not wait.
+    this.dirty++;
+    this.requestSync(this.dirty);
     requestPersistentStorage();
   }
 
@@ -94,29 +99,34 @@ export class LocalSearchIndexClient {
   }
 
   /**
-   * This tab made a write or heard of one that the copy may not hold yet. A
-   * copy answering the issue table catches up right away, and table queries
-   * wait for it, so they never answer from before the write.
+   * This tab made a write or heard of one that the copy may not hold yet. The
+   * next issue table query catches the copy up before answering from it, so
+   * it never answers from before the write.
    */
   markDirty(): void {
-    if (!this.target) return;
-    if (!this.isTableServing(this.target.workspaceId)) {
-      this.poke();
-      return;
-    }
-    this.fresh = this.requestSync();
+    this.dirty++;
+    this.poke();
   }
 
   /**
-   * Waits for the catch-up the latest `markDirty` asked for. False when it
-   * failed or took too long: answer from the server then.
+   * Resolves true once the copy holds every write and event `markDirty` saw,
+   * asking the worker to catch up when it may not. False (answer from the
+   * server) when that catch-up fails or takes too long; the copy stays
+   * marked behind until one succeeds.
    */
-  async awaitFresh(): Promise<boolean> {
-    const pending = this.fresh;
-    if (!pending) return true;
-    const ok = await pending;
-    if (this.fresh === pending) this.fresh = null;
-    return ok;
+  awaitFresh(): Promise<boolean> {
+    if (this.fresh >= this.dirty) return Promise.resolve(true);
+    let pending = this.pendingSync;
+    if (!pending || pending.upTo < this.dirty) pending = this.requestSync(this.dirty);
+    else if (Date.now() - pending.startedAt > SYNC_TIMEOUT_MS) return Promise.resolve(false);
+    const done = pending.done;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), SYNC_TIMEOUT_MS);
+      void done.then((ok) => {
+        clearTimeout(timer);
+        resolve(ok);
+      });
+    });
   }
 
   /** Whether the attached workspace can currently be searched locally. */
@@ -167,27 +177,33 @@ export class LocalSearchIndexClient {
     return () => this.changedListeners.delete(listener);
   }
 
-  private requestSync(): Promise<boolean> {
+  private requestSync(upTo: number): { upTo: number; startedAt: number; done: Promise<boolean> } {
     const channel = this.channel;
-    if (!channel) return Promise.resolve(false);
+    const target = this.target;
+    if (!channel || !target) return { upTo, startedAt: Date.now(), done: Promise.resolve(false) };
     const id = this.nextId++;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.syncs.delete(id);
-        resolve(false);
-      }, SYNC_TIMEOUT_MS);
-      this.syncs.set(id, (table) => {
-        clearTimeout(timer);
-        resolve(table);
-      });
-      channel.post({ type: "sync", id });
-    });
+    const key = indexTargetKey(target);
+    const pending = {
+      upTo,
+      startedAt: Date.now(),
+      done: new Promise<boolean>((resolve) => {
+        this.syncs.set(id, (reply) => {
+          const ok = reply.table && reply.key === key;
+          if (ok) this.fresh = Math.max(this.fresh, upTo);
+          if (this.pendingSync === pending) this.pendingSync = null;
+          resolve(ok);
+        });
+      }),
+    };
+    this.pendingSync = pending;
+    channel.post({ type: "sync", id });
+    return pending;
   }
 
   private stopServing(): void {
     this.serving = false;
     this.tableServing = false;
-    this.fresh = null;
+    this.pendingSync = null;
   }
 
   searchIssues(params: IssueSearchParams): Promise<SearchIssuesResponse | null> {
@@ -299,7 +315,7 @@ export class LocalSearchIndexClient {
       this.searches.clear();
       for (const resolve of this.tables.values()) resolve(null);
       this.tables.clear();
-      for (const resolve of this.syncs.values()) resolve(false);
+      for (const resolve of this.syncs.values()) resolve({ key: "", table: false });
       this.syncs.clear();
     });
     // Lets the worker tell a live tab from one that closed without pagehide.
@@ -335,8 +351,8 @@ export class LocalSearchIndexClient {
         this.tables.delete(message.id);
         return;
       case "synced":
-        this.tableServing = message.table;
-        this.syncs.get(message.id)?.(message.table);
+        if (this.target && indexTargetKey(this.target) === message.key) this.tableServing = message.table;
+        this.syncs.get(message.id)?.(message);
         this.syncs.delete(message.id);
         return;
       case "changed":

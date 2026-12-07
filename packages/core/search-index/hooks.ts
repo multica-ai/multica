@@ -5,6 +5,7 @@ import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "../issues/
 import type { WSEventType } from "../types";
 import { workspaceListOptions } from "../workspace/queries";
 import { getLocalSearchIndex } from "./instance";
+import { isLocalIssueTableQuery } from "./table";
 
 /** Server events after which the local copy is likely behind. */
 const SEARCH_INDEX_EVENTS: WSEventType[] = [
@@ -69,8 +70,9 @@ export function useLocalSearchIndexSync(
   useEffect(() => {
     if (!workspaceId) return;
     return getLocalSearchIndex().onChanged(() => {
-      refreshIssueTableQueries(qc, workspaceId);
-      refreshSidebarIssueQueries(qc, workspaceId);
+      if (!getLocalSearchIndex().isTableServing(workspaceId)) return;
+      refreshIssueTableQueries(qc, workspaceId, isLocalIssueTableQuery);
+      refreshSidebarIssueQueries(qc, workspaceId, isLocalIssueTableQuery);
     });
   }, [qc, workspaceId]);
 

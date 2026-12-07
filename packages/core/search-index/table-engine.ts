@@ -257,6 +257,8 @@ class StatusCatalog {
 
 export class IssueTableEngine {
   private readonly issues = new Map<string, Row>();
+  /** Parent id to child ids, for stage blockers. */
+  private readonly children = new Map<string, Set<string>>();
   private readonly projects = new Map<string, ProjectRow>();
   /** Records lacking what the table needs (from a server before MUL-10738). */
   private readonly incomplete = new Set<string>();
@@ -270,6 +272,7 @@ export class IssueTableEngine {
 
   clear(): void {
     this.issues.clear();
+    this.children.clear();
     this.projects.clear();
     this.incomplete.clear();
     this.touch();
@@ -279,6 +282,13 @@ export class IssueTableEngine {
     const labels = Array.isArray(issue.labels) ? issue.labels : null;
     if (!labels || !issue.search_created_at) this.incomplete.add(issue.id);
     else this.incomplete.delete(issue.id);
+    this.unlinkChild(issue.id);
+    const parentId = issue.parent_issue_id ?? null;
+    if (parentId) {
+      let siblings = this.children.get(parentId);
+      if (!siblings) this.children.set(parentId, (siblings = new Set()));
+      siblings.add(issue.id);
+    }
     this.issues.set(issue.id, {
       id: issue.id,
       number: issue.number,
@@ -308,10 +318,19 @@ export class IssueTableEngine {
   deleteIssues(ids: readonly string[]): void {
     if (ids.length === 0) return;
     for (const id of ids) {
+      this.unlinkChild(id);
       this.issues.delete(id);
       this.incomplete.delete(id);
     }
     this.touch();
+  }
+
+  private unlinkChild(id: string): void {
+    const parentId = this.issues.get(id)?.parentId;
+    if (!parentId) return;
+    const siblings = this.children.get(parentId);
+    siblings?.delete(id);
+    if (siblings?.size === 0) this.children.delete(parentId);
   }
 
   upsertProject(project: SearchIndexProject): void {
@@ -403,8 +422,9 @@ export class IssueTableEngine {
     });
     const stageBlockers = new Set<string>();
     if (row?.parentId && row.stage !== null) {
-      for (const sibling of this.issues.values()) {
-        if (sibling.parentId === row.parentId && sibling.stage !== null && sibling.stage < row.stage) {
+      for (const id of this.children.get(row.parentId) ?? []) {
+        const sibling = this.issues.get(id);
+        if (sibling && sibling.stage !== null && sibling.stage < row.stage) {
           stageBlockers.add(sibling.id);
           refs.push(ref(sibling, "stage"));
         }
@@ -454,7 +474,9 @@ export class IssueTableEngine {
     const hierarchy = !!request.hierarchy?.enabled;
     if (parentId !== null && !hierarchy) throw new Unsupported();
     const sort = resolveSort(request.query.sort, catalog);
-    if (cursor && (cursor.g !== (groupKey ?? null) || cursor.p !== parentId)) throw new Unsupported();
+    if (cursor && (cursor.g !== (groupKey ?? null) || cursor.p !== parentId || !!cursor.h !== hierarchy)) {
+      throw new Unsupported();
+    }
 
     const membership = this.membership(query);
     const groupPredicate = group.predicate(groupKey ?? "", this);
@@ -497,7 +519,9 @@ export class IssueTableEngine {
         total,
         branch_total: pageRows.length,
         next_cursor:
-          hasMore && last ? encodeCursor({ f: query.fingerprint, g: groupKey, p: parentId, k: sort.key(last) }) : null,
+          hasMore && last
+            ? encodeCursor({ f: query.fingerprint, g: groupKey, p: parentId, h: hierarchy, k: sort.key(last) })
+            : null,
       },
       rows: pageRows.map((row) => ({ id: row.id, direct_child_count: hierarchy ? (childCounts.get(row.id) ?? 0) : 0 })),
     };
@@ -774,6 +798,7 @@ export class IssueTableEngine {
     if (filters.date) {
       const { field, start, end } = filters.date;
       if (field !== "created_at" && field !== "updated_at") throw new Unsupported();
+      if (!isInstant(start) || !isInstant(end)) throw new Unsupported();
       const from = timestampMicros(start);
       const to = timestampMicros(end);
       if (!(from < to)) throw new Unsupported();
@@ -922,12 +947,24 @@ function isCondition(node: IssueTableFilterNode): node is Extract<IssueTableFilt
 }
 
 function labelPredicate(ids: readonly string[], knownLabels: Set<string>): Predicate {
+  // A label the catalog lacks may be one created a moment ago; its issues
+  // carry it, but only the server can be sure.
+  if (ids.some((id) => !knownLabels.has(id))) throw new Unsupported();
   const set = new Set(ids);
-  return (row) => row.labelIds.some((id) => set.has(id) && knownLabels.has(id));
+  return (row) => row.labelIds.some((id) => set.has(id));
 }
 
+/** Go's time.DateOnly parse, which rejects a day the month does not have. */
 function isDateOnly(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+/** An RFC 3339 instant the server's time.Parse accepts. */
+function isInstant(value: string): boolean {
+  const match = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  return !!match && isDateOnly(match[1]!) && !Number.isNaN(Date.parse(value));
 }
 
 function addDays(date: string, days: number): string {
@@ -1424,6 +1461,8 @@ interface LocalCursor {
   /** Group key (rows) or group identity (groups). */
   g: string | null;
   p: string | null;
+  /** Whether the rows page a hierarchy branch. */
+  h?: boolean;
   k: unknown[];
 }
 

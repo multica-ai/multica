@@ -649,6 +649,29 @@ describe("ApiClient schema fallback", () => {
       );
     });
 
+    it("reads the issue table switch, treating a missing or malformed one as off", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const manifest = { cursor: "c1", issue_count: 0, comment_count: 0, project_count: 0, text_bytes: 0 };
+
+      stubFetchJson({ ...manifest, issue_table: true });
+      expect((await client.getSearchIndexManifest({ workspaceSlug: "acme" })).issue_table).toBe(true);
+      stubFetchJson(manifest);
+      expect((await client.getSearchIndexManifest({ workspaceSlug: "acme" })).issue_table).toBeUndefined();
+      stubFetchJson({ ...manifest, issue_table: "yes" });
+      expect((await client.getSearchIndexManifest({ workspaceSlug: "acme" })).issue_table).toBeUndefined();
+
+      const changes = {
+        issues: [],
+        comments: [],
+        projects: [],
+        deleted: { issues: [], comments: [], projects: [] },
+        cursor: "c2",
+        has_more: false,
+      };
+      stubFetchJson({ ...changes, issue_table: 1 });
+      expect((await client.getSearchIndexChanges({ workspaceSlug: "acme", cursor: "c1" })).issue_table).toBeUndefined();
+    });
+
     it("surfaces an expired cursor as a 410 ApiError", async () => {
       stubFetchJson({ error: "search index cursor expired; rebuild the local index" }, 410);
       const client = new ApiClient("https://api.example.test");
