@@ -69,7 +69,8 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
  */
 export function ChatPage() {
   const { t } = useT("chat");
-  const { pathname, searchParams, push, replace } = useNavigation();
+  const { pathname, searchParams, push, replace, pushWithReturnPath, backToReturnPath } =
+    useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
   // App Router can retain this page after navigation. Once the URL belongs
@@ -107,6 +108,7 @@ export function ChatPage() {
   });
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
+  const pendingListSelection = useRef<ChatSession | null>(null);
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -134,7 +136,16 @@ export function ChatPage() {
 
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
-    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) {
+      pendingListSelection.current = null;
+      return;
+    }
+    const selection = pendingListSelection.current;
+    pendingListSelection.current = null;
+    if (selection && selection.id === urlSession) {
+      c.handleSelectSession(selection);
+      return;
+    }
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
@@ -148,10 +159,35 @@ export function ChatPage() {
     const current = searchParams.get("session") || null;
     if (live !== current) {
       const base = wsPaths.chat();
+      // Leaving a conversation opened from the compact list (archive, delete,
+      // new chat) returns to the list's own entry instead of overwriting the
+      // conversation entry with a second copy of the list. The session is
+      // still listed when the user leaves it; a session missing from the list
+      // was cleared as dangling (e.g. Forward to a deleted chat), and its URL
+      // is normalized in place so Forward does not bounce back.
+      if (
+        !live &&
+        current &&
+        c.sessions.some((s) => s.id === current) &&
+        backToReturnPath?.(base)
+      ) {
+        return;
+      }
       replace(live ? `${base}?session=${live}` : base);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+
+  // Browser Back can undo the list push before React observes its URL, so
+  // urlSession never changes and the effect above never consumes the pending
+  // selection. Drop it on any traversal so later rows stay selectable.
+  useEffect(() => {
+    const dropPendingSelection = () => {
+      pendingListSelection.current = null;
+    };
+    window.addEventListener("popstate", dropPendingSelection);
+    return () => window.removeEventListener("popstate", dropPendingSelection);
+  }, []);
 
   const listCollapsed = useListColumnCollapsed();
 
@@ -194,12 +230,26 @@ export function ChatPage() {
       : null;
 
   const handleSelect = (session: ChatSession) => {
+    if (pendingListSelection.current) return;
     supersedeAgentIntent();
     if (session.id !== c.activeSessionId) {
       setSessionTransition({ sessionId: session.id, direction: "fade" });
     }
-    c.handleSelectSession(session);
     setComposingNew(false);
+    if (
+      isSurfaceActive &&
+      isCompact &&
+      pushWithReturnPath &&
+      !c.activeSessionId &&
+      !urlSession &&
+      !urlAgent
+    ) {
+      // Let the URL commit before showing the conversation's Back button.
+      pendingListSelection.current = session;
+      pushWithReturnPath(`${wsPaths.chat()}?session=${session.id}`);
+      return;
+    }
+    c.handleSelectSession(session);
   };
 
   // Single archive path for both entry points (thread-list row + conversation
@@ -349,8 +399,10 @@ export function ChatPage() {
   );
   const backToList = () => {
     setSessionTransition(null);
-    c.setActiveSession(null);
     setComposingNew(false);
+    if (!urlSession || !backToReturnPath?.(wsPaths.chat())) {
+      c.setActiveSession(null);
+    }
   };
 
   // The conversation pane: message list / skeleton / empty above a persistent
