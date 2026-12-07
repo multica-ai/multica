@@ -794,7 +794,7 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
 		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
-	case strings.Contains(strings.ToLower(joined), "tls handshake timeout"):
+	case strings.Contains(strings.ToLower(daemonStartupExitReason(crashLines, joined)), "tls handshake timeout"):
 		return fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
@@ -831,6 +831,21 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// daemonStartupExitReason returns the child's final cobra "Error: ..." line
+// from the crash sink — the error the daemon actually exited with — or the
+// whole joined output when there is none. Startup also logs failures it
+// survives (the opening token renewal only logs at debug level), so matching
+// a network symptom against everything can blame a hiccup that was not the
+// exit cause.
+func daemonStartupExitReason(crashLines []string, joined string) string {
+	for i := len(crashLines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(crashLines[i], "Error: ") {
+			return crashLines[i]
+		}
+	}
+	return joined
 }
 
 // filterDaemonLogNoise drops DBG/INF log lines from an excerpt, keeping
