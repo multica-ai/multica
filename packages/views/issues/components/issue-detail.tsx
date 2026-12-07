@@ -106,11 +106,14 @@ import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
-import { ProcessActivityBlock } from "./process-activity-block";
+import { ActivityStreamBlock, ProcessActivityBlock } from "./process-activity-block";
 import {
+  buildActivityOnlyStream,
   groupTimelineWithProcess,
   resolveProcessGroupDisplay,
+  sliceActivityStream,
   trailingProcessGroupId,
+  type ActivityStreamRow,
   type ProcessEvent,
   type UnifiedTimelineGroup,
 } from "../utils/process-timeline";
@@ -475,7 +478,8 @@ type TimelineItem =
   | { kind: "run"; id: string; run: CommentRun; entry?: TimelineEntry }
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
-  | { kind: "activity-group"; id: string; events: ProcessEvent[] };
+  | { kind: "activity-group"; id: string; events: ProcessEvent[] }
+  | { kind: "activity-stream"; id: string; rows: ActivityStreamRow[] };
 
 function flattenGroups(
   groups: ReadonlyArray<UnifiedTimelineGroup>,
@@ -1451,6 +1455,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [expandedActivityIds, setExpandedActivityIds] = useState<Set<string>>(() => new Set());
   const [collapsedActivityIds, setCollapsedActivityIds] = useState<Set<string>>(() => new Set());
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
+  const [showOlderActivityStream, setShowOlderActivityStream] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const cancelActiveLandingRef = useRef<(() => void) | null>(null);
   const handleTimelineFilterChange = useCallback((next: TimelineFilter) => {
@@ -1459,6 +1464,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, []);
   useEffect(() => {
     setTimelineFilter("all");
+    setShowOlderActivityStream(false);
   }, [id]);
   const expandActivityBlock = useCallback((groupId: string) => {
     setExpandedActivityIds((prev) => {
@@ -1806,13 +1812,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const showTimelineFilter = discussionCount > 0 && processEventCount > 0;
   const effectiveTimelineFilter: TimelineFilter =
     !showTimelineFilter ? "all" : timelineFilter;
+  const activityStreamRows = useMemo<ActivityStreamRow[]>(() => {
+    const events: ProcessEvent[] = [];
+    for (const item of allItems) {
+      if (item.kind === "activity-group") events.push(...item.events);
+    }
+    return buildActivityOnlyStream(events);
+  }, [allItems]);
   const items = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
     if (effectiveTimelineFilter === "comments") {
       return allItems.filter((item) => item.kind !== "activity-group");
     }
-    return allItems.filter((item) => item.kind === "activity-group");
-  }, [allItems, effectiveTimelineFilter]);
+    return activityStreamRows.length > 0
+      ? [{ kind: "activity-stream", id: "activity-stream", rows: activityStreamRows }]
+      : [];
+  }, [allItems, effectiveTimelineFilter, activityStreamRows]);
 
   // In-page find (Cmd/Ctrl+F). The timeline stays virtualized while the bar is
   // open: comments are counted from their Markdown, and stepping to one that
@@ -1926,6 +1941,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (highlightProcessGroupId) {
       const groupIdx = items.findIndex((it) => it.id === highlightProcessGroupId);
       if (groupIdx >= 0) return groupIdx;
+      const streamIdx = items.findIndex((it) => it.kind === "activity-stream");
+      if (streamIdx >= 0) return streamIdx;
     }
     if (!highlightRootId) return -1;
     return items.findIndex((it) => it.id === highlightRootId);
@@ -1942,7 +1959,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const minimapThreads = useMemo<ThreadMinimapThread[]>(
     () =>
       items.flatMap((it) => {
-        if (it.kind === "activity-group" || !it.entry) return [];
+        if (it.kind === "activity-group" || it.kind === "activity-stream" || !it.entry) return [];
         const replies = timelineView.threadReplies.get(it.id) ?? EMPTY_REPLIES;
         const resolution = deriveThreadResolution(it.entry, replies);
         return [
@@ -1982,6 +1999,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
         activityLines: (itemId) => {
+          if (itemId === "activity-stream") {
+            const { visibleRows } = sliceActivityStream(activityStreamRows, showOlderActivityStream);
+            return visibleRows.reduce(
+              (sum, row) => sum + 1 + (row.kind === "quiet-stretch" && expandedActivityIds.has(row.id) ? row.runs.length : 0),
+              0,
+            );
+          }
           const events = processGroups.get(itemId);
           if (!events) return 0;
           const display = resolveProcessGroupDisplay({
@@ -1996,7 +2020,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
+    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2307,6 +2331,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const groupId = processGroupByTask.get(taskId);
       if (groupId) {
         expandActivityBlock(groupId);
+        if (effectiveTimelineFilter === "activity") {
+          setShowOlderActivityStream(true);
+          const stretch = activityStreamRows.find(
+            (row) => row.kind === "quiet-stretch" && row.runs.some((r) => r.task.id === taskId),
+          );
+          if (stretch) expandActivityBlock(stretch.id);
+          virtuosoRef.current?.scrollToIndex({ index: 0, align: "start", offset: -16 });
+          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+          return;
+        }
         if (effectiveTimelineFilter === "comments") {
           setTimelineFilter("all");
           setPendingRunJump({ taskId, rootId: taskId, flashId: taskId, scrollItemId: groupId });
@@ -2357,7 +2391,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       setPendingRunJump({ taskId, rootId: rootItem.id, flashId });
     },
-    [id, items, allItems, commentRuns, processGroupByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
+    [id, items, allItems, activityStreamRows, commentRuns, processGroupByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
   // Same frame-by-frame landing as a reply jump. A run that has replied may
   // only show as a log button in its comment's header, so align that comment.
@@ -2587,6 +2621,24 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         setTimelineFilter("all");
         return;
       }
+      if (effectiveTimelineFilter === "activity") {
+        const { visibleRows } = sliceActivityStream(activityStreamRows, showOlderActivityStream);
+        const matchingRow = activityStreamRows.find(
+          (row) =>
+            (row.kind === "event" && row.event.kind === "quiet-run" && row.event.run.task.id === highlightCommentId) ||
+            (row.kind === "quiet-stretch" && row.runs.some((r) => r.task.id === highlightCommentId)),
+        );
+        if (matchingRow) {
+          if (!visibleRows.some((row) => row.id === matchingRow.id)) {
+            setShowOlderActivityStream(true);
+            return;
+          }
+          if (matchingRow.kind === "quiet-stretch" && !expandedActivityIds.has(matchingRow.id)) {
+            expandActivityBlock(matchingRow.id);
+            return;
+          }
+        }
+      }
       const groupItem = items.find(
         (it): it is Extract<TimelineItem, { kind: "activity-group" }> =>
           it.kind === "activity-group" && it.id === highlightProcessGroupId,
@@ -2714,7 +2766,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3634,6 +3686,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             highlightedCommentId={highlightedId}
           />
         </ResolvedToggleReveal>
+      );
+    }
+    if (item.kind === "activity-stream") {
+      return (
+        <ActivityStreamBlock
+          rows={item.rows}
+          showOlder={showOlderActivityStream}
+          onShowOlder={() => setShowOlderActivityStream(true)}
+          expandedQuietStretches={expandedActivityIds}
+          onToggleQuietStretch={toggleActivityBlock}
+          highlightedId={highlightedId}
+          getActorName={getActorName}
+          resolveStatusLabel={resolveStatusLabel}
+          resolveStatusCategory={resolveStatusCategory}
+          resolveStatusColor={resolveStatusColor}
+          resolveStatusIcon={resolveStatusIcon}
+          t={t}
+          timeAgo={timeAgo}
+          locale={locale}
+          requesterName={requesterName}
+        />
       );
     }
     // activity-group (unified activities + quiet runs)

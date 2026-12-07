@@ -5038,7 +5038,8 @@ describe("IssueDetail (shared)", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
     await waitFor(() => expect(screen.queryByText("Ready for decision")).not.toBeInTheDocument());
-    expect(container.querySelector("[data-process-group]")).not.toBeNull();
+    expect(container.querySelector("[data-activity-stream]")).not.toBeNull();
+    expect(container.querySelector("[data-process-group]")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
     await waitFor(() => expect(screen.getByText("Ready for decision")).toBeInTheDocument());
@@ -5132,6 +5133,109 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
     await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
     await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
+  });
+
+  // MUL-10723 follow-up: switching to Activity flattens comment-separated
+  // process blocks onto one continuous stream with zero secondary folding,
+  // while still aggregating 2+ consecutive quiet-only runs.
+  it("flattens comment-split process events in Activity filter without secondary folding and preserves quiet-run stretch aggregation", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "status_changed", details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "activity", id: "a2", actor_type: "member", actor_id: "user-1",
+        action: "priority_changed", details: { from: "low", to: "high" },
+        created_at: "2026-01-17T00:05:00Z",
+      },
+      {
+        type: "activity", id: "a3", actor_type: "member", actor_id: "user-1",
+        action: "description_updated", details: {},
+        created_at: "2026-01-17T00:10:00Z",
+      },
+      {
+        type: "comment", id: "c1", actor_type: "member", actor_id: "user-1",
+        content: "Milestone discussion", parent_id: null,
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+      {
+        type: "activity", id: "a4", actor_type: "member", actor_id: "user-1",
+        action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" },
+        created_at: "2026-01-17T02:00:00Z",
+      },
+    ] as TimelineEntry[]);
+    const quiet = (id: string, minute: number): AgentTask => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T02:${minute}:00Z`, started_at: `2026-01-17T02:${minute}:00Z`,
+      completed_at: `2026-01-17T02:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T02:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("q-1", 10), quiet("q-2", 20)]);
+
+    const { container } = renderIssueDetail();
+
+    // In All view, [a1, a2, a3] before c1 is collapsed into a process summary.
+    expect(await screen.findByRole("button", { name: /3 activities/i })).toBeInTheDocument();
+    expect(screen.queryByText(/changed priority/i)).not.toBeInTheDocument();
+
+    // Switching to Activity flattens all process events directly without secondary group fold headers,
+    // while keeping the 2 consecutive quiet-only runs aggregated in one collapsible line.
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+    expect(screen.queryByText("Milestone discussion")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /3 activities/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/changed status/i)).toBeInTheDocument();
+    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    expect(screen.getByText(/updated the description/i)).toBeInTheDocument();
+    expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
+
+    const quietFold = screen.getByRole("button", { name: /ran 2 times without commenting/i });
+    expect(quietFold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(quietFold);
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='q-']")).toHaveLength(2));
+  });
+
+  it("caps long Activity filter streams to the 20 most recent rows with a single top reveal toggle", async () => {
+    const entries: TimelineEntry[] = [
+      {
+        type: "comment", id: "c-anchor", actor_type: "member", actor_id: "user-1",
+        content: "Opening comment", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+      // 23 alternating activities so 2-minute coalescing never merges consecutive entries.
+      ...Array.from({ length: 23 }, (_, i): TimelineEntry => ({
+        type: "activity",
+        id: `act-${i + 1}`,
+        actor_type: "member",
+        actor_id: "user-1",
+        action: i === 0 ? "created" : i % 2 === 1 ? "status_changed" : "priority_changed",
+        details:
+          i === 0
+            ? {}
+            : i % 2 === 1
+              ? { from: "todo", to: "in_progress" }
+              : { from: "low", to: "high" },
+        created_at: new Date(Date.UTC(2026, 0, 17, 1, i, 0)).toISOString(),
+      })),
+    ];
+    mockApiObj.listTimeline.mockResolvedValue(entries);
+
+    const { container } = renderIssueDetail();
+    await screen.findByText("Opening comment");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+
+    // Only the latest 20 activities render by default; the oldest 3 hide behind one top button.
+    const revealButton = screen.getByRole("button", { name: /Show 3 more activities/i });
+    expect(screen.queryByText(/created this issue/i)).not.toBeInTheDocument();
+
+    fireEvent.click(revealButton);
+    await waitFor(() => expect(screen.getByText(/created this issue/i)).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
   });
 
 });

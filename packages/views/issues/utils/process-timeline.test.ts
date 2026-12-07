@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isQuietRun, type CommentRun } from "../components/comment-runs";
 import {
+  ACTIVITY_FILTER_VISIBLE_LIMIT,
+  buildActivityOnlyStream,
   groupTimelineWithProcess,
   PROCESS_GROUP_FOLD_MIN,
   resolveProcessGroupDisplay,
+  sliceActivityStream,
   summarizeProcessGroup,
   TRAILING_PROCESS_VISIBLE_LIMIT,
   trailingProcessGroupId,
@@ -318,5 +321,68 @@ describe("summarizeProcessGroup", () => {
     const summary = summarizeProcessGroup([quietEvent("r1"), quietEvent("r2")]);
     expect(summary.allQuietRuns).toBe(true);
     expect(summary.quietRuns).toHaveLength(2);
+  });
+});
+
+describe("buildActivityOnlyStream", () => {
+  it("flattens events while keeping a single quiet run inline and aggregating 2+ consecutive quiet runs", () => {
+    const rows = buildActivityOnlyStream([
+      actEvent("a1"),
+      quietEvent("r1"),
+      actEvent("a2"),
+      quietEvent("r2"),
+      quietEvent("r3"),
+      quietEvent("r4"),
+      actEvent("a3"),
+    ]);
+
+    expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
+      { kind: "event", id: "a1" },
+      { kind: "event", id: "run-fold:r1" },
+      { kind: "event", id: "a2" },
+      { kind: "quiet-stretch", id: "run-fold:r2" },
+      { kind: "event", id: "a3" },
+    ]);
+    const stretch = rows[3];
+    expect(stretch?.kind).toBe("quiet-stretch");
+    if (stretch?.kind === "quiet-stretch") {
+      expect(stretch.runs.map((r) => r.task.id)).toEqual(["r2", "r3", "r4"]);
+    }
+  });
+
+  it("handles a trailing consecutive quiet-run stretch cleanly", () => {
+    const rows = buildActivityOnlyStream([actEvent("a1"), quietEvent("r1"), quietEvent("r2")]);
+    expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
+      { kind: "event", id: "a1" },
+      { kind: "quiet-stretch", id: "run-fold:r1" },
+    ]);
+  });
+});
+
+describe("sliceActivityStream", () => {
+  it("shows all rows with no cap when total rows <= ACTIVITY_FILTER_VISIBLE_LIMIT", () => {
+    const rows = buildActivityOnlyStream(
+      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT }, (_, i) => actEvent(`a${i}`)),
+    );
+    const result = sliceActivityStream(rows, false);
+    expect(result.hiddenOlderCount).toBe(0);
+    expect(result.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
+  });
+
+  it("caps long streams to the most recent ACTIVITY_FILTER_VISIBLE_LIMIT rows until showOlder is true", () => {
+    const rows = buildActivityOnlyStream(
+      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT + 5 }, (_, i) => actEvent(`a${i}`)),
+    );
+    const capped = sliceActivityStream(rows, false);
+    expect(capped.hiddenOlderCount).toBe(5);
+    expect(capped.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
+    expect(capped.visibleRows[0]?.id).toBe("a5");
+    expect(capped.visibleRows[capped.visibleRows.length - 1]?.id).toBe(
+      `a${ACTIVITY_FILTER_VISIBLE_LIMIT + 4}`,
+    );
+
+    const expanded = sliceActivityStream(rows, true);
+    expect(expanded.hiddenOlderCount).toBe(0);
+    expect(expanded.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT + 5);
   });
 });

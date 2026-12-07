@@ -10,6 +10,9 @@ export const QUIET_ONLY_FOLD_MIN = 2;
 /** Trailing process block shows at most this many recent events by default. */
 export const TRAILING_PROCESS_VISIBLE_LIMIT = 4;
 
+/** Activity-only filter shows at most this many recent rows before a single top toggle. */
+export const ACTIVITY_FILTER_VISIBLE_LIMIT = 20;
+
 /** One non-discussion event on the unified process track. */
 export type ProcessEvent =
   | { kind: "activity"; entry: TimelineEntry }
@@ -264,4 +267,57 @@ export function summarizeProcessGroup(events: readonly ProcessEvent[]): ProcessG
     lastAt: last ? processEventTimestamp(last) : "",
     count: events.length,
   };
+}
+
+/** One row in the flattened Activity-only filter view. */
+export type ActivityStreamRow =
+  | { kind: "event"; id: string; event: ProcessEvent }
+  | { kind: "quiet-stretch"; id: string; runs: CommentRun[] };
+
+/**
+ * Flatten every process event into a single continuous chronological stream for
+ * the Activity-only filter: comment-driven block boundaries are removed so no
+ * arbitrary secondary folds appear, while 2+ consecutive quiet-only runs still
+ * aggregate into one compact stretch to prevent scheduled-check spam.
+ */
+export function buildActivityOnlyStream(events: readonly ProcessEvent[]): ActivityStreamRow[] {
+  const rows: ActivityStreamRow[] = [];
+  for (let i = 0; i < events.length; ) {
+    const current = events[i]!;
+    if (current.kind === "quiet-run") {
+      const runs: CommentRun[] = [current.run];
+      let j = i + 1;
+      while (j < events.length && events[j]!.kind === "quiet-run") {
+        runs.push((events[j]! as Extract<ProcessEvent, { kind: "quiet-run" }>).run);
+        j += 1;
+      }
+      if (runs.length >= QUIET_ONLY_FOLD_MIN) {
+        rows.push({ kind: "quiet-stretch", id: `run-fold:${runs[0]!.task.id}`, runs });
+      } else {
+        rows.push({ kind: "event", id: processEventId(current), event: current });
+      }
+      i = j;
+      continue;
+    }
+    rows.push({ kind: "event", id: processEventId(current), event: current });
+    i += 1;
+  }
+  return rows;
+}
+
+/**
+ * Cap the Activity-only stream to the {@link ACTIVITY_FILTER_VISIBLE_LIMIT}
+ * most recent rows by default so long-lived issues never flood the tab.
+ */
+export function sliceActivityStream(
+  rows: readonly ActivityStreamRow[],
+  showOlder: boolean,
+): { hiddenOlderCount: number; visibleRows: readonly ActivityStreamRow[] } {
+  if (!showOlder && rows.length > ACTIVITY_FILTER_VISIBLE_LIMIT) {
+    return {
+      hiddenOlderCount: rows.length - ACTIVITY_FILTER_VISIBLE_LIMIT,
+      visibleRows: rows.slice(-ACTIVITY_FILTER_VISIBLE_LIMIT),
+    };
+  }
+  return { hiddenOlderCount: 0, visibleRows: rows };
 }
