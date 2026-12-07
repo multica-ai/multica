@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { docTreeOptions } from "@multica/core/docs";
+import { docTreeOptions, useCreateDoc } from "@multica/core/docs";
 import {
   AlertCircle,
   FileQuestion,
@@ -15,8 +15,11 @@ import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { PageHeader } from "../../layout/page-header";
 import { CollectionPageState } from "../../layout/collection-page";
-import { AppLink } from "../../navigation";
+import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
+import { toast } from "sonner";
+import { EMPTY_HANDOFF_BOARD } from "./handoff-board-model";
+
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
 import { DocNameDialog, useNewDoc, type DocNameForm } from "./doc-tree";
 import { DocsIntro } from "./docs-intro";
@@ -30,6 +33,20 @@ export function DocsHomePage({
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const tree = useQuery(docTreeOptions(wsId));
+  const createDoc = useCreateDoc();
+  const { push } = useNavigation();
+  async function createBoard() {
+    try {
+      const board = await createDoc.mutateAsync({
+        title: t(($) => $.board.title),
+        folderId,
+        content: EMPTY_HANDOFF_BOARD,
+      });
+      push(p.docDetail(board.id));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t(($) => $.errors.save));
+    }
+  }
   const prefetchDoc = usePrefetchDoc();
   const { newDoc, pending: creatingDoc } = useNewDoc();
   const [form, setForm] = useState<DocNameForm | null>(null);
@@ -129,6 +146,9 @@ export function DocsHomePage({
             {headerTitle}
           </h1>
         </TruncatedTooltip>
+        <Button className="ml-auto" size="sm" variant="outline" disabled={createDoc.isPending} onClick={createBoard}>
+          {t(($) => $.board.new)}
+        </Button>
       </PageHeader>
       {body ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">{body}</div>
