@@ -25,6 +25,7 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -312,11 +313,12 @@ export interface RichTableActionOptions {
 // The frame sizes each handle's slot; the handle fills it.
 const ACTION_HANDLE_SIZE = 24;
 const ACTION_HANDLE_GAP = 4;
+const ACTION_SLOT_ATTRIBUTE = "data-rich-table-action";
 
 interface ActionAnchor {
   cell: HTMLTableCellElement;
   row: { left: number; top: number };
-  /** Null while the cell is scrolled out of the table's visible width. */
+  /** Null while too little of the cell is inside the table's visible width. */
   column: { left: number; top: number } | null;
 }
 
@@ -355,11 +357,14 @@ function measureActionAnchor(
   // handle; a merged cell spans all of its columns.
   const visibleLeft = Math.max(cellRect.left, wrapperRect.left);
   const visibleRight = Math.min(cellRect.right, wrapperRect.right);
+  const handleRoom = Math.min(cellRect.width, ACTION_HANDLE_SIZE + ACTION_HANDLE_GAP);
   return {
     cell,
     row: { left: rowLeft - rootRect.left, top: rowRect.top - rootRect.top + rowRect.height / 2 },
+    // Hidden while too little of the cell shows: the handle would sit over the
+    // neighbouring column and read as that column's.
     column:
-      visibleRight < visibleLeft
+      visibleRight - visibleLeft < handleRoom
         ? null
         : {
             left: visibleRight - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE - rootRect.left,
@@ -401,9 +406,12 @@ export function RichTableFrame({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hasActions = rowAction !== undefined || columnAction !== undefined;
   const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
-  // While a menu is open its cell stays the target, wherever the pointer or caret goes.
+  // While a menu is open its cell stays the target, wherever the pointer or
+  // caret goes. A focused handle keeps its cell when the caret leaves for it,
+  // but the pointer still moves the handles.
   const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
-  const activeCell = hasActions ? (menuCell ?? hoverCell ?? caretCell) : null;
+  const [focusCell, setFocusCell] = useState<HTMLTableCellElement | null>(null);
+  const activeCell = hasActions ? (menuCell ?? hoverCell ?? focusCell ?? caretCell) : null;
   const activeCellRef = useRef(activeCell);
   // Kept after the target goes, so the handles fade out where they were.
   const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
@@ -494,6 +502,11 @@ export function RichTableFrame({
     if (!root || !wrapper || !table || !cell) return;
     const next = measureActionAnchor(root, wrapper, table, cell);
     setActionAnchor((prev) => (sameActionAnchor(prev, next) ? prev : next));
+    if (!next) {
+      // The cell left the table: nothing holds it as the target any more.
+      setMenuCell((prev) => (prev === cell ? null : prev));
+      setFocusCell((prev) => (prev === cell ? null : prev));
+    }
   }, []);
   useLayoutEffect(() => {
     activeCellRef.current = activeCell;
@@ -633,6 +646,16 @@ export function RichTableFrame({
     onOpenChange: (open) => setMenuCell(open ? activeCellRef.current : null),
   };
   const actionsVisible = activeCell !== null && actionAnchor?.cell === activeCell;
+  const actionSlot = actionAnchor && {
+    ...chrome,
+    [ACTION_SLOT_ATTRIBUTE]: "",
+    inert: !actionsVisible,
+    onFocus: () => setFocusCell(actionAnchor.cell),
+    onBlur: (event: ReactFocusEvent<HTMLDivElement>) => {
+      const next = event.relatedTarget;
+      if (!(next instanceof Element && next.closest(`[${ACTION_SLOT_ATTRIBUTE}]`))) setFocusCell(null);
+    },
+  };
   const actionHandleClass = cn(
     "absolute z-20 flex size-6 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
     !actionsVisible && "pointer-events-none opacity-0",
@@ -745,18 +768,13 @@ export function RichTableFrame({
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}
         />
       </div>
-      {rowAction && actionAnchor && (
-        <div
-          {...chrome}
-          inert={!actionsVisible}
-          className={cn(actionHandleClass, "-translate-y-1/2")}
-          style={actionAnchor.row}
-        >
+      {rowAction && actionAnchor && actionSlot && (
+        <div {...actionSlot} className={cn(actionHandleClass, "-translate-y-1/2")} style={actionAnchor.row}>
           {rowAction(actionAnchor.cell, actionOptions)}
         </div>
       )}
-      {columnAction && actionAnchor?.column && (
-        <div {...chrome} inert={!actionsVisible} className={actionHandleClass} style={actionAnchor.column}>
+      {columnAction && actionAnchor?.column && actionSlot && (
+        <div {...actionSlot} className={actionHandleClass} style={actionAnchor.column}>
           {columnAction(actionAnchor.cell, actionOptions)}
         </div>
       )}

@@ -251,6 +251,40 @@ describe("editor TableView", () => {
     expect(errors).toEqual([]);
   });
 
+  it("closes, without acting, when a remote change hands the chosen cell's DOM to another row", async () => {
+    const errors = collectWindowErrors();
+    const { table, editor } = await renderEditor();
+    const chosen = table.rows[1]!.cells[0]!;
+
+    fireEvent.pointerMove(chosen, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 2" }));
+    const deleteRow = await screen.findByRole("menuitem", { name: "Delete row" });
+    // A collaborator removes "harness switch" and edits "agent registry"; the
+    // update replaces the whole document, as a Yjs binding does.
+    act(() => {
+      const { schema } = editor;
+      const cell = (type: "tableHeader" | "tableCell", text: string) =>
+        schema.nodes[type]!.create(null, schema.nodes.paragraph!.create(null, schema.text(text)));
+      const row = (type: "tableHeader" | "tableCell", texts: string[]) =>
+        schema.nodes.tableRow!.create(null, texts.map((text) => cell(type, text)));
+      const next = schema.nodes.table!.create(null, [
+        row("tableHeader", ["GitHub", "Relation", "Count"]),
+        row("tableCell", ["agent registry v2", "see `code`", "9"]),
+      ]);
+      editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, next));
+    });
+    expect(table.rows[1]?.cells[0]).toBe(chosen);
+    fireEvent.click(deleteRow);
+
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual(["GitHub", "agent registry v2"]);
+    // The released frame targets other rows again.
+    fireEvent.pointerMove(table.rows[0]!.cells[1]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Row actions 1" }));
+    expect(await screen.findByRole("menuitem", { name: "Insert row below" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   it("targets the column of a cell under a merged header", async () => {
     const { container, editor } = await renderEditor();
     act(() => {
@@ -260,6 +294,12 @@ describe("editor TableView", () => {
       );
     });
     const table = container.querySelector<HTMLTableElement>(".rich-table table")!;
+
+    // The merged header spans two columns: deleting through it would take both.
+    fireEvent.pointerMove(table.rows[0]!.cells[0]!, { bubbles: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Column actions 1" }));
+    expect(await screen.findByRole("menuitem", { name: "Delete column" })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
 
     fireEvent.pointerMove(table.rows[1]!.cells[2]!, { bubbles: true });
     await userEvent.click(await screen.findByRole("button", { name: "Column actions 3" }));
@@ -288,6 +328,49 @@ describe("editor TableView", () => {
     await waitFor(() =>
       expect(container.querySelectorAll("[data-rich-table-chrome][inert]")).toHaveLength(2),
     );
+  });
+
+  it("reaches the handles from the keyboard and acts through them", async () => {
+    const { table, editor } = await renderEditor();
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "harness switch"));
+    });
+    const rowActions = await screen.findByRole("button", { name: "Row actions 2" });
+
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    expect(rowActions).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Column actions 1" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(rowActions).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    const insertBelow = await screen.findByRole("menuitem", { name: "Insert row below" });
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(insertBelow).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(table.rows).toHaveLength(4));
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual([
+      "GitHub",
+      "harness switch",
+      "",
+      "agent registry",
+    ]);
+  });
+
+  it("returns focus from a handle to the editor on Escape", async () => {
+    const { editor } = await renderEditor();
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "harness switch"));
+    });
+    await screen.findByRole("button", { name: "Row actions 2" });
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(editor.view.dom).toHaveFocus());
   });
 
   it("filters and exports mentions as they display", async () => {
