@@ -417,7 +417,15 @@ export function RichTableFrame({
   // keyboard: a menu closed with the pointer does not return focus to them.
   const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
   const [focusCell, setFocusCell] = useState<HTMLTableCellElement | null>(null);
-  const activeCell = hasActions ? (menuCell ?? focusCell ?? hoverCell ?? caretCell) : null;
+  // While Tab walks the table's own controls (toolbar, resize handles), the
+  // handles follow them for the cell the caret was last in, so Tab reaches
+  // them too: inside the table, Tab moves between cells.
+  const [chromeCell, setChromeCell] = useState<HTMLTableCellElement | null>(null);
+  const lastCaretCellRef = useRef<HTMLTableCellElement | null>(null);
+  useLayoutEffect(() => {
+    if (caretCell) lastCaretCellRef.current = caretCell;
+  }, [caretCell]);
+  const activeCell = hasActions ? (menuCell ?? focusCell ?? hoverCell ?? caretCell ?? chromeCell) : null;
   const activeCellRef = useRef(activeCell);
   // Kept after the target goes, so the handles fade out where they were.
   const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
@@ -512,6 +520,7 @@ export function RichTableFrame({
       // The cell left the table: nothing holds it as the target any more.
       setMenuCell((prev) => (prev === cell ? null : prev));
       setFocusCell((prev) => (prev === cell ? null : prev));
+      setChromeCell((prev) => (prev === cell ? null : prev));
     }
   }, []);
   useLayoutEffect(() => {
@@ -667,6 +676,20 @@ export function RichTableFrame({
     onOpenChange: (open) => setMenuCell(open ? activeCellRef.current : null),
   };
   const actionsVisible = activeCell !== null && actionAnchor?.cell === activeCell;
+  // Focus on the frame's controls, not on the table's cells or on a portaled
+  // popup (a menu, the expanded dialog) whose React events bubble here.
+  const isChrome = (node: EventTarget | null): node is Node =>
+    node instanceof Node && !!rootRef.current?.contains(node) && !tableRef.current?.contains(node);
+  const trackChromeFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (!isChrome(event.target)) return;
+    const table = tableRef.current;
+    const last = lastCaretCellRef.current;
+    const cell = last && table?.contains(last) ? last : (table?.rows[1]?.cells[0] ?? table?.rows[0]?.cells[0] ?? null);
+    setChromeCell((prev) => prev ?? cell);
+  };
+  const trackChromeBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (isChrome(event.target) && !isChrome(event.relatedTarget)) setChromeCell(null);
+  };
   const actionSlot = actionAnchor && {
     ...chrome,
     [ACTION_SLOT_ATTRIBUTE]: "",
@@ -694,6 +717,8 @@ export function RichTableFrame({
       data-resized={resized ? "" : undefined}
       onPointerMove={hasActions ? trackHoverCell : undefined}
       onPointerLeave={hasActions ? () => setHoverCell(null) : undefined}
+      onFocus={hasActions ? trackChromeFocus : undefined}
+      onBlur={hasActions ? trackChromeBlur : undefined}
     >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it

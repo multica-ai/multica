@@ -413,6 +413,59 @@ describe("editor TableView", () => {
     expect(await screen.findByRole("button", { name: "Row actions 3" })).toBeVisible();
   });
 
+  it("reaches the caret row's handles with Tab, after the table's toolbar and resize handles", async () => {
+    const { table, editor } = await renderEditor();
+    act(() => {
+      editor.view.focus();
+      editor.commands.setTextSelection(textPosition(editor, "agent registry"));
+    });
+    await screen.findByRole("button", { name: "Row actions 3" });
+    // Leaving the cell for the table's toolbar, as Escape then Tab does.
+    act(() => {
+      screen.getByRole("button", { name: "Expand table" }).focus();
+    });
+
+    const stops: (string | null)[] = [];
+    for (let i = 0; i < 6; i++) {
+      await userEvent.tab();
+      stops.push(document.activeElement?.getAttribute("aria-label") ?? null);
+    }
+    expect(stops).toEqual([
+      "Copy as Markdown",
+      "Resize GitHub column",
+      "Resize Relation column",
+      "Resize Count column",
+      "Row actions 3",
+      "Column actions 1",
+    ]);
+
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Enter}");
+    const deleteRow = await screen.findByRole("menuitem", { name: "Delete row" });
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await waitFor(() => expect(deleteRow).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(table.rows).toHaveLength(2));
+    expect(Array.from(table.rows, (row) => row.cells[0]?.textContent)).toEqual(["GitHub", "harness switch"]);
+  });
+
+  it("targets the first body row when Tab reaches a table the caret was never in", async () => {
+    const { container } = await renderEditor();
+    act(() => {
+      screen.getByRole("button", { name: "Expand table" }).focus();
+    });
+    for (let i = 0; i < 5; i++) await userEvent.tab();
+
+    expect(screen.getByRole("button", { name: "Row actions 2" })).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.tab();
+    // Tab moved past the table: the handles go hidden and out of the tab order.
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-rich-table-action][inert]")).toHaveLength(2),
+    );
+  });
+
   it("returns focus from a handle to the editor on Escape", async () => {
     const { editor } = await renderEditor();
     act(() => {
