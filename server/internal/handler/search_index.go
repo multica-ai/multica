@@ -191,11 +191,13 @@ func parseUUIDStrict(s string) (pgtype.UUID, error) {
 }
 
 // SearchIndexIssue is the issue record a client indexes: the same shape the
-// search endpoint returns, plus the sub-second updated_at that server-side
-// ranking breaks ties with (IssueResponse.UpdatedAt is second-precision).
+// search endpoint returns, plus the sub-second timestamps that server-side
+// ordering breaks ties with (IssueResponse's are second-precision). Labels are
+// always present, so a client can answer the issue table locally (MUL-10738).
 type SearchIndexIssue struct {
 	IssueResponse
 	SearchUpdatedAt string `json:"search_updated_at"`
+	SearchCreatedAt string `json:"search_created_at"`
 }
 
 // SearchIndexProject is the project search result shape without the issue and
@@ -221,6 +223,9 @@ type SearchIndexManifestResponse struct {
 	// TextBytes totals the UTF-8 bytes of every title, description, and live
 	// comment, so a client can decline a workspace its memory budget cannot hold.
 	TextBytes int64 `json:"text_bytes"`
+	// IssueTable says whether the client may answer the issue table from its
+	// copy (the local_issue_table switch).
+	IssueTable bool `json:"issue_table"`
 }
 
 type SearchIndexSnapshotResponse struct {
@@ -244,6 +249,9 @@ type SearchIndexChangesResponse struct {
 	Deleted  SearchIndexDeleted   `json:"deleted"`
 	Cursor   string               `json:"cursor"`
 	HasMore  bool                 `json:"has_more"`
+	// IssueTable repeats the manifest's switch on every catch-up, so turning
+	// it off reaches clients whose copy is already built.
+	IssueTable bool `json:"issue_table"`
 }
 
 // RequireLocalSearchIndex answers 404 while the local_search_index kill switch
@@ -337,6 +345,7 @@ func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request)
 		CommentCount: row.CommentCount,
 		ProjectCount: row.ProjectCount,
 		TextBytes:    row.IssueBytes + row.CommentBytes + row.ProjectBytes,
+		IssueTable:   featureflags.LocalIssueTableEnabled(r.Context(), h.FeatureFlags),
 	})
 }
 
@@ -431,8 +440,13 @@ func (h *Handler) GetSearchIndexSnapshot(w http.ResponseWriter, r *http.Request)
 		visibleIssueIDs[is.ID] = true
 	}
 
+	indexIssues, err := h.searchIndexIssues(ctx, wsUUID, hidden, visibleIssues)
+	if err != nil {
+		h.writeSearchIndexError(w, r, "snapshot", err)
+		return
+	}
 	resp := SearchIndexSnapshotResponse{
-		Issues:          h.searchIndexIssues(ctx, wsUUID, hidden, visibleIssues),
+		Issues:          indexIssues,
 		Comments:        make([]SearchIndexComment, 0, len(comments)),
 		Projects:        searchIndexProjects(visibleProjects(hidden, projects)),
 		NextAfterNumber: nextAfterNumber,
@@ -618,10 +632,16 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		comments = visibleComments
 	}
 
+	indexIssues, err := h.searchIndexIssues(ctx, wsUUID, hidden, issues)
+	if err != nil {
+		h.writeSearchIndexError(w, r, "changes", err)
+		return
+	}
 	resp := SearchIndexChangesResponse{
-		Issues:   h.searchIndexIssues(ctx, wsUUID, hidden, issues),
-		Comments: []SearchIndexComment{},
-		Projects: searchIndexProjects(projects),
+		IssueTable: featureflags.LocalIssueTableEnabled(ctx, h.FeatureFlags),
+		Issues:     indexIssues,
+		Comments:   []SearchIndexComment{},
+		Projects:   searchIndexProjects(projects),
 		Deleted: SearchIndexDeleted{
 			Issues:   []string{},
 			Comments: []string{},
@@ -682,28 +702,41 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) searchIndexIssues(ctx context.Context, wsUUID pgtype.UUID, hidden projectaccess.Hidden, issues []db.Issue) []SearchIndexIssue {
+func (h *Handler) searchIndexIssues(ctx context.Context, wsUUID pgtype.UUID, hidden projectaccess.Hidden, issues []db.Issue) ([]SearchIndexIssue, error) {
 	out := make([]SearchIndexIssue, 0, len(issues))
 	if len(issues) == 0 {
-		return out
+		return out, nil
 	}
 	prefix := h.getIssuePrefix(ctx, wsUUID)
 	var originals []pgtype.UUID
-	var blockerPageIDs []pgtype.UUID
+	ids := make([]pgtype.UUID, 0, len(issues))
 	for _, is := range issues {
 		originals = appendDuplicateOriginal(originals, is.Status, is.DuplicateOfIssueID)
-		blockerPageIDs = append(blockerPageIDs, is.ID)
+		ids = append(ids, is.ID)
 	}
-	fill := h.newStatusCategoryFiller(ctx, wsUUID, hidden, originals, blockerPageIDs...)
+	// Unlike list endpoints, a failed label read fails the page: a copy that
+	// stored an issue without its labels would keep answering with none until
+	// the issue is written again.
+	labels, err := h.loadLabelsByIssue(ctx, wsUUID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list labels for search index issues: %w", err)
+	}
+	fill := h.newStatusCategoryFiller(ctx, wsUUID, hidden, originals, ids...)
 	for _, is := range issues {
 		resp := issueToResponse(is, prefix)
 		fill(&resp)
+		issueLabels := labels[uuidToString(is.ID)]
+		if issueLabels == nil {
+			issueLabels = []LabelResponse{}
+		}
+		resp.Labels = &issueLabels
 		out = append(out, SearchIndexIssue{
 			IssueResponse:   resp,
 			SearchUpdatedAt: is.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
+			SearchCreatedAt: is.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func searchIndexProjects(projects []db.Project) []SearchIndexProject {

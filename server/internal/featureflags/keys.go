@@ -35,6 +35,11 @@ const (
 	// makes those endpoints answer 404, so clients stop syncing and search
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
+	// LocalIssueTable lets Web/Desktop answer the issue list, board and table
+	// from their local search index copy (MUL-10738). On by default. Turning
+	// it off (FF_LOCAL_ISSUE_TABLE=off) is carried on the next index catch-up,
+	// and clients go back to asking the server; search stays local.
+	LocalIssueTable = "local_issue_table"
 	// IssueDescriptionLive lets people and agents edit an issue's description
 	// together in real time (MUL-9778), on the collaboration service Docs use.
 	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
@@ -99,6 +104,10 @@ func TriageV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 
 func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, LocalSearchIndex, true)
+}
+
+func LocalIssueTableEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, LocalIssueTable, true)
 }
 
 func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service) bool {
