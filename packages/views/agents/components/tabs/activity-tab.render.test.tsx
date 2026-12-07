@@ -236,6 +236,17 @@ describe("issue links in agent work sections", () => {
       "href", hasTrigger ? "/acme/issues/TEST-2#comment-recent-comment" : "/acme/issues/TEST-2",
     );
   });
+
+  it("opens the issue for a wakeup run whose trigger comment is only the reply thread", async () => {
+    const live = { ...historyTask(0), issue_id: "TEST-1", status: "running" as const, completed_at: null,
+      wakeup_id: "wakeup-1", trigger_comment_id: "thread-root" };
+    const recent = { ...historyTask(1), issue_id: "TEST-2", wakeup_id: "wakeup-2", trigger_comment_id: "thread-root" };
+    snapshotRef.current = [live];
+    agentTasksRef.current = () => Promise.resolve({ tasks: [recent], nextCursor: null });
+    renderTab();
+    expect((await screen.findByText("Open")).closest("a")).toHaveAttribute("href", "/acme/issues/TEST-1");
+    expect(await screen.findByLabelText("Open issue")).toHaveAttribute("href", "/acme/issues/TEST-2");
+  });
 });
 
 describe("AgentWorkSections loaded history rows", () => {

@@ -561,11 +561,14 @@ function useTaskRowModel(task: AgentTask) {
       : cancelReasonLabel(task, t);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
   const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
+  // A wakeup run carries the thread its reply belongs in as
+  // `trigger_comment_id`; that comment did not start the run, so open the issue.
+  const triggerCommentId = task.wakeup_id ? undefined : task.trigger_comment_id;
   return {
     cfg,
     hasIssue,
     issue,
-    issueHref: task.trigger_comment_id ? `${issuePath}#comment-${task.trigger_comment_id}` : issuePath,
+    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,
