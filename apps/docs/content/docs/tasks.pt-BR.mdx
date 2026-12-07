@@ -143,7 +143,7 @@ O prefixo `agent_error.` é omitido nesta tabela.
 
 ## Nova tentativa manual [#manual-retry]
 
-Clicar no botão de tentar novamente em uma linha do registro de execução chama **o agente que tratou aquela execução na ocasião**. Mesmo que a tarefa tenha sido reatribuída depois, a nova tentativa não troca para o novo responsável.
+Clicar no botão de tentar novamente em uma linha do registro de execução oferece duas opções: **Continuar a sessão anterior** ou **Começar do zero**. As duas chamam **o agente que tratou aquela execução na ocasião**; mesmo que a tarefa tenha sido reatribuída depois, a nova tentativa não troca para o novo responsável. Para uma execução que morreu em laço (limite de tempo, watchdog de inatividade, inatividade do Codex, estouro de contexto), começar do zero aparece primeiro, porque retomar essa sessão reproduz o laço. As demais falhas mantêm a retomada da sessão primeiro, já que ela guarda o contexto de código que uma retomada precisa.
 
 Sempre que possível, uma nova tentativa preserva os arquivos que a execução anterior já gravou no diretório local. Se a sessão original ainda estiver íntegra e o mesmo runtime assumir a nova tentativa, ela continua aquela sessão. Erros que corrompem a sessão, como estouro de contexto ou solicitações inválidas, iniciam uma nova sessão sobre o diretório de trabalho original. Quando o diretório original não existe mais, um novo diretório de trabalho é usado.
 
