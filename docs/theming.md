@@ -526,6 +526,13 @@ chips:
   `--display-chip-pressed-background` and `--display-chip-pressed-color` to
   colour them apart from input borders.
 
+Popover lists (property pickers, search, editor suggestions) highlight the
+selected and hovered row with `--accent` on `--popover`. When the two are
+closer than 1.05:1, the check warns with
+`Popover highlight, dark mode: …`: the selected row would look like every
+other row. The built-in themes keep `--accent` one step off `--popover`,
+with `--surface-hover` set to the same value.
+
 Rules on a slot are applied by specificity, then order, as the browser
 does. A variable set on `<html>` reaches the slot with the value it has
 there: `--display-chip-pressed-color: var(--foreground)` on `.theme-light`
