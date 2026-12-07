@@ -43,9 +43,8 @@ export const SAM: Actor = { kind: "member", name: "Sam Rivera", initials: "SR" }
 export const BACKEND: Actor = { kind: "agent", name: "Backend Agent", provider: "Claude Code" };
 export const QA: Actor = { kind: "agent", name: "QA Agent", provider: "Codex" };
 export const FRONTEND: Actor = { kind: "agent", name: "Frontend Agent", provider: "Cursor" };
-export const LEAD: Actor = { kind: "agent", name: "Lead Agent", provider: "Claude Code" };
+export const LEAD: Actor = { kind: "agent", name: "Lead Agent", provider: "Antigravity" };
 export const CONTENT: Actor = { kind: "agent", name: "Content Agent", provider: "Hermes" };
-export const RESEARCH: Actor = { kind: "agent", name: "Research Agent", provider: "Kimi CLI" };
 export const TRIAGE: Actor = { kind: "agent", name: "Triage Agent", provider: "OpenCode" };
 
 /** The mockups' text in the page's language. */

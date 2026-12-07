@@ -82,6 +82,8 @@ Changer l'assigné ou le statut d'une tâche n'arrête pas une exécution déjà
 
 L'en-tête du journal d'exécution indique ce que la tâche a déjà dépensé. **Ouvrir la chronologie** ouvre la boîte de dialogue **Exécutions**, qui totalise le **Dépensé**, les **Tokens** et le **Travail d'agent**, montre le coût par exécution ou en cumul, le répartit par agent et par modèle, et compte les exécutions en échec et annulées. Les coûts sont des estimations ; leur calcul et la consommation de tout l'espace de travail sont décrits dans [Statistiques](/analytics#coût-dune-tâche).
 
+Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètres → Accès → Journaux d'exécution** de l'agent), seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail voient les entrées et sorties d'outils dans la transcription et dans l'activité en ligne sous les commentaires (**Voir l'activité**) (signalé dans la barre d'outils de la transcription par **Détails des outils visibles par le propriétaire et les administrateurs uniquement**). Tous les autres — autres membres et agents utilisant un jeton de tâche ou un identifiant machine — continuent de voir le raisonnement, les réponses, les outils lancés et leur durée, tandis que le serveur retire les entrées et sorties d'outils pour afficher **Masqué** dans la transcription comme dans l'activité en ligne (et omet le résumé **Produit** dérivé des entrées d'outils). Voir [Permissions et accès](/agents#permissions-et-accès).
+
 ## Échecs et relances automatiques
 
 Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum.
@@ -125,6 +127,7 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante | Réessayez plus tard |
 | `provider_server_error` | Erreur serveur du fournisseur du modèle (5xx) | Réessayez plus tard |
 | `provider_network` | Échec réseau lors de la connexion au fournisseur du modèle | Relance automatique ; vérifiez le réseau de la machine d'exécution si le problème persiste |
+| `provider_content_filter` | Le filtre de contenu du fournisseur du modèle a bloqué la requête ou la réponse | Pas de relance automatique ; reformulez la requête ou vérifiez les paramètres de filtrage du fournisseur |
 | `model_not_found_or_unavailable` | Le modèle n'existe pas ou est actuellement indisponible | Choisissez un modèle disponible dans les paramètres de l'agent |
 | `context_overflow` | Le contexte a dépassé la fenêtre du modèle | Réduisez le périmètre de la tâche ou le volume d'entrée |
 | `missing_config` | Une configuration requise, comme une clé API, est manquante | Renseignez les variables d'environnement de l'agent ou la configuration de l'outil |
@@ -167,7 +170,7 @@ Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.
 | --- | --- | --- |
 | `deferred` | Programmée pour plus tard | Passe à `queued` à l'heure prévue, puis les règles ci-dessous s'appliquent |
 | `queued` | En attente de prise en charge par un runtime | Attend tant que son runtime continue d'envoyer des signaux de vie, et dans tous les cas au moins un délai de grâce de reconnexion après la mise en file d'attente ; n'échoue que lorsque les deux fenêtres sont écoulées, et n'est pas relancée automatiquement |
-| `dispatched` | Prise en charge ; l'outil démarre | Considérée comme en échec après plus de **5 minutes** dans cet état |
+| `dispatched` | Prise en charge ; remise au runtime, qui démarre l'outil | Un dispatch que le runtime n'a pas reçu est renvoyé ; les renvois cessent **10 minutes** après le premier dispatch. L'exécution échoue après plus de **5 minutes** sans démarrer depuis le dernier dispatch, si aucun daemon n'est encore en train de la préparer ; si les renvois avaient déjà cessé, elle est enregistrée comme non remise. Pour la relance automatique, les deux comptent comme un délai d'exécution dépassé selon la plateforme |
 | `waiting_local_directory` | En attente du répertoire local et de la capacité d'exécution | Pas de délai propre ; reprend le démarrage lorsque le répertoire et un slot d'exécution du daemon sont disponibles |
 | `running` | L'outil de codage IA est en cours d'exécution | Pas de durée maximale fixe ; la vivacité suit le signal de vie du runtime — un toutes les 15 secondes ; un runtime qui perd son signal de vie est marqué hors ligne au plus tard en 3 minutes environ. Ses exécutions n'échouent qu'une fois le signal de vie absent au-delà du délai de grâce de reconnexion (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 heures par défaut) ; un redémarrage du daemon les récupère directement |
 

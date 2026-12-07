@@ -44,7 +44,6 @@
     "created": "建立時間",
     "lock_tooltip": "只讀——只有建立者或管理員能編輯",
     "unused": "— 未使用",
-    "by_creator": "由 {{name}} 建立",
     "source_manual": "手動建立",
     "source_runtime_named": "來自 {{name}}",
     "source_runtime_provider": "來自 {{provider}} 執行時",
@@ -277,8 +276,6 @@
     "local": {
       "choose_folder": "選擇資料夾",
       "choose_archive": "選擇 .skill / .zip",
-      "folder_label": "資料夾",
-      "archive_label": "壓縮包",
       "files_other": "{{count}} 個檔案",
       "missing_skill_md": "這個資料夾不是 skill——裡面沒有 SKILL.md。",
       "too_large": "這個 skill 太大，無法匯入。",

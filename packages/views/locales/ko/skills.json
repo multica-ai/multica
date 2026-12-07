@@ -44,7 +44,6 @@
     "created": "생성일",
     "lock_tooltip": "읽기 전용 — 생성자 또는 관리자만 수정할 수 있습니다",
     "unused": "— 미사용",
-    "by_creator": "{{name}}님",
     "source_manual": "직접 생성",
     "source_runtime_named": "{{name}}에서 가져옴",
     "source_runtime_provider": "{{provider}} 런타임에서 가져옴",
@@ -277,8 +276,6 @@
     "local": {
       "choose_folder": "폴더 선택",
       "choose_archive": ".skill / .zip 선택",
-      "folder_label": "폴더",
-      "archive_label": "아카이브",
       "files_other": "파일 {{count}}개",
       "missing_skill_md": "이 폴더는 스킬이 아닙니다. SKILL.md가 없습니다.",
       "too_large": "이 스킬은 너무 커서 가져올 수 없습니다.",

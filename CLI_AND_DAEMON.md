@@ -186,11 +186,11 @@ hint when nothing is registered, and otherwise stays out of the way.
 Each entry runs `multica daemon start --foreground` for that profile — named
 profiles get their own entry, so several daemons on one machine never collide.
 Daemon settings are read from the profile's config (`multica config set ...`)
-at start. Shell environment variables do **not** travel into a login session:
-only `PATH` is snapshotted at registration (and refreshed while Multica owns
-the entry), which is what keeps agent CLIs installed via Homebrew, nvm, or a
-user bin directory discoverable — persist everything else with
-`multica config set` or your user environment. On Linux, `enable` also tells
+at start. On Windows, the daemon inherits the environment of the user signing
+in. Add agent CLI directories to your Windows user `PATH` so the daemon can
+find them at login. On macOS and Linux, registration captures `PATH` from the
+shell and refreshes it when Multica rewrites the entry. Set other environment
+variables in your user environment. On Linux, `enable` also tells
 you (it does not run it for you) how to `loginctl enable-linger $USER` so a
 headless machine starts the unit at boot rather than at first login.
 
@@ -646,6 +646,7 @@ multica workspace member list <workspace-id>
 
 ```bash
 multica issue list
+multica issue list --include-closed
 multica issue list --status in_progress
 multica issue list --blocked
 multica issue list --priority urgent --assignee "Agent Name"
@@ -658,7 +659,9 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
-Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
+By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
+
+Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
@@ -841,7 +844,7 @@ multica issue comment list <issue-id> --recent 10 \
 multica issue comment list <issue-id> --thread <comment-id> --tail 30 \
     --since <RFC3339-timestamp>
 
-# Add a comment
+# Add a comment (at most 65,536 characters; attach longer content with --attachment)
 multica issue comment add <issue-id> --content "Looks good, merging now"
 
 # Reply to a specific comment
@@ -860,9 +863,15 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # issue, parent, content, steer flags, and attachments.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
+# Pin or unpin a comment (at most 3 per issue; returned as pinned_comments by issue get)
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
+
 # Delete a comment
 multica issue comment delete <comment-id>
 ```
+
+Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic.
 
 **`--before` / `--before-id` semantics depend on the paging mode**, by
 design — same flag, different scope:
@@ -1368,6 +1377,46 @@ multica quick-action run "Code Review" MUL-123
 
 Creating, updating, archiving, restoring, and deleting quick actions require a human member (`--visibility public` requires workspace `owner` or `admin` and a publicly invocable target). During an agent run, private quick actions are reachable only when the run was started by their creator on a runtime that member still owns; runs started by another member see only public actions.
 
+## Docs
+
+Manage workspace docs, folders, version history, and doc discussions:
+
+```bash
+# List docs and folders, search titles and content, or read a doc
+multica doc list
+multica doc search "onboarding" --limit 20
+multica doc get <doc-id>
+multica doc get <doc-id> --output content     # Markdown body only
+
+# Create, replace quoted text (safe while people are editing), or update a full doc
+multica doc create --title "Runbook" --folder <folder-id> --content-file ./runbook.md --message "Initial draft"
+multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
+multica doc update <doc-id> --base-revision <revision> --content-file ./runbook.md
+
+# Move a doc into a folder or back to the top level
+multica doc move <doc-id> --folder <folder-id>
+multica doc move <doc-id> --folder root
+
+# Read version history or restore an earlier version (creates a new version)
+multica doc history <doc-id>
+multica doc history <doc-id> --version 3 --output content
+multica doc restore <doc-id> --version 3 --base-revision <revision>
+
+# Read discussions and reply in an existing thread
+multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
+multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
+
+# Manage folders
+multica doc folder list
+multica doc folder create --title "Runbooks" [--parent <folder-id>|root]
+multica doc folder update <folder-id> --title "Engineering Runbooks"
+multica doc folder move <folder-id> --parent <folder-id>|root
+```
+
+`doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
+
+A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
+
 ## Other Commands
 
 ```bash
@@ -1530,8 +1579,13 @@ last-write-wins behavior for older scripts.
 
 ### Custom runtime compatibility targets
 
-Create custom Oh-My-Pi profiles with `multica runtime profile create --runtime-type omp --command-name omp --display-name "Custom Oh-My-Pi"`.
-The immutable `runtime_type` selects model discovery, skills paths, and launch behavior;
-the server derives `protocol_family` (`pi` for `omp`). Custom command/path overrides and
-fixed arguments still apply, and the runtime retains its custom-profile provenance.
-Existing profiles and the legacy `--protocol-family` flag retain their original target.
+Create custom profiles with `multica runtime profile create`, passing `--runtime-type` to choose the compatible tool (the legacy `--protocol-family` flag still works, and the server derives `protocol_family` — for example `pi` for `omp`):
+
+```bash
+multica runtime profile create --runtime-type omp --command-name omp \
+  --display-name "Custom Oh-My-Pi" --fixed-args '["--flag","value"]'
+multica runtime profile update <profile-id> --fixed-args '[]'
+multica runtime profile list
+```
+
+The immutable `runtime_type` selects model discovery, skills paths, and launch behavior, and the runtime retains its custom-profile provenance. `--command-name` takes the executable only; `--fixed-args` takes a JSON array of strings (the same convention as `agent --custom-args`, rejecting `null`, non-arrays, and non-string items before sending a request). On `update`, omitting `--fixed-args` — including when changing `--command-name` — leaves stored fixed arguments untouched, while `--fixed-args '[]'` clears them. `runtime profile list` displays a `FIXED_ARGS` column. `create` binds the profile to this machine by default (`MULTICA_DAEMON_ID` when set, otherwise this machine's daemon ID); `--daemon-id <id>` targets another registered local machine, and `update --daemon-id <id>` binds a legacy unscoped profile. Existing profiles and the legacy `--protocol-family` flag retain their original target.

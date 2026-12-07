@@ -8,7 +8,7 @@
  * edges, and the column widths on the `<table>` itself.
  *
  * The table keeps the browser's automatic layout while its columns fit (see
- * `overflowWidths` for when they do not). A viewer's first drag pins every
+ * `fitTables` for when they do not). A viewer's first drag pins every
  * column at the width it renders at and switches to fixed layout, so only the
  * dragged column moves. Those widths are the viewer's own (see
  * `writeColumnWidths`) and never touch the content.
@@ -25,11 +25,12 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { ExtraProps } from "react-markdown";
 import { Maximize2, RotateCcw } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -58,6 +59,11 @@ export const RichTableSourceContext = createContext<RichTableSource>({ source: "
 
 /** Marks the frame's own controls, which the editor must leave to the browser. */
 export const RICH_TABLE_CHROME_ATTRIBUTE = "data-rich-table-chrome";
+/**
+ * Dispatched on a table frame, with a cell of its table as `detail`, to move
+ * keyboard focus to that cell's row handle. Cancelled when the frame did.
+ */
+export const RICH_TABLE_FOCUS_ACTIONS_EVENT = "rich-table:focus-actions";
 
 const RESIZE_DRAG_THRESHOLD = 4;
 const MIN_COLUMN_WIDTH = 64;
@@ -88,41 +94,44 @@ function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
   return Array.from(table.rows[0]?.cells ?? []);
 }
 
-// Each column's min-content and max-content width, read with the table's own
-// sizing lifted and restored within the same task, so the browser paints only
-// the restored layout. Only the <table> and its <col>s are touched: in the
+type ContentSize = "min-content" | "max-content";
+
+// Lays the table out at `size` with its own sizing lifted, and returns what
+// puts the sizing back. Only the <table> and its <col>s are touched: in the
 // editor, a style written to a cell would reach ProseMirror as an edit.
-function measureColumns(
-  table: HTMLTableElement,
-  available?: number,
-): { min: number[]; max: number[] } {
+function liftSizing(table: HTMLTableElement, size: ContentSize): () => void {
   const { style } = table;
   const saved = { layout: style.tableLayout, width: style.width, minWidth: style.minWidth };
   const fixed = table.hasAttribute("data-column-widths");
   const cols = Array.from(table.querySelectorAll<HTMLElement>("colgroup > col"));
   const colWidths = cols.map((col) => col.style.width);
-  const read = () => headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width));
 
   if (fixed) table.removeAttribute("data-column-widths");
   for (const col of cols) col.style.width = "";
   style.tableLayout = "auto";
   style.minWidth = "0";
-  style.width = "min-content";
-  const min = read();
-  let max: number[] = [];
-  if (available === undefined || sum(min) > available) {
-    style.width = "max-content";
-    max = read();
-  }
+  style.width = size;
+  return () => {
+    style.tableLayout = saved.layout;
+    style.width = saved.width;
+    style.minWidth = saved.minWidth;
+    cols.forEach((col, i) => {
+      col.style.width = colWidths[i] ?? "";
+    });
+    if (fixed) table.setAttribute("data-column-widths", "");
+  };
+}
 
-  style.tableLayout = saved.layout;
-  style.width = saved.width;
-  style.minWidth = saved.minWidth;
-  cols.forEach((col, i) => {
-    col.style.width = colWidths[i] ?? "";
-  });
-  if (fixed) table.setAttribute("data-column-widths", "");
-  return { min, max };
+// Each table's column widths at `size`. Every table is lifted before any is
+// read and restored once all are read, within the same task: one forced layout
+// however many tables, and the browser paints only the restored layout.
+function measureColumns(tables: HTMLTableElement[], size: ContentSize): number[][] {
+  const restores = tables.map((table) => liftSizing(table, size));
+  const widths = tables.map((table) =>
+    headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width)),
+  );
+  for (const restore of restores) restore();
+  return widths;
 }
 
 // The browser's automatic layout reads well while the columns' minimums fit.
@@ -132,10 +141,122 @@ function measureColumns(
 // cannot claim the table, and the table scrolls.
 const PREFERRED_MAX_COLUMN_WIDTH = 320;
 
-function overflowWidths(table: HTMLTableElement, available: number): number[] | null {
-  const { min, max } = measureColumns(table, available);
-  if (min.length === 0 || sum(min) <= available) return null;
-  return min.map((least, i) => Math.max(least, Math.min(max[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)));
+interface TableFit {
+  wrapper: HTMLElement;
+  table: HTMLTableElement;
+  apply: (widths: number[] | null) => void;
+  /** The cells' font and padding the widths below were measured with. */
+  basis: string | null;
+  min: number[] | null;
+  max: number[] | null;
+  fittedAt: number;
+}
+
+// Besides the content, what a column's content width depends on: the cells'
+// font and padding, which the appearance settings change.
+function measureBasis(table: HTMLTableElement): string {
+  return [table.rows[0]?.cells[0], table.rows[1]?.cells[0]]
+    .map((cell) => {
+      if (!cell) return "";
+      const style = getComputedStyle(cell);
+      return [style.fontFamily, style.fontSize, style.fontWeight, style.paddingLeft, style.paddingRight].join(" ");
+    })
+    .join("|");
+}
+
+// A column's min- and max-content widths come from its content, not from the
+// space around the table, so they are kept between fits (max only once the
+// columns overflow) and a change of width only compares numbers. A width
+// change reaches every table in a document in the same frame, so the tables
+// are fitted together: every width and basis is read first, and the tables
+// that need measuring are measured in one pass.
+function fitTables(fits: Iterable<TableFit>) {
+  const due: [TableFit, number][] = [];
+  for (const fit of fits) {
+    const available = fit.wrapper.clientWidth;
+    // A hidden table has no layout to measure; it fits once it shows.
+    if (available === 0) continue;
+    const basis = measureBasis(fit.table);
+    if (basis !== fit.basis) {
+      fit.basis = basis;
+      fit.min = fit.max = null;
+    } else if (available === fit.fittedAt) {
+      continue;
+    }
+    due.push([fit, available]);
+  }
+  const measure = (pending: [TableFit, number][], size: ContentSize, keep: (fit: TableFit, widths: number[]) => void) => {
+    if (pending.length === 0) return;
+    measureColumns(
+      pending.map(([fit]) => fit.table),
+      size,
+    ).forEach((widths, i) => keep(pending[i]![0], widths));
+  };
+  // Rows the editor has yet to hand over leave nothing to keep.
+  measure(
+    due.filter(([fit]) => !fit.min?.length),
+    "min-content",
+    (fit, widths) => (fit.min = widths),
+  );
+  const overflows = ([fit, available]: [TableFit, number]) => !!fit.min?.length && sum(fit.min) > available;
+  measure(
+    due.filter((entry) => overflows(entry) && !entry[0].max),
+    "max-content",
+    (fit, widths) => (fit.max = widths),
+  );
+  for (const entry of due) {
+    const [fit, available] = entry;
+    fit.fittedAt = available;
+    const { min, max } = fit;
+    fit.apply(
+      overflows(entry) && min && max
+        ? min.map((least, i) => Math.max(least, Math.min(max[i] ?? least, PREFERRED_MAX_COLUMN_WIDTH)))
+        : null,
+    );
+  }
+}
+
+// One observer for every table, so a width change is fitted in one callback.
+// A table is fitted first when the observer reports it, not while it mounts:
+// a document's tables mount one after another, and a fit read in between
+// laid the whole document out once per table. The observer reports every new
+// table in one callback, after layout and before paint, and that first fit is
+// rendered at once, so no table paints before it is fitted.
+const tableFits = new Map<Element, TableFit>();
+let fitObserver: ResizeObserver | null = null;
+let awaitedFonts: Promise<unknown> | null = null;
+
+function watchFit(fit: TableFit): () => void {
+  tableFits.set(fit.wrapper, fit);
+  if (typeof ResizeObserver !== "undefined") {
+    fitObserver ??= new ResizeObserver((entries) => {
+      const fits = entries.flatMap((entry) => tableFits.get(entry.target) ?? []);
+      if (fits.some((watched) => watched.fittedAt < 0)) flushSync(() => fitTables(fits));
+      else fitTables(fits);
+    });
+    fitObserver.observe(fit.wrapper);
+  } else {
+    fitTables([fit]);
+  }
+  // Content widths change when a web font replaces its fallback. Once the
+  // fonts have loaded, `ready` resolves at once and a second measure of every
+  // table would only repeat the first.
+  const fonts = typeof document === "undefined" ? undefined : document.fonts;
+  if (fonts && fonts.status !== "loaded" && awaitedFonts !== fonts.ready) {
+    const ready = (awaitedFonts = fonts.ready);
+    void ready.then(() => {
+      for (const watched of tableFits.values()) watched.basis = null;
+      fitTables(tableFits.values());
+    });
+  }
+  return () => {
+    tableFits.delete(fit.wrapper);
+    fitObserver?.unobserve(fit.wrapper);
+    if (tableFits.size === 0) {
+      fitObserver?.disconnect();
+      fitObserver = null;
+    }
+  };
 }
 
 interface ColumnEdges {
@@ -179,12 +300,104 @@ export interface RichTableFrameProps {
   model: RichTableModel;
   /** The table's Markdown, read when it is copied. */
   getMarkdown: () => string;
+  /** Editor-only actions for the row of the targeted cell. */
+  rowAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** Editor-only actions for the column of the targeted cell, on its header. */
+  columnAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** The cell holding the editor's caret; targeted when no cell is hovered. */
+  caretCell?: HTMLTableCellElement | null;
   /** Receives the `<table>`, for rows rendered outside React. */
   tableRef?: (table: HTMLTableElement | null) => void;
   children?: ReactNode;
 }
 
-export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children }: RichTableFrameProps) {
+export interface RichTableActionOptions {
+  onOpenChange: (open: boolean) => void;
+}
+
+// The frame sizes each handle's slot; the handle fills it.
+const ACTION_HANDLE_SIZE = 24;
+const ACTION_HANDLE_GAP = 4;
+const ACTION_SLOT_ATTRIBUTE = "data-rich-table-action";
+
+interface ActionAnchor {
+  cell: HTMLTableCellElement;
+  row: { left: number; top: number };
+  /** Null while too little of the cell is inside the table's visible width. */
+  column: { left: number; top: number } | null;
+}
+
+/** The left edge of the nearest ancestor that clips overflow, if any. */
+function clippingLeft(element: HTMLElement): number {
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (/hidden|clip|auto|scroll/.test(getComputedStyle(node).overflowX)) return node.getBoundingClientRect().left;
+  }
+  return -Infinity;
+}
+
+function measureActionAnchor(
+  root: HTMLElement,
+  wrapper: HTMLElement,
+  table: HTMLTableElement,
+  cell: HTMLTableCellElement,
+): ActionAnchor | null {
+  const row = cell.parentElement;
+  const header = table.rows[0];
+  if (!cell.isConnected || !(row instanceof HTMLTableRowElement) || !header || !table.contains(row)) {
+    return null;
+  }
+  const rootRect = root.getBoundingClientRect();
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  const cellRect = cell.getBoundingClientRect();
+  // The row handle sits left of the table, or just inside its edge where the
+  // table has no room beside it (a comment box clips its padding).
+  const rowLeft = Math.max(
+    wrapperRect.left - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
+    clippingLeft(root) + ACTION_HANDLE_GAP / 2,
+  );
+  // The column handle sits on the header above the cell, inside the part of
+  // the cell the scroll box shows and clear of the next column's resize
+  // handle; a merged cell spans all of its columns.
+  const visibleLeft = Math.max(cellRect.left, wrapperRect.left);
+  const visibleRight = Math.min(cellRect.right, wrapperRect.right);
+  const handleRoom = Math.min(cellRect.width, ACTION_HANDLE_SIZE + ACTION_HANDLE_GAP);
+  return {
+    cell,
+    row: { left: rowLeft - rootRect.left, top: rowRect.top - rootRect.top + rowRect.height / 2 },
+    // Hidden while too little of the cell shows: the handle would sit over the
+    // neighbouring column and read as that column's.
+    column:
+      visibleRight - visibleLeft < handleRoom
+        ? null
+        : {
+            left: visibleRight - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE - rootRect.left,
+            top: headerRect.top - rootRect.top + ACTION_HANDLE_GAP,
+          },
+  };
+}
+
+function sameActionAnchor(a: ActionAnchor | null, b: ActionAnchor | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.cell === b.cell &&
+    a.row.left === b.row.left &&
+    a.row.top === b.row.top &&
+    a.column?.left === b.column?.left &&
+    a.column?.top === b.column?.top
+  );
+}
+
+export function RichTableFrame({
+  model,
+  getMarkdown,
+  rowAction,
+  columnAction,
+  caretCell = null,
+  tableRef: onTable,
+  children,
+}: RichTableFrameProps) {
   const { t } = useT("editor");
   const columnCount = model.headerText.length;
   const storageKey = useMemo(() => columnWidthKey(model), [model]);
@@ -193,8 +406,29 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const rowSlotRef = useRef<HTMLDivElement | null>(null);
+  const hasActions = rowAction !== undefined || columnAction !== undefined;
+  const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
+  // While a menu is open, or a handle has focus, its cell stays the target
+  // wherever the pointer or caret goes. Handles only keep focus from the
+  // keyboard: a menu closed with the pointer does not return focus to them.
+  const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
+  const [focusCell, setFocusCell] = useState<HTMLTableCellElement | null>(null);
+  // While Tab walks the table's own controls (toolbar, resize handles), the
+  // handles follow them for the cell the caret was last in, so Tab reaches
+  // them too: inside the table, Tab moves between cells.
+  const [chromeCell, setChromeCell] = useState<HTMLTableCellElement | null>(null);
+  const lastCaretCellRef = useRef<HTMLTableCellElement | null>(null);
+  useLayoutEffect(() => {
+    if (caretCell) lastCaretCellRef.current = caretCell;
+  }, [caretCell]);
+  const activeCell = hasActions ? (menuCell ?? focusCell ?? hoverCell ?? caretCell ?? chromeCell) : null;
+  const activeCellRef = useRef(activeCell);
+  // Kept after the target goes, so the handles fade out where they were.
+  const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
   const setTable = useCallback(
     (table: HTMLTableElement | null) => {
       tableRef.current = table;
@@ -232,31 +466,16 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const wrapper = wrapperRef.current;
     const table = tableRef.current;
     if (!wrapper || !table || widths) return;
-    let measuredAt = -1;
-    let active = true;
-    const fit = () => {
-      const available = wrapper.clientWidth;
-      if (!active || available === measuredAt) return;
-      measuredAt = available;
-      const next = overflowWidths(table, available);
-      setAutoWidths((prev) => (sameWidths(prev, next) ? prev : next));
+    const fit: TableFit = {
+      wrapper,
+      table,
+      apply: (next) => setAutoWidths((prev) => (sameWidths(prev, next) ? prev : next)),
+      basis: null,
+      min: null,
+      max: null,
+      fittedAt: -1,
     };
-    fit();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
-    observer?.observe(wrapper);
-    // Content widths change when a web font replaces its fallback. Once the
-    // fonts have loaded, `ready` resolves at once and a second measure of every
-    // table would only repeat the first.
-    if (document.fonts && document.fonts.status !== "loaded") {
-      void document.fonts.ready.then(() => {
-        measuredAt = -1;
-        fit();
-      });
-    }
-    return () => {
-      active = false;
-      observer?.disconnect();
-    };
+    return watchFit(fit);
   }, [widths, model]);
 
   const userWidths = widths?.length === columnCount ? widths : null;
@@ -271,7 +490,14 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     const next = measureEdges(wrapper, table);
     setEdges((prev) => (sameEdges(prev, next) ? prev : next));
   }, []);
-  useLayoutEffect(syncEdges, [syncEdges, columnWidths, model]);
+  // A mounting table leaves its first read to its observer below, which
+  // reports once the document is laid out; read here, every table mounting
+  // with a document would lay it out again.
+  const edgesObserved = useRef(false);
+  useLayoutEffect(() => {
+    if (edgesObserved.current || typeof ResizeObserver === "undefined") syncEdges();
+    edgesObserved.current = true;
+  }, [syncEdges, columnWidths, model]);
   useEffect(() => {
     const table = tableRef.current;
     if (!table || typeof ResizeObserver === "undefined") return;
@@ -279,6 +505,43 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     observer.observe(table);
     return () => observer.disconnect();
   }, [syncEdges]);
+
+  // Measured when the target changes, not on every pointer move. Edits,
+  // resizing and horizontal scrolling move the target too.
+  const syncActionAnchor = useCallback(() => {
+    const root = rootRef.current;
+    const wrapper = wrapperRef.current;
+    const table = tableRef.current;
+    const cell = activeCellRef.current;
+    if (!root || !wrapper || !table || !cell) return;
+    const next = measureActionAnchor(root, wrapper, table, cell);
+    setActionAnchor((prev) => (sameActionAnchor(prev, next) ? prev : next));
+    if (!next) {
+      // The cell left the table: nothing holds it as the target any more.
+      setMenuCell((prev) => (prev === cell ? null : prev));
+      setFocusCell((prev) => (prev === cell ? null : prev));
+      setChromeCell((prev) => (prev === cell ? null : prev));
+    }
+  }, []);
+  useLayoutEffect(() => {
+    activeCellRef.current = activeCell;
+    syncActionAnchor();
+  }, [activeCell, syncActionAnchor, model, columnWidths]);
+
+  // The keyboard way in: target the given cell, then focus its row handle.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !hasActions) return;
+    const focusActions = (event: Event) => {
+      const cell = (event as CustomEvent<unknown>).detail;
+      if (!(cell instanceof HTMLTableCellElement) || !tableRef.current?.contains(cell)) return;
+      event.preventDefault();
+      flushSync(() => setFocusCell(cell));
+      rowSlotRef.current?.querySelector<HTMLElement>("button")?.focus();
+    };
+    root.addEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+    return () => root.removeEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+  }, [hasActions]);
 
   const [overflow, setOverflow] = useState({ start: false, end: false });
   useEffect(() => {
@@ -288,6 +551,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
       const start = wrapper.scrollLeft > 0;
       const end = wrapper.scrollLeft + wrapper.clientWidth < wrapper.scrollWidth - 1;
       setOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+      syncActionAnchor();
     };
     sync();
     wrapper.addEventListener("scroll", sync, { passive: true });
@@ -298,7 +562,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
       wrapper.removeEventListener("scroll", sync);
       observer?.disconnect();
     };
-  }, []);
+  }, [syncActionAnchor]);
 
   const resize = useMemo(() => {
     const renderedWidths = (): number[] => {
@@ -369,7 +633,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
         const index = columnOf(handle);
         if (!table || index < 0) return;
         const base = baseWidths();
-        const widest = measureColumns(table).max[index] ?? 0;
+        const widest = measureColumns([table], "max-content")[0]?.[index] ?? 0;
         if (widest > 0) {
           commit(base.map((w, i) => (i === index ? clampWidth(widest, MAX_AUTO_FIT_WIDTH) : w)));
         }
@@ -403,8 +667,59 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
   const toolbarButton =
     "flex h-6 items-center justify-center gap-1 rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+  const trackHoverCell = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const cell = (event.target as Element).closest<HTMLTableCellElement>("th, td");
+    const next = cell && tableRef.current?.contains(cell) ? cell : null;
+    if (next) setHoverCell((prev) => (prev === next ? prev : next));
+  };
+  const actionOptions: RichTableActionOptions = {
+    onOpenChange: (open) => setMenuCell(open ? activeCellRef.current : null),
+  };
+  const actionsVisible = activeCell !== null && actionAnchor?.cell === activeCell;
+  // Focus on the frame's controls, not on the table's cells or on a portaled
+  // popup (a menu, the expanded dialog) whose React events bubble here.
+  const isChrome = (node: EventTarget | null): node is Node =>
+    node instanceof Node && !!rootRef.current?.contains(node) && !tableRef.current?.contains(node);
+  const trackChromeFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (!isChrome(event.target)) return;
+    const table = tableRef.current;
+    const last = lastCaretCellRef.current;
+    const cell = last && table?.contains(last) ? last : (table?.rows[1]?.cells[0] ?? table?.rows[0]?.cells[0] ?? null);
+    setChromeCell((prev) => prev ?? cell);
+  };
+  const trackChromeBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (isChrome(event.target) && !isChrome(event.relatedTarget)) setChromeCell(null);
+  };
+  const actionSlot = actionAnchor && {
+    ...chrome,
+    [ACTION_SLOT_ATTRIBUTE]: "",
+    inert: !actionsVisible,
+    // A handle's menu is portaled out of the slot, but React still bubbles its
+    // focus events here; only the handle itself counts.
+    onFocus: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (event.currentTarget.contains(event.target)) setFocusCell(actionAnchor.cell);
+    },
+    onBlur: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.target)) return;
+      const next = event.relatedTarget;
+      if (!(next instanceof Element && next.closest(`[${ACTION_SLOT_ATTRIBUTE}]`))) setFocusCell(null);
+    },
+  };
+  const actionHandleClass = cn(
+    "absolute z-20 flex size-6 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+    !actionsVisible && "pointer-events-none opacity-0",
+  );
+
   return (
-    <div className="rich-table group/table relative" data-resized={resized ? "" : undefined}>
+    <div
+      ref={rootRef}
+      className="rich-table group/table relative"
+      data-resized={resized ? "" : undefined}
+      onPointerMove={hasActions ? trackHoverCell : undefined}
+      onPointerLeave={hasActions ? () => setHoverCell(null) : undefined}
+      onFocus={hasActions ? trackChromeFocus : undefined}
+      onBlur={hasActions ? trackChromeBlur : undefined}
+    >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
           would make the space above the table taller than the space below. */}
@@ -504,6 +819,21 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}
         />
       </div>
+      {rowAction && actionAnchor && actionSlot && (
+        <div
+          {...actionSlot}
+          ref={rowSlotRef}
+          className={cn(actionHandleClass, "-translate-y-1/2")}
+          style={actionAnchor.row}
+        >
+          {rowAction(actionAnchor.cell, actionOptions)}
+        </div>
+      )}
+      {columnAction && actionAnchor?.column && actionSlot && (
+        <div {...actionSlot} className={actionHandleClass} style={actionAnchor.column}>
+          {columnAction(actionAnchor.cell, actionOptions)}
+        </div>
+      )}
       {expanded && (
         <RichTableDialog model={model} open={expanded} onOpenChange={setExpanded} getMarkdown={getMarkdown} />
       )}

@@ -44,7 +44,6 @@
     "created": "Создан",
     "lock_tooltip": "Только для чтения — редактировать может только создатель или администратор",
     "unused": "— не используется",
-    "by_creator": "автор: {{name}}",
     "source_manual": "Создан вручную",
     "source_runtime_named": "Из {{name}}",
     "source_runtime_provider": "Из среды выполнения {{provider}}",
@@ -313,8 +312,6 @@
     "local": {
       "choose_folder": "Выбрать папку",
       "choose_archive": "Выбрать .skill / .zip",
-      "folder_label": "Папка",
-      "archive_label": "Архив",
       "files_one": "{{count}} файл",
       "files_other": "Файлов: {{count}}",
       "missing_skill_md": "Это не навык — в папке нет файла SKILL.md.",

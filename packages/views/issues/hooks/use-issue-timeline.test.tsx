@@ -12,6 +12,7 @@ const stableHandles = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(async () => ({})),
   deleteMutateAsync: vi.fn(async () => ({})),
   resolveMutateAsync: vi.fn(async () => ({})),
+  pinMutateAsync: vi.fn(async () => ({})),
   toggleMutate: vi.fn(),
 }));
 
@@ -37,6 +38,11 @@ vi.mock("@multica/core/issues/mutations", () => ({
   }),
   useResolveComment: () => ({
     mutateAsync: stableHandles.resolveMutateAsync,
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+  usePinComment: () => ({
+    mutateAsync: stableHandles.pinMutateAsync,
     mutate: vi.fn(),
     isPending: false,
   }),
@@ -73,6 +79,8 @@ const queryState = vi.hoisted(() => ({
 const cacheUpdates = vi.hoisted(() => ({
   last: null as unknown,
   invalidations: 0,
+  cancellations: 0,
+  isFetching: 0,
 }));
 
 vi.mock("@tanstack/react-query", async () => {
@@ -95,7 +103,10 @@ vi.mock("@tanstack/react-query", async () => {
           : updater;
       }),
       getQueryData: vi.fn(),
-      cancelQueries: vi.fn(),
+      cancelQueries: vi.fn(async () => {
+        cacheUpdates.cancellations += 1;
+      }),
+      isFetching: vi.fn(() => cacheUpdates.isFetching),
     }),
     useMutationState: () => [],
   };
@@ -126,6 +137,8 @@ describe("useIssueTimeline", () => {
     queryState.isLoading = false;
     cacheUpdates.last = null;
     cacheUpdates.invalidations = 0;
+    cacheUpdates.cancellations = 0;
+    cacheUpdates.isFetching = 0;
   });
 
   // CommentCard is wrapped in React.memo (perf fix for long timelines, see
@@ -596,5 +609,76 @@ describe("useIssueTimeline", () => {
       });
     });
     expect(cacheUpdates.last).toBeNull();
+  });
+
+  it("does not seed a 1-entry stub when comment:created arrives before timeline loads; cancels and refetches instead", async () => {
+    queryState.data = undefined;
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+    const handler = wsHandlers.get("comment:created");
+    await act(async () => {
+      handler!({
+        comment: {
+          id: "c-early",
+          issue_id: "issue-1",
+          author_type: "agent",
+          author_id: "agent-1",
+          content: "done",
+          parent_id: null,
+          created_at: "2026-05-06T05:00:00Z",
+          updated_at: "2026-05-06T05:00:00Z",
+          type: "comment",
+          reactions: [],
+          attachments: [],
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(cacheUpdates.last).toBeUndefined();
+    expect(cacheUpdates.cancellations).toBe(1);
+    expect(cacheUpdates.invalidations).toBe(1);
+  });
+
+  it("re-invalidates when comment:created or activity:created arrives while a timeline fetch is in flight", () => {
+    queryState.data = [];
+    cacheUpdates.isFetching = 1;
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+
+    act(() => {
+      wsHandlers.get("comment:created")!({
+        comment: {
+          id: "c-race",
+          issue_id: "issue-1",
+          author_type: "agent",
+          author_id: "agent-1",
+          content: "result",
+          parent_id: null,
+          created_at: "2026-05-06T05:00:00Z",
+          updated_at: "2026-05-06T05:00:00Z",
+          type: "comment",
+          reactions: [],
+          attachments: [],
+        },
+      });
+    });
+
+    expect((cacheUpdates.last as Array<{ id: string }>).map((e) => e.id)).toEqual(["c-race"]);
+    expect(cacheUpdates.invalidations).toBe(1);
+
+    act(() => {
+      wsHandlers.get("activity:created")!({
+        issue_id: "issue-1",
+        entry: {
+          type: "activity",
+          id: "act-race",
+          actor_type: "agent",
+          actor_id: "agent-1",
+          action: "status_changed",
+          created_at: "2026-05-06T05:00:01Z",
+        },
+      });
+    });
+
+    expect((cacheUpdates.last as Array<{ id: string }>).map((e) => e.id)).toEqual(["act-race"]);
+    expect(cacheUpdates.invalidations).toBe(2);
   });
 });

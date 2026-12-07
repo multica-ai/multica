@@ -21,6 +21,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
+import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
@@ -131,16 +132,18 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
-export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false }: {
+export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: {
   run: CommentRun;
   className?: string;
   viewState?: InlineCommentRunState;
   showIdentity?: boolean;
-  presentation?: "inline" | "header";
+  presentation?: "inline" | "header" | "quiet-row";
   /** The input this run answers, under its identity like a reply's. */
   replyTo?: ReactNode;
   /** The run's reply is only its failure notice, which this block stands in for. */
   replacesFailureNotice?: boolean;
+  /** Highlight flash when a deep link lands on this quiet run row. */
+  highlighted?: boolean;
 }) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
@@ -170,7 +173,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const regionId = useId();
   // Keep one disclosure button mounted across queued, live, and historical states.
   // Historical, collapsed runs still don't fetch transcripts.
-  const loadTranscript = task.status === "running" || (presentation === "inline" && expanded) || fullLogOpen;
+  const loadTranscript = task.status === "running"
+    || ((presentation === "inline" || presentation === "quiet-row") && expanded)
+    || fullLogOpen;
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
@@ -232,6 +237,71 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
       {fullLogButton}
       {transcript}
     </span>;
+  }
+  const expandedSteps = expanded && (
+    <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
+      {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
+      {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
+        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
+      {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
+      {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
+        onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
+      {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
+        ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
+        : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
+    </div>
+  );
+  if (presentation === "quiet-row") {
+    const completedAt = task.completed_at ?? task.created_at;
+    return (
+      <div
+        id={`comment-${task.id}`}
+        data-run-slot-id={task.id}
+        data-run-id={task.id}
+        data-quiet-run-row
+        className={cn(
+          "min-w-0 text-label text-muted-foreground transition-colors duration-700",
+          highlighted && "rounded-md bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]",
+          className,
+        )}
+      >
+        <div className="flex min-w-0 items-center">
+          <div className="relative z-10 mr-2 flex w-4 shrink-0 justify-center bg-background">
+            <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="shrink-0 font-medium text-foreground">{name}</span>
+            <span className="min-w-0 truncate">{t(($) => $.timeline.quiet_run_single)}</span>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-xs bg-muted/70 px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={stepLabel ? `${activityLabel} · ${stepLabel}` : activityLabel}
+                aria-expanded={expanded}
+                aria-controls={expanded ? regionId : undefined}
+                onClick={(event) => { state.disclosure.onTrigger(event); setExpanded(!expanded); }}
+              >
+                <span>{activityLabel}</span>
+                {stepLabel && <span className="max-sm:hidden">· {stepLabel}</span>}
+                <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
+              </button>
+              {elapsed && <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground max-sm:hidden">{elapsed}</span>}
+              {hasTranscript && fullLogButton}
+              <Tooltip>
+                <TooltipTrigger render={
+                  <span className="shrink-0 cursor-default whitespace-nowrap text-caption text-muted-foreground">
+                    {timeAgo(completedAt)}
+                  </span>
+                } />
+                <TooltipContent side="top">{new Date(completedAt).toLocaleString(locale)}</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        </div>
+        {expandedSteps}
+        {transcript}
+      </div>
+    );
   }
   return (
     <section aria-label={t(($) => $.inline_run.label, { name })}
@@ -298,17 +368,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             {rawError}
           </p>
         </TruncatedTooltip>}
-        {expanded && <div ref={state.disclosure.contentRef} id={regionId} className="mt-2 min-w-0 space-y-1">
-          {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
-          {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
-            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
-          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
-          {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
-            onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
-          {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
-            ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
-            : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
-        </div>}
+        {expandedSteps}
       </div>
       {transcript}
     </section>
@@ -393,6 +453,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const grouped = isGroupRow(row);
   const call = isCallStep(row);
   const pending = call && live && !row.result;
+  const detailsHidden = call && callDetailsHidden(row);
   const error = !grouped && !call && row.kind === "error";
   const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
@@ -413,7 +474,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
         {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : row.tool}
+          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
         </span>}
         <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
       </summary>
@@ -424,8 +485,10 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
           {t(($) => $.inline_run.show_earlier, { count: row.steps.length - limit })}</button>}
         {row.steps.slice(-limit).map((step) => <InlineStep key={step.seq} row={step} live={live} formatText={formatText} />)}
       </> : call ? <>
-        {row.call && <StepBody item={row.call} />}
-        {row.result && <StepBody item={row.result} />}
+        {detailsHidden ? <HiddenDetailsNotice className="space-y-0.5 py-1" /> : <>
+          {row.call && <StepBody item={row.call} />}
+          {row.result && <StepBody item={row.result} />}
+        </>}
         {pending && <p className="text-muted-foreground">{t(($) => $.inline_run.waiting_result)}</p>}
       </> : <StepBody item={row.item} />}
     </div>}

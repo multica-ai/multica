@@ -25,12 +25,12 @@ const (
 // IssueTriggerProbe carries the request-scoped checks WillEnqueueRun cannot
 // resolve from issue state alone.
 //
-// CanAccessAgent is the private-agent gate. The write paths enforce it at the
-// HTTP boundary (validateAssigneePair on assign, canEnqueueSquadLeader inside
-// the squad enqueue helper) and therefore pass an allow-all probe so the gate
-// is never duplicated or sunk into the service layer. Preview passes the real
-// gate so it never leaks a private agent's readiness to a member who cannot
-// see it. A nil func is treated as allow-all.
+// CanAccessAgent is the private-agent invoke gate. Both write paths and
+// preview supply it: validateAssigneePair rejects unauthorized assignments at
+// the HTTP boundary before the write, and WillEnqueueRun declines unauthorized
+// promotions out of backlog so a status change cannot start an agent the caller
+// may not invoke. A nil func is treated as allow-all (for tests without a
+// request actor).
 //
 // IsSelfLoop reports whether promoting this issue out of backlog would be the
 // calling agent re-triggering its own running task for the target agent
@@ -167,14 +167,19 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	switch issue.AssigneeType.String {
 	case "agent":
 		agent, err := s.Queries.GetAgent(ctx, issue.AssigneeID)
-		if err != nil || agent.ArchivedAt.Valid {
+		if err != nil {
+			return declineRun(dispatch.ReasonTargetUnavailable)
+		}
+		// Access comes before readiness so a caller who may not invoke the
+		// agent cannot tell an archived or unbound agent from a ready one.
+		if !canAccess(agent) {
+			return declineRun(dispatch.ReasonInvocationNotAllowed)
+		}
+		if agent.ArchivedAt.Valid {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
 		if !agent.RuntimeID.Valid {
 			return declineRun(dispatch.ReasonAgentRuntimeRequired)
-		}
-		if !canAccess(agent) {
-			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(issue.AssigneeID) {
 			return declineRun(dispatch.ReasonAlreadyActive)
@@ -213,15 +218,15 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if err != nil {
 			return declineRun(dispatch.ReasonTargetUnavailable)
 		}
+		if !canAccess(leader) {
+			return declineRun(dispatch.ReasonInvocationNotAllowed)
+		}
 		verdict, err := AgentReadiness(ctx, s.runtimeLookup(s.Queries), leader)
 		if err != nil {
 			return declineRun(dispatch.ReasonInternalError)
 		}
 		if !verdict.Ready() {
 			return declineRun(verdict.Reason)
-		}
-		if !canAccess(leader) {
-			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(squad.LeaderID) {
 			return declineRun(dispatch.ReasonAlreadyActive)

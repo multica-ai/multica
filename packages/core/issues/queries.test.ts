@@ -26,6 +26,8 @@ import {
   issueKeys,
   issueListOptions,
   issueTableRowPageOptions,
+  issueTasksOptions,
+  issueTimelineOptions,
   prefetchIssuePage,
   projectGanttIssuesOptions,
   sidebarIssuesOptions,
@@ -775,5 +777,16 @@ describe("prefetchIssuePage", () => {
     expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
     expect(qc.getQueryData(issueKeys.detail(WS_ID, "MUL-7"))).toBe(issue);
     expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toBe(issue);
+  });
+});
+
+describe("issueTimelineOptions", () => {
+  it("matches issueTasksOptions focus freshness so timeline and run cards recover together", () => {
+    const timelineOpts = issueTimelineOptions("issue-1");
+    const tasksOpts = issueTasksOptions("issue-1");
+    expect(timelineOpts.staleTime).toBe(30_000);
+    expect(timelineOpts.refetchOnWindowFocus).toBe(true);
+    expect(timelineOpts.staleTime).toBe(tasksOpts.staleTime);
+    expect(timelineOpts.refetchOnWindowFocus).toBe(tasksOpts.refetchOnWindowFocus);
   });
 });

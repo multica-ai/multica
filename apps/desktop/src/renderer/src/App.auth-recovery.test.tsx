@@ -174,6 +174,7 @@ beforeEach(() => {
       closeWindow: vi.fn(),
       getLastFreeze: vi.fn(),
       onAuthToken: () => () => {},
+      onAuthCallbackRejected: () => () => {},
       onCloseActiveTab: () => () => {},
       onContextMenu: () => () => {},
       onInviteOpen: () => () => {},

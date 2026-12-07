@@ -16,12 +16,14 @@ const pages = new Map<string, { url: string }>([
   ["ko:", { url: "/ko" }],
   ["ja:", { url: "/ja" }],
   ["fr:", { url: "/fr" }],
+  ["pt-BR:", { url: "/pt-BR" }],
   ["en:agents", { url: "/agents" }],
   ["zh:agents", { url: "/zh/agents" }],
   ["zh-Hant:agents", { url: "/zh-Hant/agents" }],
   ["ko:agents", { url: "/ko/agents" }],
   ["ja:agents", { url: "/ja/agents" }],
   ["fr:agents", { url: "/fr/agents" }],
+  ["pt-BR:agents", { url: "/pt-BR/agents" }],
 ]);
 
 vi.mock("@/lib/source", () => ({
@@ -115,6 +117,21 @@ describe("docsAlternates", () => {
         en: "https://www.multica.ai/docs/agents",
         zh: "https://www.multica.ai/docs/zh/agents",
         fr: "https://www.multica.ai/docs/fr/agents",
+        "x-default": "https://www.multica.ai/docs/agents",
+      },
+    });
+  });
+
+  it("includes Brazilian Portuguese hreflang when a real *.pt-BR.mdx page exists", async () => {
+    existingDocs.add("agents.pt-BR.mdx");
+    const { docsAlternates } = await import("./site");
+
+    expect(docsAlternates(["agents"])).toEqual({
+      canonical: "https://www.multica.ai/docs/agents",
+      languages: {
+        en: "https://www.multica.ai/docs/agents",
+        zh: "https://www.multica.ai/docs/zh/agents",
+        "pt-BR": "https://www.multica.ai/docs/pt-BR/agents",
         "x-default": "https://www.multica.ai/docs/agents",
       },
     });

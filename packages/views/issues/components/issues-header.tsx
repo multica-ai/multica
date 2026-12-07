@@ -73,6 +73,7 @@ import {
 } from "@multica/core/issues/config";
 import { StatusIcon, PriorityIcon } from ".";
 import {
+  DATE_PRESET_LABEL_KEY,
   FilterOperator,
   RELATION_LABEL_KEY,
   useFilterChips,
@@ -110,6 +111,7 @@ import {
   type ActorFilterValue,
   type IssueDateField,
   type IssueDateFilter,
+  type IssueDatePreset,
   type IssueRelationFilter,
   type NegatableFilterDimension,
   type SortField,
@@ -118,6 +120,7 @@ import {
   type TableGrouping,
   type ViewMode,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import {
   advancedFilterSignature,
@@ -128,7 +131,7 @@ import {
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
 import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
-import { addDaysDateOnly, dateOnlyToLocalDate, formatDateOnly, toDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
@@ -220,7 +223,7 @@ function getActiveFilterCount(
       : selected.length;
     if (deltaCount > 0) count++;
   }
-  if (state.dateFilter) count++;
+  if (state.dateFilter && !sameIssueDateFilter(state.dateFilter, baseline?.date ?? null)) count++;
   if (state.agentRunningFilter && !baseline?.agentRunning) count++;
   if (state.agentIdleFilter && !baseline?.agentIdle) count++;
   if (state.unreadFilter && !baseline?.unread) count++;
@@ -383,18 +386,31 @@ export function ActorSubContent({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filteredMembers = members.filter((m) =>
-    m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+  const filteredMembers = useMemo(
+    () => members.filter((m) =>
+      m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+    ),
+    [members, query],
   );
-  const filteredAgents = agents.filter((a) =>
-    !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+  const filteredAgents = useMemo(
+    () => agents.filter((a) =>
+      !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+    ),
+    [agents, query],
   );
-  const filteredSquads = squads.filter((s) =>
-    !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+  const filteredSquads = useMemo(
+    () => squads.filter((s) =>
+      !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+    ),
+    [query, squads],
+  );
+  const selectedKeys = useMemo(
+    () => new Set(selected.map((actor) => `${actor.type}:${actor.id}`)),
+    [selected],
   );
 
   const isSelected = (type: "member" | "agent" | "squad", id: string) =>
-    selected.some((f) => f.type === type && f.id === id);
+    selectedKeys.has(`${type}:${id}`);
 
   return (
     <>
@@ -759,7 +775,7 @@ function DateSubContent({
   // itself stays open (menu-wide rule: filter edits never close the menu).
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [range, setRange] = useState<LocalDateRange | undefined>(() => {
-    if (!value) return undefined;
+    if (!value || "preset" in value) return undefined;
     const from = dateOnlyToLocalDate(value.from);
     if (!from) return undefined;
     return { from, to: dateOnlyToLocalDate(value.to) };
@@ -770,12 +786,9 @@ function DateSubContent({
     if (value) onChange({ ...value, field: next });
   };
 
-  const applyPreset = (days: 1 | 3 | 7) => {
-    onChange({
-      field,
-      from: addDaysDateOnly(1 - days),
-      to: todayDateOnly(),
-    });
+  const applyPreset = (preset: IssueDatePreset) => {
+    setRange(undefined);
+    onChange({ field, preset });
   };
 
   const applyCustom = () => {
@@ -809,13 +822,13 @@ function DateSubContent({
       {/* Presets set a filter value, same semantics as toggling a status
           checkbox — keep the menu open so multi-dimension refinement
           continues. Only Reset (terminal) closes. */}
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(1)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("today")}>
         {t(($) => $.filters.date_today)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(3)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_3_days")}>
         {t(($) => $.filters.date_last_3_days)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(7)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_7_days")}>
         {t(($) => $.filters.date_last_7_days)}
       </DropdownMenuItem>
 
@@ -1172,9 +1185,11 @@ export function IssueFilterMenu({
   const activeKeys = activeAtOpen ?? new Set(chipByKey.keys());
   const dateFilterLabel = showDateFilter && dateFilter
     ? `${t(($) => $.filters[DATE_FIELD_LABEL_KEY[dateFilter.field]])}: ${
-        dateFilter.from === dateFilter.to
-          ? shortDateLabel(dateFilter.from)
-          : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? shortDateLabel(dateFilter.from)
+            : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
       }`
     : null;
 
@@ -1365,6 +1380,7 @@ export function IssueFilterMenu({
                       {dateFilterLabel}
                     </span>
                   )}
+                  {modifiedKeys?.has("date") && <ModifiedDot />}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-56">
                   <DateSubContent

@@ -44,7 +44,6 @@
     "created": "作成日",
     "lock_tooltip": "読み取り専用 — 作成者または管理者のみが編集できます",
     "unused": "— 未使用",
-    "by_creator": "{{name}}",
     "source_manual": "手動で作成",
     "source_runtime_named": "{{name}} から",
     "source_runtime_provider": "{{provider}} ランタイムから",
@@ -277,8 +276,6 @@
     "local": {
       "choose_folder": "フォルダを選択",
       "choose_archive": ".skill / .zip を選択",
-      "folder_label": "フォルダ",
-      "archive_label": "アーカイブ",
       "files_other": "{{count}} 個のファイル",
       "missing_skill_md": "このフォルダはスキルではありません。SKILL.md がありません。",
       "too_large": "このスキルは大きすぎてインポートできません。",

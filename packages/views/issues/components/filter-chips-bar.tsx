@@ -40,6 +40,7 @@ import {
   type IssueDateFilter,
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import {
   actorFilterKey,
   type IssueViewBaseline,
@@ -49,7 +50,7 @@ import {
   advancedFilterSignature,
   countAdvancedConditions,
 } from "@multica/core/issues/stores/filter-tree";
-import { DUE_DATE_LABEL_KEY, RELATION_LABEL_KEY } from "./filter-field-options";
+import { DATE_PRESET_LABEL_KEY, DUE_DATE_LABEL_KEY, RELATION_LABEL_KEY } from "./filter-field-options";
 import { usePropertyValueName } from "./property-filter-options";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
@@ -95,7 +96,7 @@ export function summarize(names: (string | undefined)[]): string {
 
 const CHIP_ICON_CLASS = "size-3 shrink-0 text-muted-foreground";
 
-export { RELATION_LABEL_KEY };
+export { DATE_PRESET_LABEL_KEY, RELATION_LABEL_KEY };
 
 /** Overlapping value icons, following the runtime-list stack pattern: each
  *  icon sits on an opaque wrapper so the one underneath cannot show through. */
@@ -256,7 +257,9 @@ export function useFilterChips(
     dueDateFilters.length > 0 ||
     advancedFilter !== null ||
     Object.values(propertyFilters).some((selected) => selected.length > 0);
-  const showDateChip = !!onDateFilterChange && !!dateFilter;
+  // A date the view saves is part of the view, like its other conditions.
+  const showDateChip =
+    !!onDateFilterChange && !!dateFilter && !sameIssueDateFilter(dateFilter, baseline?.date ?? null);
 
   const enabled = hasStoreFilters;
   const { data: workspaceProperties = [] } = useQuery({
@@ -330,6 +333,7 @@ export function useFilterChips(
       agentRunningFilter: s.agentRunningFilter,
       agentIdleFilter: s.agentIdleFilter,
       unreadFilter: s.unreadFilter,
+      dateFilter: s.dateFilter,
     };
     switch (dimension) {
       case "status":
@@ -669,18 +673,19 @@ export function useFilterChips(
       icon: <CalendarDays className={CHIP_ICON_CLASS} />,
       label: fieldLabel,
       value:
-        dateFilter.from === dateFilter.to
-          ? short(dateFilter.from)
-          : `${short(dateFilter.from)} - ${short(dateFilter.to)}`,
-      onRemove: () => onDateFilterChange?.(null),
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? short(dateFilter.from)
+            : `${short(dateFilter.from)} - ${short(dateFilter.to)}`,
+      onRemove: () => onDateFilterChange?.(baseline?.date ?? null),
     });
   }
 
   const clearAll = () => {
     if (baseline) {
-      // Back to exactly the view's own conditions.
+      // Back to exactly the view's own conditions, its date included.
       store.getState().resetFiltersTo(baseline.raw);
-      onDateFilterChange?.(null);
       return;
     }
     store.getState().clearFilters();

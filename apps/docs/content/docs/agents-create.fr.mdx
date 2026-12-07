@@ -108,6 +108,8 @@ L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@me
 
 Seul le propriétaire de l'agent peut modifier l'Accès ; les administrateurs de l'espace de travail ne le peuvent pas. Les `owner` et `admin` de l'espace de travail peuvent gérer le reste de la configuration, mais ne peuvent pas se servir de leur rôle d'administrateur pour exécuter des agents auxquels ils n'ont pas accès.
 
+Après la création, **Paramètres → Accès → Journaux d'exécution** propose également **Restreindre les détails des outils** (modifiable par le propriétaire de l'agent ou un `owner` / `admin` de l'espace de travail) pour réserver les entrées et sorties d'outils dans les journaux d'exécution à ces rôles, tout en laissant visibles les noms d'outils, durées, raisonnements et réponses pour les autres membres. Voir [Permissions et accès](/agents#permissions-et-accès).
+
 ## Configuration après la création
 
 Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
@@ -129,7 +131,7 @@ Modifier la configuration ne change pas les exécutions déjà en cours. Les ex�
 Les variables d'environnement conviennent aux identifiants à privilèges limités dont l'agent a besoin pendant l'exécution, comme une clé d'API en lecture seule ou un jeton à portée unique.
 
 <Callout type="warning">
-**Les valeurs de `custom_env` sont stockées en clair dans la base de données du serveur Multica** — il ne s'agit pas de données qui « restent sur cette machine ». Les endpoints de liste et de détail des agents ne renvoient plus aucune valeur de variable, seulement un nombre opaque ; seuls les `owner` et `admin` de l'espace de travail peuvent déverrouiller et modifier les valeurs, et chaque lecture ou modification laisse une trace d'audit. Un agent en cours d'exécution ne peut pas appeler les endpoints d'administration pour lire les variables d'un autre agent.
+**Les valeurs de `custom_env` sont stockées dans la base de données du serveur Multica** (chiffrées au repos en AES-256-GCM lorsque le chiffrement AWS KMS via `MULTICA_DATA_KEY_KMS_KEY_ID` est configuré ; en clair par défaut en auto-hébergement) — il ne s'agit pas de données qui « restent sur cette machine ». Les endpoints de liste et de détail des agents ne renvoient aucune valeur de variable, seulement un nombre opaque ; seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail (membres humains uniquement) peuvent déverrouiller et modifier les valeurs, et chaque lecture ou modification laisse une trace d'audit. Les agents en cours d'exécution et les identifiants machine ne peuvent pas appeler les endpoints de variables d'environnement.
 </Callout>
 
 N'utilisez pas de mots de passe d'administration de bases de données de production ni d'autres identifiants de grande valeur à longue durée de vie.
@@ -141,7 +143,7 @@ Les variables d'exécution critiques comme `PATH`, `HOME` et `MULTICA_*` ne peuv
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.
 
 <Callout type="warning">
-Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, mais cela ne protège pas la liste des processus du système d'exploitation.
+Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, les réponses d'API masquent en `****` les valeurs ressemblant à des identifiants dans `custom_args` (`custom_args_redacted: true`) pour les appelants qui ne peuvent pas consulter la configuration MCP de l'agent, et les `fixed_args` des profils de runtime personnalisés rejettent d'emblée ces valeurs — mais rien de tout cela ne protège la liste des processus du système d'exploitation.
 </Callout>
 
 La configuration MCP peut contenir des jetons ; ses règles de stockage et d'affichage sont les mêmes que pour les variables d'environnement. Seuls les runtimes qui prennent en charge la configuration MCP gérée affichent cette section ; les outils sans prise en charge de MCP ne l'acquièrent pas simplement parce qu'une configuration est enregistrée. Quand un agent a une configuration MCP, le daemon y fusionne aussi les serveurs MCP déjà configurés sur la machine du runtime ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
