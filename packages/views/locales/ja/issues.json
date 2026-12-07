@@ -621,7 +621,13 @@
     "jump_to_latest": "最新に移動",
     "new_comments_other": "新しいコメント {{count}} 件",
     "quiet_runs_other": "が {{count}} 回実行、コメントなし",
-    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回"
+    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回",
+    "filter_label": "タイムラインを絞り込み",
+    "filter_all": "すべて",
+    "filter_comments": "コメント",
+    "filter_activity": "アクティビティ",
+    "quiet_run_single": "コメントなしで実行しました",
+    "quiet_runs_summary_other": "コメントなし実行 {{count}} 件"
   },
   "activity": {
     "created": "このタスクを作成しました",
@@ -691,7 +697,10 @@
     "task_completed_single": "実行を完了しました",
     "task_failed_single": "実行に失敗しました",
     "wakeup_child_done_all_single": "サブ課題が完了しました",
-    "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました"
+    "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました",
+    "summary_status_to": "ステータスを {{status}} に変更",
+    "summary_handed_off": "{{name}} に引き継ぎ",
+    "summary_assigned_to": "{{name}} に割り当て"
   },
   "comment": {
     "add_reaction": "リアクションを追加",
