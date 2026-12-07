@@ -89,6 +89,7 @@ import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { MAX_PINNED_COMMENTS, selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -123,6 +124,7 @@ import { CommentInput } from "./comment-input";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
+import { PinnedComments } from "./pinned-comments";
 import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -1851,7 +1853,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const {
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     submitComment, submitReply,
-    editComment, deleteComment, toggleResolveComment, toggleReaction: handleToggleReaction,
+    editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
@@ -1912,6 +1914,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
+  const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
+  const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
+  const handlePinToggle = guest ? undefined : togglePinComment;
 
   // Memoized timeline grouping. Each render rebuilds the per-parent map from
   // the latest timeline, then pre-flattens each thread's reply subtree into a
@@ -2449,6 +2454,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     (commentId: string) =>
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
+  );
+  // A pinned root that is resolved shows as a folded bar, and one the reader
+  // collapsed shows only its header; open it so the jump lands on the comment
+  // itself. A reply's folds are opened by jumpToReply.
+  const jumpToPinnedComment = useCallback(
+    (commentId: string) => {
+      if (!replyToRoot.has(commentId)) {
+        const item = items.find((it) => it.id === commentId);
+        if (item?.kind === "resolved-bar" || (item?.kind === "run" && item.entry?.resolved_at && !expandedResolved.has(commentId))) {
+          toggleResolvedExpand(commentId, true);
+        }
+        const collapse = useCommentCollapseStore.getState();
+        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+      }
+      jumpToMinimapTarget(commentId);
+    },
+    [id, items, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
   );
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
@@ -3686,6 +3708,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onPinToggle: handlePinToggle, pinLimitReached,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
@@ -3726,6 +3749,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onPinToggle={handlePinToggle}
+            pinLimitReached={pinLimitReached}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
@@ -4551,6 +4576,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>
             </div>
+
+            <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
             <LocalDirectoryHint
               projectId={issue.project_id}

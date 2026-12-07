@@ -779,6 +779,17 @@
       "resolve_failed": "No se ha podido resolver la conversación",
       "unresolve_failed": "No se ha podido reabrir la conversación"
     },
+    "pin": {
+      "pin_action": "Fijar arriba",
+      "unpin_action": "Desfijar",
+      "limit_action": "Límite de fijados ({{max}})",
+      "pinned_marker": "Fijado",
+      "pinned_by": "Fijado por {{name}}",
+      "list_label": "Comentarios fijados",
+      "limit_reached": "Un issue puede tener como máximo {{max}} comentarios fijados. Desfija uno primero.",
+      "pin_failed": "No se pudo fijar el comentario",
+      "unpin_failed": "No se pudo desfijar el comentario"
+    },
     "recipient_steer": "Añadir a la ejecución actual",
     "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original. Solo texto.",
     "recipient_after_run": "Empezar tras esta ejecución",

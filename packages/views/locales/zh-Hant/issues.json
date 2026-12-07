@@ -770,6 +770,17 @@
       "resolve_failed": "標記已解決失敗",
       "unresolve_failed": "重新開啟失敗"
     },
+    "pin": {
+      "pin_action": "置頂",
+      "unpin_action": "取消置頂",
+      "limit_action": "最多置頂 {{max}} 則",
+      "pinned_marker": "已置頂",
+      "pinned_by": "由 {{name}} 置頂",
+      "list_label": "置頂留言",
+      "limit_reached": "每個 Issue 最多置頂 {{max}} 則留言，請先取消一則。",
+      "pin_failed": "置頂失敗",
+      "unpin_failed": "取消置頂失敗"
+    },
     "recipient_steer": "插話到當前執行",
     "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
     "recipient_after_run": "本輪結束後開始",
