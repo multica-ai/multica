@@ -691,7 +691,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.classList.contains("bg-menu-item-hover"))?.textContent ?? "";
     };
     const press = (key: string) =>
       act(() => {
@@ -735,7 +735,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.classList.contains("bg-menu-item-hover"))?.textContent ?? "";
     };
     let handled: boolean | undefined;
     const press = (init: KeyboardEventInit) =>
@@ -782,7 +782,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.classList.contains("bg-menu-item-hover"))?.textContent ?? "";
     };
 
     for (const key of ["n", "j", "p", "k"]) {

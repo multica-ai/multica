@@ -170,7 +170,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
               }}
               className={cn(
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body transition-colors",
-                selectedIndex === index ? "bg-accent" : "hover:bg-accent/50",
+                selectedIndex === index ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/50",
               )}
               onMouseEnter={() => setSelectedIndex(index)}
               onClick={() => command(item)}

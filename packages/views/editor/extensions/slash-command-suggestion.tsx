@@ -153,7 +153,7 @@ export const SlashCommandList = forwardRef<
               itemRefs.current[index] = el;
             }}
             className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors ${
-              selectedIndex === index ? "bg-accent" : "hover:bg-accent/50"
+              selectedIndex === index ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/50"
             }`}
             onClick={() => selectItem(index)}
           >

@@ -613,7 +613,7 @@ function MentionRow({
         type="button"
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
-          selected ? "bg-accent" : "hover:bg-accent/50"
+          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/50"
         } ${isClosed ? "opacity-60" : ""}`}
         onClick={onSelect}
       >
@@ -653,7 +653,7 @@ function MentionRow({
         type="button"
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
-          selected ? "bg-accent" : "hover:bg-accent/50"
+          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/50"
         }`}
         onClick={onSelect}
       >
@@ -682,7 +682,7 @@ function MentionRow({
         type="button"
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
-          selected ? "bg-accent" : "hover:bg-accent/50"
+          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/50"
         }`}
         onClick={onSelect}
       >
@@ -708,7 +708,7 @@ function MentionRow({
         disabledMessage ? `${item.label}: ${disabledMessage}` : undefined
       }
       className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption transition-colors ${
-        selected ? "bg-accent" : disabledMessage ? "" : "hover:bg-accent/50"
+        selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : disabledMessage ? "" : "hover:bg-menu-item-hover/50"
       } ${disabledMessage ? "cursor-not-allowed opacity-50" : ""}`}
       onClick={onSelect}
     >
