@@ -38,7 +38,8 @@ const serverAnswer = { query_fingerprint: "sha256:x", group_key: null, parent_id
 const localAnswer = { ...serverAnswer, query_fingerprint: "local:x" };
 
 function client(): QueryClient {
-  const qc = new QueryClient();
+  // The app client keeps server data until something invalidates it.
+  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   qc.setQueryData(workspaceKeys.list(), [{ id: "ws", slug: "acme", issue_prefix: "MUL" }]);
   qc.setQueryData(issueStatusKeys.list("ws"), {
     statuses: [{ key: "todo", name: "Todo", category: "unstarted", position: 1, is_system: true, color: "#000" }],

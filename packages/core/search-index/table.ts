@@ -104,7 +104,11 @@ async function answerLocally(
   return result;
 }
 
-/** What the copy cannot know, read from the catalogs this tab already holds. */
+/**
+ * What the copy cannot know, read from the catalogs this tab already holds.
+ * fetchQuery, not ensureQueryData: a catalog an event just invalidated (a
+ * renamed status, a new label) is waited for rather than read stale.
+ */
 async function tableContext(
   client: QueryClient,
   wsId: string,
@@ -114,13 +118,13 @@ async function tableContext(
   const ownership = readsOwnership(request.request.query);
   const names = request.op === "groups" && groupsByAssignee(request.request);
   const [workspaces, statuses, labels, agents, squadIds, members, squads] = await Promise.all([
-    client.ensureQueryData(workspaceListOptions()),
-    client.ensureQueryData(issueStatusListOptions(wsId)),
-    client.ensureQueryData(labelListOptions(wsId)),
-    ownership || names ? client.ensureQueryData(agentListOptions(wsId)) : null,
-    ownership ? client.ensureQueryData(involvedSquadIdsOptions(wsId)) : null,
-    names ? client.ensureQueryData(memberListOptions(wsId)) : null,
-    names ? client.ensureQueryData(squadListOptions(wsId)) : null,
+    client.fetchQuery(workspaceListOptions()),
+    client.fetchQuery(issueStatusListOptions(wsId)),
+    client.fetchQuery(labelListOptions(wsId)),
+    ownership || names ? client.fetchQuery(agentListOptions(wsId)) : null,
+    ownership ? client.fetchQuery(involvedSquadIdsOptions(wsId)) : null,
+    names ? client.fetchQuery(memberListOptions(wsId)) : null,
+    names ? client.fetchQuery(squadListOptions(wsId)) : null,
   ]);
   const issuePrefix = workspaces.find((workspace) => workspace.id === wsId)?.issue_prefix;
   if (!issuePrefix) return null;
