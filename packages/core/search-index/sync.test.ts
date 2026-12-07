@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryIndexStore, SEARCH_INDEX_SCHEMA_VERSION } from "./store";
 import { IndexFetchError, WorkspaceIndex, type WorkspaceIndexOptions } from "./sync";
-import { FakeServer, commentRecord, issueRecord } from "./testing";
+import { FakeServer, commentRecord, issueRecord, tableIssueRecord } from "./testing";
 
 let clock = 1_000_000;
 const indexes: WorkspaceIndex[] = [];
@@ -225,5 +225,73 @@ describe("WorkspaceIndex", () => {
     expect(index.currentState).toBe("too_large");
     expect(server.calls.filter((c) => c === "snapshot")).toHaveLength(1);
     expect(store.issues.size).toBe(0);
+  });
+
+  describe("issue table", () => {
+    const rowsRequest = {
+      op: "rows" as const,
+      request: {
+        query: { scope: { kind: "workspace" as const }, filters: {}, sort: { field: "position" as const, direction: "asc" as const } },
+        group: { kind: "none" as const },
+        group_key: null,
+        hierarchy: { enabled: false },
+        parent_id: null,
+      },
+    };
+    const ctx = { userId: "user", issuePrefix: "MUL", statuses: [], labels: [], myAgentIds: [], mySquadIds: [] };
+
+    it("answers only while the server allows it and the last catch-up succeeded", async () => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: tableIssueRecord(1) });
+      const { index } = makeIndex(server);
+      await started(index);
+      expect(index.isServing()).toBe(true);
+      expect(index.isTableServing()).toBe(false);
+      expect(await index.queryTable(rowsRequest, ctx)).toBeNull();
+
+      server.issueTable = true;
+      await index.sync();
+      expect(index.isTableServing()).toBe(true);
+      const answer = await index.queryTable(rowsRequest, ctx);
+      expect(answer && "rows" in answer ? answer.rows.map((row) => row.issue.identifier) : null).toEqual(["MUL-1"]);
+
+      // Search tolerates a failed catch-up for a while; the table does not.
+      server.failNext.changes = new Error("offline");
+      await index.sync();
+      expect(index.isServing()).toBe(true);
+      expect(index.isTableServing()).toBe(false);
+      // A page of a local cursor still answers from the copy.
+      expect(await index.queryTable(rowsRequest, ctx, true)).not.toBeNull();
+    });
+
+    it("rebuilds a copy built without table fields once the server sends them", async () => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: issueRecord(1, "Old record") });
+      const { index } = makeIndex(server, new MemoryIndexStore(), { retryBaseMs: 0 });
+      await started(index);
+      server.issues.set("issue-1", tableIssueRecord(1));
+      server.issueTable = true;
+      await index.sync();
+      // The rebuild runs on its own right after the catch-up that saw the switch.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await index.sync();
+      expect(server.calls.filter((call) => call === "manifest")).toHaveLength(2);
+      expect(index.isTableServing()).toBe(true);
+    });
+
+    it("reports catch-ups that changed issues, not ones that only changed comments", async () => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: tableIssueRecord(1) });
+      let applied = 0;
+      const { index } = makeIndex(server, new MemoryIndexStore(), { onApplied: () => applied++ });
+      await started(index);
+      applied = 0;
+      server.apply({ kind: "comment", record: commentRecord("c1", "issue-1", "note") });
+      await index.sync();
+      expect(applied).toBe(0);
+      server.apply({ kind: "issue", record: tableIssueRecord(1, { title: "Renamed" }) });
+      await index.sync();
+      expect(applied).toBe(1);
+    });
   });
 });

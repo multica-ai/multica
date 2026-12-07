@@ -190,4 +190,76 @@ describe("LocalSearchIndexClient", () => {
     expect(worker.posted.at(-1)).toEqual({ type: "prune", userId: "user", workspaceIds: ["ws", "ws2"] });
     expect(deleteSearchIndexDatabases).not.toHaveBeenCalled();
   });
+
+  describe("issue table", () => {
+    function servingTable() {
+      const worker = fakeChannel();
+      const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+      client.attach(target);
+      worker.deliver({ type: "hello" });
+      worker.deliver({ type: "serving", key: "user:ws", serving: true, table: true });
+      return { worker, client };
+    }
+
+    it("catches up after a write and holds table queries until it is done", async () => {
+      const { worker, client } = servingTable();
+      expect(client.isTableServing("ws")).toBe(true);
+      expect(client.isTableServing("other-ws")).toBe(false);
+      await expect(client.awaitFresh()).resolves.toBe(true);
+
+      client.markDirty();
+      const sync = worker.posted.at(-1);
+      expect(sync).toMatchObject({ type: "sync" });
+      let fresh: boolean | null = null;
+      void client.awaitFresh().then((value) => (fresh = value));
+      await Promise.resolve();
+      expect(fresh).toBeNull();
+      worker.deliver({ type: "synced", id: (sync as { id: number }).id, table: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fresh).toBe(true);
+    });
+
+    it("pokes instead of waiting when the copy does not answer the table", () => {
+      const worker = fakeChannel();
+      const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+      client.attach(target);
+      worker.deliver({ type: "hello" });
+      worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
+      client.markDirty();
+      expect(worker.posted.at(-1)).toEqual({ type: "poke" });
+    });
+
+    it("falls back when a catch-up it waits for fails, or a table answer is slow", async () => {
+      vi.useFakeTimers();
+      const { worker, client } = servingTable();
+      client.markDirty();
+      const fresh = client.awaitFresh();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(fresh).resolves.toBe(false);
+
+      const ctx = { userId: "user", issuePrefix: "MUL", statuses: [], labels: [], myAgentIds: [], mySquadIds: [] };
+      const request = {
+        op: "facets" as const,
+        request: { query: { scope: { kind: "workspace" as const }, filters: {}, sort: { field: "position" as const, direction: "asc" as const } }, facets: [] },
+      };
+      const answer = client.queryTable("ws", request, ctx, false);
+      expect(worker.posted.at(-1)).toMatchObject({ type: "table", continuation: false });
+      await vi.advanceTimersByTimeAsync(3_500);
+      await expect(answer).resolves.toBeNull();
+    });
+
+    it("tells listeners when the copy changed without this tab asking", () => {
+      const { worker, client } = servingTable();
+      const listener = vi.fn();
+      const unsubscribe = client.onChanged(listener);
+      worker.deliver({ type: "changed", key: "other:ws" });
+      expect(listener).not.toHaveBeenCalled();
+      worker.deliver({ type: "changed", key: "user:ws" });
+      expect(listener).toHaveBeenCalledTimes(1);
+      unsubscribe();
+      worker.deliver({ type: "changed", key: "user:ws" });
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+  });
 });

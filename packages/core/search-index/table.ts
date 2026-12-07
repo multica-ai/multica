@@ -32,31 +32,44 @@ import {
  * have the server's shape either way.
  */
 
-export async function listIssueTableRows(
+export function listIssueTableRows(
   client: QueryClient,
   wsId: string,
   request: IssueTableRowsRequest,
 ): Promise<IssueTableRowsResponse> {
-  const local = await answerLocally(client, wsId, { op: "rows", request }, request.page?.cursor);
-  return (local as IssueTableRowsResponse | null) ?? api.listIssueTableRows(request);
+  const cursor = request.page?.cursor;
+  if (!mayAnswerLocally(wsId, cursor)) return api.listIssueTableRows(request);
+  return answerLocally(client, wsId, { op: "rows", request }, cursor).then(
+    (local) => (local as IssueTableRowsResponse | null) ?? api.listIssueTableRows(request),
+  );
 }
 
-export async function listIssueTableGroups(
+export function listIssueTableGroups(
   client: QueryClient,
   wsId: string,
   request: IssueTableGroupsRequest,
 ): Promise<IssueTableGroupsResponse> {
-  const local = await answerLocally(client, wsId, { op: "groups", request }, request.page?.cursor);
-  return (local as IssueTableGroupsResponse | null) ?? api.listIssueTableGroups(request);
+  const cursor = request.page?.cursor;
+  if (!mayAnswerLocally(wsId, cursor)) return api.listIssueTableGroups(request);
+  return answerLocally(client, wsId, { op: "groups", request }, cursor).then(
+    (local) => (local as IssueTableGroupsResponse | null) ?? api.listIssueTableGroups(request),
+  );
 }
 
-export async function listIssueTableFacets(
+export function listIssueTableFacets(
   client: QueryClient,
   wsId: string,
   request: IssueTableFacetsRequest,
 ): Promise<IssueTableFacetsResponse> {
-  const local = await answerLocally(client, wsId, { op: "facets", request }, null);
-  return (local as IssueTableFacetsResponse | null) ?? api.listIssueTableFacets(request);
+  if (!mayAnswerLocally(wsId, null)) return api.listIssueTableFacets(request);
+  return answerLocally(client, wsId, { op: "facets", request }, null).then(
+    (local) => (local as IssueTableFacetsResponse | null) ?? api.listIssueTableFacets(request),
+  );
+}
+
+/** Whether to try the copy at all; otherwise the server is asked right away. */
+function mayAnswerLocally(wsId: string, cursor: string | null | undefined): boolean {
+  return isLocalTableCursor(cursor) || getLocalSearchIndex().isTableServing(wsId);
 }
 
 /** A page after a local cursor the copy can no longer answer. */

@@ -118,6 +118,8 @@ export class WorkspaceIndex {
   private issueTable = false;
   /** A copy missing table fields is rebuilt once per index, never in a loop. */
   private rebuiltForTable = false;
+  /** Whether the latest catch-up failed. */
+  private lastSyncFailed = false;
   private readonly options: WorkspaceIndexOptions;
   private state: IndexState = "idle";
   /** Cursor the in-memory engine reflects; differs from the store's when another context advanced it. */
@@ -194,8 +196,7 @@ export class WorkspaceIndex {
    */
   isTableServing(): boolean {
     if (!this.issueTable || !this.table.complete) return false;
-    if (this.state !== "ready" || this.lastSyncOkAt === null) return false;
-    return this.lastErrorAt === null || this.lastErrorAt <= this.lastSyncOkAt;
+    return this.state === "ready" && this.lastSyncOkAt !== null && !this.lastSyncFailed;
   }
 
   /**
@@ -326,6 +327,7 @@ export class WorkspaceIndex {
         return;
       }
       this.lastSyncOkAt = this.options.now();
+      this.lastSyncFailed = false;
       this.failures = 0;
       this.options.onChange?.();
     } catch (err) {
@@ -449,6 +451,7 @@ export class WorkspaceIndex {
   private async handleFailure(err: unknown): Promise<void> {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
+    this.lastSyncFailed = true;
     const status = err instanceof IndexFetchError ? err.status : undefined;
     if (status === 410) {
       // Retention pruning passed our snapshot: rebuild from a fresh manifest.

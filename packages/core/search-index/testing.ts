@@ -37,6 +37,21 @@ export function issueRecord(number: number, title: string, description: string |
   } as SearchIndexIssue;
 }
 
+/** An issue record as a server with the issue table switch sends it. */
+export function tableIssueRecord(number: number, overrides: Partial<SearchIndexIssue> = {}): SearchIndexIssue {
+  const second = String(number % 60).padStart(2, "0");
+  return {
+    ...issueRecord(number, `Issue ${number}`),
+    labels: [],
+    blocked_by: [],
+    blocked_count: 0,
+    duplicate_of: null,
+    status_name: "",
+    search_created_at: `2026-01-01T00:00:${second}.000000Z`,
+    ...overrides,
+  };
+}
+
 export function commentRecord(id: string, issueId: string, content: string): SearchIndexComment {
   return { id, issue_id: issueId, content, created_at: "2026-01-01T00:00:00Z" };
 }
@@ -53,6 +68,8 @@ export class FakeServer implements IndexFetcher {
   comments = new Map<string, SearchIndexComment>();
   log: Change[] = [];
   textBytes = 100;
+  /** The local_issue_table switch the manifest and catch-ups report. */
+  issueTable = false;
   calls: string[] = [];
   failNext: Partial<Record<"manifest" | "snapshot" | "changes", Error>> = {};
 
@@ -90,6 +107,7 @@ export class FakeServer implements IndexFetcher {
       comment_count: this.comments.size,
       project_count: 0,
       text_bytes: this.textBytes,
+      issue_table: this.issueTable,
     };
   }
 
@@ -119,6 +137,7 @@ export class FakeServer implements IndexFetcher {
       deleted: { issues: [], comments: [], projects: [] },
       cursor: `c${this.version}`,
       has_more: false,
+      issue_table: this.issueTable,
     };
     for (const change of this.log.slice(from)) {
       if (change.kind === "issue") {
