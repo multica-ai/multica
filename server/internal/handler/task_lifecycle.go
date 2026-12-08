@@ -153,6 +153,9 @@ type RerunIssueRequest struct {
 	// assignee — so clicking retry on row that belonged to a now-displaced
 	// agent re-fires that same agent, not the new assignee.
 	TaskID string `json:"task_id,omitempty"`
+	// Model runs this one rerun on the named model instead of the agent's
+	// own; the agent row is unchanged.
+	Model *string `json:"model,omitempty"`
 }
 
 // RerunIssue preserves the issue-scoped API used by installed clients. A
@@ -182,6 +185,12 @@ func (h *Handler) RerunIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		sourceTaskID = parsed
 	}
+	model, ok := service.NormalizeTaskModel(req.Model)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "model must be a non-empty name of at most 200 characters")
+		return
+	}
+	r = r.WithContext(service.WithTaskModel(r.Context(), model))
 	h.rerunIssue(w, r, issue, sourceTaskID, false)
 }
 
