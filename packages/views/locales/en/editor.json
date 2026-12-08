@@ -44,7 +44,12 @@
     "image_copied": "Image copied",
     "copy_image_failed": "Couldn't copy image",
     "canvas_label": "Image canvas. Drag to pan, scroll to zoom, double-click to toggle actual size.",
-    "unavailable": "This image is no longer available and was skipped."
+    "unavailable": "This image is no longer available and was skipped.",
+    "resize_left": "Resize image from left edge",
+    "resize_right": "Resize image from right edge",
+    "caption_placeholder": "Add a caption...",
+    "caption_label": "Image caption",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Zoom in",
@@ -133,7 +138,12 @@
     "html_preview": "HTML preview",
     "close_preview": "Close",
     "copy_code": "Copy code",
-    "fullscreen": "Fullscreen"
+    "fullscreen": "Fullscreen",
+    "plain_text": "Plain text",
+    "select_language": "Select language",
+    "search_language": "Search language...",
+    "no_matching_language": "No matching language",
+    "live_preview": "Preview"
   },
   "dynamic_block": {
     "preview": "Preview",
@@ -261,7 +271,9 @@
       "table": "Table",
       "divider": "Divider",
       "image": "Image",
-      "file": "File"
+      "file": "File",
+      "callout": "Callout",
+      "toggle": "Toggle"
     }
   },
   "block_handle": {
@@ -274,5 +286,19 @@
   "plain_text": {
     "notice": "Too long to format, shown as plain text.",
     "download": "Download as .txt"
+  },
+  "callout": {
+    "change_tone": "Change callout style",
+    "tones": {
+      "note": "Note",
+      "important": "Important",
+      "tip": "Tip",
+      "warning": "Warning",
+      "caution": "Caution"
+    }
+  },
+  "toggle": {
+    "expand": "Expand toggle",
+    "collapse": "Collapse toggle"
   }
 }

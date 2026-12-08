@@ -44,7 +44,12 @@
     "image_copied": "画像をコピーしました",
     "copy_image_failed": "画像をコピーできませんでした",
     "canvas_label": "画像キャンバス。ドラッグで移動、スクロールで拡大縮小、ダブルクリックで実際のサイズに切り替えできます。",
-    "unavailable": "この画像は利用できなくなったためスキップされました。"
+    "unavailable": "この画像は利用できなくなったためスキップされました。",
+    "resize_left": "左端から画像サイズを変更",
+    "resize_right": "右端から画像サイズを変更",
+    "caption_placeholder": "キャプションを追加...",
+    "caption_label": "画像のキャプション",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "拡大",
@@ -122,7 +127,12 @@
     "html_preview": "HTML プレビュー",
     "close_preview": "閉じる",
     "copy_code": "コードをコピー",
-    "fullscreen": "全画面"
+    "fullscreen": "全画面",
+    "plain_text": "プレーンテキスト",
+    "select_language": "言語を選択",
+    "search_language": "言語を検索...",
+    "no_matching_language": "一致する言語がありません",
+    "live_preview": "プレビュー"
   },
   "dynamic_block": {
     "preview": "プレビュー",
@@ -257,7 +267,9 @@
       "table": "表",
       "divider": "区切り線",
       "image": "画像",
-      "file": "ファイル"
+      "file": "ファイル",
+      "callout": "コールアウト",
+      "toggle": "トグル"
     }
   },
   "block_handle": {
@@ -270,5 +282,19 @@
   "plain_text": {
     "notice": "長すぎるため、プレーンテキストで表示しています。",
     "download": ".txt でダウンロード"
+  },
+  "callout": {
+    "change_tone": "コールアウトの種類を変更",
+    "tones": {
+      "note": "メモ",
+      "important": "重要",
+      "tip": "ヒント",
+      "warning": "注意",
+      "caution": "警告"
+    }
+  },
+  "toggle": {
+    "expand": "トグルを開く",
+    "collapse": "トグルを閉じる"
   }
 }
