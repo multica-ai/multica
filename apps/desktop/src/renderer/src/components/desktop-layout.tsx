@@ -46,6 +46,7 @@ import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
+import { UpdateNotification } from "./update-notification";
 import { WindowToolbar } from "./window-toolbar";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
@@ -320,6 +321,7 @@ export function DesktopShell() {
                 {slug && (
                   <AppRail
                     topSlot={<RailTopSpacer />}
+                    footerSlot={<UpdateNotification />}
                     // The card starts right under the top bar; the 7px
                     // centres the workspace tile on its header band.
                     className="hidden pt-[7px] md:flex"

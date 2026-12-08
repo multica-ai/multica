@@ -68,6 +68,7 @@ vi.mock("@multica/views/platform", () => ({
 vi.mock("@multica/views/layout", () => ({
   AppBottomBar: () => null,
   AppRail: () => null,
+  RAIL_ICON_BUTTON_CLASS: "",
   AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
