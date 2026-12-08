@@ -109,3 +109,14 @@ test("an issue description caps uploaded landscape and portrait images to the sa
   expect(tallImage.box.height).toBeCloseTo(MAX_HEIGHT, 0);
   expect(tallImage.box.width).toBeCloseTo(MAX_HEIGHT / 3, 0);
 });
+
+test("a user-resized image keeps its chosen width past the height cap", async ({ page }) => {
+  const tall = await uploadImage(TALL);
+  const doc = await api.createDoc("Resized image", `<img src="${tall}" alt="resized" width="300" />`);
+  await page.goto(`/${slug}/docs/${doc.id}`);
+
+  const resized = await renderedImage(page, "resized");
+
+  expect(resized.box.width).toBeCloseTo(300, 0);
+  expect(resized.box.height).toBeCloseTo(900, 0);
+});
