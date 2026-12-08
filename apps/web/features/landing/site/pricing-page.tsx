@@ -11,7 +11,7 @@ import { CtaBand, SitePage } from "./site-page";
 type BillingPeriod = "year" | "month";
 
 /** Last day to subscribe yearly with the first-year discount; set from the launch date. */
-const LAUNCH_OFFER_ENDS = "2027-02-28";
+const LAUNCH_OFFER_ENDS = "2027-01-31";
 const FIRST_YEAR_RATE = 0.7;
 
 const PLAN_IDS: PricingPlanId[] = ["free", "pro", "business", "enterprise"];
