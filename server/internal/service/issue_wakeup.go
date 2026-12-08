@@ -1331,14 +1331,16 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// A fact this agent already answered on this card starts no second run,
 		// whichever rule holds it. Two rules watching the same run ending each
 		// receive the same fact, so the second firing is a replay of the first.
-		// Only the answered inputs are dropped: a batch that carries a fresh
-		// fact alongside a replayed one hands the fresh one on like any other
-		// firing, instead of swallowing the whole batch.
+		// The end of this agent's own review round on a card that is still In
+		// Review is settled the same way: the card waits on that review, not on
+		// another round of it. Only the settled inputs are dropped — a batch that
+		// carries a fresh fact alongside one of them hands the fresh one on like
+		// any other firing, instead of swallowing the whole batch.
 		answered, err := answeredWakeupFactKeys(ctx, q, w, receipts)
 		if err != nil {
 			return err
 		}
-		var replayed, fresh []db.IssueWakeupReceipt
+		var replayed, settled, fresh []db.IssueWakeupReceipt
 		for _, r := range receipts {
 			covered := true
 			for _, key := range wakeupReceiptFactKeys(r) {
@@ -1347,19 +1349,34 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 					break
 				}
 			}
-			if covered {
+			switch {
+			case covered:
 				replayed = append(replayed, r)
-			} else {
+			case reviewRoundAlreadyDelivered(ctx, q, w, issue, r):
+				settled = append(settled, r)
+			default:
 				fresh = append(fresh, r)
 			}
 		}
-		if len(replayed) > 0 {
-			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: receiptIDs(replayed)}); err != nil {
+		if len(replayed) > 0 || len(settled) > 0 {
+			closeInputs := func(batch []db.IssueWakeupReceipt, outcome string) error {
+				if len(batch) == 0 {
+					return nil
+				}
+				if err := q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: receiptIDs(batch)}); err != nil {
+					return err
+				}
+				details := wakeupTriggerDetails(db.AgentTaskQueue{}, batch)
+				details["outcome"] = outcome
+				delete(details, "task_id")
+				return note(wakeupActivityTriggered, details)
+			}
+			if err = closeInputs(replayed, wakeupOutcomeDuplicate); err != nil {
 				return err
 			}
-			details := wakeupTriggerDetails(db.AgentTaskQueue{}, replayed)
-			details["outcome"] = wakeupOutcomeDuplicate
-			delete(details, "task_id")
+			if err = closeInputs(settled, wakeupOutcomeReviewSettled); err != nil {
+				return err
+			}
 			if len(fresh) == 0 {
 				if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
 					return err
@@ -1369,13 +1386,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 						return err
 					}
 				}
-				if err = note(wakeupActivityTriggered, details); err != nil {
-					return err
-				}
 				return commit()
-			}
-			if err = note(wakeupActivityTriggered, details); err != nil {
-				return err
 			}
 			receipts = fresh
 			ids = receiptIDs(fresh)

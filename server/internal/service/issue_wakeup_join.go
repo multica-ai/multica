@@ -17,8 +17,8 @@ import (
 )
 
 // Runs are serialized per issue and agent, so a wakeup never runs alongside
-// another run of its agent; it runs after it. Two cases would make that later
-// run a repeat, and a firing that hits either one starts no run of its own:
+// another run of its agent; it runs after it. Four cases would make that later
+// run a repeat, and a firing that hits one of them starts no run of its own:
 //
 //   - acknowledged: every input came from the agent itself, so it already
 //     knows. An issue, comment, reaction or attachment event the agent
@@ -35,11 +35,17 @@ import (
 //     like one that started a run (takenReceipts). If the run ends without
 //     starting, or goes to an older daemon, the rule has its inputs back and
 //     starts its own run.
+//   - duplicate: the fact already reached a run of this agent on this card,
+//     whichever rule received it (answeredWakeupFactKeys).
+//   - review_settled: the fact is this agent's own review round ending on a
+//     card that is still In Review, so the card waits on that review rather
+//     than on another round of it (reviewRoundAlreadyDelivered).
 const (
-	wakeupOutcomeMerged       = "merged"
-	wakeupOutcomeAcknowledged = "acknowledged"
-	wakeupOutcomeDuplicate    = "duplicate"
-	maxJoinedWakeupNote       = 12000
+	wakeupOutcomeMerged        = "merged"
+	wakeupOutcomeAcknowledged  = "acknowledged"
+	wakeupOutcomeDuplicate     = "duplicate"
+	wakeupOutcomeReviewSettled = "review_settled"
+	maxJoinedWakeupNote        = 12000
 )
 
 // receiptActor reads who produced an event receipt. Coalesced receipts keep
@@ -198,6 +204,26 @@ func armedByItsOwnRun(ctx context.Context, q *db.Queries, w db.IssueWakeup) (boo
 		return false, err
 	}
 	return source.AgentID == w.AgentID, nil
+}
+
+// reviewRoundAlreadyDelivered reports whether a run-ending input is the target
+// agent closing the review round it just delivered. A card that is still In
+// Review is waiting on that review, not on another round of it, so the end of
+// the reviewer's own run starts no further run of the same agent on the same
+// card. The two shapes review still needs stay actionable: a run of another
+// agent ending is the handoff the review is waiting for, and a round that
+// failed or was cancelled delivered nothing. A receipt that coalesced several
+// run endings names only the latest one, so it is never read as this agent's
+// own closed round.
+func reviewRoundAlreadyDelivered(ctx context.Context, q *db.Queries, w db.IssueWakeup, issue db.Issue, r db.IssueWakeupReceipt) bool {
+	if r.EventType != "task.completed" {
+		return false
+	}
+	if issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) != issuestatus.InReview {
+		return false
+	}
+	actorType, actorID, single := receiptActor(r)
+	return single && actorType == "agent" && actorID == util.UUIDToString(w.AgentID)
 }
 
 // childDoneRunAs is who a child_done run for this agent runs as: whoever

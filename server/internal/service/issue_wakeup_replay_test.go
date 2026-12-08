@@ -227,9 +227,12 @@ func TestWakeupMixedBatchKeepsTheFreshFact(t *testing.T) {
 	}
 }
 
-// The end of a reviewer's own run is a distinct fact, not a replay of the run
-// that started it: while the card is still under review it continues the review.
-func TestWakeupReviewerRunEndingContinuesTheReview(t *testing.T) {
+// The end of a reviewer's own run closes the review round it just delivered.
+// While the card stays In Review with the review unresolved, that fact starts
+// no second run of the same agent: the card is waiting on the review, not on
+// another round of it. What the review is waiting for is a run of the owner
+// ending, and that handoff stays a run.
+func TestWakeupReviewerRunEndingStartsNoSecondReview(t *testing.T) {
 	f, s, issue, owner := conditionFixture(t)
 	var runtime string
 	f.QueryRow(t, "SELECT runtime_id::text FROM agent WHERE id=$1", owner).Scan(&runtime)
@@ -246,15 +249,27 @@ func TestWakeupReviewerRunEndingContinuesTheReview(t *testing.T) {
 	if n := pairRuns(t, f, issue, reviewer); n != 1 {
 		t.Fatalf("the owner's finished run woke the reviewer %d times, want 1", n)
 	}
-	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE id=$1 AND enabled", cont.ID); n != 1 {
-		t.Fatalf("the review was handed to someone else: the continuation rule is gone")
-	}
 
 	var review string
 	f.QueryRow(t, "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer).Scan(&review)
-	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", review)
 	wakeTick(t, f, s, cont.ID)
+	if n := pairRuns(t, f, issue, reviewer); n != 1 {
+		t.Fatalf("the reviewer's own finished review (%s) started another review run on a card still In Review: %d runs, want 1", review, n)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND processed_at IS NULL", cont.ID); n != 0 {
+		t.Fatalf("the settled review round left %d inputs pending", n)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE id=$1 AND enabled", cont.ID); n != 1 {
+		t.Fatalf("the settled review round retired the rule that still owes the card a review")
+	}
+
+	// Settled for that agent, not for the card: a fresh run of the owner ending
+	// is a distinct actionable fact and still hands the review on.
+	fix := f.Task(t, owner, testutil.Cols{"issue_id": issue, "status": "running", "runtime_id": runtime})
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", fix)
+	wakeTick(t, f, s, forward.ID)
 	if n := pairRuns(t, f, issue, reviewer); n != 2 {
-		t.Fatalf("the reviewer's own run ending (%s) started %d runs, want 1 more", review, n)
+		t.Fatalf("a new run of the owner did not wake the review: %d runs, want 2", n)
 	}
 }
