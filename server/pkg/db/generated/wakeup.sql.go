@@ -257,7 +257,8 @@ func (q *Queries) CountActiveIssueRunsOfAgent(ctx context.Context, arg CountActi
 
 const countRecentWakeupTasks = `-- name: CountRecentWakeupTasks :one
 SELECT count(*) FROM agent_task_queue WHERE issue_id= $1 AND agent_id= $2
- AND trigger_evidence_kind='issue_wakeup' AND created_at> $3
+ AND (trigger_evidence_kind='issue_wakeup' OR context->>'wakeup_id' IS NOT NULL)
+ AND created_at> $3
 `
 
 type CountRecentWakeupTasksParams struct {
@@ -269,31 +270,12 @@ type CountRecentWakeupTasksParams struct {
 // The hourly ceiling is one allowance per card per agent, not per rule. A run
 // that arms a fresh rule for the same card gets no new allowance, or a pile of
 // one-shot rules gives the pair one ceiling each.
+// A wake run is recognised by either stamp it can carry: the evidence kind both
+// wake paths write today, or the rule its context names, which is the shape
+// older rows and hand-built rows carry. Counting only the first would hand a
+// pair that already spent its allowance a fresh one.
 func (q *Queries) CountRecentWakeupTasks(ctx context.Context, arg CountRecentWakeupTasksParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countRecentWakeupTasks, arg.IssueID, arg.AgentID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countRunsOfAgentCoveringWakeupFacts = `-- name: CountRunsOfAgentCoveringWakeupFacts :one
-SELECT count(*) FROM issue_wakeup_receipt r
-JOIN agent_task_queue t ON t.id= r.task_id
-JOIN issue_wakeup w ON w.id= r.wakeup_id
-WHERE t.issue_id= $1 AND w.agent_id= $2 AND r.event_key= ANY($3::text[])
- AND t.status<> 'cancelled'
-`
-
-type CountRunsOfAgentCoveringWakeupFactsParams struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	AgentID   pgtype.UUID `json:"agent_id"`
-	EventKeys []string    `json:"event_keys"`
-}
-
-// Runs this agent already started on this card from these exact facts. A fact
-// the agent already answered starts no second run, whichever rule holds it.
-func (q *Queries) CountRunsOfAgentCoveringWakeupFacts(ctx context.Context, arg CountRunsOfAgentCoveringWakeupFactsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countRunsOfAgentCoveringWakeupFacts, arg.IssueID, arg.AgentID, arg.EventKeys)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -862,6 +844,43 @@ func (q *Queries) GetIssueWakeup(ctx context.Context, arg GetIssueWakeupParams) 
 		&i.PausedReason,
 	)
 	return i, err
+}
+
+const listAnsweredWakeupEventKeys = `-- name: ListAnsweredWakeupEventKeys :many
+SELECT DISTINCT r.event_key FROM issue_wakeup_receipt r
+JOIN agent_task_queue t ON t.id= r.task_id
+JOIN issue_wakeup w ON w.id= r.wakeup_id
+WHERE t.issue_id= $1 AND w.agent_id= $2 AND r.event_key= ANY($3::text[])
+ AND t.status<> 'cancelled'
+`
+
+type ListAnsweredWakeupEventKeysParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	EventKeys []string    `json:"event_keys"`
+}
+
+// Which of the asked-about facts this agent already answered on this card. The
+// answer is per fact, not per firing: a batch can carry one answered fact and
+// one fresh one, and only the answered inputs may be dropped.
+func (q *Queries) ListAnsweredWakeupEventKeys(ctx context.Context, arg ListAnsweredWakeupEventKeysParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAnsweredWakeupEventKeys, arg.IssueID, arg.AgentID, arg.EventKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var event_key string
+		if err := rows.Scan(&event_key); err != nil {
+			return nil, err
+		}
+		items = append(items, event_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDueWakeups = `-- name: ListDueWakeups :many

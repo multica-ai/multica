@@ -136,23 +136,50 @@ func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs p
 	return err == nil, err
 }
 
-// factAlreadyAnswered reports whether a run of this agent on this card was
-// already started from one of the facts of this firing. Two rules that watch
-// the same fact each receive it, so a firing whose facts are already answered
-// is a replay of a run that exists, not a new reason to run.
-func factAlreadyAnswered(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts []db.IssueWakeupReceipt) (bool, error) {
+// answeredWakeupFactKeys returns which facts of this firing a run of this agent
+// on this card already covers. Two rules that watch the same fact each receive
+// it, so a firing whose facts are all covered is a replay of a run that exists.
+// The answer is per fact, not per firing: a batch can mix a covered fact with a
+// fresh one, and only the covered inputs may be dropped.
+func answeredWakeupFactKeys(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts []db.IssueWakeupReceipt) (map[string]bool, error) {
 	keys := make([]string, 0, len(receipts))
+	seen := map[string]bool{}
 	for _, r := range receipts {
-		keys = append(keys, r.EventKey)
+		for _, key := range wakeupReceiptFactKeys(r) {
+			if !seen[key] {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
 	}
 	if len(keys) == 0 {
-		return false, nil
+		return nil, nil
 	}
-	runs, err := q.CountRunsOfAgentCoveringWakeupFacts(ctx, db.CountRunsOfAgentCoveringWakeupFactsParams{IssueID: w.IssueID, AgentID: w.AgentID, EventKeys: keys})
+	rows, err := q.ListAnsweredWakeupEventKeys(ctx, db.ListAnsweredWakeupEventKeysParams{IssueID: w.IssueID, AgentID: w.AgentID, EventKeys: keys})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return runs > 0, nil
+	answered := make(map[string]bool, len(rows))
+	for _, key := range rows {
+		answered[key] = true
+	}
+	return answered, nil
+}
+
+// wakeupReceiptFactKeys is every fact one pending input stands for. The capture
+// trigger keeps the first fact's key on the row for duplicate suppression while
+// its payload carries the latest fact it coalesced behind it, so a single input
+// can hold both an answered fact and a fresh one.
+func wakeupReceiptFactKeys(r db.IssueWakeupReceipt) []string {
+	var payload struct {
+		EventID string `json:"event_id"`
+	}
+	_ = json.Unmarshal(r.Payload, &payload)
+	keys := []string{r.EventKey}
+	if payload.EventID != "" && payload.EventID != r.EventKey {
+		keys = append(keys, payload.EventID)
+	}
+	return keys
 }
 
 // armedByItsOwnRun reports whether a rule was created by a run of the agent it

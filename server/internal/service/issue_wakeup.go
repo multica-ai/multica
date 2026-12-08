@@ -1331,29 +1331,58 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// A fact this agent already answered on this card starts no second run,
 		// whichever rule holds it. Two rules watching the same run ending each
 		// receive the same fact, so the second firing is a replay of the first.
-		answered, err := factAlreadyAnswered(ctx, q, w, receipts)
+		// Only the answered inputs are dropped: a batch that carries a fresh
+		// fact alongside a replayed one hands the fresh one on like any other
+		// firing, instead of swallowing the whole batch.
+		answered, err := answeredWakeupFactKeys(ctx, q, w, receipts)
 		if err != nil {
 			return err
 		}
-		if answered {
-			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
-				return err
-			}
-			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
-				return err
-			}
-			if timedOut {
-				if err = markTimedOut(); err != nil {
-					return err
+		var replayed, fresh []db.IssueWakeupReceipt
+		for _, r := range receipts {
+			covered := true
+			for _, key := range wakeupReceiptFactKeys(r) {
+				if !answered[key] {
+					covered = false
+					break
 				}
 			}
-			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
+			if covered {
+				replayed = append(replayed, r)
+			} else {
+				fresh = append(fresh, r)
+			}
+		}
+		if len(replayed) > 0 {
+			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: receiptIDs(replayed)}); err != nil {
+				return err
+			}
+			details := wakeupTriggerDetails(db.AgentTaskQueue{}, replayed)
 			details["outcome"] = wakeupOutcomeDuplicate
 			delete(details, "task_id")
+			if len(fresh) == 0 {
+				if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+					return err
+				}
+				if timedOut {
+					if err = markTimedOut(); err != nil {
+						return err
+					}
+				}
+				if err = note(wakeupActivityTriggered, details); err != nil {
+					return err
+				}
+				return commit()
+			}
 			if err = note(wakeupActivityTriggered, details); err != nil {
 				return err
 			}
-			return commit()
+			receipts = fresh
+			ids = receiptIDs(fresh)
+			manual = true
+			for _, r := range fresh {
+				manual = manual && r.EventType == wakeupManualEventType
+			}
 		}
 	}
 	var chain []string

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -159,5 +160,101 @@ func TestWakeupRateCeilingCountsTheIssueAndAgentPair(t *testing.T) {
 	}
 	if n := wakeRuns(t, f, second.ID); n != 0 {
 		t.Fatalf("a pair already at the ceiling started %d runs", n)
+	}
+}
+
+// A wake run is accounted even when it carries only the rule in its context,
+// which is the shape rows written before the evidence stamp carry. Counting the
+// stamp alone would hand a pair that already spent its allowance a fresh one.
+func TestWakeupRateCeilingCountsRunsCarryingOnlyTheRuleInContext(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	var runtime string
+	f.QueryRow(t, "SELECT runtime_id::text FROM agent WHERE id=$1", agent).Scan(&runtime)
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"comment.created"}, Instruction: "Answer new comments"})
+	for range wakeupHourlyRunLimit {
+		f.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "completed",
+			"context": `{"wakeup_id":"` + util.UUIDToString(w.ID) + `"}`, "runtime_id": runtime})
+	}
+	f.Comment(t, util.UUIDToString(issue), "one more")
+	got := wakeTick(t, f, s, w.ID)
+	if got.Enabled || got.PausedReason.String != wakeupPausedRate {
+		t.Fatalf("runs carrying only the rule in context were not counted: enabled=%t reason=%q", got.Enabled, got.PausedReason.String)
+	}
+}
+
+// A firing's inputs are one batch, and a batch can mix a fact the agent already
+// answered with a fresh one. The answered half closes as a replay; the fresh
+// fact still reaches the agent, instead of being consumed with the replay.
+func TestWakeupMixedBatchKeepsTheFreshFact(t *testing.T) {
+	f, s, issue, owner := conditionFixture(t)
+	var runtime string
+	f.QueryRow(t, "SELECT runtime_id::text FROM agent WHERE id=$1", owner).Scan(&runtime)
+	reviewer := f.Agent(t, "Reviewer", runtime)
+	wakeSetStatus(t, f, issue, "in_review")
+	forward := wakeCreate(t, f, s, issue, WakeupInput{AgentID: reviewer, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"task.completed"}, FilterAgentID: owner, Instruction: "Review the finished run"})
+	recheck := wakeCreate(t, f, s, issue, WakeupInput{AgentID: reviewer, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"task.completed"}, FilterAgentID: owner, Instruction: "Re-check the review"})
+
+	first := f.Task(t, owner, testutil.Cols{"issue_id": issue, "status": "running", "runtime_id": runtime})
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", first)
+	wakeTick(t, f, s, forward.ID)
+	if n := pairRuns(t, f, issue, reviewer); n != 1 {
+		t.Fatalf("the first review started %d runs, want 1", n)
+	}
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+
+	// The second rule still holds the first fact. A second run of the owner
+	// arrives while it waits, so the next firing carries one answered fact and
+	// one fresh one.
+	second := f.Task(t, owner, testutil.Cols{"issue_id": issue, "status": "running", "runtime_id": runtime})
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", second)
+	wakeTick(t, f, s, recheck.ID)
+	if n := pairRuns(t, f, issue, reviewer); n != 2 {
+		t.Fatalf("a firing that mixed one answered fact with one fresh one started %d runs, want 2", n)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND processed_at IS NULL", recheck.ID); n != 0 {
+		t.Fatalf("the mixed firing left %d inputs pending", n)
+	}
+	var note string
+	f.QueryRow(t, "SELECT handoff_note FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND trigger_evidence_kind='issue_wakeup' ORDER BY created_at DESC LIMIT 1", issue, reviewer).Scan(&note)
+	if !strings.Contains(note, second) {
+		t.Fatalf("the fresh fact did not reach the run: %q", note)
+	}
+	if strings.Contains(note, first) {
+		t.Fatalf("the answered fact was handed to the run a second time: %q", note)
+	}
+}
+
+// The end of a reviewer's own run is a distinct fact, not a replay of the run
+// that started it: while the card is still under review it continues the review.
+func TestWakeupReviewerRunEndingContinuesTheReview(t *testing.T) {
+	f, s, issue, owner := conditionFixture(t)
+	var runtime string
+	f.QueryRow(t, "SELECT runtime_id::text FROM agent WHERE id=$1", owner).Scan(&runtime)
+	reviewer := f.Agent(t, "Reviewer", runtime)
+	wakeSetStatus(t, f, issue, "in_review")
+	forward := wakeCreate(t, f, s, issue, WakeupInput{AgentID: reviewer, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"task.completed"}, FilterAgentID: owner, Instruction: "Review the finished run"})
+	cont := wakeCreate(t, f, s, issue, WakeupInput{AgentID: reviewer, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"task.completed"}, FilterAgentID: reviewer, Instruction: "Continue the review while it is unresolved"})
+
+	ownerRun := f.Task(t, owner, testutil.Cols{"issue_id": issue, "status": "running", "runtime_id": runtime})
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", ownerRun)
+	wakeTick(t, f, s, forward.ID)
+	if n := pairRuns(t, f, issue, reviewer); n != 1 {
+		t.Fatalf("the owner's finished run woke the reviewer %d times, want 1", n)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE id=$1 AND enabled", cont.ID); n != 1 {
+		t.Fatalf("the review was handed to someone else: the continuation rule is gone")
+	}
+
+	var review string
+	f.QueryRow(t, "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer).Scan(&review)
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+	wakeTick(t, f, s, cont.ID)
+	if n := pairRuns(t, f, issue, reviewer); n != 2 {
+		t.Fatalf("the reviewer's own run ending (%s) started %d runs, want 1 more", review, n)
 	}
 }
