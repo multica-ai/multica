@@ -144,7 +144,7 @@ The `agent_error.` prefix is omitted in this table.
 
 ## Manual retry
 
-Clicking the retry button on a row in the execution log invokes **the agent that handled that run at the time**. Even if the issue has since been reassigned, the retry does not switch to the new assignee.
+Clicking the retry button on a row in the execution log opens two choices: **Continue the previous session**, or **Start fresh**. Both invoke **the agent that handled that run at the time**; even if the issue has since been reassigned, the retry does not switch to the new assignee. For a run that died spinning (wall-clock timeout, idle watchdog, Codex inactivity, context overflow) a fresh start is listed first, because resuming that session reproduces the spin. Other failures keep the session first, since it holds the code context a rework run needs.
 
 A retry keeps the files the previous run already wrote to the local directory whenever possible. If the original session is still safe and the same runtime claims the retry, it continues that session. Errors that poison the session, such as context overflow or invalid requests, start a new session on top of the original working directory instead. When the original directory no longer exists, a fresh working directory is used.
 

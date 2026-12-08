@@ -231,8 +231,10 @@ describe("subtree execution log", () => {
     const client = new ApiClient("https://api.example.test");
     setApiInstance(client);
     const retry = vi.spyOn(client, "rerunIssue").mockResolvedValue({} as never);
+    // Retry now opens a menu; the default entry resumes the previous session.
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry run" })); });
-    expect(retry).toHaveBeenCalledWith("child-issue", "child");
+    fireEvent.click(screen.getByText("Continue the previous session"));
+    expect(retry).toHaveBeenCalledWith("child-issue", "child", false);
   });
 
   it("stops a descendant run through its owning issue", async () => {

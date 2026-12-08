@@ -144,7 +144,7 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 
 ## Relance manuelle
 
-Cliquer sur le bouton Relancer l'exécution d'une ligne du journal d'exécution invoque **l'agent qui a traité cette exécution à ce moment-là**. Même si la tâche a été réassignée depuis, la relance ne bascule pas vers le nouvel assigné.
+Cliquer sur le bouton Relancer l'exécution d'une ligne du journal d'exécution propose deux choix : **Reprendre la session précédente** ou **Recommencer à zéro**. Tous deux invoquent **l'agent qui a traité cette exécution à ce moment-là** ; même si la tâche a été réassignée depuis, la relance ne bascule pas vers le nouvel assigné. Pour une exécution morte en boucle (plafond de temps, chien de garde d'inactivité, inactivité Codex, dépassement de contexte), le redémarrage à zéro est proposé en premier, car reprendre cette session reproduit la boucle. Les autres échecs gardent la reprise de session en premier, car elle contient le contexte de code dont une reprise a besoin.
 
 Une relance conserve autant que possible les fichiers que l'exécution précédente a déjà écrits dans le répertoire local. Si la session d'origine est toujours sûre et que le même runtime prend en charge la relance, celle-ci poursuit aussi la session précédente. Les erreurs qui corrompent la session, comme un dépassement de contexte ou des requêtes invalides, démarrent plutôt une nouvelle session dans le répertoire de travail d'origine. Lorsque le répertoire d'origine n'existe plus, un nouveau répertoire de travail est utilisé.
 
