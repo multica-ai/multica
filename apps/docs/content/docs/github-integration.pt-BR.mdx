@@ -1,0 +1,229 @@
+---
+title: Integração com GitHub
+description: Vincule pull requests a tarefas do Multica e acompanhe o progresso do desenvolvimento diretamente na tarefa.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { PrLinkDemo } from "@/components/demos/pr-link-demo";
+
+Depois que o GitHub é conectado, o Multica vincula pull requests automaticamente com base nos identificadores das tarefas. Os detalhes da tarefa mostram o estado do PR, o tamanho das alterações, os resultados de CI e conflitos de merge no próprio lugar.
+
+A integração com o GitHub apenas lê os repositórios autorizados no momento da instalação; ela nunca faz push de commits, comentários ou verificações de status.
+
+O Multica auto-hospedado também pode conectar instâncias auto-hospedadas do Forgejo, Gitea ou GitLab em paralelo, com o mesmo vínculo automático de PRs, mudanças de status acionadas por merge e exibição de CI. O ponto de entrada é **Configurações → Código**; consulte [Provedores Git auto-hospedados](/vcs-integration). O Multica Cloud não oferece esse ponto de entrada.
+
+## Conectar o GitHub
+
+Um proprietário ou administrador do espaço de trabalho pode concluir a conexão:
+
+Uma nova conexão também exige controle sobre a instalação do GitHub: uma instalação pessoal deve pertencer ao usuário do GitHub que está autorizando; uma instalação de organização exige permissão de administrador em todos os repositórios cobertos por ela. Acesso somente leitura ou parcial não é suficiente. Selecione pelo menos um repositório para uma instalação de organização antes de conectar.
+
+<Steps>
+<Step>
+Abra **Configurações → Código**.
+</Step>
+<Step>
+Na linha **GitHub**, clique em **Conectar GitHub**.
+</Step>
+<Step>
+No GitHub, escolha a conta ou organização e autorize todos os repositórios ou um subconjunto selecionado.
+</Step>
+<Step>
+Volte ao Multica após a conclusão da instalação.
+</Step>
+</Steps>
+
+Use **Adicionar conta ou organização** na linha do GitHub ou no menu **Adicionar repositório** para conectar outra instalação sem desconectar uma existente. Cada conexão lista sua conta e quem a conectou; o seletor de repositórios permite alternar entre contas. **Pausar recursos do GitHub** se aplica a todas as conexões no espaço de trabalho.
+
+Se o GitHub não retornar nenhuma autorização de usuário, o Multica não conseguirá verificar uma nova conexão, mesmo que o App já esteja instalado ou conectado a outro espaço de trabalho. Tente conectar novamente e conclua a autorização; se o problema se repetir, peça ao operador do Multica para verificar as configurações de autorização de usuário do App. Alterar apenas o acesso aos repositórios pode não concluir uma nova conexão.
+
+O status da conexão aparece na mesma página. Membros comuns podem visualizar o status, mas não podem conectar, desconectar nem alterar as opções.
+
+<Callout type="info">
+A **conexão com o GitHub** define de quais repositórios o Multica recebe eventos de PR; a configuração de **repositórios de código** define quais repositórios os agentes podem escolher ao iniciar execuções. Elas servem a propósitos diferentes e são configuradas separadamente.
+</Callout>
+
+## Opções de recursos
+
+A seção **Pull requests e tarefas** de **Configurações → Código** oferece as configurações abaixo. **Pausar recursos do GitHub** no menu **⋯** da linha do GitHub interrompe as três opções seguintes sem desconectar o GitHub App.
+
+| Opção | Efeito |
+|---|---|
+| Barra lateral de PRs | Exibe pull requests vinculados nos detalhes da tarefa. |
+| Co-authored-by | Adiciona `Co-authored-by: multica-agent <github@multica.ai>` aos commits criados por agentes. |
+| Vincular PRs automaticamente | Vincula um PR à tarefa cujo identificador aparece no nome da branch ou no título, ou logo após uma palavra-chave de fechamento no corpo. |
+| Após mesclar PRs, mover a tarefa para | Define o que acontece quando todos os PRs vinculados a uma tarefa são mesclados: mover para um status (`Done` — Concluído por padrão) ou não alterar. Consulte [Quando PRs mesclados movem uma tarefa](#when-merged-prs-move-an-issue). |
+| Cartão de PR → CI e capacidade de merge | Para cada PR vinculado, o Multica busca um snapshot da API do GitHub como o App e mostra seu status de CI e capacidade de merge no cartão. Consulte [Visualizar PRs em uma tarefa](#view-prs-on-an-issue). |
+
+**Após mesclar PRs, mover a tarefa para** aplica-se a todos os provedores de código, incluindo [provedores Git auto-hospedados](/vcs-integration).
+
+## Vincular um PR a uma tarefa
+
+A forma mais simples é colocar o identificador da tarefa no nome da branch ou no título do PR. Por exemplo, para a tarefa `MUL-123`:
+
+```text
+mul-123-fix-login-redirect
+```
+
+```text
+MUL-123 Fix the redirect after login
+```
+
+O Multica ignora maiúsculas/minúsculas e faz correspondência apenas com o prefixo de tarefa do espaço de trabalho atual. Um PR pode ser vinculado a várias tarefas.
+
+Se o identificador aparecer apenas no corpo do PR, coloque-o logo após uma palavra-chave de fechamento:
+
+```text
+Closes MUL-123
+Fixes MUL-123
+Resolves MUL-123
+```
+
+Uma menção simples no corpo, como `Related to MUL-123`, não vincula o PR. Mensagens de commit e comentários de PR também não acionam vinculação.
+
+Você também pode vincular um PR manualmente: no bloco **Pull requests** da tarefa, clique em **+** e cole a URL do PR. Enquanto a tarefa não tem PRs, o bloco fica oculto: use a linha **Adicionar …** na parte inferior da barra lateral, como **Adicionar pull request** ou **Adicionar despertar ou pull request**. Para desvincular um PR de uma tarefa, abra o menu **⋯** na linha dele e escolha **Remover da tarefa**; o Multica não voltará a vinculá-lo a partir do título ou da branch.
+
+## Visualizar PRs em uma tarefa [#view-prs-on-an-issue]
+
+Depois de vinculados, os PRs aparecem no bloco **Pull requests** dos detalhes da tarefa. Cada item mostra:
+
+- repositório, número, título e autor;
+- estado `Open`, `Draft`, `Merged` ou `Closed`;
+- linhas adicionadas e removidas após o número, como `#19 · +48 −12`; passe o mouse sobre a linha para ver o número de arquivos alterados;
+- status de CI: todos passaram (com contagem), alguns falharam (nomeando as verificações com falha) ou alguns em andamento; PRs sem verificações configuradas não mostram esse item, e "nenhuma verificação" nunca é tratada como aprovado;
+- capacidade de merge: pronto para merge (apenas quando o GitHub informa estado limpo de merge), com conflito, bloqueado ou desatualizado (behind).
+
+O status de CI e a capacidade de merge vêm de snapshots que o Multica obtém da API do GitHub, e os dois são independentes; PRs mesclados ou fechados deixam de exibir ambos. Quando o GitHub fica temporariamente indisponível, o cartão mantém o último snapshot e o marca como desatualizado.
+
+Abaixo da lista, uma linha informa o que acontece em seguida: por exemplo, *Move para Concluído quando #19 for mesclado*, ou qual PR foi fechado sem merge. Quando um único PR aguarda merge, sua própria linha mostra isso: *Ao mesclar → Concluído*. Nenhuma linha é exibida quando o espaço de trabalho não altera o status ou quando a tarefa já está no status de destino.
+
+Clique em um item para abrir o PR no GitHub. Desativar a **Barra lateral de PRs** apenas oculta esse bloco; isso não desconecta nada.
+
+## Quando PRs mesclados movem uma tarefa [#when-merged-prs-move-an-issue]
+
+Um PR mesclado não significa necessariamente que a tarefa foi finalizada, por isso o espaço de trabalho decide o que o merge faz em **Configurações → Código → Após mesclar PRs, mover a tarefa para**. Escolha `Done` (Concluído — padrão para novos espaços de trabalho), outro status iniciado ou concluído (um status personalizado como *Aguardando regressão* também funciona) ou **Não alterar**. Espaços de trabalho que existiam antes dessa configuração mantêm seu comportamento anterior: se mesclar nem sempre concluía suas tarefas, eles começam em **Não alterar**.
+
+Uma tarefa muda para o status escolhido quando todas as condições abaixo são verdadeiras:
+
+1. todos os PRs vinculados estão como `Merged`: um PR `Open` ou `Draft` mantém a tarefa aguardando, assim como um PR fechado sem merge até que você o remova da tarefa;
+2. a tarefa não está em `done` (Concluído) nem `cancelled` (Cancelado), ainda não possui o status de destino e não teve esse comportamento desativado para ela (**Pull requests → ⋯ → Manter status quando PRs forem mesclados**).
+
+<PrLinkDemo />
+
+Não importa como o PR foi vinculado: o título, o nome da branch e um `Closes MUL-123` no corpo servem apenas para criar o vínculo. Quando um PR entrega apenas parte da tarefa, ou quando um lançamento ou verificação precisa acontecer após o merge, mantenha o status da tarefa pelo menu **Pull requests** dela.
+
+A verificação ocorre quando um evento de PR afeta a tarefa: um PR vinculado é mesclado, um PR é vinculado ou um vínculo é removido. Reabrir uma tarefa não a move de volta; o próximo PR vinculado que for mesclado fará isso. Alterar a configuração não move tarefas cujos PRs foram mesclados anteriormente.
+
+A mudança de status é registrada na linha do tempo como uma ação do sistema citando os PRs, e membros inscritos na tarefa são notificados se tiverem ativado notificações de mudança de status.
+
+## Múltiplos espaços de trabalho
+
+A mesma instalação do GitHub App pode ser conectada a vários espaços de trabalho do Multica. Os eventos do GitHub fluem separadamente para cada espaço de trabalho e são comparados com o prefixo de tarefa próprio de cada espaço de trabalho.
+
+Por exemplo, um PR que referencia tanto `MUL-1` quanto `ENG-2` pode ser vinculado em dois espaços de trabalho com prefixos diferentes. Os espaços de trabalho nunca veem as tarefas uns dos outros.
+
+Se um identificador corresponder a uma tarefa em mais de um dos espaços de trabalho conectados (o que pode acontecer quando compartilham um prefixo), o Multica não faz o vínculo automático em nenhum deles, para que mesclar o PR não conclua uma tarefa não relacionada. Vincule o PR manualmente no espaço de trabalho correto.
+
+## Desconectar
+
+Em **Configurações → Código**, escolha **Desconectar** ao lado da conta que deseja remover. Apenas a conexão daquela instalação com o espaço de trabalho atual é removida; outras conexões continuam recebendo eventos. O App continua instalado no GitHub, e os registros e vínculos de PR existentes são mantidos.
+
+Para revogar a autorização de repositórios no lado do GitHub, desinstale o App ou ajuste o escopo de repositórios na página de instalações de GitHub Apps da sua conta pessoal ou organização. Após a desinstalação, todos os espaços de trabalho do Multica vinculados àquela instalação param de receber eventos.
+
+## Configuração de auto-hospedagem [#self-hosting-setup]
+
+O Multica Cloud não precisa desta seção. A auto-hospedagem exige criar primeiro o seu próprio GitHub App.
+
+<Steps>
+<Step>
+
+### Crie um GitHub App [#1-create-a-github-app]
+
+Crie o App em **Developer settings → GitHub Apps** no GitHub e preencha:
+
+| Campo | Valor |
+|---|---|
+| Homepage URL | O endereço do frontend do seu Multica, por exemplo `https://multica.example.com` |
+| Callback URL | `https://<api-host>/api/github/setup` |
+| Request user authorization (OAuth) during installation | Ativar |
+| Webhook URL | `https://<api-host>/api/webhooks/github` |
+| Webhook secret | Uma string aleatória que você mantém de forma permanente |
+
+Permissões de repositório:
+
+| Permissão | Nível |
+|---|---|
+| Metadata | Somente leitura (Read-only) |
+| Pull requests | Somente leitura (Read-only) |
+| Checks | Somente leitura (Read-only); usada para exibir o status de CI |
+| Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado |
+| Actions | Opcional, somente leitura (Read-only); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit |
+
+Assine os seguintes eventos:
+
+- **Pull request**;
+- **Check suite**, **Check run** e **Status**, que acionam atualizações de CI e de capacidade de merge.
+
+Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa.
+
+<Callout type="warning">
+Este é o **Webhook secret**, não o OAuth Client secret. Se os dois lados tiverem segredos de webhook diferentes, as entregas do GitHub retornam `401 invalid signature`.
+</Callout>
+
+</Step>
+<Step>
+
+### Defina as variáveis de ambiente [#2-set-environment-variables]
+
+Obtenha o slug na URL pública do App. Por exemplo, o slug de `https://github.com/apps/multica-acme` é `multica-acme`.
+
+```dotenv
+GITHUB_APP_SLUG=multica-acme
+GITHUB_WEBHOOK_SECRET=<the webhook secret you entered when creating the App>
+GITHUB_APP_CLIENT_ID=<Client ID>
+GITHUB_APP_CLIENT_SECRET=<Client secret>
+FRONTEND_ORIGIN=https://multica.example.com
+```
+
+Todas as seis variáveis do GitHub nesta seção são obrigatórias para novas conexões, incluindo `GITHUB_APP_ID` e `GITHUB_APP_PRIVATE_KEY`. A ausência de qualquer uma delas desativa o botão Conectar; a aceitação de webhooks exige apenas `GITHUB_WEBHOOK_SECRET`. Vínculos existentes continuam funcionando. Defina a primeira Callback URL para esse endpoint e ative o OAuth durante a instalação antes de implantar. O GitHub não usa uma Setup URL separada quando o OAuth durante a instalação está ativado.
+
+Para novas conexões, status de CI no cartão de PR e capacidade de merge, defina também as duas variáveis a seguir. O Multica usa um token de instalação somente de metadados para comparar a lista completa de repositórios da instalação com os repositórios administrados pelo usuário que está conectando:
+
+```dotenv
+GITHUB_APP_ID=<the GitHub App's numeric ID>
+GITHUB_APP_PRIVATE_KEY=<full PEM private key, keeping the BEGIN/END lines and newlines>
+```
+
+Gere a chave privada em **Private keys → Generate a private key** no GitHub App. Sem essas duas variáveis, o botão Conectar fica desativado. Vínculos existentes ainda espelham PRs e atualizam tarefas via webhooks, mas os cartões de PR não exibem status de CI nem capacidade de merge.
+
+</Step>
+<Step>
+
+### Atualize o banco de dados e conecte [#3-update-the-database-and-connect]
+
+Ao atualizar uma implantação existente, execute primeiro as migrações normais do banco de dados:
+
+```bash
+make migrate-up
+```
+
+Reinicie o servidor de API e conclua a conexão em **Configurações → Código**.
+
+</Step>
+</Steps>
+
+## Solução de problemas
+
+- **Botão Conectar desativado**: verifique todas as seis variáveis do GitHub acima, a primeira Callback URL e a opção **Request user authorization (OAuth) during installation**.
+- **Webhook retorna 401**: confirme se o GitHub App e a API usam o mesmo webhook secret e reenvie o evento em **Recent Deliveries** no GitHub.
+- **PR não vinculado**: verifique se o repositório está no escopo autorizado do App, se o vínculo automático está ativado, se o identificador pertence ao espaço de trabalho atual e se ninguém removeu o PR da tarefa.
+- **Identificador no corpo, mas não vinculado**: coloque-o logo após uma palavra-chave de fechamento (`Closes MUL-123`), no nome da branch ou no título do PR, ou vincule o PR manualmente.
+- **Sem status de CI**: confirme se `GITHUB_APP_ID` e `GITHUB_APP_PRIVATE_KEY` estão configuradas e se o App possui permissões somente leitura de Pull requests, Checks e Commit statuses com os eventos correspondentes assinados. Acesso a Contents não é necessário. Se permissões foram adicionadas a um App já instalado, cada proprietário de instalação precisa aprová-las no GitHub antes que entrem em vigor.
+- **A tarefa não mudou de status após o merge do PR**: leia a linha abaixo da lista **Pull requests** da tarefa. Ela informa se algum PR ainda está aberto ou foi fechado sem merge, ou indica que a tarefa mantém seu status quando PRs são mesclados. Ausência de linha significa que a configuração do espaço de trabalho está em **Não alterar** ou que a tarefa já está no status de destino.
+
+## Próximos passos
+
+- [Tarefas](/issues) — como transições de status se relacionam a PRs mesclados.
+- [Recursos do projeto](/project-resources) — quais repositórios os agentes usam durante as execuções.
+- [Variáveis de ambiente](/environment-variables) — a configuração completa do GitHub App para auto-hospedagem.

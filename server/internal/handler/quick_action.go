@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -903,6 +904,11 @@ func (h *Handler) RunQuickAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body := sanitizeNullBytes(buildQuickActionBody(qa, target))
+	// The prompt limit keeps a body well under this today; the check keeps it
+	// so if either limit moves.
+	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(body, "")) {
+		return
+	}
 
 	created, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          dbid.NewV7(),

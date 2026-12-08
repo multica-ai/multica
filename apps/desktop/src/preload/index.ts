@@ -20,7 +20,10 @@ import {
   readDesktopWindowContext,
   type IssueWindowRequest,
 } from "../shared/issue-window";
-import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
+import {
+  AUTH_SESSION_STATE_CHANNEL,
+  type DesktopAuthCallbackRejection,
+} from "../shared/auth-session";
 import {
   DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL,
   DEV_TOOLBAR_VISIBLE_GET_CHANNEL,
@@ -87,6 +90,21 @@ import {
   type WorkspacePathOptions,
   type WorkspacePathRequest,
 } from "../shared/workspace-window";
+import {
+  APP_MENU_COMMAND_CHANNEL,
+  parseAppMenuCommand,
+  type AppMenuCommand,
+} from "../shared/app-menu";
+import {
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
+  WINDOW_FULLSCREEN_CHANGED_CHANNEL,
+  WINDOW_FULLSCREEN_GET_CHANNEL,
+  WINDOW_THEME_SET_CHANNEL,
+  type ThemeMode,
+} from "../shared/window-chrome";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -205,6 +223,10 @@ const desktopAPI = {
   /** Listen for auth token delivered via deep link */
   onAuthToken: (callback: (token: string) => void) =>
     subscribeToMainRendererChannel("auth:token", callback),
+  /** Listen for auth deep links main refused, to explain why sign-in stalled */
+  onAuthCallbackRejected: (
+    callback: (reason: DesktopAuthCallbackRejection) => void,
+  ) => subscribeToMainRendererChannel("auth:callback-rejected", callback),
   /** Listen for invitation IDs delivered via deep link */
   onInviteOpen: (callback: (invitationId: string) => void) =>
     subscribeToMainRendererChannel("invite:open", callback),
@@ -212,6 +234,10 @@ const desktopAPI = {
     subscribeToMainRendererChannel("issue:open", callback),
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
+  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
+  startBrowserLogin: (): Promise<
+    { ok: true } | { ok: false; reason: "no_runtime_config" }
+  > => ipcRenderer.invoke("auth:start-browser-login"),
   /** Download a file by URL through Electron's native download system.
    *  Shows a save dialog and saves to disk. Unlike openExternal, this
    *  avoids browser rendering of HTML files on Linux.
@@ -240,6 +266,28 @@ const desktopAPI = {
     };
     ipcRenderer.on("window:foreground-changed", handler);
     return () => ipcRenderer.removeListener("window:foreground-changed", handler);
+  },
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen: (): boolean => {
+    try {
+      return ipcRenderer.sendSync(WINDOW_FULLSCREEN_GET_CHANNEL) === true;
+    } catch {
+      return false;
+    }
+  },
+  /** Subscribe to native fullscreen transitions for this window. */
+  onFullScreenChanged: (callback: (fullScreen: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fullScreen: unknown) => {
+      if (typeof fullScreen === "boolean") callback(fullScreen);
+    };
+    ipcRenderer.on(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    };
+  },
+  /** Sync the active theme preference to main for native chrome & cold-start bg. */
+  setThemeMode: (mode: ThemeMode) => {
+    ipcRenderer.send(WINDOW_THEME_SET_CHANNEL, mode);
   },
   /**
    * Update the OS dock / taskbar unread badge. Pass 0 to clear. Values
@@ -428,6 +476,16 @@ const desktopAPI = {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. */
   onNewWindowShortcut: (callback: () => void) =>
     subscribeToMainRendererChannel(NEW_WINDOW_SHORTCUT_CHANNEL, () => callback()),
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand: (callback: (command: AppMenuCommand) => void) =>
+    subscribeToMainRendererChannel(APP_MENU_COMMAND_CHANNEL, (raw: unknown) => {
+      const command = parseAppMenuCommand(raw);
+      if (command) callback(command);
+    }),
+  /** Report currently active local-daemon tasks shown in this window's workspace for the tray menu. */
+  reportTrayActiveTasks: (tasks: TrayActiveTaskSummary[]) => {
+    ipcRenderer.send(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, tasks);
+  },
   /** Whether View → Show Dev Toolbar is checked. Always false unless the
    *  dev build was started with VITE_DEV_TOOLBAR. */
   getDevToolbarVisible: (): boolean => {

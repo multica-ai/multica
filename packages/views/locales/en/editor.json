@@ -44,7 +44,12 @@
     "image_copied": "Image copied",
     "copy_image_failed": "Couldn't copy image",
     "canvas_label": "Image canvas. Drag to pan, scroll to zoom, double-click to toggle actual size.",
-    "unavailable": "This image is no longer available and was skipped."
+    "unavailable": "This image is no longer available and was skipped.",
+    "resize_left": "Resize image from left edge",
+    "resize_right": "Resize image from right edge",
+    "caption_placeholder": "Add a caption...",
+    "caption_label": "Image caption",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Zoom in",
@@ -54,6 +59,9 @@
   },
   "attachment": {
     "download_failed": "Couldn't fetch a download link. Try again in a moment.",
+    "preparing_download": "Preparing file...",
+    "download_ready": "{{filename}} is ready",
+    "save_file": "Save",
     "copy_contents": "Copy contents",
     "contents_copied": "Contents copied",
     "copy_failed": "Couldn't copy contents",
@@ -64,6 +72,7 @@
     "preview_too_large": "File is too large to preview. Please download.",
     "preview_unsupported": "This file type can't be previewed.",
     "close": "Close",
+    "back": "Back",
     "open_in_new_tab": "Open in new tab",
     "remove": "Remove attachment",
     "previous": "Previous",
@@ -129,7 +138,12 @@
     "html_preview": "HTML preview",
     "close_preview": "Close",
     "copy_code": "Copy code",
-    "fullscreen": "Fullscreen"
+    "fullscreen": "Fullscreen",
+    "plain_text": "Plain text",
+    "select_language": "Select language",
+    "search_language": "Search language...",
+    "no_matching_language": "No matching language",
+    "live_preview": "Preview"
   },
   "dynamic_block": {
     "preview": "Preview",
@@ -155,7 +169,6 @@
     "in_progress": "Uploading...",
     "interrupted": "Upload interrupted — the file wasn’t saved. Attach it again.",
     "remove": "Remove",
-    "uploading_label": "Uploading {{filename}}...",
     "failed_label": "Couldn’t upload {{filename}}"
   },
   "title_editor": {
@@ -183,6 +196,14 @@
     "copy_markdown": "Copy as Markdown",
     "copy_csv": "Copy as CSV",
     "copied": "Copied",
+    "row_actions": "Row actions",
+    "insert_row_above": "Insert row above",
+    "insert_row_below": "Insert row below",
+    "delete_row": "Delete row",
+    "column_actions": "Column actions",
+    "insert_column_left": "Insert column left",
+    "insert_column_right": "Insert column right",
+    "delete_column": "Delete column",
     "resize_column": "Resize {{name}} column",
     "expanded_title": "Table",
     "filter_placeholder": "Filter rows",
@@ -250,7 +271,9 @@
       "table": "Table",
       "divider": "Divider",
       "image": "Image",
-      "file": "File"
+      "file": "File",
+      "callout": "Callout",
+      "toggle": "Toggle"
     }
   },
   "block_handle": {
@@ -259,5 +282,23 @@
     "turn_into": "Turn into",
     "duplicate": "Duplicate",
     "delete": "Delete"
+  },
+  "plain_text": {
+    "notice": "Too long to format, shown as plain text.",
+    "download": "Download as .txt"
+  },
+  "callout": {
+    "change_tone": "Change callout style",
+    "tones": {
+      "note": "Note",
+      "important": "Important",
+      "tip": "Tip",
+      "warning": "Warning",
+      "caution": "Caution"
+    }
+  },
+  "toggle": {
+    "expand": "Expand toggle",
+    "collapse": "Collapse toggle"
   }
 }

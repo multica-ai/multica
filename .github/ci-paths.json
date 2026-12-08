@@ -30,6 +30,7 @@
     "README.md",
     "README.zh.md",
     "README.ja.md",
+    "README.pt-BR.md",
     "apps/web/features/landing/i18n/en.ts",
     "apps/web/features/landing/i18n/zh.ts",
     "apps/web/features/landing/i18n/ja.ts",

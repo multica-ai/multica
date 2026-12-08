@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/collab"
@@ -47,6 +48,7 @@ func TestEditDocWithoutCollabService(t *testing.T) {
 		t.Fatalf("stale quote must fail with the current text: %v", failed)
 	}
 	testutil.Call(t, testHandler.EditDoc, edit()).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.EditDoc, edit(collab.TextEdit{OldText: "i", NewText: strings.Repeat("x", 1<<20), ReplaceAll: true})).Want(http.StatusRequestEntityTooLarge)
 
 	versions := docHistory(t, doc.ID)
 	if len(versions) != 2 || versions[0].Message != "fix" || len(versions[0].Contributors) != 1 || versions[0].Contributors[0].ID != testUserID {
@@ -56,7 +58,7 @@ func TestEditDocWithoutCollabService(t *testing.T) {
 
 func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	doc := createDocForTest(t)
-	const bob = "00000000-0000-4000-8000-0000000000b0"
+	bob, _ := createEphemeralMember(t, testWorkspaceID, "collab-bob", "member")
 	state := base64.StdEncoding.EncodeToString([]byte{1, 2, 3})
 	store := func(body map[string]any) *http.Request {
 		body["ystate"] = state
@@ -80,7 +82,7 @@ func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	}
 
 	// An agent's write stands alone.
-	agentID := "00000000-0000-4000-8000-0000000000a1"
+	agentID := createWebhookTestAgent(t, "Collab Store Agent")
 	testutil.Call(t, testHandler.StoreCollabDoc, store(map[string]any{
 		"base_revision": stored.Revision, "content": "Together again, agent",
 		"contributors": []DocContributor{{Type: "agent", ID: agentID}}, "message": "polish",
@@ -119,6 +121,21 @@ func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	testutil.Call(t, testHandler.GetCollabDoc, withURLParam(newRequest("GET", "/internal/collab/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusOK).JSON(&loaded)
 	if same.Revision != stored.Revision || loaded.Content != "Together again, agent" || *loaded.YState != caughtUp || len(docHistory(t, doc.ID)) != 3 {
 		t.Fatalf("state-only store must not touch the doc: revision %d, %+v", same.Revision, loaded)
+	}
+}
+
+func TestStoreCollabDocCreditsOnlyTheWorkspace(t *testing.T) {
+	doc := createDocForTest(t)
+	outsider := createEphemeralUser(t, "collab-outsider")
+	foreignAgent := createForeignWorkspaceAgent(t)
+	testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/internal/collab/docs/"+doc.ID+"/store", map[string]any{
+		"base_revision": 1, "content": "Theirs?", "ystate": base64.StdEncoding.EncodeToString([]byte{1}),
+		"contributors": []DocContributor{{Type: "member", ID: outsider}, {Type: "agent", ID: foreignAgent}, {Type: "member", ID: testUserID}},
+	}), "id", doc.ID)).Want(http.StatusOK)
+
+	versions := docHistory(t, doc.ID)
+	if len(versions[0].Contributors) != 1 || versions[0].Contributors[0].ID != testUserID || versions[0].AuthorType != "member" {
+		t.Fatalf("only workspace members and agents may be credited: %+v", versions[0])
 	}
 }
 

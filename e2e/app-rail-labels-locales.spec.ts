@@ -15,8 +15,7 @@ import { TestApiClient } from "./fixtures";
 // The tiles come from RAIL_SPACES, so a new rail space is checked as soon as
 // it is added. A space behind a feature flag renders no tile until the flag is
 // on, and this test then fails waiting for it: turn the flag on in CI's e2e
-// job rather than skipping the space here. Docs needs `FF_DOCS_V1=true` this
-// way.
+// job rather than skipping the space here.
 
 const railLabels = Object.fromEntries(
   SUPPORTED_LOCALES.map((locale) => {

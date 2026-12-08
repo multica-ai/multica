@@ -47,6 +47,8 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -69,6 +71,7 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -430,6 +433,7 @@ export function ChatPage() {
           isFetchingOlderMessages={c.isFetchingOlderMessages}
           onLoadOlderMessages={() => void c.fetchOlderMessages()}
           onQuickAction={(action) => c.handleSend(action.prompt)}
+          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
           quickActionsDisabled={
             !!c.pendingTaskId ||
             c.isSessionArchived ||
@@ -491,6 +495,8 @@ export function ChatPage() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}
@@ -519,6 +525,19 @@ export function ChatPage() {
     </div>
   );
 
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      {conversation}
+    </IssuePeekHost>
+  );
+
   // -- Compact: list / conversation toggle -----------------------------------
   if (isCompact) {
     if (compactConversation) {
@@ -539,7 +558,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -569,7 +588,7 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (

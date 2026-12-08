@@ -1,10 +1,17 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { useChatStore } from "@multica/core/chat";
+import { useSearchStore } from "@multica/core/command-bar";
+import { useModalStore } from "@multica/core/modals";
+import { useIsGuest } from "@multica/core/permissions";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import {
   useNavigationInputBindings,
   useTabHistory,
@@ -17,19 +24,22 @@ import { ModalRegistry } from "@multica/views/modals/registry";
 import {
   AppBottomBar,
   AppRail,
+  AppShellCanvasSkeleton,
   AppShellProvider,
   CompactNavSheet,
   GlobalShortcuts,
   NavigationProgress,
   ShellRouteDataPrefetch,
   SpacePanel,
+  openCreateIssueForPath,
+  useAppShell,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
-import { WorkspaceSlugProvider, useCurrentWorkspace } from "@multica/core/paths";
+import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import {
   useNavigation,
@@ -43,10 +53,16 @@ import {
   routeContentLinkPath,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
+import { useTabStore } from "@/stores/tab-store";
+import type { AppMenuCommand } from "../../../shared/app-menu";
+import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
+import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
-import { WindowToolbar, WINDOW_TOOLBAR_CLEARANCE } from "./window-toolbar";
+import { UpdateNotification } from "./update-notification";
+import { WindowToolbar } from "./window-toolbar";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
 const RAIL_WIDTH = 56;
@@ -76,16 +92,21 @@ function useNativeNavigationGestures() {
 // its width.
 function MainTopBar({ railMounted }: { railMounted: boolean }) {
   const { isCompact } = useSidebar();
+  const { toolbarWidth, hasTitleBarOverlay } = useWindowChrome();
   const toolbarClearance =
     railMounted && !isCompact
-      ? WINDOW_TOOLBAR_CLEARANCE - RAIL_WIDTH
-      : WINDOW_TOOLBAR_CLEARANCE;
+      ? Math.max(0, toolbarWidth - RAIL_WIDTH)
+      : toolbarWidth;
 
   return (
     <header
       data-slot="main-top-bar"
       data-mc="tab-bar"
-      className={cn("relative shrink-0 flex items-center gap-2", TOP_BAR_HEIGHT_CLASS)}
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
+      className={cn(
+        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        TOP_BAR_HEIGHT_CLASS,
+      )}
       style={{ paddingLeft: toolbarClearance }}
     >
       <div
@@ -134,14 +155,12 @@ function WorkspaceLoadingCurtain({
         transition: { duration: reduceMotion ? 0 : CURTAIN_EXIT_DURATION, ease: UI_EASE_OUT },
       }}
       className={cn(
-        "absolute inset-0 z-20 flex items-center justify-center bg-page-canvas",
+        "absolute inset-0 z-20 flex bg-page-canvas",
         !isPresent && "pointer-events-none",
       )}
     >
-      <div className="flex flex-col items-center gap-4">
-        <MulticaIcon mode="think" size={40} />
-        <p className="text-body text-muted-foreground">{label}</p>
-      </div>
+      <AppShellCanvasSkeleton />
+      <span className="sr-only">{label}</span>
     </motion.div>
   );
 }
@@ -239,6 +258,210 @@ function DesktopInboxBridge() {
   return null;
 }
 
+function dispatchSyntheticShortcut(target: EventTarget, chord: ShortcutChord | null): void {
+  if (!chord) return;
+  const isMac = window.desktopAPI.appInfo.os === "macos";
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: chord.key,
+      metaKey: isMac ? chord.modifiers.primary || chord.modifiers.meta : chord.modifiers.meta,
+      ctrlKey: !isMac ? chord.modifiers.primary || chord.modifiers.control : chord.modifiers.control,
+      altKey: chord.modifiers.alt,
+      shiftKey: chord.modifiers.shift,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function DesktopGuestRoleSync({
+  workspaceId,
+  guestRef,
+}: {
+  workspaceId: string;
+  guestRef: React.MutableRefObject<boolean>;
+}) {
+  guestRef.current = useIsGuest(workspaceId);
+  return null;
+}
+
+/** Routes native OS application menu commands into the active desktop shell. */
+function DesktopAppMenuBridge({ slug }: { slug: string }) {
+  const { toggleSidebar } = useSidebar();
+  const shell = useAppShell();
+  const toggleNav = shell?.toggleNav ?? toggleSidebar;
+  const navigation = useNavigation();
+  const workspace = useCurrentWorkspace();
+  const guestRef = useRef(false);
+  if (!workspace?.id) guestRef.current = false;
+  const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
+
+  const depsRef = useRef({ navigation, toggleNav, workspacePaths });
+  depsRef.current = { navigation, toggleNav, workspacePaths };
+
+  useEffect(() => {
+    return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
+      const isGuest = guestRef.current;
+      const {
+        navigation: nav,
+        toggleNav: toggle,
+        workspacePaths: p,
+      } = depsRef.current;
+      const canUseFloatingChat = () => {
+        if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
+        const chatPath = p.chat();
+        return (
+          nav.pathname !== chatPath && !nav.pathname.startsWith(`${chatPath}/`)
+        );
+      };
+      switch (command) {
+        case "new-tab": {
+          const activeSlug = useTabStore.getState().activeWorkspaceSlug;
+          if (!activeSlug) return;
+          const tabId = useTabStore
+            .getState()
+            .addTab(paths.workspace(activeSlug).issues(), "");
+          if (tabId) useTabStore.getState().setActiveTab(tabId);
+          return;
+        }
+        case "reopen-closed-tab":
+          useTabStore.getState().reopenClosedTab();
+          return;
+        case "new-issue":
+          if (!isGuest && !useModalStore.getState().modal) {
+            openCreateIssueForPath(nav.pathname);
+          }
+          return;
+        case "new-chat":
+          if (canUseFloatingChat()) {
+            useChatStore.getState().startNewChat();
+          }
+          return;
+        case "open-command-palette":
+          useSearchStore.getState().toggle();
+          return;
+        case "find-in-page":
+          dispatchSyntheticShortcut(document, getShortcut("findInIssue"));
+          return;
+        case "toggle-sidebar":
+          toggle();
+          return;
+        case "toggle-right-sidebar":
+          dispatchSyntheticShortcut(document, getShortcut("toggleRightSidebar"));
+          return;
+        case "toggle-chat":
+          if (canUseFloatingChat()) {
+            useChatStore.getState().toggle();
+          }
+          return;
+        case "go-back":
+          nav.back();
+          return;
+        case "go-forward":
+          nav.forward?.();
+          return;
+        case "go-inbox":
+          nav.push(p.inbox());
+          return;
+        case "go-my-issues":
+          nav.push(p.myIssues());
+          return;
+        case "go-issues":
+          nav.push(p.issues());
+          return;
+        case "go-projects":
+          nav.push(p.projects());
+          return;
+        case "go-agents":
+          if (!isGuest) nav.push(p.agents());
+          return;
+        case "go-runtimes":
+          if (!isGuest) nav.push(p.runtimes());
+          return;
+        case "open-daemon-panel":
+          nav.push(`${p.settings()}?tab=daemon`);
+          return;
+        case "open-updates-settings":
+          nav.push(`${p.settings()}?tab=updates`);
+          return;
+      }
+    });
+  }, []);
+
+  return workspace?.id ? (
+    <DesktopGuestRoleSync workspaceId={workspace.id} guestRef={guestRef} />
+  ) : null;
+}
+
+/**
+ * Feeds active local-daemon tasks from the workspace's already-cached agent
+ * task snapshot to the main process so the Menu Bar / System Tray dropdown
+ * lets users inspect running tasks and jump straight to the corresponding tab.
+ */
+function DesktopTrayTasksBridge({ slug }: { slug: string }) {
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void window.daemonAPI?.getStatus?.().then((status) => {
+      if (mounted) setLocalDaemonId(status.daemonId ?? null);
+    });
+    const unsubscribe = window.daemonAPI?.onStatusChange?.((status) => {
+      setLocalDaemonId(status.daemonId ?? null);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+    };
+  }, []);
+
+  const { data: snapshot = [] } = useQuery({
+    ...agentTaskSnapshotOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const { data: agents = [] } = useQuery({
+    ...agentListOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+
+  const activeTasks = useMemo<TrayActiveTaskSummary[]>(
+    () =>
+      wsId
+        ? selectLocalDaemonTrayTasks({
+            slug,
+            localDaemonId,
+            snapshot,
+            agents,
+            runtimes,
+          })
+        : [],
+    [wsId, slug, localDaemonId, snapshot, agents, runtimes],
+  );
+
+  const lastSerializedRef = useRef<string>("");
+  useEffect(() => {
+    const serialized = JSON.stringify(activeTasks);
+    if (serialized === lastSerializedRef.current) return;
+    lastSerializedRef.current = serialized;
+    window.desktopAPI.reportTrayActiveTasks?.(activeTasks);
+  }, [activeTasks]);
+
+  useEffect(() => {
+    return () => {
+      lastSerializedRef.current = "";
+      window.desktopAPI.reportTrayActiveTasks?.([]);
+    };
+  }, []);
+
+  return null;
+}
+
 export function DesktopShell() {
   useInternalLinkHandler();
   useNativeNavigationGestures();
@@ -310,10 +533,13 @@ export function DesktopShell() {
             <AppShellProvider renderedPathname={renderedPathname}>
               <ShellRouteDataPrefetch>
                 {slug && <GlobalShortcuts />}
+                {slug && <DesktopAppMenuBridge slug={slug} />}
+                {slug && <DesktopTrayTasksBridge slug={slug} />}
                 {slug && <WindowToolbar />}
                 {slug && (
                   <AppRail
                     topSlot={<RailTopSpacer />}
+                    footerSlot={<UpdateNotification />}
                     // The card starts right under the top bar; the 7px
                     // centres the workspace tile on its header band.
                     className="hidden pt-[7px] md:flex"

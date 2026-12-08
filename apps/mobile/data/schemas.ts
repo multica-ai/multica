@@ -148,14 +148,6 @@ export const EMPTY_LIST_LABELS_RESPONSE: ListLabelsResponse = {
   total: 0,
 };
 
-export const IssueLabelsResponseSchema = z.object({
-  labels: z.array(LabelSchema).default([]),
-}).loose();
-
-export const EMPTY_ISSUE_LABELS_RESPONSE: IssueLabelsResponse = {
-  labels: [],
-};
-
 export const ProjectSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -806,4 +798,4 @@ export const EMPTY_ISSUE_FALLBACK: import("@multica/core/types").Issue = {
 };
 
 // Helpers re-exported for ergonomic single-import at the call site.
-export type { Label, Project, ProjectResource };
+export type { Project };

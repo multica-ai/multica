@@ -44,7 +44,12 @@
     "image_copied": "画像をコピーしました",
     "copy_image_failed": "画像をコピーできませんでした",
     "canvas_label": "画像キャンバス。ドラッグで移動、スクロールで拡大縮小、ダブルクリックで実際のサイズに切り替えできます。",
-    "unavailable": "この画像は利用できなくなったためスキップされました。"
+    "unavailable": "この画像は利用できなくなったためスキップされました。",
+    "resize_left": "左端から画像サイズを変更",
+    "resize_right": "右端から画像サイズを変更",
+    "caption_placeholder": "キャプションを追加...",
+    "caption_label": "画像のキャプション",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "拡大",
@@ -54,6 +59,9 @@
   },
   "attachment": {
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
+    "preparing_download": "ファイルを準備中…",
+    "download_ready": "{{filename}} の準備ができました",
+    "save_file": "保存",
     "copy_contents": "内容をコピー",
     "contents_copied": "内容をコピーしました",
     "copy_failed": "内容をコピーできませんでした",
@@ -64,6 +72,7 @@
     "preview_too_large": "ファイルが大きすぎてプレビューできません。ダウンロードしてください。",
     "preview_unsupported": "このファイル形式はプレビューできません。",
     "close": "閉じる",
+    "back": "戻る",
     "open_in_new_tab": "新しいタブで開く",
     "remove": "添付ファイルを削除",
     "previous": "前へ",
@@ -118,7 +127,12 @@
     "html_preview": "HTML プレビュー",
     "close_preview": "閉じる",
     "copy_code": "コードをコピー",
-    "fullscreen": "全画面"
+    "fullscreen": "全画面",
+    "plain_text": "プレーンテキスト",
+    "select_language": "言語を選択",
+    "search_language": "言語を検索...",
+    "no_matching_language": "一致する言語がありません",
+    "live_preview": "プレビュー"
   },
   "dynamic_block": {
     "preview": "プレビュー",
@@ -144,7 +158,6 @@
     "in_progress": "アップロード中…",
     "interrupted": "アップロードが中断されました—ファイルは保存されていません。もう一度添付してください。",
     "remove": "削除",
-    "uploading_label": "{{filename}} をアップロード中…",
     "failed_label": "{{filename}} をアップロードできませんでした"
   },
   "title_editor": {
@@ -179,6 +192,14 @@
     "copy_markdown": "Markdown としてコピー",
     "copy_csv": "CSV としてコピー",
     "copied": "コピーしました",
+    "row_actions": "行の操作",
+    "insert_row_above": "上に行を挿入",
+    "insert_row_below": "下に行を挿入",
+    "delete_row": "行を削除",
+    "column_actions": "列の操作",
+    "insert_column_left": "左に列を挿入",
+    "insert_column_right": "右に列を挿入",
+    "delete_column": "列を削除",
     "resize_column": "「{{name}}」列の幅を変更",
     "expanded_title": "表",
     "filter_placeholder": "行を絞り込む",
@@ -246,7 +267,9 @@
       "table": "表",
       "divider": "区切り線",
       "image": "画像",
-      "file": "ファイル"
+      "file": "ファイル",
+      "callout": "コールアウト",
+      "toggle": "トグル"
     }
   },
   "block_handle": {
@@ -255,5 +278,23 @@
     "turn_into": "変換",
     "duplicate": "複製",
     "delete": "削除"
+  },
+  "plain_text": {
+    "notice": "長すぎるため、プレーンテキストで表示しています。",
+    "download": ".txt でダウンロード"
+  },
+  "callout": {
+    "change_tone": "コールアウトの種類を変更",
+    "tones": {
+      "note": "メモ",
+      "important": "重要",
+      "tip": "ヒント",
+      "warning": "注意",
+      "caution": "警告"
+    }
+  },
+  "toggle": {
+    "expand": "トグルを開く",
+    "collapse": "トグルを閉じる"
   }
 }

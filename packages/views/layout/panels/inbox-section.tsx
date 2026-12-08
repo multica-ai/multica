@@ -6,14 +6,15 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
-import { AlarmClock, Archive, ArchiveRestore, BellOff, BookCheck, CheckCheck, CircleDot, Filter, ListChecks, MoreHorizontal } from "@multica/ui/icons";
+import { AlarmClock, Archive, ArchiveRestore, BellOff, BookCheck, Check, CheckCheck, CircleDot, Filter, ListChecks, MoreHorizontal } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
-import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { buttonVariants } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@multica/ui/components/ui/hover-card";
 import {
   DropdownMenu,
@@ -464,7 +465,7 @@ export function InboxSection({
         </div>
       }
     >
-      <InboxTabBody tab={tab} loading={tabLoading}>
+      <InboxTabBody tab={tab} loading={tabLoading} compact={compact}>
         <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
         {tab === "snoozed" ? (
           <SnoozedSectionList
@@ -587,7 +588,17 @@ export function InboxSection({
  * while the next tab loads the list keeps the height it had, then eases to
  * the new one, so the sections below it do not jump.
  */
-function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: boolean; children: ReactNode }) {
+function InboxTabBody({
+  tab,
+  loading,
+  compact,
+  children,
+}: {
+  tab: InboxTab;
+  loading: boolean;
+  compact: boolean;
+  children: ReactNode;
+}) {
   const reduceMotion = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   // The height the list keeps from the switch until the next tab's rows are in.
@@ -605,8 +616,37 @@ function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: bool
     setHeld(ref.current.offsetHeight);
   }, [tab, reduceMotion]);
 
-  if (reduceMotion) return <>{children}</>;
+  const coldSkeleton = (
+    <div data-slot="inbox-section-skeleton" className={compact ? "space-y-px" : "space-y-0.5"}>
+      {[0, 1, 2].map((i) =>
+        compact ? (
+          <div key={i} className="flex h-8 items-center gap-2 px-2">
+            <Skeleton className="size-4 shrink-0 rounded-full" />
+            <Skeleton className="h-3.5 flex-1" />
+            <Skeleton className="h-3 w-8 shrink-0" />
+          </div>
+        ) : (
+          <div key={i} className="flex h-[50px] items-center gap-2.5 px-2">
+            <Skeleton className="size-6 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-3.5 w-4/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </div>
+          </div>
+        ),
+      )}
+    </div>
+  );
+
+  if (reduceMotion) return <>{loading ? coldSkeleton : children}</>;
   const holding = held !== null && (shown !== tab || loading);
+  if (loading && held === null) {
+    return (
+      <div ref={ref} data-inbox-body>
+        {coldSkeleton}
+      </div>
+    );
+  }
   return (
     <motion.div
       ref={ref}
@@ -1070,6 +1110,9 @@ const InboxRow = memo(function InboxRow({
             panelRowStateClass(active),
             "relative select-none data-[popup-open]:bg-surface-hover",
             !compact && "items-start py-1.5",
+            // The agents hold the same right-edge slot as a tree row's avatars;
+            // a compact unread row ends with its dot, which keeps the other dots' column.
+            agents && !(compact && unread) && "pr-2",
           )}
         >
           {statusIcon ||
@@ -1114,10 +1157,7 @@ const InboxRow = memo(function InboxRow({
                 ) : unread ? (
                   <span className={cn("flex shrink-0 items-center", yields)}>{dot}</span>
                 ) : (
-                  <>
-                    <span className={cn("flex shrink-0 items-center", yields)}>{dot}</span>
-                    {!agents && time}
-                  </>
+                  !agents && time
                 )}
               </>
             ) : (
@@ -1154,7 +1194,7 @@ const InboxRow = memo(function InboxRow({
           align="start"
           sideOffset={12}
           alignOffset={-8}
-          className={cn("w-72 p-3", cardDismissed && "data-closed:animation-duration-0")}
+          className={cn("w-72 p-3", cardDismissed && "data-ending-style:duration-0 data-closed:duration-0")}
         >
           <InboxRowCard
             item={item}
@@ -1689,6 +1729,8 @@ function InboxRowCard({
   // A comment gets its own block, so the line above names only the kind.
   const comment = item.type === "new_comment" && item.body ? item.body : null;
   const status = item.issue_status;
+  const onToggleRead = unread ? onMarkRead : onMarkUnread;
+  const hasIconActions = !!(onToggleRead || onSnooze || onArchive || onUnsubscribe);
 
   return (
     <div data-inbox-card className="flex flex-col gap-2">
@@ -1729,30 +1771,26 @@ function InboxRowCard({
         >
           {t(($) => $.panels.work.inbox_open)}
         </AppLink>
-        {unread && onMarkRead && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onMarkRead}>
-            {tInbox(($) => $.context_menu.mark_read)}
-          </Button>
-        )}
-        {onSnooze && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onSnooze}>
-            {tInbox(($) => $.snooze.action)}
-          </Button>
-        )}
-        {onArchive && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onArchive}>
-            {tInbox(($) => $.context_menu.archive)}
-          </Button>
-        )}
-        {((!unread && onMarkUnread) || onUnsubscribe) && (
+        {/* The card is a fixed w-72: labelled actions past Open overflow it in most locales. */}
+        {hasIconActions && (
           <div className="ml-auto flex items-center gap-0.5">
-            {!unread && onMarkUnread && (
+            {onToggleRead && (
               <IconButton
-                label={tInbox(($) => $.context_menu.mark_unread)}
+                label={tInbox(($) => (unread ? $.context_menu.mark_read : $.context_menu.mark_unread))}
                 className="text-muted-foreground"
-                onClick={onMarkUnread}
+                onClick={onToggleRead}
               >
-                <CircleDot />
+                {unread ? <Check /> : <CircleDot />}
+              </IconButton>
+            )}
+            {onSnooze && (
+              <IconButton label={tInbox(($) => $.snooze.action)} className="text-muted-foreground" onClick={onSnooze}>
+                <AlarmClock />
+              </IconButton>
+            )}
+            {onArchive && (
+              <IconButton label={tInbox(($) => $.context_menu.archive)} className="text-muted-foreground" onClick={onArchive}>
+                <Archive />
               </IconButton>
             )}
             {onUnsubscribe && (

@@ -6,20 +6,23 @@ import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from 
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import {
   useCommandBarContextStore,
+  useCommandFrecencyStore,
+  useRecentVisitsStore,
   useSearchStore,
   type CommandBarContext,
 } from "@multica/core/command-bar";
+import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { configStore } from "@multica/core/config";
-import { docTreeOptions } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
+import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import {
@@ -32,6 +35,7 @@ import {
 import { RESOURCES } from "../locales";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
+import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
 import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
 
@@ -56,6 +60,7 @@ const {
   mockCommentExpandAll,
   mockResolvedCollapseAll,
   mockResolvedExpandAll,
+  mockPrefetchQuery,
 } = vi.hoisted(() => {
   const apiFns = new Map<string, ReturnType<typeof vi.fn>>();
   const toast = Object.assign(vi.fn(), {
@@ -93,6 +98,7 @@ const {
     mockCommentExpandAll: vi.fn(),
     mockResolvedCollapseAll: vi.fn(),
     mockResolvedExpandAll: vi.fn(),
+    mockPrefetchQuery: vi.fn(() => Promise.resolve()),
   };
 });
 
@@ -118,6 +124,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   const client = {
     ensureQueryData: fetchLike,
     fetchQuery: fetchLike,
+    prefetchQuery: mockPrefetchQuery,
     getQueryData: (key: readonly unknown[]) => queryData.get(JSON.stringify(key)),
     getQueriesData: () => [],
     setQueryData: vi.fn(),
@@ -387,7 +394,6 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
-    configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
     mockGetShareableUrl.mockReset().mockImplementation((p: string) => `https://app.multica/${p}`);
@@ -405,6 +411,7 @@ describe("SearchCommand", () => {
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
     mockResolvedExpandAll.mockReset();
+    mockPrefetchQuery.mockReset().mockResolvedValue(undefined);
 
     seed(memberListOptions("ws-test"), [makeMember(ME, "Me Myself", "me@example.com")]);
     seed(agentListOptions("ws-test"), []);
@@ -412,6 +419,8 @@ describe("SearchCommand", () => {
 
     act(() => {
       for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      useCommandFrecencyStore.getState().clear();
+      useRecentVisitsStore.setState({ byWorkspace: {} });
       useSearchStore.setState({ open: true });
     });
 
@@ -804,23 +813,6 @@ describe("SearchCommand", () => {
       expect(mockPush).toHaveBeenCalledWith("/ws-test/docs/doc-runbook");
     });
 
-    it("offers no Docs page or doc rows while docs_v1 is off", async () => {
-      configStore.getState().setFeatureFlags({});
-      seed(docTreeOptions("ws-test"), {
-        folders: [],
-        docs: [{ id: "doc-runbook", title: "Docs runbook", folderId: null }],
-      });
-      const user = userEvent.setup();
-      renderSearch();
-      await user.type(input(), "docs");
-
-      // Past the doc search debounce, so a request would have gone out.
-      await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-      expect(renderedValues()).not.toContain("page:docs");
-      expect(screen.queryByRole("group", { name: "Docs" })).not.toBeInTheDocument();
-      expect(api("searchDocs")).not.toHaveBeenCalled();
-    });
-
     it("adds server content hits under Docs with an excerpt, without repeating title hits", async () => {
       seed(docTreeOptions("ws-test"), {
         folders: [{ id: "folder-eng", title: "Engineering" }],
@@ -1086,6 +1078,13 @@ describe("SearchCommand", () => {
       expect(input().value).toBe("");
     });
 
+    it("keeps the page's issue ahead of a list cursor registered after it", () => {
+      registerContext({ kind: "issue", issue: makeIssue({ id: "issue-2", identifier: "MUL-7" }), cursor: true });
+      renderSearch();
+
+      expect(renderedHeadings()[0]).toContain("MUL-42");
+    });
+
     it("opens a submenu from its row, with the issue in the breadcrumb", async () => {
       const user = userEvent.setup();
       renderSearch();
@@ -1094,6 +1093,20 @@ describe("SearchCommand", () => {
       expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("MUL-42Change status");
       expect(renderedValues().length).toBeGreaterThan(0);
       expect(renderedValues().every((v) => v.startsWith("status:"))).toBe(true);
+    });
+
+    it("selects the first row of a submenu opened with an empty query, and the root's on the way back", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await rowText("Change status...");
+      await user.keyboard("{Enter}");
+
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("MUL-42Change status");
+      expect(selectedValue()).toBe(renderedValues()[0]);
+
+      await user.keyboard("{ArrowDown}{Backspace}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(selectedValue()).toBe(renderedValues()[0]);
     });
 
     it("ranks the issue's command first when its name is typed", async () => {
@@ -1329,6 +1342,183 @@ describe("SearchCommand", () => {
 
       expect(renderedValues().some((v) => v.startsWith("command:context-issues:"))).toBe(false);
       expect(renderedHeadings()).not.toContain("3 selected issues");
+    });
+  });
+
+  describe("issue shortcuts", () => {
+    const issue = makeIssue({ id: "issue-1", identifier: "MUL-42", title: "Safari login loop", status: "todo" });
+    const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      act(() => void target.dispatchEvent(event));
+      return event;
+    };
+    beforeEach(() => {
+      act(() => useSearchStore.setState({ open: false }));
+      seed(issueDetailOptions("ws-test", "issue-1"), issue);
+    });
+
+    it.each([
+      ["s", false, "Change status"],
+      ["a", false, "Assign to"],
+      ["p", false, "Set priority"],
+      ["l", false, "Add label"],
+      ["D", true, "Set due date"],
+      ["P", true, "Move to project"],
+    ])("'%s' (shift: %s) opens %s on the open issue", async (key, shiftKey, page) => {
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+
+      expect(press(key, { shiftKey }).defaultPrevented).toBe(true);
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent(`MUL-42${page}`);
+    });
+
+    it("goes back to the palette root on Backspace", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      press("s");
+
+      await screen.findByRole("navigation", { name: "Current menu" });
+      await user.keyboard("{Backspace}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(renderedValues()).toContain("command:context-issue:issue-status");
+    });
+
+    it("acts on a list selection over the issue behind it", async () => {
+      registerContext({ kind: "issue", issue });
+      const selection = [makeIssue({ id: "issue-a", identifier: "MUL-1" }), makeIssue({ id: "issue-b", identifier: "MUL-2" })];
+      registerContext({ kind: "issues", issues: selection, clearSelection: vi.fn() });
+      renderSearch();
+      press("p");
+
+      expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent(
+        "2 selected issuesSet priority",
+      );
+    });
+
+    it("leaves the key alone with no issue in front of the user", () => {
+      renderSearch();
+      expect(press("s").defaultPrevented).toBe(false);
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
+    it("leaves a key typed into a field, or one a page already handled", () => {
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      const field = document.createElement("input");
+      document.body.append(field);
+
+      expect(press("s", {}, field).defaultPrevented).toBe(false);
+      const handled = new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true });
+      handled.preventDefault();
+      act(() => void document.body.dispatchEvent(handled));
+      expect(useSearchStore.getState().open).toBe(false);
+      field.remove();
+    });
+
+    it("leaves every field verb to a guest", () => {
+      seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+
+      for (const key of ["s", "a", "p", "l", "q"]) expect(press(key).defaultPrevented).toBe(false);
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
+    it("waits for the viewer's role before claiming a field verb or reading quick actions", () => {
+      queryData.delete(JSON.stringify(memberListOptions("ws-test").queryKey));
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+
+      for (const key of ["s", "a", "q"]) expect(press(key).defaultPrevented).toBe(false);
+      expect(useSearchStore.getState().open).toBe(false);
+      expect(requestedKeys).not.toContain(JSON.stringify(quickActionListOptions("ws-test").queryKey));
+    });
+
+    it("reads quick actions only with a single issue in front of the user", () => {
+      renderSearch();
+      expect(requestedKeys).not.toContain(JSON.stringify(quickActionListOptions("ws-test").queryKey));
+    });
+
+    it("reads no quick actions for a guest", () => {
+      seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      expect(requestedKeys).not.toContain(JSON.stringify(quickActionListOptions("ws-test").queryKey));
+    });
+
+    it("leaves 'q' alone when the workspace has no active quick action", () => {
+      seed(quickActionListOptions("ws-test"), { quick_actions: [{ id: "qa-1", name: "Triage", status: "paused" }] });
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      expect(press("q").defaultPrevented).toBe(false);
+    });
+
+    it("opens the quick actions on 'q'", async () => {
+      seed(quickActionListOptions("ws-test"), {
+        quick_actions: [{ id: "qa-1", name: "Triage", status: "active", target_name: "Lambda" }],
+      });
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      expect(press("q").defaultPrevented).toBe(true);
+      expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent("MUL-42Run quick action");
+    });
+
+    it("focuses the open issue's composer on 'r', the newest one first", () => {
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      expect(press("r").defaultPrevented).toBe(false);
+
+      const page = vi.fn();
+      const peek = vi.fn();
+      const releasePage = registerComposerFocus("issue-1", page);
+      const releasePeek = registerComposerFocus("issue-1", peek);
+      expect(press("r").defaultPrevented).toBe(true);
+      expect(peek).toHaveBeenCalledTimes(1);
+      releasePeek();
+      press("r");
+      expect(page).toHaveBeenCalledTimes(1);
+      releasePage();
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
+    it("records a status picked for the Inbox's open issue as the bar does", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      registerContext({
+        kind: "inbox",
+        item: { id: "inbox-1", issue_id: "issue-1" },
+        archive: vi.fn(),
+        markUnread: vi.fn(),
+        markAllRead: vi.fn(),
+      } as unknown as CommandBarContext);
+      renderSearch();
+      press("s");
+
+      await user.click(await screen.findByText("In Progress"));
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", { status: "in_progress" }));
+      expect(takeInboxBarAction("issue-1")).toEqual({ type: "status", status: "in_progress" });
+    });
+
+    it("records nothing for an issue the Inbox is not showing", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      press("s");
+
+      await user.click(await screen.findByText("In Progress"));
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalled());
+      expect(takeInboxBarAction("issue-1")).toBeNull();
+    });
+
+    it("shows each verb's keys on its command row", async () => {
+      registerContext({ kind: "issue", issue });
+      act(() => useSearchStore.setState({ open: true }));
+      renderSearch();
+
+      const row = (await rowText("Change status...")).closest('[cmdk-item=""]') as HTMLElement;
+      expect(within(row).getByText("S")).toBeInTheDocument();
     });
   });
 
@@ -1571,6 +1761,344 @@ describe("SearchCommand", () => {
 
       expect(mockPush).not.toHaveBeenCalled();
       expect(useSearchStore.getState().open).toBe(true);
+    });
+  });
+
+  // MUL-10220: cmdk picks the first enabled row when the input changes, which
+  // is often a local doc title hit while issue rows are still loading.
+  describe("selection while results land", () => {
+    const runbookIssue = {
+      ...makeIssue({ id: "issue-runbook", identifier: "MUL-300", title: "Runbook checklist" }),
+      match_source: "title",
+    };
+    let resolveIssues: (() => void) | null = null;
+
+    const typeRunbook = async (user: ReturnType<typeof userEvent.setup>) => {
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          { id: "doc-release", title: "Release runbook", folderId: null },
+          { id: "doc-oncall", title: "Oncall runbook", folderId: null },
+        ],
+      });
+      api("searchIssues").mockImplementation(({ q }: { q: string }) =>
+        q === "runbook"
+          ? new Promise((resolve) => {
+              resolveIssues = () => resolve({ issues: [runbookIssue], total: 1 });
+            })
+          : Promise.resolve({ issues: [], total: 0 }),
+      );
+      renderSearch();
+      await user.type(input(), "runbook");
+      await waitFor(() => expect(selectedValue()).toBe("doc:doc-release"));
+    };
+
+    const landIssues = async () => {
+      await waitFor(() => expect(resolveIssues).not.toBeNull());
+      await act(async () => resolveIssues!());
+      await waitFor(() => expect(renderedValues()[0]).toBe("issue-runbook"));
+    };
+
+    beforeEach(() => {
+      resolveIssues = null;
+    });
+
+    it("moves the selection to the top row when higher-ranked results arrive", async () => {
+      const user = userEvent.setup();
+      await typeRunbook(user);
+      await landIssues();
+
+      expect(selectedValue()).toBe("issue-runbook");
+      fireEvent.keyDown(input(), { key: "n", ctrlKey: true });
+      expect(selectedValue()).toBe("doc:doc-release");
+      fireEvent.keyDown(input(), { key: "p", ctrlKey: true });
+      expect(selectedValue()).toBe("issue-runbook");
+    });
+
+    it("keeps a row the user moved to while results land", async () => {
+      const user = userEvent.setup();
+      await typeRunbook(user);
+      fireEvent.keyDown(input(), { key: "n", ctrlKey: true });
+      expect(selectedValue()).toBe("doc:doc-oncall");
+      await landIssues();
+
+      expect(selectedValue()).toBe("doc:doc-oncall");
+    });
+
+    it("scrolls the list back to the top row it selects", async () => {
+      const user = userEvent.setup();
+      await typeRunbook(user);
+      const list = document.querySelector<HTMLElement>("[cmdk-list]")!;
+      list.scrollTop = 120;
+      await landIssues();
+
+      expect(selectedValue()).toBe("issue-runbook");
+      expect(list.scrollTop).toBe(0);
+    });
+
+    it("ignores pointer moves over headings and disabled rows", async () => {
+      const user = userEvent.setup();
+      await typeRunbook(user);
+      fireEvent.pointerMove(screen.getByText("Docs"));
+      const handRow = document.querySelector<HTMLElement>('[cmdk-item=""][data-value="hand-to-agent"]')!;
+      expect(handRow).toHaveAttribute("aria-disabled", "true");
+      fireEvent.pointerMove(handRow);
+      await landIssues();
+
+      expect(selectedValue()).toBe("issue-runbook");
+    });
+
+    it("keeps a row the pointer moved to while results land", async () => {
+      const user = userEvent.setup();
+      await typeRunbook(user);
+      fireEvent.pointerMove(document.querySelector('[cmdk-item=""][data-value="doc:doc-oncall"]')!);
+      expect(selectedValue()).toBe("doc:doc-oncall");
+      await landIssues();
+
+      expect(selectedValue()).toBe("doc:doc-oncall");
+    });
+  });
+
+  describe("fuzzy matching, frecency, layered Esc, focus restore, expanded Recent, prefetch & copy shortcuts", () => {
+    it("matches fuzzy abbreviations ('chg st', 'criss') and highlights matched characters", async () => {
+      const user = userEvent.setup();
+      registerContext({
+        kind: "issue",
+        issue: makeIssue({ id: "issue-1", identifier: "MUL-42", title: "Login loop" }),
+      });
+      renderSearch();
+      await user.type(input(), "chg st");
+
+      const statusItem = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(
+          '[cmdk-item=""][data-value="command:context-issue:issue-status"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const marks = Array.from(statusItem.querySelectorAll("mark")).map((m) => m.textContent);
+      expect(marks).toEqual(["Ch", "g", "st"]);
+
+      await user.clear(input());
+      await user.type(input(), "criss");
+      await waitFor(() => expect(renderedValues()).toContain("command:new-issue"));
+    });
+
+    it("promotes frequently used commands via frecency within the same match tier", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "new");
+      await rowText("New project");
+      const before = renderedValues().filter((v) => v.startsWith("command:"));
+      expect(before.indexOf("command:new-issue")).toBeLessThan(before.indexOf("command:new-project"));
+
+      // Use New project twice, then reopen and search "new" again.
+      act(() => {
+        useCommandFrecencyStore.getState().recordUse("new-project");
+        useCommandFrecencyStore.getState().recordUse("new-project");
+      });
+      const after = renderedValues().filter((v) => v.startsWith("command:"));
+      expect(after.indexOf("command:new-project")).toBeLessThan(after.indexOf("command:new-issue"));
+    });
+
+    it("steps back layer by layer on Escape in a subpage: clear filter -> root -> close", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+
+      const filterInput = screen.getByPlaceholderText("Filter...") as HTMLInputElement;
+      await user.type(filterInput, "da");
+      expect(filterInput.value).toBe("da");
+
+      // 1st Escape clears the subpage filter without leaving the subpage.
+      await user.keyboard("{Escape}");
+      expect(filterInput.value).toBe("");
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // 2nd Escape returns to the root list.
+      await user.keyboard("{Escape}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Current menu" })).not.toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // 3rd Escape closes the palette.
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+    });
+
+    it("closes directly on Escape when a sub-picker was launched by an issue shortcut, while still clearing filter first and preserving Backspace to root", async () => {
+      const user = userEvent.setup();
+      registerContext({
+        kind: "issue",
+        issue: makeIssue({ id: "issue-esc", identifier: "MUL-77", title: "Shortcut triage" }),
+      });
+      act(() => useSearchStore.setState({ open: false }));
+      renderSearch();
+
+      // Direct shortcut launch ('s' -> Change status) closes on first Escape when filter is empty.
+      await user.keyboard("s");
+      expect(await screen.findByPlaceholderText("Filter...")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // With filter text typed, 1st Escape clears filter and 2nd Escape closes directly (does not fall back to root).
+      await user.keyboard("s");
+      const filterInput = (await screen.findByPlaceholderText("Filter...")) as HTMLInputElement;
+      await user.type(filterInput, "prog");
+      expect(filterInput.value).toBe("prog");
+
+      await user.keyboard("{Escape}");
+      expect(filterInput.value).toBe("");
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // Pressing Backspace on empty filter still steps back to root; subsequent subpage drill-down pops back to root on Escape.
+      await user.keyboard("s");
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Backspace}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Escape}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+    });
+
+    it("restores focus to the previously focused trigger when dismissed without navigation", async () => {
+      act(() => useSearchStore.setState({ open: false }));
+      const user = userEvent.setup();
+      render(
+        <I18nWrapper>
+          <button type="button" onClick={() => useSearchStore.getState().setOpen(true)}>
+            Trigger palette
+          </button>
+          <SearchCommand />
+        </I18nWrapper>,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Trigger palette" });
+      trigger.focus();
+      await user.click(trigger);
+      await waitFor(() => expect(screen.getByPlaceholderText(PLACEHOLDER)).toBeInTheDocument());
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+
+    it("includes recent docs, active chats, and saved views in the empty state", () => {
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [{ id: "doc-1", title: "Architecture RFC", folderId: null }],
+      });
+      seed(chatSessionsOptions("ws-test"), [
+        { id: "chat-1", workspace_id: "ws-test", title: "Release triage", status: "active" },
+        { id: "chat-archived", workspace_id: "ws-test", title: "Old chat", status: "archived" },
+      ]);
+      seed(issueViewEverywhereOptions("ws-test"), [
+        {
+          id: "view-1",
+          workspace_id: "ws-test",
+          owner_id: ME,
+          name: "Urgent bugs",
+          scope_type: "workspace",
+          scope_id: null,
+          visibility: "private",
+          query: {},
+          display: {},
+        },
+      ]);
+      act(() => {
+        const { recordVisit } = useRecentVisitsStore.getState();
+        recordVisit("ws-test", { type: "doc", id: "doc-1" });
+        recordVisit("ws-test", { type: "chat", id: "chat-1" });
+        recordVisit("ws-test", { type: "chat", id: "chat-archived" });
+        recordVisit("ws-test", { type: "view", id: "view-1" });
+      });
+
+      renderSearch();
+      expect(screen.getByText("Architecture RFC")).toBeInTheDocument();
+      expect(screen.getByText("Release triage")).toBeInTheDocument();
+      expect(screen.getByText("Urgent bugs")).toBeInTheDocument();
+      expect(screen.queryByText("Old chat")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("Urgent bugs"));
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/issues?view=view-1");
+      expect(useActiveIssueViewStore.getState().active).toEqual({ "ws-test:workspace": "view-1" });
+    });
+
+    it("debounces prefetch for the highlighted doc and issue rows in ⌘K", async () => {
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          { id: "doc-a", title: "Runbook alpha", folderId: null },
+          { id: "doc-b", title: "Runbook beta", folderId: null },
+        ],
+      });
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "runbook");
+      await waitFor(() => expect(selectedValue()).toBe("doc:doc-a"));
+
+      // Wait past the 80ms debounce for doc-a to prefetch.
+      await waitFor(() =>
+        expect(mockPrefetchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: docDetailOptions("ws-test", "doc-a").queryKey }),
+        ),
+      );
+    });
+
+    it("copies issue link on ⇧L and issue ID on ⌘./Ctrl+., including for guests", async () => {
+      seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
+      const issue = makeIssue({ id: "issue-9", identifier: "MUL-99", title: "Copyable" });
+      registerContext({ kind: "issue", issue });
+      act(() => useSearchStore.setState({ open: false }));
+      const writeSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+      renderSearch();
+
+      try {
+        const linkEvent = new KeyboardEvent("keydown", {
+          key: "L",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linkEvent));
+        expect(linkEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("https://app.multica//ws-test/issues/MUL-99"));
+
+        configureShortcutPlatform("macos");
+        const macIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(macIdEvent));
+        expect(macIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+        expect(mockToast.success).toHaveBeenCalledWith("Copied MUL-99");
+
+        writeSpy.mockClear();
+        configureShortcutPlatform("linux");
+        const linuxIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linuxIdEvent));
+        expect(linuxIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+      } finally {
+        configureShortcutPlatform(null);
+        writeSpy.mockRestore();
+      }
     });
   });
 });

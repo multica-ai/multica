@@ -412,6 +412,37 @@
   animation: border-beam-rotate 3.2s linear infinite;
 }
 
+.border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 10%, transparent);
+}
+
+.dark .border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 14%, transparent);
+}
+
+.border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 28%, transparent) 265deg,
+    color-mix(in oklch, var(--brand) 85%, transparent) 305deg,
+    var(--brand) 335deg,
+    transparent 360deg
+  );
+  animation-duration: 4.5s;
+}
+
+.dark .border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 35%, transparent) 265deg,
+    var(--brand) 305deg,
+    color-mix(in oklch, var(--brand) 55%, var(--foreground)) 335deg,
+    transparent 360deg
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .border-beam-ring {
     background: linear-gradient(
@@ -422,6 +453,14 @@
       #a07cfe,
       #5b9dff
     );
+  }
+
+  .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 28%, transparent);
+  }
+
+  .dark .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 38%, transparent);
   }
 
   .border-beam-light {
@@ -619,7 +658,18 @@ html[data-resizing] [data-right-sidebar-panel] {
      * fallbacks and Geist Mono — and there `font-style: italic` has no other
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
+    /* Inter UI legibility alternates: open 4 (cv02), tailed lowercase l (cv05),
+     * and serifed uppercase I (cv08) disambiguate Il1 in identifiers without
+     * switching to single-story a (cv11). Reset on monospace code elements so
+     * code fonts never pick up unrelated cv* slots. */
+    font-feature-settings: "cv02" 1, "cv05" 1, "cv08" 1;
     font-synthesis: style;
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-feature-settings: normal;
   }
 
   @media (max-width: 767px), (pointer: coarse) {

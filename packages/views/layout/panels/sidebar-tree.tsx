@@ -7,6 +7,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueStatusCategory } from "@multica/core/issues";
@@ -28,7 +29,7 @@ import { type IssueAgentState, useIssueAgentState } from "../../issues/surface/u
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { DeferredPopup } from "../../common/deferred-popup";
 import { useT, useTimeAgo } from "../../i18n";
-import { PANEL_ROW_CLASS, panelRowAnchor, panelRowStateClass } from "../panel-nav";
+import { PANEL_ROW_CLASS, panelRowAnchor, panelRowStateClass, usePanelDisclosureSettled } from "../panel-nav";
 
 /** A working agent's issue title: dimmer at rest and a wider highlight than
  *  the default shimmer, so the sweep reads at sidebar size. */
@@ -362,6 +363,7 @@ export function SidebarIssueList({
   const locating = useSidebarTreeStore(
     (s) => !!activeIssueId && s.locate?.source === source && s.locate.issueId === activeIssueId,
   );
+  const settled = usePanelDisclosureSettled();
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowLeft") return;
@@ -391,10 +393,14 @@ export function SidebarIssueList({
           )}
         </li>
       ) : params === undefined || (params && query.isPending) ? (
-        <li className="flex h-[26px] items-center gap-2 px-2">
-          <div className="size-3 shrink-0 rounded-full bg-muted" />
-          <div className="h-3 w-24 rounded-xs bg-muted" />
-        </li>
+        <>
+          {["w-28", "w-20", "w-24"].map((widthClass, i) => (
+            <li key={i} className="flex h-[26px] items-center gap-2 px-2">
+              <Skeleton className="size-3 shrink-0 rounded-full" />
+              <Skeleton className={cn("h-3", widthClass)} />
+            </li>
+          ))}
+        </>
       ) : query.isError || issues.length === 0 ? (
         <li className="flex h-[26px] items-center px-2 text-caption text-faint-foreground">
           {query.isError
@@ -410,7 +416,7 @@ export function SidebarIssueList({
                 issue={issue}
                 href={p.issueDetail(issueRouteRef(issue))}
                 active={issue.id === activeIssueId}
-                locating={locating && issue.id === activeIssueId}
+                locating={locating && settled && issue.id === activeIssueId}
                 statusColor={statusCatalog.colorOf(issue.status)}
                 statusIcon={statusCatalog.iconOf(issue.status)}
                 statusLabel={statusLabel(issue.status)}

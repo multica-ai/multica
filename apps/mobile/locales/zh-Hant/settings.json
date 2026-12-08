@@ -13,7 +13,6 @@
     "title": "個人資料",
     "name": "姓名",
     "email": "信箱",
-    "save": "儲存個人資料",
     "saving": "儲存中…"
   },
   "appearance": {
@@ -37,8 +36,7 @@
     "chat": "聊天",
     "mentions": "提及",
     "assignments": "分配給我的",
-    "status_changes": "狀態變更",
-    "saved": "通知設定已儲存"
+    "status_changes": "狀態變更"
   },
   "workspace": {
     "switch": "切換工作區",
@@ -72,7 +70,7 @@
     "comments": "評論",
     "comments_description": "你訂閱的任務有新評論時。",
     "squad_handoffs": "包含小隊內部交接",
-    "squad_handoffs_description": "小隊隊長指派工作給成員、成員向隊長回報的評論。@ 提及、AI 代理執行失敗和需要關注的狀態照常通知。",
+    "squad_handoffs_description": "小隊隊長指派工作給成員、成員向隊長回報的評論。@ 提及、AI 代理執行失敗和小隊收尾時的最終回報照常通知。",
     "mentions": "提及",
     "mentions_description": "有人用 @ 提到你時，包括 @all 和 @squad。",
     "reactions": "表情回應",

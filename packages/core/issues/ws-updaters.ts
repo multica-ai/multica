@@ -1,5 +1,5 @@
 import { issueStatusCategory } from "./status-category";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
@@ -22,6 +22,7 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
   Issue,
@@ -304,10 +305,14 @@ function invalidateIssueOwnerProjectionsWhere(
       invalidateExact(key);
     }
   }
+  const staleTablePages = new Set<string>();
   for (const [key, data] of tableRowEntries(qc, wsId)) {
     if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
-      invalidateExact(key);
+      staleTablePages.add(hashKey(key));
     }
+  }
+  if (staleTablePages.size > 0) {
+    refreshIssueTableQueries(qc, wsId, (query) => staleTablePages.has(query.queryHash));
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [key, data] of issueArrayEntries(qc, prefix)) {
@@ -404,9 +409,7 @@ export function onIssueCreated(
   }
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   if (issue.project_id) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
@@ -415,7 +418,7 @@ export function onIssueCreated(
   // because a fresh issue isn't necessarily scheduled yet; the active Gantt
   // page (if any) will refetch and pick it up if it qualifies.
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+  refreshSidebarIssueQueries(qc, wsId);
   if (issue.parent_issue_id) {
     qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issue.parent_issue_id) });
     qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
@@ -496,7 +499,12 @@ export function onIssueUpdated(
   // stale keys for the drift a patch cannot fix (enter/leave beyond the
   // loaded window, undecidable membership, off-screen bucket counts). The
   // server has already committed, so stale keys are flushed immediately.
-  const change = applyIssueChange(qc, wsId, issue.id, issue, {
+  // A broadcast's blocked_by is not this reader's view: the server drops
+  // cross-project private blockers and fills the rest with the writer's
+  // access. Keep the cached list; a blocker change refetches it
+  // (blockers_changed).
+  const { blocked_by: _broadcastBlockers, ...patch } = issue;
+  const change = applyIssueChange(qc, wsId, issue.id, patch, {
     changed,
     baseIssue: cachedIssue,
     acceptCurrent: (current) =>
@@ -513,7 +521,7 @@ export function onIssueUpdated(
   invalidateSidebarListsForIssue(qc, wsId, issue.id, [oldProjectId, issue.project_id]);
   // Group counts, branch membership and hierarchy are server-owned. Never
   // guess deltas from a partial branch; refetch the active Table queries.
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
 
   // Invalidate old parent's children (issue was removed from it)
   if (oldParentId) {
@@ -526,7 +534,7 @@ export function onIssueUpdated(
           (issue.revision === undefined ||
             c.revision === undefined ||
             issue.revision > c.revision)
-            ? { ...c, ...issue }
+            ? { ...c, ...patch }
             : c,
         ),
       );
@@ -556,6 +564,14 @@ export function onIssueUpdated(
  * remounts — `staleTime: Infinity` + `refetchOnWindowFocus: false` (see
  * `query-client.ts`) means focus changes won't recover it.
  */
+/** Progress counts issues by label, and a label event doesn't name the project. */
+export function invalidateProjectProgress(qc: QueryClient, wsId: string) {
+  qc.invalidateQueries({
+    queryKey: projectKeys.all(wsId),
+    predicate: ({ queryKey }) => queryKey[2] === "detail" && queryKey[4] === "progress",
+  });
+}
+
 export function onIssueLabelsChanged(
   qc: QueryClient,
   wsId: string,
@@ -566,6 +582,7 @@ export function onIssueLabelsChanged(
   // Runs after the change is committed (event or mutation success), so the
   // archive can be asked again; the optimistic patch below cannot.
   void refreshArchivedInboxMatches(qc, wsId);
+  invalidateProjectProgress(qc, wsId);
   if (refetchForUnversionedIssueEvent(qc, wsId, issueId, revision)) {
     qc.invalidateQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
     return;
@@ -623,9 +640,7 @@ export function invalidateIssueLabelDerivatives(qc: QueryClient, wsId: string) {
   // child lanes pick up the new label set.
   qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   qc.invalidateQueries({
     queryKey: issueKeys.flatAll(wsId),
     predicate: (query) =>
@@ -676,7 +691,7 @@ export function onIssueMetadataChanged(
   invalidateUpdatedAtSortedIssueLists(qc, wsId);
   // Server-backed Table counts, membership and cursor boundaries may also
   // depend on metadata-driven timestamps, so refresh its query graph too.
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
 }
 
 /**
@@ -700,12 +715,7 @@ export function onIssuePropertiesChanged(
   qc.invalidateQueries({ queryKey: issueKeys.childrenAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-  // Plain assignee-group caches are never patched in place (their bucket
-  // shape differs) and would otherwise hold stale chips forever under
-  // staleTime:Infinity (clean-room review F2).
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   invalidatePropertyWindowQueries(qc, wsId);
   // A property write also bumps issue.updated_at server-side
   // (SetIssuePropertyValue / DeleteIssuePropertyValue). invalidatePropertyWindow
@@ -810,11 +820,30 @@ export function patchIssueReactions(
   onIssueAuxiliaryRevision(qc, wsId, issueId, revision, "reactions");
 }
 
-export function addReactionToList(reaction: IssueReaction) {
-  return (reactions: IssueReaction[]) =>
-    reactions.some((r) => r.id === reaction.id)
-      ? reactions
-      : [...reactions, reaction];
+export function addReactionToList(
+  reaction: IssueReaction,
+  replaceId?: string | null,
+) {
+  return (reactions: IssueReaction[]) => {
+    if (reactions.some((r) => r.id === reaction.id)) {
+      return replaceId && reactions.some((r) => r.id === replaceId)
+        ? reactions.filter((r) => r.id !== replaceId)
+        : reactions;
+    }
+    const replaceIdx = reactions.findIndex(
+      (r) =>
+        (replaceId != null && r.id === replaceId) ||
+        (r.emoji === reaction.emoji &&
+          r.actor_type === reaction.actor_type &&
+          r.actor_id === reaction.actor_id),
+    );
+    if (replaceIdx !== -1) {
+      const next = [...reactions];
+      next[replaceIdx] = reaction;
+      return next;
+    }
+    return [...reactions, reaction];
+  };
 }
 
 export function removeReactionFromList(
@@ -884,7 +913,5 @@ export function onIssueDeleted(
   cleanupDeletedIssueCaches(qc, wsId, issueId);
   // Deleting an original clears its duplicates' marks server-side.
   qc.invalidateQueries({ queryKey: issueKeys.duplicatesAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
   qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
 }

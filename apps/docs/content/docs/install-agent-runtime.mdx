@@ -145,7 +145,7 @@ Devin runs locally through `devin acp`, not cloud Devin VMs. Run `devin auth log
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`) and run `npm install --global @minimax-ai/code@latest`. A global npm install places `mcode` on npm's global binary path; if `command -v mcode` or `Get-Command mcode` cannot find it, add that path to `PATH`. Then run `mcode login`. MiniMax Code owns the model selection; Multica cannot override it through ACP.
+Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`) and run `npm install --global @minimax-ai/code@latest`. A global npm install places `mcode` on npm's global binary path; if `command -v mcode` or `Get-Command mcode` cannot find it, add that path to `PATH`. Then run `mcode login`. The model picker lists the models and thinking-effort levels your local MCode CLI reports, and Multica applies the pick to the session. The picker was verified on 0.7.4; a CLI that advertises neither leaves the list empty, and registering the runtime still only needs 0.1.2.
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
@@ -167,7 +167,7 @@ Run `reasonix setup` and configure a default provider and model before starting 
 
 If the Qoder desktop app works but a local Multica run reports an authentication error, test the same model with the Qoder CLI on the daemon host, as the OS user who runs the daemon. Finding the executable only confirms that the daemon can locate it. The CLI starts with the daemon's environment and any environment variables configured for the agent. Credentials available only to the Qoder desktop app may be missing. If the CLI also fails, complete the CLI sign-in or provider setup before retrying the Multica run.
 
-A successful terminal test can use credentials that your shell loads and the daemon never receives. If your provider needs a key or token in an environment variable, set it in the daemon's startup environment and restart the daemon. For limited-privilege credentials, you can also use the agent's **Environment** tab. Multica stores values added there [in plaintext in its server database](/agents-create#environment-variables-and-credentials).
+A successful terminal test can use credentials that your shell loads and the daemon never receives. If your provider needs a key or token in an environment variable, set it in the daemon's startup environment and restart the daemon. For limited-privilege credentials, you can also use the agent's **Environment** tab. Multica stores values added there [in its server database](/agents-create#environment-variables-and-credentials) (encrypted at rest when KMS encryption is configured; plaintext by default on self-hosted instances).
 
 </Accordion>
 </Accordions>

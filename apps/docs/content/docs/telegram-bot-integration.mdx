@@ -100,7 +100,7 @@ When a reply that addresses the Bot quotes a message carrying a photo or file, t
 
 ### Replies and supported content
 
-The Bot streams text by posting and editing a Telegram message, quotes the triggering message, preserves forum topics, and splits long replies under Telegram's message limit. While the agent works, the same message lists its current steps, such as running a command or reading a file, with the time elapsed. A private chat shows what each step is working on; a group shows only the kind of work. Set `MULTICA_TELEGRAM_TOOL_PROGRESS` to `off`, `summary` or `detail` to change this.
+The Bot streams text by posting and editing a Telegram message, quotes the triggering message, preserves forum topics, and splits long replies under Telegram's message limit. While the agent works, the same message lists its current steps, such as running a command or reading a file, with the time elapsed. A private chat shows what each step is working on; a group shows only the kind of work. Set `MULTICA_TELEGRAM_TOOL_PROGRESS` to `off`, `summary` or `detail` to change this. When the agent has **Restrict tool details** enabled, Telegram strips tool arguments even in private chats or with `detail`, showing only the kind of work.
 
 Photos, files, video, voice, and audio messages reach the agent as attachments on the same conversation, with the caption as the message text, and files the agent produces are sent back into the chat after its reply. Both directions need object storage on the server (see the self-hosting section below).
 
@@ -135,7 +135,7 @@ Set a stable 32-byte encryption key before starting the API server:
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Generate one with `openssl rand -base64 32`. Keep it long-term: losing or rotating it makes existing Bot tokens unreadable and requires reconnecting each Bot.
+Generate one with `openssl rand -base64 32`. Keep it long-term: losing it or replacing it directly makes existing Bot tokens unreadable and requires reconnecting each Bot. To rotate it without reconnecting, deploy the retiring key in `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 Binding links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN`. The resulting address must be reachable by members. The server's network or proxy must allow HTTPS access to `api.telegram.org`; Go honors standard `HTTPS_PROXY` and `NO_PROXY` environment variables.
 

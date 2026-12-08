@@ -1,3 +1,5 @@
+import { APP_MENU_COMMAND_CHANNEL } from "./app-menu";
+
 /**
  * Main-process messages that must wait until a main renderer has installed
  * the matching listener. A BrowserWindow finishing `loadURL` is not enough:
@@ -29,6 +31,7 @@ export const NEW_WINDOW_SHORTCUT_CHANNEL = "window:new-by-shortcut";
 
 export const MAIN_RENDERER_MESSAGE_CHANNELS = [
   "auth:token",
+  "auth:callback-rejected",
   "invite:open",
   "issue:open",
   "inbox:open",
@@ -36,6 +39,7 @@ export const MAIN_RENDERER_MESSAGE_CHANNELS = [
   TAB_SELECTION_SHORTCUT_CHANNEL,
   WORKSPACE_OPEN_PATH_CHANNEL,
   NEW_WINDOW_SHORTCUT_CHANNEL,
+  APP_MENU_COMMAND_CHANNEL,
 ] as const;
 
 export type MainRendererMessageChannel =

@@ -44,7 +44,12 @@
     "image_copied": "이미지를 복사했습니다",
     "copy_image_failed": "이미지를 복사하지 못했습니다",
     "canvas_label": "이미지 캔버스. 드래그하여 이동, 스크롤하여 확대/축소, 두 번 클릭하여 실제 크기로 전환할 수 있습니다.",
-    "unavailable": "이 이미지를 더 이상 사용할 수 없어 건너뛰었습니다."
+    "unavailable": "이 이미지를 더 이상 사용할 수 없어 건너뛰었습니다.",
+    "resize_left": "왼쪽 가장자리에서 이미지 크기 조정",
+    "resize_right": "오른쪽 가장자리에서 이미지 크기 조정",
+    "caption_placeholder": "캡션 추가...",
+    "caption_label": "이미지 캡션",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "확대",
@@ -54,6 +59,9 @@
   },
   "attachment": {
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
+    "preparing_download": "파일 준비 중...",
+    "download_ready": "{{filename}} 준비 완료",
+    "save_file": "저장",
     "copy_contents": "내용 복사",
     "contents_copied": "내용을 복사했습니다",
     "copy_failed": "내용을 복사하지 못했습니다",
@@ -64,6 +72,7 @@
     "preview_too_large": "파일이 너무 커서 미리볼 수 없습니다. 다운로드하세요.",
     "preview_unsupported": "이 파일 형식은 미리보기를 지원하지 않습니다.",
     "close": "닫기",
+    "back": "뒤로",
     "open_in_new_tab": "새 탭에서 열기",
     "remove": "첨부 파일 제거",
     "previous": "이전",
@@ -118,7 +127,12 @@
     "html_preview": "HTML 미리보기",
     "close_preview": "닫기",
     "copy_code": "코드 복사",
-    "fullscreen": "전체 화면"
+    "fullscreen": "전체 화면",
+    "plain_text": "일반 텍스트",
+    "select_language": "언어 선택",
+    "search_language": "언어 검색...",
+    "no_matching_language": "일치하는 언어 없음",
+    "live_preview": "미리보기"
   },
   "dynamic_block": {
     "preview": "미리보기",
@@ -144,7 +158,6 @@
     "in_progress": "업로드 중…",
     "interrupted": "업로드가 중단되었어요 — 파일이 저장되지 않았어요. 다시 첨부해 주세요.",
     "remove": "제거",
-    "uploading_label": "{{filename}} 업로드 중…",
     "failed_label": "{{filename}}을(를) 업로드하지 못했어요"
   },
   "title_editor": {
@@ -179,6 +192,14 @@
     "copy_markdown": "Markdown으로 복사",
     "copy_csv": "CSV로 복사",
     "copied": "복사됨",
+    "row_actions": "행 작업",
+    "insert_row_above": "위에 행 삽입",
+    "insert_row_below": "아래에 행 삽입",
+    "delete_row": "행 삭제",
+    "column_actions": "열 작업",
+    "insert_column_left": "왼쪽에 열 삽입",
+    "insert_column_right": "오른쪽에 열 삽입",
+    "delete_column": "열 삭제",
     "resize_column": "'{{name}}' 열 너비 조정",
     "expanded_title": "표",
     "filter_placeholder": "행 필터",
@@ -246,7 +267,9 @@
       "table": "표",
       "divider": "구분선",
       "image": "이미지",
-      "file": "파일"
+      "file": "파일",
+      "callout": "콜아웃",
+      "toggle": "토글"
     }
   },
   "block_handle": {
@@ -255,5 +278,23 @@
     "turn_into": "변환",
     "duplicate": "복제",
     "delete": "삭제"
+  },
+  "plain_text": {
+    "notice": "내용이 너무 길어 일반 텍스트로 표시합니다.",
+    "download": ".txt로 다운로드"
+  },
+  "callout": {
+    "change_tone": "콜아웃 스타일 변경",
+    "tones": {
+      "note": "메모",
+      "important": "중요",
+      "tip": "팁",
+      "warning": "주의",
+      "caution": "경고"
+    }
+  },
+  "toggle": {
+    "expand": "토글 펼치기",
+    "collapse": "토글 접기"
   }
 }

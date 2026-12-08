@@ -6,7 +6,8 @@ not contain plan names, subscription-state mapping, limit values, or policy
 switches.
 
 Production wiring has one boundary: setting `MULTICA_CLOUD_URL` connects this
-consumer as well as the other managed Cloud clients. An empty URL performs no
+consumer as well as the other managed Cloud clients. Every request carries
+`MULTICA_CLOUD_SERVICE_TOKEN` as a Bearer token, which Cloud requires. An empty URL performs no
 HTTP request and the autopilot consumer does not access its quota tables. Self-hosted deployments therefore retain the
 unlimited paths. Request timeout and stale grace use bounded code defaults
 instead of deployment configuration.
@@ -83,6 +84,11 @@ alone. See [Dashboard history limit](#dashboard-history-limit).
 malformed gate, including one without its period, is `off` with reason
 `gate_missing` or `gate_invalid` for that gate alone. See
 [Monthly app call limit](#monthly-app-call-limit).
+
+`gates.guest_count` (revision 12) is optional like `members`: a missing or
+malformed gate is `off` with reason `gate_missing` or `gate_invalid` for that
+gate alone, leaving the `guests` feature in the same policy untouched. See
+[Guest limit](#guest-limit).
 
 Responses tolerate unknown JSON fields and gates for additive compatibility.
 Unknown schema/action, malformed fields, a missing `autopilot_runs` gate, HTTP
@@ -194,6 +200,30 @@ since the gate has no period of its own.
 Clients read `GET /api/workspaces/{id}/member-limit` (member-readable), which
 returns `action` and, while a limit applies, `limit`, `members` and
 `pending_invitations`.
+
+## Guest limit
+
+`guest_count` caps the guests of a workspace. Like `members` it carries a
+`limit` and no period. It is separate from the `guests` feature: the feature
+says whether the plan offers guests at all, the gate how many it allows. Cloud
+sends it `off` where the feature already restricts guests.
+
+The same handler checks it, with the same two counts and the same admission
+lock, for every path that adds a guest:
+
+| Operation | Counted against the limit |
+| --- | --- |
+| Invite a guest | guests + live pending guest invitations + 1 |
+| Accept a guest invitation | guests + 1: the invitation already holds its slot |
+| Make a member a guest | guests + live pending guest invitations + 1, checked in the demotion's transaction |
+
+A member never takes a guest slot, and a guest never takes a member slot.
+Removing a guest and making a guest a member are never checked, so guests
+already over the limit keep their access. `enforce` refuses with
+`403 guest_limit_reached`; attempts are recorded under gate `guest_count`.
+Clients read `GET /api/workspaces/{id}/guest-limit`, which returns `action`
+and, while a limit applies, `limit`, `guests` and `pending_invitations` (guest
+invitations only).
 
 ## Attachment storage limit
 

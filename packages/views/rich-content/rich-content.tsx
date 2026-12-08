@@ -43,12 +43,14 @@ import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useConfigStore } from "@multica/core/config";
 import type { Attachment } from "@multica/core/types";
+// Subpath imports, not the @multica/ui/markdown barrel: the barrel also
+// exports the shiki-based CodeBlock, which would pull shiki into the chunk.
+import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
+import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
 import {
-  isAllowedFileCardHref,
-  isIssueIdentifier,
   markdownSanitizeSchema,
   markdownUrlTransform,
-} from "@multica/ui/markdown";
+} from "@multica/ui/markdown/sanitize";
 import {
   resolveClickIntent,
   useAppOrigin,
@@ -81,6 +83,13 @@ import {
 } from "./rich-code-block";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
+import { rendersAsPlainText } from "./markdown-limit";
+import { downloadBlob } from "../editor/utils/mermaid-export";
+import { useT } from "../i18n";
+import { Download, ChevronRight } from "@multica/ui/icons";
+import { CALLOUT_TONE_ICONS } from "../editor/extensions/callout";
+import { isCalloutTone, type CalloutTone } from "../editor/schema/callout";
+import { remarkCallout } from "./remark-callout";
 import "katex/dist/katex.min.css";
 import "../editor/styles/index.css";
 import "./rich-content.css";
@@ -451,6 +460,46 @@ function RichPre({ children }: RichPreProps) {
   );
 }
 
+function RichSummary({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"summary"> & ExtraProps) {
+  return (
+    <summary {...props} className="toggle-readonly-summary">
+      <span className="toggle-readonly-chevron-wrap" aria-hidden="true">
+        <ChevronRight className="toggle-chevron size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </summary>
+  );
+}
+
+function RichDetails({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"details"> & ExtraProps) {
+  const childArray = Array.isArray(children) ? children : [children];
+  const summaryChildren: ReactNode[] = [];
+  const bodyChildren: ReactNode[] = [];
+  for (const child of childArray) {
+    if (isValidElement(child) && (child.type === RichSummary || child.type === "summary")) {
+      summaryChildren.push(child);
+    } else if (child !== "\n" && child !== null && child !== undefined) {
+      bodyChildren.push(child);
+    }
+  }
+  return (
+    <details {...props} className="toggle-readonly">
+      {summaryChildren}
+      {bodyChildren.length > 0 && (
+        <div className="toggle-readonly-body">{bodyChildren}</div>
+      )}
+    </details>
+  );
+}
+
 // The components map is module-level and static: it never depends on density,
 // phase or the fence gate, so its identity is stable for the lifetime of the
 // app and react-markdown can bail out of unchanged subtrees.
@@ -463,20 +512,33 @@ const COMPONENTS: Partial<Components> = {
   // -modal. forceKind is mandatory: markdown `![]()` carries no content-type
   // and alt is commonly empty, so without it images fall through to file-card
   // chrome.
-  img: ({ src, alt }) => (
-    <AttachmentRenderer
-      attachment={{
-        kind: "url",
-        url: typeof src === "string" ? src : "",
-        filename: alt ?? "",
-        forceKind: "image",
-      }}
-    />
-  ),
+  img: ({ src, alt, title, width }) => {
+    const parsedWidth =
+      typeof width === "number"
+        ? width
+        : typeof width === "string"
+          ? parseInt(width, 10)
+          : NaN;
+    const displayWidth =
+      Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined;
+    return (
+      <AttachmentRenderer
+        attachment={{
+          kind: "url",
+          url: typeof src === "string" ? src : "",
+          filename: alt ?? "",
+          displayWidth,
+          caption: typeof title === "string" && title.trim() ? title : undefined,
+          forceKind: "image",
+        }}
+      />
+    );
+  },
 
-  // FileCard — intercept <div data-type="fileCard"> from preprocessMarkdown
+  // FileCard & Callout — intercept <div data-type="...">
   div: ({ node, children, ...props }) => {
-    if (stringProperty(node, "dataType") === "fileCard") {
+    const dataType = stringProperty(node, "dataType");
+    if (dataType === "fileCard") {
       const rawHref = stringProperty(node, "dataHref");
       const href = isAllowedFileCardHref(rawHref) ? rawHref : "";
       return (
@@ -489,8 +551,27 @@ const COMPONENTS: Partial<Components> = {
         />
       );
     }
+    if (dataType === "callout") {
+      const rawTone = stringProperty(node, "dataTone");
+      const tone: CalloutTone = isCalloutTone(rawTone) ? rawTone : "note";
+      const Icon = CALLOUT_TONE_ICONS[tone];
+      return (
+        <div className="callout-node" data-type="callout" data-tone={tone}>
+          <span className="callout-icon-slot" aria-hidden="true">
+            <span className="callout-icon-static">
+              <Icon className="size-4" />
+            </span>
+          </span>
+          <div className="callout-content">{children}</div>
+        </div>
+      );
+    }
     return <div {...props}>{children}</div>;
   },
+
+  // Toggle (<details> / <summary>) — mirrors the editor's frameless disclosure.
+  details: RichDetails,
+  summary: RichSummary,
 
   // Tables keep Tiptap's tableWrapper (border/radius/scroll) and add column
   // resizing, an expanded view and copy.
@@ -505,6 +586,7 @@ const COMPONENTS: Partial<Components> = {
 // being silenced.
 const REMARK_PLUGINS = [
   [remarkMath, { singleDollarTextMath: false }],
+  remarkCallout,
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
   remarkCjkFriendly,
@@ -597,13 +679,58 @@ export interface RichContentProps {
   className?: string;
 }
 
-export const RichContent = memo(function RichContent({
-  content,
-  attachments,
-  density = "document",
-  phase = "settled",
-  className,
-}: RichContentProps) {
+export const RichContent = memo(function RichContent(props: RichContentProps) {
+  return rendersAsPlainText(props.content) ? <PlainTextContent {...props} /> : <MarkdownContent {...props} />;
+});
+
+/** The wrapper both renderings share: density, phase and the readonly styles. */
+function contentWrapperProps({ density = "document", phase = "settled", className }: RichContentProps) {
+  return {
+    "data-rich-content": "",
+    "data-mc": "content",
+    "data-density": density,
+    "data-phase": phase,
+    className: cn(
+      "rich-text-editor readonly text-body",
+      density === "compact" && "rich-content-compact",
+      className,
+    ),
+  };
+}
+
+/**
+ * A body too long to format (see `./markdown-limit`), shown as its raw text in
+ * a bounded, scrollable code block so it neither freezes the page nor makes it
+ * thousands of screens tall.
+ */
+function PlainTextContent(props: RichContentProps) {
+  const { content } = props;
+  const { t } = useT("editor");
+  return (
+    <div {...contentWrapperProps(props)}>
+      <div
+        data-find-ignore
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground"
+      >
+        <span>{t(($) => $.plain_text.notice)}</span>
+        <button
+          type="button"
+          onClick={() => downloadBlob(new Blob([content], { type: "text/plain;charset=utf-8" }), "content.txt")}
+          className="flex items-center gap-1 transition-colors hover:text-foreground"
+        >
+          <Download className="size-3 shrink-0" />
+          {t(($) => $.plain_text.download)}
+        </button>
+      </div>
+      <pre data-testid="rich-content-plain-text" className="max-h-[60vh] overflow-y-auto [overflow-wrap:anywhere]">
+        <code>{content}</code>
+      </pre>
+    </div>
+  );
+}
+
+function MarkdownContent(props: RichContentProps) {
+  const { content, attachments, phase = "settled" } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -642,21 +769,10 @@ export const RichContent = memo(function RichContent({
 
   return (
     <AttachmentDownloadProvider attachments={attachments}>
-      <div
-        ref={wrapperRef}
-        data-rich-content=""
-        data-mc="content"
-        data-density={density}
-        data-phase={phase}
-        className={cn(
-          "rich-text-editor readonly text-body",
-          density === "compact" && "rich-content-compact",
-          className,
-        )}
-      >
+      <div ref={wrapperRef} {...contentWrapperProps(props)}>
         {markdown}
         <LinkHoverCard {...hover} />
       </div>
     </AttachmentDownloadProvider>
   );
-});
+}

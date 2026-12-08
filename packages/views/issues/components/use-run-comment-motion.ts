@@ -108,7 +108,11 @@ export function useRunDisclosureMotion(open: boolean) {
     chevronRef,
     contentRef,
     onTrigger(event: MouseEvent<HTMLElement>) {
-      pending.current = event.detail > 0;
+      // Any user activation of the trigger — pointer click or keyboard
+      // Enter/Space (which dispatches click with detail === 0) — should
+      // animate unless reduced motion is active. Mounts and external state
+      // updates never call onTrigger, so they stay instant.
+      pending.current = true;
       focusedTrigger.current = event.detail === 0 && document.activeElement === event.currentTarget ? event.currentTarget : null;
       // Sample before React cancels the previous animation or replaces the
       // trigger, so rapid reversals start at the currently visible angle.

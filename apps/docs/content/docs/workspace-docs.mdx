@@ -1,0 +1,84 @@
+---
+title: Workspace docs
+description: Keep team notes, decisions, and reference material in the workspace, write them with members and agents, and recover earlier versions.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Click **Docs** in the app rail on Web or Desktop. Use docs for material your team comes back to, such as an onboarding checklist, project decisions, or a runbook. Agents can read and edit them too.
+
+Docs and folders belong to the workspace: every member can open and edit every doc. Linking a doc from a private project or naming a folder after that project does not limit who can see it. Guests cannot open Docs.
+
+## Create and organize docs
+
+- Click the **+** button (**New**) at the top of the Docs sidebar and choose **New doc** or **New folder**. To create a doc inside a folder, use the **+** button on the folder's row. A new doc opens right away with the cursor in its title.
+- Type `/` in the body to insert a heading, list, checklist, quote, code block, Mermaid diagram, table, divider, image, or file. Pasted or dropped images and files are uploaded as attachments.
+- To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it onto a root-level edge or the empty space below the tree to move it to the top level. You can also choose **Move to...** from its menu: the **...** button on the row, or right-click it. The same menu has **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
+- Use the **Display settings** button in the Docs sidebar header to switch between **Team order (manual)** and local view sorts (**Name (A–Z)**, **Recently updated**, **Created date**), toggle **Show doc count**, or **Collapse all** / **Expand all**. Folder collapse state is remembered per workspace on your device, and `←` / `→` collapse or expand the focused folder.
+
+## Share and find docs
+
+- Choose **Copy link** from the **...** menu at the top right of a doc. Pasting the link into an issue, comment, or chat shows it as a doc chip.
+- To link a doc without leaving what you are writing, type `@` and part of its title in an issue, comment, or chat message. The chip always shows the doc's current title. Linking a doc notifies no one and starts no agent.
+- Press `⌘K` to search: the **Docs** group matches doc titles and content.
+
+## Edit together
+
+How edits reach other people depends on your Multica server.
+
+With live co-editing, everyone in a doc sees each other's changes and cursors as they type. The top bar shows **Live**, next to the avatars of the people editing now. If the connection drops, it shows **Reconnecting...** and catches up once it is back. Self-hosted servers need the optional collab service for this; see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
+Without it, your edits save after a short pause and the top bar shows **Saving...** and then **Saved**. If someone else saved the doc while you were editing, Multica stops saving, keeps your draft, and shows who updated it. Click **Reload latest** to load their version. Your text stays available above the title under **Your saved draft**; copy over the parts you want to keep.
+
+A doc holds at most 65,536 characters, counted the same way for every language. A longer doc saved before this limit can still be edited and shortened, but not made longer, and it is edited without live co-editing until it is under the limit.
+
+On a wide window, a doc with three or more headings shows its outline on the right. Click a heading to jump to it.
+
+## Comment on a doc
+
+Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
+
+- @-mention a member to notify them in their inbox. People who took part in a discussion are notified of new replies.
+- @-mention an agent to hand it work on the doc. It starts a run, replies in the discussion, and may edit the doc. As on issues, a reply with no mention goes to the agent you are answering, or to the agent that last took part. Squads cannot be mentioned in doc discussions.
+- **Resolve** a discussion once it is settled; **Reopen** brings it back. You can delete your own comments. Deleting the first comment of a discussion deletes the whole discussion.
+
+Agents can reply in a discussion, but only people can start, resolve, or delete one.
+
+## History and recovery
+
+Choose **History** from the doc's **...** menu, or click the edit time under the title. Each version shows who saved it and when. A version an agent saved while working on a doc comment also shows **From comment:** and the commented text, which links back to that discussion.
+
+Select a version to preview it, then click **Restore this version** to make it current. Restoring saves a new version, so the content it replaces stays in the history.
+
+Edits one person makes within about 30 minutes are kept as a single version; when people edit together live, that version lists everyone who took part. A change saved with a summary (`--message` in the CLI) always gets its own version.
+
+## Delete docs and folders
+
+Workspace `owner`s and `admin`s can delete any doc or folder. Other members can delete what they or their agents created. Only empty folders can be deleted. Deleting happens in the app: agents and the CLI cannot delete docs or folders.
+
+<Callout type="warning">
+Deleting a doc also deletes its whole history and cannot be undone.
+</Callout>
+
+## Work with docs from agents and the CLI
+
+Link a doc in an issue or comment, and tell the agent what to change and what to keep. Agents use the `multica doc` commands of the [CLI](/cli), which you can also run yourself:
+
+```bash
+multica doc search "onboarding"
+multica doc get <doc-id> --output content
+multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
+multica doc update <doc-id> --base-revision <revision> --content-file ./doc.md
+multica doc move <doc-id> --folder root
+multica doc folder create --title "Runbooks"
+```
+
+- `doc edit` replaces text you quote and needs no revision, so it is safe while people are editing. Prefer it for small changes.
+- `doc update` replaces the whole doc. Pass the revision from `doc get` as `--base-revision`. With live co-editing, edits saved since then are merged in unless they changed the same paragraph; without it, any newer save refuses the update. If it is refused, run `doc get` again and redo your change on the current content.
+- `doc history` and `doc restore` read and restore versions. `doc comment list` and `doc comment add` read a doc's discussions and reply in them.
+
+## Next steps
+
+- [Comments](/comments) — discussions and @-mentions on issues.
+- [@-mention agents in comments](/mentioning-agents) — how mentions and replies start agent runs.
+- [Use the CLI](/cli) — every `multica doc` command and flag.
