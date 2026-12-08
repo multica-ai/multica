@@ -54,6 +54,10 @@ interface Props {
   hasSessions: boolean;
   /** Currently picked / inherited agent. */
   agent: Agent | null;
+  /** Extra space at the bottom of the scroll content so the last row can
+   *  clear the floating composer. Chat passes the measured composer height;
+   *  the composer no longer reserves layout space of its own. */
+  bottomInset?: number;
   /** Receive a conversation-starter tap. Caller writes into the draft store
    *  (or focuses the composer with the text) — empty state stays neutral
    *  about send vs. preview. */
@@ -88,6 +92,7 @@ export function ChatMessageList({
   liveTaskMessages,
   queuedMessages = [],
   availability,
+  bottomInset = 0,
 }: Props) {
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
@@ -216,7 +221,7 @@ export function ChatMessageList({
       contentContainerStyle={{
         paddingHorizontal: 16,
         paddingTop: 12,
-        paddingBottom: 16,
+        paddingBottom: 16 + bottomInset,
       }}
       // Chat behavior: initial render at the bottom; when new messages
       // arrive AND the user is within 20% of the bottom, auto-scroll.

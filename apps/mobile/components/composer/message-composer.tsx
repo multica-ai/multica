@@ -71,6 +71,7 @@ import {
 } from "@/components/issue/composer-attachment-row";
 import { useT } from "@/lib/i18n";
 import { isStorageLimitReached } from "@/lib/upload-error";
+import { cn } from "@/lib/utils";
 
 export interface MessageComposerReplyTarget {
   actorName: string;
@@ -145,6 +146,12 @@ interface Props {
    *  apply them. Comment's parent does NOT handle keyboard, so the
    *  composer keeps the default `true`. */
   manageKeyboard?: boolean;
+
+  /** `"floating"` drops the page-coloured band behind the composer so it can
+   *  overlay a scrolling surface (chat). The pill / expanded card keep their
+   *  translucent token surface, border and shadow, which is what makes the
+   *  composer read as a floating layer instead of a bottom bar. */
+  surface?: "page" | "floating";
 }
 
 function makeLocalId(): string {
@@ -189,6 +196,7 @@ export function MessageComposer({
   disabled = false,
   disabledReason,
   manageKeyboard = true,
+  surface = "page",
 }: Props) {
   const { colorScheme } = useColorScheme();
   const theme = THEME[colorScheme];
@@ -499,7 +507,10 @@ export function MessageComposer({
 
   const pillContent = (
     <View
-      className="bg-background px-4 pt-2"
+      className={cn(
+        "px-4 pt-2",
+        surface === "floating" ? "bg-transparent" : "bg-background",
+      )}
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 8 }}
     >
       <Pressable
@@ -534,7 +545,10 @@ export function MessageComposer({
 
   const expandedContent = (
     <View
-      className="bg-background px-3 pt-2 gap-2"
+      className={cn(
+        "px-3 pt-2 gap-2",
+        surface === "floating" ? "bg-transparent" : "bg-background",
+      )}
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 4 }}
     >
       {replyTarget && (

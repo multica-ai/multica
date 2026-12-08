@@ -139,6 +139,7 @@ export function ChatComposer({
       allowSubmitWhileSending={allowSendWhileSending}
       queueAction={{ accessibilityLabel: t("composer.queue") }}
       manageKeyboard={false}
+      surface="floating"
     />
   );
 }

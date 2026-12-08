@@ -57,6 +57,9 @@ apps/web/test-results/
 # context (agent workspace)
 .context
 .agent_context/
+# Local agent tooling state (code graph index, scratch screenshots) — per machine.
+.codegraph/
+.pi/
 .multica/*
 !.multica/environments.toml
 # agent scratch: screenshots, capture scripts, draft PR bodies written while working
