@@ -10,7 +10,7 @@ import { renderWithI18n } from "../../test/i18n";
 import { WorkspaceOrderSection } from "./workspace-order-section";
 
 vi.mock("@multica/core/api", () => ({
-  api: { listWorkspaces: vi.fn(), setWorkspacePinned: vi.fn(), getBaseUrl: () => "http://localhost" },
+  api: { listWorkspaces: vi.fn(), setWorkspacePinned: vi.fn(), setWorkspaceOrder: vi.fn(), getBaseUrl: () => "http://localhost" },
 }));
 
 const dnd = vi.hoisted(() => ({ onDragEnd: undefined as ((event: DragEndEvent) => void) | undefined }));
@@ -58,8 +58,7 @@ it("keeps a dropped row in place while the order saves, and restores it when the
   qc.setQueryData(workspaceKeys.list(), rows);
   vi.spyOn(api, "listWorkspaces").mockResolvedValue(rows);
   let reject!: (error: Error) => void;
-  const order = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
-  (api as unknown as { setWorkspaceOrder: typeof order }).setWorkspaceOrder = order;
+  const order = vi.spyOn(api, "setWorkspaceOrder").mockImplementation(() => new Promise<void>((_, fail) => { reject = fail; }));
   renderWithI18n(<QueryClientProvider client={qc}><WorkspaceOrderSection /></QueryClientProvider>);
   const list = screen.getByRole("list", { name: "Other workspaces" });
   const names = () => within(list).getAllByRole("listitem").map((item) => item.textContent);
@@ -71,5 +70,25 @@ it("keeps a dropped row in place while the order saves, and restores it when the
 
   await act(async () => reject(new Error("save failed")));
   await waitFor(() => expect(names()).toEqual([expect.stringContaining("Alpha"), expect.stringContaining("Beta")]));
+  qc.clear();
+});
+
+it("follows the saved server order after a successful save", async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const rows = [workspace("Alpha", 0), workspace("Beta", 1), workspace("Gamma", 2)];
+  qc.setQueryData(workspaceKeys.list(), rows);
+  vi.spyOn(api, "listWorkspaces").mockResolvedValue([workspace("Gamma", 0), workspace("Alpha", 1), workspace("Beta", 2)]);
+  const order = vi.spyOn(api, "setWorkspaceOrder").mockResolvedValue(undefined);
+  renderWithI18n(<QueryClientProvider client={qc}><WorkspaceOrderSection /></QueryClientProvider>);
+  const list = screen.getByRole("list", { name: "Other workspaces" });
+  const names = () => within(list).getAllByRole("listitem").map((item) => item.textContent);
+
+  act(() => dnd.onDragEnd?.({ active: { id: "Alpha" }, over: { id: "Beta" } } as DragEndEvent));
+  await waitFor(() => expect(order).toHaveBeenCalledWith(["Beta", "Alpha", "Gamma"]));
+  // The refetch after the save returns the server's order; the list follows it
+  // instead of keeping the locally dropped order.
+  await waitFor(() => expect(names()).toEqual([
+    expect.stringContaining("Gamma"), expect.stringContaining("Alpha"), expect.stringContaining("Beta"),
+  ]));
   qc.clear();
 });
