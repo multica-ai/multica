@@ -17,9 +17,20 @@ type residentTaskCredential struct {
 	Token       string `json:"token"`
 }
 
+// residentOwnerMode reports a process under a resident Hermes gateway. Its
+// tools run as the runtime owner's OS user, so a member token found in the
+// environment or CLI config belongs to the owner, never to the running agent.
+func residentOwnerMode() bool {
+	return os.Getenv("MULTICA_RESIDENT_OWNER") == "1"
+}
+
+func residentOwnerHint() string {
+	return "; MULTICA_RESIDENT_OWNER=1 is set, so this command runs under a resident gateway and needs the task handoff file " + residentTaskContextFile + " in the run's directory tree. Run it from the task's working directory instead of falling back to the owner's member token"
+}
+
 // Resident tools inherit the owner's environment, so discover task identity from their workdir.
 func residentTaskCredentialFromCwd(token string) *residentTaskCredential {
-	if os.Getenv("MULTICA_RESIDENT_OWNER") != "1" || os.Getenv("MULTICA_TASK_ID") != "" || strings.HasPrefix(token, "mat_") {
+	if !residentOwnerMode() || os.Getenv("MULTICA_TASK_ID") != "" || strings.HasPrefix(token, "mat_") {
 		return nil
 	}
 	dir, err := os.Getwd()

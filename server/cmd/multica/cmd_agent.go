@@ -265,6 +265,9 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 	if resident != nil {
 		token = resident.Token
 	}
+	if residentOwnerMode() && !strings.HasPrefix(token, "mat_") {
+		return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", residentOwnerHint())
+	}
 	if taskContext && !strings.HasPrefix(token, "mat_") {
 		if hint := replacedTaskTokenHint(token); hint != "" {
 			return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", hint)
