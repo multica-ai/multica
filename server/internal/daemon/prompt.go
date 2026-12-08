@@ -541,10 +541,17 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// that run's transcript is what this session resumes. Say which version
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
+		// MUL-10754: when earlier comments were folded into this run, the
+		// header must not demote them to context — the block after the quote
+		// requires addressing every one of them.
+		focus := "Focus on the comment below; earlier comments are context:"
+		if len(task.CoalescedComments) > 0 || len(task.CoalescedCommentIDs) > 0 {
+			focus = "Focus on the comment below and the earlier comments this run also covers (listed after it); other comments are context:"
+		}
 		if editedSinceResume {
-			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. %s\n\n", authorLabel, focus)
 		} else {
-			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. Focus on the comment below; earlier comments are context:\n\n", authorLabel)
+			fmt.Fprintf(&b, "[NEW COMMENT] %s just left a new comment. %s\n\n", authorLabel, focus)
 		}
 		quote := task.TriggerCommentContent
 		if quote == "" {
