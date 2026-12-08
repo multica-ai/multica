@@ -1156,11 +1156,13 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	if hasNum {
 		directHitParts = append(directHitParts, "im.number_exact")
 	}
-	// Cancelled issues sort behind every live match unless an exact title or
-	// identifier shows that the user is targeting that specific issue.
+	// Cancelled issues, and custom statuses in the closed category, sort behind
+	// every live match unless an exact title or identifier shows that the user
+	// is targeting that specific issue. The built-in key is matched on its own
+	// so the demotion holds even where the catalog has no row for it.
 	cancelledRank := fmt.Sprintf(
-		"CASE WHEN im.status = 'cancelled' AND NOT (%s) THEN 1 ELSE 0 END",
-		strings.Join(directHitParts, " OR "),
+		"CASE WHEN (im.status = 'cancelled' OR im.status IN (SELECT s.key FROM issue_status s WHERE s.workspace_id = %s AND s.category = '%s')) AND NOT (%s) THEN 1 ELSE 0 END",
+		wsParam, issuestatus.CategoryClosed, strings.Join(directHitParts, " OR "),
 	)
 	statusRank := `CASE im.status
 		WHEN 'in_progress' THEN 0
@@ -3213,18 +3215,6 @@ func writeAgentUnavailable(w http.ResponseWriter, reason string, reasonCode disp
 		"reason":      reason,
 		"reason_code": reasonCode,
 	})
-}
-
-// isRuntimeOnline returns true when the given runtime is currently
-// reachable (status == "online"). Quick-create rejects submissions whose
-// agent's runtime is offline so the user gets immediate feedback in the
-// modal instead of an inbox failure twenty seconds later.
-func (h *Handler) isRuntimeOnline(ctx context.Context, runtimeID pgtype.UUID) bool {
-	rt, err := h.getAgentRuntime(ctx, obsmetrics.RuntimeLookupSourceIssue, runtimeID)
-	if err != nil {
-		return false
-	}
-	return rt.Status == "online"
 }
 
 // checkQuickCreateDaemonVersion enforces MinQuickCreateCLIVersion against the

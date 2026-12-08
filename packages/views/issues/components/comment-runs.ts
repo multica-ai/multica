@@ -50,9 +50,10 @@ export function showCommentRunInHeader(run: CommentRun): boolean {
   return run.hasReply && (isActiveCommentRun(run.task) || run.task.status === "completed");
 }
 
-/** Invalidated queued input is history, not an agent response to the new text. */
+/** Invalidated or reassigned queued input is history, not an agent response to the new text. */
 function isObsoleteCommentRun(task: AgentTask): boolean {
-  return task.status === "cancelled" && task.cancelled_by_comment_change === true
+  return task.status === "cancelled"
+    && (task.cancelled_by_comment_change === true || Boolean(task.reassigned_to_task_id))
     && !task.dispatched_at && !task.started_at && !task.delivered_comment_ids?.length;
 }
 

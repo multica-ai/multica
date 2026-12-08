@@ -226,6 +226,7 @@ let mockUploadIdSeq = 0;
 // real component and its click contract is what the test exercises.
 vi.mock("../navigation/context", () => ({
   useNavigation: () => ({ push: mockPush }),
+  useOptionalNavigation: () => ({ push: mockPush }),
 }));
 
 vi.mock("@multica/core/paths", () => ({

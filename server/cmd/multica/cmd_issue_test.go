@@ -4381,6 +4381,7 @@ func newIssueListTestCmd() *cobra.Command {
 	cmd.Flags().String("output", "table", "")
 	cmd.Flags().Bool("full-id", false, "")
 	cmd.Flags().String("status", "", "")
+	cmd.Flags().Bool("include-closed", false, "")
 	cmd.Flags().String("priority", "", "")
 	cmd.Flags().String("assignee", "", "")
 	cmd.Flags().String("assignee-id", "", "")
@@ -4921,6 +4922,55 @@ func TestRunIssueListSendsSortAndDirection(t *testing.T) {
 	}
 	if got := gotQuery.Get("direction"); got != "desc" {
 		t.Fatalf("direction query = %q, want desc (lower-cased)", got)
+	}
+}
+
+func TestRunIssueListHidesClosedByDefault(t *testing.T) {
+	cases := []struct {
+		name         string
+		flags        map[string]string
+		wantStatus   string
+		wantCategory string
+	}{
+		{name: "default", wantCategory: "unstarted,started,done"},
+		{name: "include closed", flags: map[string]string{"include-closed": "true"}},
+		{name: "explicit status", flags: map[string]string{"status": "cancelled"}, wantStatus: "cancelled"},
+		{name: "explicit status wins over include closed", flags: map[string]string{"status": "todo", "include-closed": "true"}, wantStatus: "todo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotQuery url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/issues" {
+					http.NotFound(w, r)
+					return
+				}
+				gotQuery = r.URL.Query()
+				json.NewEncoder(w).Encode(map[string]any{"issues": []any{}, "total": 0})
+			}))
+			defer srv.Close()
+
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			cmd := newIssueListTestCmd()
+			_ = cmd.Flags().Set("output", "json")
+			for name, value := range tc.flags {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatalf("set --%s: %v", name, err)
+				}
+			}
+			if _, err := captureStdout(t, func() error { return runIssueList(cmd, nil) }); err != nil {
+				t.Fatalf("runIssueList: %v", err)
+			}
+			if got := gotQuery.Get("status"); got != tc.wantStatus {
+				t.Fatalf("status query = %q, want %q", got, tc.wantStatus)
+			}
+			if got := gotQuery.Get("status_category"); got != tc.wantCategory {
+				t.Fatalf("status_category query = %q, want %q", got, tc.wantCategory)
+			}
+		})
 	}
 }
 
@@ -6283,6 +6333,7 @@ func TestRunIssueListUpdatedRange(t *testing.T) {
 			want := url.Values{
 				"workspace_id": {"ws-1"}, "project_id": {project},
 				"limit": {"100"}, "offset": {"200"}, "sort": {"created_at"}, "direction": {"asc"},
+				"status_category": {issueListDefaultStatusCategories},
 			}
 			if filtered {
 				want.Set("date_field", "updated_at")

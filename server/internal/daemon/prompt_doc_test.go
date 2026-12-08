@@ -36,7 +36,7 @@ func TestBuildPromptDocCommentNamesDiscussionAndReplyCommand(t *testing.T) {
 	// Rules that hold for every turn live once in the brief
 	// (writeWorkflowDocComment, Output); the per-turn prompt carries only what
 	// changes per turn.
-	for _, stable := range []string{"doc's history", "left to people", "progress updates"} {
+	for _, stable := range []string{"doc's history", "left to people", "progress updates", "multica doc edit", "multica doc update"} {
 		if strings.Contains(prompt, stable) {
 			t.Fatalf("doc prompt repeats the brief's stable rule %q:\n%s", stable, prompt)
 		}

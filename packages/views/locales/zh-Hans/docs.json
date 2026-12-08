@@ -12,7 +12,8 @@
     "cancel": "取消",
     "history": "历史",
     "more": "更多",
-    "copy_link": "复制链接"
+    "copy_link": "复制链接",
+    "open_folder": "打开文件夹页"
   },
   "errors": {
     "move": "移动失败",
@@ -37,7 +38,17 @@
     "more": "{{title}} 的更多操作",
     "empty": "还没有文档",
     "new_doc_in": "在\"{{title}}\"中新建文档",
-    "empty_folder": "空文件夹"
+    "empty_folder": "空文件夹",
+    "settings": "显示与排序设置",
+    "sort_label": "排序方式",
+    "sort_manual": "团队顺序（手动）",
+    "sort_name": "按名称 (A–Z)",
+    "sort_updated": "最近更新",
+    "sort_created": "创建时间",
+    "show_count": "显示文档数量",
+    "collapse_all": "全部折叠",
+    "expand_all": "全部展开",
+    "folder_name_placeholder": "文件夹名称..."
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",
@@ -47,6 +58,8 @@
     "save_failed": "保存失败 · 重试",
     "retry": "重试",
     "conflict": "{{name}} 已更新文档。草稿已保留，刷新后继续编辑。",
+    "too_long": "文档最多 {{max}} 个字符，当前 {{actual}} 个。缩短之前，修改不会保存。",
+    "too_long_uncounted": "文档最多 {{max}} 个字符。缩短之前，修改不会保存。",
     "reload": "刷新最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未保存的修改",

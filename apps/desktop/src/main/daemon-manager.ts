@@ -98,6 +98,7 @@ let logTailOwner: Electron.WebContents | null = null;
 let currentState: DaemonStatus["state"] = "installing_cli";
 let getMainWindow: () => BrowserWindow | null = () => null;
 let getStatusWindows: () => readonly BrowserWindow[] = () => [];
+let onDaemonStatusChange: ((status: DaemonStatus) => void) | null = null;
 let statusPollInProgress = false;
 let cachedCliBinary: string | null | undefined = undefined;
 let cliResolvePromise: Promise<string | null> | null = null;
@@ -188,6 +189,7 @@ function urlsMatch(a: string, b: string): boolean {
 }
 
 function sendStatus(status: DaemonStatus): void {
+  onDaemonStatusChange?.(status);
   // One daemon serves every main window, and each shows its status.
   for (const win of getStatusWindows()) {
     if (!win.isDestroyed()) win.webContents.send("daemon:status", status);
@@ -206,6 +208,7 @@ interface HealthPayload {
   server_url?: string;
   cli_version?: string;
   active_task_count?: number;
+  running_task_count?: number;
   agents?: string[];
   workspaces?: unknown[];
 }
@@ -464,6 +467,18 @@ async function fetchHealth(): Promise<DaemonStatus> {
     workspaceCount: Array.isArray(data.workspaces)
       ? data.workspaces.length
       : 0,
+    activeTaskCount:
+      typeof data.active_task_count === "number" &&
+      Number.isFinite(data.active_task_count) &&
+      data.active_task_count >= 0
+        ? Math.floor(data.active_task_count)
+        : 0,
+    runningTaskCount:
+      typeof data.running_task_count === "number" &&
+      Number.isFinite(data.running_task_count) &&
+      data.running_task_count >= 0
+        ? Math.floor(data.running_task_count)
+        : 0,
     profile: active.name,
     serverUrl: data.server_url,
     externallyManaged,
@@ -1464,6 +1479,17 @@ export function resumeDaemonAfterAbortedUpdateInstall(): void {
   startPolling();
 }
 
+export interface SetupDaemonManagerOptions {
+  onStatusChange?: (status: DaemonStatus) => void;
+}
+
+export interface DaemonManagerController {
+  start: () => Promise<{ success: boolean; error?: string }>;
+  stop: () => Promise<{ success: boolean; error?: string }>;
+  restart: () => Promise<{ success: boolean; error?: string }>;
+  getStatus: () => Promise<DaemonStatus>;
+}
+
 /**
  * `windowGetter` is the main window that hosts dialogs and progress;
  * `statusWindowsGetter` lists every main window that shows daemon status.
@@ -1474,9 +1500,32 @@ export function setupDaemonManager(
     const window = windowGetter();
     return window ? [window] : [];
   },
-): void {
+  options: SetupDaemonManagerOptions = {},
+): DaemonManagerController {
   getMainWindow = windowGetter;
   getStatusWindows = statusWindowsGetter;
+  onDaemonStatusChange = options.onStatusChange ?? null;
+
+  const requestStart = () => {
+    if (desiredRunningBeforeUpdateStop !== null) return Promise.resolve(updateInProgressResult());
+    externalDaemonObserved = false;
+    setDesiredDaemonRunning(true, true);
+    return lifecycleOperations.runForeground(() => startDaemon());
+  };
+  const requestStop = () => {
+    if (desiredRunningBeforeUpdateStop !== null) {
+      desiredRunningBeforeUpdateStop = false;
+      return Promise.resolve({ success: true });
+    }
+    setDesiredDaemonRunning(false, true);
+    return lifecycleOperations.runForeground(() => stopDaemon());
+  };
+  const requestRestart = () => {
+    if (desiredRunningBeforeUpdateStop !== null) return Promise.resolve(updateInProgressResult());
+    externalDaemonObserved = false;
+    setDesiredDaemonRunning(true, true);
+    return lifecycleOperations.runForeground(() => restartDaemon());
+  };
 
   ipcMain.handle("daemon:set-target-api-url", async (_e, url: string) => {
     const normalized = url || null;
@@ -1488,26 +1537,9 @@ export function setupDaemonManager(
       await pollOnce();
     }
   });
-  ipcMain.handle("daemon:start", () => {
-    if (desiredRunningBeforeUpdateStop !== null) return updateInProgressResult();
-    externalDaemonObserved = false;
-    setDesiredDaemonRunning(true, true);
-    return lifecycleOperations.runForeground(() => startDaemon());
-  });
-  ipcMain.handle("daemon:stop", () => {
-    if (desiredRunningBeforeUpdateStop !== null) {
-      desiredRunningBeforeUpdateStop = false;
-      return { success: true };
-    }
-    setDesiredDaemonRunning(false, true);
-    return lifecycleOperations.runForeground(() => stopDaemon());
-  });
-  ipcMain.handle("daemon:restart", () => {
-    if (desiredRunningBeforeUpdateStop !== null) return updateInProgressResult();
-    externalDaemonObserved = false;
-    setDesiredDaemonRunning(true, true);
-    return lifecycleOperations.runForeground(() => restartDaemon());
-  });
+  ipcMain.handle("daemon:start", requestStart);
+  ipcMain.handle("daemon:stop", requestStop);
+  ipcMain.handle("daemon:restart", requestRestart);
   ipcMain.handle("daemon:get-status", () => fetchHealth());
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
@@ -1712,4 +1744,11 @@ export function setupDaemonManager(
     }
     handleQuit(event);
   });
+
+  return {
+    start: requestStart,
+    stop: requestStop,
+    restart: requestRestart,
+    getStatus: fetchHealth,
+  };
 }

@@ -145,7 +145,7 @@ O Devin executa localmente por meio de `devin acp`, não em VMs do Devin na nuve
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-Instale uma versão suportada do Node.js (`>=22.19 <23` ou `>=24 <27`) e execute `npm install --global @minimax-ai/code@latest`. Uma instalação global do npm coloca `mcode` no caminho global de binários do npm; se `command -v mcode` ou `Get-Command mcode` não o encontrar, adicione esse caminho ao `PATH`. Em seguida, execute `mcode login`. O MiniMax Code controla a seleção do modelo; o Multica não pode sobrescrevê-la via ACP.
+Instale uma versão suportada do Node.js (`>=22.19 <23` ou `>=24 <27`) e execute `npm install --global @minimax-ai/code@latest`. Uma instalação global do npm coloca `mcode` no caminho global de binários do npm; se `command -v mcode` ou `Get-Command mcode` não o encontrar, adicione esse caminho ao `PATH`. Em seguida, execute `mcode login`. O seletor de modelos lista os modelos e os níveis de esforço de raciocínio que a CLI local do MCode informa, e o Multica aplica a escolha à sessão. Esse seletor foi verificado na 0.7.4; uma CLI que não informa nenhum deixa a lista vazia, e o registro do runtime continua exigindo apenas a 0.1.2.
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">

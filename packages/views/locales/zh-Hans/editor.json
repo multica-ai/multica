@@ -44,7 +44,12 @@
     "image_copied": "已复制图片",
     "copy_image_failed": "无法复制图片",
     "canvas_label": "图片画布，拖动可平移，滚动可缩放，双击可切换实际大小。",
-    "unavailable": "这张图片已失效，已跳过。"
+    "unavailable": "这张图片已失效，已跳过。",
+    "resize_left": "拖动左侧边缘调整图片宽度",
+    "resize_right": "拖动右侧边缘调整图片宽度",
+    "caption_placeholder": "添加图片说明...",
+    "caption_label": "图片说明",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "放大",
@@ -129,7 +134,12 @@
     "html_preview": "HTML 预览",
     "close_preview": "关闭",
     "copy_code": "复制代码",
-    "fullscreen": "全屏"
+    "fullscreen": "全屏",
+    "plain_text": "纯文本",
+    "select_language": "选择语言",
+    "search_language": "搜索语言...",
+    "no_matching_language": "无匹配语言",
+    "live_preview": "预览"
   },
   "dynamic_block": {
     "preview": "预览",
@@ -182,6 +192,14 @@
     "copy_markdown": "复制为 Markdown",
     "copy_csv": "复制为 CSV",
     "copied": "已复制",
+    "row_actions": "行操作",
+    "insert_row_above": "在上方插入行",
+    "insert_row_below": "在下方插入行",
+    "delete_row": "删除行",
+    "column_actions": "列操作",
+    "insert_column_left": "在左侧插入列",
+    "insert_column_right": "在右侧插入列",
+    "delete_column": "删除列",
     "resize_column": "调整\"{{name}}\"列宽",
     "expanded_title": "表格",
     "filter_placeholder": "筛选行",
@@ -249,7 +267,9 @@
       "table": "表格",
       "divider": "分割线",
       "image": "图片",
-      "file": "文件"
+      "file": "文件",
+      "callout": "提示块",
+      "toggle": "折叠块"
     }
   },
   "block_handle": {
@@ -262,5 +282,19 @@
   "plain_text": {
     "notice": "内容过长，以纯文本显示。",
     "download": "下载为 .txt"
+  },
+  "callout": {
+    "change_tone": "切换提示块样式",
+    "tones": {
+      "note": "说明",
+      "important": "重要",
+      "tip": "提示",
+      "warning": "注意",
+      "caution": "警告"
+    }
+  },
+  "toggle": {
+    "expand": "展开折叠块",
+    "collapse": "收起折叠块"
   }
 }

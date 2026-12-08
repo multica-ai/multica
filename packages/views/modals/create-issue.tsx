@@ -1107,6 +1107,8 @@ export function ManualCreatePanel({
                 ref={descEditorRef}
                 defaultValue={draft.manual.description}
                 placeholder={t(($) => $.create_issue.description_placeholder)}
+                enableSlashCommands
+                slashCommandMode="blocks"
                 onUpdate={(md) => setManual({ description: md })}
                 onSubmit={handleSubmit}
                 onUploadFile={handleUpload}
@@ -1648,15 +1650,17 @@ export function manualDialogContentClass(isExpanded: boolean) {
 // import this module's modal version. Equivalent runtime behavior to the
 // pre-refactor component when used standalone.
 import { Dialog as DialogRoot } from "@multica/ui/components/ui/dialog";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 export function CreateIssueModal(props: {
   onClose: () => void;
   data?: Record<string, unknown> | null;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const finalFocus = useDialogReturnFocus(true);
   return (
     <DialogRoot open onOpenChange={(v) => { if (!v) props.onClose(); }}>
       <DialogContent
-        finalFocus={false}
+        finalFocus={finalFocus}
         showCloseButton={false}
         className={manualDialogContentClass(isExpanded)}
       >
