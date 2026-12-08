@@ -4956,14 +4956,15 @@ describe("IssueDetail (shared)", () => {
 
 // The Desktop issue window hands its title bar to this page's header. Windows
 // draws its caption buttons over the client area at the window's top-right
-// corner, which is where the properties sidebar starts while it is open.
+// corner, so the header has to be a row of its own above the panels rather
+// than one of them.
 describe("IssueDetail under a window title bar", () => {
-  function renderInTitleBar(captionOverlay: boolean) {
+  function renderInTitleBar() {
     const queryClient = createTestQueryClient();
     return render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={queryClient}>
-          <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay }}>
+          <WindowTitleBarProvider value={{ leadingInset: 0 }}>
             <IssueDetail issueId="issue-1" />
           </WindowTitleBarProvider>
         </QueryClientProvider>
@@ -4971,54 +4972,61 @@ describe("IssueDetail under a window title bar", () => {
     );
   }
 
-  it("drops an open sidebar below the header row so the title bar spans the window", async () => {
-    const { container } = renderInTitleBar(true);
+  // The header is a sibling of the panel group, not a child of the content
+  // panel: the group therefore starts below the title-bar row and the sidebar
+  // panel never reaches the caption buttons.
+  it("puts the header above the panel group, so the sidebar panel starts below it", async () => {
+    const { container } = renderInTitleBar();
 
     await screen.findByRole("button", { name: enCommon.more_actions });
+    const header = container.querySelector("[data-mc='page-header']");
+    const group = container.querySelector("[data-slot='resizable-panel-group']");
+    const sidebarPanel = container.querySelector(
+      "[data-right-sidebar-panel]",
+    ) as HTMLElement;
+
+    expect(header).not.toBeNull();
+    expect(group).not.toBeNull();
+    // The header precedes the group and is not inside it.
     expect(
-      container.querySelector('[data-right-sidebar-panel][data-below-title-bar="true"]'),
-    ).not.toBeNull();
-    // The caption buttons are over the sidebar now, so the header reserves no
-    // room for them and its last control ends at the gutter.
-    expect(container.querySelector("header")?.style.paddingRight).toBe("");
+      header!.compareDocumentPosition(group!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(group!.contains(header!)).toBe(false);
+    // The sidebar panel lives inside the group, below the header row.
+    expect(group!.contains(sidebarPanel)).toBe(true);
   });
 
-  it("keeps the sidebar level with the header once it is collapsed", async () => {
-    const { container } = renderInTitleBar(true);
+  // Nothing but the header reaches the window's corner now, so it always keeps
+  // clear of the caption buttons — open sidebar or not.
+  it("keeps the header clear of the caption buttons while the sidebar is open", async () => {
+    const { container } = renderInTitleBar();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip }),
-    );
-
-    await waitFor(() =>
-      expect(
-        container.querySelector('[data-below-title-bar="true"]'),
-      ).toBeNull(),
-    );
-    // Nothing but the header reaches the window's corner now, so it keeps
-    // clear of the caption buttons.
+    await screen.findByRole("button", { name: enCommon.more_actions });
     expect(container.querySelector("header")?.style.paddingRight).toContain(
       "--win-caption-inset",
     );
-  });
 
-  // Only a window with controls drawn over its client area needs the offset;
-  // macOS parks its traffic lights at the start of the row instead.
-  it("leaves the sidebar level with the header where there is no caption overlay", async () => {
-    const { container } = renderInTitleBar(false);
+    fireEvent.click(
+      screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }),
+    );
 
-    await screen.findByRole("button", { name: enCommon.more_actions });
-    expect(container.querySelector('[data-below-title-bar="true"]')).toBeNull();
-    // Nothing is drawn over the end of the row, so the header reserves nothing.
-    expect(container.querySelector("header")?.style.paddingRight).toBe("");
+    expect(container.querySelector("header")?.style.paddingRight).toContain(
+      "--win-caption-inset",
+    );
   });
 
   it("leaves a page with no window title bar alone", async () => {
     const { container } = renderIssueDetail();
 
     await screen.findByRole("button", { name: enCommon.more_actions });
-    expect(container.querySelector('[data-below-title-bar="true"]')).toBeNull();
+    // The header still sits above the panel group; nothing is reserved for
+    // controls that do not exist.
     expect(container.querySelector("header")?.style.paddingRight).toBe("");
+    expect(
+      container.querySelector("[data-slot='resizable-panel-group']")?.contains(
+        container.querySelector("[data-mc='page-header']")!,
+      ),
+    ).toBe(false);
   });
 });
 

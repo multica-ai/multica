@@ -148,7 +148,7 @@ describe("PageHeader base chrome", () => {
   // an inline padding of zero.
   it("keeps the page gutter when there are no controls at the row's start", () => {
     const header = renderHeader(
-      <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay: true }}>
+      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
         <PageHeader>
           <h1>MUL-1</h1>
         </PageHeader>
@@ -159,22 +159,7 @@ describe("PageHeader base chrome", () => {
     expect(header).toHaveClass(PAGE_GUTTER);
   });
 
-  // A page with a panel beside its header does not reach the window's
-  // top-right corner, so the row must not reserve room for controls that are
-  // over that panel instead.
-  it("drops the caption inset for a row that stops short of the caption buttons", () => {
-    const header = renderHeader(
-      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
-        <PageHeader reachesCaptionButtons={false}>
-          <h1>MUL-1</h1>
-        </PageHeader>
-      </WindowTitleBarProvider>,
-    );
-
-    expect(header.style.paddingRight).toBe("");
-  });
-
-  it("keeps the caption inset for a row that reaches the caption buttons", () => {
+  it("keeps clear of the caption buttons Windows draws over the row", () => {
     const header = renderHeader(
       <WindowTitleBarProvider value={{ leadingInset: 0 }}>
         <PageHeader>

@@ -71,13 +71,12 @@ vi.mock("@multica/views/platform", () => ({
     value,
     children,
   }: {
-    value: { leadingInset: number; captionOverlay?: boolean } | null;
+    value: { leadingInset: number } | null;
     children: React.ReactNode;
   }) => (
     <div
       data-testid="title-bar-scope"
       data-leading-inset={value?.leadingInset ?? ""}
-      data-caption-overlay={value ? String(value.captionOverlay) : ""}
     >
       {children}
     </div>
@@ -193,35 +192,5 @@ describe("IssueWindow", () => {
 
     expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "0");
-  });
-
-  // Only Windows draws controls over the client area, so only there does the
-  // page have to keep its header row clear of them and drop an open sidebar
-  // below that row.
-  it("marks the Windows header row as reaching the caption buttons", async () => {
-    stubOs("windows");
-    state.ready = true;
-    state.workspaces = [{ id: "ws-1", slug: "acme" }];
-
-    render(<IssueWindow context={context} />);
-
-    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
-    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute(
-      "data-caption-overlay",
-      "true",
-    );
-  });
-
-  it("reports no caption overlay where the window controls sit at the row's start", async () => {
-    state.ready = true;
-    state.workspaces = [{ id: "ws-1", slug: "acme" }];
-
-    render(<IssueWindow context={context} />);
-
-    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
-    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute(
-      "data-caption-overlay",
-      "false",
-    );
   });
 });

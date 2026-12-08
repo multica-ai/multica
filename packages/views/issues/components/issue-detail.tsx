@@ -210,7 +210,6 @@ import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
-import { useWindowTitleBar } from "../../platform/window-title-bar";
 import { READING_COLUMN } from "../../layout/reading-column";
 import { useShowInSidebar } from "../../layout/panels/show-in-sidebar";
 
@@ -1498,15 +1497,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [isMobile]);
   const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
-  // Windows draws its caption buttons over the client area at the window's
-  // top-right corner, which is where this page's properties sidebar starts when
-  // it is open. Only a window whose page header is the title bar has that
-  // overlay, so the sidebar drops below the header row there and the header
-  // stops reserving room for buttons that are no longer over it. Everywhere
-  // else (web, the desktop main window) nothing moves.
-  const windowTitleBar = useWindowTitleBar();
-  const sidebarBelowTitleBar =
-    !!windowTitleBar && windowTitleBar.captionOverlay === true && sidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   // An empty section the reader picked from the add row, shown until its form closes.
@@ -3857,6 +3847,117 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const showHeaderIssueActions = !guest && (!inbox || inbox.barHidden) && !isPeek && !isMobile && !sidebarOpen;
 
+  const headerRow = (
+    <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
+    <BreadcrumbHeader
+      className="@container/issue-header"
+      leading={leadingAction}
+      segments={breadcrumbSegments}
+      leaf={
+        // The header shares its line with the actions, so a long title is
+        // cut off; hover (or focus) reveals it for the whole header width.
+        // Below the trigger, since the header sits at the top of the page.
+        <TruncatedTooltip content={headerLeafLabel} side="bottom">
+          <AppLink
+            href={paths.issueDetail(issueRouteRef(issue))}
+            className="flex min-w-0 transition-opacity hover:opacity-80"
+          >
+            <span className="truncate font-medium text-foreground">
+              {headerLeafLabel}
+            </span>
+          </AppLink>
+        </TruncatedTooltip>
+      }
+      actions={
+        <>
+        {/* What is happening on the issue right now, left of the actions:
+            who else has it open, then which agent is working. Each chip
+            hides itself when there is nothing to say; the hairline before
+            the actions shows only while one of them does. */}
+        {!guest && (
+          <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+            {descLive && (
+              <IssuePresenceHeaderChip
+                collaborators={descPresence}
+                locate={descLive.locate}
+                watchCarets={descLive.watchCarets}
+                onJump={jumpToCollaborator}
+              />
+            )}
+            <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
+          </div>
+        )}
+        {/* With the properties sidebar closed, its most used controls
+            move into the header so status, assignee and quick actions
+            stay one click away. The Inbox's floating group already
+            carries them unless Settings hides it, and the peek shows
+            them as pills under the title. */}
+        {showHeaderIssueActions && (
+          <div
+            data-testid="issue-header-actions"
+            className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
+          >
+            <IssueBarActions
+              issue={issue}
+              onUpdate={handleUpdateField}
+              onMarkDuplicate={actions.openMarkDuplicate}
+              isDuplicate={isDuplicateIssue(issue)}
+              container="issue-header"
+              side="bottom"
+            />
+          </div>
+        )}
+        {inbox && (
+          <IconButton
+            label={t(($) => $.detail.open_issue_page)}
+            tooltipSide="bottom"
+            className="text-muted-foreground"
+            nativeButton={false}
+            render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />}
+          >
+            <ArrowUpRight />
+          </IconButton>
+        )}
+        {!guest && <IssueDetailActionsDropdown
+          issue={issue}
+          locateInSidebar={!isPeek}
+          align="end"
+          // When a parent passes `onDelete`, we detect deletion via effect
+          // above and skip navigation. Otherwise the modal takes us back
+          // to the list we came from, falling back to all issues.
+          onDeletedFallbackPath={onDelete ? undefined : paths.issues()}
+          archivedInboxItemId={archivedInboxItemId}
+          rowMenu={pageMenu.rowMenu}
+          trigger={
+            <IconButton
+              label={tCommon(($) => $.more_actions)}
+              tooltipSide="bottom"
+              className="text-muted-foreground"
+            >
+              <MoreHorizontal />
+            </IconButton>
+          }
+        />}
+        {isPeek ? (
+          trailingActions
+        ) : (
+          <IconButton
+            label={t(($) => $.detail.sidebar_tooltip)}
+            shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+            tooltipSide="bottom"
+            variant={sidebarOpen ? "secondary" : "ghost"}
+            className={sidebarOpen ? "" : "text-muted-foreground"}
+            onClick={handleToggleSidebar}
+          >
+            <PanelRight />
+          </IconButton>
+        )}
+        </>
+      }
+    />
+    </CurrentIssueRenderContextProvider>
+  );
+
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
     <div
@@ -3880,117 +3981,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <FindBar
               key="find-bar"
               find={find}
-              className={cn("absolute top-14 z-30", isMobile ? "right-4" : "right-10")}
+              className={cn("absolute top-2 z-30", isMobile ? "right-4" : "right-10")}
             />
           )}
         </AnimatePresence>
-        <BreadcrumbHeader
-          className="@container/issue-header"
-          leading={leadingAction}
-          reachesCaptionButtons={!sidebarBelowTitleBar}
-          segments={breadcrumbSegments}
-          leaf={
-            // The header shares its line with the actions, so a long title is
-            // cut off; hover (or focus) reveals it for the whole header width.
-            // Below the trigger, since the header sits at the top of the page.
-            <TruncatedTooltip content={headerLeafLabel} side="bottom">
-              <AppLink
-                href={paths.issueDetail(issueRouteRef(issue))}
-                className="flex min-w-0 transition-opacity hover:opacity-80"
-              >
-                <span className="truncate font-medium text-foreground">
-                  {headerLeafLabel}
-                </span>
-              </AppLink>
-            </TruncatedTooltip>
-          }
-          actions={
-            <>
-            {/* What is happening on the issue right now, left of the actions:
-                who else has it open, then which agent is working. Each chip
-                hides itself when there is nothing to say; the hairline before
-                the actions shows only while one of them does. */}
-            {!guest && (
-              <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
-                {descLive && (
-                  <IssuePresenceHeaderChip
-                    collaborators={descPresence}
-                    locate={descLive.locate}
-                    watchCarets={descLive.watchCarets}
-                    onJump={jumpToCollaborator}
-                  />
-                )}
-                <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
-              </div>
-            )}
-            {/* With the properties sidebar closed, its most used controls
-                move into the header so status, assignee and quick actions
-                stay one click away. The Inbox's floating group already
-                carries them unless Settings hides it, and the peek shows
-                them as pills under the title. */}
-            {showHeaderIssueActions && (
-              <div
-                data-testid="issue-header-actions"
-                className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
-              >
-                <IssueBarActions
-                  issue={issue}
-                  onUpdate={handleUpdateField}
-                  onMarkDuplicate={actions.openMarkDuplicate}
-                  isDuplicate={isDuplicateIssue(issue)}
-                  container="issue-header"
-                  side="bottom"
-                />
-              </div>
-            )}
-            {inbox && (
-              <IconButton
-                label={t(($) => $.detail.open_issue_page)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-                nativeButton={false}
-                render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />}
-              >
-                <ArrowUpRight />
-              </IconButton>
-            )}
-            {!guest && <IssueDetailActionsDropdown
-              issue={issue}
-              locateInSidebar={!isPeek}
-              align="end"
-              // When a parent passes `onDelete`, we detect deletion via effect
-              // above and skip navigation. Otherwise the modal takes us back
-              // to the list we came from, falling back to all issues.
-              onDeletedFallbackPath={onDelete ? undefined : paths.issues()}
-              archivedInboxItemId={archivedInboxItemId}
-              rowMenu={pageMenu.rowMenu}
-              trigger={
-                <IconButton
-                  label={tCommon(($) => $.more_actions)}
-                  tooltipSide="bottom"
-                  className="text-muted-foreground"
-                >
-                  <MoreHorizontal />
-                </IconButton>
-              }
-            />}
-            {isPeek ? (
-              trailingActions
-            ) : (
-              <IconButton
-                label={t(($) => $.detail.sidebar_tooltip)}
-                shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
-                tooltipSide="bottom"
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
-                onClick={handleToggleSidebar}
-              >
-                <PanelRight />
-              </IconButton>
-            )}
-            </>
-          }
-        />
 
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
             macOS with a mouse or "always show", Windows, Linux — the global
@@ -4790,54 +4784,63 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The peek has no room for the properties sidebar: its core properties are
   // the pills under the title, and the rest is one click away on the page.
   if (isPeek) {
-    return withPreview(<div className="flex flex-1 min-h-0">{detailContent}</div>);
+    return withPreview(
+      <div className="flex flex-1 min-h-0 flex-col">
+        {headerRow}
+        <div className="flex flex-1 min-h-0">{detailContent}</div>
+      </div>,
+    );
   }
 
   if (isMobile) {
     return withPreview(
-      <div className="flex flex-1 min-h-0">
-        {detailContent}
-        <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-          <SheetContent
-            side="right"
-            showCloseButton={false}
-            className="w-[320px] overflow-y-auto [scrollbar-gutter:stable] px-2 py-4"
-            onKeyDown={letSidebarSettingsDragKeysThrough}
-          >
-            {sidebarContent}
-          </SheetContent>
-        </Sheet>
+      <div className="flex flex-1 min-h-0 flex-col">
+        {headerRow}
+        <div className="flex flex-1 min-h-0">
+          {detailContent}
+          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+            <SheetContent
+              side="right"
+              showCloseButton={false}
+              className="w-[320px] overflow-y-auto [scrollbar-gutter:stable] px-2 py-4"
+              onKeyDown={letSidebarSettingsDragKeysThrough}
+            >
+              {sidebarContent}
+            </SheetContent>
+          </Sheet>
+        </div>
       </div>,
     );
   }
 
   return withPreview(
-    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-      <ResizablePanel id="content" minSize="50%">
-        {detailContent}
-      </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel
-        id="sidebar"
-        {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        data-below-title-bar={sidebarBelowTitleBar ? "true" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
-        minSize={260}
-        maxSize={420}
-        collapsible
-        groupResizeBehavior="preserve-pixel-size"
-        panelRef={sidebarRef}
-        onResize={handleDesktopSidebarResize}
-      >
-        {/* Sections inset their own bodies and rows, so the panel itself only
-            needs a narrow gutter. pt-2.5 centres the first 28px section
-            header on the 48px page header beside it. */}
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
-          {sidebarContent}
-        </AnimatedRightSidebar>
-      </ResizablePanel>
-    </ResizablePanelGroup>,
+    <div className="flex flex-1 min-h-0 flex-col">
+      {headerRow}
+      <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+        <ResizablePanel id="content" minSize="50%">
+          {detailContent}
+        </ResizablePanel>
+        <ResizableHandle />
+        <ResizablePanel
+          id="sidebar"
+          {...rightSidebarPanelMotionProps}
+          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+          defaultSize={desktopSidebarOpen ? 320 : 0}
+          minSize={260}
+          maxSize={420}
+          collapsible
+          groupResizeBehavior="preserve-pixel-size"
+          panelRef={sidebarRef}
+          onResize={handleDesktopSidebarResize}
+        >
+          {/* Sections inset their own bodies and rows, so the panel itself only
+              needs a narrow gutter. */}
+          <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
+            {sidebarContent}
+          </AnimatedRightSidebar>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>,
   );
 }
 

@@ -13,13 +13,6 @@ import { createContext, useContext, type CSSProperties, type ReactNode } from "r
  */
 export interface WindowTitleBar {
   leadingInset: number;
-  /**
-   * Windows draws its min/max/close buttons over the client area at the end of
-   * the row, so a row that reaches the window's top-right corner has to keep
-   * clear of them. A page whose row stops short of that corner (a panel sits
-   * beside it) overrides this to `false` for as long as that holds.
-   */
-  captionOverlay?: boolean;
 }
 
 const WindowTitleBarContext = createContext<WindowTitleBar | null>(null);
@@ -64,13 +57,9 @@ export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
     // row's own gutter; an inline padding would otherwise replace it, so a
     // zero inset would strip the page's left padding entirely.
     ...(titleBar.leadingInset > 0 ? { paddingLeft: titleBar.leadingInset } : {}),
-    ...(titleBar.captionOverlay === false
-      ? {}
-      : // Windows draws its caption buttons over the client area at the end of
-        // the row; the inset is 0 everywhere the overlay is not in use.
-        {
-          paddingRight:
-            "calc(var(--win-caption-inset, 0px) + var(--win-caption-gap, 0px))",
-        }),
+    // Windows draws its caption buttons over the client area at the end of the
+    // row; the inset is 0 everywhere the overlay is not in use.
+    paddingRight:
+      "calc(var(--win-caption-inset, 0px) + var(--win-caption-gap, 0px))",
   } as CSSProperties;
 }

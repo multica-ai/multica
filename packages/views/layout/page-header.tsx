@@ -109,13 +109,8 @@ export function CollapsedNavTrigger() {
  * row in that slot (a loading or error state standing in for the page) spreads
  * it too, and renders the row even when it has nothing to put in it, so the
  * window stays draggable whichever state is on screen.
- *
- * A page whose row does not reach the window's caption buttons passes `false`:
- * it drops the trailing inset, so the row's last control ends at the gutter.
- * Both only apply inside a provider, so web and every window with a native
- * title bar are unaffected.
  */
-export function usePageHeaderTitleBar(reachesCaptionButtons = true): {
+export function usePageHeaderTitleBar(): {
   active: boolean;
   className?: string;
   style?: CSSProperties;
@@ -125,9 +120,7 @@ export function usePageHeaderTitleBar(reachesCaptionButtons = true): {
   return {
     active: true,
     className: WINDOW_TITLE_BAR_CLASS,
-    style: windowTitleBarStyle(
-      reachesCaptionButtons ? titleBar : { ...titleBar, captionOverlay: false },
-    ),
+    style: windowTitleBarStyle(titleBar),
   };
 }
 
@@ -143,12 +136,6 @@ interface PageHeaderProps {
    * sheet, which is where the Inbox's list lives (MUL-10233).
    */
   leading?: React.ReactNode;
-  /**
-   * Under a `WindowTitleBarProvider`, whether this row reaches the window's
-   * top-right corner and so has to keep clear of the Windows caption buttons.
-   * A page with a panel beside the header passes `false` while it is open.
-   */
-  reachesCaptionButtons?: boolean;
   className?: string;
 }
 
@@ -173,10 +160,9 @@ interface PageHeaderProps {
 export function PageHeader({
   children,
   leading,
-  reachesCaptionButtons,
   className,
 }: PageHeaderProps) {
-  const titleBar = usePageHeaderTitleBar(reachesCaptionButtons);
+  const titleBar = usePageHeaderTitleBar();
   return (
     <header
       data-mc="page-header"

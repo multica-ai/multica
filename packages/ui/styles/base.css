@@ -487,19 +487,6 @@ html[data-sidebar-resizing="true"] {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* A window whose page header is the title bar has native caption buttons over
- * its top-right corner, which is where this sidebar starts. Drop its content
- * below the 48px header row so the title bar reads as one row across the whole
- * window. The offset is static, so it neither animates nor follows the toggle
- * transition.
- *
- * On the panel's child, not the panel itself: the scroll area below is
- * `h-full`, which resolves against the panel's content box, so a padding on
- * the panel would be outside that box and move nothing. */
-[data-right-sidebar-panel][data-below-title-bar="true"] > * {
-  padding-top: 3rem;
-}
-
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
  * resize cursor follows the captured pointer across the panels, and the
  * right sidebar's flex-grow tracks the pointer without easing. */

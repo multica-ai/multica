@@ -104,9 +104,6 @@ function issueWindowTitleBar() {
   const windows = isWindowsToolbar();
   return {
     leadingInset: windows ? 0 : TRAFFIC_LIGHT_CLEARANCE,
-    // Only Windows draws controls over the client area, so only there does the
-    // page have to keep its header row clear of them.
-    captionOverlay: windows,
   };
 }
 
