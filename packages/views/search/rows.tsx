@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Check } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
+import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { cn } from "@multica/ui/lib/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { HighlightText } from "./highlight-text";
@@ -75,6 +76,7 @@ export function CommandRow({
       data-type="command"
       value={scope ? `command:${scope}:${command.id}` : `command:${command.id}`}
       onSelect={() => {
+        useCommandFrecencyStore.getState().recordUse(command.id);
         if (command.page) {
           palette.push({
             page: command.page,

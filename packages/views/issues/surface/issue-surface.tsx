@@ -9,6 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
@@ -23,7 +24,10 @@ import {
   seedIssueSurfaceViewState,
 } from "@multica/core/issues/stores/surface-view-store";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
-import { filteredBuiltinBaseline } from "@multica/core/issue-views/builtin-issue-views";
+import {
+  filteredBuiltinBaseline,
+  isFilteredBuiltinViewKey,
+} from "@multica/core/issue-views/builtin-issue-views";
 import {
   issueViewDefinitionFromState,
   issueViewSeedDefinition,
@@ -117,6 +121,12 @@ export function IssueSurface({
           ? { scope_type: "project", scope_id: scope.projectId }
           : null;
   const { activeView } = useActiveIssueView(wsId, viewScope);
+  const savedViewId =
+    activeView && !isFilteredBuiltinViewKey(activeView.id) ? activeView.id : null;
+  useEffect(() => {
+    if (!wsId || !savedViewId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "view", id: savedViewId });
+  }, [wsId, savedViewId]);
 
   // An open saved view swaps the surface onto its own view-preference key:
   // display/extra-filter adjustments persist per user per view, and the

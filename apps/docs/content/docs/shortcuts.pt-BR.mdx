@@ -10,7 +10,7 @@ As teclas abaixo estão escritas para macOS. No Windows e no Linux, `⌘` corres
 
 ## Busca
 
-Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado, a caixa de busca oferece **Nova tarefa** e as tarefas que você abriu recentemente. Assim que você digita, os resultados aparecem agrupados:
+Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado, a caixa de busca oferece **Nova tarefa** e os itens abertos recentemente (tarefas, projetos, agentes, automações, documentos, chats e visualizações salvas). Assim que você digita — inclusive abreviações curtas como `chg st` — os resultados aparecem agrupados:
 
 | Grupo | O que encontra |
 |---|---|
@@ -24,7 +24,7 @@ Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado,
 | **Cancelados** | Projetos e tarefas cancelados são agrupados ao final em vez de se misturarem com o restante. |
 | **Entregar ao agente** | Sempre a última linha enquanto você digita. Abre **Criar com agente** com o que você digitou, o projeto atual e a tarefa aberta como pai; nada é criado até você confirmar lá. |
 
-Selecionar um resultado o abre. Segure `⌘` (`Ctrl` no Windows e Linux) ao clicar ou pressionar Enter para abrir em uma nova aba. `Esc` fecha a caixa de busca.
+Selecionar um resultado o abre. Segure `⌘` (`Ctrl` no Windows e Linux) ao clicar ou pressionar Enter para abrir em uma nova aba. Em um submenu, `Esc` limpa o filtro primeiro, depois volta para a raiz e então fecha a caixa de busca.
 
 ## Atalhos de teclado
 
@@ -69,7 +69,7 @@ Pressione `G` e depois uma segunda tecla em até um segundo e meio:
 
 O grupo **Navegação** em Configurações também possui Ir para Automações, Squads, Análises, Runtimes, Skills e Configurações, sem tecla por padrão; atribua os que você usa. Ir para Caixa de entrada abre a página Caixa de entrada; a própria lista de notificações é uma seção do painel Trabalho, logo abaixo de Fixados. Ir para Minhas tarefas abre a página Minhas tarefas, que não é a mesma coisa que a visualização **Meu trabalho** no painel Trabalho.
 
-Enquanto `G` aguarda a segunda tecla, essa tecla pertence à sequência: `G` seguido de `P` abre Projetos em vez de definir prioridade. Qualquer outra tecla encerra a espera e executa sua função normal.
+Enquanto `G` aguarda a segunda tecla, um indicador discreto `G …` aparece no canto inferior direito e a próxima tecla pertence à sequência: `G` seguido de `P` abre Projetos em vez de definir prioridade. Qualquer outra tecla encerra a espera e executa sua função normal.
 
 ### Agir em uma tarefa
 
@@ -85,8 +85,10 @@ Estes funcionam na tarefa diante de você: a página da tarefa aberta, a tarefa 
 | Mover para projeto | `⇧P` | `Shift+P` no Windows e Linux. |
 | Executar ação rápida | `Q` | Em uma única tarefa, quando o espaço de trabalho tiver ações rápidas ativas. |
 | Responder | `R` | Coloca o cursor na caixa de comentários da tarefa aberta. |
+| Copiar link da tarefa | `⇧L` | `Shift+L` no Windows e Linux. Copia o link compartilhável de uma única tarefa. |
+| Copiar ID da tarefa | `⌘.` | `Ctrl+.` no Windows e Linux. Copia o identificador (ex.: `MUL-123`) de uma única tarefa. |
 
-Convidados só podem usar `R`.
+Convidados só podem usar `R`, `⇧L` e `⌘.`.
 
 ### Navegar por listas e quadros
 
@@ -152,7 +154,7 @@ Atalhos são salvos somente no dispositivo atual. Em outro computador, ou ao alt
 
 A gravação rejeita alguns tipos de combinação e explica o motivo abaixo das teclas:
 
-- Uma combinação já atribuída a outra ação. Uma tecla única também conflita com qualquer sequência que comece com ela: enquanto Ir para Caixa de entrada for `G` seguido de `I`, nenhuma outra ação pode ser apenas `G`.
+- Uma combinação já atribuída a outra ação ou reservada pelas teclas fixas de lista e filtro (`J`, `K`, `X`, `Space`, `/`). Uma tecla única também conflita com qualquer sequência que comece com ela: enquanto Ir para Caixa de entrada for `G` seguido de `I`, nenhuma outra ação pode ser apenas `G`.
 - Uma sequência em qualquer ação que não seja de **Navegação**, ou cuja primeira tecla não seja uma letra, dígito ou símbolo simples.
 - Combinações reservadas ao navegador, à janela do desktop ou ao sistema operacional, como `⌘W`, `⌘R`, `⌘Q`, `⌘,`, teclas de edição como copiar e colar, `⌘0`–`⌘9` e as teclas de zoom. No navegador, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D` e `⌘U` também são bloqueadas; o aplicativo desktop as permite. No Windows e no Linux, qualquer combinação com a tecla Win / Super é rejeitada.
 - Ações que também funcionam dentro de um campo de entrada, como Abrir busca, Alternar janela de chat e Localizar na tarefa, exigem `⌘`, `Ctrl` ou `Control` para nunca dispararem enquanto você digita. Entrada por voz também aceita `Option` / `Alt` com uma tecla não imprimível, como `Space`, desde que a combinação não seja reservada.

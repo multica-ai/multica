@@ -69,6 +69,8 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       action("moveIssueToProject"),
       action("runIssueQuickAction"),
       action("replyToIssue"),
+      action("copyIssueLink"),
+      action("copyIssueId"),
     ],
   },
   {
