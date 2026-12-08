@@ -34,7 +34,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       ./cmd/agent_secrets ./cmd/rekey_secrets
 
 # --- Runtime stage ---
-FROM alpine:3.21
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata
 
