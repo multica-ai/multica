@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -233,26 +234,94 @@ func (h *Handler) provisionWorkspaceMember(r *http.Request, workspaceID pgtype.U
 	return provisioned, err
 }
 
+// provisionWorkspaceMemberOnce adds one member through the same member-limit
+// gate as every other admission (member_limit.go): an unlocked early count,
+// then a recount under the workspace's admission lock inside the transaction
+// that writes the membership. A pending member invitation for the email
+// already holds a slot, and provisioning takes that slot when it revokes the
+// invitation. An existing member takes no new slot, so a retry is never
+// refused.
 func (h *Handler) provisionWorkspaceMemberOnce(r *http.Request, workspaceID pgtype.UUID, email, role, name string) (provisionedMember, error) {
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		return provisionedMember{}, auth.ErrTemporarilyDisabledUser
 	}
 
-	tx, err := h.TxStarter.Begin(r.Context())
+	ctx := r.Context()
+	var memberLimit memberLimit
+	alreadyMember, err := h.isProvisioningEmailMember(ctx, workspaceID, email)
 	if err != nil {
 		return provisionedMember{}, err
 	}
+	if !alreadyMember {
+		reserved, err := h.provisioningEmailHoldsMemberSlot(ctx, workspaceID, email)
+		if err != nil {
+			return provisionedMember{}, err
+		}
+		if memberLimit, err = h.memberLimitFor(ctx, workspaceID, role, reserved); err != nil {
+			return provisionedMember{}, err
+		}
+	}
+
+	provisioned, limitAdmission, err := h.provisionWorkspaceMemberTx(r, memberLimit, workspaceID, email, role, name)
+	if err == nil || isLimitReached(err) {
+		limitAdmission.record(ctx)
+	}
+	return provisioned, err
+}
+
+func (h *Handler) isProvisioningEmailMember(ctx context.Context, workspaceID pgtype.UUID, email string) (bool, error) {
+	user, err := h.Queries.GetUserByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		WorkspaceID: workspaceID,
+		UserID:      user.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (h *Handler) provisioningEmailHoldsMemberSlot(ctx context.Context, workspaceID pgtype.UUID, email string) (bool, error) {
+	inv, err := h.Queries.GetPendingInvitationByEmail(ctx, db.GetPendingInvitationByEmailParams{
+		WorkspaceID:  workspaceID,
+		InviteeEmail: email,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return roleTakesMemberSlot(inv.Role), nil
+}
+
+func (h *Handler) provisionWorkspaceMemberTx(r *http.Request, memberLimit memberLimit, workspaceID pgtype.UUID, email, role, name string) (provisionedMember, memberLimitAdmission, error) {
+	var limitAdmission memberLimitAdmission
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		return provisionedMember{}, limitAdmission, err
+	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	// The admission lock comes before any row lock, as on every admission path.
+	if err := memberLimit.lock(r.Context(), qtx); err != nil {
+		return provisionedMember{}, limitAdmission, err
+	}
 
 	createdUser := false
 	user, err := qtx.GetUserByEmail(r.Context(), email)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return provisionedMember{}, err
+			return provisionedMember{}, limitAdmission, err
 		}
 		if !h.provisioningEmailAllowed(email) {
-			return provisionedMember{}, errProvisioningEmailNotAllowed
+			return provisionedMember{}, limitAdmission, errProvisioningEmailNotAllowed
 		}
 		if name == "" {
 			name = email
@@ -262,11 +331,24 @@ func (h *Handler) provisionWorkspaceMemberOnce(r *http.Request, workspaceID pgty
 		}
 		user, err = qtx.CreateUser(r.Context(), db.CreateUserParams{Name: name, Email: email})
 		if err != nil {
-			return provisionedMember{}, err
+			return provisionedMember{}, limitAdmission, err
 		}
 		createdUser = true
+	} else if user.DeletedAt.Valid {
+		return provisionedMember{}, limitAdmission, auth.ErrAccountDeleted
 	} else if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
-		return provisionedMember{}, auth.ErrTemporarilyDisabledUser
+		return provisionedMember{}, limitAdmission, auth.ErrTemporarilyDisabledUser
+	}
+
+	var pendingInvitation *db.WorkspaceInvitation
+	invitation, err := qtx.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
+		WorkspaceID:  workspaceID,
+		InviteeEmail: email,
+	})
+	if err == nil {
+		pendingInvitation = &invitation
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return provisionedMember{}, limitAdmission, err
 	}
 
 	member, memberErr := qtx.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
@@ -276,15 +358,23 @@ func (h *Handler) provisionWorkspaceMemberOnce(r *http.Request, workspaceID pgty
 	status := ProvisionMemberStatusAlreadyMember
 	if memberErr != nil {
 		if !errors.Is(memberErr, pgx.ErrNoRows) {
-			return provisionedMember{}, memberErr
+			return provisionedMember{}, limitAdmission, memberErr
+		}
+		memberLimit.reserved = pendingInvitation != nil && roleTakesMemberSlot(pendingInvitation.Role)
+		if limitAdmission, err = memberLimit.admit(r.Context(), qtx); err != nil {
+			return provisionedMember{}, limitAdmission, err
 		}
 		member, err = qtx.CreateMember(r.Context(), db.CreateMemberParams{
 			WorkspaceID: workspaceID,
 			UserID:      user.ID,
 			Role:        role,
 		})
+		if isNotFound(err) {
+			// The workspace is being deleted with its owner's account.
+			return provisionedMember{}, limitAdmission, errProvisioningWorkspaceDeletionPending
+		}
 		if err != nil {
-			return provisionedMember{}, err
+			return provisionedMember{}, limitAdmission, err
 		}
 		status = ProvisionMemberStatusAdded
 		if createdUser {
@@ -298,31 +388,28 @@ func (h *Handler) provisionWorkspaceMemberOnce(r *http.Request, workspaceID pgty
 	if status != ProvisionMemberStatusAlreadyMember {
 		user, err = qtx.MarkUserOnboarded(r.Context(), user.ID)
 		if err != nil {
-			return provisionedMember{}, err
+			return provisionedMember{}, limitAdmission, err
 		}
 	}
 
 	var revokedInvitation *db.WorkspaceInvitation
-	invitation, err := qtx.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
-		WorkspaceID:  workspaceID,
-		InviteeEmail: email,
-	})
-	if err == nil {
-		if _, err := qtx.RevokeInvitation(r.Context(), invitation.ID); err != nil {
-			return provisionedMember{}, err
+	if pendingInvitation != nil {
+		if _, err := qtx.RevokeInvitation(r.Context(), pendingInvitation.ID); err != nil {
+			return provisionedMember{}, limitAdmission, err
 		}
-		revokedInvitation = &invitation
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return provisionedMember{}, err
+		revokedInvitation = pendingInvitation
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
-		return provisionedMember{}, err
+		return provisionedMember{}, limitAdmission, err
 	}
-	return provisionedMember{user: user, member: member, status: status, revokedInvitation: revokedInvitation}, nil
+	return provisionedMember{user: user, member: member, status: status, revokedInvitation: revokedInvitation}, limitAdmission, nil
 }
 
-var errProvisioningEmailNotAllowed = errors.New("email is not allowed by this deployment")
+var (
+	errProvisioningEmailNotAllowed          = errors.New("email is not allowed by this deployment")
+	errProvisioningWorkspaceDeletionPending = errors.New(workspaceDeletionPendingMessage)
+)
 
 func (h *Handler) provisioningEmailAllowed(email string) bool {
 	if len(h.cfg.AllowedEmails) == 0 && len(h.cfg.AllowedEmailDomains) == 0 {
@@ -342,7 +429,12 @@ func provisionMemberPublicError(err error) string {
 	if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 		return auth.TemporarilyDisabledUserError
 	}
-	if errors.Is(err, errProvisioningEmailNotAllowed) {
+	if errors.Is(err, auth.ErrAccountDeleted) {
+		return auth.AccountDeletedError
+	}
+	if errors.Is(err, errProvisioningEmailNotAllowed) ||
+		errors.Is(err, errProvisioningWorkspaceDeletionPending) ||
+		isLimitReached(err) {
 		return err.Error()
 	}
 	return "failed to provision member"
