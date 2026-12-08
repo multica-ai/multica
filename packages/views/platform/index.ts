@@ -6,6 +6,7 @@ export {
   useWindowTitleBar,
   WINDOW_TITLE_BAR_CLASS,
   windowTitleBarStyle,
+  CAPTION_BUTTON_GAP_PX,
   type WindowTitleBar,
 } from "./window-title-bar";
 export { openExternal } from "./open-external";

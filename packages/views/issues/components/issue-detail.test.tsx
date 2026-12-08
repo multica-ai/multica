@@ -735,6 +735,7 @@ const mockTimeline: TimelineEntry[] = [
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
+import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { READING_COLUMN } from "../../layout/reading-column";
 import {
   IssueSurfaceSelectionProvider,
@@ -4951,6 +4952,74 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
   });
 
+});
+
+// The Desktop issue window hands its title bar to this page's header. Windows
+// draws its caption buttons over the client area at the window's top-right
+// corner, which is where the properties sidebar starts while it is open.
+describe("IssueDetail under a window title bar", () => {
+  function renderInTitleBar(captionOverlay: boolean) {
+    const queryClient = createTestQueryClient();
+    return render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay }}>
+            <IssueDetail issueId="issue-1" />
+          </WindowTitleBarProvider>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+  }
+
+  it("drops an open sidebar below the header row so the title bar spans the window", async () => {
+    const { container } = renderInTitleBar(true);
+
+    await screen.findByRole("button", { name: enCommon.more_actions });
+    expect(
+      container.querySelector('[data-right-sidebar-panel][data-below-title-bar="true"]'),
+    ).not.toBeNull();
+    // The caption buttons are over the sidebar now, so the header reserves no
+    // room for them and its last control ends at the gutter.
+    expect(container.querySelector("header")?.style.paddingRight).toBe("");
+  });
+
+  it("keeps the sidebar level with the header once it is collapsed", async () => {
+    const { container } = renderInTitleBar(true);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip }),
+    );
+
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-below-title-bar="true"]'),
+      ).toBeNull(),
+    );
+    // Nothing but the header reaches the window's corner now, so it keeps
+    // clear of the caption buttons.
+    expect(container.querySelector("header")?.style.paddingRight).toContain(
+      "--win-caption-inset",
+    );
+  });
+
+  // Only a window with controls drawn over its client area needs the offset;
+  // macOS parks its traffic lights at the start of the row instead.
+  it("leaves the sidebar level with the header where there is no caption overlay", async () => {
+    const { container } = renderInTitleBar(false);
+
+    await screen.findByRole("button", { name: enCommon.more_actions });
+    expect(container.querySelector('[data-below-title-bar="true"]')).toBeNull();
+    // Nothing is drawn over the end of the row, so the header reserves nothing.
+    expect(container.querySelector("header")?.style.paddingRight).toBe("");
+  });
+
+  it("leaves a page with no window title bar alone", async () => {
+    const { container } = renderIssueDetail();
+
+    await screen.findByRole("button", { name: enCommon.more_actions });
+    expect(container.querySelector('[data-below-title-bar="true"]')).toBeNull();
+    expect(container.querySelector("header")?.style.paddingRight).toBe("");
+  });
 });
 
 describe("groupSubIssuesByStage", () => {

@@ -143,6 +143,33 @@ describe("PageHeader base chrome", () => {
     expect(header).not.toHaveClass(WINDOW_TITLE_BAR_CLASS);
   });
 
+  // A page with a panel beside its header does not reach the window's
+  // top-right corner, so the row must not reserve room for controls that are
+  // over that panel instead.
+  it("drops the caption inset for a row that stops short of the caption buttons", () => {
+    const header = renderHeader(
+      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
+        <PageHeader reachesCaptionButtons={false}>
+          <h1>MUL-1</h1>
+        </PageHeader>
+      </WindowTitleBarProvider>,
+    );
+
+    expect(header.style.paddingRight).toBe("");
+  });
+
+  it("keeps the caption inset for a row that reaches the caption buttons", () => {
+    const header = renderHeader(
+      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
+        <PageHeader>
+          <h1>MUL-1</h1>
+        </PageHeader>
+      </WindowTitleBarProvider>,
+    );
+
+    expect(header.style.paddingRight).toContain("--win-caption-inset");
+  });
+
   // Outside a `SidebarProvider` there is no nav to reopen at all.
   it("renders nothing when no sidebar is mounted", () => {
     const { container } = renderWithI18n(<CollapsedNavTrigger />);

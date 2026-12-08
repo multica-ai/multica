@@ -38,6 +38,29 @@ import { browsingHistoryKeyForUrl } from "@/stores/tab-store";
 // pads itself past it.
 export const TRAFFIC_LIGHT_CLEARANCE = 88;
 export const WINDOW_TOOLBAR_CLEARANCE = 200;
+
+// Windows draws its caption buttons at the far end of the row, so nothing
+// needs the leading inset macOS traffic lights do. The panel toggle takes
+// that space back and centres on the rail column instead, so the whole group
+// reads as part of the rail above it:
+//   toggle x = (RAIL_WIDTH - BUTTON_SIZE) / 2 = (56 - 28) / 2 = 14
+//   Back   x = RAIL_WIDTH = 56, the rail's right edge and the workspace's
+//              left edge, which is 14 + 28 + 8 (group gap) + 6.
+// The toolbar is then as wide as the rail plus Back and Forward, so the tab
+// bar starts where Forward ends.
+const RAIL_WIDTH = 56;
+const BUTTON_SIZE = 28;
+const BUTTON_GAP = 8;
+export const WINDOWS_TOOLBAR_INSET = (RAIL_WIDTH - BUTTON_SIZE) / 2;
+export const WINDOWS_TOOLBAR_CLEARANCE =
+  RAIL_WIDTH + BUTTON_SIZE * 2 + BUTTON_GAP;
+const WINDOWS_TOGGLE_TRAILING_GAP =
+  RAIL_WIDTH - BUTTON_SIZE - BUTTON_GAP - WINDOWS_TOOLBAR_INSET;
+
+/** Windows has no traffic lights, so the toolbar reflows around the rail. */
+export function isWindowsToolbar(): boolean {
+  return window.desktopAPI?.appInfo?.os === "windows";
+}
 const LONG_PRESS_DURATION_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 8;
 const MAX_HISTORY_MENU_ITEMS = 30;
@@ -241,6 +264,28 @@ export function WindowToolbar() {
       : t(($) => $.window.back_history);
   const navButtonClassName =
     "flex size-7 items-center justify-center rounded-md text-faint-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transition-none";
+  const windows = isWindowsToolbar();
+  // Windows keeps the DOM order matching the visual order: the toggle first.
+  const sidebarToggle = (
+    <SidebarTrigger
+      className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+      onClick={
+        shell
+          ? (event) => {
+              event.preventDefault();
+              shell.toggleNav();
+            }
+          : undefined
+      }
+      style={
+        {
+          WebkitAppRegion: "no-drag",
+          marginRight: windows ? WINDOWS_TOGGLE_TRAILING_GAP : undefined,
+        } as React.CSSProperties
+      }
+    />
+  );
 
   const selectHistoryIndex = useCallback(
     (index: number) => {
@@ -258,8 +303,8 @@ export function WindowToolbar() {
       style={
         {
           WebkitAppRegion: "drag",
-          width: WINDOW_TOOLBAR_CLEARANCE,
-          paddingLeft: TRAFFIC_LIGHT_CLEARANCE,
+          width: windows ? WINDOWS_TOOLBAR_CLEARANCE : WINDOW_TOOLBAR_CLEARANCE,
+          paddingLeft: windows ? WINDOWS_TOOLBAR_INSET : TRAFFIC_LIGHT_CLEARANCE,
         } as React.CSSProperties
       }
     >
@@ -267,6 +312,7 @@ export function WindowToolbar() {
         className="flex items-center gap-2"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
+        {windows && sidebarToggle}
         <Tooltip
           // Stays shut while a history menu is open over the same button.
           open={tooltip === "back" && menu === null}
@@ -358,21 +404,8 @@ export function WindowToolbar() {
             <span className="text-muted-foreground">{t(($) => $.window.hold_for_history)}</span>
           </TooltipContent>
         </Tooltip>
-        <SidebarTrigger
-          className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-          onClick={
-            shell
-              ? (event) => {
-                  event.preventDefault();
-                  shell.toggleNav();
-                }
-              : undefined
-          }
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        />
+        {!windows && sidebarToggle}
       </div>
-
       <DropdownMenu
         open={menu !== null}
         onOpenChange={(open) => {

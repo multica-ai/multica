@@ -71,10 +71,14 @@ vi.mock("@multica/views/platform", () => ({
     value,
     children,
   }: {
-    value: { leadingInset: number } | null;
+    value: { leadingInset: number; captionOverlay?: boolean } | null;
     children: React.ReactNode;
   }) => (
-    <div data-testid="title-bar-scope" data-leading-inset={value?.leadingInset ?? ""}>
+    <div
+      data-testid="title-bar-scope"
+      data-leading-inset={value?.leadingInset ?? ""}
+      data-caption-overlay={value ? String(value.captionOverlay) : ""}
+    >
       {children}
     </div>
   ),
@@ -114,12 +118,19 @@ const context = {
   issueId: "MUL-1",
 };
 
+function stubOs(os: string) {
+  (
+    window as unknown as { desktopAPI: { appInfo: { os: string } } }
+  ).desktopAPI = { appInfo: { os } };
+}
+
 beforeEach(() => {
   state.workspaces = [];
   state.ready = false;
   state.unavailable = false;
   state.isFetching = false;
   state.refetch.mockReset();
+  stubOs("macos");
 });
 
 describe("IssueWindow", () => {
@@ -169,5 +180,48 @@ describe("IssueWindow", () => {
     expect(await screen.findByTestId("workspace-loading")).toBeInTheDocument();
     expect(screen.getByTestId("drag-strip")).toBeInTheDocument();
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+  });
+
+  // Windows draws its caption buttons at the far end of the header, so the
+  // page header has no traffic lights to inset past.
+  it("gives the Windows page header no leading inset", async () => {
+    stubOs("windows");
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    render(<IssueWindow context={context} />);
+
+    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "0");
+  });
+
+  // Only Windows draws controls over the client area, so only there does the
+  // page have to keep its header row clear of them and drop an open sidebar
+  // below that row.
+  it("marks the Windows header row as reaching the caption buttons", async () => {
+    stubOs("windows");
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    render(<IssueWindow context={context} />);
+
+    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute(
+      "data-caption-overlay",
+      "true",
+    );
+  });
+
+  it("reports no caption overlay where the window controls sit at the row's start", async () => {
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    render(<IssueWindow context={context} />);
+
+    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute(
+      "data-caption-overlay",
+      "false",
+    );
   });
 });

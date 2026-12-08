@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { captionInset, hexFromRgba, toSrgbHex } from "./use-windows-title-bar";
+import { parseTitleBarOverlayColors } from "../../../main/title-bar-overlay";
+import {
+  TRANSPARENT_OVERLAY_COLOR,
+  captionInset,
+  hexFromRgba,
+  toSrgbHex,
+} from "./use-windows-title-bar";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,9 +40,19 @@ describe("hexFromRgba", () => {
 describe("toSrgbHex", () => {
   it("returns null when no canvas can rasterize the color", () => {
     // jsdom has no canvas backend, which is exactly the environment where the
-    // renderer must leave the caption strip at its initial colors.
+    // renderer must leave the caption symbols at their initial color.
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     expect(toSrgbHex("oklch(0.155 0.005 285.823)")).toBeNull();
     expect(toSrgbHex("")).toBeNull();
+  });
+});
+
+describe("TRANSPARENT_OVERLAY_COLOR", () => {
+  it("is a fully transparent hex color the overlay accepts", () => {
+    expect(TRANSPARENT_OVERLAY_COLOR).toBe("#00000000");
+    expect(parseTitleBarOverlayColors({
+      color: TRANSPARENT_OVERLAY_COLOR,
+      symbolColor: "#ffffff",
+    })).not.toBeNull();
   });
 });

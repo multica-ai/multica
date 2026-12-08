@@ -32,6 +32,8 @@ interface BreadcrumbHeaderProps {
   actions?: ReactNode;
   /** Far-left slot; replaces the mobile sidebar trigger. See `PageHeader`. */
   leading?: ReactNode;
+  /** See `PageHeader`. */
+  reachesCaptionButtons?: boolean;
   className?: string;
 }
 
@@ -43,9 +45,13 @@ interface BreadcrumbHeaderProps {
  * The mental model is identical everywhere: the leading crumbs are the thing's
  * real containers and clicking one navigates up to it.
  */
-export function BreadcrumbHeader({ segments, leaf, actions, leading, className }: BreadcrumbHeaderProps) {
+export function BreadcrumbHeader({ segments, leaf, actions, leading, reachesCaptionButtons, className }: BreadcrumbHeaderProps) {
   return (
-    <PageHeader leading={leading} className={cn("bg-background text-body", className)}>
+    <PageHeader
+      leading={leading}
+      reachesCaptionButtons={reachesCaptionButtons}
+      className={cn("bg-background text-body", className)}
+    >
       <div className="flex flex-1 items-center gap-1.5 min-w-0">
         {segments.map((segment) => (
           <Fragment key={segment.href}>

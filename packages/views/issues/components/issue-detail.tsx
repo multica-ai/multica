@@ -210,6 +210,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
+import { useWindowTitleBar } from "../../platform/window-title-bar";
 import { READING_COLUMN } from "../../layout/reading-column";
 import { useShowInSidebar } from "../../layout/panels/show-in-sidebar";
 
@@ -1497,6 +1498,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [isMobile]);
   const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  // Windows draws its caption buttons over the client area at the window's
+  // top-right corner, which is where this page's properties sidebar starts when
+  // it is open. Only a window whose page header is the title bar has that
+  // overlay, so the sidebar drops below the header row there and the header
+  // stops reserving room for buttons that are no longer over it. Everywhere
+  // else (web, the desktop main window) nothing moves.
+  const windowTitleBar = useWindowTitleBar();
+  const sidebarBelowTitleBar =
+    !!windowTitleBar && windowTitleBar.captionOverlay === true && sidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   // An empty section the reader picked from the add row, shown until its form closes.
@@ -3877,6 +3887,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         <BreadcrumbHeader
           className="@container/issue-header"
           leading={leadingAction}
+          reachesCaptionButtons={!sidebarBelowTitleBar}
           segments={breadcrumbSegments}
           leaf={
             // The header shares its line with the actions, so a long title is
@@ -4810,6 +4821,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         id="sidebar"
         {...rightSidebarPanelMotionProps}
         data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+        data-below-title-bar={sidebarBelowTitleBar ? "true" : undefined}
         defaultSize={desktopSidebarOpen ? 320 : 0}
         minSize={260}
         maxSize={420}

@@ -53,6 +53,12 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+function stubOs(os: string) {
+  (
+    window as unknown as { desktopAPI: { appInfo: { os: string } } }
+  ).desktopAPI = { appInfo: { os } };
+}
+
 beforeEach(() => {
   historyState.canGoBack = true;
   historyState.canGoForward = true;
@@ -71,6 +77,7 @@ beforeEach(() => {
   historyState.goForward.mockReset();
   historyState.goToHistoryIndex.mockReset();
   shellState.current = { toggleNav: vi.fn() };
+  stubOs("macos");
   vi.useFakeTimers();
 });
 
@@ -199,5 +206,68 @@ describe("WindowToolbar history controls", () => {
     act(() => vi.runOnlyPendingTimers());
 
     expect(forward).toHaveFocus();
+  });
+});
+
+// Windows has no traffic lights, so the toolbar reclaims the leading inset:
+// the toggle centres on the 56px rail and Back starts at the rail's edge.
+describe("WindowToolbar on Windows", () => {
+  beforeEach(() => {
+    stubOs("windows");
+  });
+
+  it("drops the traffic-light inset and narrows to the rail plus history", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+
+    const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    // 56 rail + 28 Back + 8 gap + 28 Forward = 120, so Forward's right edge is
+    // where the tab bar picks up.
+    expect(toolbar).toHaveStyle({ paddingLeft: "14px", width: "120px" });
+  });
+
+  it("puts the sidebar toggle before Back and Forward", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+
+    expect(
+      screen.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Toggle sidebar", "Go back", "Go forward"]);
+  });
+
+  it("centres the toggle on the rail and starts Back at its edge", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+
+    // (56 - 28) / 2 = 14 puts the toggle's centre on the rail's centre line.
+    // Its 6px trailing margin plus the group's 8px gap then lands Back on 56.
+    expect(screen.getByRole("button", { name: "Toggle sidebar" })).toHaveStyle({
+      marginRight: "6px",
+    });
+    expect(
+      screen.getByRole("button", { name: "Toggle sidebar" }).parentElement,
+    ).toHaveClass("gap-2");
+  });
+
+  // jsdom drops the vendor-prefixed property from a style object, so the
+  // no-drag region is not observable here. What is: the reorder must not lift
+  // the toggle out of the no-drag group that also holds Back and Forward.
+  it("keeps the toggle inside the non-draggable button group", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+
+    const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
+    const back = screen.getByRole("button", { name: "Go back" });
+    const group = toggle.parentElement;
+
+    expect(group).not.toBe(toolbar);
+    expect(group?.contains(back)).toBe(true);
+    expect(group).toHaveClass("gap-2");
+  });
+
+  it("keeps the Back long-press history menu working after the reorder", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+    const back = screen.getByRole("button", { name: "Go back" });
+
+    fireEvent.pointerDown(back, { button: 0, clientX: 60, clientY: 20 });
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.getByText("Back history")).toBeInTheDocument();
   });
 });

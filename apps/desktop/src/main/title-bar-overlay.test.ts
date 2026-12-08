@@ -10,10 +10,18 @@ describe("windowTitleBarOptions", () => {
   it("gives Windows an overlay as tall as the window's top chrome", () => {
     expect(windowTitleBarOptions(40, "win32")).toEqual({
       titleBarStyle: "hidden",
-      titleBarOverlay: { color: "#1f1f1f", symbolColor: "#ffffff", height: 40 },
+      titleBarOverlay: { color: "#00000000", symbolColor: "#ffffff", height: 40 },
     });
     expect(windowTitleBarOptions(48, "win32")).toMatchObject({
       titleBarOverlay: { height: 48 },
+    });
+  });
+
+  it("leaves the strip behind the caption buttons transparent", () => {
+    // An opaque strip paints over whatever the app draws under the buttons,
+    // including a modal's shadow.
+    expect(windowTitleBarOptions(40, "win32").titleBarOverlay).toMatchObject({
+      color: "#00000000",
     });
   });
 
@@ -39,6 +47,12 @@ describe("parseTitleBarOverlayColors", () => {
     expect(
       parseTitleBarOverlayColors({ color: "#F5F5F4", symbolColor: "#0b0b0c" }),
     ).toEqual({ color: "#F5F5F4", symbolColor: "#0b0b0c" });
+  });
+
+  it("accepts a transparent strip color", () => {
+    expect(
+      parseTitleBarOverlayColors({ color: "#00000000", symbolColor: "#ffffff" }),
+    ).toEqual({ color: "#00000000", symbolColor: "#ffffff" });
   });
 
   it("rejects anything Electron's setTitleBarOverlay would not take", () => {

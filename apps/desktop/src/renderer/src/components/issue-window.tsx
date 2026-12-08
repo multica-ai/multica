@@ -22,7 +22,7 @@ import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
 import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
-import { TRAFFIC_LIGHT_CLEARANCE } from "./window-toolbar";
+import { TRAFFIC_LIGHT_CLEARANCE, isWindowsToolbar } from "./window-toolbar";
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -96,7 +96,19 @@ function IssueWindowRoute() {
   );
 }
 
-const ISSUE_WINDOW_TITLE_BAR = { leadingInset: TRAFFIC_LIGHT_CLEARANCE };
+// macOS parks the traffic lights at the start of the header, so the page
+// header insets past them. Windows draws its caption buttons at the far end
+// of the row instead, so nothing needs the leading space. Read per render
+// rather than once at module load, so the inset follows the platform signal.
+function issueWindowTitleBar() {
+  const windows = isWindowsToolbar();
+  return {
+    leadingInset: windows ? 0 : TRAFFIC_LIGHT_CLEARANCE,
+    // Only Windows draws controls over the client area, so only there does the
+    // page have to keep its header row clear of them.
+    captionOverlay: windows,
+  };
+}
 
 // The issue page's 48px header is the title bar: trafficLightPosition centres
 // the lights on it, so stacking a separate drag strip above it would leave
@@ -114,7 +126,7 @@ function IssueWindowFrame({
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
       {!pageOwnsTitleBar && <DragStrip />}
-      <WindowTitleBarProvider value={pageOwnsTitleBar ? ISSUE_WINDOW_TITLE_BAR : null}>
+      <WindowTitleBarProvider value={pageOwnsTitleBar ? issueWindowTitleBar() : null}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
     </div>

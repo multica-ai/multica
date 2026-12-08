@@ -13,6 +13,13 @@ import { createContext, useContext, type CSSProperties, type ReactNode } from "r
  */
 export interface WindowTitleBar {
   leadingInset: number;
+  /**
+   * Windows draws its min/max/close buttons over the client area at the end of
+   * the row, so a row that reaches the window's top-right corner has to keep
+   * clear of them. A page whose row stops short of that corner (a panel sits
+   * beside it) overrides this to `false` for as long as that holds.
+   */
+  captionOverlay?: boolean;
 }
 
 const WindowTitleBarContext = createContext<WindowTitleBar | null>(null);
@@ -42,12 +49,25 @@ export function useWindowTitleBar(): WindowTitleBar | null {
 export const WINDOW_TITLE_BAR_CLASS =
   "[&_:is(a,button,input,textarea,select,[role=button],[contenteditable=true])]:[-webkit-app-region:no-drag]";
 
+/**
+ * Room between the end of a title-bar row and the caption buttons Windows
+ * draws over it, so the row's last control never sits flush against them.
+ * The step is the spacing token the issue page already uses between its own
+ * header zones.
+ */
+export const CAPTION_BUTTON_GAP_PX = 8;
+
 export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
   return {
     WebkitAppRegion: "drag",
     paddingLeft: titleBar.leadingInset,
-    // Windows draws its caption buttons over the client area at the end of the
-    // row; the inset is 0 everywhere the overlay is not in use.
-    paddingRight: "var(--win-caption-inset, 0px)",
+    ...(titleBar.captionOverlay === false
+      ? {}
+      : // Windows draws its caption buttons over the client area at the end of
+        // the row; the inset is 0 everywhere the overlay is not in use.
+        {
+          paddingRight:
+            "calc(var(--win-caption-inset, 0px) + var(--win-caption-gap, 0px))",
+        }),
   } as CSSProperties;
 }

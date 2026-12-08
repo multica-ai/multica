@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { CAPTION_BUTTON_GAP_PX } from "@multica/views/platform";
 
 /**
  * Windows draws its min/max/close buttons over the client area, so the top row
@@ -16,6 +17,14 @@ export function captionInset(
   return Math.max(0, Math.round(innerWidth - (rect.x + rect.width)));
 }
 
+/**
+ * The strip behind the caption buttons. Electron's `titleBarOverlay.color`
+ * accepts `#rrggbbaa`, so this stays fully transparent and the app's own
+ * surface shows through; an opaque strip would cover a modal's shadow and any
+ * page that paints its own backdrop under the buttons.
+ */
+export const TRANSPARENT_OVERLAY_COLOR = "#00000000";
+
 /** sRGB bytes as `#rrggbb`. Null for a read that painted nothing at all. */
 export function hexFromRgba(r: number, g: number, b: number, a: number): string | null {
   if (a === 0) return null;
@@ -26,8 +35,9 @@ export function hexFromRgba(r: number, g: number, b: number, a: number): string 
 /**
  * Any CSS color to `#rrggbb`. Goes through a 1x1 canvas because Chromium
  * serializes the app's `oklch()` tokens as `oklch(...)`, which a hex parser
- * cannot read; the canvas rasterizes them into sRGB bytes. Windows takes no
- * alpha for the overlay, so a translucent token lands on the canvas's black.
+ * cannot read; the canvas rasterizes them into sRGB bytes. Used for the
+ * caption symbols, which take no alpha, so a translucent token lands on the
+ * canvas's black.
  */
 export function toSrgbHex(color: string): string | null {
   if (!color) return null;
@@ -80,18 +90,22 @@ export function useWindowsTitleBar(): void {
         "--win-caption-inset",
         `${captionInset(overlay?.getTitlebarAreaRect() ?? null, window.innerWidth)}px`,
       );
+      // Room between the end of the title-bar row and the buttons, so the row's
+      // last control does not sit flush against them.
+      root.style.setProperty("--win-caption-gap", `${CAPTION_BUTTON_GAP_PX}px`);
     };
 
     let sent: string | null = null;
     let scheduled = false;
+    // The strip behind the buttons stays transparent, so nothing the app
+    // draws under it — a modal's shadow, a page's own backdrop — gets
+    // painted over. Only the symbols take the theme's foreground.
     const syncColors = () => {
-      const color = resolveColorToken("--app-shell");
       const symbolColor = resolveColorToken("--foreground");
-      if (!color || !symbolColor) return;
-      const next = `${color} ${symbolColor}`;
-      if (next === sent) return;
-      sent = next;
-      window.desktopAPI.setTitleBarOverlay(color, symbolColor);
+      if (!symbolColor) return;
+      if (symbolColor === sent) return;
+      sent = symbolColor;
+      window.desktopAPI.setTitleBarOverlay(TRANSPARENT_OVERLAY_COLOR, symbolColor);
     };
     // AppearanceSync rewrites <html> attributes and its theme stylesheets in
     // <head>, so one observer over both covers mode and theme changes. A
@@ -119,6 +133,7 @@ export function useWindowsTitleBar(): void {
       overlay?.removeEventListener("geometrychange", syncInset);
       window.removeEventListener("resize", syncInset);
       root.style.removeProperty("--win-caption-inset");
+      root.style.removeProperty("--win-caption-gap");
     };
   }, []);
 }

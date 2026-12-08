@@ -10,14 +10,17 @@ export interface TitleBarOverlayColors {
   symbolColor: string;
 }
 
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+/** `#rrggbb`, or `#rrggbbaa` for a transparent strip behind the symbols. */
+const HEX_COLOR = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /**
- * Painted until the renderer reports the resolved theme, which it does on its
- * first paint. Deliberately neutral: no theme is in play before then.
+ * The caption buttons' background is transparent: an opaque strip behind them
+ * paints over whatever the app draws under it, including a modal's shadow or a
+ * page with its own backdrop. Only the symbols take a color, and they follow
+ * the theme.
  */
 export const INITIAL_TITLE_BAR_OVERLAY: TitleBarOverlayColors = {
-  color: "#1f1f1f",
+  color: "#00000000",
   symbolColor: "#ffffff",
 };
 
@@ -46,7 +49,7 @@ export function windowTitleBarOptions(
   };
 }
 
-/** The renderer payload, or null when it is not a pair of `#rrggbb` colors. */
+/** The renderer payload, or null when it is not a pair of hex colors. */
 export function parseTitleBarOverlayColors(value: unknown): TitleBarOverlayColors | null {
   if (!value || typeof value !== "object") return null;
   const { color, symbolColor } = value as Record<string, unknown>;

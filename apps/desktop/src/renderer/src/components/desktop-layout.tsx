@@ -46,7 +46,12 @@ import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
-import { WindowToolbar, WINDOW_TOOLBAR_CLEARANCE } from "./window-toolbar";
+import {
+  WindowToolbar,
+  WINDOW_TOOLBAR_CLEARANCE,
+  WINDOWS_TOOLBAR_CLEARANCE,
+  isWindowsToolbar,
+} from "./window-toolbar";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
 const RAIL_WIDTH = 56;
@@ -76,8 +81,11 @@ function useNativeNavigationGestures() {
 // its width.
 function MainTopBar({ railMounted }: { railMounted: boolean }) {
   const { isCompact } = useSidebar();
-  const toolbarClearance =
-    railMounted && !isCompact
+  // Windows parks the whole toolbar over the rail, so the tabs start where
+  // Forward ends whether or not the rail is there.
+  const toolbarClearance = isWindowsToolbar()
+    ? WINDOWS_TOOLBAR_CLEARANCE - RAIL_WIDTH
+    : railMounted && !isCompact
       ? WINDOW_TOOLBAR_CLEARANCE - RAIL_WIDTH
       : WINDOW_TOOLBAR_CLEARANCE;
 
