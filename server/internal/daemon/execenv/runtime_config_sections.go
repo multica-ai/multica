@@ -654,10 +654,11 @@ func writeWorkflowChat(b *strings.Builder) {
 
 // writeWorkflowDocComment emits the stable rules of a doc discussion run
 // (MUL-9933). The doc, the discussion and the reply command change per turn
-// and travel in the per-turn user message.
+// and travel in the per-turn user message, together with the steps that read
+// the doc and the discussion (they carry the IDs); this section does not
+// repeat those steps.
 func writeWorkflowDocComment(b *strings.Builder) {
 	b.WriteString("**You were asked for in a discussion on a Multica doc.** There is no Multica issue for this run; the per-turn user message names the doc, the discussion and the comment to answer.\n\n")
-	b.WriteString("- Read the doc and the whole discussion before answering.\n")
 	b.WriteString("- You may change the doc when the discussion asks for it or it is clearly the best answer; every change is kept in the doc's history.\n")
 	b.WriteString("- You can only reply in the discussion that asked for you. Starting a discussion, resolving one and deleting comments are left to people.\n")
 	b.WriteString("- If the task requires code, use `multica repo checkout <url>` to get it first.\n\n")
