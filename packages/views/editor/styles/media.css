@@ -27,7 +27,8 @@
   max-width: min(100%, 640px);
 }
 
-.rich-text-editor .image-figure[data-sized] {
+/* A user-resized figure keeps its chosen width (rule below). */
+.rich-text-editor .image-figure[data-sized]:not([data-display-sized]) {
   max-width: min(100%, 640px, 400px * var(--image-aspect));
 }
 
