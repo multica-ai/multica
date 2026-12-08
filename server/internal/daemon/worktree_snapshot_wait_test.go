@@ -27,11 +27,6 @@ func TestRunTask_WorktreeSnapshotWaitDoesNotHitPrepareTimeout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
 	}
-	repo := createDaemonTestRepo(t)
-	realRepo, err := filepath.EvalSymlinks(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
 	fakeBin := filepath.Join(t.TempDir(), "claude")
 	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 IFS= read -r _
@@ -40,17 +35,28 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 `))
 
 	for budget := minWorktreeWaitTestBudget; ; budget *= 2 {
-		if runWorktreeSnapshotWaitPastDeadlineAttempt(t, repo, realRepo, fakeBin, budget) {
+		if runWorktreeSnapshotWaitPastDeadlineAttempt(t, fakeBin, budget) {
 			return
 		}
 		if budget >= maxWorktreeWaitTestBudget {
-			t.Fatalf("worktree task never reached waiting_local_directory even with %s prepare budget", budget)
+			t.Fatalf("worktree task never completed a parked wait within a %s prepare budget", budget)
 		}
 	}
 }
 
-func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, repo, realRepo, fakeBin string, budget time.Duration) bool {
+// runWorktreeSnapshotWaitPastDeadlineAttempt returns false when the prepare
+// budget was too small for this machine (either before the task parked or
+// during the fresh prepare window after it resumed) so the caller can retry
+// with a larger budget. Each attempt uses its own repository because a
+// timed-out resume can leave worktree state behind in the user's repo.
+func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, fakeBin string, budget time.Duration) bool {
 	t.Helper()
+
+	repo := createDaemonTestRepo(t)
+	realRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const leaseRefresh = 25 * time.Millisecond
 	waiting := make(chan struct{})
@@ -142,9 +148,11 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, repo, realRepo, fa
 	done := make(chan runOutcome, 1)
 	startedAt := time.Now()
 	go func() {
-		defer slotLease.release()
 		ctx := withTaskSlotLease(context.Background(), slotLease)
 		res, runErr := d.runTask(ctx, task, "claude", slotLease.index, logger)
+		// Return the slot before signalling done so the receiver's slot-count
+		// assertions happen after the release (send/receive is the sync point).
+		slotLease.release()
 		done <- runOutcome{res: res, err: runErr}
 	}()
 
@@ -208,6 +216,11 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, repo, realRepo, fa
 
 	select {
 	case out := <-done:
+		if errors.Is(out.err, errTaskPrepareTimeout) {
+			// The fresh prepare budget after resuming was too small under
+			// load; the parked wait itself already behaved correctly.
+			return false
+		}
 		if out.err != nil {
 			t.Fatalf("worktree task failed after in_place holder released: %v (isTimeout=%v)", out.err, errors.Is(out.err, errTaskPrepareTimeout))
 		}
@@ -340,8 +353,9 @@ func runWorktreeSnapshotWaitCancelAttempt(t *testing.T, repo, realRepo, fakeBin 
 	done := make(chan error, 1)
 	startedAt := time.Now()
 	go func() {
-		defer slotLease.release()
 		_, runErr := d.runTask(withTaskSlotLease(ctx, slotLease), task, "claude", slotLease.index, logger)
+		// Return the slot before signalling done; see the past-deadline test.
+		slotLease.release()
 		done <- runErr
 	}()
 
