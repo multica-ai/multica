@@ -102,15 +102,29 @@ export function moveBlock(editor: Editor, direction: -1 | 1): boolean {
   if (selection instanceof NodeSelection) {
     tr.setSelection(NodeSelection.create(tr.doc, selection.from + selectionDelta));
   } else {
-    const nextAnchor = Math.max(
-      1,
-      Math.min(tr.doc.content.size, selection.anchor + selectionDelta),
-    );
-    const nextHead = Math.max(
-      1,
-      Math.min(tr.doc.content.size, selection.head + selectionDelta),
-    );
-    tr.setSelection(TextSelection.create(tr.doc, nextAnchor, nextHead));
+    const movedBlockStart = movable.pos + selectionDelta;
+    const movedBlockEnd = movedBlockStart + currentNode.nodeSize;
+    const spansOtherBlocks =
+      selection.from < movable.pos || selection.to > movable.pos + currentNode.nodeSize;
+    if (spansOtherBlocks) {
+      // Collapse multi-block selections into the moved block so head never
+      // lands inside an unrelated sibling block after the swap.
+      const collapsed = Math.max(
+        movedBlockStart + 1,
+        Math.min(movedBlockEnd - 1, selection.anchor + selectionDelta),
+      );
+      tr.setSelection(TextSelection.near(tr.doc.resolve(collapsed)));
+    } else {
+      const nextAnchor = Math.max(
+        1,
+        Math.min(tr.doc.content.size, selection.anchor + selectionDelta),
+      );
+      const nextHead = Math.max(
+        1,
+        Math.min(tr.doc.content.size, selection.head + selectionDelta),
+      );
+      tr.setSelection(TextSelection.create(tr.doc, nextAnchor, nextHead));
+    }
   }
 
   view.dispatch(tr.scrollIntoView());

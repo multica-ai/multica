@@ -741,6 +741,14 @@ function ImageAttachmentView({
   const [dragState, setDragState] = useState<{ width: number; pct: number } | null>(null);
   const [captionDraft, setCaptionDraft] = useState(caption ?? "");
   const [captionFocused, setCaptionFocused] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!captionFocused) setCaptionDraft(caption ?? "");
@@ -751,18 +759,32 @@ function ImageAttachmentView({
     if (!canResize || !figureRef.current) return;
     event.preventDefault();
     event.stopPropagation();
+    resizeCleanupRef.current?.();
     const handle = event.currentTarget;
     handle.setPointerCapture?.(event.pointerId);
     const startX = event.clientX;
     const figureRect = figureRef.current.getBoundingClientRect();
     const startWidth = figureRect.width;
+    const initialWidth = Math.round(startWidth);
     const parentWidth =
       figureRef.current.parentElement?.getBoundingClientRect().width || startWidth;
     const maxWidth = Math.max(IMAGE_MIN_WIDTH, Math.round(parentWidth));
-    let latestWidth = Math.round(startWidth);
+    let latestWidth = initialWidth;
+    let moved = false;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+    };
 
     const onMove = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
       // Figures are centered inside `.image-node`, so pulling one edge grows
       // both sides equally (2× delta keeps the edge pinned under the cursor).
       const signed = side === "right" ? dx * 2 : -dx * 2;
@@ -773,17 +795,23 @@ function ImageAttachmentView({
       setDragState({ width: latestWidth, pct });
     };
 
-    const finish = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
+    const onPointerUp = () => {
+      cleanup();
       setDragState(null);
-      onResize?.(latestWidth);
+      if (moved && latestWidth !== initialWidth) {
+        onResize?.(latestWidth);
+      }
     };
 
+    const onPointerCancel = () => {
+      cleanup();
+      setDragState(null);
+    };
+
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
   };
 
   const activeWidth = dragState?.width ?? displayWidth;
@@ -944,6 +972,10 @@ function ImageAttachmentView({
             className="image-caption-input"
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
+            onPaste={(event) => event.stopPropagation()}
+            onCopy={(event) => event.stopPropagation()}
+            onCut={(event) => event.stopPropagation()}
+            onDrop={(event) => event.stopPropagation()}
             onFocus={() => setCaptionFocused(true)}
             onChange={(event) => setCaptionDraft(event.target.value)}
             onBlur={() => {

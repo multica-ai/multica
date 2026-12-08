@@ -94,7 +94,7 @@ describe("Callout Markdown codec & behavior", () => {
     expect(editor.getMarkdown().trim()).toBe(md);
   });
 
-  it("renders GFM alerts as Option A callouts in ReadonlyContent and strips scripts", () => {
+  it("renders GFM alerts as soft-tinted callouts in ReadonlyContent and strips scripts", () => {
     const md = "> [!WARNING]\n> Careful with **migrations**.\n>\n> <script>alert(1)</script>";
     const { container } = render(<ReadonlyContent content={md} />);
     const callout = container.querySelector('[data-type="callout"]');
@@ -102,6 +102,17 @@ describe("Callout Markdown codec & behavior", () => {
     expect(callout?.getAttribute("data-tone")).toBe("warning");
     expect(callout?.textContent).toContain("Careful with migrations.");
     expect(container.querySelector("script")).toBeNull();
+  });
+
+  it("keeps inline alert markers (> [!NOTE] text) as plain blockquotes in both editor and ReadonlyContent", () => {
+    for (const md of ["> [!NOTE] inline text", "> [!NOTE]foo"]) {
+      const editor = createTestEditor(md);
+      expect(editor.getJSON().content?.[0]?.type).toBe("blockquote");
+
+      const { container } = render(<ReadonlyContent content={md} />);
+      expect(container.querySelector('[data-type="callout"]')).toBeNull();
+      expect(container.querySelector("blockquote")).not.toBeNull();
+    }
   });
 });
 
@@ -169,7 +180,7 @@ describe("Toggle Markdown codec & behavior", () => {
     expect(doc.content?.[0]?.type).toBe("toggle");
   });
 
-  it("renders <details>/<summary> with Option A disclosure markup in ReadonlyContent", () => {
+  it("renders <details>/<summary> with frameless disclosure markup in ReadonlyContent", () => {
     const md = "<details>\n<summary>Inspect logs</summary>\n\nLine one\n\n</details>";
     const { container } = render(<ReadonlyContent content={md} />);
     const details = container.querySelector("details.toggle-readonly");
@@ -191,5 +202,75 @@ describe("Toggle Markdown codec & behavior", () => {
     expect(editor.getJSON().content?.[0]?.type).toBe("paragraph");
     expect(editor.getText()).toContain("Summary title");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("places caret inside toggleSummary and aligns open meta when inserted in non-empty paragraphs or nested containers", () => {
+    // 1. Non-empty paragraph insertion
+    const editor = createTestEditor("Intro text");
+    editor.commands.focus("end");
+    let openMeta: unknown = null;
+    editor.on("transaction", ({ transaction }) => {
+      const meta = transaction.getMeta("multica:toggleOpenPos");
+      if (meta !== undefined) openMeta = meta;
+    });
+    editor.commands.insertToggle();
+
+    expect(editor.state.selection.$from.parent.type.name).toBe("toggleSummary");
+    let actualTogglePos: number | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "toggle") {
+        actualTogglePos = pos;
+        return false;
+      }
+      return true;
+    });
+    expect(actualTogglePos).not.toBeNull();
+    expect(openMeta).toBe(actualTogglePos);
+
+    // 2. Empty paragraph inside a callout should be replaced in place without stray empty paragraphs
+    const nested = createTestEditor();
+    nested.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "callout",
+          attrs: { tone: "note" },
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "First line" }] },
+            { type: "paragraph" },
+          ],
+        },
+      ],
+    });
+    // Place caret inside the empty second paragraph inside the callout
+    let emptyParaPos = 0;
+    nested.state.doc.descendants((node, pos) => {
+      if (emptyParaPos !== 0) return false;
+      if (node.type.name === "paragraph" && node.content.size === 0) {
+        emptyParaPos = pos + 1;
+        return false;
+      }
+      return true;
+    });
+    nested.commands.setTextSelection(emptyParaPos);
+    let nestedOpenMeta: unknown = null;
+    nested.on("transaction", ({ transaction }) => {
+      const meta = transaction.getMeta("multica:toggleOpenPos");
+      if (meta !== undefined) nestedOpenMeta = meta;
+    });
+    nested.commands.insertToggle();
+
+    const calloutChildren = nested.getJSON().content?.[0]?.content ?? [];
+    expect(calloutChildren.map((n) => n.type)).toEqual(["paragraph", "toggle"]);
+    expect(nested.state.selection.$from.parent.type.name).toBe("toggleSummary");
+    let nestedTogglePos: number | null = null;
+    nested.state.doc.descendants((node, pos) => {
+      if (node.type.name === "toggle") {
+        nestedTogglePos = pos;
+        return false;
+      }
+      return true;
+    });
+    expect(nestedOpenMeta).toBe(nestedTogglePos);
   });
 });

@@ -10,7 +10,7 @@ interface MdastNode {
   };
 }
 
-const ALERT_MARKER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*(?:\n|$))?/i;
+const ALERT_MARKER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)/i;
 
 function visit(node: MdastNode): void {
   if (!node.children) return;

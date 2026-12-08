@@ -651,7 +651,7 @@
 
 /* ==========================================================================
  * Callout blocks (GFM Alerts: > [!NOTE], [!IMPORTANT], [!TIP], [!WARNING], [!CAUTION])
- * Option A — Soft tinted capsule, zero heavy left rail, zero forced header row.
+ * Soft tinted surface without a heavy left rail or forced uppercase header.
  * Uses color-mix(in srgb, ..., transparent) so hues never shift against white/black.
  * ========================================================================== */
 .rich-text-editor [data-node-view-wrapper].callout-node,
@@ -781,7 +781,7 @@
 
 /* ==========================================================================
  * Toggle blocks (<details> / <summary>)
- * Option A — Frameless disclosure with rotating chevron & 1px left guide line.
+ * Frameless disclosure with rotating chevron & 1px left guide line.
  * ========================================================================== */
 .rich-text-editor [data-node-view-wrapper].toggle-node {
   display: block;

@@ -341,7 +341,7 @@ export function BlockHandle({
                     <DropdownMenuLabel>{t(($) => $.block_handle.turn_into)}</DropdownMenuLabel>
                     {/* A submenu would be closed as a "sibling" of this anchored,
                         trigger-less menu, so the block types sit inline as icons. */}
-                    <div className="grid grid-cols-5 gap-0.5 px-1 pb-1">
+                    <div className="grid grid-cols-6 gap-0.5 px-1 pb-1">
                       {TEXT_BLOCK_KINDS.map((kind) => {
                         const Icon = KIND_ICONS.get(kind);
                         const label = t(($) => $.block_menu.blocks[kind]);

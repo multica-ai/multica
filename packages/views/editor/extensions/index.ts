@@ -93,7 +93,14 @@ const LinkExtension = Link.extend({ inclusive: false }).configure({
 
 export const ImageExtension = ImageSchema.extend({
   addNodeView() {
-    return ReactNodeViewRenderer(ImageView);
+    return ReactNodeViewRenderer(ImageView, {
+      // Keep native input events (paste, copy, cut, drop, text selection)
+      // inside the inline caption field so ProseMirror / markdownPaste never
+      // intercepts a paste and replaces the selected image node.
+      stopEvent: ({ event }) =>
+        event.target instanceof Element &&
+        event.target.closest(".image-caption-wrap, input, textarea") !== null,
+    });
   },
 });
 

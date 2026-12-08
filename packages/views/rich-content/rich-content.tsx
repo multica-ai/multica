@@ -569,7 +569,7 @@ const COMPONENTS: Partial<Components> = {
     return <div {...props}>{children}</div>;
   },
 
-  // Toggle (<details> / <summary>) — mirrors the editor's Option A disclosure.
+  // Toggle (<details> / <summary>) — mirrors the editor's frameless disclosure.
   details: RichDetails,
   summary: RichSummary,
 

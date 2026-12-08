@@ -175,17 +175,45 @@ export const ToggleExtension = ToggleSchema.extend({
           ]);
           if (!dispatch) return true;
           const { $from } = state.selection;
-          // If the current block is an empty paragraph, replace it directly so
-          // inserting via `/` does not leave a blank line above the toggle.
+          const parentDepth = $from.depth - 1;
+          // If the current block is an empty paragraph whose parent accepts a
+          // toggle (top-level doc, callout, or nested toggleContent), replace
+          // it in place so inserting via `/` leaves no stray blank line.
           const replaceEmptyParagraph =
-            $from.parent.type === paragraph && $from.parent.content.size === 0 && $from.depth === 1;
-          const insertPos = replaceEmptyParagraph ? $from.before() : state.selection.from;
-          const tr = replaceEmptyParagraph
-            ? state.tr.replaceWith($from.before(), $from.after(), node)
-            : state.tr.replaceSelectionWith(node);
-          // Place caret inside toggleSummary (`insertPos + 2`).
-          tr.setSelection(TextSelection.create(tr.doc, insertPos + 2));
-          tr.setMeta(TOGGLE_OPEN_META, insertPos);
+            $from.depth >= 1 &&
+            $from.parent.type === paragraph &&
+            $from.parent.content.size === 0 &&
+            $from
+              .node(parentDepth)
+              .canReplaceWith($from.index(parentDepth), $from.index(parentDepth) + 1, toggle);
+
+          let tr;
+          let togglePos: number;
+          if (replaceEmptyParagraph) {
+            togglePos = $from.before();
+            tr = state.tr.replaceWith(togglePos, $from.after(), node);
+          } else {
+            const origFrom = state.selection.from;
+            tr = state.tr.replaceSelectionWith(node);
+            // Locate the actual inserted toggle node in the resulting doc:
+            // splitting a non-empty paragraph places it after the closed block.
+            let foundPos: number | null = null;
+            const searchFrom = Math.max(0, origFrom - 1);
+            const searchTo = Math.min(tr.doc.content.size, origFrom + node.nodeSize + 2);
+            tr.doc.nodesBetween(searchFrom, searchTo, (child, pos) => {
+              if (foundPos !== null) return false;
+              if (child.type === toggle && pos >= origFrom - 1) {
+                foundPos = pos;
+                return false;
+              }
+              return true;
+            });
+            togglePos = foundPos ?? origFrom;
+          }
+
+          // Place caret inside toggleSummary (`togglePos + 2`).
+          tr.setSelection(TextSelection.near(tr.doc.resolve(togglePos + 2)));
+          tr.setMeta(TOGGLE_OPEN_META, togglePos);
           dispatch(tr.scrollIntoView());
           return true;
         },

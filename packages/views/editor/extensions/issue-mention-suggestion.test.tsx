@@ -174,4 +174,31 @@ describe("# issue quick mention", () => {
       expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
     });
   });
+
+  it("does not trigger inside code blocks or inline code marks", async () => {
+    const ed = await mountEditor();
+
+    // Code block (e.g. Python/Bash comment `# todo`)
+    ed.commands.setContent("```python\n\n```", { contentType: "markdown" });
+    ed.commands.focus("start");
+    typeIntoEditor(ed, "#todo");
+    expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
+    expect(ed.getMarkdown()).toContain("#todo");
+
+    // Inline code mark
+    ed.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "flag ", marks: [{ type: "code" }] },
+          ],
+        },
+      ],
+    });
+    ed.commands.focus("end");
+    typeIntoEditor(ed, "#10797");
+    expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
+  });
 });

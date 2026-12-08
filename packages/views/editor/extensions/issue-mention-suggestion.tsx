@@ -231,6 +231,18 @@ export function createIssueHashMentionSuggestion(
     // to Tiptap's Heading 1 input rule instead of keeping the picker open.
     allowSpaces: false,
     allowedPrefixes: null,
+    allow: ({ state, range }) => {
+      const $from = state.doc.resolve(range.from);
+      const mentionType = state.schema.nodes.mention;
+      if (!mentionType || !$from.parent.type.contentMatch.matchType(mentionType)) {
+        return false;
+      }
+      const codeMark = state.schema.marks.code;
+      if (codeMark && $from.marks().some((mark) => mark.type === codeMark)) {
+        return false;
+      }
+      return true;
+    },
     shouldShow: ({ editor, range, transaction }) => {
       if (!isTriggerArmedAt(editor, range.from)) return false;
       if (!isHashBoundary(transaction.doc, range.from)) return false;

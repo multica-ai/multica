@@ -227,8 +227,6 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
     if (pickerOpen) {
       // Focus the search input on open without fighting ProseMirror's selection.
       requestAnimationFrame(() => inputRef.current?.focus());
-    } else {
-      setSearch("");
     }
   }, [pickerOpen]);
 
@@ -260,7 +258,13 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
         )}
       >
         {editor.isEditable ? (
-          <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+          <Popover
+            open={pickerOpen}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setSearch("");
+              setPickerOpen(nextOpen);
+            }}
+          >
             <PopoverTrigger
               render={
                 <button
