@@ -437,7 +437,23 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `config` | 現在の CLI プロファイルのローカル設定を表示・編集 |
 | `update`、`version` | CLI の更新とバージョンの表示 |
 
-`multica chat` が読み取るのは、**エージェントが現在処理している外部チャットセッション**です。主にチャット統合の中のエージェントが使うもので、任意のワークスペースの会話を閲覧するための汎用コマンドではありません。
+現在のワークスペースで自分とエージェントのチャットを管理するには、`multica chat session` と `multica chat message` を使います。結果は JSON で返ります。以前のメッセージを読むには、前のページの `next_cursor` オブジェクトを JSON として `--before` に渡します。送信を再試行するときは、同じ本文と同じ `--idempotency-key` の UUID を使います。サーバーはセッションの所有者とエージェントへのアクセス権を確認します。`chat history` と `chat thread` はエージェントが現在処理している外部チャネルを読み取ります。
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+チャットをアーカイブすると読み取り専用になります。`session list --archived` で一覧を表示し、`session unarchive` で復元できます。アーカイブするとチャットのウェイクアップは終了し、外部チャネルとの接続は解除されます。アーカイブ済みのチャットを完全に削除するには、`session delete <session-id> --dry-run` で対象を確認してから、`--dry-run` を外して実行し、削除を確定します。`--yes` で確認を省略できます。削除するとメッセージが消去され、進行中の実行がキャンセルされます。
+
+複数のセッション ID を渡すと一括でアーカイブできます。`--dry-run` で対象の ID をローカルで確認できます。各 ID は入力順に一度だけ処理され、結果は各セッションまたはエラーを含む JSON 配列で返ります。失敗があっても残りを処理し、最後にゼロ以外の終了コードを返します。
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
 
 ## ID と出力形式
 
@@ -566,6 +582,9 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `member list/add/set-role/remove` | スクワッドのメンバーを管理 | |
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
 | `chat` | `history`、`thread [id]` | エージェントが現在処理している外部チャットセッションを読み取り | `--limit`、`--before` |
+| | `session list/get/create` | 自分のチャットセッションの一覧表示、詳細表示、作成 | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | セッションのアーカイブ、復元、完全削除 | `--dry-run`, `--yes` |
+| | `message list/send` | メッセージのページ単位の取得と送信 | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
 | | `count` | このワークスペースと所属する各ワークスペースの未読件数。エージェントの実行では自身のワークスペースのみ | `--output` |

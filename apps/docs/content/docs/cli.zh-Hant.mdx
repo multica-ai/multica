@@ -428,7 +428,23 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `config` | 檢視或修改當前 CLI profile 的本地配置 |
 | `update`、`version` | 更新 CLI 或檢視版本 |
 
-`multica chat` 讀取的是**AI 代理當前正在處理的外部聊天會話**，主要供聊天整合中的 AI 代理使用，不能用來瀏覽任意工作區對話。
+使用 `multica chat session` 和 `multica chat message` 管理目前工作區內自己與 AI 代理的聊天，結果以 JSON 傳回。讀取更早的訊息時，將上一頁的 `next_cursor` 物件以 JSON 格式傳給 `--before`。重試傳送時，請使用相同的訊息內容及相同的 `--idempotency-key` UUID。伺服器會檢查會話擁有權和 AI 代理存取權限。`chat history` 和 `chat thread` 用於讀取 AI 代理目前正在處理的外部聊天頻道。
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+歸檔後會話會變為唯讀。使用 `session list --archived` 尋找，再用 `session unarchive` 還原。歸檔會結束聊天喚醒並中斷外部頻道綁定。若要永久刪除已歸檔的會話，先用 `session delete <session-id> --dry-run` 預覽，移除 `--dry-run` 後執行並確認。可用 `--yes` 跳過確認。刪除會移除聊天訊息並取消尚未結束的執行。
+
+一次可歸檔多個會話，加上 `--dry-run` 可在本機預覽 ID。命令依輸入順序處理，每個 ID 只歸檔一次。批次結果為 JSON 陣列，每項包含對應的會話或錯誤。若部分請求失敗，仍會處理其餘會話，最後以非零狀態碼結束。
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
 
 ## ID 和輸出格式
 
@@ -557,6 +573,9 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `member list/add/set-role/remove` | 管理小隊成員 | |
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
 | `chat` | `history`、`thread [id]` | 讀取 AI 代理當前正在處理的外部聊天會話 | `--limit`、`--before` |
+| | `session list/get/create` | 列出、檢視或建立自己的聊天會話 | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | 歸檔、還原或永久刪除會話 | `--dry-run`, `--yes` |
+| | `message list/send` | 分頁讀取或傳送訊息 | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |

@@ -437,7 +437,23 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
 | `update`, `version` | Atualizar a CLI ou imprimir a versão |
 
-`multica chat` lê **a sessão de chat externa que um agente está atendendo no momento**; destina-se principalmente a agentes em integrações de chat, não sendo um comando geral para navegar por conversas arbitrárias do espaço de trabalho.
+Use `multica chat session` e `multica chat message` para gerenciar suas conversas com agentes no espaço de trabalho atual. Os resultados são retornados em JSON. Para ler mensagens mais antigas, passe o objeto JSON `next_cursor` da página anterior para `--before`. Ao repetir um envio, use o mesmo conteúdo e o mesmo UUID em `--idempotency-key`. O servidor verifica se a sessão é sua e se você tem acesso ao agente. Os comandos `chat history` e `chat thread` leem o canal externo que o agente está atendendo.
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+Ao arquivar uma conversa, ela fica disponível somente para leitura. Use `session list --archived` para encontrá-la e `session unarchive` para restaurá-la. O arquivamento encerra os despertares da conversa e desconecta os canais externos. Para excluir uma conversa arquivada permanentemente, confira o alvo com `session delete <session-id> --dry-run`, depois execute sem `--dry-run` e confirme. Use `--yes` para pular a confirmação. A exclusão remove as mensagens e cancela as execuções em andamento.
+
+Passe vários IDs de sessão para arquivá-los em um único comando. Use `--dry-run` para conferir os IDs localmente. Cada ID distinto é processado uma vez, na ordem informada. O resultado é um array JSON com a sessão ou o erro de cada ID. Se alguma solicitação falhar, o comando processa as demais e termina com um código de saída diferente de zero.
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
 
 ## IDs e formatos de saída
 
@@ -574,6 +590,9 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `member list/add/set-role/remove` | Gerenciar membros do squad | |
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
 | `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
+| | `session list/get/create` | Listar, consultar ou criar suas sessões de chat | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | Arquivar, restaurar ou excluir uma sessão permanentemente | `--dry-run`, `--yes` |
+| | `message list/send` | Ler mensagens por página ou enviar uma mensagem | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
 | | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |
