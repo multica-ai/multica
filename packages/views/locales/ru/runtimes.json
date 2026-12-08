@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Среды выполнения",
-    "connect_remote": "Добавить машину",
     "scope_mine": "Мои",
     "scope_all": "Все",
     "live": "В реальном времени",
-    "live_tooltip": "Обновления в реальном времени · обнаружение офлайна до 75 с",
     "filter_all": "Все",
-    "filter_all_description": "Все среды выполнения в этом представлении",
     "empty": {
       "title": "Пока нет сред выполнения",
       "hint": "Приложение для компьютера обнаружит этот компьютер автоматически. Другие машины добавляйте здесь."
@@ -15,9 +12,7 @@
     "no_matches": {
       "title": "Совпадений нет",
       "with_query": "Нет сред выполнения по запросу «{{query}}»{{filterSuffix}}.",
-      "with_query_filter_suffix": " в этом фильтре",
-      "no_query": "Нет сред выполнения, соответствующих этому фильтру.",
-      "try_widening": " Попробуйте расширить область или сбросить фильтры."
+      "with_query_filter_suffix": " в этом фильтре"
     },
     "bootstrapping": {
       "title": "Запуск локальной среды выполнения…",
@@ -32,8 +27,7 @@
       "other_machine": "Другая машина или сервер",
       "other_machine_hint": "Выполните две команды на этой машине",
       "cloud_services": "Облачные сервисы",
-      "qoder_manage_hint": "Подключено · управление подключением",
-      "cloud_runtime_hint": "Создать облачный узел на серверах Multica"
+      "qoder_manage_hint": "Подключено · управление подключением"
     },
     "columns": {
       "name": "Название",
@@ -60,6 +54,7 @@
       "view_commands": "Показать команды",
       "owner_you": "Вы",
       "connect": "Подключить",
+      "runtime_settings": "Настройки среды выполнения",
       "not_connected": "Не подключено",
       "provided_by": "От {{vendor}}",
       "no_matches": "Подходящих машин или облачных сервисов нет"
@@ -85,42 +80,21 @@
       "online": "В сети",
       "issues": "Проблемы"
     },
-    "section_local": "Локальные",
-    "section_remote": "Удалённые",
-    "section_cloud": "Облачные",
     "this_machine": "Эта машина",
-    "local_badge": "Локально · этот компьютер",
-    "pending_custom_runtimes": "Ожидающие пользовательские среды выполнения",
     "daemon_title": "Демон",
-    "busy_count_one": "{{count}} занята",
-    "busy_count_other": "{{count}} заняты",
-    "no_matches_title": "Машин не найдено",
-    "no_matches_hint": "Нет машин, соответствующих текущему поиску или фильтру.",
-    "select_machine": "Выберите машину, чтобы посмотреть её среды выполнения.",
-    "select_runtime": "Встроенные среды выполнения появляются автоматически. Выберите одну для настроек или добавьте пользовательскую команду.",
     "no_runtimes_title": "Нет зарегистрированных сред выполнения",
     "no_runtimes_hint": "Запустите или переподключите демон этой машины. Установленные на ней CLI-среды выполнения появятся здесь автоматически.",
     "not_found_title": "Машина не найдена",
     "not_found_hint": "Возможно, она офлайн, удалена или больше вам недоступна.",
     "metrics": {
       "runtimes": "Среды выполнения",
-      "runtimes_hint_one": "{{count}} в сети",
-      "runtimes_hint_other": "{{count}} в сети",
       "health": "Состояние",
-      "health_clear": "Проблем нет",
-      "health_issues_one": "{{count}} проблема",
-      "health_issues_other": "{{count}} проблемы",
       "workload": "Нагрузка",
-      "workload_value_idle": "Простаивает",
       "workload_idle": "Всё простаивает",
       "workload_hint": "{{running}} выполняется · {{queued}} в очереди",
       "cli": "CLI",
       "cloud_worker": "Облачный узел",
-      "local_daemon": "Локальный демон",
-      "runtimes_hint_few": "{{count}} в сети",
-      "runtimes_hint_many": "{{count}} в сети",
-      "health_issues_few": "{{count}} проблемы",
-      "health_issues_many": "{{count}} проблем"
+      "local_daemon": "Локальный демон"
     },
     "rename": "Переименовать машину",
     "rename_dialog": {
@@ -134,9 +108,7 @@
       "toast_saved": "Машина переименована",
       "toast_cleared": "Имя машины очищено",
       "toast_failed": "Не удалось переименовать машину"
-    },
-    "busy_count_few": "{{count}} заняты",
-    "busy_count_many": "{{count}} занято"
+    }
   },
   "health": {
     "online": {
@@ -309,45 +281,6 @@
     "view_runtime": "Открыть среду выполнения",
     "create_agent": "Создать агента"
   },
-  "cloud_runtime": {
-    "action": "Облачная среда выполнения",
-    "title": "Облачная среда выполнения",
-    "description": "Создайте облачную среду выполнения.",
-    "create_title": "Новый узел",
-    "nodes_title": "Облачные узлы",
-    "refresh": "Обновить",
-    "nodes_empty": "Нет облачных узлов",
-    "nodes_failed": "Облачная среда выполнения недоступна",
-    "nodes_failed_hint": "Не удалось загрузить список облачных узлов. Попробуйте снова.",
-    "node_fallback_name": "Облачный узел",
-    "create": "Создать узел",
-    "creating": "Создание...",
-    "cancel": "Отмена",
-    "toast_created": "Узел облачной среды выполнения создан",
-    "toast_create_failed": "Не удалось создать узел облачной среды выполнения",
-    "delete": "Удалить узел",
-    "delete_confirm": "Вы уверены, что хотите удалить этот облачный узел? Это действие нельзя отменить.",
-    "toast_deleted": "Облачный узел удалён",
-    "toast_delete_failed": "Не удалось удалить облачный узел",
-    "fields": {
-      "name": "Имя",
-      "instance_type": "Тип инстанса",
-      "region": "Регион",
-      "disk_size": "Размер диска (ГиБ)",
-      "image_id": "ID образа (AMI)",
-      "subnet_id": "Subnet ID",
-      "key_name": "Пара SSH-ключей",
-      "bootstrap_pat": "Токен инициализации (PAT)"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "Тип инстанса обязателен",
-      "disk_size_invalid": "Размер диска должен быть положительным целым числом"
-    }
-  },
   "update": {
     "cli_version_label": "Версия CLI:",
     "version_unknown": "неизвестно",
@@ -402,13 +335,11 @@
     "col_cost": "Стоимость · 7 дн.",
     "col_cli": "CLI",
     "cost_delta_flat": "без изменений",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Действия со строкой",
     "edit_action": "Изменить пользовательскую среду выполнения",
     "delete_action": "Удалить",
     "delete_profile_action": "Удалить из рабочего пространства",
     "delete_permission_hint": "Удалить эту среду выполнения могут только её владелец и администраторы рабочего пространства",
-    "delete_admin_hint": "Удалить среду выполнения могут только её владелец и администраторы рабочего пространства.",
     "badge_builtin": "Встроенная",
     "badge_custom": "Пользовательская",
     "badge_registering": "Регистрация",
@@ -733,10 +664,6 @@
     },
     "description": "Среда выполнения — это место, где работают агенты: ваш компьютер, сервер или облачный сервис.",
     "slides": {
-      "cloud": {
-        "description": "Не хотите обслуживать компьютеры? Создайте облачный узел на серверах Multica.",
-        "title": "Или используйте облачный узел"
-      },
       "local": {
         "description": "Скачайте приложение и войдите в аккаунт. Claude Code, Codex и другие CLI на этом компьютере появятся автоматически.",
         "title": "Этот компьютер подключается сам"

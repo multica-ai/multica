@@ -42,9 +42,7 @@
     "assignee": "负责人",
     "project": "项目",
     "label": "标签",
-    "clear": "清除筛选",
-    "apply": "应用",
-    "due_date": "截止日期"
+    "clear": "清除筛选"
   },
   "list": {
     "empty": "没有符合筛选条件的任务",
@@ -73,7 +71,6 @@
     "title": "新建任务",
     "title_placeholder": "任务标题",
     "create": "创建任务",
-    "creating": "创建中...",
     "description_placeholder": "描述...（输入 @ 提及）"
   },
   "edit": {
@@ -116,8 +113,7 @@
     "squad_handoff_round": "第 {{round}} 轮",
     "squad_handoff_reason_round_limit": "已来回 {{limit}} 轮",
     "squad_handoff_reason_daily_limit": "今日交接已达上限",
-    "squad_handoff_reason_run_failed": "运行失败",
-    "commented": "发表了评论"
+    "squad_handoff_reason_run_failed": "运行失败"
   },
   "errors": {
     "create_failed": "创建任务失败",
@@ -304,6 +300,7 @@
       "agent_error_provider_capacity_or_rate_limit": "触发限流",
       "agent_error_provider_server_error": "提供商出错",
       "agent_error_provider_network": "网络错误",
+      "agent_error_provider_content_filter": "内容被拦截",
       "agent_error_process_failure": "进程崩溃",
       "agent_error_empty_or_unparseable_output": "无可用输出",
       "agent_error_agent_timeout": "智能体超时",

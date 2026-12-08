@@ -185,7 +185,7 @@ func (h *Handler) appsReady(w http.ResponseWriter, r *http.Request) bool {
 // apps only through the gateway.
 func (h *Handler) appsMember(w http.ResponseWriter, r *http.Request) (db.Member, pgtype.UUID, bool, bool) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return db.Member{}, pgtype.UUID{}, false, false
 	}
 	workspaceID := ctxWorkspaceID(r.Context())

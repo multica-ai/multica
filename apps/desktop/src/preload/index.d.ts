@@ -4,6 +4,7 @@ import type { NavigationGesture } from "../shared/navigation-gestures";
 import type { ContextMenuCommand, ContextMenuRequest } from "../shared/context-menu";
 import type { RendererRouteContextInput } from "../shared/renderer-route-context";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
+import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
   IssueWindowRequest,
@@ -28,6 +29,7 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
+import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -66,12 +68,21 @@ interface DesktopAPI {
   reportAuthSession: (userId: string | null) => void;
   /** Listen for auth token delivered via deep link. Returns an unsubscribe function. */
   onAuthToken: (callback: (token: string) => void) => () => void;
+  /** Listen for auth deep links main refused (expired, from an older server,
+   *  or from another sign-in attempt). Returns an unsubscribe function. */
+  onAuthCallbackRejected: (
+    callback: (reason: DesktopAuthCallbackRejection) => void,
+  ) => () => void;
   /** Listen for invitation IDs delivered via deep link. Returns an unsubscribe function. */
   onInviteOpen: (callback: (invitationId: string) => void) => () => void;
   /** Listen for issue links from the web once authentication is ready. */
   onIssueOpen: (callback: (url: string) => void) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
+  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
+  startBrowserLogin: () => Promise<
+    { ok: true } | { ok: false; reason: "no_runtime_config" }
+  >;
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
@@ -88,6 +99,12 @@ interface DesktopAPI {
   }) => void;
   getWindowForeground: () => Promise<boolean>;
   onWindowForegroundChanged: (callback: (foreground: boolean) => void) => () => void;
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen?: () => boolean;
+  /** Subscribe to native fullscreen enter/leave events for this window. */
+  onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
+  /** Sync the active theme mode ("light" | "dark" | "system") to main. */
+  setThemeMode?: (mode: ThemeMode) => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */

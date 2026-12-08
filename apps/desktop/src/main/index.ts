@@ -5,6 +5,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   Notification,
   screen,
 } from "electron";
@@ -31,6 +32,22 @@ import { handleAppShortcut } from "./keyboard-shortcuts";
 import { installNavigationGestures } from "./navigation-gestures";
 import { installNavigationGuard } from "./navigation-guard";
 import { installWindowForegroundEvents, windowForeground } from "./window-foreground";
+import {
+  createWindowChromeOptions,
+  installWindowFullScreenEvents,
+  loadThemeMode,
+  resolveWindowBackgroundColor,
+  resolveWindowIsDark,
+  resolveWindowsTitleBarOverlay,
+  saveThemeMode,
+  themePreferencesPath,
+} from "./window-theme";
+import {
+  parseThemeMode,
+  WINDOW_FULLSCREEN_GET_CHANNEL,
+  WINDOW_THEME_SET_CHANNEL,
+  type ThemeMode,
+} from "../shared/window-chrome";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
@@ -90,6 +107,7 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
+import { PendingDesktopAuthManager } from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
@@ -177,6 +195,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
     if (!window.isDestroyed()) window.close();
   },
 );
+const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
@@ -187,6 +206,32 @@ const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
 const unreadBadgeCounts = new Map<BrowserWindow, number>();
 let desktopInitialized = false;
 let authSessionGeneration = 0;
+let currentThemeMode: ThemeMode = "system";
+
+function themePreferencesFile(): string {
+  return themePreferencesPath(app.getPath("userData"));
+}
+
+function isWindowDark(): boolean {
+  return resolveWindowIsDark(currentThemeMode, nativeTheme.shouldUseDarkColors);
+}
+
+function syncWindowChromeTheme(): void {
+  const isDark = isWindowDark();
+  const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
+    if (window.isDestroyed()) return;
+    window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
+    if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
+      window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
+    }
+  };
+  for (const window of mainWindows.all()) {
+    applyToWindow(window, "main");
+  }
+  for (const window of issueWindows) {
+    applyToWindow(window, "issue");
+  }
+}
 const rendererRouteContexts = new WeakMap<
   Electron.WebContents,
   RendererRouteContext
@@ -324,10 +369,19 @@ function handleDeepLink(url: string): void {
     const parsed = new URL(url);
     if (parsed.protocol !== `${PROTOCOL}:`) return;
 
-    // multica://auth/callback?token=<jwt>
+    // multica://auth/callback?token=<jwt>&nonce=<nonce>
     if (parsed.hostname === "auth" && parsed.pathname === "/callback") {
       const token = parsed.searchParams.get("token");
-      if (token) dispatchToMainRenderer("auth:token", token);
+      const nonce = parsed.searchParams.get("nonce");
+      const result = pendingDesktopAuth.verifyCallback(token, nonce);
+      if (result.ok) {
+        dispatchToMainRenderer("auth:token", result.token);
+      } else {
+        console.warn(
+          `[security] ignored auth deep link (${result.reason}) without a matching pending login nonce`,
+        );
+        dispatchToMainRenderer("auth:callback-rejected", result.reason);
+      }
       return;
     }
 
@@ -374,6 +428,7 @@ function getEffectiveLocale(): string {
 
 function loadRenderer(window: BrowserWindow): void {
   installWindowForegroundEvents(window);
+  installWindowFullScreenEvents(window);
   const rendererEntry = join(__dirname, "../renderer/index.html");
   const rendererURL =
     is.dev && process.env["ELECTRON_RENDERER_URL"]
@@ -473,9 +528,11 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
       : {}),
     minWidth: 900,
     minHeight: 600,
-    titleBarStyle: "hiddenInset",
-    // Center the native controls in the main window's 40px tab toolbar.
-    trafficLightPosition: { x: 16, y: 13 },
+    ...createWindowChromeOptions({
+      kind: "main",
+      platform: process.platform,
+      isDark: isWindowDark(),
+    }),
     show: false,
     autoHideMenuBar: true,
     // Windows/Linux pick up the window/taskbar icon from this option.
@@ -632,10 +689,11 @@ function createIssueWindow(context: IssueWindowContext): void {
     minWidth: 720,
     minHeight: 520,
     title: context.title,
-    titleBarStyle: "hiddenInset",
-    // Center the native controls in the issue page's 48px header, which is
-    // this window's title bar.
-    trafficLightPosition: { x: 16, y: 17 },
+    ...createWindowChromeOptions({
+      kind: "issue",
+      platform: process.platform,
+      isDark: isWindowDark(),
+    }),
     show: false,
     autoHideMenuBar: true,
     ...(is.dev || process.platform === "linux"
@@ -834,6 +892,20 @@ if (!gotTheLock) {
       return openExternalSafely(url);
     });
 
+    // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
+    // the main process. The callback deep link is accepted only if it returns
+    // this exact nonce while the login is pending.
+    ipcMain.handle("auth:start-browser-login", () => {
+      if (!runtimeConfigResult.ok) {
+        return { ok: false, reason: "no_runtime_config" } as const;
+      }
+      const { url } = pendingDesktopAuth.beginLogin(
+        runtimeConfigResult.config.appUrl,
+      );
+      void openExternalSafely(url);
+      return { ok: true } as const;
+    });
+
     // Renderer requests its own window close (e.g. Cmd+W on the last main
     // tab, or Cmd+W anywhere in a dedicated issue window).
     ipcMain.on("window:close", (event) => {
@@ -1013,6 +1085,37 @@ if (!gotTheLock) {
     ipcMain.handle("window:foreground", (event) =>
       windowForeground(BrowserWindow.fromWebContents(event.sender)),
     );
+
+    // Sync IPC: lets the renderer know on initial mount whether this window is
+    // already in native fullscreen (e.g. restored from window-state.json or
+    // reloaded while fullscreen) so traffic-light clearance matches frame 0.
+    ipcMain.on(WINDOW_FULLSCREEN_GET_CHANNEL, (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      event.returnValue =
+        window && !window.isDestroyed() ? window.isFullScreen() : false;
+    });
+
+    // Persist the renderer's theme preference ("light" | "dark" | "system") so
+    // cold launches, new workspace windows, and pop-out issue windows start
+    // with the matching native BrowserWindow backgroundColor and Windows
+    // titleBarOverlay glyph color before the first paint.
+    currentThemeMode = loadThemeMode(themePreferencesFile());
+    nativeTheme.themeSource = currentThemeMode;
+
+    ipcMain.on(WINDOW_THEME_SET_CHANNEL, (_event, rawMode: unknown) => {
+      const mode = parseThemeMode(rawMode);
+      if (!mode) return;
+      if (mode !== currentThemeMode) {
+        currentThemeMode = mode;
+        saveThemeMode(themePreferencesFile(), mode);
+      }
+      if (nativeTheme.themeSource !== mode) {
+        nativeTheme.themeSource = mode;
+      }
+      syncWindowChromeTheme();
+    });
+
+    nativeTheme.on("updated", syncWindowChromeTheme);
 
     // Main owns foreground detection and item-level dedupe. Every renderer
     // has its own WebSocket and `document.hasFocus()` only describes that one

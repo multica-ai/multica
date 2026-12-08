@@ -1,0 +1,97 @@
+---
+title: Fluxos de trabalho
+description: Defina as etapas que as tarefas de um projeto seguem e quem assume em cada etapa.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { WorkflowDemo } from "@/components/demos/workflow-demo";
+
+Um fluxo de trabalho define as etapas pelas quais as tarefas de um projeto passam, quem cuida de cada etapa e o que deve ser feito nela.
+
+Por exemplo, um fluxo de trabalho de entrega pode ter esta estrutura:
+
+| Etapa | Quem cuida | O que faz |
+|---|---|---|
+| Desenvolvimento | Um agente de engenharia | Implementa a alteração e a prepara para revisão. |
+| Revisão | Um agente revisor | Verifica o resultado e depois encaminha para QA ou devolve para ajustes. |
+| QA | Um membro da equipe | Testa o resultado e decide se está pronto para concluir. |
+
+Mover uma tarefa para Revisão a entrega ao agente revisor. A descrição, a discussão e os resultados anteriores continuam na mesma tarefa, permitindo que a próxima pessoa ou agente retome de onde o anterior parou.
+
+O modelo **Entrega** segue esse formato. Projetos que não escolhem um fluxo de trabalho usam **Padrão**: todos os status ficam disponíveis e nada é repassado automaticamente, exatamente como antes.
+
+## Criar um fluxo de trabalho
+
+No app web ou desktop, um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho pode criar fluxos de trabalho:
+
+<Steps>
+<Step>
+
+Abra **Configurações → Fluxos de trabalho** e escolha **Novo fluxo de trabalho**. Comece em branco ou use o modelo **Entrega**, **Conteúdo** ou **Comunidade**.
+
+</Step>
+<Step>
+
+Dê um nome ao fluxo de trabalho e escolha suas colunas de status. Arraste as colunas intermediárias para a ordem que sua equipe usa.
+
+</Step>
+<Step>
+
+Selecione uma coluna e defina o que acontece quando uma tarefa entra nela: **Sem repasse**, **Repassar para um agente** ou **Repassar para um membro**. Você também pode escolher **Líder do projeto** no seletor de membros.
+
+</Step>
+<Step>
+
+Para uma etapa de agente, escreva o que ele deve fazer. Depois configure **Ao concluir, mover para** (se deixar sem definir, avança para a próxima coluna, pulando colunas fechadas como Não será corrigido; colunas Concluído ou Fechado não movem para lugar nenhum por padrão) e **Se rejeitado, devolver para** (usado quando esta etapa considera inaceitável o trabalho recebido e pede retrabalho). Use **Bloqueado**, e não a devolução, quando a etapa não puder continuar por um motivo externo; a etapa só devolve a tarefa nesse caso se o fluxo de trabalho não tiver uma coluna Bloqueado, ou se estiver em uma coluna Concluído ou Fechado.
+
+</Step>
+<Step>
+
+Pré-visualize o resumo que o agente receberá e clique em salvar.
+
+</Step>
+</Steps>
+
+Se você adicionou um novo status, salve o fluxo de trabalho antes de configurar o repasse daquele status.
+
+**Sem repasse** mantém o responsável atual. Repassar para um membro atribui o trabalho sem iniciar nenhum agente. Repassar para um agente pede que ele inicie aquela etapa; ele ainda precisa estar disponível para você, e o computador dele precisa estar online para executar.
+
+## Usar em um projeto
+
+Abra um projeto e escolha o **Fluxo de trabalho** dele. Proprietários, administradores e o líder do projeto (quando for um membro) podem alterar essa escolha.
+
+A caixa de confirmação mostra quais tarefas mantêm seu status. Se o novo fluxo de trabalho não incluir algum status usado por tarefas existentes, escolha para onde essas tarefas devem ir. Trocar o fluxo de trabalho não repassa tarefas nem inicia agentes.
+
+O quadro do projeto passa a seguir as colunas do fluxo de trabalho. O seletor de status de cada tarefa exibe as etapas desse fluxo e indica quem assume em cada uma. Projetos sem fluxo de trabalho definido usam **Padrão**; você pode voltar para ele depois.
+
+## Mover trabalho para a próxima etapa
+
+Altere o status de uma tarefa ou arraste o cartão dela para outra coluna. Se essa etapa tiver repasse, confira quem vai recebê-la e, no caso de um agente, as instruções que ele receberá.
+
+<WorkflowDemo />
+
+Quando você cria uma tarefa em um projeto sem escolher um responsável e o status dela tem um repasse, a tarefa vai direto para o responsável daquela etapa; sendo um agente, ele começa imediatamente. A caixa de criação mostra para quem ela será repassada. Para criar sem iniciar nada ainda, coloque a tarefa em Backlog (`backlog`).
+
+Se o agente, o squad ou o líder do squad configurado na etapa tiver sido arquivado, ou se o membro tiver saído do espaço de trabalho, a tarefa ainda pode entrar na etapa. Uma tarefa movida mantém o responsável atual. Uma nova tarefa criada sem responsável continua sem responsável.
+
+Quando o responsável anterior é um agente com uma execução em andamento ou aguardando início, a confirmação acrescenta a opção de parar ou cancelar essa execução, marcada por padrão. Deixe-a marcada a menos que queira os dois agentes trabalhando ao mesmo tempo; os comentários e o trabalho já salvos são preservados.
+
+**Ao concluir, mover para** e **Se rejeitado, devolver para** dizem ao agente para onde mover a tarefa em seguida. O término de uma execução não move a tarefa por si só: o membro ou agente responsável pela etapa atualiza o status. Quando um agente move a tarefa para a etapa seguinte, o repasse dessa etapa é acionado da mesma forma que quando um membro faz o movimento.
+
+Você pode ver o repasse e suas instruções na linha do tempo da tarefa. Abra o menu de fluxo de trabalho no quadro do projeto para visualizar o fluxo completo.
+
+## Ajustar um fluxo de trabalho
+
+Um fluxo de trabalho pode ser compartilhado por vários projetos. Alterações salvas em **Configurações → Fluxos de trabalho** se aplicam a todos os projetos que o usam. Para dar a um projeto específico um processo diferente, duplique o fluxo de trabalho e selecione a cópia naquele projeto.
+
+Administradores também podem configurar um repasse diretamente pelo quadro do projeto: passe o mouse sobre o cabeçalho de uma coluna e clique em **Repassar para…**, ou clique no responsável já exibido. Se outros projetos compartilharem o fluxo de trabalho, o sistema pergunta **Onde esta alteração deve ser aplicada?** Escolher apenas o projeto atual cria uma cópia do fluxo para ele e deixa os outros projetos inalterados.
+
+Remover uma coluna pode pedir que você escolha um novo status para as tarefas que já estão nela. As demais tarefas permanecem onde estão, e essa movimentação não inicia agentes. A biblioteca de status abaixo dos fluxos de trabalho é onde você renomeia ou muda a cor dos status; essas alterações valem em todos os lugares em que o status for usado.
+
+Para excluir um fluxo de trabalho, primeiro mude os projetos que o usam para outro fluxo. As tarefas mantêm seu status atual.
+
+## Guias relacionados
+
+- [Projetos](/projects) — organize as tarefas que seguem um fluxo de trabalho.
+- [Ações rápidas](/quick-actions) — salve um pedido frequente como um botão na tarefa.
+- [Automações](/autopilots) — inicie trabalhos recorrentes por agendamento ou evento externo.

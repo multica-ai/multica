@@ -3,7 +3,13 @@ title: Bot WeChat
 description: Scannez un QR code pour connecter votre compte WeChat à un agent Multica via iLink.
 ---
 
+import { Callout } from "fumadocs-ui/components/callout";
+
 Multica se connecte au service iLink Bot de WeChat avec le protocole implémenté par le [plugin OpenClaw Weixin](https://github.com/Tencent/openclaw-weixin) de Tencent. Ce canal est distinct de WeCom. Vous n'avez pas besoin d'installer OpenClaw ni d'utiliser un outil d'automatisation de WeChat sur ordinateur.
+
+<Callout type="info">
+La prise en charge de WeChat est [maintenue par la communauté](/community-maintained) : elle est incluse dans chaque version, mais sans SLA de support officiel. Signalez les problèmes dans les [issues GitHub](https://github.com/multica-ai/multica/issues).
+</Callout>
 
 ## Se connecter
 
@@ -47,7 +53,7 @@ Générez une clé de chiffrement à conserver :
 openssl rand -base64 32
 ```
 
-Définissez-la dans `MULTICA_WEIXIN_SECRET_KEY` sur le serveur API et redémarrez ce dernier. Utilisez la même clé sur chaque réplique. Conservez-la avec vos secrets de déploiement et vos sauvegardes ; la modifier empêche le déchiffrement des identifiants existants et nécessite de reconnecter les bots. Sans cette clé, les commandes de connexion sont désactivées. Docker Compose transmet cette variable.
+Définissez-la dans `MULTICA_WEIXIN_SECRET_KEY` sur le serveur API et redémarrez ce dernier. Sans cette clé, les commandes de connexion sont désactivées. Docker Compose transmet cette variable. Utilisez la même clé sur chaque réplique. Conservez-la avec vos secrets de déploiement et vos sauvegardes ; la perdre ou la remplacer directement empêche le déchiffrement des identifiants existants et nécessite de reconnecter les bots. Pour la renouveler sans reconnecter les bots, déployez l'ancienne clé dans `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 Le serveur API doit pouvoir accéder en HTTPS à `ilinkai.weixin.qq.com`, aux hôtes régionaux `*.weixin.qq.com` renvoyés par WeChat et à `novac2c.cdn.weixin.qq.com`. Aucun webhook public ni tunnel entrant n'est nécessaire. Les navigateurs reçoivent uniquement le contenu d'affichage du QR code et son état ; les identifiants du bot et le contexte de réponse sont chiffrés au repos sur le serveur.
 

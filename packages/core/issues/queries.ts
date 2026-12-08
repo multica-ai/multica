@@ -14,7 +14,6 @@ import type {
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
-  ListGroupedIssuesParams,
   ListIssuesParams,
   ListIssuesCache,
   ListIssuesResponse,
@@ -93,10 +92,6 @@ export const issueKeys = {
     groupKey,
     { hierarchy, parentId },
   ] as const,
-  assigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.all(wsId), "assignee-groups"] as const,
-  assigneeGroups: (wsId: string, filter: AssigneeGroupedIssuesFilter) =>
-    [...issueKeys.assigneeGroupsAll(wsId), filter] as const,
   /** All "my issues" queries — use for bulk invalidation. */
   myAll: (wsId: string) => [...issueKeys.all(wsId), "my"] as const,
   /** PREFIX for per-scope invalidation — no sort. */
@@ -105,13 +100,6 @@ export const issueKeys = {
   /** FULL KEY for queryOptions — includes sort. */
   myListSorted: (wsId: string, scope: string, filter: MyIssuesFilter, sort?: IssueSortParam) =>
     [...issueKeys.myList(wsId, scope, filter), sort ?? {}] as const,
-  myAssigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.myAll(wsId), "assignee-groups"] as const,
-  myAssigneeGroups: (
-    wsId: string,
-    scope: string,
-    filter: AssigneeGroupedIssuesFilter,
-  ) => [...issueKeys.myAssigneeGroupsAll(wsId), scope, filter] as const,
   /** All Project Gantt queries — prefix-match key for cross-project invalidation. */
   projectGanttAll: (wsId: string) =>
     [...issueKeys.all(wsId), "project-gantt"] as const,
@@ -254,11 +242,6 @@ export type IssueFlatFilter = MyIssuesFilter &
     | "top_level_only"
     | "ids"
   >;
-
-export type AssigneeGroupedIssuesFilter = Omit<
-  ListGroupedIssuesParams,
-  "group_by" | "limit" | "offset" | "group_assignee_type" | "group_assignee_id"
->;
 
 /** Size of the issue list's first page, all categories together. */
 export const ISSUE_PAGE_SIZE = 50;
@@ -668,6 +651,11 @@ export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
     queryFn: () => api.listTimeline(issueId),
+    // Keep focus freshness aligned with issueTasksOptions so returning to a
+    // window after sleep or a missed WS event never shows a newly completed
+    // task card without its conclusion comment and activities.
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 

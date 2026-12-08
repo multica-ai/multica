@@ -24,21 +24,32 @@ vi.mock("../paths", () => ({
   resolvePostAuthDestination: () => "/",
 }));
 
-// Records every ws.on handler by event name so a test can fire one directly.
+// Records every ws.on handler and onAny listener so a test can fire events directly.
 function createRecordingWs(): {
   ws: WSClient;
   handlers: Record<string, (p: unknown) => void>;
+  emitAny: (msg: { type: string; payload: unknown }) => void;
 } {
   const handlers: Record<string, (p: unknown) => void> = {};
+  const anyHandlers: Array<(msg: { type: string; payload: unknown }) => void> = [];
   const ws = {
     on: vi.fn((event: string, handler: (p: unknown) => void) => {
       handlers[event] = handler;
       return () => {};
     }),
-    onAny: vi.fn(() => () => {}),
+    onAny: vi.fn((handler: (msg: { type: string; payload: unknown }) => void) => {
+      anyHandlers.push(handler);
+      return () => {};
+    }),
     onReconnect: vi.fn(() => () => {}),
   } as unknown as WSClient;
-  return { ws, handlers };
+  return {
+    ws,
+    handlers,
+    emitAny: (msg) => {
+      for (const h of anyHandlers) h(msg);
+    },
+  };
 }
 
 function createStores(): RealtimeSyncStores {
@@ -168,5 +179,65 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     handlers["comment:created"]?.({ comment: { id: "c1" } });
 
     expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(false);
+  });
+
+  it.each(["task:completed", "task:failed", "task:cancelled"] as const)(
+    "reconciles issue timeline and detail when %s arrives even if a follow-up task event lands immediately",
+    async (eventType) => {
+      vi.useFakeTimers();
+      try {
+        const timelineKey = issueKeys.timeline("issue-1");
+        const detailKey = issueKeys.detail("ws-1", "issue-1");
+        const otherTimelineKey = issueKeys.timeline("issue-2");
+        qc.setQueryData(timelineKey, []);
+        qc.setQueryData<Issue>(detailKey, {
+          id: "issue-1",
+          workspace_id: "ws-1",
+          revision: 1,
+        } as Issue);
+        qc.setQueryData(otherTimelineKey, []);
+
+        const { ws, emitAny } = createRecordingWs();
+        renderHook(() => useRealtimeSync(ws, createStores()), {
+          wrapper: createWrapper(qc),
+        });
+
+        emitAny({ type: eventType, payload: { task_id: "t1", issue_id: "issue-1" } });
+        // A follow-up non-terminal event on the same issue within the 100ms
+        // debounce window must not cancel the terminal timeline reconcile.
+        emitAny({ type: "task:queued", payload: { task_id: "t2", issue_id: "issue-1" } });
+
+        await vi.advanceTimersByTimeAsync(150);
+
+        expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(otherTimelineKey)?.isInvalidated).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not invalidate issue timeline on non-terminal task events", async () => {
+    vi.useFakeTimers();
+    try {
+      const timelineKey = issueKeys.timeline("issue-1");
+      qc.setQueryData(timelineKey, []);
+
+      const { ws, emitAny } = createRecordingWs();
+      renderHook(() => useRealtimeSync(ws, createStores()), {
+        wrapper: createWrapper(qc),
+      });
+
+      emitAny({ type: "task:queued", payload: { task_id: "t1", issue_id: "issue-1" } });
+      emitAny({ type: "task:running", payload: { task_id: "t1", issue_id: "issue-1" } });
+      emitAny({ type: "task:usage", payload: { task_id: "t1", issue_id: "issue-1" } });
+
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

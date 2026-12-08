@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Actions rapides", "Choisir modèle", "Démarrer"],
     caption: "Enregistrez l'agent et le prompt une seule fois pour relancer la même demande en un clic.",
   },
+  "pt-BR": {
+    title: "Execute uma Ação rápida salva a partir de uma tarefa",
+    chapters: ["Painel de ações rápidas", "Escolher modelo", "Acionar execução"],
+    caption: "As ações rápidas salvam quem chamar e qual prompt enviar para que pedidos recorrentes levem um clique, sem alterar o responsável.",
+  },
 };
 
 export function QuickActionDemo() {

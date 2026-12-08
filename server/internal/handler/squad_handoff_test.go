@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -233,6 +235,64 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 		}
 	})
 
+	// GH #12094: a hand-off whose only named agent cannot be started must not
+	// leave the issue with nobody working on it.
+	for _, tc := range []struct{ name, target string }{
+		{"malformed id", "00000000-0000-0000-0000"},
+		{"unknown agent", "00000000-0000-4000-8000-000000000001"},
+	} {
+		t.Run("blocked mention goes back to the leader: "+tc.name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			f.postAsMemberA(t, handoffMention("agent", "Reviewer", tc.target)+" please review the PR")
+			if f.queuedTasks(t, f.leaderID) != 1 {
+				t.Fatal("a hand-off whose every mention is blocked must reach the leader")
+			}
+			got := f.handoffs(t)
+			if len(got) != 1 || got[0]["kind"] != "leader" || got[0]["to_id"] != f.leaderID {
+				t.Fatalf("handoff records = %+v", got)
+			}
+		})
+	}
+
+	t.Run("mention refused at enqueue goes back to the leader", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		outsider := createPlainMember(t, fmt.Sprintf("handoff-outsider-%s@multica.test", f.issueID[:8]))
+		projectID := dbfx.Project(t, "Handoff private project", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+		addProjectMemberRow(t, projectID, testUserID)
+		dbfx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, f.issueID, projectID)
+		// Invokable, but its owner cannot see the project, so no run may start.
+		outsiderAgent := dbfx.Agent(t, "Handoff outsider agent", dbfx.Runtime(t, "Handoff outsider runtime", testutil.Cols{"owner_id": outsider}), testutil.Cols{
+			"owner_id": outsider, "visibility": "workspace", "permission_mode": "public_to",
+		})
+		dbfx.Insert(t, "agent_invocation_target", testutil.Cols{
+			"agent_id": outsiderAgent, "target_type": "workspace", "target_id": testWorkspaceID,
+		})
+		f.postAsMemberA(t, handoffMention("agent", "Outsider", outsiderAgent)+" please review the PR")
+		if f.queuedTasks(t, outsiderAgent) != 0 || f.queuedTasks(t, f.leaderID) != 1 {
+			t.Fatal("a hand-off refused at enqueue must reach the leader")
+		}
+		if got := f.handoffs(t); len(got) != 1 || got[0]["kind"] != "leader" {
+			t.Fatalf("handoff records = %+v", got)
+		}
+	})
+
+	t.Run("blocked mention next to a runnable one wakes only that one", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		f.postAsMemberA(t, handoffMention("agent", "Ghost", "00000000-0000-0000-0000")+" "+
+			handoffMention("agent", "Reviewer", f.memberB)+" please review the PR")
+		if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("a runnable mention must keep the hand-off with the named member")
+		}
+	})
+
+	t.Run("leader mode sends a blocked mention to the leader", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
+		f.postAsMemberA(t, handoffMention("agent", "Reviewer", "00000000-0000-0000-0000")+" please review the PR")
+		if f.queuedTasks(t, f.leaderID) != 1 {
+			t.Fatal("a member reply whose every mention is blocked must reach the leader")
+		}
+	})
+
 	t.Run("leader mode keeps today's routing", func(t *testing.T) {
 		f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
 		f.postAsMemberA(t, handoffMention("member", "Owner", testUserID)+" which option should ship?")
@@ -332,5 +392,122 @@ func TestListSquadBriefs(t *testing.T) {
 	testHandler.ListSquadBriefs(w, squadScopeReq(stranger, http.MethodGet, "/api/squads/"+f.squadID+"/briefs", nil, map[string]string{"id": f.squadID}))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a member who cannot edit the squad: got %d", w.Code)
+	}
+}
+
+// A comment the leader accepted because its named member was archived stays
+// with the leader when it is replayed after that member is restored.
+func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	setup := func(t *testing.T) (squadHandoffFixture, db.Issue, string, db.AgentTaskQueue) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.memberB)
+		f.postAsMemberA(t, handoffMention("agent", "Reviewer", f.memberB)+" please review the PR")
+		var commentID, leaderTaskID string
+		dbfx.QueryRow(t, `SELECT id FROM comment WHERE issue_id = $1 AND author_id = $2 ORDER BY created_at DESC LIMIT 1`, f.issueID, f.memberA).Scan(&commentID)
+		dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'`, f.issueID, f.leaderID).Scan(&leaderTaskID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, leaderTaskID)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.memberB)
+		issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(leaderTaskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, issue, commentID, task
+	}
+
+	t.Run("completion replay", func(t *testing.T) {
+		f, _, commentID, _ := setup(t)
+		completedID := seedCompletedTaskOnIssueBefore(t, f.leaderID, f.issueID, f.leaderRuntime)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET coalesced_comment_ids = ARRAY[$2::uuid] WHERE id = $1`, completedID, commentID)
+		completed, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(completedID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testHandler.reconcileCommentsOnCompletion(ctx, &completed)
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the accepted comment must be replayed to the leader only")
+		}
+	})
+
+	t.Run("cancelled batch retrigger", func(t *testing.T) {
+		f, issue, _, cancelled := setup(t)
+		testHandler.retriggerCancelledTaskSurvivors(ctx, issue, []db.AgentTaskQueue{cancelled}, pgtype.UUID{})
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the accepted comment must be retriggered for the leader only")
+		}
+	})
+}
+
+// Suppressing the only runnable mention is the author's choice: no outcome,
+// so the comment must not fall back to the leader (with or without another,
+// refused mention next to it).
+func TestSuppressedMentionDoesNotFallBackToLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for name, extra := range map[string]string{
+		"only the suppressed mention": "",
+		"with a refused mention":      " " + handoffMention("agent", "Ghost", "00000000-0000-0000-0000"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+				"content":            handoffMention("agent", "Reviewer", f.memberB) + extra + " please review",
+				"suppress_agent_ids": []string{f.memberB},
+			}), "id", f.issueID)
+			req.Header.Set("X-Agent-ID", f.memberA)
+			req.Header.Set("X-Task-ID", f.memberATask)
+			testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated)
+			if f.queuedTasks(t, f.memberB) != 0 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("a suppressed mention must not start the member or the leader")
+			}
+		})
+	}
+}
+
+// A refused hand-off that falls back to a running leader honors steer: the
+// comment joins that turn instead of queuing a follow-up run.
+func TestRefusedMentionFallbackSteersRunningLeader(t *testing.T) {
+	f := newAgentSteerFixture(t)
+	squadID := dbfx.Squad(t, "Refused mention steer squad", f.agentID)
+	dbfx.SquadMember(t, squadID, "agent", f.callerAgent)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, is_leader_task = true WHERE id = $1`, f.taskID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, trigger_comment_id = $3 WHERE id = $1`, f.callerTask, squadID, f.triggerID)
+	created := postAgentComment(t, f.issueID, f.callerAgent, f.callerTask, map[string]any{
+		"content":   handoffMention("agent", "Ghost", "00000000-0000-0000-0000") + " done, please take it from here",
+		"parent_id": f.triggerID, "steer": true,
+	})
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1 AND comment_id = $2`, f.taskID, created.ID); n != 1 {
+		t.Fatalf("leader steering bindings = %d, want 1; outcomes %+v", n, created.TriggerOutcomes)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND status = 'queued'`, f.agentID); n != 0 {
+		t.Fatalf("queued leader follow-ups = %d, want 0", n)
+	}
+}
+
+// The composer preview shows the leader for a hand-off whose mentions are
+// already refused while resolving, as the submit will start it.
+func TestPreviewShowsLeaderForRefusedMentions(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+	req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments/trigger-preview", map[string]any{
+		"content": handoffMention("agent", "Ghost", "00000000-0000-0000-0000") + " please review",
+	}), "id", f.issueID)
+	req.Header.Set("X-Agent-ID", f.memberA)
+	req.Header.Set("X-Task-ID", f.memberATask)
+	var preview CommentTriggerPreviewResponse
+	testutil.Call(t, testHandler.PreviewCommentTriggers, req).Want(http.StatusOK).JSON(&preview)
+	if len(preview.Agents) != 1 || preview.Agents[0].ID != f.leaderID || len(preview.Blocked) != 1 {
+		t.Fatalf("preview = %+v, want the leader and one blocked mention", preview)
 	}
 }

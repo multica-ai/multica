@@ -1,13 +1,25 @@
 # Docs
 
-Docs are the workspace knowledge base: Markdown documents in a folder tree,
-edited live by people in the app while you work on them. `multica doc` reads
-and writes the same docs the app shows.
+Docs are the workspace knowledge base (SSOT): Markdown documents in a folder
+tree for enduring team references people come back to — runbooks, policies,
+templates, shared decisions, and living docs that a workflow or autopilot reads
+and updates by ID. People edit them live in the app while you work on them, and
+`multica doc` reads and writes the same docs the app shows.
 
-Docs can be turned off for a deployment. Then every `multica doc` command,
-`doc list` included, fails with the generic permission error; `--debug` shows
-the server's `docs_disabled` code. Tell the person Docs are not available here
-instead of retrying.
+## When to create a doc
+
+Do not use Docs as a default destination for task output. Research reports,
+one-off analyses, in-progress drafts, post copy, and checklists belong where
+your task delivers its result: your issue comment, chat reply, doc
+discussion reply, or final output.
+
+- **Create a new doc or folder (`doc create`, `doc folder create`)** only when
+  the user or task instructions (issue, comment, or autopilot prompt)
+  explicitly ask for one. Run `doc list` or `doc search` first so you do not
+  duplicate an existing doc or folder, and place a new doc in an appropriate
+  folder when one exists rather than dumping it at the top level.
+- **Read and maintain existing docs (`doc get`, `doc edit`, `doc update`)**
+  whenever a task, comment, or autopilot points to an existing doc.
 
 ## Read first
 
@@ -57,9 +69,9 @@ with it. Moves and folder commands do not take it.
 
 Reviewers leave feedback as comment threads anchored to doc text. Before
 revising a doc someone reviewed, run `multica doc comment list <doc-id>`.
-Resolved threads are hidden unless you pass `--include-resolved`; each root
-comment's `anchor_quote` is the text it was left on, and `--output json` has
-the full comment text.
+Resolved threads are hidden unless you pass `--include-resolved` or
+`--thread`; each root comment's `anchor_quote` is the text it was left on,
+and `--output json` has the full comment text.
 
 You can reply in an existing thread:
 

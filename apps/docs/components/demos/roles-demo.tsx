@@ -123,6 +123,23 @@ const copy = {
     ],
     note: "Un espace conserve toujours au moins un Propriétaire. Les invités sont limités aux projets partagés.",
   },
+  "pt-BR": {
+    title: "Compare as funções do espaço de trabalho",
+    roles: {
+      owner: { label: "Proprietário", desc: "Controle total, incluindo transferência de propriedade e exclusão." },
+      admin: { label: "Administrador", desc: "Gerencia membros, convites, fluxos de trabalho e configurações." },
+      member: { label: "Membro", desc: "Cria e colabora em tarefas, projetos e agentes." },
+    } as Record<Role, { label: string; desc: string }>,
+    abilities: [
+      "Visualizar o espaço de trabalho, criar tarefas, comentar e executar agentes permitidos",
+      "Editar configurações do espaço de trabalho, repositórios e fluxos de trabalho",
+      "Convidar novos administradores, membros ou convidados de projeto",
+      "Alterar ou remover um administrador ou membro",
+      "Conceder, revogar ou remover a função de Proprietário",
+      "Excluir o espaço de trabalho",
+    ],
+    note: "Um espaço de trabalho mantém sempre pelo menos um Proprietário. Convidados têm acesso restrito apenas aos projetos compartilhados com eles.",
+  },
 };
 
 export function RolesDemo() {
