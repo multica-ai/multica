@@ -634,6 +634,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			Logger:  slog.Default(),
 		}
 	}
+	// Both bundled backends delete by prefix; started from main.go.
+	if prefixStore, ok := store.(storage.PrefixStorage); ok {
+		h.WorkspaceObjectPurger = &service.WorkspaceObjectPurger{
+			Queries: queries,
+			Storage: prefixStore,
+			Logger:  slog.Default(),
+		}
+	}
 	installationStore := lark.NewChannelInstallationStore(queries)
 	h.ChannelSupervisor = buildChannelSupervisor(
 		installationStore,
@@ -1918,6 +1926,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
+		// Account deletion (MUL-10578) is for the person themselves, signed in
+		// through a session: the handlers also refuse personal access tokens.
+		r.With(handler.RequireHumanActor).Get("/api/me/deletion/preflight", h.GetAccountDeletionPreflight)
+		r.With(handler.RequireHumanActor).Post("/api/me/deletion/code", h.SendAccountDeletionCode)
+		r.With(handler.RequireHumanActor).Post("/api/me/deletion", h.DeleteAccount)
 		// Credential minting is human-only (MUL-8154): an agent task token
 		// (mat_) authenticates as its owner, so
 		// without this guard a prompt-injected agent could trade its scoped,
@@ -1972,9 +1985,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
-					// The plan's member limit for upgrade UI; every admission
+					// The plan's member and guest limits for upgrade UI; every admission
 					// is checked on the server regardless.
 					r.Get("/member-limit", h.GetMemberLimit)
+					r.Get("/guest-limit", h.GetGuestLimit)
 					r.Get("/storage-usage", h.GetStorageUsage)
 					r.Get("/app-call-usage", h.GetAppCallUsage)
 					r.With(handler.RequireHumanActor).Post("/leave", h.LeaveWorkspace)
@@ -2317,6 +2331,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/plan-changes/preview", h.PreviewCloudWorkspaceSubscriptionPlanChange)
 				r.Post("/plan-changes", h.ChangeCloudWorkspaceSubscriptionPlan)
 				r.Post("/portal-sessions", h.CreateCloudWorkspaceSubscriptionPortal)
+				r.Post("/trial", h.StartCloudWorkspaceSubscriptionTrial)
 				r.Post("/autopilot-addon/checkout-sessions", h.CreateCloudWorkspaceAutopilotAddonCheckout)
 				r.Get("/autopilot-addon/checkout-sessions/{sessionId}", h.GetCloudWorkspaceAutopilotAddonCheckout)
 			})
@@ -2375,6 +2390,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/comments", h.CreateComment)
 					r.Get("/comments/idempotent", h.LookupIdempotentComment)
 					r.Get("/comments", h.ListComments)
+					r.Get("/pinned-comments", h.ListPinnedComments)
 					r.Get("/timeline", h.ListTimeline)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
 					r.Get("/subscribers", h.ListIssueSubscribers)
@@ -2506,6 +2522,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.ListDocTree)
 				r.Post("/", h.CreateDoc)
 				r.Get("/search", h.SearchDocs)
+				r.Post("/reorder", h.ReorderDocTree)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetDoc)
 					r.Patch("/", h.UpdateDoc)
@@ -2671,6 +2688,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Delete("/keep-replies", h.DeleteComment)
 				r.Post("/resolve", h.ResolveComment)
 				r.Delete("/resolve", h.UnresolveComment)
+				r.Post("/pin", h.PinComment)
+				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
 			})
@@ -2815,6 +2834,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Tasks (user-facing, with ownership check)
 			r.Post("/api/tasks/{taskId}/cancel", h.CancelTaskByUser)
 			r.Post("/api/tasks/{taskId}/rerun", h.RerunTaskByUser)
+			r.Post("/api/tasks/{taskId}/reassign", h.ReassignTaskByUser)
 
 			// Workspace-wide agent task snapshot for presence derivation:
 			// every active task + each agent's most recent terminal task.

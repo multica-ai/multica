@@ -2,6 +2,7 @@
 
 import { Eye, Lock, Sparkles } from "@multica/ui/icons";
 import { resolveWorkspaceTrial } from "@multica/core/billing/trial";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import type { PaidFeature, WorkspaceSubscriptionSummary } from "@multica/core/types";
 import { Alert, AlertDescription, AlertTitle } from "@multica/ui/components/ui/alert";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -9,6 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Progress } from "@multica/ui/components/ui/progress";
 import type { IconComponent } from "@multica/ui/icons";
 import { useLocale, useT } from "../../i18n";
+import { LAUNCH_TRIAL_DAYS, useStartTrialAction } from "../../billing/launch-offer";
 import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
 
 // The paid features this section describes; not every paid feature has a
@@ -28,7 +30,8 @@ function formatDate(value: number, locale: string): string {
  * The Billing page's view of the no-card trial (MUL-9485): where the trial
  * stands and what happens to each Business feature when it ends, or, once
  * Cloud confirms it ended, a pointer to the plans below (or to an admin, for
- * someone who cannot subscribe).
+ * someone who cannot subscribe). A workspace that predates automatic trials
+ * and may still start one gets the offer to start it instead.
  */
 export function BillingTrialSection({
   summary,
@@ -59,6 +62,9 @@ export function BillingTrialSection({
         </AlertDescription>
       </Alert>
     );
+  }
+  if (trial.kind === "none") {
+    return summary?.availableActions.startTrial ? <StartTrialCard /> : null;
   }
   if (trial.kind !== "active") return null;
 
@@ -128,5 +134,32 @@ export function BillingTrialSection({
         </SettingsCard>
       </SettingsSection>
     </>
+  );
+}
+
+/** Where the launch offer stays available after its popup was dismissed. */
+function StartTrialCard() {
+  const { t } = useT("billing");
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const { start, isPending } = useStartTrialAction(wsId);
+  return (
+    <SettingsSection title={t(($) => $.trial.card.title)}>
+      <SettingsCard>
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5" data-slot="billing-start-trial">
+          <div className="flex min-w-0 items-start gap-3">
+            <Sparkles aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-title-sm font-semibold">{t(($) => $.launch.card_title)}</h3>
+              <p className="max-w-[65ch] text-body text-muted-foreground">
+                {t(($) => $.launch.card_description, { count: LAUNCH_TRIAL_DAYS })}
+              </p>
+            </div>
+          </div>
+          <Button size="sm" className="shrink-0" disabled={isPending || !wsId} onClick={() => void start()}>
+            {t(($) => $.launch.start)}
+          </Button>
+        </div>
+      </SettingsCard>
+    </SettingsSection>
   );
 }

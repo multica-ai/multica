@@ -986,6 +986,7 @@
       "agent_error_provider_capacity_or_rate_limit": "受到提供商速率限制",
       "agent_error_provider_server_error": "提供商伺服器出錯",
       "agent_error_provider_network": "連線提供商時網路出錯",
+      "agent_error_provider_content_filter": "被提供商內容過濾攔截",
       "agent_error_process_failure": "AI 代理程序崩潰",
       "agent_error_empty_or_unparseable_output": "AI 代理未返回可用輸出",
       "agent_error_agent_timeout": "AI 代理執行超時",

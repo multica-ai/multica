@@ -1015,6 +1015,7 @@
       "agent_error_provider_capacity_or_rate_limit": "Limite de taxa do provedor atingido",
       "agent_error_provider_server_error": "Erro no servidor do provedor",
       "agent_error_provider_network": "Erro de rede ao acessar o provedor",
+      "agent_error_provider_content_filter": "Bloqueado pelo filtro de conteúdo do provedor",
       "agent_error_process_failure": "O processo do agente travou",
       "agent_error_empty_or_unparseable_output": "O agente não retornou saída utilizável",
       "agent_error_agent_timeout": "Tempo limite do agente excedido",

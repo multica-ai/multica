@@ -15,7 +15,7 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 
 | Part | Purpose |
 |---|---|
-| **Title and description** | Goal, background, requirements, and acceptance criteria. |
+| **Title and description** | Goal, background, requirements, and acceptance criteria. A description holds at most 65,536 characters (counted the same way across all languages); attach longer text as a file. |
 | **Status and priority** | Where the work stands and what to handle first. |
 | **Assignee** | A workspace member, an agent, or a squad. |
 | **Dates, labels, and custom properties** | Planning, categorization, and your team's own fields. |
@@ -127,6 +127,8 @@ Archive a property you no longer use: it disappears from pickers and filters, th
 
 An issue is the persistent record of a piece of work; a [run](/tasks) is one concrete run by an agent. One issue can produce several runs over time — a first implementation, follow-up changes, another check. A completed run only means that run ended, and an agent answering a question does not mean the issue's work has been delivered; whether the issue is finished is determined by the issue's status.
 
+Activity entries and completed top-level runs that leave no comment (and no `result.comment` output) share one unified process track in the issue timeline. One or two consecutive process events stay visible directly (with a single quiet run rendered as a compact inline row rather than a full card). Three or more older process events collapse into a single summary line showing participating actors, the highest-signal change, any quiet-run count, and the time span; two or more consecutive quiet-only runs also fold at the end of the timeline, while a trailing activity block shows the 4 most recent events with a toggle to reveal earlier ones. Click a folded line to expand the rows in place, or follow a deep link or the header's run chip to open it automatically. Failed, cancelled, active, output-bearing, and in-thread runs stay visible outside the fold. When an issue has both comments and process activity, use the **All** / **Comments** / **Activity** filter in the Activity header to focus the timeline. In the **Activity** view, process events flatten into a single continuous stream (while still grouping two or more consecutive quiet runs) and show the 20 most recent rows by default with one top toggle for earlier entries.
+
 ## Deliverables
 
 Files that members and agents upload in comments are collected in the **Deliverables** section of the issue sidebar. It lists the latest 3 images and 4 other files; **View all** opens every deliverable grouped by the comment that posted it, with filters for images, documents, videos, and other files. `G` in the file viewer opens the same page. Attachments on the issue description are inputs, so they do not count.
@@ -174,6 +176,8 @@ The Views section also offers four built-in views: **All issues**; **My work**, 
 
 Clicking an issue card or row opens the full page by default. Switch to **Side preview** in **Settings → Preferences → Opening issues** and issues open in a panel on the right of the page, with the page header and toolbar still usable. Either way, Shift+Click opens the other one. The setting applies to the current device only.
 
+An issue mention works the same way: Shift+Click it, or hover it and choose **Preview** on its card, on the issue page, in the Inbox and on the **Chat** page. On the Chat page the issue opens beside the conversation, which narrows to make room; drag the divider between them to resize the preview, and `J` / `K` step through the issues the conversation mentions.
+
 While the preview is open, `J` / `K` move to the next or previous issue, `H` / `L` move between adjacent board columns, and `Esc` closes it. **Open full page** takes you to the issue page.
 
 ## Batch edits
@@ -194,7 +198,7 @@ The **Relations** section in the issue sidebar groups unfinished blockers (**Blo
 
 ### Blockers and waiting work
 
-Choose **Wait for another task** to add a blocker that must end before this issue starts, or **Block another task** to make another issue wait for this one. Sub-issues in a later stage also list unfinished earlier-stage siblings with a **Stage** tag; stage blockers follow the parent and stage automatically and cannot be removed one by one. Adding a cycle or blocking an issue on itself is rejected.
+Choose **Wait for another task** to add a blocker that must end before this issue starts, or **Block another task** to make another issue wait for this one. Sub-issues in a later stage also list unfinished earlier-stage siblings. A stage blocker follows the parent's stages, so it has no remove button: its row offers **Change stage** instead, which names the other issue's stage and sets this issue's. On touch screens these row buttons are always shown. Adding a cycle or blocking an issue on itself is rejected.
 
 - Adding blockers does not change the issue's status — use the manual `blocked` status when work is held up by missing information or an external condition.
 - While unfinished blockers remain, assigning an agent or squad (or moving the issue out of `backlog`) does not start a run. Direct @-mentions and comment replies still run.

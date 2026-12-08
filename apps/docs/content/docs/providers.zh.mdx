@@ -34,7 +34,7 @@ Multica 支持 31 款 AI 编程工具。它不替代你在用的工具：运行�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 单次执行的 `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -98,7 +98,10 @@ Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有�
 | Grok | 1.0.14 |
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity 和 Cursor Agent 的插话依赖 Multica 放在运行工作目录中的钩子文件（`.agents/hooks.json` 或 `.cursor/hooks.json`），运行结束时会删除。它们还要求运行时不在 Windows 上，且工作目录是守护进程管理的目录，或 `worktree` 模式的本地目录（钩子文件不会进入运行交付的分支）。`in_place` 模式的本地目录、指向仓库子目录的本地目录，以及已有自己钩子文件的工作目录，都无法插话。
 
 其他工具或更低版本不会出现"插话到当前运行"：回复会在当前运行结束后作为新一轮处理，或者你停止当前运行、从头开始。
 
@@ -116,7 +119,7 @@ Devin 优先读取 `WINDSURF_API_KEY`，否则使用 `devin auth login` 保存�
 
 使用 Kiro CLI 时，创建和设置智能体页面中的**思考**选项来自所选模型支持的 effort 档位，选择会应用到新建和恢复的会话。不选择时沿用 Kiro 自身的 effort 设置。模型或 CLI 版本未返回 effort 选项时，不显示该选择器。
 
-QwenPaw、MiniMax Code 和 ZeroClaw 例外：它们不接受在 Multica 侧选择的模型，选择框不可用，显示为"由运行时管理"，模型要在工具自身的配置里选。它们的模型列表为空是正常的，不表示运行时离线。
+QwenPaw 和 ZeroClaw 例外：它们不接受在 Multica 侧选择的模型，选择框不可用，显示为"由运行时管理"，模型要在工具自身的配置里选。它们的模型列表为空是正常的，不表示运行时离线。
 
 Antigravity 会把 `agy models` 中的推理变体显示为独立模型。在模型选择器中选用完整的变体名称，包括后缀。Multica 不为 Antigravity 提供单独的**思考**设置。如果在自定义参数中传入 `--effort`，Antigravity 会检查它能否与所选模型同时使用。
 
@@ -136,7 +139,7 @@ Multica 保存工具返回的会话标识。下次在同一任务中继续工作
 
 内置 Pi 运行时会在本地目录资源创建新的工作树后保留 Multica 管理的会话历史。恢复同一会话前，Multica 会更新其中记录的工作目录。自定义命令和管理目录之外的会话不会被迁移。
 
-对于 Claude Code 和内置 Qoder CLI 运行时，当本地目录运行在新的工作树路径上继续同一分支时，Multica 会在恢复会话前将先前的非空会话记录复制到新目录对应的项目存储中（Qoder 按 `QODER_CONFIG_DIR`、`--config-dir`、`~/.qoder` 顺序定位配置目录）。Qoder CN CLI、自定义 Qoder 命令以及空会话记录不会迁移，而是开启新会话。
+对于 Claude Code 和内置 Qoder CLI 运行时，当本地目录运行在新的工作树路径上继续同一分支时，Multica 会在恢复会话前将先前的非空会话记录复制到新目录对应的项目存储中（Qoder 配置目录中，`custom_args` 里的 `--config-dir` 优先于 `QODER_CONFIG_DIR`，均未设置时使用 `~/.qoder`）。Qoder CN CLI、自定义 Qoder 命令以及空会话记录不会迁移，而是开启新会话。
 
 有关重试和会话恢复的规则，见 [运行](/tasks#手动重试)。
 

@@ -990,6 +990,7 @@
       "agent_error_provider_capacity_or_rate_limit": "Limitado por el proveedor (rate limit)",
       "agent_error_provider_server_error": "Error de servidor del proveedor",
       "agent_error_provider_network": "Error de red al contactar con el proveedor",
+      "agent_error_provider_content_filter": "Bloqueado por el filtro de contenido del proveedor",
       "agent_error_process_failure": "El proceso del agente falló",
       "agent_error_empty_or_unparseable_output": "El agente no devolvió salida utilizable",
       "agent_error_agent_timeout": "El agente agotó el tiempo",

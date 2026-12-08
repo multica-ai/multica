@@ -12,7 +12,8 @@
     "cancel": "キャンセル",
     "history": "履歴",
     "more": "その他",
-    "copy_link": "リンクをコピー"
+    "copy_link": "リンクをコピー",
+    "open_folder": "フォルダーを開く"
   },
   "errors": {
     "move": "項目を移動できませんでした",
@@ -36,7 +37,18 @@
   "tree": {
     "more": "{{title}} のその他の操作",
     "empty": "ドキュメントはまだありません",
-    "new_doc_in": "「{{title}}」にドキュメントを作成"
+    "new_doc_in": "「{{title}}」にドキュメントを作成",
+    "empty_folder": "空のフォルダ",
+    "settings": "表示と並び替え設定",
+    "sort_label": "並び順",
+    "sort_manual": "チーム順（手動）",
+    "sort_name": "名前順 (A–Z)",
+    "sort_updated": "更新日時",
+    "sort_created": "作成日時",
+    "show_count": "ドキュメント数を表示",
+    "collapse_all": "すべて折りたたむ",
+    "expand_all": "すべて展開",
+    "folder_name_placeholder": "フォルダー名..."
   },
   "editor": {
     "placeholder": "入力するか / でコマンド...",
@@ -46,6 +58,8 @@
     "save_failed": "未保存 · 再試行",
     "retry": "再試行",
     "conflict": "{{name}} が更新しました。下書きを保持しています。再読み込みして続けてください。",
+    "too_long": "ドキュメントは最大 {{max}} 文字です（現在 {{actual}} 文字）。短くするまで変更は保存されません。",
+    "too_long_uncounted": "ドキュメントは最大 {{max}} 文字です。短くするまで変更は保存されません。",
     "reload": "最新版を読み込む",
     "draft": "保存した下書き",
     "unsaved_changes": "保存していない変更",
@@ -96,5 +110,51 @@
       "resolve": "コメントを更新できませんでした"
     },
     "run_waiting_retry": "再試行を待機中"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "このフォルダは空です",
+      "description": "\"{{title}}\" にドキュメントを作成するか、サイドバーからドラッグしてください。"
+    },
+    "folder_not_found": {
+      "title": "フォルダが見つかりません",
+      "description": "削除された可能性があります。"
+    },
+    "load_error": {
+      "title": "ドキュメントを読み込めません",
+      "fallback": "問題が発生しました。もう一度お試しください。"
+    }
+  },
+  "intro": {
+    "title": "チームの知識をエージェントと一緒に育てる",
+    "description": "オンボーディングのチェックリスト、プロジェクトの決定事項、運用手順書をワークスペースにまとめましょう。メンバーもエージェントも読み書きでき、すべての変更を元に戻せます。",
+    "slides": {
+      "library": {
+        "title": "チームの知識を一か所に",
+        "description": "ドキュメントとフォルダはワークスペース全体のものです。メンバー全員が開いて編集できます。"
+      },
+      "agents": {
+        "title": "@エージェントで続きを任せる",
+        "description": "文章を選んでコメントし、エージェントを @ メンションすると、ディスカッションで返信し、ドキュメントも編集できます。"
+      },
+      "history": {
+        "title": "すべての変更を元に戻せる",
+        "description": "履歴にはすべてのバージョンが残り、誰が何を変えたか確認して復元できます。"
+      }
+    },
+    "art": {
+      "folder": "チーム",
+      "doc_title": "新メンバー向けチェックリスト",
+      "doc_meta": "Mia · 2 時間前に編集",
+      "heading": "最初の週",
+      "task_accounts": "GitHub と Multica のアカウントを作成",
+      "task_guide": "エンジニアリングガイドを読む",
+      "task_issue": "最初のタスクを担当する",
+      "quote": "ロールバックの前に worker を止めてから migrate down を実行する。",
+      "comment": "ロールバック手順を補って、確認コマンドも追加して",
+      "edited_doc": "ドキュメントを編集しました",
+      "change": "運用手順書 · 4 ステップを追加",
+      "from_comment": "コメントから"
+    }
   }
 }

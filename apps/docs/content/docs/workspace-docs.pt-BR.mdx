@@ -13,7 +13,8 @@ Documentos e pastas pertencem ao espaço de trabalho: todo membro pode abrir e e
 
 - Clique no botão **+** (**Novo**) no topo da barra lateral de documentos e escolha **Novo documento** ou **Nova pasta**. Para criar um documento dentro de uma pasta, use o botão **+** na linha da pasta. O novo documento abre na hora, com o cursor no título.
 - Digite `/` no corpo para inserir um título, uma lista, um checklist, uma citação, um bloco de código, um diagrama Mermaid, uma tabela, um divisor, uma imagem ou um arquivo. Imagens e arquivos colados ou arrastados são enviados como anexos.
-- Para reorganizar, arraste um documento ou uma pasta para cima de uma pasta, ou para o espaço vazio abaixo da árvore para levá-lo ao nível superior. Você também pode escolher **Mover para...** no menu do item: o botão **...** na linha, ou um clique com o botão direito. O mesmo menu tem **Renomear** e **Excluir**.
+- Para reorganizar, arraste um documento ou uma pasta entre itens do mesmo nível para definir uma **Ordem da equipe (manual)** compartilhada, solte sobre uma pasta para aninhá-lo (passar o cursor sobre uma pasta recolhida a abre automaticamente) ou solte na borda do nível superior ou no espaço vazio abaixo da árvore para movê-lo à raiz. Você também pode escolher **Mover para...** no menu do item: o botão **...** na linha, ou um clique com o botão direito. O mesmo menu tem **Renomear** (em linha), **Copiar link**, **Abrir pasta** (para pastas) e **Excluir**.
+- Use o botão **Configurações de exibição** no cabeçalho da barra lateral de documentos para alternar entre **Ordem da equipe (manual)** e ordenações locais (**Nome (A–Z)**, **Atualizado recentemente**, **Data de criação**), ativar ou desativar **Mostrar quantidade**, ou escolher **Recolher tudo** / **Expandir tudo**. O estado recolhido das pastas é lembrado por espaço de trabalho neste dispositivo, e `←` / `→` recolhem ou expandem a pasta em foco.
 
 ## Compartilhar e encontrar documentos
 
@@ -28,6 +29,8 @@ Como suas edições chegam às outras pessoas depende do seu servidor Multica.
 Com a coedição ao vivo, todos no documento veem as alterações e os cursores uns dos outros enquanto digitam. A barra superior mostra **Ao vivo**, ao lado dos avatares de quem está editando agora. Se a conexão cair, ela mostra **Reconectando...** e se atualiza quando a conexão volta. Servidores auto-hospedados precisam do serviço opcional collab para isso; veja [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
 
 Sem coedição ao vivo, suas edições são salvas após uma pausa curta e a barra superior mostra **Salvando...** e depois **Salvo**. Se outra pessoa salvou o documento enquanto você editava, o Multica para de salvar, mantém seu rascunho e mostra quem o atualizou. Clique em **Recarregar versão mais recente** para carregar a versão dela. Seu texto continua disponível acima do título, em **Seu rascunho salvo**; copie as partes que quiser manter.
+
+Um documento tem no máximo 65.536 caracteres, contados da mesma forma em todos os idiomas. Um documento mais longo salvo antes desse limite ainda pode ser editado e encurtado, mas não aumentado, e é editado sem coedição ao vivo até ficar abaixo do limite.
 
 Em uma janela larga, um documento com três ou mais títulos mostra o sumário à direita. Clique em um título para ir até ele.
 

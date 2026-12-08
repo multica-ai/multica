@@ -105,18 +105,25 @@
       "unit_price_month": "{{price}} por assento humano / mês",
       "unit_price_year_monthly": "{{price}} por assento humano / mês, cobrado anualmente",
       "unit_price_year": "{{price}} por assento humano / ano",
-      "price_at_checkout": "Os membros humanos ativos são contabilizados no checkout. O Stripe mostra o valor final por assento e o total antes de você pagar.",
+      "launch_discount_badge": "{{percent}}% de desconto",
+      "launch_discount_first_year": "{{percent}}% de desconto no primeiro ano ao assinar o plano anual antes de {{date}}",
+      "launch_discount_yearly": "{{percent}}% de desconto ao assinar o plano anual antes de {{date}}",
+      "price_at_checkout": "Os membros humanos ativos e os convites pendentes são contabilizados no checkout. O Stripe mostra o valor final por assento e o total antes de você pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Membros ilimitados",
+        "pro_guests": "Até 5 convidados por membro",
         "pro_autopilots": "1.000 execuções de automação por membro por mês",
+        "pro_app_calls": "500 chamadas de aplicativos por membro por mês",
         "pro_storage": "10 GB de armazenamento de anexos por membro",
         "pro_dashboard": "90 dias de histórico de análises",
         "business_everything": "Tudo o que está incluído no Pro",
         "business_access": "Projetos privados e acesso por membro",
-        "business_apps": "Contas de aplicativos da equipe e regras de aprovação",
+        "business_apps": "Contas de aplicativos da equipe",
         "business_autopilots": "3.000 execuções de automação por membro por mês",
-        "business_reports": "Relatórios de uso e custo por membro"
+        "business_app_calls": "1.500 chamadas de aplicativos por membro por mês",
+        "business_storage": "100 GB de armazenamento de anexos por membro",
+        "business_dashboard": "365 dias de histórico de análises"
       }
     },
     "management": {
@@ -205,6 +212,7 @@
       "seats_after": "Assentos após a compra",
       "charge_today": "Cobrança estimada hoje",
       "next_invoice": "Próxima renovação estimada",
+      "renewal_note": "A renovação cobra apenas os assentos ocupados por membros e convites pendentes naquele momento; assentos sem uso não são renovados.",
       "tax_notice": "O Stripe determina os impostos, os créditos e os detalhes finais da fatura. Os assentos ficam disponíveis depois que o Stripe confirma a atualização da assinatura.",
       "confirm_one": "Adicionar {{count}} assento",
       "confirm_other": "Adicionar {{count}} assentos",
@@ -247,7 +255,9 @@
     },
     "confirm": {
       "title": "Continuar para o Stripe Checkout?",
-      "description": "Plano: {{plan}}. Ciclo de faturamento: {{interval}}. Membros humanos atuais: {{count}}. O Stripe fará uma nova contagem de assentos e mostrará o valor final antes do pagamento.",
+      "description": "Plano: {{plan}}. Ciclo de faturamento: {{interval}}. Assentos: {{count}}. O Stripe fará uma nova contagem de assentos e mostrará o valor final antes do pagamento.",
+      "description_members": "Plano: {{plan}}. Ciclo de faturamento: {{interval}}. Membros humanos atuais: {{count}}. O Stripe fará uma nova contagem de assentos e mostrará o valor final antes do pagamento.",
+      "pending": "Convites pendentes também ocupam um assento pago ({{pending}} agora).",
       "held_invite": "Um assento pago adicional está incluído para o convite enviado a {{email}}. Assim que o pagamento for confirmado, envie o convite em Faturamento."
     },
     "held_invite": {
@@ -299,6 +309,7 @@
       "free": "Free",
       "upgrade": "Fazer upgrade",
       "ended_label": "O teste do Business terminou e este espaço de trabalho está no plano Free. Abra Faturamento para fazer upgrade.",
+      "ended_member_label": "O teste do Business terminou e este espaço de trabalho está no plano Free. Abra Faturamento para ver o plano.",
       "ending": "terminando",
       "ending_label": "O teste do Business está terminando. Abrir Faturamento."
     },
@@ -357,6 +368,31 @@
         "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Pro ou Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Pague por membro. Agentes e runtimes ilimitados.",
+    "trial_title_one": "Teste o Business grátis por {{count}} dia",
+    "trial_title_other": "Teste o Business grátis por {{count}} dias",
+    "trial_body": "Sem cartão. Inclui projetos privados e acesso por membro.",
+    "unchanged_title": "Nenhum limite aplicado ainda",
+    "unchanged_body": "Este espaço de trabalho funciona como antes.",
+    "enforced_title": "Os limites do Free se aplicam",
+    "enforced_body": "Ao passar de um limite, faça upgrade para adicionar mais.",
+    "discount_title_first_year": "{{percent}}% de desconto no primeiro ano",
+    "discount_title_yearly": "{{percent}}% de desconto",
+    "discount_body": "Nos planos anuais, antes de {{date}}.",
+    "view_plans": "Ver planos",
+    "later": "Mais tarde",
+    "start": "Testar o Business",
+    "started_one": "Seu teste de {{count}} dia do Business começou",
+    "started_other": "Seu teste de {{count}} dias do Business começou",
+    "unavailable_title": "Este espaço de trabalho não pode iniciar um teste",
+    "unavailable_body": "Ele já teve um teste ou tem um plano pago.",
+    "failed": "Não foi possível iniciar o teste. Tente de novo.",
+    "card_title": "Teste o Business grátis",
+    "card_description_one": "{{count}} dia de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina.",
+    "card_description_other": "{{count}} dias de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina."
   },
   "storage_limit": {
     "title": "{{filename}} não foi enviado",

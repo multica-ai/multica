@@ -11,6 +11,7 @@ import {
 import {
   Check,
   Download,
+  ExternalLink,
   Laptop,
   Loader2,
   Plus,
@@ -76,12 +77,17 @@ import {
   CollectionEmptyValue,
   CollectionList,
   CollectionNameCell,
+  CollectionRowMenu,
   CollectionTag,
   type CollectionColumn,
   type CollectionGroup,
 } from "../../layout/collection-list";
 import { cn } from "@multica/ui/lib/utils";
-import { useNavigation } from "../../navigation";
+import {
+  AppLink,
+  useIntentNavigate,
+  useNavigation,
+} from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { getMikaOnboarding, pickContentLang } from "../../onboarding/templates";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
@@ -91,8 +97,15 @@ import { ConnectRemoteDialog } from "./connect-remote-dialog";
 import { ProviderLogo } from "./provider-logo";
 import { RuntimeList, buildWorkloadIndex } from "./runtime-list";
 import { RuntimesIntro } from "./runtimes-intro";
-import { pendingRuntimeFromProfile } from "./pending-runtime";
-import { buildRuntimeMachines, type RuntimeMachine } from "./runtime-machines";
+import {
+  isPendingCustomRuntime,
+  pendingRuntimeFromProfile,
+} from "./pending-runtime";
+import {
+  buildRuntimeMachines,
+  runtimeRowLabel,
+  type RuntimeMachine,
+} from "./runtime-machines";
 import {
   HealthIcon,
   ProviderIconStack,
@@ -519,6 +532,12 @@ export function RuntimesPage({
             loading={listLoading}
             getRowId={(row) => row.id}
             getRowHref={rowHref}
+            rowMenu={(row) =>
+              row.kind === "machine" ||
+              (row.kind === "qoder" && row.connection.configured) ? (
+                <RuntimeRowMenu row={row} />
+              ) : null
+            }
             getRowTitle={(row) =>
               row.kind === "machine"
                 ? row.machine.title
@@ -785,6 +804,72 @@ function RuntimeNameCell({
       );
     }
   }
+}
+
+// Only rows that get a menu may render this: CollectionList treats any
+// element passed as `rowMenu` as a menu, so a row that should have none must
+// get `null` from the `rowMenu` callback instead.
+function RuntimeRowMenu({
+  row,
+}: {
+  row: Extract<RuntimeRow, { kind: "machine" | "qoder" }>;
+}) {
+  const { t } = useT("runtimes");
+  const { t: tCommon } = useT("common");
+  const paths = useWorkspacePaths();
+  const intentNavigate = useIntentNavigate();
+  if (row.kind === "qoder") {
+    return (
+      <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
+        <DropdownMenuItem
+          onClick={() =>
+            intentNavigate(
+              paths.runtimeDetail(QODER_RUNTIME_LOCATOR),
+              "foreground-tab",
+              t(($) => $.qoder.cloud_title),
+            )
+          }
+        >
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+          {tCommon(($) => $.navigation.open_in_new_tab)}
+        </DropdownMenuItem>
+      </CollectionRowMenu>
+    );
+  }
+  const { machine } = row;
+  // Pending custom runtimes have no settings page yet.
+  const runtimes = machine.runtimes.filter(
+    (runtime) => !isPendingCustomRuntime(runtime),
+  );
+  return (
+    <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
+      <DropdownMenuItem
+        onClick={() =>
+          intentNavigate(paths.runtimeDetail(machine.id), "foreground-tab", machine.title)
+        }
+      >
+        <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+        {tCommon(($) => $.navigation.open_in_new_tab)}
+      </DropdownMenuItem>
+      {runtimes.length > 0 && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>{t(($) => $.page.rows.runtime_settings)}</DropdownMenuLabel>
+            {runtimes.map((runtime) => (
+              <DropdownMenuItem
+                key={runtime.id}
+                render={<AppLink href={paths.runtimeSettings(machine.id, runtime.id)} />}
+              >
+                <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
+                {runtimeRowLabel(runtime, machine.title)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        </>
+      )}
+    </CollectionRowMenu>
+  );
 }
 
 function WorkloadText({

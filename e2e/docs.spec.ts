@@ -194,8 +194,10 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.goto(`/${slug}/docs`);
   await page.getByRole("button", {name: "New", exact: true}).click();
   await page.getByRole("menuitem", {name: "New folder", exact: true}).click();
-  await page.getByRole("dialog").getByRole("textbox", {name: "Title", exact: true}).fill("Product");
-  await page.getByRole("dialog").getByRole("button", {name: "New", exact: true}).click();
+  const folderInput = page.getByRole("textbox", {name: "New folder", exact: true});
+  await folderInput.fill("Product");
+  await folderInput.press("Enter");
+  await page.getByRole("complementary").getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "New doc", exact: true}).click();
   await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
@@ -212,6 +214,7 @@ test("create a nested doc, edit Markdown, and delete it with confirmation", asyn
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
   await expect(page).toHaveURL(new RegExp(`/${slug}/docs$`));
   await expect(api.getDoc(id)).rejects.toThrow(/404/);
+  await page.getByRole("complementary").getByRole("button", {name: "Product", exact: true}).hover();
   await page.getByRole("button", {name: "More actions for Product", exact: true}).click();
   await page.getByRole("menuitem", {name: "Delete", exact: true}).click();
   await page.getByRole("alertdialog").getByRole("button", {name: "Delete", exact: true}).click();
@@ -348,10 +351,13 @@ test("docs link from issues, show up in Cmd+K, and reorganize from the tree", as
   await page.getByRole("group", { name: "Docs" }).getByRole("option", { name: /Release runbook/ }).click();
   await expect(page).toHaveURL(new RegExp(`/docs/${doc.id}$`));
 
-  // Drag the doc onto the folder in the tree.
-  await page
-    .getByRole("link", { name: "Release runbook", exact: true })
-    .dragTo(page.getByText("Engineering", { exact: true }));
+  // Drag the doc onto the folder in the tree (smooth pointer move activates @dnd-kit).
+  const sourceBox = (await page.getByRole("link", { name: "Release runbook", exact: true }).boundingBox())!;
+  const targetBox = (await page.getByRole("complementary").getByRole("button", { name: "Engineering", exact: true }).boundingBox())!;
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 10 });
+  await page.mouse.up();
   await expect.poll(async () => (await api.getDoc(doc.id)).folder_id).toBe(folder.id);
 
   // The folder's "+" opens a new untitled doc inside it, caret in the title.

@@ -1228,6 +1228,16 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows content-filter guidance instead of network recovery (GH #11978)", async () => {
+    renderFailure("agent_error.provider_content_filter");
+    expect(
+      await screen.findByText(enChat.message_list.failure.provider_content_filter),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(enChat.message_list.failure.provider_network),
+    ).not.toBeInTheDocument();
+  });
+
   it("degrades an unnamed refined reason to its agent_error family", async () => {
     renderFailure("agent_error.unknown");
     expect(

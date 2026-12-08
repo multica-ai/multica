@@ -35,7 +35,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | 單個 API 程序的最大資料庫連線數 |
 | `DATABASE_MIN_CONNS` | `5` | 單個 API 程序保留的最小連線數 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 每個搜尋計劃運算元的 PostgreSQL `work_mem` 上限（MB）；設為 `1`–`64` 可調低，設為 `0` 則沿用資料庫/會話預設值 |
-| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，業務仍需在程式碼中顯式選擇最終一致讀取 |
+| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，已啟用最終一致讀取的查詢路徑（任務列表/搜尋/評論/阻塞關係、收件匣讀取、AI 代理/執行紀錄與工作狀態、聊天會話列表及部分背景掃描）會路由到從庫，其餘讀取保持走主庫 |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | 單個 API 程序的最大從庫連線數 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | 單個 API 程序保留的最小從庫連線數 |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 容器啟動過程中，migration 與 API 共享的暫時性資料庫故障重試時長；設為 `0` 時每個階段只嘗試一次 |
@@ -190,6 +190,30 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
+## 文件即時協同編輯 [#live-doc-co-editing]
+
+[知識庫](/workspace-docs)預設透過 API 自動儲存。部署可選的 `collab` 服務後，多位成員可以即時共同編輯同一份文件。
+
+| 變數 | 服務 | 預設值 | 說明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | 簽發編輯器票據並供後端與 collab 雙向驗證的共享密鑰（`openssl rand -hex 32`）。在 `docker-compose.selfhost.yml` 中，設定它也會讓後端指向 `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以啟動 collab 服務 |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose 在設定 `COLLAB_SECRET` 時推導為 `http://collab:8095`） | 後端連線到 collab 的位址；此項或 `COLLAB_SECRET` 任一為空時關閉即時協同編輯 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 後端提供給 collab 讀取和儲存文件的回呼監聽位址。不要對外開放連接埠或經反向代理轉發；公開監聽連接埠對這些路徑回傳 `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
+| `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 單一人員或 AI 代理跨文件可同時保持的即時連線上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 單一工作區可同時常駐在記憶體中的文件上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | 超過此 Node 堆積上限比例後不再載入新文件；建議透過 `NODE_OPTIONS=--max-old-space-size=<MB>` 將堆積上限設於容器記憶體上限之下 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 允許接收的最大 WebSocket 訊息（包含驗證前訊息） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 文件變更後靜默多少毫秒寫回後端 |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 持續編輯時文件最長未寫回間隔（毫秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 映像檔儲存庫；標籤跟隨 `MULTICA_IMAGE_TAG` |
+
+collab 只能執行單一執行個體：每份開啟的文件狀態都存放在該程序的記憶體中。不要將 collab 服務或 `COLLAB_CALLBACK_ADDR` 暴露於公開網路，並在反向代理中與 `/ws` 並列轉發 `/collab`。Compose 與 Helm 完整設定見 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+
 ## 外部整合 [#external-integrations]
 
 | 整合 | 變數 | 說明 |
@@ -273,8 +297,9 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二進位制被帶外替換（`brew upgrade`、重新下載、本地構建）後重啟到新二進位制。與 `MULTICA_DAEMON_AUTO_UPDATE` 相互獨立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 執行工作目錄的根目錄 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 僅適用於 Linux/macOS。每次執行的私有臨時目錄的父目錄；必須是現有、可寫的絕對路徑，無效值會使執行啟動失敗，不會回退到 `/tmp`。請選擇較短的路徑——子工具可能會在其中繫結 AF_UNIX socket；Linux 的 `sun_path` 上限為 108 位元組，macOS 為 104 位元組 |
+| `MULTICA_CA_BUNDLE` | 空 | CLI 和守護程序連線 API 時額外信任的憑證授權單位（CA）PEM 檔案，在系統憑證庫之外追加；適用於會攔截 TLS 的代理環境。Windows 和 macOS 上還會信任 `SSL_CERT_FILE` 指向的 CA 檔案。守護程序會把這個變數傳進執行。見[疑難排解](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行。
+守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行，`MULTICA_CA_BUNDLE` 除外。
 
 優先順序為命令列 flag → 環境變數 → `~/.multica/config.json` → 內建預設。watchdog 的行為見[守護程序與執行時](/daemon-runtimes)。
 
@@ -356,7 +381,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 </Accordion>
 </Accordions>
 
-QwenPaw 和 MiniMax Code 沒有模型變數，因為 Multica 不會向它們傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
+QwenPaw 沒有模型變數，因為 Multica 不會向它傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
 
 全機預設引數 `MULTICA_<字首>_ARGS` 目前支援 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid 和 QwenPaw 七款工具，對應變數是 `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS` 和 `MULTICA_QWENPAW_ARGS`。例如：
 

@@ -12,18 +12,26 @@ RUN cd server && go mod download
 # Copy server source
 COPY server/ ./server/
 
-# Build binaries
+# Build all binaries in one go invocation so shared packages compile once and in
+# parallel. The Go build cache lives in a BuildKit cache mount, so it persists
+# across builds on the same builder even though changes to server/ sources or the
+# VERSION build-arg invalidate this layer. Modules stay in the go mod download
+# layer above (no cache mount there): GHA layer caching in the release workflow
+# does not save cache mounts, so mounting the module cache would make CI
+# re-download every module on each run.
+#
+# One -ldflags for all binaries: -X is a no-op for binaries that don't declare
+# main.version / main.commit / main.date (only cmd/server and cmd/multica do).
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o bin/server ./cmd/server
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" -o bin/multica ./cmd/multica
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/maintenance ./cmd/maintenance
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_task_usage_hourly ./cmd/backfill_task_usage_hourly
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_codex_usage_cache ./cmd/backfill_codex_usage_cache
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/agent_secrets ./cmd/agent_secrets
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/rekey_secrets ./cmd/rekey_secrets
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    cd server && CGO_ENABLED=0 go build \
+      -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+      -o bin/ \
+      ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
+      ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
+      ./cmd/agent_secrets ./cmd/rekey_secrets
 
 # --- Runtime stage ---
 FROM alpine:3.21

@@ -12,13 +12,19 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 ## Publicar comentários e respostas
 
-Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Textos com mais de 200.000 caracteres — como um log colado ou uma exportação JSON — não são formatados: aparecem em texto simples dentro de uma caixa rolável, com um botão para baixar como arquivo `.txt`.
+Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON.
 
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
 Responder a um comentário inicia um tópico. As respostas podem ser aninhadas ainda mais, mas todas permanecem sob o mesmo tópico principal.
 
 Quando uma tarefa tem dois ou mais tópicos, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos.
+
+## Ler comentários longos
+
+Na Web e no Desktop, comentários longos oferecem o **Modo leitura** (no cabeçalho do comentário ou no menu **Ações do comentário**) para ler relatórios e textos extensos em uma janela focada. Comentários com três ou mais títulos exibem um sumário navegável; você também pode buscar dentro do comentário (`⌘F`), copiar o Markdown, voltar à posição dele na linha do tempo e adicionar ou enviar anotações em linha sem sair do Modo leitura.
+
+Para manter linhas do tempo longas fáceis de percorrer, ative **Recolher comentários longos automaticamente** em **Configurações → Preferências → Comentários e chat** (desativado por padrão). Quando ativado, comentários longos mais antigos são recolhidos com os controles **Mostrar tudo** e **Modo leitura**, enquanto o comentário mais recente, os fixados, o comentário acessado por link e comentários recém-publicados, em edição ou com rascunhos de anotação permanecem expandidos. A busca com `⌘F` expande automaticamente um comentário recolhido quando uma correspondência aparece abaixo da dobra.
 
 ## Anotar comentários e descrições
 
@@ -73,6 +79,18 @@ Quando uma pergunta já tiver resposta, marque o tópico inteiro como resolvido 
 Um tópico resolvido é recolhido em uma única linha, e clicar nele mostra tudo novamente. Quando uma resposta é marcada como resolução, o primeiro comentário e essa resposta ficam visíveis, enquanto as respostas intermediárias são recolhidas. Um tópico mantém apenas uma resolução por vez; definir outra substitui a anterior.
 
 Responder em uma discussão resolvida a reabre automaticamente.
+
+## Fixar comentários
+
+Fixe até 3 comentários por tarefa — comentários principais ou respostas — para manter conclusões importantes, decisões ou links fáceis de encontrar na Web e no Desktop.
+
+Abra o menu **Ações do comentário** (**⋯**) ou clique com o botão direito no comentário e escolha **Fixar no topo** (ou **Desafixar** para remover). Quando 3 comentários já estiverem fixados, a opção fica desabilitada como **Limite de fixados atingido (3)** até que um seja desafixado.
+
+Os comentários fixados aparecem em uma lista compacta logo abaixo do cabeçalho Atividade, na ordem das threads. Clicar em uma linha leva até aquele comentário e o destaca, expandindo automaticamente threads resolvidas recolhidas ou respostas ocultas. Cada comentário fixado também exibe o marcador **Fixado** ao lado do horário, com uma dica indicando quem o fixou.
+
+Fixar ou desafixar não cria atividade na linha do tempo, não envia notificação na caixa de entrada e não aciona despertares. Editar um comentário mantém a fixação; excluí-lo a remove. Convidados podem ver os comentários fixados nas tarefas a que têm acesso, mas não podem fixar nem desafixar.
+
+Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment unpin <comment-id>`. `multica issue get` também retorna `pinned_comments` para que os agentes leiam primeiro as conclusões fixadas.
 
 ## Criar uma subtarefa a partir de um comentário
 

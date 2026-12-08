@@ -35,7 +35,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `DATABASE_MAX_CONNS` | `25` | Maximum database connections per API process |
 | `DATABASE_MIN_CONNS` | `5` | Minimum connections each API process keeps |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | PostgreSQL `work_mem` ceiling in MB for each search plan node; set `1`-`64` to lower it or `0` to keep the database/session default |
-| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, while businesses must explicitly opt into eventual-consistency reads in code |
+| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, and eligible eventual-consistency read paths (issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica while other reads stay on primary |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Maximum replica connections per API process |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Minimum replica connections each API process keeps |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Container-level retry budget shared by migration and API startup; set to `0` for one fail-fast attempt per phase |
@@ -194,6 +194,30 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
+## Live doc co-editing [#live-doc-co-editing]
+
+[Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.
+
+| Variable | Service | Default | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | empty | Shared secret that signs editor tickets and authenticates the backend and collab to each other (`openssl rand -hex 32`). In `docker-compose.selfhost.yml`, setting it also points the backend at `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
+| `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
+| `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
+| `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Live connections one person or agent may hold across all docs; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Open docs one workspace may hold in memory at once; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Share of the Node heap limit past which collab loads no further docs; set the heap limit below the container memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Largest WebSocket message accepted, before authentication too |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Quiet period in milliseconds before a changed doc is written back |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Longest a continuously edited doc goes unsaved, in milliseconds |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Collab image repository; tag follows `MULTICA_IMAGE_TAG` |
+
+Run exactly one collab instance: each open doc lives in that process's memory. Keep both the collab service and `COLLAB_CALLBACK_ADDR` off public networks, and route `/collab` alongside `/ws` on your reverse proxy. For Compose and Helm setup details, see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## External integrations [#external-integrations]
 
 | Integration | Variable | Description |
@@ -277,8 +301,9 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Whether to restart into a `multica` binary replaced on disk out of band (`brew upgrade`, a re-download, a local build). Independent of `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Root directory for run working directories |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS only. Parent directory for private per-run temp dirs; must be an existing, writable absolute directory, and an invalid value fails run startup instead of falling back to `/tmp`. Pick a short path — child tools may bind AF_UNIX sockets under it, and `sun_path` is limited to 108 bytes on Linux and 104 on macOS |
+| `MULTICA_CA_BUNDLE` | empty | PEM file of extra certificate authorities (CAs) that the CLI and daemon trust for API connections, in addition to the system certificate store; use it behind a TLS-intercepting proxy. On Windows and macOS, the CA file named in `SSL_CERT_FILE` is trusted too. The daemon passes this variable into runs. See [troubleshooting](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs.
+For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs, except `MULTICA_CA_BUNDLE`.
 
 Precedence is command-line flag → environment variable → `~/.multica/config.json` → built-in default. For watchdog behavior, see [Daemon and runtimes](/daemon-runtimes).
 
@@ -366,7 +391,7 @@ Every built-in tool has a path variable, `MULTICA_<PREFIX>_PATH`. When it is set
 </Accordion>
 </Accordions>
 
-QwenPaw and MiniMax Code have no model variable because Multica never sends them a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
+QwenPaw has no model variable because Multica never sends it a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
 
 Machine-wide default arguments via `MULTICA_<PREFIX>_ARGS` are currently supported for seven tools — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid, and QwenPaw — through `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS`. For example:
 

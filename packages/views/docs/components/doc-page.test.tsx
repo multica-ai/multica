@@ -1,0 +1,164 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { useDocDraftStore } from "@multica/core/docs";
+import type { Doc } from "@multica/core/types";
+import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
+import {
+  ScrollRestorationProvider,
+  type ScrollRestorationAdapter,
+} from "../../platform/scroll-restoration";
+import { DocPage } from "./doc-page";
+import enDocs from "../../locales/en/docs.json";
+import enEditor from "../../locales/en/editor.json";
+import enIssues from "../../locales/en/issues.json";
+
+// Until an editor shows the doc, the page stands in a readonly copy of it.
+const { apiMock, live } = vi.hoisted(() => ({
+  apiMock: {
+    getDoc: vi.fn(), listDocTree: vi.fn(),
+    listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
+  },
+  live: { answer: undefined as unknown },
+}));
+vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError: class extends Error {} }));
+vi.mock("@multica/core/hooks", async (original) => ({
+  ...await original<object>(), useWorkspaceId: () => "review-ws",
+}));
+vi.mock("@multica/core/platform", async (original) => ({
+  ...await original<object>(), getCurrentWsId: () => "review-ws",
+}));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(vi.fn(), { getState: () => ({ user: { id: "reviewer" } }) }),
+}));
+vi.mock("@multica/core/paths", async (original) => ({
+  ...await original<object>(), useWorkspacePaths: () => ({
+    docs: () => "/review/docs", docDetail: (id: string) => `/review/docs/${id}`,
+    docFolder: (id: string) => `/review/docs/folders/${id}`,
+    docHistory: (id: string) => `/review/docs/${id}/history`,
+  }),
+}));
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Reviewer" }),
+}));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path, searchParams: new URLSearchParams() }),
+  AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
+    <a href={href} className={className}>{children}</a>
+  ),
+}));
+vi.mock("../../editor", () => ({
+  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (value: string) => void }) => (
+    <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
+  ),
+  ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
+  useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
+}));
+// The live session is still connecting: no editor yet.
+vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "checking" }) }));
+vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
+vi.mock("./doc-live-session", () => ({
+  liveEditingOff: new Set(),
+  peekDocLive: () => live.answer,
+  findDocSession: () => undefined,
+  prefetchDocLive: () => new Promise(() => {}),
+}));
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+vi.mock("../../layout/breadcrumb-header", () => ({
+  BreadcrumbHeader: ({ actions }: { actions?: React.ReactNode }) => <header>{actions}</header>,
+}));
+
+const doc: Doc = {
+  id: "runbook",
+  workspaceId: "review-ws",
+  folderId: null,
+  title: "Release runbook",
+  content: "Steps",
+  revision: 1,
+  versionCount: 1,
+  createdByType: "member",
+  createdById: "reviewer",
+  updatedByType: "member",
+  updatedById: "reviewer",
+  createdAt: "2026-11-18T00:00:00Z",
+  updatedAt: "2026-11-18T00:00:00Z",
+};
+let qc: QueryClient;
+beforeEach(() => {
+  vi.clearAllMocks();
+  useDocDraftStore.getState().clearDraft();
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
+  apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
+  apiMock.listDocComments.mockResolvedValue([]);
+  apiMock.listMembers.mockResolvedValue([]);
+  apiMock.listAgents.mockResolvedValue([]);
+});
+afterEach(() => { cleanup(); qc.clear(); });
+
+function mount(content: string, children = <DocPage docId={doc.id} />) {
+  apiMock.getDoc.mockResolvedValue({ ...doc, content });
+  return render(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>
+        {children}
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+it("shows the doc readonly until its editor does", async () => {
+  mount("Steps");
+  expect(await screen.findByTestId("readonly")).toHaveTextContent("Steps");
+});
+
+it("shows a doc too long to format as loading lines, not its raw text", async () => {
+  const { container } = mount(`Steps ${"x".repeat(MAX_MARKDOWN_CHARS)}`);
+  await screen.findByDisplayValue("Release runbook");
+  expect(screen.queryByTestId("readonly")).toBeNull();
+  expect(container.querySelector("[data-slot=skeleton]")).not.toBeNull();
+});
+
+it("restores the document body scroll position when an opted-in tab remounts", async () => {
+  let savedTop = 0;
+  const adapter: ScrollRestorationAdapter = {
+    get: (key) => key === "doc-body" ? { top: savedTop, height: 2000 } : undefined,
+    registerScrollRoot: (key, element) => {
+      expect(key).toBe("doc-body");
+      return () => {
+        savedTop = element.scrollTop;
+      };
+    },
+  };
+  const page = (
+    <ScrollRestorationProvider adapter={adapter}>
+      <DocPage docId={doc.id} restoreScroll />
+    </ScrollRestorationProvider>
+  );
+  const scrollRoot = '[data-tab-scroll-root="doc-body"]';
+  const first = mount(doc.content, page);
+  await screen.findByTestId("readonly");
+  const body = first.container.querySelector<HTMLElement>(scrollRoot);
+  if (!body) throw new Error("Expected the document body scroll root");
+  body.scrollTop = 420;
+  first.unmount();
+
+  const reopened = mount(doc.content, page);
+  await screen.findByTestId("readonly");
+  expect(reopened.container.querySelector<HTMLElement>(scrollRoot)?.scrollTop).toBe(420);
+});
+
+it("leaves document scrolling alone without an opt-in", async () => {
+  const get = vi.fn();
+  const { container } = mount(
+    doc.content,
+    <ScrollRestorationProvider adapter={{ get }}>
+      <DocPage docId={doc.id} />
+    </ScrollRestorationProvider>,
+  );
+
+  await screen.findByTestId("readonly");
+  expect(container.querySelector('[data-tab-scroll-root="doc-body"]')).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});

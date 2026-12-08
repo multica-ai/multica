@@ -35,7 +35,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `DATABASE_MAX_CONNS` | `25` | Nombre maximal de connexions à la base de données par processus API |
 | `DATABASE_MIN_CONNS` | `5` | Nombre minimal de connexions conservées par chaque processus API |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | Plafond de `work_mem` PostgreSQL, en Mo, pour chaque nœud de plan de recherche ; définissez `1`-`64` pour l'abaisser, ou `0` pour conserver la valeur par défaut de la base de données ou de la session |
-| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les fonctionnalités métier doivent explicitement choisir, dans le code, des lectures à cohérence à terme |
+| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les chemins de lecture à cohérence à terme éligibles (listes/recherche/commentaires/bloqueurs de tâches, lectures de la boîte de réception, historique et présence des agents/exécutions, listes de sessions de chat et certains balayages en arrière-plan) sont routés vers le réplica tandis que les autres lectures restent sur le primaire |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Nombre maximal de connexions au réplica par processus API |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Nombre minimal de connexions au réplica conservées par chaque processus API |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Budget de nouvelles tentatives, au niveau du conteneur, partagé par la migration et le démarrage de l'API ; définissez `0` pour une seule tentative par phase, avec échec immédiat |
@@ -194,6 +194,30 @@ Les déploiements situés derrière un proxy inverse doivent lister les plages d
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
+## Co-édition en direct des documents [#live-doc-co-editing]
+
+Les [documents de l'espace de travail](/workspace-docs) s'enregistrent d'eux-mêmes via l'API. Déployez le service optionnel `collab` pour éditer un document à plusieurs en temps réel.
+
+| Variable | Service | Défaut | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | vide | Secret partagé qui signe les tickets d'édition et authentifie le backend et collab entre eux (`openssl rand -hex 32`). Dans `docker-compose.selfhost.yml`, le définir dirige aussi le backend vers `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | vide | Ajoutez `collab` (`COMPOSE_PROFILES=collab`) pour démarrer le service collab |
+| `COLLAB_INTERNAL_URL` | backend | vide (Compose déduit `http://collab:8095` depuis `COLLAB_SECRET`) | Adresse où le backend joint collab ; la co-édition en direct est désactivée dès que cette variable ou `COLLAB_SECRET` est vide |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Adresse d'écoute des callbacks collab de chargement et d'enregistrement. Gardez-la hors des ports publiés et des proxies inverses ; le port public répond `403` sur ces chemins |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `RATE_LIMIT_TRUSTED_PROXIES` derrière un proxy |
+| `MULTICA_API_URL` | collab | requis (Compose définit `http://backend:8096`) | Adresse où collab joint l'écouteur de callbacks du backend |
+| `COLLAB_PORT` | collab | `8095` | Port d'écoute du service collab |
+| `MULTICA_CDN_DOMAIN` | collab | vide | Doit correspondre au domaine CDN renvoyé par le backend (`CLOUDFRONT_DOMAIN` avec S3, ou l'hôte de `LOCAL_UPLOAD_BASE_URL` en stockage local ; vide sinon) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Connexions simultanées qu'une personne ou un agent peut maintenir sur l'ensemble des documents ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documents ouverts simultanément en mémoire pour un espace de travail ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Fraction de la limite de tas Node au-delà de laquelle collab ne charge plus de nouveaux documents ; fixez la limite sous celle du conteneur avec `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 Mio) | Taille maximale d'un message WebSocket accepté, y compris avant authentification |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Période d'inactivité (en ms) avant la réécriture d'un document modifié |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Durée maximale (en ms) pendant laquelle un document édité en continu reste non enregistré |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Dépôt d'image collab ; le tag suit `MULTICA_IMAGE_TAG` |
+
+Exécutez une seule instance de collab : chaque document ouvert vit dans la mémoire de ce processus. Maintenez le service collab et `COLLAB_CALLBACK_ADDR` hors des réseaux publics, et routez `/collab` aux côtés de `/ws` sur votre proxy inverse. Pour la mise en place Compose et Helm, voir [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## Intégrations externes [#external-integrations]
 
 | Intégration | Variable | Description |
@@ -274,8 +298,9 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Redémarrer ou non sur un binaire `multica` remplacé sur disque par un moyen externe (`brew upgrade`, un nouveau téléchargement, une compilation locale). Indépendant de `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Répertoire racine des répertoires de travail des exécutions |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS uniquement. Répertoire parent des répertoires temporaires privés de chaque exécution ; doit être un répertoire absolu existant et accessible en écriture, et une valeur invalide fait échouer le démarrage de l'exécution au lieu de se rabattre sur `/tmp`. Choisissez un chemin court — les outils enfants peuvent y lier des sockets AF_UNIX, et `sun_path` est limité à 108 octets sous Linux et à 104 sous macOS |
+| `MULTICA_CA_BUNDLE` | vide | Fichier PEM d'autorités de certification (CA) supplémentaires auxquelles le CLI et le daemon font confiance pour les connexions à l'API, en plus du magasin de certificats du système ; à utiliser derrière un proxy qui intercepte le TLS. Sous Windows et macOS, le fichier CA indiqué par `SSL_CERT_FILE` est aussi approuvé. Le daemon transmet cette variable aux exécutions. Voir [Dépannage](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions.
+Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions, sauf `MULTICA_CA_BUNDLE`.
 
 L'ordre de priorité est : option de ligne de commande → variable d'environnement → `~/.multica/config.json` → valeur par défaut intégrée. Pour le comportement du watchdog, consultez [Daemon et runtimes](/daemon-runtimes).
 
@@ -357,7 +382,7 @@ Chaque outil intégré a une variable de chemin, `MULTICA_<PREFIX>_PATH`. Quand 
 </Accordion>
 </Accordions>
 
-QwenPaw et MiniMax Code n'ont pas de variable de modèle, car Multica ne leur envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
+QwenPaw n'a pas de variable de modèle, car Multica ne lui envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
 
 Les arguments par défaut à l'échelle de la machine via `MULTICA_<PREFIX>_ARGS` sont actuellement pris en charge pour sept outils : Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid et QwenPaw. Les variables sont `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS` et `MULTICA_QWENPAW_ARGS`. Par exemple :
 

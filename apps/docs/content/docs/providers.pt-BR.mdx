@@ -34,7 +34,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -100,7 +100,10 @@ Você pode [adicionar uma mensagem a uma execução que ainda está trabalhando]
 | Grok | 1.0.14 |
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity e Cursor Agent são direcionados por meio de um arquivo de hooks que o Multica coloca no diretório de trabalho da execução (`.agents/hooks.json` ou `.cursor/hooks.json`) e remove quando a execução termina. Eles também exigem um runtime fora do Windows e um diretório de trabalho gerenciado pelo daemon, ou um diretório local no modo `worktree`, em que o arquivo de hooks fica fora da branch entregue pela execução. O direcionamento não está disponível para diretórios locais no modo `in_place`, para um diretório local que aponta para um subdiretório de um repositório, nem para um diretório de trabalho que já tem seu próprio arquivo de hooks.
 
 Em outras ferramentas ou versões anteriores, **Adicionar à execução atual** não é oferecido: uma resposta é tratada em uma nova execução após a atual, ou você interrompe a execução atual e começa novamente.
 
@@ -116,7 +119,7 @@ O seletor do Devin lista as opções de modelo anunciadas pela sessão ACP dele.
 
 O Devin lê `WINDSURF_API_KEY` quando definida; caso contrário, usa o login salvo por `devin auth login`; métodos de autenticação ACP desconhecidos não bloqueiam esse login armazenado. A descoberta de modelos usa as credenciais do usuário do daemon: uma chave definida apenas no ambiente personalizado de um agente fica indisponível para o seletor de modelos do runtime. Uma lista vazia de modelos da sessão solicita que você verifique essas credenciais e a lista de modelos permitidos da sua equipe. O Multica preserva o modo de sessão configurado do Devin em vez de elevar permissões. Se o padrão dele for `plan`, troque para um modo de edição no Devin antes de despachar trabalho que precise alterar arquivos.
 
-QwenPaw, MiniMax Code e ZeroClaw são exceções: eles não aceitam um modelo escolhido no Multica, então o seletor fica inativo e exibe "Gerenciado pelo runtime". Em vez disso, escolha o modelo na configuração própria da ferramenta. Uma lista de modelos vazia para essas ferramentas é esperada e não significa que o runtime esteja offline.
+QwenPaw e ZeroClaw são exceções: eles não aceitam um modelo escolhido no Multica, então o seletor fica inativo e exibe "Gerenciado pelo runtime". Em vez disso, escolha o modelo na configuração própria da ferramenta. Uma lista de modelos vazia para essas ferramentas é esperada e não significa que o runtime esteja offline.
 
 Para o Antigravity, use o seletor de modelos para escolher a variante exata de raciocínio exibida por `agy models`, incluindo qualquer sufixo. O Multica não possui uma configuração separada de **Raciocínio** para o Antigravity. Se você passar `--effort` em argumentos personalizados, o Antigravity verifica se ele pode ser combinado com o modelo selecionado.
 
@@ -136,7 +139,7 @@ O Multica armazena o identificador de sessão retornado pela ferramenta. Na pró
 
 No runtime integrado do Pi, os arquivos de sessão gerenciados pelo Multica preservam o histórico quando um recurso de diretório local prepara um novo worktree. O Multica atualiza o diretório de trabalho registrado antes de retomar a mesma sessão. Comandos personalizados e sessões fora do armazenamento gerenciado não são movidos.
 
-No Claude Code e no runtime integrado do Qoder CLI, quando uma execução de diretório local continua na mesma branch em um novo caminho de worktree, o Multica copia a transcrição anterior não vazia da sessão para o diretório de projeto do novo caminho antes de retomá-la (no Qoder, resolvendo `QODER_CONFIG_DIR`, `--config-dir` ou `~/.qoder`). O Qoder CN CLI, comandos personalizados do Qoder e transcrições vazias não são migrados e iniciam uma nova sessão.
+No Claude Code e no runtime integrado do Qoder CLI, quando uma execução de diretório local continua na mesma branch em um novo caminho de worktree, o Multica copia a transcrição anterior não vazia da sessão para o diretório de projeto do novo caminho antes de retomá-la (no Qoder, `--config-dir` em `custom_args` prevalece sobre `QODER_CONFIG_DIR`, com fallback para `~/.qoder`). O Qoder CN CLI, comandos personalizados do Qoder e transcrições vazias não são migrados e iniciam uma nova sessão.
 
 As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks#manual-retry).
 

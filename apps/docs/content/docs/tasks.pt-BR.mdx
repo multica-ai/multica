@@ -68,6 +68,7 @@ No registro de execução você pode:
 
 - Clicar em **Ver transcrição** em uma linha para ver as mensagens do agente, chamadas de ferramentas e saídas de erro. Em uma execução ainda em andamento, a transcrição continua sendo transmitida ao vivo enquanto o diálogo estiver aberto, e o botão **Mais recentes primeiro** inverte a ordem dos eventos.
 - Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
+- Clicar em **Trocar agente** em uma execução de tarefa no estado `queued` (também disponível na linha de execução dentro do comentário e no indicador ao vivo do cabeçalho da tarefa) para transferi-la a outro agente elegível sem cancelar e publicar uma nova `@menção`. Os agentes são agrupados em **Disponível agora**, **Ocupado (continuará na fila)** e **Offline**. Em execuções disparadas por comentário, o comentário e o responsável pela tarefa permanecem inalterados; ao trocar uma execução de atribuição direta, o responsável pela tarefa também é atualizado. Se a execução já tiver começado, a troca é recusada sem interrompê-la.
 - Tentar novamente uma execução que falhou ou foi cancelada.
 
 O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
@@ -127,6 +128,7 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
 | `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
 | `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
+| `provider_content_filter` | O filtro de conteúdo do provedor do modelo bloqueou a solicitação ou a resposta | Não repete automaticamente; reformule a solicitação ou revise as configurações de filtro do provedor |
 | `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
 | `context_overflow` | O contexto excedeu a janela do modelo | Reduza o escopo da tarefa ou o tamanho da entrada |
 | `missing_config` | Falta uma configuração obrigatória, como uma chave de API | Preencha as variáveis de ambiente do agente ou a configuração da ferramenta |
@@ -169,7 +171,7 @@ Os valores abaixo são os padrões do servidor.
 | --- | --- | --- |
 | `deferred` | Agendada para disparar mais tarde | Entra em `queued` no horário programado e então segue as regras abaixo |
 | `queued` | Aguardando um runtime assumi-la | Aguarda enquanto o runtime continuar enviando heartbeats e, em todos os casos, por pelo menos um prazo de tolerância de reconexão após entrar na fila; só falha quando ambas as janelas expirarem e não é repetida automaticamente |
-| `dispatched` | Assumida; a ferramenta está iniciando | Considerada falha após mais de **5 minutos** neste estado |
+| `dispatched` | Assumida; sendo entregue ao runtime, que inicia a ferramenta | Um dispatch que o runtime não recebeu é reenviado; os reenvios param **10 minutos** após o primeiro dispatch. A execução falha depois de mais de **5 minutos** sem iniciar desde o dispatch mais recente, se nenhum daemon ainda a estiver preparando; se os reenvios já tinham parado, ela é registrada como não entregue. Para a nova tentativa automática, as duas contam como tempo limite de execução julgado pela plataforma |
 | `waiting_local_directory` | Aguardando o diretório local e capacidade de execução | Não tem tempo limite próprio; retoma a inicialização assim que o diretório e um slot de execução do daemon ficarem livres |
 | `running` | A ferramenta de código com IA está em execução | Sem limite fixo de duração; a disponibilidade segue o heartbeat do runtime — um a cada 15 segundos; um runtime que perde o heartbeat é marcado como offline em no máximo cerca de 3 minutos. Suas execuções só falham quando o heartbeat ficar ausente por mais tempo que o prazo de tolerância de reconexão (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 horas por padrão); uma reinicialização do daemon as recupera diretamente |
 

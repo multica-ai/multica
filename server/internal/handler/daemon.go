@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -2225,6 +2226,12 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// before (TTL fallback). Parsed defensively; ids not in the authorized set
 		// are dropped.
 		ForceRecheckRuntimeIDs []string `json:"force_recheck_runtime_ids"`
+		// HeldTaskIDs is an optional, additive signal (GH #12028): a daemon
+		// that may have lost a claim response sends every task it holds, and
+		// the server redelivers the dispatched tasks it does not hold right
+		// away. Absent (older daemon, or nothing lost) → no immediate
+		// recovery; the 90s stale reclaim still applies.
+		HeldTaskIDs *[]string `json:"held_task_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -2369,7 +2376,12 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		forceRecheck = append(forceRecheck, ruid)
 	}
 
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimes(r.Context(), authorized, maxTasks, forceRecheck...)
+	var recovery *service.UndeliveredClaimRecovery
+	if req.HeldTaskIDs != nil {
+		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
+	}
+
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
@@ -2518,6 +2530,50 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			cleanup()
 		}
 	}
+}
+
+// claimRecoveryMaxHeldTaskIDs bounds the held list a daemon may send. A daemon
+// holds at most its task-slot count plus pending terminal reports, far below
+// this; a longer list is treated as malformed.
+const claimRecoveryMaxHeldTaskIDs = 4096
+
+// undeliveredClaimRecovery turns a daemon's held_task_ids into the service's
+// immediate-recovery request (GH #12028), or nil when it cannot be trusted.
+// It fails closed: an unparseable or oversized list could omit a task the
+// daemon really holds, and redelivering that task would run it twice, so the
+// whole recovery is skipped and the 90s stale reclaim stays the fallback.
+// Recovery is limited to runtimes pinned to this daemon_id. A runtime with a
+// NULL daemon_id is claimable by more than one process, so one daemon's held
+// list says nothing about the others' work on it.
+func undeliveredClaimRecovery(daemonID string, heldIDs []string, authorized []pgtype.UUID, runtimeByID map[string]db.AgentRuntime) *service.UndeliveredClaimRecovery {
+	if len(heldIDs) > claimRecoveryMaxHeldTaskIDs {
+		slog.Warn("batch claim: held_task_ids list too long; skipping undelivered-claim recovery",
+			"daemon_id", daemonID, "count", len(heldIDs))
+		return nil
+	}
+	// Non-nil even when empty: a NULL array makes NOT (id = ANY(...)) NULL,
+	// which would match nothing.
+	held := make([]pgtype.UUID, 0, len(heldIDs))
+	for _, id := range heldIDs {
+		tid, err := util.ParseUUID(id)
+		if err != nil {
+			slog.Warn("batch claim: invalid held_task_ids entry; skipping undelivered-claim recovery",
+				"daemon_id", daemonID)
+			return nil
+		}
+		held = append(held, tid)
+	}
+	pinned := make([]pgtype.UUID, 0, len(authorized))
+	for _, id := range authorized {
+		rt, ok := runtimeByID[uuidToString(id)]
+		if ok && rt.DaemonID.Valid && rt.DaemonID.String == daemonID {
+			pinned = append(pinned, id)
+		}
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	return &service.UndeliveredClaimRecovery{RuntimeIDs: pinned, HeldTaskIDs: held}
 }
 
 const (
@@ -2873,18 +2929,10 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 	status int,
 	claimMessage string,
 ) *claimBuildFailure {
-	if _, err := h.TaskService.FailTask(
-		ctx,
-		task.ID,
-		userMessage,
-		"",
-		"",
-		"",
-		failureReason.String(),
-		false,
-		"",
-		"",
-	); err != nil {
+	if _, err := h.TaskService.FailClaimedTask(ctx, *task, userMessage, failureReason.String()); err != nil {
+		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
+			return claimGenerationSupersededFailure(task, outcome)
+		}
 		slog.Error("task claim: fail rejected task failed; requeueing claim",
 			"task_id", uuidToString(task.ID),
 			"outcome", outcome,
@@ -2941,8 +2989,26 @@ func requireTaskStartersAreMembers(ctx context.Context, qtx *db.Queries, task *d
 // would have, so it never reaches the daemon. A failed cancellation requeues
 // the claim like failClaimedTaskBeforeLaunch does; the next claim re-runs the
 // gate.
+// claimGenerationSupersededFailure answers a claim whose task moved to a newer
+// generation (redelivered, requeued or started) while this handler was
+// rejecting it: that generation owns the task now, so this one neither
+// settles nor requeues it.
+func claimGenerationSupersededFailure(task *db.AgentTaskQueue, outcome string) *claimBuildFailure {
+	slog.Info("task claim: rejected claim generation already superseded; leaving the task to its current generation",
+		"task_id", uuidToString(task.ID), "outcome", outcome)
+	return &claimBuildFailure{
+		outcome: outcome + "_superseded",
+		status:  http.StatusConflict,
+		message: "task claim superseded",
+		settled: true,
+	}
+}
+
 func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, outcome, claimMessage string) *claimBuildFailure {
-	if _, err := h.TaskService.CancelTask(ctx, task.ID); err != nil {
+	if _, err := h.TaskService.CancelClaimedTask(ctx, *task); err != nil {
+		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
+			return claimGenerationSupersededFailure(task, outcome)
+		}
 		slog.Error("task claim: cancel rejected task failed; requeueing claim",
 			"task_id", uuidToString(task.ID),
 			"outcome", outcome,
@@ -3811,7 +3877,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else if !task.ForceFreshSession {
 			// Non-rerun follow-up on the same issue: resume the most recent
 			// (agent, issue) session so the agent keeps the issue's conversation
-			// context across turns. The "Focus on THIS comment" guard in
+			// context across turns. The "Focus on the comment below" guard in
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
@@ -5514,14 +5580,22 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		// conversation. Replay explicit mentions, or a worker reply that the
 		// creation path already accepted and recorded in this run's input plan.
 		// Recomputed routing still checks current permissions and the self guard.
+		accepted := slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)]
 		if actorType != "member" {
-			triggers = keepReplayableAgentTriggers(triggers, slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)])
+			triggers = keepReplayableAgentTriggers(triggers, accepted)
 		}
 		scoped := make([]commentAgentTrigger, 0, 1)
 		for _, trigger := range triggers {
 			if uuidToString(trigger.Agent.ID) == agentID {
 				scoped = append(scoped, trigger)
 			}
+		}
+		if len(scoped) == 0 && accepted {
+			scoped = h.replayAcceptedAgentFallback(ctx, issue, c.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+				ExcludeTriggerCommentID: c.ID,
+				AuthoringTaskID:         c.SourceTaskID,
+				OriginatorUserID:        originatorUserID,
+			}, agentID)
 		}
 		if len(scoped) == 0 {
 			continue
@@ -6485,6 +6559,16 @@ func taskMessageCreatedAts(messages []TaskMessageRequest, serverNow time.Time) [
 	return createdAts
 }
 
+// listTaskMessages reads a task's full transcript. It may briefly lag a
+// commit: callers have already checked access to the task on primary, and the
+// web transcript merges this read with the live task:message stream by seq.
+func (h *Handler) listTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]db.TaskMessage, error) {
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskMessages, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.TaskMessage, error) {
+			return q.ListTaskMessages(ctx, taskID)
+		})
+}
+
 // ListTaskMessages returns the persisted messages for a task (for catch-up after reconnect).
 func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
@@ -6510,7 +6594,7 @@ func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 			Seq:    int32(sinceSeq),
 		})
 	} else {
-		messages, err = h.Queries.ListTaskMessages(r.Context(), parseUUID(taskID))
+		messages, err = h.listTaskMessages(r.Context(), task.ID)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
@@ -6766,7 +6850,16 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	} else if activeOnly {
 		tasks, err = h.Queries.ListActiveTasksByIssue(r.Context(), issue.ID)
 	} else {
-		tasks, err = h.Queries.ListTasksByIssue(r.Context(), issue.ID)
+		// The full run history backs the issue timeline and execution log,
+		// which refetch it after every task event, so it reads the replica when
+		// one is configured. A refetch that reaches the replica before it
+		// replays the change that prompted it shows the previous run state
+		// until the next task event refetches it. Authorization and the
+		// per-task supplements below still read primary.
+		tasks, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+				return q.ListTasksByIssue(ctx, issue.ID)
+			})
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tasks")
@@ -6884,10 +6977,15 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 		return nil
 	}
 
-	rows, err := h.Queries.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-		AgentID: agentID,
-		TaskIds: taskIDs,
-	})
+	// Display metadata for rows ListAgentTasks already read, so it follows
+	// them to the replica.
+	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
+			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
+				AgentID: agentID,
+				TaskIds: taskIDs,
+			})
+		})
 	if err != nil {
 		return err
 	}
@@ -7041,7 +7139,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
-		messages, queryErr = h.Queries.ListTaskMessages(r.Context(), taskUUID)
+		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
 	}
 	if queryErr != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")

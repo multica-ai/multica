@@ -35,7 +35,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | API プロセスあたりの最大データベース接続数 |
 | `DATABASE_MIN_CONNS` | `5` | API プロセスが保持する最小接続数 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 検索プランの各ノードに対する PostgreSQL `work_mem` 上限（MB）。`1`～`64` で引き下げ、`0` でデータベース／セッションの既定値を使用 |
-| `DATABASE_REPLICA_URL` | 空 | オプションの PostgreSQL 読み取り専用レプリカ接続文字列。新しい接続では読み取り専用状態が検証され、各機能はコードで結果整合性読み取りを明示的に選択する必要があります |
+| `DATABASE_REPLICA_URL` | 空 | オプションの PostgreSQL 読み取り専用レプリカ接続文字列。新しい接続では読み取り専用状態が検証され、結果整合性読み取りに対応した読み取り経路（タスク一覧・検索・コメント・ブロッカー、インボックス読み取り、エージェント／実行履歴と稼働状況、チャットセッション一覧、一部のバックグラウンドスキャン）がレプリカにルーティングされ、その他の読み取りは primary に残ります |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | API プロセスあたりの最大レプリカ接続数 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | API プロセスが保持する最小レプリカ接続数 |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | コンテナ起動時に migration と API が共有する、一時的なデータベース障害への再試行時間。`0` にすると各フェーズで 1 回だけ試行します |
@@ -194,6 +194,30 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 
 `REDIS_URL` が未設定の場合、認証レート制限は上限付きのシングルノード・インメモリ IP 単位リミッター（IPv6 は `/64` で集約）にフォールバックし、招待制限もプロセス内メモリで動作します。`REDIS_URL` を設定すると両方が複数レプリカで共有され、設定済みの Redis が利用できない場合は認証ルートと招待作成のどちらもフェイルクローズして再試行可能な `503` を返します。
 
+## ドキュメントのリアルタイム共同編集 [#live-doc-co-editing]
+
+[ドキュメント](/workspace-docs)は既定で API 経由の自動保存で動作します。オプションの `collab` サービスを動かすと、複数メンバーで同じドキュメントをリアルタイムに共同編集できます。
+
+| 変数 | サービス | デフォルト | 説明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | エディターチケットの署名と backend・collab 間の相互認証に使う共有シークレット（`openssl rand -hex 32`）。`docker-compose.selfhost.yml` ではこれを設定すると backend の接続先も `http://collab:8095` になります |
+| `COMPOSE_PROFILES` | Compose | 空 | `collab` を追加（`COMPOSE_PROFILES=collab`）すると collab サービスが起動します |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose では `COLLAB_SECRET` から `http://collab:8095` を自動設定） | backend が collab に接続する URL。これか `COLLAB_SECRET` のいずれかが空だとリアルタイム共同編集は無効です |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | collab がドキュメントを読み書きするための backend コールバック待受アドレス。公開ポートやリバースプロキシからは到達させないでください。公開リスナーは該当パスに `403` を返します |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `RATE_LIMIT_TRUSTED_PROXIES` を参照します |
+| `MULTICA_API_URL` | collab | 必須（Compose では `http://backend:8096`） | collab が backend のコールバックリスナーに接続する URL |
+| `COLLAB_PORT` | collab | `8095` | collab サービスの待受ポート |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | backend が返す CDN ドメインと一致させる必要があります（S3 なら `CLOUDFRONT_DOMAIN`、ローカルアップロードなら `LOCAL_UPLOAD_BASE_URL` のホスト名、未設定なら空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 1 人のユーザーまたはエージェントが全ドキュメント合計で同時に保持できる接続数の上限。超過すると新規参加は API 保存へフォールバックします |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 1 つのワークスペースが同時にメモリへ保持できるドキュメント数の上限。超過すると新規参加は API 保存へフォールバックします |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | この Node ヒープ上限比率を超えると新規ドキュメントを読み込みません。`NODE_OPTIONS=--max-old-space-size=<MB>` でコンテナのメモリ上限より低く設定してください |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 受け付ける WebSocket メッセージの最大サイズ（認証前も含む） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 変更後のドキュメントを backend へ書き戻すまでの無操作時間（ミリ秒） |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 継続的な編集中に未保存のままにできる最大時間（ミリ秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab イメージリポジトリ。タグは `MULTICA_IMAGE_TAG` に追従します |
+
+collab インスタンスは必ず 1 つだけ動かしてください（開いているドキュメントの状態はそのプロセスのメモリ内に保持されます）。collab サービスと `COLLAB_CALLBACK_ADDR` を公開ネットワークに晒さず、リバースプロキシでは `/ws` と並べて `/collab` を転送してください。Compose と Helm の手順は [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional) を参照してください。
+
 ## 外部連携 [#external-integrations]
 
 | 連携 | 変数 | 説明 |
@@ -277,8 +301,9 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 帯域外で置き換えられた `multica` バイナリ（`brew upgrade`、再ダウンロード、ローカルビルド）へ再起動して追従するかどうか。`MULTICA_DAEMON_AUTO_UPDATE` とは独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 実行用作業ディレクトリのルート |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | Linux/macOS 専用。作業ごとのプライベート一時ディレクトリの親ディレクトリ。既存かつ書き込み可能な絶対パスである必要があり、無効な値の場合は `/tmp` にフォールバックせず作業の開始に失敗します。短いパスを選んでください。子ツールがその配下に AF_UNIX ソケットを作成する場合があり、`sun_path` の上限は Linux で 108 バイト、macOS で 104 バイトです |
+| `MULTICA_CA_BUNDLE` | 空 | CLI とデーモンが API 接続でシステムの証明書ストアに加えて信頼する認証局（CA）の PEM ファイル。TLS を傍受するプロキシの背後で使います。Windows と macOS では `SSL_CERT_FILE` が指す CA ファイルも信頼します。デーモンはこの変数を実行に引き継ぎます。[トラブルシューティング](/troubleshooting#x509-certificate-signed-by-unknown-authority)を参照 |
 
-デーモンがエージェント作業に注入する内部コンテキストについては、[作業ランタイム環境](/daemon-runtimes#作業ランタイム環境)を参照してください。`MULTICA_REPO_CHECKOUT_MODE` もその一つです。デーモンは Linux と Windows の Codex 実行でだけ `isolated` を設定し、手動では設定できません。デーモン自身の環境にある `MULTICA_*` 変数は実行に引き継がれません。
+デーモンがエージェント作業に注入する内部コンテキストについては、[作業ランタイム環境](/daemon-runtimes#作業ランタイム環境)を参照してください。`MULTICA_REPO_CHECKOUT_MODE` もその一つです。デーモンは Linux と Windows の Codex 実行でだけ `isolated` を設定し、手動では設定できません。デーモン自身の環境にある `MULTICA_*` 変数は、`MULTICA_CA_BUNDLE` を除き実行に引き継がれません。
 
 優先順位はコマンドラインフラグ → 環境変数 → `~/.multica/config.json` → 組み込みデフォルトです。watchdog の動作は[デーモンとランタイム](/daemon-runtimes)を参照してください。
 
@@ -360,7 +385,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 </Accordion>
 </Accordions>
 
-QwenPaw と MiniMax Code には、Multica がモデルを渡さないためモデル変数がありません。詳しくは [AI コーディングツール比較](/providers#モデルの取得元)を参照してください。DeepSeek Harness には `MULTICA_DSH_PROFILE_BUNDLE` と `MULTICA_DSH_PLUGIN_PATH` もあり、次のセクションで説明します。
+QwenPaw には、Multica がモデルを渡さないためモデル変数がありません。詳しくは [AI コーディングツール比較](/providers#モデルの取得元)を参照してください。DeepSeek Harness には `MULTICA_DSH_PROFILE_BUNDLE` と `MULTICA_DSH_PLUGIN_PATH` もあり、次のセクションで説明します。
 
 マシン全体のデフォルト引数 `MULTICA_<PREFIX>_ARGS` は、現在 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid、QwenPaw の 7 ツールに対応しています。対応する変数は `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS`、`MULTICA_QWENPAW_ARGS` です。例:
 

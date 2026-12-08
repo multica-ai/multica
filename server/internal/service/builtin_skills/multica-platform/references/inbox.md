@@ -7,8 +7,8 @@ windows right away.
 
 ## Whose inbox, and when
 
-A task acts on the **runtime owner's** inbox, never anyone else's; no flag
-selects another person. The server allows it only while the task is running
+A run acts on the **runtime owner's** inbox, never anyone else's; no flag
+selects another person. The server allows it only while the run is active
 and its verified upstream human, the person who triggered it directly or
 through a delegation chain, is that owner. A run someone else triggered, a
 run without a verifiable human, and cloud-node credentials are refused with
