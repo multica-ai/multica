@@ -504,6 +504,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		b.cfg.Logger.Debug("hermes ignoring ExecOptions.SystemPrompt; using cwd-scoped context files", "cwd", opts.Cwd)
 	}
 
+	// The detached transport context no longer stops an already-cancelled
+	// task from launching a viewer, so check the run context before any
+	// pipe is allocated.
+	if err := runCtx.Err(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start hermes: %w", err)
+	}
+
 	env := buildEnv(b.cfg.Env)
 	// Enable yolo mode so Hermes auto-approves all tool executions.
 	env = append(env, "HERMES_YOLO_MODE=1")
@@ -543,12 +551,6 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		return nil, fmt.Errorf("hermes stderr pipe: %w", err)
 	}
 
-	// The detached transport context no longer stops an already-cancelled
-	// task from launching a viewer, so check the run context here.
-	if err := runCtx.Err(); err != nil {
-		cancel()
-		return nil, fmt.Errorf("start hermes: %w", err)
-	}
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		cancel()
 		return nil, fmt.Errorf("start hermes: %w", err)
@@ -991,6 +993,12 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "hermes cancelled the prompt"
+					// The deadline's session/cancel can be answered before
+					// the cancel path reports it, so keep the cause.
+					if runCtx.Err() == context.DeadlineExceeded {
+						finalStatus = "timeout"
+						finalError = fmt.Sprintf("hermes timed out after %s", timeout)
+					}
 				}
 				c.mergeUsage(pr.usage)
 			default:
