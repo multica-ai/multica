@@ -2,24 +2,6 @@
 
 Deploy Multica on your own infrastructure in minutes.
 
-## German interface
-
-This checkout includes German for the shared web/desktop interface. To use the
-changes before they are included in published images, build the backend and web
-application from this checkout with `make selfhost-build`. This command also
-starts the Docker Compose stack; configure `.env` for your deployment first.
-Pulling official images does not include unpublished changes from a fork.
-
-Choose **Deutsch** in Settings → Preferences → Language. The choice is saved to
-the user profile. German browser locales (including `de-DE`, `de-AT`, and
-`de-CH`) are also recognized. Desktop users need a desktop build containing
-these changes for the translated interface and native dialogs.
-
-The documentation site, marketing pages, Mika onboarding prompt templates, and
-independent mobile application do not gain German translations in this change.
-An interface language does not set the language of agent-generated responses;
-request German in the agent instructions when needed.
-
 ## Architecture
 
 | Component | Description | Technology |
