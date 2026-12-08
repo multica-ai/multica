@@ -41,8 +41,8 @@ export function CollectionBatchBar({
           className={cn(
             "z-50",
             placement === "inline"
-              ? "mb-2 w-fit"
-              : "bottom-6 left-1/2 -translate-x-1/2 max-md:above-chat-launcher",
+              ? "mb-2 w-fit max-w-full"
+              : "bottom-6 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 max-md:above-chat-launcher",
             placement === "absolute" && "absolute",
             placement === "fixed" && "fixed",
           )}
@@ -50,7 +50,7 @@ export function CollectionBatchBar({
           <motion.div
             role="toolbar"
             aria-label={t(($) => $.collection.selected, { count })}
-            className="flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-lg"
+            className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-lg [scrollbar-width:none]"
             initial={{ opacity: 0, transform: offset }}
             animate={{
               opacity: 1,
