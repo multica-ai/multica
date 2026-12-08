@@ -1982,7 +1982,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Route("/api/workspaces", func(r chi.Router) {
 			r.Get("/", h.ListWorkspaces)
-			r.Put("/order", h.SetWorkspaceOrder)
+			r.With(h.RequireTrigger).Put("/order", h.SetWorkspaceOrder)
 			r.With(h.RequireSelf).Post("/", h.CreateWorkspace)
 			r.Route("/{id}", func(r chi.Router) {
 				// Member-level access
