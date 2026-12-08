@@ -43,7 +43,34 @@
     "steer_step": "Mensaje añadido por {{name}}",
     "steer_step_read": "Leído",
     "show_earlier_one": "Mostrar {{count}} paso anterior",
-    "show_earlier_other": "Mostrar {{count}} pasos anteriores"
+    "show_earlier_other": "Mostrar {{count}} pasos anteriores",
+    "queued_offline": "Esperando a que {{name}} esté en línea.",
+    "queued_busy_same_issue": "Esperando a que termine la ejecución actual de {{name}} en este tema.",
+    "queued_runtime_full": "Esperando un espacio libre en el runtime de {{name}}.",
+    "queued_agent_busy": "Esperando un espacio libre ({{name}} está ocupado con otras tareas).",
+    "switch_agent": "Cambiar agente",
+    "switch_agent_short": "Cambiar",
+    "switching_agent": "Cambiando...",
+    "switch_search_placeholder": "Buscar agentes...",
+    "switch_group_available": "Disponible ahora",
+    "switch_group_busy": "Ocupado (seguirá en cola)",
+    "switch_group_offline": "Sin conexión",
+    "switch_meta_available": "Libre",
+    "switch_meta_available_slots": "Libre · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Ocupado {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime lleno",
+    "switch_meta_busy_on_issue": "Ejecutando aquí",
+    "switch_meta_offline": "Sin conexión",
+    "switch_footer_run_only": "Solo cambia esta ejecución en cola; el comentario y el responsable no cambian.",
+    "switch_footer_updates_assignee": "Cambia esta ejecución y actualiza el responsable del tema.",
+    "switch_no_other_agents": "No hay otros agentes disponibles.",
+    "switch_success": "Cambiado a {{name}}",
+    "switch_coalesced": "Combinado con la ejecución en cola de {{name}}",
+    "switch_already_started": "{{name}} ya comenzó a ejecutarse",
+    "switch_target_pending": "{{name}} ya tiene una ejecución iniciando en este hilo",
+    "switch_forbidden": "No tienes permiso para ejecutar este agente.",
+    "switch_failed": "No se pudo cambiar de agente.",
+    "reassigned_to_agent": "Cambiado a {{name}}"
   },
   "status_catalog_error": {
     "title": "No se ha podido cargar la lista de estados",
@@ -618,7 +645,14 @@
     "quiet_runs_one": "se ejecutó una vez sin comentar",
     "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
     "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
-    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios",
+    "filter_label": "Filtrar cronología",
+    "filter_all": "Todo",
+    "filter_comments": "Comentarios",
+    "filter_activity": "Actividad",
+    "quiet_run_single": "se ejecutó sin comentar",
+    "quiet_runs_summary_one": "{{count}} ejecución silenciosa",
+    "quiet_runs_summary_other": "{{count}} ejecuciones silenciosas"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -695,7 +729,10 @@
     "task_completed_single": "completó una ejecución",
     "task_failed_single": "la ejecución falló",
     "wakeup_child_done_all_single": "La subincidencia finalizó",
-    "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó"
+    "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó",
+    "summary_status_to": "Estado: {{status}}",
+    "summary_handed_off": "Entregado a {{name}}",
+    "summary_assigned_to": "Asignado a {{name}}"
   },
   "comment": {
     "add_reaction": "Añadir reacción",
@@ -810,7 +847,24 @@
     "actions_label": "Acciones del comentario",
     "create_issue_from_selection": "Crear subtarea a partir de la selección",
     "guest_placeholder": "Responder… puedes mencionar a miembros con @",
-    "guest_hint": "Los invitados no pueden mencionar agentes ni asignarles tareas"
+    "guest_hint": "Los invitados no pueden mencionar agentes ni asignarles tareas",
+    "fold": {
+      "show_all": "Mostrar todo",
+      "collapse_body": "Contraer",
+      "collapse_short": "Contraer",
+      "approx_chars": "~{{value}} caracteres",
+      "approx_words": "~{{value}} palabras"
+    },
+    "reader": {
+      "open_button": "Modo lectura",
+      "open_action": "Abrir en modo lectura",
+      "dialog_label": "Comentario de {{name}} — Modo lectura",
+      "reading_minutes": "~{{minutes}} min de lectura",
+      "go_to_reply": "Responder",
+      "find_action": "Buscar en el comentario",
+      "locate_action": "Ir al comentario",
+      "close_action": "Cerrar"
+    }
   },
   "reply": {
     "recipients_changed": "El destino de la respuesta ha cambiado. Revisa los destinatarios antes de volver a enviar.",
@@ -1550,7 +1604,11 @@
     "previous": "Tarea anterior",
     "next": "Tarea siguiente",
     "open_full_page": "Abrir página completa",
-    "close": "Cerrar vista previa"
+    "close": "Cerrar vista previa",
+    "open": "Vista previa",
+    "click_key": "Clic",
+    "conversation_scope": "En este chat",
+    "resize": "Cambiar el ancho de la vista previa"
   },
   "runs_timeline": {
     "title": "Ejecuciones",

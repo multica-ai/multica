@@ -1856,13 +1856,15 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	var createProperties map[string]json.RawMessage
 	if len(propertyFlags) > 0 {
 		var config struct {
-			IssueCreatePropertiesSupported bool `json:"issue_create_properties_supported"`
+			IssueCreatePropertiesSupported bool   `json:"issue_create_properties_supported"`
+			ServerVersion                  string `json:"server_version"`
 		}
 		if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 			return fmt.Errorf("check issue-create property support: %w", err)
 		}
 		if !config.IssueCreatePropertiesSupported {
-			return errors.New("this server version does not support atomic custom properties on issue creation; update the server before using --property")
+			return fmt.Errorf("this server version does not support atomic custom properties on issue creation%s; update the server before using --property",
+				cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 		}
 		createProperties, err = buildIssueCreateProperties(ctx, client, propertyFlags)
 		if err != nil {
@@ -4411,13 +4413,15 @@ func applyIssueBlockerFlags(ctx context.Context, client *cli.APIClient, cmd *cob
 		return nil
 	}
 	var capabilities struct {
-		IssueBlockersSupported bool `json:"issue_blockers_supported"`
+		IssueBlockersSupported bool   `json:"issue_blockers_supported"`
+		ServerVersion          string `json:"server_version"`
 	}
 	if err := client.GetJSON(ctx, "/api/config", &capabilities); err != nil {
 		return fmt.Errorf("check blocker support: %w", err)
 	}
 	if !capabilities.IssueBlockersSupported {
-		return errors.New("this server does not support issue blockers; update the server before using --blocked-by or --remove-blocked-by")
+		return fmt.Errorf("this server does not support issue blockers%s; update the server before using --blocked-by or --remove-blocked-by",
+			cli.ServerVersionDetail(capabilities.ServerVersion, cli.ClientVersion))
 	}
 
 	for _, flag := range []string{"blocked-by", "remove-blocked-by"} {

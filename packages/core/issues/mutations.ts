@@ -1347,3 +1347,24 @@ export function useRetryIssueRun(issueId: string) {
     onSuccess: () => client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) }),
   });
 }
+
+export function useReassignQueuedIssueRun(issueId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, agentId }: { taskId: string; agentId: string }) =>
+      api.reassignTask(taskId, agentId),
+    onSuccess: (res) => {
+      void client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+      const wsId = getCurrentWsId();
+      if (wsId && res.assignee_updated) {
+        void client.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+        void client.invalidateQueries({ queryKey: issueKeys.list(wsId) });
+      }
+    },
+    onError: () => {
+      // Refresh active tasks on conflict (e.g. task was just claimed) so the UI
+      // settles onto the live running state immediately.
+      void client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
+  });
+}

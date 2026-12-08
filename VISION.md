@@ -8,7 +8,7 @@
 
 # Vision
 
-**Make humans and AI agents work as one team.**
+**Where humans and AI agents ship as one team.**
 
 **English | [简体中文](VISION.zh.md)**
 
@@ -90,6 +90,18 @@ team's shared understanding and turns it into coordinated action.
 of record and action for human-agent work.**
 
 ---
+
+## Where we start today
+
+That long-term vision spans every kind of knowledge work, but we are earning it one wedge at a time.
+Today, Multica is built first as **the team workspace for coding agents** — for 3–30 person
+engineering and product teams already running Antigravity, Claude Code, Codex, Cursor, and other
+CLIs who want shared context, background recurring work, and human review in one place.
+
+Focusing here means clear boundaries: we prioritize shared team workflows over single-player
+terminal ergonomics, real agent execution over traditional human-only project management, and
+technical teams before zero-setup non-technical workflows. As this foundation gets simpler and
+faster, the same workspace naturally extends to support, growth, and operations.
 
 ## Where we are on that path
 

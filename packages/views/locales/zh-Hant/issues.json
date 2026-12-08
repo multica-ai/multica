@@ -41,7 +41,34 @@
     "steer_resend_failed": "沒能作為新一輪傳送。",
     "steer_step": "{{name}} 新增了訊息",
     "steer_step_read": "已讀取",
-    "show_earlier_other": "顯示前面的 {{count}} 個步驟"
+    "show_earlier_other": "顯示前面的 {{count}} 個步驟",
+    "queued_offline": "等待 {{name}} 上線。",
+    "queued_busy_same_issue": "等待 {{name}} 在目前任務的執行結束。",
+    "queued_runtime_full": "等待 {{name}} 所在執行環境釋出名額。",
+    "queued_agent_busy": "等待可用名額（{{name}} 正在處理其他任務）。",
+    "switch_agent": "切換智能體",
+    "switch_agent_short": "切換",
+    "switching_agent": "正在切換...",
+    "switch_search_placeholder": "搜尋智能體...",
+    "switch_group_available": "空閒可用",
+    "switch_group_busy": "忙碌中（切換後仍需排隊）",
+    "switch_group_offline": "離線",
+    "switch_meta_available": "空閒",
+    "switch_meta_available_slots": "空閒 · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "忙碌 {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "執行環境已滿",
+    "switch_meta_busy_on_issue": "正在處理此任務",
+    "switch_meta_offline": "離線",
+    "switch_footer_run_only": "僅切換本次排隊執行，不修改原留言與負責人。",
+    "switch_footer_updates_assignee": "切換本次執行，並同步將負責人改為所選智能體。",
+    "switch_no_other_agents": "沒有其他可用的智能體。",
+    "switch_success": "已切換至 {{name}} 執行",
+    "switch_coalesced": "已合併至 {{name}} 的排隊執行",
+    "switch_already_started": "{{name}} 已開始執行，未切換",
+    "switch_target_pending": "{{name}} 在此討論已有即將啟動的執行",
+    "switch_forbidden": "你沒有權限呼叫此智能體。",
+    "switch_failed": "無法切換智能體。",
+    "reassigned_to_agent": "已切換至 {{name}}"
   },
   "working_filter_error": {
     "title": "無法載入 AI 代理正在處理的任務"
@@ -452,7 +479,11 @@
     "previous": "上一個任務",
     "next": "下一個任務",
     "open_full_page": "開啟完整頁面",
-    "close": "關閉預覽"
+    "close": "關閉預覽",
+    "open": "預覽",
+    "click_key": "點選",
+    "conversation_scope": "本對話的任務",
+    "resize": "調整預覽寬度"
   },
   "detail": {
     "metadata_close": "關閉後設資料",
@@ -621,7 +652,13 @@
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",
-    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論"
+    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論",
+    "filter_label": "篩選時間軸",
+    "filter_all": "全部",
+    "filter_comments": "僅留言",
+    "filter_activity": "系統動態",
+    "quiet_run_single": "完成了靜默執行（無留言）",
+    "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
   },
   "activity": {
     "created": "建立了這個任務",
@@ -691,7 +728,10 @@
     "task_completed_single": "完成了執行",
     "task_failed_single": "執行失敗",
     "wakeup_child_done_all_single": "子任務已結束",
-    "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束"
+    "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束",
+    "summary_status_to": "狀態改為 {{status}}",
+    "summary_handed_off": "交給了 {{name}}",
+    "summary_assigned_to": "指派給 {{name}}"
   },
   "comment": {
     "add_reaction": "新增表情回應",
@@ -800,7 +840,24 @@
     "actions_label": "評論操作",
     "create_issue_from_selection": "用選取內容建立子任務",
     "guest_placeholder": "回覆… 可以 @ 成員",
-    "guest_hint": "訪客不能 @ 智慧體，也不能分配任務給智慧體"
+    "guest_hint": "訪客不能 @ 智慧體，也不能分配任務給智慧體",
+    "fold": {
+      "show_all": "展開全部",
+      "collapse_body": "收合內文",
+      "collapse_short": "收合",
+      "approx_chars": "約 {{value}} 字",
+      "approx_words": "約 {{value}} 詞"
+    },
+    "reader": {
+      "open_button": "閱讀模式",
+      "open_action": "在閱讀模式中開啟",
+      "dialog_label": "{{name}} 的評論 · 閱讀模式",
+      "reading_minutes": "約 {{minutes}} 分鐘閱讀",
+      "go_to_reply": "去回覆",
+      "find_action": "內文搜尋",
+      "locate_action": "定位到評論",
+      "close_action": "關閉"
+    }
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",

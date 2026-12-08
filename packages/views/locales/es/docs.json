@@ -12,7 +12,8 @@
     "cancel": "Cancelar",
     "history": "Historial",
     "more": "Más",
-    "copy_link": "Copiar enlace"
+    "copy_link": "Copiar enlace",
+    "open_folder": "Abrir carpeta"
   },
   "errors": {
     "move": "No se pudo mover el elemento",
@@ -37,7 +38,17 @@
     "more": "Más acciones para {{title}}",
     "empty": "Aún no hay documentos",
     "new_doc_in": "Nuevo documento en {{title}}",
-    "empty_folder": "Carpeta vacía"
+    "empty_folder": "Carpeta vacía",
+    "settings": "Ajustes de visualización",
+    "sort_label": "Orden",
+    "sort_manual": "Orden del equipo (manual)",
+    "sort_name": "Nombre (A–Z)",
+    "sort_updated": "Actualizado recientemente",
+    "sort_created": "Fecha de creación",
+    "show_count": "Mostrar recuento",
+    "collapse_all": "Contraer todo",
+    "expand_all": "Expandir todo",
+    "folder_name_placeholder": "Nombre de la carpeta..."
   },
   "editor": {
     "placeholder": "Escribe o pulsa / para ver los comandos...",

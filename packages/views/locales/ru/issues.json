@@ -47,7 +47,34 @@
     "show_earlier_one": "Показать ещё {{count}} предыдущий шаг",
     "show_earlier_few": "Показать ещё {{count}} предыдущих шагов",
     "show_earlier_many": "Показать ещё {{count}} предыдущих шагов",
-    "show_earlier_other": "Показать ещё {{count}} предыдущих шагов"
+    "show_earlier_other": "Показать ещё {{count}} предыдущих шагов",
+    "queued_offline": "Ожидание подключения {{name}}.",
+    "queued_busy_same_issue": "Ожидание завершения текущего запуска {{name}} по этой задаче.",
+    "queued_runtime_full": "Ожидание свободного слота в среде выполнения {{name}}.",
+    "queued_agent_busy": "Ожидание свободного слота ({{name}} занят другими задачами).",
+    "switch_agent": "Сменить агента",
+    "switch_agent_short": "Сменить",
+    "switching_agent": "Переключение...",
+    "switch_search_placeholder": "Поиск агентов...",
+    "switch_group_available": "Свободны сейчас",
+    "switch_group_busy": "Заняты (останется в очереди)",
+    "switch_group_offline": "Не в сети",
+    "switch_meta_available": "Свободен",
+    "switch_meta_available_slots": "Свободен · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Занят {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Среда заполнена",
+    "switch_meta_busy_on_issue": "Работает здесь",
+    "switch_meta_offline": "Не в сети",
+    "switch_footer_run_only": "Переключает только этот запуск в очереди; комментарий и исполнитель не меняются.",
+    "switch_footer_updates_assignee": "Переключает этот запуск и обновляет исполнителя задачи.",
+    "switch_no_other_agents": "Нет других доступных агентов.",
+    "switch_success": "Переключено на {{name}}",
+    "switch_coalesced": "Объединено с запуском {{name}} в очереди",
+    "switch_already_started": "{{name}} уже начал выполнение",
+    "switch_target_pending": "У {{name}} уже запускается выполнение в этом обсуждении",
+    "switch_forbidden": "У вас нет прав на запуск этого агента.",
+    "switch_failed": "Не удалось сменить агента.",
+    "reassigned_to_agent": "Переключено на {{name}}"
   },
   "working_filter_error": {
     "title": "Не удалось загрузить задачи с работающими агентами"
@@ -475,7 +502,11 @@
     "previous": "Предыдущая задача",
     "next": "Следующая задача",
     "open_full_page": "Открыть полную страницу",
-    "close": "Закрыть превью"
+    "close": "Закрыть превью",
+    "open": "Предпросмотр",
+    "click_key": "Клик",
+    "conversation_scope": "В этом чате",
+    "resize": "Изменить ширину предпросмотра"
   },
   "detail": {
     "metadata_close": "Закрыть метаданные",
@@ -662,7 +693,16 @@
     "quiet_runs_mixed_one": "{{count}} запуск без комментариев",
     "quiet_runs_mixed_few": "{{count}} запуска без комментариев",
     "quiet_runs_mixed_many": "{{count}} запусков без комментариев",
-    "quiet_runs_mixed_other": "{{count}} запуска без комментариев"
+    "quiet_runs_mixed_other": "{{count}} запуска без комментариев",
+    "filter_label": "Фильтр ленты",
+    "filter_all": "Все",
+    "filter_comments": "Комментарии",
+    "filter_activity": "События",
+    "quiet_run_single": "выполнил запуск без комментариев",
+    "quiet_runs_summary_one": "{{count}} тихий запуск",
+    "quiet_runs_summary_few": "{{count}} тихих запуска",
+    "quiet_runs_summary_many": "{{count}} тихих запусков",
+    "quiet_runs_summary_other": "{{count}} тихих запуска"
   },
   "activity": {
     "created": "создал(а) эту задачу",
@@ -753,7 +793,10 @@
     "task_completed_single": "завершил запуск",
     "task_failed_single": "запуск завершился с ошибкой",
     "wakeup_child_done_all_single": "Подзадача завершена",
-    "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена"
+    "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена",
+    "summary_status_to": "Статус: {{status}}",
+    "summary_handed_off": "Передано {{name}}",
+    "summary_assigned_to": "Назначено {{name}}"
   },
   "comment": {
     "add_reaction": "Добавить реакцию",
@@ -880,7 +923,24 @@
     "actions_label": "Действия с комментарием",
     "create_issue_from_selection": "Создать подзадачу из выделенного",
     "guest_placeholder": "Ответить… можно упомянуть участников через @",
-    "guest_hint": "Гости не могут упоминать агентов и назначать им задачи"
+    "guest_hint": "Гости не могут упоминать агентов и назначать им задачи",
+    "fold": {
+      "show_all": "Показать полностью",
+      "collapse_body": "Свернуть",
+      "collapse_short": "Свернуть",
+      "approx_chars": "~{{value}} симв.",
+      "approx_words": "~{{value}} сл."
+    },
+    "reader": {
+      "open_button": "Режим чтения",
+      "open_action": "Открыть в режиме чтения",
+      "dialog_label": "Комментарий {{name}} — Режим чтения",
+      "reading_minutes": "~{{minutes}} мин чтения",
+      "go_to_reply": "Ответить",
+      "find_action": "Поиск в комментарии",
+      "locate_action": "Перейти к комментарию",
+      "close_action": "Закрыть"
+    }
   },
   "reply": {
     "recipients_changed": "Адресат ответа изменился. Проверьте получателей перед повторной отправкой.",
