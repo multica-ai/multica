@@ -371,7 +371,8 @@
   },
   "launch": {
     "eyebrow": "Free · Pro · Business",
-    "headline": "Pago por miembro. Agentes y runtimes ilimitados.",
+    "headline": "Presentamos los planes de Multica",
+    "subtitle": "Tu espacio de trabajo está en Free; los agentes y los runtimes siguen siendo ilimitados.",
     "trial_title_one": "Prueba Business gratis durante {{count}} día",
     "trial_title_other": "Prueba Business gratis durante {{count}} días",
     "trial_body": "No hace falta tarjeta. Incluye proyectos privados y acceso por miembro.",

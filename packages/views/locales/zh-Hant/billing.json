@@ -359,7 +359,8 @@
   },
   "launch": {
     "eyebrow": "Free · Pro · Business",
-    "headline": "按成員付費，智慧體、執行環境不限數量",
+    "headline": "Multica 推出全新方案",
+    "subtitle": "目前工作區為 Free，智慧體與執行環境依然不限量。",
     "trial_title_other": "免費試用 Business {{count}} 天",
     "trial_body": "不需要綁卡。包含私有專案和精細權限。",
     "unchanged_title": "限制暫未生效",
