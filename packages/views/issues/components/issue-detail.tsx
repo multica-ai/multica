@@ -40,6 +40,7 @@ import {
   ArrowUpRight,
 } from "@multica/ui/icons";
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
+import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -531,18 +532,21 @@ function ResolvedToggleReveal({
   return <div ref={ref} id={domId} className={className}>{children}</div>;
 }
 
-function TimelineSkeleton() {
+function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
   return (
-    <div className="mt-4 flex flex-col gap-3">
-      {[0, 1].map((i) => (
-        <div key={i} className="flex gap-3 p-4">
-          <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-4 w-32" />
+    <div data-slot="timeline-skeleton" className="mt-4 flex flex-col gap-3">
+      {Array.from({ length: count }).map((_, i) => (
+        <Card key={i} className="!py-0 !gap-0 overflow-clip">
+          <div className="flex items-center gap-2.5 px-4 pt-3 pb-2 max-md:px-3">
+            <Skeleton className="size-6 shrink-0 rounded-full" />
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-3.5 w-14" />
+          </div>
+          <div className="space-y-2 px-4 pb-4 max-md:px-3">
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-4/5" />
           </div>
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -1108,6 +1112,10 @@ export function IssueDetailSkeleton({
 } = {}) {
   const { defaultLayout } = useDefaultLayout({ id: layoutId });
   const sidebarOpen = sidebar && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+  const savedSidebarPct =
+    typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
+      ? defaultLayout.sidebar
+      : null;
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
@@ -1152,18 +1160,20 @@ export function IssueDetailSkeleton({
             <Skeleton className="h-px w-full" />
             <div className="space-y-3">
               <Skeleton className="h-4 w-20" />
-              <div className="flex items-start gap-3">
-                <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-32" />
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                </div>
-              </div>
+              <TimelineSkeleton count={1} />
             </div>
           </div>
         </div>
         {sidebarOpen && (
-          <div className="hidden md:block w-80 border-l p-4">
+          <div
+            data-slot="issue-detail-skeleton-sidebar"
+            style={
+              savedSidebarPct !== null
+                ? { width: `${savedSidebarPct}%`, minWidth: "260px", maxWidth: "420px" }
+                : undefined
+            }
+            className="hidden shrink-0 md:block w-80 border-l p-4"
+          >
             <IssueSidebarSkeletonRows />
           </div>
         )}
