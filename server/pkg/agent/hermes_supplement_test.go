@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -403,5 +404,39 @@ func TestHermesCancelWithSteerInFlight(t *testing.T) {
 	}
 	if got := hermesSessionCancels(t, requestsPath); got != 2 {
 		t.Fatalf("session/cancel count=%d, want one for the prompt and one for the stray /steer", got)
+	}
+}
+
+// The stray cancel is written after the primary prompt answered, when the
+// transport no longer ends with the task. A peer that stopped reading stdin
+// must not hold stop forever.
+func TestHermesSupplementStopBoundsStrayCancelWrite(t *testing.T) {
+	t.Parallel()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close() })
+	s := newHermesSupplementSession()
+	s.client = &hermesClient{cfg: Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, stdin: writer}
+	stopped := make(chan struct{})
+	s.stopTransport = func() {
+		_ = writer.CloseWithError(errors.New("transport stopped"))
+		close(stopped)
+	}
+	s.open("ses_new")
+	s.stray = true
+
+	done := make(chan struct{})
+	go func() {
+		s.stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(hermesPromptCancelGrace + 5*time.Second):
+		t.Fatal("stop blocked behind a stalled stray cancel write")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("stop returned without stopping the stalled transport")
 	}
 }

@@ -209,13 +209,28 @@ func startHermesCancelFake(t *testing.T, ctx context.Context, mode string, timeo
 		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
 			t.Errorf("fake viewer pid %d was not reaped: %v", pid, err)
 		}
-		var stacks strings.Builder
-		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
-		if strings.Contains(stacks.String(), "requestHermesTurn.func") {
-			t.Errorf("Hermes request/cancel goroutine leaked:\n%s", stacks.String())
+		if stacks, leaked := lingeringHermesGoroutine("requestHermesTurn.func"); leaked {
+			t.Errorf("Hermes request/cancel goroutine leaked:\n%s", stacks)
 		}
 	})
 	return session, logPath
+}
+
+// lingeringHermesGoroutine reports a goroutine still matching marker after a
+// short grace, so one that is merely returning is not counted as leaked.
+func lingeringHermesGoroutine(marker string) (string, bool) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var stacks strings.Builder
+		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+		if !strings.Contains(stacks.String(), marker) {
+			return "", false
+		}
+		if time.Now().After(deadline) {
+			return stacks.String(), true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func waitHermesCancelLog(t *testing.T, path, marker string) {
@@ -412,10 +427,8 @@ func TestHermesCancellationDuringModelOptionRefresh(t *testing.T) {
 				t.Fatal("prompt sent after cancellation during model refresh")
 			}
 			assertHermesCancelWire(t, logPath, false, mode == "waiting_refresh")
-			var stacks strings.Builder
-			_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
-			if strings.Contains(stacks.String(), "(*hermesBackend).Execute.func") {
-				t.Errorf("Hermes lifecycle/reader/writer goroutine leaked:\n%s", stacks.String())
+			if stacks, leaked := lingeringHermesGoroutine("(*hermesBackend).Execute.func"); leaked {
+				t.Errorf("Hermes lifecycle/reader/writer goroutine leaked:\n%s", stacks)
 			}
 			t.Log("session channels closed; peer reaping and request cleanup checked")
 		})
@@ -471,6 +484,7 @@ func TestHermesCancelOutsideActivePrompt(t *testing.T) {
 // until the primary response has removed its pending entry.
 func TestHermesPromptCancelIgnoresPendingSteerCommand(t *testing.T) {
 	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
 	c := &hermesClient{
 		cfg:          Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		stdin:        writer,
@@ -493,8 +507,15 @@ func TestHermesPromptCancelIgnoresPendingSteerCommand(t *testing.T) {
 			map[string]any{"sessionId": "ses_cancel_target"}, nil, func() { _ = writer.Close() })
 		done <- err
 	}()
-	if first := <-lines; !strings.Contains(first, `"method":"session/prompt"`) {
-		t.Fatalf("first frame = %s, want the primary prompt", first)
+	select {
+	case first := <-lines:
+		if !strings.Contains(first, `"method":"session/prompt"`) {
+			t.Fatalf("first frame = %s, want the primary prompt", first)
+		}
+	case err := <-done:
+		t.Fatalf("requestHermesTurn returned before writing the prompt: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("primary prompt was never written")
 	}
 
 	c.writeMu.Lock()
@@ -532,5 +553,28 @@ func TestHermesPromptCancelIgnoresPendingSteerCommand(t *testing.T) {
 		if strings.Contains(line, `"method":"session/cancel"`) {
 			t.Fatalf("session/cancel written for a pending /steer only: %s", line)
 		}
+	}
+}
+
+// An already-cancelled task must not launch a viewer at all.
+func TestHermesCancelledBeforeStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	fakePath := filepath.Join(dir, "fake-hermes")
+	writeTestExecutable(t, fakePath, []byte(fmt.Sprintf("#!/bin/sh\ntouch %q\nexec cat >/dev/null\n", marker)))
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(ctx, "test prompt", ExecOptions{Cwd: dir})
+	if err == nil {
+		finishHermesCancelFake(t, session)
+		t.Fatal("Execute accepted an already-cancelled task")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("viewer was launched for an already-cancelled task")
 	}
 }

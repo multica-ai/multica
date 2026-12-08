@@ -543,6 +543,12 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		return nil, fmt.Errorf("hermes stderr pipe: %w", err)
 	}
 
+	// The detached transport context no longer stops an already-cancelled
+	// task from launching a viewer, so check the run context here.
+	if err := runCtx.Err(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start hermes: %w", err)
+	}
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		cancel()
 		return nil, fmt.Errorf("start hermes: %w", err)
@@ -621,12 +627,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		onUsage: opts.OnUsage,
 	}
 	supplements.client = c
+	stopTransport := func() {
+		_ = stdin.Close()
+		stopProcess()
+	}
+	supplements.stopTransport = stopTransport
 
 	requestAndNotifySent := func(ctx context.Context, method string, params any, afterWrite func()) (json.RawMessage, error) {
-		return requestHermesTurn(ctx, transportCtx, c, method, params, afterWrite, func() {
-			_ = stdin.Close()
-			stopProcess()
-		})
+		return requestHermesTurn(ctx, transportCtx, c, method, params, afterWrite, stopTransport)
 	}
 	request := func(ctx context.Context, method string, params any) (json.RawMessage, error) {
 		return requestAndNotifySent(ctx, method, params, nil)
