@@ -81,6 +81,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
 # Ship the license and attribution notices with the image (LICENSE condition 1b)
 COPY --chown=nextjs:nodejs LICENSE NOTICE ./
+COPY --chown=nextjs:nodejs packages/ee/LICENSE ./packages/ee/LICENSE
 
 USER nextjs
 

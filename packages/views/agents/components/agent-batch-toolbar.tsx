@@ -22,11 +22,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
-import { Archive, ArchiveRestore, Loader2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, Loader2, SquareTerminal } from "@multica/ui/icons";
 import { useT } from "../../i18n";
 import { usePaidFeatureErrorMessage } from "../../billing";
 import { CollectionBatchBar } from "../../layout/collection-list";
 import { AccessPicker, type AccessChange } from "./inspector/access-picker";
+import { AgentBulkEnvDialog } from "./agent-bulk-env-dialog";
 import type { AgentListRow } from "./agents-page";
 
 /**
@@ -55,6 +56,9 @@ export function AgentBatchToolbar({
   const qc = useQueryClient();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmAccess, setConfirmAccess] = useState(false);
+  const [envOpen, setEnvOpen] = useState(false);
+  // Remounts the env dialog on every open so it never shows the last draft.
+  const [envDialogKey, setEnvDialogKey] = useState(0);
   const [accessChange, setAccessChange] = useState<AccessChange | null>(null);
   const [busy, setBusy] = useState(false);
   const paidFeatureError = usePaidFeatureErrorMessage();
@@ -90,6 +94,9 @@ export function AgentBatchToolbar({
   }, []);
 
   const allManageable = rows.every((r) => r.canManage);
+  // Env follows the same rule as canManage (agent owner or workspace
+  // owner/admin); the server skips the rest of the selection.
+  const anyManageable = rows.some((r) => r.canManage);
   const anyOwned = ownedRows.length > 0;
   const anyActive = rows.some((r) => !r.agent.archived_at);
   const anyArchived = rows.some((r) => !!r.agent.archived_at);
@@ -104,6 +111,7 @@ export function AgentBatchToolbar({
     setConfirmArchive(false);
     setConfirmAccess(false);
     setAccessChange(null);
+    setEnvOpen(false);
   }, [rows.length]);
 
   const applyAccessBulk = async (change: AccessChange) => {
@@ -183,6 +191,18 @@ export function AgentBatchToolbar({
             {t(($) => $.row_actions.set_access)}
           </Button>
         )}
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!anyManageable || busy}
+          onClick={() => {
+            setEnvDialogKey((key) => key + 1);
+            setEnvOpen(true);
+          }}
+        >
+          <SquareTerminal className="mr-1 size-3.5" />
+          {t(($) => $.row_actions.set_env)}
+        </Button>
         {/* Archive sits last: it is the destructive action, kept furthest from
             the other batch actions. */}
         {anyActive && (
@@ -245,6 +265,19 @@ export function AgentBatchToolbar({
           </DialogFooter>
         </DialogContent>
       </Dialog>}
+
+      {rows.length > 0 && (
+        <AgentBulkEnvDialog
+          key={envDialogKey}
+          open={envOpen}
+          onOpenChange={setEnvOpen}
+          rows={rows}
+          onApplied={() => {
+            setEnvOpen(false);
+            onClear();
+          }}
+        />
+      )}
 
       {/* Bulk access dialog — AccessPicker's internal Save is hidden (hideFooter)
           so this dialog's Confirm button is the sole apply trigger via onChange.

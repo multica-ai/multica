@@ -278,7 +278,7 @@ function MemberRow({
         </div>
         <div className="truncate text-caption text-muted-foreground">{member.email}</div>
       </div>
-      <span className="hidden w-32 shrink-0 text-caption tabular-nums text-muted-foreground md:block">
+      <span className="hidden w-32 shrink-0 text-caption tabular-nums text-muted-foreground @lg/members:block">
         {t(($) => $.members.joined, {
           date: new Date(member.created_at).toLocaleDateString(locale),
         })}
@@ -1297,15 +1297,18 @@ export function MembersTab() {
       {currentMember && !canManageWorkspace ? (
         <SettingsReadOnlyNotice wsId={wsId} />
       ) : null}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Breakpoints follow the content pane, not the viewport: the settings
+          nav takes a share of the window. The toolbar wraps instead of
+          squeezing the tabs and search into one row. */}
+      <section className="@container/members space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <SettingsViewTabs
             label={t(($) => $.page.tabs.members)}
             items={views}
             value={activeView}
             onChange={setView}
           />
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="ml-auto flex w-full min-w-0 flex-wrap items-center justify-end gap-3 @lg/members:w-auto">
             {enforcedMemberLimit && !seats ? (
               <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.members.member_limit_usage, {
@@ -1344,7 +1347,7 @@ export function MembersTab() {
               </span>
             ) : null}
             {isPeopleView ? (
-              <div className="relative w-full sm:w-56">
+              <div className="relative w-full @lg/members:w-56">
                 <Search
                   aria-hidden="true"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"

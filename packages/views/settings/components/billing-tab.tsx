@@ -1474,7 +1474,9 @@ function BillingTabContent() {
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
     pro: [
       t(($) => $.workspace.upgrade.features.pro_members),
+      t(($) => $.workspace.upgrade.features.pro_guests),
       t(($) => $.workspace.upgrade.features.pro_autopilots),
+      t(($) => $.workspace.upgrade.features.pro_app_calls),
       t(($) => $.workspace.upgrade.features.pro_storage),
       t(($) => $.workspace.upgrade.features.pro_dashboard),
     ],
@@ -1483,6 +1485,9 @@ function BillingTabContent() {
       t(($) => $.workspace.upgrade.features.business_access),
       t(($) => $.workspace.upgrade.features.business_apps),
       t(($) => $.workspace.upgrade.features.business_autopilots),
+      t(($) => $.workspace.upgrade.features.business_app_calls),
+      t(($) => $.workspace.upgrade.features.business_storage),
+      t(($) => $.workspace.upgrade.features.business_dashboard),
     ],
   };
   const availablePlanChange = resolvePlanChangeTarget(summaryQuery.data);

@@ -425,9 +425,13 @@ describe("LaunchOfferDialog", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Pay per member. Unlimited agents and runtimes.");
-    expect(dialog).toHaveTextContent("Acme Labs can try Business free for 14 days");
-    expect(dialog).toHaveTextContent("Nothing changes today");
-    expect(dialog).toHaveTextContent("Launch offer: 20% off the first year");
+    expect(dialog).toHaveTextContent("Free · Pro · Business");
+    expect(dialog).toHaveTextContent("Try Business free for 14 days");
+    expect(dialog).toHaveAccessibleDescription(
+      "No card needed. Includes private projects and member-level access.",
+    );
+    expect(dialog).toHaveTextContent("No limits enforced yet");
+    expect(dialog).toHaveTextContent("20% off the first year");
     // It spends the session's one interruption.
     expect(useSessionPromptStore.getState().prompted).toBe(true);
 
@@ -446,7 +450,7 @@ describe("LaunchOfferDialog", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Free limits apply");
-    expect(dialog).not.toHaveTextContent("Nothing changes today");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
   });
 
   it("promises nothing about the limits until every one has answered", () => {
@@ -454,14 +458,14 @@ describe("LaunchOfferDialog", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).not.toHaveTextContent("Nothing changes today");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
     expect(dialog).not.toHaveTextContent("Free limits apply");
   });
 
   it("leaves the discount out when there is none or it has ended", () => {
     h.launchDiscount = { ...discount, endsAt: new Date(Date.now() - DAY).toISOString() };
     renderWithI18n(<WorkspaceTrialNotices />);
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Launch offer");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("off the first year");
   });
 
   it("is for owners and admins of a workspace Cloud lets start a trial", () => {
