@@ -111,6 +111,15 @@ multica --debug login
 Si cela fonctionne, définissez `GODEBUG=tlsmlkem=0` de façon permanente pour l'utilisateur qui exécute le CLI et le daemon (sous Windows, exécutez `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` et ouvrez un nouveau terminal), puis redémarrez le daemon ou l'application de bureau. Augmenter `MULTICA_HTTP_TIMEOUT` n'aide pas : cette variable ne régit pas la poignée de main. La correction durable se fait côté réseau : mettez à jour ou reconfigurez l'appareil ou le logiciel qui abandonne les poignées de main TLS fragmentées.
 
 </Accordion>
+<Accordion title={<>Le CLI échoue avec <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+Les commandes `multica`, y compris celles que lancent les agents, échouent avec `tls: failed to verify certificate: x509: certificate signed by unknown authority`, alors que curl, git ou un navigateur sur le même ordinateur se connectent sans problème. Un proxy entre l'ordinateur et l'API Multica, comme un proxy d'entreprise ou le proxy local que certains outils de code IA placent devant leurs commandes, re-signe le trafic HTTPS avec sa propre autorité de certification (CA), et le CLI Multica ne fait pas confiance à cette CA.
+
+Sous Windows et macOS, le CLI et le daemon font aussi confiance au fichier CA indiqué par `SSL_CERT_FILE` : les outils qui y publient la CA de leur proxy, comme Antigravity CLI, fonctionnent donc sans configuration supplémentaire. Sinon, définissez `MULTICA_CA_BUNDLE` de façon permanente sur le chemin du fichier PEM de la CA pour l'utilisateur qui exécute le CLI et le daemon (sous Windows, exécutez `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` et ouvrez un nouveau terminal), puis redémarrez le daemon ou l'application de bureau.
+
+Ce fichier est approuvé en plus du magasin de certificats du système, et la vérification des certificats reste active. Le daemon transmet `MULTICA_CA_BUNDLE` aux exécutions, donc le CLI appelé par les agents fait confiance à la même CA. Si le fichier est absent ou ne contient aucun certificat PEM, le CLI affiche un avertissement et utilise uniquement le magasin du système.
+
+</Accordion>
 </Accordions>
 
 ## Exécutions et outils de codage IA
