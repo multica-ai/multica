@@ -8,7 +8,8 @@ import { useWorkspaceList } from "@multica/core/workspace";
 import { api } from "@multica/core/api";
 import { useHasOnboarded } from "@multica/core/paths";
 import { setCurrentWorkspace } from "@multica/core/platform";
-import { ThemeProvider } from "@multica/ui/components/common/theme-provider";
+import { ThemeProvider, useTheme } from "@multica/ui/components/common/theme-provider";
+import { parseThemeMode } from "../../shared/window-chrome";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
 import { toast } from "sonner";
@@ -523,6 +524,15 @@ function handleSessionExpired() {
   tearDownOnSessionExpiry(sessionTeardown);
 }
 
+function DesktopThemeSync() {
+  const { theme } = useTheme();
+  useEffect(() => {
+    const mode = parseThemeMode(theme);
+    if (mode) window.desktopAPI.setThemeMode?.(mode);
+  }, [theme]);
+  return null;
+}
+
 export default function App() {
   const { version, os } = window.desktopAPI.appInfo;
   const systemLocale = window.desktopAPI.systemLocale;
@@ -603,6 +613,7 @@ export default function App() {
   return (
     <MotionProvider>
       <ThemeProvider>
+        <DesktopThemeSync />
         <AppearanceSync />
         {runtimeConfigResult.ok ? (
           <CoreProvider

@@ -1,7 +1,17 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { RESOURCES } from "@multica/views/locales";
+
+const mocks = vi.hoisted(() => ({
+  installUpdate: vi.fn(),
+  openExternal: vi.fn(),
+  reducedMotion: false,
+}));
+
+vi.mock("@multica/core/appearance", () => ({
+  useReducedMotion: () => mocks.reducedMotion,
+}));
 
 import { UpdateNotification } from "./update-notification";
 
@@ -12,11 +22,6 @@ function renderWithLocale(locale: "en" | "zh-Hans" = "en") {
     </I18nProvider>,
   );
 }
-
-const mocks = vi.hoisted(() => ({
-  installUpdate: vi.fn(),
-  openExternal: vi.fn(),
-}));
 
 type UpdateDownloadedListener = (info: {
   version: string;
@@ -29,6 +34,7 @@ describe("UpdateNotification", () => {
   beforeEach(() => {
     mocks.installUpdate.mockReset().mockResolvedValue(undefined);
     mocks.openExternal.mockReset().mockResolvedValue(undefined);
+    mocks.reducedMotion = false;
 
     Object.defineProperty(window, "desktopAPI", {
       configurable: true,
@@ -74,5 +80,54 @@ describe("UpdateNotification", () => {
     expect(screen.getByText("更新已就绪")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "查看更新日志" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "立即重启" })).toBeInTheDocument();
+  });
+
+  it("uses @multica/ui Button for every action and anchors bottom-left away from toasts and chat", () => {
+    renderWithLocale();
+    act(() => updateDownloaded({ version: "0.4.27" }));
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(3);
+    for (const button of buttons) {
+      expect(button).toHaveAttribute("data-slot", "button");
+    }
+
+    const banner = document.querySelector('[data-slot="update-notification"]');
+    expect(banner).toBeInTheDocument();
+    expect(banner).toHaveClass("left-4", "md:left-16", "md:bottom-10");
+    expect(banner).not.toHaveClass("right-4");
+  });
+
+  it("marks the banner inert while exiting and unmounts it on dismiss", async () => {
+    renderWithLocale();
+    act(() => updateDownloaded({ version: "0.4.27" }));
+
+    const banner = document.querySelector<HTMLElement>(
+      '[data-slot="update-notification"]',
+    )!;
+    expect(banner).not.toHaveAttribute("inert");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(banner).toHaveAttribute("inert");
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-slot="update-notification"]'),
+      ).toBeNull();
+    });
+  });
+
+  it("dismisses immediately under reduced motion", async () => {
+    mocks.reducedMotion = true;
+    renderWithLocale();
+    act(() => updateDownloaded({ version: "0.4.27" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-slot="update-notification"]'),
+      ).toBeNull();
+    });
   });
 });

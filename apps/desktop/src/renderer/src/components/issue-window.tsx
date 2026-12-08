@@ -22,7 +22,7 @@ import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
 import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
-import { TRAFFIC_LIGHT_CLEARANCE } from "./window-toolbar";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -96,11 +96,11 @@ function IssueWindowRoute() {
   );
 }
 
-const ISSUE_WINDOW_TITLE_BAR = { leadingInset: TRAFFIC_LIGHT_CLEARANCE };
-
-// The issue page's 48px header is the title bar: trafficLightPosition centres
-// the lights on it, so stacking a separate drag strip above it would leave
-// the lights alone in an empty row. States with no page header keep the strip.
+// On macOS (windowed) and Windows (titleBarOverlay), the issue page's 48px
+// header doubles as the window's title bar so stacking a separate drag strip
+// above it would waste a row. In native fullscreen or on Linux (native OS
+// window frame), the header renders as a normal page header with no forced
+// traffic-light inset and no extra drag strip.
 function IssueWindowFrame({
   children,
   pageOwnsTitleBar = false,
@@ -108,13 +108,27 @@ function IssueWindowFrame({
   children: React.ReactNode;
   pageOwnsTitleBar?: boolean;
 }) {
+  const {
+    hasTitleBarOverlay,
+    rendererOwnsTitleBar,
+    issueTitleBarLeadingInset,
+  } = useWindowChrome();
+  const titleBarValue = useMemo(
+    () =>
+      pageOwnsTitleBar && issueTitleBarLeadingInset !== null
+        ? { leadingInset: issueTitleBarLeadingInset }
+        : null,
+    [pageOwnsTitleBar, issueTitleBarLeadingInset],
+  );
+
   return (
     <div
       data-dedicated-issue-window="true"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
-      {!pageOwnsTitleBar && <DragStrip />}
-      <WindowTitleBarProvider value={pageOwnsTitleBar ? ISSUE_WINDOW_TITLE_BAR : null}>
+      {!pageOwnsTitleBar && rendererOwnsTitleBar && <DragStrip />}
+      <WindowTitleBarProvider value={titleBarValue}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
     </div>

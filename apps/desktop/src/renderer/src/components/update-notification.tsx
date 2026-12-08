@@ -1,8 +1,14 @@
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { Button } from "@multica/ui/components/ui/button";
 import { RefreshCw, X } from "@multica/ui/icons";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import {
+  UI_EASE_IN,
+  UI_EASE_OUT,
+  UI_MOTION_DURATION,
+} from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "@multica/views/i18n";
 
 // Downloads run silently in the background (main process has
@@ -16,8 +22,94 @@ function changelogUrl(version: string): string {
   return `https://multica.ai/changelog#release-${version.replace(/\./g, "-")}`;
 }
 
-export function UpdateNotification() {
+function UpdateNotificationCard({
+  version,
+  prefersReducedMotion,
+  onDismiss,
+}: {
+  version: string;
+  prefersReducedMotion: boolean;
+  onDismiss: () => void;
+}) {
   const { t } = useT("settings");
+  const isPresent = useIsPresent();
+
+  return (
+    <motion.section
+      role="status"
+      aria-live="polite"
+      data-slot="update-notification"
+      inert={!isPresent}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: {
+          duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast,
+          ease: UI_EASE_OUT,
+        },
+      }}
+      exit={{
+        opacity: 0,
+        y: prefersReducedMotion ? 0 : 6,
+        transition: {
+          duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.micro,
+          ease: UI_EASE_IN,
+        },
+      }}
+      // Anchored bottom-left clear of AppRail (56px) and AppBottomBar (32px) so
+      // it never collides with bottom-right Sonner toasts or FloatingChat.
+      className={cn(
+        "fixed bottom-4 left-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-card bg-surface-raised p-4 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border md:bottom-10 md:left-16",
+        !isPresent && "pointer-events-none",
+      )}
+    >
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        onClick={onDismiss}
+        className="absolute top-2 right-2 text-muted-foreground"
+        aria-label={t(($) => $.desktop.updates.banner_dismiss)}
+      >
+        <X aria-hidden="true" />
+      </Button>
+
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 rounded-md bg-success/10 p-1.5">
+          <RefreshCw aria-hidden="true" className="size-4 text-success" />
+        </div>
+        <div className="min-w-0 flex-1 pr-4">
+          <p className="text-body font-medium">
+            {t(($) => $.desktop.updates.banner_title)}
+          </p>
+          <p className="mt-0.5 text-caption text-muted-foreground">
+            {t(($) => $.desktop.updates.banner_body, { version })}
+          </p>
+          <div className="mt-3 flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                window.desktopAPI.openExternal(changelogUrl(version))
+              }
+            >
+              {t(($) => $.desktop.updates.banner_changelog)}
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => window.updater.installUpdate()}
+            >
+              {t(($) => $.desktop.updates.banner_restart)}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </motion.section>
+  );
+}
+
+export function UpdateNotification() {
   const prefersReducedMotion = useReducedMotion();
   const [state, setState] = useState<UpdateState>({ status: "idle" });
   const [dismissed, setDismissed] = useState(false);
@@ -35,58 +127,12 @@ export function UpdateNotification() {
   return (
     <AnimatePresence>
       {visible && (
-        <motion.div
+        <UpdateNotificationCard
           key="update-notification"
-          initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
-          transition={{
-            duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.standard,
-            ease: UI_EASE_OUT,
-          }}
-          className="fixed bottom-4 right-4 z-50 w-80 rounded-lg border border-border bg-background p-4 shadow-lg"
-        >
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="absolute top-2 right-2 rounded-md p-1 text-muted-foreground hover:text-foreground transition-colors"
-            aria-label={t(($) => $.desktop.updates.banner_dismiss)}
-          >
-            <X className="size-3.5" />
-          </button>
-
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 rounded-md bg-success/10 p-1.5">
-              <RefreshCw className="size-4 text-success" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-body font-medium">
-                {t(($) => $.desktop.updates.banner_title)}
-              </p>
-              <p className="text-caption text-muted-foreground mt-0.5">
-                {t(($) => $.desktop.updates.banner_body, { version: state.version })}
-              </p>
-              <div className="mt-2 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.desktopAPI.openExternal(changelogUrl(state.version))
-                  }
-                  className="inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-caption font-medium text-foreground hover:bg-accent transition-colors"
-                >
-                  {t(($) => $.desktop.updates.banner_changelog)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.updater.installUpdate()}
-                  className="inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-caption font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-                >
-                  {t(($) => $.desktop.updates.banner_restart)}
-                </button>
-              </div>
-            </div>
-          </div>
-        </motion.div>
+          version={state.version}
+          prefersReducedMotion={prefersReducedMotion}
+          onDismiss={() => setDismissed(true)}
+        />
       )}
     </AnimatePresence>
   );
