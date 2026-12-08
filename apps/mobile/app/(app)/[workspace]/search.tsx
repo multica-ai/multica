@@ -445,24 +445,26 @@ export default function SearchModal() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         {/* Search input row */}
-        <View className="flex-row items-center gap-3 border-b border-border px-4 py-2">
-          <Ionicons
-            name="search"
-            size={20}
-            color={THEME[colorScheme].textTertiary}
-          />
-          <TextInput
-            value={query}
-            onChangeText={handleChange}
-            placeholder={t("list.search_placeholder")}
-            placeholderTextColor={THEME[colorScheme].textPlaceholder}
-            autoFocus
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-            className="flex-1 text-body text-foreground"
-          />
+        <View className="px-4 pb-3 pt-3">
+          <View className="h-12 flex-row items-center gap-2.5 rounded-full border border-border/60 bg-card px-4">
+            <Ionicons
+              name="search"
+              size={19}
+              color={THEME[colorScheme].textTertiary}
+            />
+            <TextInput
+              value={query}
+              onChangeText={handleChange}
+              placeholder={t("list.search_placeholder")}
+              placeholderTextColor={THEME[colorScheme].textPlaceholder}
+              autoFocus
+              autoCorrect={false}
+              autoCapitalize="none"
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+              className="min-w-0 flex-1 text-body text-foreground"
+            />
+          </View>
         </View>
 
         {/* Body */}

@@ -15,6 +15,7 @@ import type { IssuePriority, IssueStatus } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
+import { SheetHeader } from "@/components/ui/sheet-header";
 import { useIssuesViewStore } from "@/data/stores/issues-view-store";
 import { useMyIssuesViewStore } from "@/data/stores/my-issues-view-store";
 import { statusOptions } from "@/lib/issue-status";
@@ -78,23 +79,23 @@ export default function IssuesFilterRoute() {
   const hasActive = statusFilters.length > 0 || priorityFilters.length > 0;
 
   return (
-    <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pb-3 pt-5">
-        <Text className="text-title font-semibold text-foreground">
-          {t("filters.title")}
-        </Text>
-        {hasActive ? (
-          <Pressable
-            onPress={onClearFilters}
-            hitSlop={8}
-            className="px-2 py-1 active:opacity-60"
-          >
-            <Text className="text-footnote font-medium text-brand-text">
-              {t("filters.clear")}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
+    <>
+      <SheetHeader
+        title={t("filters.title")}
+        right={
+          hasActive ? (
+            <Pressable
+              onPress={onClearFilters}
+              hitSlop={8}
+              className="px-2 py-1 active:opacity-60"
+            >
+              <Text className="text-footnote font-medium text-brand-text">
+                {t("filters.clear")}
+              </Text>
+            </Pressable>
+          ) : null
+        }
+      />
       <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
         <SectionLabel>{t("filters.status")}</SectionLabel>
         {statusChoices.map((option) => {
@@ -104,7 +105,7 @@ export default function IssuesFilterRoute() {
               key={option.key}
               onPress={() => onToggleStatus(option.key)}
               className={cn(
-                "flex-row items-center gap-3 px-4 py-2.5 active:bg-secondary",
+                "min-h-11 flex-row items-center gap-3 border-b border-border/40 px-4 py-2.5 active:bg-secondary",
                 checked && "bg-secondary/60",
               )}
             >
@@ -130,7 +131,7 @@ export default function IssuesFilterRoute() {
               key={priority}
               onPress={() => onTogglePriority(priority)}
               className={cn(
-                "flex-row items-center gap-3 px-4 py-2.5 active:bg-secondary",
+                "min-h-11 flex-row items-center gap-3 border-b border-border/40 px-4 py-2.5 active:bg-secondary",
                 checked && "bg-secondary/60",
               )}
             >
@@ -143,7 +144,7 @@ export default function IssuesFilterRoute() {
           );
         })}
       </ScrollView>
-    </View>
+    </>
   );
 }
 

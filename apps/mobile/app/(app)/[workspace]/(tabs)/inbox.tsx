@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { InboxItem } from "@multica/core/types";
 import { Header } from "@/components/ui/header";
-import { IconButton } from "@/components/ui/icon-button";
+import { HeaderIconButton } from "@/components/ui/header-icon-button";
 import { HeaderActions } from "@/components/ui/app-header-actions";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState, ListSkeleton } from "@/components/ui/state-view";
@@ -106,7 +106,7 @@ export default function Inbox() {
         title={t("title")}
         right={
           <>
-            <IconButton
+            <HeaderIconButton
               name="ellipsis-horizontal"
               onPress={onPressMenu}
               accessibilityLabel={t("actions.inbox_actions")}

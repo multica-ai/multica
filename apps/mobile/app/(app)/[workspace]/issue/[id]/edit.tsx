@@ -170,7 +170,7 @@ export default function EditIssue() {
                   onChangeText={setTitle}
                   placeholder={t("new.title_placeholder")}
                   placeholderTextColor={THEME[colorScheme].textPlaceholder}
-                  className="text-base text-foreground bg-secondary/50 rounded-md px-3 py-2"
+                  className="rounded-2xl border border-border/60 bg-card px-4 py-3 text-body text-foreground"
                   returnKeyType="next"
                   editable={!update.isPending}
                 />

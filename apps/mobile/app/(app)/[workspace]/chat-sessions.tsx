@@ -18,6 +18,7 @@ import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ListSkeleton } from "@/components/ui/state-view";
+import { SheetHeader } from "@/components/ui/sheet-header";
 import { chatSessionsOptions } from "@/data/queries/chat";
 import { useDeleteChatSession } from "@/data/mutations/chat";
 import { useChatSessionPickerStore } from "@/data/stores/chat-session-picker-store";
@@ -63,12 +64,8 @@ export default function ChatSessionsRoute() {
   };
 
   return (
-    <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pb-3 pt-5">
-        <Text className="text-title font-semibold text-foreground">
-          {t("sessions.title")}
-        </Text>
-      </View>
+    <>
+      <SheetHeader title={t("sessions.title")} />
       <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
         {isLoading ? (
           <ListSkeleton rows={5} avatarSize={36} />
@@ -94,7 +91,7 @@ export default function ChatSessionsRoute() {
                 }}
                 onLongPress={() => confirmDelete(session)}
                 className={cn(
-                  "min-h-[64px] flex-row items-center gap-3 px-4 py-2.5 active:bg-secondary/60",
+                  "min-h-[66px] flex-row items-center gap-3 border-b border-border/50 px-4 py-2.5 active:bg-secondary/60",
                   selected && "bg-secondary/45",
                 )}
               >
@@ -152,6 +149,6 @@ export default function ChatSessionsRoute() {
           })
         )}
       </ScrollView>
-    </View>
+    </>
   );
 }

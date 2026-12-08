@@ -488,9 +488,18 @@ export function MessageComposer({
     }, 80);
   }, [text, attachments.length, mentions.length, onClearReplyTarget]);
 
+  const floatingSurface = {
+    ...continuousCorners,
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  };
+
   const pillContent = (
     <View
-      className="border-t border-border bg-background px-3 pt-2"
+      className="bg-background px-4 pt-2"
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 8 }}
     >
       <Pressable
@@ -499,14 +508,24 @@ export function MessageComposer({
         accessibilityRole="button"
         accessibilityLabel={pillLabel}
         accessibilityState={{ disabled }}
-        className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
+        className={
+          disabled
+            ? "h-[52px] flex-row items-center gap-2.5 rounded-full border border-border/60 bg-card px-3.5 opacity-60"
+            : "h-[52px] flex-row items-center gap-2.5 rounded-full border border-border/60 bg-card px-3.5 active:bg-secondary/60"
+        }
+        style={floatingSurface}
       >
-        <Ionicons
-          name={pillIcon}
-          size={18}
-          color={theme.mutedForeground}
-        />
-        <Text className="text-base text-muted-foreground">
+        <View className="size-8 items-center justify-center rounded-full bg-secondary/80">
+          <Ionicons
+            name={pillIcon}
+            size={17}
+            color={theme.mutedForeground}
+          />
+        </View>
+        <Text
+          className="min-w-0 flex-1 text-body text-muted-foreground"
+          numberOfLines={1}
+        >
           {disabled && disabledReason ? disabledReason : resolvedPillLabel}
         </Text>
       </Pressable>
@@ -519,7 +538,7 @@ export function MessageComposer({
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 4 }}
     >
       {replyTarget && (
-        <View className="px-3 py-1.5 rounded-md bg-secondary/60 gap-0.5">
+        <View className="gap-1 rounded-2xl bg-secondary/70 px-3 py-2.5">
           <View className="flex-row items-center gap-2">
             <Ionicons
               name="return-up-back"
@@ -527,7 +546,7 @@ export function MessageComposer({
               color={theme.mutedForeground}
             />
             <Text
-              className="flex-1 text-xs font-medium text-muted-foreground"
+              className="flex-1 text-footnote font-semibold text-muted-foreground"
               numberOfLines={1}
             >
               {t("composer.replying_to", { name: replyTarget.actorName })}
@@ -547,7 +566,7 @@ export function MessageComposer({
           </View>
           {replyTarget.preview ? (
             <Text
-              className="text-xs text-muted-foreground pl-5"
+              className="pl-5 text-caption text-tertiary"
               numberOfLines={2}
             >
               {stripMarkdown(replyTarget.preview)}
@@ -557,11 +576,11 @@ export function MessageComposer({
       )}
 
       <View
-        className="rounded-xl border border-border bg-card"
-        style={continuousCorners}
+        className="rounded-4xl border border-border/60 bg-card"
+        style={floatingSurface}
       >
         {(mentions.length > 0 || attachments.length > 0) ? (
-          <View className="px-2 pt-2 pb-1">
+          <View className="px-3 pb-1 pt-3">
             <ComposerAttachmentRow
               mentions={mentions}
               attachments={attachments}
@@ -581,11 +600,16 @@ export function MessageComposer({
           placeholderTextColor={theme.textPlaceholder}
           multiline
           editable={!disabled}
-          className="px-4 pt-3 pb-1 text-base text-foreground"
-          style={{ minHeight: 28, maxHeight: 140, textAlignVertical: "top" }}
+          className="px-4 pb-1 pt-3 text-foreground"
+          style={{
+            minHeight: 44,
+            maxHeight: 160,
+            textAlignVertical: "top",
+            fontSize: 17,
+          }}
         />
 
-        <View className="flex-row items-center px-2 pb-2 pt-1">
+        <View className="flex-row items-center gap-1 px-2 pb-2 pt-1">
           {/* @ leads the toolbar — highest-signal attachment (only one
            *  that drives notifications) and cross-resource (people +
            *  issues), pride-of-place left. */}
@@ -595,21 +619,21 @@ export function MessageComposer({
             color={mentions.length > 0 ? theme.primary : undefined}
             onPress={onAtPress}
             accessibilityLabel={t("composer.mention")}
-            className="h-9 w-9"
+            className="size-10 rounded-full bg-secondary/70"
           />
           <IconButton
             name="image-outline"
             iconSize={20}
             onPress={onImagePress}
             accessibilityLabel={t("composer.upload_image")}
-            className="h-9 w-9"
+            className="size-10 rounded-full bg-secondary/70"
           />
           <IconButton
             name="attach-outline"
             iconSize={20}
             onPress={onFilePress}
             accessibilityLabel={t("composer.upload_file")}
-            className="h-9 w-9"
+            className="size-10 rounded-full bg-secondary/70"
           />
           <View className="flex-1" />
           {showQueue && queueAction ? (
@@ -621,7 +645,7 @@ export function MessageComposer({
               // No trailing slop: Send's 12pt slop already reaches into the
               // gap, and an overlap would let a Queue tap land on Send.
               hitSlop={{ top: 12, bottom: 12, left: 8, right: 0 }}
-              className="mr-4 h-9 w-9"
+              className="mr-1 size-10 rounded-full bg-secondary/70"
               accessibilityLabel={queueAction.accessibilityLabel}
               accessibilityState={{ disabled: !canSend }}
             />
@@ -637,7 +661,7 @@ export function MessageComposer({
               onPress={() => void handleSubmit(false)}
               disabled={!canSend}
               hitSlop={12}
-              className="size-9 rounded-full"
+              className="size-11 rounded-full"
               accessibilityLabel={t("composer.send")}
               accessibilityState={{ disabled: !canSend }}
             />

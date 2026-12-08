@@ -31,6 +31,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Workspace } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { WorkspaceAvatar } from "@/components/workspace/workspace-avatar";
+import { SheetHeader } from "@/components/ui/sheet-header";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -64,12 +65,8 @@ export default function SwitchWorkspaceRoute() {
   };
 
   return (
-    <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pb-3 pt-5">
-        <Text className="text-title font-semibold text-foreground">
-          {t("switch.title")}
-        </Text>
-      </View>
+    <>
+      <SheetHeader title={t("switch.title")} />
       {isLoading ? (
         <View className="py-6 items-center">
           <ActivityIndicator />
@@ -79,7 +76,7 @@ export default function SwitchWorkspaceRoute() {
           {(data ?? []).map((ws, index) => (
             <View key={ws.id}>
               {index > 0 ? (
-                <View className="ml-[68px] h-px bg-border/80" />
+                <View className="ml-[68px] h-px bg-border/60" />
               ) : null}
               <WorkspaceRow
                 workspace={ws}
@@ -91,7 +88,7 @@ export default function SwitchWorkspaceRoute() {
           ))}
         </ScrollView>
       )}
-    </View>
+    </>
   );
 }
 

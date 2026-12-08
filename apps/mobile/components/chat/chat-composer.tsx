@@ -155,15 +155,15 @@ function StopButton({ onPress }: { onPress: () => void }) {
     >
       <Pressable
         onPress={onPress}
-        className="h-8 w-8 items-center justify-center rounded-full bg-foreground active:opacity-80"
+        className="size-11 items-center justify-center rounded-full bg-foreground active:opacity-80"
         hitSlop={12}
         accessibilityRole="button"
         accessibilityLabel={t("composer.stop_agent")}
       >
         <View
           style={{
-            width: 10,
-            height: 10,
+            width: 11,
+            height: 11,
             backgroundColor: theme.background,
             borderRadius: 1.5,
           }}

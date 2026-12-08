@@ -34,7 +34,7 @@ export function DescriptionField({
   return (
     <View
       className={cn(
-        "rounded-xl border px-3",
+        "rounded-3xl border px-4 py-3",
         focused
           ? "border-brand/40 bg-card"
           : "border-border bg-card",
@@ -49,7 +49,7 @@ export function DescriptionField({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         placeholder={resolvedPlaceholder}
-        className="py-2"
+        className="py-0"
         minHeight={MIN_BODY_INPUT_HEIGHT_PX}
         editable={!disabled}
       />
