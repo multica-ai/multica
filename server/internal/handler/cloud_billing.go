@@ -632,12 +632,16 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //
 // Two pre-checks happen BEFORE we read the body:
 //
-//   - Per-IP rate limit (mirrors HandleAutopilotWebhook). The
-//     endpoint is public; without rate limiting an attacker spraying
-//     bogus payloads forces an upstream round-trip per request and
-//     burns the cloud's webhook handling budget. A spray of bad
-//     signatures still counts toward this limit, so the fast-path
-//     429 stops the bleed.
+//   - Per-IP rate limits (mirrors HandleAutopilotWebhook). Every
+//     request consumes the high absolute ceiling. The low per-IP
+//     limiter only tracks bad-credential debt: a request is charged
+//     to it when the signature header is missing or the upstream
+//     rejects the signature (401), and the pre-check here never
+//     consumes it. Real Stripe deliveries share a handful of egress
+//     IPs — or, without MULTICA_TRUSTED_PROXIES, the load balancer's
+//     single IP — so charging every delivery would throttle real
+//     payments after a few checkouts a minute, while a spray of bad
+//     signatures still trips the fast-path 429.
 //
 //   - Mandatory `Stripe-Signature` header. Real Stripe deliveries
 //     always include it; absence ≡ not from Stripe. Returning 401
@@ -652,17 +656,22 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Per-IP rate limit BEFORE reading the body or hitting upstream.
-	// We deliberately reuse the same limiter as the autopilot
-	// webhook: both are public unauthenticated ingress with the same
-	// abuse profile, and budgeting them together gives a single knob
-	// to tune.
-	if h.WebhookIPRateLimiter != nil {
-		if ip := h.clientIPForRateLimit(r); ip != "" {
-			if !h.WebhookIPRateLimiter.Allow(r.Context(), ip) {
-				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
-				return
-			}
+	// Per-IP rate limits BEFORE reading the body or hitting upstream.
+	// We deliberately reuse the autopilot webhook's limiters: both are
+	// public unauthenticated ingress with the same abuse profile, and
+	// budgeting them together gives a single knob to tune.
+	ip := h.clientIPForRateLimit(r)
+	if ip != "" && h.WebhookAbsoluteIPRateLimiter != nil && !h.WebhookAbsoluteIPRateLimiter.Allow(r.Context(), ip) {
+		writeWebhookRateLimit(w, r, h.WebhookAbsoluteIPRateLimiter, ip, "absolute_ip", h.Metrics)
+		return
+	}
+	if ip != "" && h.WebhookIPRateLimiter != nil && !slidingWindowLimiterCheck(r.Context(), h.WebhookIPRateLimiter, ip) {
+		writeWebhookRateLimit(w, r, h.WebhookIPRateLimiter, ip, "bad_credential_ip", h.Metrics)
+		return
+	}
+	chargeBadCredential := func() {
+		if ip != "" && h.WebhookIPRateLimiter != nil {
+			h.WebhookIPRateLimiter.Allow(r.Context(), ip)
 		}
 	}
 
@@ -672,6 +681,7 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 	// presence rather than Get, so a header explicitly set to "" still
 	// counts as missing (matches the upstream's interpretation).
 	if len(r.Header.Values(stripeSignatureHeader)) == 0 {
+		chargeBadCredential()
 		writeError(w, http.StatusUnauthorized, "missing Stripe-Signature header")
 		return
 	}
@@ -728,6 +738,10 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 	if err != nil {
 		writeCloudError(w, r, err)
 		return
+	}
+	// Cloud answers 401 only when Stripe-Signature fails verification.
+	if resp.StatusCode == http.StatusUnauthorized {
+		chargeBadCredential()
 	}
 	writeCloudResponse(w, resp)
 }
