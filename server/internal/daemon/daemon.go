@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
@@ -199,6 +200,12 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+	}
+	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
+	// inherited MULTICA_* variables from the run, so the CLI the agent calls
+	// would lose it. Forward it explicitly (MUL-10770).
+	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
+		env[httptransport.CABundleEnv] = bundle
 	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID

@@ -544,6 +544,20 @@ describe("BillingTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("lists every quota each paid plan raises", () => {
+    renderWithI18n(<BillingTab />);
+
+    for (const feature of [
+      "Up to 5 guests per member",
+      "500 app calls per member each month",
+      "1,500 app calls per member each month",
+      "100 GB of attachment storage per member",
+      "365 days of analytics history",
+    ]) {
+      expect(screen.getByText(feature)).toBeInTheDocument();
+    }
+  });
+
   it("shows the launch discount on the yearly plans only while it lasts", async () => {
     const user = userEvent.setup();
     const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
