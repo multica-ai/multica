@@ -293,7 +293,7 @@ func TestHermesSupplementStartsOnlyOnTurnActivity(t *testing.T) {
 	}
 }
 
-func startCancellableHermesSteerSession(t *testing.T, mode, requestsPath string) (*Session, context.CancelFunc) {
+func startCancellableHermesSteerSession(t *testing.T, mode, requestsPath string) (*Session, context.Context, context.CancelFunc) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
@@ -314,7 +314,7 @@ func startCancellableHermesSteerSession(t *testing.T, mode, requestsPath string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return session, cancel
+	return session, ctx, cancel
 }
 
 func hermesSessionCancels(t *testing.T, requestsPath string) int {
@@ -341,10 +341,10 @@ func hermesSessionCancels(t *testing.T, requestsPath string) int {
 func TestHermesCancelAfterAcknowledgedSteer(t *testing.T) {
 	t.Parallel()
 	requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
-	session, cancel := startCancellableHermesSteerSession(t, "hold", requestsPath)
+	session, ctx, cancel := startCancellableHermesSteerSession(t, "hold", requestsPath)
 	waitHermesSupplementReady(t, session)
 	messages := drainHermesMessages(session)
-	if err := session.Supplement(context.Background(), "hold"); err != nil {
+	if err := session.Supplement(ctx, "hold"); err != nil {
 		t.Fatalf("steer: %v", err)
 	}
 	cancel()
@@ -362,16 +362,17 @@ func TestHermesCancelAfterAcknowledgedSteer(t *testing.T) {
 }
 
 // A `/steer` still waiting when the task is cancelled missed the turn. The
-// primary prompt is cancelled first; once it answers, the supplement session
-// cancels the stray command too, and reports it as not delivered.
+// daemon sends it with the task context, so the caller gives up with the task
+// while Hermes still holds the command. The primary prompt is cancelled first;
+// once it answers, the supplement session cancels the stray command too.
 func TestHermesCancelWithSteerInFlight(t *testing.T) {
 	t.Parallel()
 	requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
-	session, cancel := startCancellableHermesSteerSession(t, "stall", requestsPath)
+	session, ctx, cancel := startCancellableHermesSteerSession(t, "stall", requestsPath)
 	waitHermesSupplementReady(t, session)
 	messages := drainHermesMessages(session)
 	steerErr := make(chan error, 1)
-	go func() { steerErr <- session.Supplement(context.Background(), "late guidance") }()
+	go func() { steerErr <- session.Supplement(ctx, "late guidance") }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		raw, _ := os.ReadFile(requestsPath)
@@ -394,8 +395,8 @@ func TestHermesCancelWithSteerInFlight(t *testing.T) {
 	}
 	select {
 	case err := <-steerErr:
-		if !errors.Is(err, ErrSupplementTurnEnded) {
-			t.Fatalf("steer err=%v, want ErrSupplementTurnEnded", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("steer err=%v, want the task's cancellation", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the in-flight /steer never settled")

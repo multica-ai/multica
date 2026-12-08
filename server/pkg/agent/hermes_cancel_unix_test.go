@@ -464,3 +464,73 @@ func TestHermesCancelOutsideActivePrompt(t *testing.T) {
 		})
 	}
 }
+
+// Once the primary prompt has answered, a pending `/steer` command alone must
+// not draw a session/cancel from the prompt's cancellation path; stopping the
+// supplement session owns that. Holding writeMu parks the cancel goroutine
+// until the primary response has removed its pending entry.
+func TestHermesPromptCancelIgnoresPendingSteerCommand(t *testing.T) {
+	reader, writer := io.Pipe()
+	c := &hermesClient{
+		cfg:          Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		stdin:        writer,
+		nextID:       1,
+		pending:      map[int]*pendingRPC{100: {ch: make(chan rpcResult, 1), method: "session/prompt", command: true}},
+		pendingTools: map[string]*pendingToolCall{},
+	}
+	lines := make(chan string, 16)
+	go func() {
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := requestHermesTurn(ctx, context.Background(), c, "session/prompt",
+			map[string]any{"sessionId": "ses_cancel_target"}, nil, func() { _ = writer.Close() })
+		done <- err
+	}()
+	if first := <-lines; !strings.Contains(first, `"method":"session/prompt"`) {
+		t.Fatalf("first frame = %s, want the primary prompt", first)
+	}
+
+	c.writeMu.Lock()
+	cancel()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var stacks strings.Builder
+		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+		parked := false
+		for _, g := range strings.Split(stacks.String(), "\n\n") {
+			if strings.Contains(g, "requestHermesTurn.func") && strings.Contains(g, "(*Mutex).Lock") {
+				parked = true
+				break
+			}
+		}
+		if parked {
+			break
+		}
+		if time.Now().After(deadline) {
+			c.writeMu.Unlock()
+			t.Fatal("cancel goroutine never waited for the transport writer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	c.handleResponse(map[string]json.RawMessage{"id": json.RawMessage(`1`), "result": json.RawMessage(`{"stopReason":"end_turn"}`)})
+	c.writeMu.Unlock()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("requestHermesTurn did not return")
+	}
+	_ = writer.Close()
+	for line := range lines {
+		if strings.Contains(line, `"method":"session/cancel"`) {
+			t.Fatalf("session/cancel written for a pending /steer only: %s", line)
+		}
+	}
+}

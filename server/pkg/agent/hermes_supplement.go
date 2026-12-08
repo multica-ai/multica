@@ -60,8 +60,12 @@ type hermesSupplementSession struct {
 	stopped   bool // the primary session/prompt answered
 	inFlight  bool
 	written   bool // the in-flight `/steer` frame reached Hermes' stdin
-	settled   chan struct{}
-	stopCh    chan struct{}
+	// stray marks a written, unacknowledged `/steer` whose caller gave up
+	// before Hermes answered it, e.g. because the task was cancelled. Hermes
+	// still holds it, so stop cancels it like one that missed the turn.
+	stray   bool
+	settled chan struct{}
+	stopCh  chan struct{}
 }
 
 func newHermesSupplementSession() *hermesSupplementSession {
@@ -217,6 +221,13 @@ func (s *hermesSupplementSession) send(ctx context.Context, text string) error {
 		return nil
 	}
 	if ctx.Err() != nil {
+		if err != nil {
+			s.mu.Lock()
+			if s.written && !s.stopped {
+				s.stray = true
+			}
+			s.mu.Unlock()
+		}
 		return ctx.Err()
 	}
 	s.mu.Lock()
@@ -242,7 +253,7 @@ func (s *hermesSupplementSession) stop() {
 	}
 	s.stopped = true
 	close(s.stopCh)
-	cancelStray := s.inFlight && s.written && !s.acked.Load()
+	cancelStray := ((s.inFlight && s.written) || s.stray) && !s.acked.Load()
 	settled := s.settled
 	inFlight := s.inFlight
 	sessionID := s.sessionID
