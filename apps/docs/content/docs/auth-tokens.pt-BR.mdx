@@ -1,0 +1,100 @@
+---
+title: Autenticação e tokens
+description: Entenda sessões de login no navegador, tokens de acesso pessoal e as credenciais temporárias que os agentes usam durante as execuções.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+No uso diário do Multica você lida principalmente com dois tipos de credenciais: sessões de login no navegador e tokens de acesso pessoal. As sessões no navegador atendem à web e ao Desktop; os tokens de acesso pessoal atendem à CLI, ao daemon, a scripts e à API.
+
+## Sessões de login no navegador
+
+Depois de entrar com um código de verificação por e-mail ou com Google, o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
+
+Por padrão, uma sessão dura 30 dias, mas isso não é uma contagem regressiva a partir do login: uma sessão em uso contínuo é reemitida antes de expirar, então permanecer conectado não exige entrar novamente em uma agenda fixa. Ela só é reemitida depois de passar da metade da sua duração, portanto uma sessão deixada sem uso pode encerrar antes de 30 dias após o último acesso. Administradores de instâncias self-hosted podem ajustar a duração com `AUTH_TOKEN_TTL`; veja [Configuração de login e cadastro](/auth-setup#session-lifetime). Sair da conta limpa os cookies de autenticação e CSRF no navegador atual.
+
+Cookies de navegador não servem para ser copiados em scripts ou na CLI; use um token de acesso pessoal para acessar o Multica pelo terminal.
+
+## Tokens de acesso pessoal
+
+Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
+
+Ao criar um token em **Configurações → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois que a janela é fechada, o Multica guarda apenas:
+
+- o hash do token;
+- os primeiros caracteres, para identificação;
+- o nome, a data de criação, a expiração e o horário do último uso.
+
+O valor completo não pode ser recuperado. Se você perdê-lo, revogue o token antigo e crie um novo.
+
+<Callout type="warning">
+Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou logs, e não o passe diretamente em comandos de shell que ficam salvos no histórico.
+</Callout>
+
+## A CLI e os PATs
+
+Quando você executa `multica login`, a CLI abre o navegador em uma etapa explícita de autorização, redireciona para um callback de loopback (`localhost`, `127.0.0.1` ou `[::1]` por padrão; endereços IPv4 de LAN RFC 1918 só são aceitos quando um servidor self-hosted define `ALLOW_PRIVATE_CLI_CALLBACK=true`), cria um PAT válido por 90 dias e o salva no arquivo de configuração do perfil atual:
+
+```text
+~/.multica/config.json
+~/.multica/profiles/<name>/config.json
+```
+
+O daemon se conecta ao Multica usando o mesmo PAT. Um PAT `mul_` com data de expiração renova-se automaticamente quando restam menos de 7 dias, estendendo a validade para 90 dias a partir daquele momento. Uma falha na renovação mantém o token inalterado; se um token tiver expirado ou sido revogado, execute `multica login` novamente.
+
+Em uma máquina sem navegador, crie primeiro um PAT pela web e deixe a CLI solicitá-lo com segurança:
+
+```bash
+multica login --token
+```
+
+## Usando um PAT em requisições à API
+
+Coloque o PAT no cabeçalho `Authorization`:
+
+```bash
+export MULTICA_TOKEN='mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+
+curl https://api.multica.ai/api/me \
+  -H "Authorization: Bearer $MULTICA_TOKEN"
+```
+
+Chamadas de API no escopo de um espaço de trabalho também precisam do espaço de trabalho, conforme exigido pelo endpoint:
+
+```bash
+curl https://api.multica.ai/api/issues \
+  -H "Authorization: Bearer $MULTICA_TOKEN" \
+  -H "X-Workspace-ID: $MULTICA_WORKSPACE_ID"
+```
+
+Em scripts, obtenha o token de um gerenciador de segredos ou de uma variável de ambiente protegida — nunca o fixe no código. Em instâncias self-hosted, substitua o domínio pelo endereço público da sua própria API.
+
+## Sair da conta e revogação
+
+`multica auth logout` remove apenas o PAT salvo no perfil atual da CLI; sair na web remove apenas os cookies do navegador atual. Nenhuma dessas ações revoga o token de acesso pessoal no servidor.
+
+Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
+
+## Tokens temporários para execuções de agentes [#temporary-tokens-for-agent-runs]
+
+Quando o daemon assume uma execução, o servidor cria um token temporário para aquela execução, com prefixo `mat_`. Ele é vinculado ao usuário atual, ao espaço de trabalho, ao agente e à execução, vale por no máximo 24 horas e é limpo quando a execução termina.
+
+O daemon injeta esse token temporário na ferramenta de código com IA em vez de entregar o PAT do usuário ao agente. Assim, as requisições feitas pelo agente ficam registradas como ações do agente. Uma execução `mat_` atua com a menor função de espaço de trabalho entre o proprietário do runtime, o proprietário do agente, o membro que disparou a execução e o membro responsável; execuções sem um originador humano (como execuções disparadas pelo sistema ou um gatilho de automação sem criador registrado) ficam limitadas à função `member`. Operações sensíveis — incluindo configurações do espaço de trabalho, biblioteca compartilhada de servidores MCP, perfis de runtime personalizados, conexões VCS, rotas de conta/membros/convites e campos de permissão ou segredos de agentes — recusam credenciais de máquina (`mat_`, `mdt_`) e exigem uma credencial humana.
+
+Esses tokens são criados automaticamente pelo servidor; os usuários nunca precisam salvá-los nem gerenciá-los.
+
+## Outras credenciais de máquina
+
+O servidor também reconhece uma credencial usada em cenários internos:
+
+| Prefixo | Finalidade | Gerenciado por |
+| --- | --- | --- |
+| `mdt_` | Protocolo de autenticação de daemon com escopo de espaço de trabalho | Fluxos internos do servidor |
+
+Instalações comuns do Cloud, self-hosted e Desktop nunca precisam criá-la manualmente. A CLI e o daemon do lado do usuário sempre usam PATs `mul_`; não construa tokens com outros prefixos por conta própria.
+
+## Próximos passos
+
+- [Usando a CLI](/cli) — `login`, `auth status` e configuração de perfis.
+- [Daemon e runtimes](/daemon-runtimes) — onde acontece a renovação do PAT.
+- [Configuração de login e cadastro](/auth-setup) — configuração no servidor para duração da sessão e restrições de cadastro.

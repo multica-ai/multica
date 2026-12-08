@@ -9,6 +9,8 @@ import enSettings from "../../locales/en/settings.json";
 const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockInvalidateQueries = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
+const mockToastError = vi.hoisted(() => vi.fn());
+const mockDeleteWorkspace = vi.hoisted(() => vi.fn());
 const workspaceRef = vi.hoisted(() => ({
   current: {
     id: "workspace-1",
@@ -57,15 +59,21 @@ vi.mock("@multica/core/issues/queries", () => ({
 
 vi.mock("@multica/core/workspace/mutations", () => ({
   useLeaveWorkspace: () => ({ mutateAsync: vi.fn() }),
-  useDeleteWorkspace: () => ({ mutateAsync: vi.fn() }),
+  useDeleteWorkspace: () => ({ mutateAsync: mockDeleteWorkspace }),
 }));
 
-vi.mock("@multica/core/api", () => ({
-  api: {
-    updateWorkspace: mockUpdateWorkspace,
-    getBaseUrl: () => "http://127.0.0.1:8080",
-  },
-}));
+vi.mock("@multica/core/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/api")>();
+  return {
+    ApiError: actual.ApiError,
+    errorCode: actual.errorCode,
+    WORKSPACE_SUBSCRIPTION_ACTIVE_CODE: actual.WORKSPACE_SUBSCRIPTION_ACTIVE_CODE,
+    api: {
+      updateWorkspace: mockUpdateWorkspace,
+      getBaseUrl: () => "http://127.0.0.1:8080",
+    },
+  };
+});
 
 vi.mock("@multica/core/auth", () => {
   const useAuthStore = Object.assign(
@@ -83,7 +91,8 @@ vi.mock("../../navigation", () => ({
 vi.mock("../../billing/storage-limit-notice", () => ({ useStorageLimitToast: () => () => false }));
 
 vi.mock("./delete-workspace-dialog", () => ({
-  DeleteWorkspaceDialog: () => null,
+  DeleteWorkspaceDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
+    open ? <button onClick={onConfirm}>Confirm delete</button> : null,
 }));
 
 vi.mock("./private-projects-section", () => ({
@@ -91,9 +100,10 @@ vi.mock("./private-projects-section", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mockToastSuccess, error: vi.fn() },
+  toast: { success: mockToastSuccess, error: mockToastError },
 }));
 
+import { ApiError } from "@multica/core/api";
 import { WorkspaceTab } from "./workspace-tab";
 
 const TEST_RESOURCES = {
@@ -161,13 +171,62 @@ describe("WorkspaceTab — automatic updates", () => {
     await waitFor(() => {
       expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
         name: "Renamed Workspace",
-        description: "",
-        context: "",
       });
     });
     // The inline save state reports success; a toast would repeat it.
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockInvalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("shows a context changed elsewhere and does not write the old one back", async () => {
+    const user = setupUser();
+    workspaceRef.current = { ...workspaceRef.current, context: "old context" };
+    const { rerender } = render(<WorkspaceTab />, { wrapper: I18nWrapper });
+    expect(screen.getByDisplayValue("old context")).toBeInTheDocument();
+
+    workspaceRef.current = { ...workspaceRef.current, context: "new context" };
+    rerender(<WorkspaceTab />);
+    const contextInput = screen.getByDisplayValue("new context");
+    await user.click(contextInput);
+    await user.tab();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(mockUpdateWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unsaved edit when the same field changes elsewhere", async () => {
+    const user = setupUser();
+    const { rerender } = render(<WorkspaceTab />, { wrapper: I18nWrapper });
+    const nameInput = screen.getByDisplayValue("Test Workspace");
+    await user.type(nameInput, " mine");
+
+    workspaceRef.current = { ...workspaceRef.current, name: "Theirs", context: "new context" };
+    rerender(<WorkspaceTab />);
+    expect(nameInput).toHaveValue("Test Workspace mine");
+    await user.tab();
+
+    await waitFor(() => {
+      expect(mockUpdateWorkspace).toHaveBeenCalledExactlyOnceWith("workspace-1", {
+        name: "Test Workspace mine",
+      });
+    });
+  });
+
+  it("follows later changes to a field again once its own edit is saved", async () => {
+    const user = setupUser();
+    const { rerender } = render(<WorkspaceTab />, { wrapper: I18nWrapper });
+    const nameInput = screen.getByDisplayValue("Test Workspace");
+    await user.type(nameInput, " mine");
+    await user.tab();
+    await waitFor(() => expect(mockUpdateWorkspace).toHaveBeenCalledOnce());
+    workspaceRef.current = { ...workspaceRef.current, name: "Test Workspace mine" };
+    rerender(<WorkspaceTab />);
+    await vi.advanceTimersByTimeAsync(0);
+
+    workspaceRef.current = { ...workspaceRef.current, name: "Theirs" };
+    rerender(<WorkspaceTab />);
+
+    expect(nameInput).toHaveValue("Theirs");
   });
 
   it("changes the prefix only from its own dialog, after previewing the result", async () => {
@@ -251,5 +310,44 @@ describe("WorkspaceTab — automatic updates", () => {
     expect(screen.queryByDisplayValue("Test Workspace")).toBeNull();
     expect(screen.getByText("Test Workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change prefix..." })).toBeNull();
+  });
+});
+
+describe("WorkspaceTab — deleting the workspace", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    membersRef.current = [{ user_id: "user-1", role: "owner", name: "Ada" }];
+  });
+
+  async function confirmDelete() {
+    const user = userEvent.setup();
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+    await user.click(screen.getByRole("button", { name: enSettings.workspace.delete_button }));
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+  }
+
+  it("tells the owner to cancel the subscription when the server refuses for it", async () => {
+    mockDeleteWorkspace.mockRejectedValue(
+      new ApiError("cancel this workspace's subscription before deleting the workspace", 409, "Conflict", {
+        error: "cancel this workspace's subscription before deleting the workspace",
+        code: "workspace_subscription_active",
+      }),
+    );
+    await confirmDelete();
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(enSettings.workspace.toast_delete_subscription_active),
+    );
+  });
+
+  it("shows the server's message for other failures", async () => {
+    mockDeleteWorkspace.mockRejectedValue(
+      new ApiError("workspace deletion is temporarily blocked by another operation, please try again", 503, "Service Unavailable"),
+    );
+    await confirmDelete();
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        "workspace deletion is temporarily blocked by another operation, please try again",
+      ),
+    );
   });
 });

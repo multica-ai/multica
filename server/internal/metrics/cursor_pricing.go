@@ -9,9 +9,7 @@ import (
 // (cursor.com/docs/models-and-pricing), keyed by the base id cursorBaseModel
 // leaves. Cursor's sheet is the bill even where it differs from the vendor
 // rows in modelPrices, except that temporary promotional rates are not used:
-// GPT-5.6 Sol keeps its $5 / $30 list rate (Fast at 2x), and Gemini 4 Carbon
-// its $4 / $20 rate from 2026-12-01 rather than the introductory $2 / $10
-// (the google: vendor row still carries the intro rate). Where Cursor offers
+// GPT-5.6 Sol keeps its $5 / $30 list rate (Fast at 2x). Where Cursor offers
 // a Fast variant its sheet doesn't price, the `-fast` row carries the vendor's
 // published Fast rate, since Cursor bills third-party models at API list
 // price; other Fast variants stay unmapped rather than borrowing the cheaper

@@ -82,6 +82,9 @@ export function applyCommentDeletion(
             resolved_at: null,
             resolved_by_type: null,
             resolved_by_id: null,
+            pinned_at: null,
+            pinned_by_type: null,
+            pinned_by_id: null,
             deleted_at: deletedAt,
           }
         : e,

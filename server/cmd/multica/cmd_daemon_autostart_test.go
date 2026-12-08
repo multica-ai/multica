@@ -585,6 +585,9 @@ func TestRunDaemonAutostartEnableDisableStatus(t *testing.T) {
 		if !strings.Contains(out, "already enabled") {
 			t.Errorf("enable output = %q, want 'already enabled' when nothing changed", out)
 		}
+		if !strings.Contains(out, "Windows user PATH") || strings.Contains(out, "only PATH is carried") {
+			t.Errorf("enable output = %q, want guidance about the Windows sign-in environment", out)
+		}
 	})
 
 	// Linux disable keeps the (unlinked) unit file, so re-enabling after a

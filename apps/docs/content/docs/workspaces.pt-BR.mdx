@@ -1,0 +1,57 @@
+---
+title: Espaços de trabalho
+description: Um espaço de trabalho é o limite que mantém equipes, trabalho e configurações de agentes isolados uns dos outros.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Um espaço de trabalho é o limite de nível mais alto do Multica. Membros, tarefas, projetos, agentes, skills e histórico de execuções pertencem todos a um único espaço de trabalho e ficam completamente isolados de qualquer outro.
+
+## O que um espaço de trabalho contém
+
+| Categoria | Conteúdo |
+|---|---|
+| **Trabalho** | Tarefas, projetos, comentários, anexos, histórico de execuções |
+| **Equipe** | Membros, funções, convites |
+| **Agentes** | Configuração de agentes, skills, runtimes, automações |
+| **Configurações compartilhadas** | Contexto, etiquetas, [propriedades personalizadas](/issues#custom-properties), integrações |
+
+O **Contexto** é fornecido a todos os agentes do espaço de trabalho — é o lugar certo para o histórico da equipe, convenções de produto e requisitos de longo prazo. Requisitos pontuais de uma execução pertencem à tarefa correspondente.
+
+## Criar um espaço de trabalho [#create-a-workspace]
+
+Criar um espaço de trabalho solicita três informações:
+
+- **Nome**: exibido para os membros; pode ser alterado depois.
+- **URL do espaço de trabalho**: o slug no endereço — o `my-team` em `multica.ai/my-team`. Aceita apenas letras minúsculas, dígitos e hifens; não pode coincidir com um espaço de trabalho existente nem com um endereço reservado, e não pode ser alterado após a criação.
+- **Prefixo de tarefas**: preenchido automaticamente a partir da URL do espaço de trabalho e editável antes da criação — com o prefixo `MUL`, os números das tarefas aparecem como `MUL-1`, `MUL-2`, crescendo de forma independente dentro do espaço de trabalho. Aceita letras maiúsculas e dígitos, com até 10 caracteres; pode ser alterado depois nas configurações.
+
+Quem cria o espaço de trabalho se torna automaticamente um `owner` (Proprietário).
+
+## Alterar configurações
+
+`owner` (Proprietário) e `admin` (Administrador) podem alterar nome, ícone, descrição, contexto e prefixo de tarefas; `member` (Membro) só pode visualizá-los.
+
+![Configurações do espaço de trabalho: nome, contexto, slug, prefixo de tarefas e zona de perigo](/images/docs/workspace-settings.webp)
+
+<Callout type="warning">
+Depois que o prefixo de tarefas muda, todas as tarefas passam imediatamente a usar o novo número (`MUL-5` vira `NEW-5`), mas os números antigos em PRs, nomes de branches e histórico de chat não são atualizados.
+</Callout>
+
+## Alternar e sair
+
+Uma mesma conta pode participar de vários espaços de trabalho. Alternar entre eles muda apenas o que você está visualizando no momento; nenhum dado é movido.
+
+Depois de sair de um espaço de trabalho, você precisa de um novo convite para voltar. Sair também desativa os runtimes dos quais você é proprietário, arquiva os agentes vinculados a eles e cancela suas execuções inacabadas.
+
+O último `owner` não pode sair; promova outro membro para `owner` antes.
+
+## Excluir um espaço de trabalho
+
+Apenas um `owner` pode excluir um espaço de trabalho. O proprietário precisa agir diretamente — a API rejeita tokens de tarefa e PATs de nós em nuvem para essa operação. A exclusão remove permanentemente todo o trabalho, membros, configurações de agentes e histórico de execuções, e não pode ser desfeita. Se você só estiver se afastando por um tempo, saia do espaço de trabalho em vez de excluí-lo.
+
+## Próximos passos
+
+- [Membros e funções](/members-roles) — convide membros e gerencie funções.
+- [Tarefas](/issues) — a unidade básica de trabalho em um espaço de trabalho.
+- [Agentes](/agents) — identidade e configuração de agentes.

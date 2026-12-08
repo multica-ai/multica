@@ -17,6 +17,7 @@ const actions = (
   changePlan: false,
   checkPlanChange: false,
   purchaseAutopilotRuns: false,
+  startTrial: false,
   ...overrides,
 });
 

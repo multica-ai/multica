@@ -129,6 +129,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"plugins/{installationId}":       {why: "a plugin installation"},
 	"packages/{packageId}":           {why: "a plugin package"},
 	"mcp/{hookKey}":                  {why: "a plugin MCP hook"},
+	"mcp/{app}":                      {why: "a built-in remote MCP app slug, reached with a task token"},
 	"surfaces/{surfaceKey}":          {why: "a plugin surface"},
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
@@ -169,6 +170,9 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	}},
 	"POST /api/tasks/{taskId}/retry-source-context": {params: map[string]privateRouteResolver{
 		"tasks/{taskId}": func(f *privateRouteFixture, caller string) string { return f.quickCreateRun(caller) },
+	}},
+	"POST /api/tasks/{taskId}/reassign": {body: func(f *privateRouteFixture, _ string) string {
+		return fmt.Sprintf(`{"agent_id":%q}`, f.shared.agentID)
 	}},
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -464,6 +465,134 @@ func TestWakeupConditionPullRequestChecksWaitForNewResult(t *testing.T) {
 	}
 	if !strings.Contains(task.HandoffNote.String, `"checks":"failure"`) || !strings.Contains(task.HandoffNote.String, `"head_sha":"bbb"`) {
 		t.Fatalf("PR facts missing: %s", task.HandoffNote.String)
+	}
+}
+
+// When a push already advanced head_sha while snapshot_head_sha still holds
+// the old head's conclusion, checks_finished must report a pending snapshot
+// instead of baselining or firing on the outdated head.
+func TestWakeupConditionPullRequestChecksIgnoresStaleHeadSnapshot(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	s.Tasks.PRSnapshotsEnabled = true
+	ctx := context.Background()
+	pr := f.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "stale-head", "pr_number": 9,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/9",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "new-sha", "snapshot_head_sha": "old-sha", "checks_rollup_state": "FAILURE",
+	})
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr)
+
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Check CI",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_finished"})})
+	if !w.LastError.Valid || w.LastError.String != conditionDiagnosticPrefix+errPRSnapshotPending.Error() {
+		t.Fatalf("expected pending snapshot diagnostic on stale head, got %+v", w.LastError)
+	}
+	if w.ConditionState != "" {
+		t.Fatalf("stale head must not populate condition_state, got %q", w.ConditionState)
+	}
+	if got := wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 || !got.LastError.Valid {
+		t.Fatalf("stale head must wait with diagnostic: runs=%d error=%+v", wakeRuns(t, f, w.ID), got.LastError)
+	}
+
+	// Snapshot catches up to new-sha while CI is still running → diagnostic clears.
+	f.Exec(t, "UPDATE github_pull_request SET snapshot_head_sha='new-sha', checks_rollup_state='PENDING' WHERE id=$1", pr)
+	if got := wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 || got.LastError.Valid {
+		t.Fatalf("pending checks on current head: runs=%d error=%+v", wakeRuns(t, f, w.ID), got.LastError)
+	}
+
+	// Checks finish on new-sha → fires once with current head evidence.
+	f.Exec(t, "UPDATE github_pull_request SET checks_rollup_state='SUCCESS' WHERE id=$1", pr)
+	got := wakeTick(t, f, s, w.ID)
+	if wakeRuns(t, f, w.ID) != 1 || got.Enabled || got.LastError.Valid {
+		t.Fatalf("finished checks on current head: runs=%d enabled=%t error=%+v", wakeRuns(t, f, w.ID), got.Enabled, got.LastError)
+	}
+	task, err := f.q.GetAgentTask(ctx, got.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(task.HandoffNote.String, `"head_sha":"new-sha"`) || !strings.Contains(task.HandoffNote.String, `"checks":"success"`) {
+		t.Fatalf("unexpected PR facts: %s", task.HandoffNote.String)
+	}
+}
+
+// A PR whose first check finished before the wakeup was registered can gain
+// more checks on the same head (another GitHub App creates its runs a few
+// seconds later). When the snapshot never caught those checks pending, the
+// rollup reads SUCCESS before and after; the larger finished set is still a
+// new result and must wake the agent (#12213).
+func TestWakeupConditionPullRequestChecksFireWhenTheSuiteGrows(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	s.Tasks.PRSnapshotsEnabled = true
+	pr := f.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "growing-suite", "pr_number": 12,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/12",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "SUCCESS",
+	})
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr)
+	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr)
+	checks := func(n int) {
+		f.Exec(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+		for i := range n {
+			f.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+				VALUES($1,'head',$2,$3,'completed','success')`, pr, i, fmt.Sprintf("check-%d", i))
+		}
+	}
+	checks(1)
+
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Look at CI",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_finished"})})
+	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 {
+		t.Fatal("the result from before registration woke the agent")
+	}
+	// A refresh that returns the same finished set is not news.
+	checks(1)
+	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 {
+		t.Fatal("an unchanged result woke the agent")
+	}
+	checks(3)
+	got := wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 1 {
+		t.Fatalf("checks that finished after registration started %d runs, want 1", n)
+	}
+	task, err := f.q.GetAgentTask(context.Background(), got.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(task.HandoffNote.String, `"checks":"success"`) || !strings.Contains(task.HandoffNote.String, `"head_sha":"head"`) {
+		t.Fatalf("PR facts missing: %s", task.HandoffNote.String)
+	}
+}
+
+// A failed rollup does not wait for the remaining checks, so a check that
+// joins a failed head is still running: it is not a new finished result.
+func TestWakeupConditionPullRequestChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	s.Tasks.PRSnapshotsEnabled = true
+	pr := f.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "failed-suite", "pr_number": 13,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/13",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "FAILURE",
+	})
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr)
+	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr)
+	f.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',0,'lint','completed','failure'),($1,'head',1,'build','queued',NULL)`, pr)
+
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Look at CI",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_finished"})})
+	f.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',2,'e2e','queued',NULL)`, pr)
+	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 {
+		t.Fatal("a check that joined a failed head woke the agent before it finished")
 	}
 }
 

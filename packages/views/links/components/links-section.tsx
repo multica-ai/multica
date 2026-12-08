@@ -7,11 +7,18 @@ import { useCurrentMember } from "@multica/core/permissions";
 import { linkListOptions, useDeleteLink, useUpdateLink } from "@multica/core/links";
 import { ArrowUp, ArrowDown, Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { LinkEditor } from "./link-editor";
 import { LinkIcon } from "./link-icon";
 
-export function LinksSection({ projectId }: { projectId?: string }) {
+export function LinksSection({
+  projectId,
+  className,
+}: {
+  projectId?: string;
+  className?: string;
+}) {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
@@ -39,7 +46,7 @@ export function LinksSection({ projectId }: { projectId?: string }) {
   if (!admin && !links.length) return null;
 
   return (
-    <section className="grid gap-3 p-4">
+    <section className={cn("grid gap-3 p-4", className)}>
       <div className="flex items-center justify-between">
         <h2 className="text-body font-medium">{t(($) => $.links.title)}</h2>
         {admin && <LinkEditor projectId={projectId} />}

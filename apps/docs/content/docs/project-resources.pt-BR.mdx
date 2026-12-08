@@ -1,0 +1,250 @@
+---
+title: Recursos do projeto
+description: Vincule repositórios do GitHub ou diretórios locais a um projeto para que execuções futuras tenham um contexto de trabalho estável.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
+
+Os recursos do [projeto](/projects) informam aos agentes qual código essa frente de trabalho usa e onde executar. Os recursos permanecem vinculados ao projeto, dispensando colar URLs de repositório ou caminhos locais em cada tarefa.
+
+Dois tipos de recurso são compatíveis hoje:
+
+| Recurso | Mais indicado para | Onde as execuções acontecem |
+|---|---|---|
+| **Repositório do GitHub** | Código compartilhado pela equipe, com checkouts gerenciados pelo runtime | Um diretório de trabalho gerenciado pelo runtime |
+| **Diretório local** | Um checkout já existente, um repositório muito grande ou quando você quer inspecionar alterações locais diretamente | A pasta original ou um worktree isolado em um computador específico |
+
+## Como os recursos entram em uma execução
+
+Quando um agente trabalha em uma tarefa dentro do projeto, o Multica adiciona o nome do projeto, a descrição do projeto e a lista de recursos ao contexto da execução e grava `.multica/project/resources.json` no diretório de trabalho.
+
+A lista de repositórios vinculados ao espaço de trabalho é sempre incluída no contexto da execução. Repositórios vinculados ao projeto especificam adicionalmente o código e a ref padrão usados nessa frente de trabalho.
+
+Um diretório local se aplica apenas ao daemon ao qual está vinculado. Quando o daemon que executa uma rodada tem um diretório local correspondente, o agente o utiliza em modo `in_place` ou em um worktree isolado no modo `worktree`; outros computadores continuam usando os repositórios do GitHub do projeto ou os repositórios do espaço de trabalho.
+
+## Adicionar um repositório do GitHub
+
+Abra o projeto, clique em **Adicionar** em **Recursos** e escolha **Repositório do GitHub**. Busque um repositório já vinculado ao espaço de trabalho ou cole uma URL Git. Os repositórios do espaço de trabalho são gerenciados em **Configurações → Código**; com o GitHub conectado, a mesma página oferece **Escolher no GitHub** para importar repositórios aos quais o App tem autorização.
+
+Colar uma URL de branch do GitHub (`https://github.com/owner/repo/tree/branch`) preenche separadamente a URL do repositório e a branch inicial. Nomes de branch codificados em URL são decodificados; parâmetros de consulta e âncoras de página são descartados. Confira a branch inicial antes de adicionar o repositório. Alterar a URL do repositório limpa a branch inicial anterior, a menos que a nova URL especifique uma.
+
+Os repositórios não se limitam ao GitHub: qualquer URL Git acessível pelo runtime funciona como recurso de repositório. Instalações self-hosted do Multica também podem conectar Forgejo, Gitea ou GitLab self-hosted em **Configurações → Código**; consulte [Hospedagem Git self-hosted](/vcs-integration).
+
+Ao criar um projeto, você também pode escolher repositórios diretamente em **Repositórios**. Um projeto pode vincular vários repositórios do GitHub.
+
+O campo `ref` de um recurso define a branch, tag ou commit que checkouts futuros usam por padrão. Já `default_branch_hint` apenas dá ao agente uma dica de branch padrão e não força a troca de branch.
+
+Para um repositório gerenciado, o agente inicia no diretório de trabalho da tarefa. O comando `multica repo checkout` normalmente cria um subdiretório para o repositório e imprime seu caminho. Execute a partir desse caminho os comandos que precisam estar na raiz do repositório. Se o próprio processo do agente precisar iniciar na raiz e você controlar o computador do runtime, anexe um checkout existente como diretório local. Tanto `in_place` quanto `worktree` iniciam o agente na raiz de um repositório; prefira `worktree` em repositórios git para manter as execuções isoladas e paralelas. Consulte [Como as execuções compartilham o diretório](#how-runs-share-the-directory).
+
+Se o subdiretório de destino do repositório já contiver outro repositório ou arquivos residuais e o checkout relatar conflito de caminho, execute `multica repo checkout` a partir de outro diretório dentro do mesmo diretório de trabalho da tarefa. Mantenha o diretório original até verificar se há trabalho seu que precisa ser preservado.
+
+## Adicionar um diretório local
+
+A interface para adicionar um diretório local existe apenas no Desktop, porque navegadores não podem selecionar pastas no seu computador.
+
+<Callout type="warning">
+**Este recurso é para casos especiais; não o escolha apenas por conveniência.** O tipo `local_directory` existe para quem não tem alternativa — o caso clássico é um projeto de jogo cujo checkout tem dezenas de gigabytes, em que clonar novamente a cada execução simplesmente não é viável.
+
+Se o seu diretório for um repositório git comum que pode ser clonado, use `github_repo`: ele usa modo worktree por padrão, permitindo que qualquer quantidade de execuções no mesmo repositório avance ao mesmo tempo. Um `local_directory` processa uma execução por vez por padrão; se o diretório for um repositório git, você pode ativar o modo worktree para recuperar a concorrência (consulte [Como as execuções compartilham o diretório](#how-runs-share-the-directory)). Em caso de dúvida, compare os dois tipos de recurso no topo desta página.
+</Callout>
+
+<Steps>
+<Step>
+
+Certifique-se de que o daemon local do Desktop está online.
+
+</Step>
+<Step>
+
+Em um projeto existente, siga as etapas abaixo a partir de **Recursos** na página do projeto. Ao criar um projeto, use a aba **Pasta local**; a pasta e o modo são salvos quando você cria o projeto.
+
+</Step>
+<Step>
+
+Clique em **Adicionar**, escolha **Pasta local...** e selecione a pasta desejada. A caixa que abre exibe o caminho; clique em **Alterar...** para escolher outra. A opção fica indisponível no navegador, quando o daemon local estiver offline ou quando este computador já tiver uma pasta vinculada ao projeto.
+
+</Step>
+<Step>
+
+Escolha **Editar diretamente** ou **Executar em paralelo**, descritos em [Como as execuções compartilham o diretório](#how-runs-share-the-directory), e clique em **Adicionar pasta**. O Desktop pré-seleciona **Executar em paralelo** quando a pasta é um repositório git que o runtime naquela máquina consegue isolar, e **Editar diretamente** nos demais casos. Para mudar depois, clique no rótulo de modo da pasta em **Recursos** e escolha outro modo; a alteração é salva imediatamente.
+
+</Step>
+</Steps>
+
+A pré-seleção vale apenas para um diretório que você está vinculando agora. Um diretório vinculado anteriormente mantém o modo com o qual foi salvo, de modo que uma configuração existente nunca é trocada sem seu consentimento.
+
+O diretório precisa ser um caminho absoluto, já existir e ter permissão de leitura e escrita pelo daemon atual. Os seguintes caminhos são recusados: raízes do sistema e de unidades (`/`, `C:\`), diretórios home em si e seus diretórios pai (como `/Users`, `/home`, `/root`) e diretórios de sistema como `/etc`, `/var`, `/tmp`, `/usr` e `/opt`. Se o caminho escolhido for um link simbólico, ele é resolvido para o caminho real primeiro e validado novamente pelas mesmas regras; o bloqueio serial também se aplica ao caminho real.
+
+Cada projeto pode vincular no máximo um diretório local por daemon. Computadores diferentes de uma equipe podem vincular cada um seu próprio diretório ao mesmo projeto.
+
+<Callout type="warning">
+No modo padrão `in_place`, um diretório local não é um ambiente isolado: o agente vê e modifica diretamente sua branch atual e seus arquivos não commitados, e o Multica não troca de branch, não faz stash, commit, push nem abre PRs automaticamente. O modo worktree funciona de forma diferente — veja [Como as execuções compartilham o diretório](#how-runs-share-the-directory) abaixo.
+</Callout>
+
+<span id="how-tasks-share-the-directory" />
+
+## Como as execuções compartilham o diretório [#how-runs-share-the-directory]
+
+Um diretório local tem dois modos de execução, configurados por recurso com `execution_mode`. O Desktop os exibe como **Editar diretamente** e **Executar em paralelo** ao adicionar uma pasta, e como **Direto** e **Paralelo** no rótulo de modo da pasta; a API, a CLI e o restante desta página usam os identificadores.
+
+<LocalDirModeDemo />
+
+<Tabs items={["in_place (Direto, padrão)", "worktree (Paralelo)"]}>
+<Tab value="in_place (Direto, padrão)" id="in-place">
+
+O agente trabalha diretamente no seu diretório, e as execuções rodam uma por vez. Quando duas execuções usam o mesmo diretório real, a segunda entra em `waiting_local_directory` e continua depois que a primeira libera o diretório. Dois caminhos que apontam para o mesmo diretório por meio de links simbólicos diferentes são serializados da mesma forma.
+
+Se o caminho vinculado tiver desaparecido quando uma execução em espera estiver prestes a começar, a execução informa que a pasta do projeto não existe mais. Restaure a pasta ou atualize o caminho do recurso antes de tentar novamente.
+
+Aguardar não modifica o diretório nem consome uma vaga de execução do daemon. Uma execução em espera pode ser cancelada; caso contrário, ela retoma o início assim que tanto o diretório quanto a capacidade de execução estiverem disponíveis.
+
+Um diretório comum sem git só pode usar este modo: o modo worktree atende repositórios git.
+
+</Tab>
+<Tab value="worktree (Paralelo)" id="worktree">
+
+Cada execução recebe seu próprio [git worktree](https://git-scm.com/docs/git-worktree) do seu repositório, criado dentro do diretório de trabalho do próprio runtime. Execuções em modo worktree rodam em paralelo e nunca escrevem na sua cópia de trabalho. Se uma execução `in_place` estiver usando o mesmo diretório, a captura do snapshot aguarda em `waiting_local_directory`, libera sua vaga de execução do daemon enquanto espera e retoma assim que o diretório e a capacidade de execução estiverem disponíveis.
+
+O diretório precisa ser um repositório git com pelo menos um commit; se não for, as execuções falham com um erro explícito em vez de recuarem silenciosamente para execução serial.
+
+O runtime naquela máquina também precisa implementar esse modo. Ele declara isso ao se conectar, e o Multica valida a declaração em vez de um número de versão: uma build de desenvolvimento pode ter uma versão aparentemente recente sem conter a implementação. A declaração é verificada duas vezes. Salvar o recurso é recusado, com orientação para atualizar o app naquela máquina, enquanto o runtime dela não declarar a capacidade; e cada execução é verificada novamente no runtime que realmente a assume, de modo que uma máquina que sofreu downgrade depois de o recurso ser salvo tem suas execuções canceladas com justificativa em vez de executá-las silenciosamente no diretório original. Pedir `worktree` é pedir isolamento; o Multica nunca recorre silenciosamente à edição da sua cópia de trabalho.
+
+O que o agente vê e o que você recebe de volta:
+
+<Accordions type="multiple">
+<Accordion title="O agente parte do que você vê, não do HEAD" id="starts-from-your-working-state">
+
+Suas edições não commitadas e seus arquivos não rastreados são reproduzidos no worktree, para que o agente não revise um código que você não tem mais. Sua cópia de trabalho, seu índice e sua lista de stash nunca são tocados.
+
+Se esse estado não puder ser reproduzido com fidelidade — inclusive quando houver mais conteúdo não rastreado do que o limite de reprodução (2.000 arquivos / 200 MiB) — a execução falha em vez de partir de uma árvore que você não reconheceria. A solução habitual é adicionar ao `.gitignore` ou limpar saídas de build que ainda não estejam ignoradas.
+
+</Accordion>
+<Accordion title="O resultado é uma branch no seu repositório" id="result-is-a-branch">
+
+Há uma branch por tarefa, e não uma por execução: `agent/<agent>/<issue>` (um chat recebe `agent/<agent>/chat-<session>`). O painel **Detalhes da execução** mostra o nome da branch (e permite copiá-lo); você também pode encontrá-la com `git branch`. Revise com `git log` / `git diff` e faça merge ou cherry-pick por conta própria. O Multica nunca faz merge automaticamente.
+
+`<agent>` vem do nome do agente: em minúsculas, com qualquer caractere fora de a–z e 0–9 substituído por `-`, até 30 caracteres. Um nome sem letras latinas nem dígitos vira `agent`. Assim, Ops helper trabalhando em OPS-21 gera `agent/ops-helper/ops-21`, enquanto um agente chamado 运营助手 gera `agent/agent/ops-21`. `<issue>` é o identificador da tarefa em minúsculas.
+
+Uma execução que falhou no meio do caminho ainda relata sua branch: os commits do agente estão nela, e o que ficou sem commit é preservado conforme descrito em [Nada é descartado silenciosamente](#nothing-is-silently-lost).
+
+</Accordion>
+<Accordion title="Uma continuação retoma de onde a última execução parou" id="follow-ups-continue-the-branch">
+
+O próximo comentário na mesma tarefa faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.
+
+Se duas execuções na mesma tarefa se sobrepuserem, a segunda bifurca a partir do trabalho da primeira em `agent/<agent>/<issue>-<task>`, pois o git permite apenas um worktree por branch.
+
+</Accordion>
+<Accordion title="Commits no seu HEAD local ficam separados de edições não commitadas" id="committed-head-changes-stay-separate">
+
+Um pull ou commit local feito entre rodadas não é reproduzido na branch da tarefa; faça merge desses commits nela explicitamente quando necessário. Se a execução anterior tiver capturado trabalho não commitado, compará-lo com o novo `HEAD` exige Git 2.40 ou superior.
+
+Se essas edições anteriores entrarem em conflito com a nova linha de base commitada, o runtime registra um aviso e usa o `HEAD` atual apenas para os caminhos afetados; outros rascunhos mantêm a comparação incremental. Concluir e commitar um rascunho, portanto, não bloqueia execuções futuras nem reaplica seus rascunhos inalterados contra o trabalho do agente. Qualquer conflito entre suas edições atuais e o trabalho do agente continua sendo entregue ao agente para resolução.
+
+</Accordion>
+<Accordion title="Se suas edições colidirem com as do agente, o agente resolve" id="conflicts-are-resolved-by-the-agent">
+
+Quando você reescreve as mesmas linhas que o agente reescreveu, o git não consegue decidir qual versão prevalece, então a execução começa em um worktree com conflitos e recebe a instrução de concluir o merge antes de qualquer outra coisa (`git status` nesse worktree lista os caminhos não mesclados).
+
+Uma execução que deixar qualquer arquivo sem mesclar não entrega nada: ela falha, preserva o worktree e a execução seguinte oferece as mesmas edições novamente, garantindo que suas mudanças nunca sejam descartadas silenciosamente.
+
+</Accordion>
+<Accordion title="Somente branches controladas pelo Multica são continuadas" id="only-multica-branches-resume">
+
+Continuar uma branch é decidido por um registro de propriedade, não pelo nome dela: o registro identifica a conversa e o commit em que a branch foi deixada. Uma branch criada por você que por acaso se chame `agent/<agent>/<issue>` nunca recebe checkout, nunca é alterada nem lida como execução anterior, assim como uma branch que não contenha mais o commit registrado. Portanto, excluir a branch do Multica e criar a sua própria com esse nome, ou movê-la à força para outro histórico, é seguro; a execução usa `agent/<agent>/<issue>-<id>` no lugar. Fazer commits em cima de uma branch entregue é o caso normal e mantém a continuidade: seu commit simplesmente aparece na execução seguinte.
+
+Cada branch também começa com seu próprio commit de linha de base, marcando a árvore de onde a primeira execução partiu. Esse commit é o que identifica a branch posteriormente, e `git diff <baseline>..<branch>` mostra exatamente o trabalho do agente.
+
+Uma execução que não conseguiu registrar sua branch — falhou antes de terminar, o registro não pôde ser gravado ou ela fez reset do worktree para trás do commit que levou suas edições à branch — reporta falha e mantém seu worktree, e execuções posteriores iniciam uma nova branch em vez de continuar uma que não conseguem comprovar como sua.
+
+</Accordion>
+<Accordion title="Nada é descartado silenciosamente" id="nothing-is-silently-lost">
+
+Durante uma execução em worktree, um arquivo de instruções de runtime rastreado como `CLAUDE.md` ou `AGENTS.md` é marcado como `skip-worktree` no índice privado da tarefa. Isso mantém o resumo injetado fora dos commits do agente sem alterar seu checkout. Edições intencionais nesse arquivo permanecem não commitadas até a limpeza restaurar o rastreamento normal, seguindo as regras de entrega abaixo. Arquivos de runtime não rastreados e diretórios de skills ainda precisam ser excluídos dos commits do agente.
+
+Nada que o agente deixe sem commit é excluído junto com o worktree, mesmo quando a execução falha no meio. Para onde isso vai depende de o agente ter feito commits durante a execução:
+
+- **O agente não fez nenhum commit:** tudo o que ele deixou e que não estiver no `.gitignore` é commitado na branch. Os hooks de commit do seu repositório não rodam nesse commit.
+- **O agente fez commits próprios:** apenas esses commits são entregues. Tudo o que ficou sem commit (saídas geradas, arquivos temporários, edições não commitadas) é salvo em uma ref oculta, `refs/multica/leftovers/<branch>/<task>`, e não entra na branch. O agente recebe essa regra no início de cada execução, de modo que um agente que faz commits decide o que é entregue.
+
+Uma exceção: uma execução que começa concluindo um merge com suas edições locais (veja [conflitos](#conflicts-are-resolved-by-the-agent)) commita tudo o que deixar, porque essas alterações não commitadas incluem as suas edições.
+
+Para ver o que uma execução salvou, liste as refs com `git for-each-ref refs/multica/leftovers` e inspecione uma com `git show --stat <ref>`. O comando `git restore --source=<ref> -- <path>` traz um arquivo de volta para o seu checkout.
+
+No caso raro de o commit ou o salvamento em si falhar — por exemplo, um repositório com `commit.gpgSign` sem chave de assinatura disponível para o runtime — o worktree é mantido deliberadamente, a execução é marcada como falha e `git worktree list` no seu repositório aponta para o diretório que guarda o trabalho.
+
+</Accordion>
+<Accordion title="Uma execução que não altera nada não deixa rastros" id="no-changes-leave-nothing">
+
+A branch dela é removida em vez de ficar como uma entrada vazia em `git branch`, a menos que seja a branch da tarefa contendo trabalho de execuções anteriores, que sempre sobrevive.
+
+</Accordion>
+<Accordion title="A branch e as refs ocultas deixadas no seu repositório" id="what-stays-in-your-repo">
+
+O worktree fica no diretório de trabalho do runtime e é recuperado na [rotina normal de limpeza](/daemon-runtimes#cleanup). O que persiste no seu repositório é a branch; uma ref oculta por branch em `refs/multica/local-state/`, registrando quem é o dono e como estava o seu diretório na última continuação; e uma ref oculta em `refs/multica/leftovers/` para cada execução que deixou alterações não commitadas após fazer commits próprios.
+
+As refs ocultas nunca aparecem em `git branch`; liste-as com `git for-each-ref refs/multica`. O Multica apaga cada uma junto com sua branch e remove quaisquer refs cuja branch você mesmo apagou da próxima vez que uma execução iniciar naquele repositório. Você também pode removê-las de uma vez com `git for-each-ref --format='%(refname)' refs/multica | xargs -n1 git update-ref -d`.
+
+</Accordion>
+</Accordions>
+
+<Callout type="warn">
+**Operadores self-hosted:** o isolamento deste modo é garantido pelo servidor (no momento do salvamento e novamente quando um runtime assume cada execução), então qualquer runtime que sofra downgrade é detectado. A combinação que *não* é detectada é fazer rollback do servidor para uma build anterior a este recurso enquanto runtimes que não implementam o modo continuam conectados: um servidor antigo não tem essa validação, e esse runtime ignora `execution_mode` e executaria no diretório original. Não faça rollback do servidor para antes desta versão enquanto existirem recursos `worktree`, a menos que todos os runtimes nessas máquinas estejam atualizados.
+</Callout>
+
+</Tab>
+</Tabs>
+
+## O que é gravado durante uma execução
+
+Além das alterações de código feitas pelo agente, o runtime também pode gravar no diretório os arquivos de instrução de que a ferramenta de código com IA atual precisa, além de `.multica/project/resources.json`. Adicione-os ao `.gitignore` se não quiser mantê-los sob controle de versão.
+
+O Multica nunca exclui um diretório local vinculado ao limpar ambientes de execução. As alterações do agente no diretório têm a mesma natureza de rodar uma ferramenta de código com IA no seu terminal por conta própria e exigem a mesma revisão.
+
+## Gerenciar recursos com a CLI
+
+```bash
+# Vincular um repositório ao criar um projeto
+multica project create \
+  --title "Agent UX" \
+  --repo https://github.com/multica-ai/multica
+
+# Listar e adicionar recursos
+multica project resource list <project-id>
+multica project resource add <project-id> \
+  --type github_repo \
+  --url https://github.com/multica-ai/multica \
+  --ref main
+
+# Vincular um diretório local em um daemon específico
+multica project resource add <project-id> \
+  --type local_directory \
+  --local-path /absolute/path/to/repo \
+  --daemon-id <daemon-id>
+
+# Vincular um repositório git local e executar rodadas em paralelo nos próprios worktrees
+multica project resource add <project-id> \
+  --type local_directory \
+  --local-path /absolute/path/to/repo \
+  --daemon-id <daemon-id> \
+  --execution-mode worktree
+
+# Alternar um diretório local existente entre os modos
+multica project resource update <project-id> <resource-id> --execution-mode worktree
+multica project resource update <project-id> <resource-id> --execution-mode in_place
+
+# Remover um recurso
+multica project resource remove <project-id> <resource-id>
+```
+
+Alterações em recursos afetam apenas execuções criadas depois; elas não reescrevem registros de execuções que já terminaram.
+
+## Próximos passos
+
+- [Projetos](/projects) — saiba mais sobre contexto do projeto, progresso e líder.
+- [Daemons e runtimes](/daemon-runtimes) — entenda qual computador assume uma execução.
+- [Execuções](/tasks) — veja estados de execução como `waiting_local_directory`.
