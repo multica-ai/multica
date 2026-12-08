@@ -20,6 +20,7 @@ import {
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
@@ -36,6 +37,9 @@ import {
 } from "./google-oauth-state";
 
 export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
+
+const TERMS_URL = "https://multica.ai/terms";
+const PRIVACY_URL = "https://multica.ai/privacy";
 
 // Types
 
@@ -104,6 +108,9 @@ export function LoginPage({
   // the app having lost their work for no reason.
   const sessionExpired = useAuthStore((state) => state.expired);
   const accessNotAllowed = useAuthStore((state) => state.accessNotAllowed);
+  // The Terms of Service cover the hosted service only; a self-hosted
+  // instance is governed by its operator, so it shows no consent line.
+  const hostedService = useConfigStore((s) => s.daemonSetupTarget === "cloud");
 
   // Check for existing session when CLI callback is present.
   // Prioritises cookie auth (= current browser session) to avoid authorising
@@ -467,8 +474,28 @@ export function LoginPage({
             </Button>
           )}
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}
+          {hostedService && <TermsConsent />}
         </CardFooter>
       </Card>
     </div>
+  );
+}
+
+function TermsConsent() {
+  const { t } = useT("auth");
+  const linkClassName =
+    "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70";
+  return (
+    <p className="w-full text-center text-caption text-muted-foreground">
+      {t(($) => $.signin.consent.prefix)}
+      <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+        {t(($) => $.signin.consent.terms)}
+      </a>
+      {t(($) => $.signin.consent.and)}
+      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+        {t(($) => $.signin.consent.privacy)}
+      </a>
+      {t(($) => $.signin.consent.suffix)}
+    </p>
   );
 }
