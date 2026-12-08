@@ -9,11 +9,15 @@ export function createZhDict(): LandingDict {
     label: "\u5e38\u89c1\u95ee\u9898",
     headline: "\u95ee\u4e0e\u7b54\u3002",
     items: [
-      { question: "可以在微信里与智能体聊天吗？", answer: "可以。打开你拥有的智能体，在「消息渠道」中选择「添加消息渠道」→「微信」，用你自己的微信扫码连接。扫码账号的私聊消息会按你的工作区权限执行，回复和支持的附件会返回同一对话。暂不支持群聊；自托管服务需先启用微信集成。" },
+      {
+        question: "这和直接用编码智能体有什么区别？",
+        answer:
+          "Antigravity、Claude Code、Codex 这类工具让个人写代码很快，但提示词、进度和上下文都锁在各自终端里，同事没法共用和交接。Multica 是面向研发团队的 Agent 工作台，把 31 款现有编码工具接入同一张共享任务看板，补齐多人协同、后台定时巡检、执行日志与人工验收，支持跑在自有机器或云端。",
+      },
       {
         question: "Multica 支持哪些编码智能体？",
         answer:
-          "Multica 开箱即用支持 31 款 AI 编程工具：Amp、Antigravity、Claude Code、CodeBuddy、CodeArts、Codex、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
+          "Multica 开箱即用支持 31 款 AI 编程工具：Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
       },
       {
         question: "需要自托管吗，还是有云版本？",
@@ -26,12 +30,7 @@ export function createZhDict(): LandingDict {
           "可以。在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
       },
       {
-        question: "这和直接用编码智能体有什么区别？",
-        answer:
-          "编码智能体擅长执行。Multica 添加的是管理层：任务队列、团队协作、技能复用、运行时监控，以及每个智能体在做什么的统一视图。把它想象成你的智能体的项目经理。",
-      },
-      {
-        question: "智能体能自主处理长时间任务吗？",
+        question: "智能体能在后台持续处理长时间任务吗？",
         answer:
           "可以。Multica 管理完整的任务生命周期——入队、领取、执行、完成或失败。智能体主动报告阻塞并实时推送进度。你可以随时查看，也可以让它们运行整晚。",
       },

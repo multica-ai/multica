@@ -7,6 +7,7 @@ import type {
   CreateDocRequest,
   Doc,
   DocTree,
+  ReorderDocTreeRequest,
   UpdateDocRequest,
 } from "../types";
 import { docKeys } from "./queries";
@@ -115,6 +116,58 @@ export function useMoveDocFolder() {
     },
     mutationFn: ({ id, parentId }: { id: string; parentId: string | null }) =>
       api.moveDocFolder(id, parentId),
+  });
+}
+
+export function useReorderDocTree() {
+  const { qc, wsId, update } = useDocTreeCache();
+  return useMutation({
+    mutationFn: (req: ReorderDocTreeRequest) => api.reorderDocTree(req),
+    onMutate: async (req) => {
+      await qc.cancelQueries({ queryKey: docKeys.tree(wsId) });
+      const previous = qc.getQueryData<DocTree>(docKeys.tree(wsId));
+      const rank = new Map(req.orderedIds.map((id, i) => [id, i]));
+      const offset = req.orderedIds.length + 1;
+      update((tree) => {
+        if (req.kind === "folder") {
+          return {
+            ...tree,
+            folders: tree.folders.map((folder) => {
+              const pos = rank.get(folder.id);
+              if (pos !== undefined) {
+                return { ...folder, parentId: req.parentId, position: pos };
+              }
+              if (folder.parentId === req.parentId && folder.position != null) {
+                return { ...folder, position: Math.max(folder.position, 0) + offset };
+              }
+              return folder;
+            }),
+          };
+        }
+        return {
+          ...tree,
+          docs: tree.docs.map((doc) => {
+            const pos = rank.get(doc.id);
+            if (pos !== undefined) {
+              return { ...doc, folderId: req.parentId, position: pos };
+            }
+            if (doc.folderId === req.parentId && doc.position != null) {
+              return { ...doc, position: Math.max(doc.position, 0) + offset };
+            }
+            return doc;
+          }),
+        };
+      });
+      return { previous };
+    },
+    onError: (_err, _req, context) => {
+      if (context?.previous) {
+        qc.setQueryData(docKeys.tree(wsId), context.previous);
+      }
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: docKeys.all(wsId) });
+    },
   });
 }
 

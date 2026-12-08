@@ -58,7 +58,7 @@ import {
   selectStandaloneAttachments,
   standaloneAttachmentGroup,
 } from "@multica/core/attachments/image-sequence";
-import { useCommentBodyFoldStore, useCommentCollapseStore, useCommentDraftStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentCollapseStore, useCommentComposerStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
@@ -177,6 +177,10 @@ interface CommentCardProps {
   onResolvedExpandChange?: (rootId: string, expand: boolean) => void;
   /** ID of the comment to highlight (flash animation). */
   highlightedCommentId?: string | null;
+  /** ID of the latest comment in this issue (only passed when inside this thread). */
+  latestCommentId?: string;
+  /** ID of the deep-link / Inbox target comment (only passed when inside this thread). */
+  deepLinkTargetId?: string;
 }
 
 // Shared delete confirmation dialog
@@ -829,6 +833,7 @@ function CommentRow({
   onFocusReply,
   onOpenReader,
   hasDraftAnnotations = false,
+  exemptFromAutoFold = false,
 }: {
   runHeader?: ReactNode;
   runMetadata?: ReactNode;
@@ -857,12 +862,16 @@ function CommentRow({
   onOpenReader?: (commentId: string) => void;
   /** True when this comment has unsubmitted draft annotations in the thread reply. */
   hasDraftAnnotations?: boolean;
+  /** True when this comment is exempt from automatic folding (latest, deep-link, pinned). */
+  exemptFromAutoFold?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const [isLongBody, setIsLongBody] = useState(false);
+  const [isFoldableBody, setIsFoldableBody] = useState(false);
+  const [isReaderEligible, setIsReaderEligible] = useState(false);
+  const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isBodyExpanded = useCommentBodyFoldStore((s) => s.expandedIds.has(entry.id));
   const isBodyManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(entry.id));
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
@@ -871,7 +880,10 @@ function CommentRow({
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
   const showHeaderCollapse =
-    !edit.editing && isLongBody && (isBodyExpanded || (hasDraftAnnotations && !isBodyManuallyCollapsed));
+    autoFoldEnabled &&
+    !edit.editing &&
+    isFoldableBody &&
+    (isBodyExpanded || ((hasDraftAnnotations || exemptFromAutoFold) && !isBodyManuallyCollapsed));
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   // A message that steered a run is part of that run's input: it cannot be
@@ -998,7 +1010,7 @@ function CommentRow({
               }
             />
           )}
-          {!edit.editing && isLongBody && openSelfReader && (
+          {!edit.editing && isReaderEligible && openSelfReader && (
             <DeferredTooltip
               content={t(($) => $.comment.reader.open_action)}
               trigger={
@@ -1148,8 +1160,10 @@ function CommentRow({
             content={entry.content ?? ""}
             highlighted={isHighlighted}
             hasDraftAnnotations={hasDraftAnnotations}
+            exemptFromAutoFold={exemptFromAutoFold}
             onOpenReader={openSelfReader}
-            onOverflowChange={setIsLongBody}
+            onOverflowChange={setIsFoldableBody}
+            onReaderEligibleChange={setIsReaderEligible}
             className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
           >
             <div tabIndex={currentUserId ? 0 : undefined} role="group"
@@ -1218,6 +1232,8 @@ type AgentRunCommentProps = {
   onOpenReader?: (commentId: string) => void;
   /** True when the reply inside this run slot has draft annotations. */
   hasDraftAnnotations?: boolean;
+  /** True when the reply inside this run slot is exempt from automatic folding. */
+  exemptFromAutoFold?: boolean;
 };
 
 function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boolean {
@@ -1244,7 +1260,7 @@ function agentRunCommentPropsEqual(prev: AgentRunCommentProps, next: AgentRunCom
 /** A run without a persisted reply still belongs to the agent, never its trigger author. */
 export const AgentRunComment = memo(AgentRunCommentImpl, agentRunCommentPropsEqual);
 
-function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, onOpenReader, hasDraftAnnotations = false }: AgentRunCommentProps) {
+function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, onOpenReader, hasDraftAnnotations = false, exemptFromAutoFold = false }: AgentRunCommentProps) {
   const viewState = useInlineCommentRunState();
   const replyEntry = commentProps?.entry;
   // A deleted reply renders nothing in a run slot either (see CommentRow), so
@@ -1278,6 +1294,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
           replyTo={replyTo}
           onOpenReader={onOpenReader}
           hasDraftAnnotations={hasDraftAnnotations}
+          exemptFromAutoFold={exemptFromAutoFold}
           runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" />}
           runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} />} />
       ) : <div className="px-4 max-md:px-3">
@@ -1321,6 +1338,8 @@ function CommentCardImpl({
   expandedResolvedIds,
   onResolvedExpandChange,
   highlightedCommentId,
+  latestCommentId,
+  deepLinkTargetId,
 }: CommentCardProps) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -1342,11 +1361,16 @@ function CommentCardImpl({
   const threadAnnotations = useCommentDraftStore((s) => s.getAnnotations(threadDraftKey));
   const [readerEntryId, setReaderEntryId] = useState<string | null>(null);
   const [readerComposer, setReaderComposer] = useState<AnnotationComposerSlot | undefined>(undefined);
-  const [isRootLongBody, setIsRootLongBody] = useState(false);
+  const [isRootFoldableBody, setIsRootFoldableBody] = useState(false);
+  const [isRootReaderEligible, setIsRootReaderEligible] = useState(false);
+  const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isRootBodyExpanded = useCommentBodyFoldStore((s) => s.expandedIds.has(entry.id));
   const isRootBodyManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(entry.id));
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
   const expandBody = useCommentBodyFoldStore((s) => s.expand);
+  const isExemptFromAutoFold = (target: TimelineEntry) =>
+    Boolean(target.pinned_at) || target.id === latestCommentId || target.id === deepLinkTargetId;
+  const rootExemptFromAutoFold = isExemptFromAutoFold(entry);
   const readerEntry = readerEntryId
     ? (readerEntryId === entry.id ? entry : replies.find((r) => r.id === readerEntryId) ?? null)
     : null;
@@ -1465,6 +1489,7 @@ function CommentCardImpl({
       highlightedId={highlightedCommentId}
       onOpenReader={openReaderFor}
       hasDraftAnnotations={!!row.reply && threadAnnotations.some((a) => a.sourceCommentId === row.reply!.id)}
+      exemptFromAutoFold={!!row.reply && isExemptFromAutoFold(row.reply)}
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
@@ -1507,6 +1532,7 @@ function CommentCardImpl({
             onFocusReply={currentUserId ? focusReply : undefined}
             onOpenReader={openReaderFor}
             hasDraftAnnotations={threadAnnotations.some((a) => a.sourceCommentId === reply.id)}
+            exemptFromAutoFold={isExemptFromAutoFold(reply)}
           />
         </div>
       )}
@@ -1685,7 +1711,7 @@ function CommentCardImpl({
 
               <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
                 {open && !deleted && <>
-                  {!edit.editing && !noticeRun && isRootLongBody && (isRootBodyExpanded || (rootHasDraftAnnotations && !isRootBodyManuallyCollapsed)) && (
+                  {autoFoldEnabled && !edit.editing && !noticeRun && isRootFoldableBody && (isRootBodyExpanded || ((rootHasDraftAnnotations || rootExemptFromAutoFold) && !isRootBodyManuallyCollapsed)) && (
                     <DeferredTooltip
                       content={t(($) => $.comment.fold.collapse_body)}
                       trigger={
@@ -1705,7 +1731,7 @@ function CommentCardImpl({
                       }
                     />
                   )}
-                  {!edit.editing && !noticeRun && isRootLongBody && (
+                  {!edit.editing && !noticeRun && isRootReaderEligible && (
                     <DeferredTooltip
                       content={t(($) => $.comment.reader.open_action)}
                       trigger={
@@ -1881,8 +1907,10 @@ function CommentCardImpl({
                   content={entry.content ?? ""}
                   highlighted={isHighlighted}
                   hasDraftAnnotations={rootHasDraftAnnotations}
+                  exemptFromAutoFold={rootExemptFromAutoFold}
                   onOpenReader={() => openReaderFor(entry.id)}
-                  onOverflowChange={setIsRootLongBody}
+                  onOverflowChange={setIsRootFoldableBody}
+                  onReaderEligibleChange={setIsRootReaderEligible}
                   className="pl-8 max-md:pl-0"
                 >
                   <div tabIndex={currentUserId ? 0 : undefined} role="group"

@@ -66,7 +66,7 @@ import { ProjectAccessDraftPicker } from "../projects/components/project-access"
 import { usePaidFeatureErrorMessage } from "../billing";
 import { PillButton } from "../common/pill-button";
 import { WorkflowPill } from "../workflows/workflow-pill";
-import { githubShortLabel } from "../common/github-url";
+import { repoShortLabel } from "../common/github-url";
 import {
   GithubRefField,
   githubRefHasError,
@@ -129,7 +129,7 @@ function RepoUrlText({
       <TooltipTrigger
         render={
           <span className={cn("min-w-0 flex-1 text-left", className)}>
-            <span className="block truncate">{githubShortLabel(url)}</span>
+            <span className="block truncate">{repoShortLabel(url)}</span>
             {label && (
               <span className="block truncate text-micro text-muted-foreground">
                 {label}
@@ -985,7 +985,7 @@ export function CreateProjectModal({
                               }}
                               className="shrink-0 text-muted-foreground hover:text-foreground"
                               aria-label={t(($) => $.create_project.repos_remove_aria, {
-                                repo: githubShortLabel(url),
+                                repo: repoShortLabel(url),
                               })}
                             >
                               <XIcon className="size-3" />
