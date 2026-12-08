@@ -489,10 +489,12 @@ vi.mock("@multica/core/issues/stores", async () => ({
   useCommentComposerStore: (() => {
     const state = {
       sticky: true,
+      stickyOnSmallScreens: false,
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
       autoFoldLongComments: false,
       toggleSticky: () => {},
+      setStickyOnSmallScreens: () => {},
       setRunningAgentReply: () => {},
       setImageLayout: () => {},
       setAutoFoldLongComments: (value: boolean) => { state.autoFoldLongComments = value; },

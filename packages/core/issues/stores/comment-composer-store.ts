@@ -21,7 +21,9 @@ export type CommentImageLayout = "thumbnails" | "full";
  * Personal preferences for the issue-detail comment composer and timeline.
  *
  * `sticky` pins the bottom comment bar to the scroll viewport so it stays
- * reachable while reading a long timeline. `runningAgentReply` picks the
+ * reachable while reading a long timeline. `stickyOnSmallScreens` extends
+ * that pin below the `md` breakpoint, where it is off unless opted into
+ * (see `useStickyComposer`). `runningAgentReply` picks the
  * default for a reply to a running agent. `imageLayout` picks how comment
  * images lay out. `autoFoldLongComments` controls whether older long comments
  * automatically fold in the timeline (off by default). All are personal habits
@@ -30,10 +32,12 @@ export type CommentImageLayout = "thumbnails" | "full";
  */
 interface CommentComposerStore {
   sticky: boolean;
+  stickyOnSmallScreens: boolean;
   runningAgentReply: RunningAgentReply;
   imageLayout: CommentImageLayout;
   autoFoldLongComments: boolean;
   toggleSticky: () => void;
+  setStickyOnSmallScreens: (value: boolean) => void;
   setRunningAgentReply: (value: RunningAgentReply) => void;
   setImageLayout: (value: CommentImageLayout) => void;
   setAutoFoldLongComments: (value: boolean) => void;
@@ -43,10 +47,12 @@ export const useCommentComposerStore = create<CommentComposerStore>()(
   persist(
     (set) => ({
       sticky: true,
+      stickyOnSmallScreens: false,
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
       autoFoldLongComments: false,
       toggleSticky: () => set((s) => ({ sticky: !s.sticky })),
+      setStickyOnSmallScreens: (stickyOnSmallScreens) => set({ stickyOnSmallScreens }),
       setRunningAgentReply: (runningAgentReply) => set({ runningAgentReply }),
       setImageLayout: (imageLayout) => set({ imageLayout }),
       setAutoFoldLongComments: (autoFoldLongComments) => set({ autoFoldLongComments }),
