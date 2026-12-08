@@ -677,18 +677,21 @@ ON CONFLICT (connection_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     additions         = CASE
         WHEN EXCLUDED.pr_updated_at < vcs_pull_request.pr_updated_at THEN vcs_pull_request.additions
         WHEN (EXCLUDED.additions = 0 AND EXCLUDED.deletions = 0 AND EXCLUDED.changed_files = 0
+              AND EXCLUDED.provider = 'gitlab' AND EXCLUDED.head_sha <> ''
               AND EXCLUDED.head_sha = vcs_pull_request.head_sha) THEN vcs_pull_request.additions
         ELSE EXCLUDED.additions
     END,
     deletions         = CASE
         WHEN EXCLUDED.pr_updated_at < vcs_pull_request.pr_updated_at THEN vcs_pull_request.deletions
         WHEN (EXCLUDED.additions = 0 AND EXCLUDED.deletions = 0 AND EXCLUDED.changed_files = 0
+              AND EXCLUDED.provider = 'gitlab' AND EXCLUDED.head_sha <> ''
               AND EXCLUDED.head_sha = vcs_pull_request.head_sha) THEN vcs_pull_request.deletions
         ELSE EXCLUDED.deletions
     END,
     changed_files     = CASE
         WHEN EXCLUDED.pr_updated_at < vcs_pull_request.pr_updated_at THEN vcs_pull_request.changed_files
         WHEN (EXCLUDED.additions = 0 AND EXCLUDED.deletions = 0 AND EXCLUDED.changed_files = 0
+              AND EXCLUDED.provider = 'gitlab' AND EXCLUDED.head_sha <> ''
               AND EXCLUDED.head_sha = vcs_pull_request.head_sha) THEN vcs_pull_request.changed_files
         ELSE EXCLUDED.changed_files
     END,
@@ -729,10 +732,12 @@ type UpsertVCSPullRequestParams struct {
 // the stored row; a stale event keeps the existing values. The row is still
 // touched (and thus RETURNED) either way, so callers always get the current PR
 // — the webhook needs pr.id to link the issue even on a stale redelivery.
-// An all-zero diff summary for the same head_sha keeps the stored counts:
-// providers that look the counts up (GitLab) send zeros when the lookup
-// fails, and a failed lookup must not erase counts we already have. A new
-// head_sha takes the zeros, since the old counts no longer describe it.
+// For GitLab, an all-zero diff summary for the same non-empty head_sha keeps
+// the stored counts: GitLab's webhook carries no counts, the handler looks
+// them up and sends zeros when the lookup fails, and a failed lookup must not
+// erase counts we already have. A new or unknown head_sha takes the zeros,
+// since the old counts may no longer describe it. Providers whose payload
+// carries the counts (Forgejo/Gitea) always take the payload's values.
 func (q *Queries) UpsertVCSPullRequest(ctx context.Context, arg UpsertVCSPullRequestParams) (VcsPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertVCSPullRequest,
 		arg.WorkspaceID,

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // GitLab merge request hooks carry no line counts, so the webhook looks them up
@@ -100,8 +102,8 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 			if w.Code != http.StatusAccepted {
 				t.Fatalf("expected 202, got %d (%s)", w.Code, w.Body.String())
 			}
-			if elapsed := time.Since(started); elapsed > 7*time.Second {
-				t.Fatalf("stats lookup exceeded its five-second budget: %s", elapsed)
+			if elapsed := time.Since(started); elapsed > 5*time.Second {
+				t.Fatalf("stats lookup exceeded its three-second cap: %s", elapsed)
 			}
 			if calls.Load() != tc.wantCalls {
 				t.Fatalf("lookups = %d, want %d", calls.Load(), tc.wantCalls)
@@ -178,5 +180,61 @@ func TestVCSWebhook_GitlabFailedStatsLookupKeepsStoredCounts(t *testing.T) {
 	}
 	if got := deliver("Add widget (pushed)", "bbbb", "2026-12-01T10:10:00Z"); got != [3]int32{} {
 		t.Fatalf("failed lookup on a new head kept stale stats: %v", got)
+	}
+}
+
+// Keeping stored counts on an all-zero summary is only for GitLab, whose
+// counts come from a lookup that can fail, and only when the head is known.
+// Forgejo/Gitea payloads carry the counts, so a real drop to zero (e.g. the
+// target branch absorbed the change without a new commit) must still apply,
+// and an unknown head is never "the same head".
+func TestUpsertVCSPullRequest_ZeroStatsKeepRules(t *testing.T) {
+	ctx := context.Background()
+	box := withVCSBox(t)
+	t.Cleanup(func() { cleanupVCS(ctx, "") })
+
+	for _, tc := range []struct {
+		name     string
+		provider string
+		headSHA  string
+		want     [3]int32
+	}{
+		{name: "gitlab_same_head_keeps", provider: "gitlab", headSHA: "aaaa", want: [3]int32{26, 2, 3}},
+		{name: "gitlab_empty_head_clears", provider: "gitlab", headSHA: "", want: [3]int32{}},
+		{name: "forgejo_same_head_clears", provider: "forgejo", headSHA: "aaaa", want: [3]int32{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connID := seedVCSConnection(t, ctx, box, tc.provider, "https://"+tc.name+".example.com")
+			upsert := func(stats [3]int32, updatedAt string) [3]int32 {
+				t.Helper()
+				pr, err := testHandler.Queries.UpsertVCSPullRequest(ctx, db.UpsertVCSPullRequestParams{
+					WorkspaceID:  parseUUID(testWorkspaceID),
+					ConnectionID: parseUUID(connID),
+					Provider:     tc.provider,
+					RepoOwner:    "acme",
+					RepoName:     "widget",
+					PrNumber:     42,
+					Title:        "Add widget",
+					State:        "open",
+					HtmlUrl:      "https://example.com/acme/widget/pulls/42",
+					PrCreatedAt:  parseGHTimeRequired("2026-12-01T09:00:00Z"),
+					PrUpdatedAt:  parseGHTimeRequired(updatedAt),
+					Additions:    stats[0],
+					Deletions:    stats[1],
+					ChangedFiles: stats[2],
+					HeadSha:      tc.headSHA,
+				})
+				if err != nil {
+					t.Fatalf("upsert: %v", err)
+				}
+				return [3]int32{pr.Additions, pr.Deletions, pr.ChangedFiles}
+			}
+			if got := upsert([3]int32{26, 2, 3}, "2026-12-01T10:00:00Z"); got != [3]int32{26, 2, 3} {
+				t.Fatalf("first upsert stats = %v, want [26 2 3]", got)
+			}
+			if got := upsert([3]int32{}, "2026-12-01T10:05:00Z"); got != tc.want {
+				t.Fatalf("zero-stats upsert = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
