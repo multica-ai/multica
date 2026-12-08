@@ -192,8 +192,8 @@ mention is refused, in which case it wakes the leader instead (see
 - mentioning another squad member runs only that member; the leader is not
   woken;
 - mentioning a person (and no agent) wakes nobody; the person replies;
-- a reply that names no next owner, or whose agent / squad mentions are all
-  refused, goes back to the leader;
+- a reply that names no next owner goes back to the leader; an `@agent` /
+  `@squad` mention that is refused does not count as naming one;
 - the issue goes back to the leader instead of the named member when the same
   two members have already passed it back and forth 3 rounds, or the issue has
   taken 20 member handoffs in 24 hours;

@@ -141,10 +141,10 @@ mention in the same comment still fires normally: a comment reading
 `[@all](mention://all/all) heads up — [@Preflight](mention://agent/<uuid>)
 please take this` enqueues Preflight and nobody else. The explicit-mention
 branch is evaluated BEFORE the member-only suppression, so explicit mentions
-win and there is no additional squad leader fallback. The one exception: when
-an agent authors the comment and every `@agent` / `@squad` it mentions is
-refused, the comment is routed as if it had no such mentions — back to the
-squad leader or guest leader.
+win and there is no additional squad leader fallback. If an agent authors the
+comment and every `@agent` / `@squad` in it comes back `blocked`, the comment
+is routed as if it had none of those mentions, following the agent-author rule
+above.
 
 ## What does NOT happen
 
