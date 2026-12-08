@@ -180,6 +180,22 @@ describe("estimateCost", () => {
     expect(cost).toBeCloseTo(10 + 50 + 0.25 + 12.5, 5);
   });
 
+  // Fable 5.2 has its own, cheaper Anthropic row.
+  it.each(["claude-fable-5-2", "claude-fable-5.2", "claude-fable-5-2[1m]"])(
+    "prices Claude %s at its own 8 / 40 tier",
+    (model) => {
+      const cost = estimateCost({
+        ...zeroUsage,
+        model,
+        input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000,
+        cache_write_tokens: 1_000_000,
+      });
+      expect(cost).toBeCloseTo(8 + 40 + 0.2 + 10, 5);
+    },
+  );
+
   it.each([
     {
       model: "claude-sonnet-5-5",
@@ -381,14 +397,15 @@ describe("estimateCost", () => {
 
   it("prices current Codex models per OpenAI's official cache-aware rates", () => {
     // OpenAI's standard short-context rates. 5.6 is the first OpenAI generation to bill
-    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.1
-    // Sol and Terra use 0.05x), cacheWrite = 1.25x
+    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.2 Sol,
+    // GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x), cacheWrite = 1.25x
     // input. Cover every model x every token category so a wrong cache rate
     // can't hide behind an input-only assertion. `total` is 1M of each of the
     // four categories priced at its own rate.
     const cases = [
       { model: "gpt-6-astra", input: 10, cacheRead: 1, cacheWrite: 12.5, output: 50, total: 73.5 },
       { model: "gpt-6.1-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
+      { model: "gpt-6.2-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
       { model: "gpt-6.1-terra", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, total: 7.3 },
       { model: "gpt-6-sol", input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 10, total: 14.7 },
       { model: "gpt-6-luna", input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5, total: 0.735 },
@@ -424,8 +441,10 @@ describe("estimateCost", () => {
 
   it("prices published Gemini token SKUs at standard rates in every bucket", () => {
     const cases = [
-      { model: "gemini-4-argon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-      { model: "gemini-4-carbon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+      { model: "gemini-4-neon", input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+      { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+      { model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+      { model: "gemini-4-carbon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
       { model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.7-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.6-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -474,11 +493,13 @@ describe("estimateCost", () => {
       ["Gemini 3.5 Flash", "gemini-3.5-flash", 0.75],
       ["Gemini 3.5 Flash-Lite", "gemini-3.5-flash-lite", 0.3],
       ["Gemini 3.1 Pro", "gemini-3.1-pro", 2],
-      ["Gemini 4 Argon", "gemini-4-argon", 2],
-      ["Gemini 4 Carbon", "gemini-4-carbon", 2],
+      ["Gemini 4 Argon", "gemini-4-argon", 4],
+      ["Gemini 4 Carbon", "gemini-4-carbon", 4],
+      ["Gemini 4 Neon", "gemini-4-neon", 3],
+      ["Gemini 4 Hydrogen", "gemini-4-hydrogen", 1.5],
     ] as const) {
-      for (const model of [label, `${label} (High)`, `google/${label} (Low)`,
-        `${id}-minimal`, `antigravity:${id}-high`, `custom:google/${id}-low[1m]`]) {
+      for (const model of [label, `${label} (High)`, `google/${label} (Low)`, `${label} (Extra)`,
+        `${id}-minimal`, `${id}-xhigh`, `antigravity:${id}-high`, `custom:google/${id}-low[1m]`]) {
         expect(isModelPriced(model, "antigravity"), model).toBe(true);
         expect(estimateCost({ ...zeroUsage, provider: "antigravity", model, input_tokens: 1_000_000 }), model).toBeCloseTo(price, 5);
       }
@@ -486,9 +507,9 @@ describe("estimateCost", () => {
   });
 
   it("resolves Antigravity Claude effort suffixes and display labels at the base tier", () => {
-    // Antigravity appends the reasoning effort to Claude ids
-    // (`claude-opus-5-5-high`) or reports the display label. Effort is a
-    // reasoning dial, not a different SKU, so both price at the base model's
+    // Antigravity appends the reasoning effort or Thinking mode to Claude ids
+    // (`claude-opus-5-5-high`) or reports the display label. Both are a
+    // reasoning dial, not a different SKU, so they price at the base model's
     // tier — but only under the antigravity provider (the scoping stays
     // pinned by "keeps Cursor variant stripping scoped to Cursor rows"),
     // mirroring priceForAntigravityModel in server/internal/metrics/pricing.go.
@@ -499,10 +520,13 @@ describe("estimateCost", () => {
         cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
       });
     const opus55 = 4 + 20 + 0.2 + 5;
+    const sonnet55 = 2 + 10 + 0.1 + 2.5;
+    const opus46 = 5 + 25 + 0.5 + 6.25;
+    const sonnet46 = 3 + 15 + 0.3 + 3.75;
     for (const [model, want] of [
       ["claude-opus-5-5-high", opus55],
       ["claude-opus-5-5-medium", opus55],
-      ["claude-sonnet-5-5-low", 2 + 10 + 0.1 + 2.5],
+      ["claude-sonnet-5-5-low", sonnet55],
       ["claude-haiku-5-5-minimal", 0.1 + 0.5 + 0.01 + 0.125],
       ["claude-opus-5-5-high[1m]", opus55],
       ["claude-opus-5.5-high", opus55],
@@ -510,6 +534,13 @@ describe("estimateCost", () => {
       ["antigravity:claude-opus-5-5-high", opus55],
       ["Claude Opus 5.5 (High)", opus55],
       ["Claude Opus 5.5", opus55],
+      ["claude-opus-5-5-thinking", opus55],
+      ["Claude Opus 5.5 (Thinking)", opus55],
+      ["Claude Sonnet 5.5 (Thinking)", sonnet55],
+      ["claude-sonnet-5-5-thinking", sonnet55],
+      ["Claude Opus 4.6 (Thinking)", opus46],
+      ["claude-opus-4-6-thinking", opus46],
+      ["Claude Sonnet 4.6 (Thinking)", sonnet46],
     ] as const) {
       expect(isModelPriced(model, "antigravity"), model).toBe(true);
       expect(cost(model), model).toBeCloseTo(want, 5);
@@ -517,19 +548,53 @@ describe("estimateCost", () => {
     expect(collectUnmappedModels([
       { ...zeroUsage, provider: "antigravity", model: "claude-opus-5-5-high", input_tokens: 1 },
       { ...zeroUsage, provider: "antigravity", model: "Claude Sonnet 5.5 (Medium)", input_tokens: 1 },
+      { ...zeroUsage, provider: "antigravity", model: "Claude Opus 5.5 (Thinking)", input_tokens: 1 },
     ])).toEqual([]);
-    // Only the four effort levels Antigravity supports are stripped, the
+    // Only the levels Antigravity offers for Claude are stripped, the
     // version is a major or major.minor number, and one context tag at most;
     // everything else stays unmapped.
     for (const model of [
       "claude-opus-5-5-fast", "claude-opus-5-5-max", "claude-opus-5-5-xhigh",
-      "claude-opus-5-5-thinking", "claude-opus-5-5-preview",
+      "claude-opus-5-5-thinking-high", "Claude Opus 5.5 (Extra)", "claude-opus-5-5-preview",
       "claude-opus-5-5-99-high", "claude-opus-5-5-20261001-high",
       "claude-opus-5-5-high-latest", "/claude-opus-5-5-high",
       "claude-opus-5-5[]", "claude-opus-5-5-high[1m][2m]",
     ]) {
       expect(isModelPriced(model, "antigravity"), model).toBe(false);
       expect(cost(model), model).toBe(0);
+    }
+  });
+
+  it("prices Antigravity GPT-OSS 120B at Vertex AI's rate, scoped to Antigravity", () => {
+    const cost = (model: string, provider?: string) =>
+      estimateCost({
+        ...zeroUsage, provider, model,
+        input_tokens: 1_000_000, output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
+      });
+    for (const model of [
+      "GPT-OSS 120B (Medium)", "GPT-OSS 120B", "gpt-oss-120b", "gpt-oss-120b-medium",
+      "gpt-oss-120b-high[1m]", "openai/gpt-oss-120b",
+    ]) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(true);
+      expect(cost(model, "antigravity"), model).toBeCloseTo(0.09 + 0.36 + 0.09 + 0.09, 5);
+    }
+    expect(collectUnmappedModels([
+      { ...zeroUsage, provider: "antigravity", model: "GPT-OSS 120B (Medium)", input_tokens: 1 },
+    ])).toEqual([]);
+    // Orchestrator splits a turn between a planner and an executor model, so
+    // no single rate fits; other gpt-oss sizes and variants are not guessed.
+    for (const model of [
+      "gpt-oss-20b", "GPT-OSS 20B (Medium)", "gpt-oss-120b-xhigh", "gpt-oss-120b-preview",
+      "GPT-OSS 120B (Turbo)", "gpt-oss-120b[1m][2m]",
+      "Orchestrator (Neon)", "Orchestrator (Carbon)", "gemini-pro-orchestrator",
+    ]) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(false);
+      expect(cost(model, "antigravity"), model).toBe(0);
+    }
+    // Other runtimes reach gpt-oss through hosts with their own rates.
+    for (const provider of [undefined, "opencode", "cursor"]) {
+      expect(isModelPriced("gpt-oss-120b", provider), String(provider)).toBe(false);
     }
   });
 
@@ -563,6 +628,14 @@ describe("estimateCost", () => {
       "gemini-4-carbon-fast",
       "gemini-4-carbon[1m][2m]",
       "gemini-4-argon[1m][2m]",
+      "gemini-4-neon-fast",
+      "gemini-4-neon-max",
+      "gemini-4-neon-extra",
+      "gemini-4-neon[1m][2m]",
+      "gemini-4-hydrogen-fast",
+      "Gemini 4 Neon (Ultra)",
+      "Gemini 4 Hydrogen (Xhigh)",
+      "Gemini 4 Neon Medium",
     ]) {
       expect(isModelPriced(model, "antigravity"), model).toBe(false);
       expect(estimateCost({ ...zeroUsage, provider: "antigravity", model, input_tokens: 1_000_000 }), model).toBe(0);
@@ -580,7 +653,12 @@ describe("estimateCost", () => {
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {
-    for (const model of ["openai:gpt-6.1-sol", "openai/gpt-6.1-sol", "gpt-6.1-sol[1m]"]) {
+    for (const model of [
+      "openai:gpt-6.1-sol",
+      "openai/gpt-6.1-sol",
+      "gpt-6.1-sol[1m]",
+      "oai/gpt-6.2-sol",
+    ]) {
       expect(isModelPriced(model, "codex")).toBe(true);
       expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
     }
@@ -618,6 +696,8 @@ describe("estimateCost", () => {
     expect(isModelPriced("gpt-5-6-sol")).toBe(false);
     expect(isModelPriced("gpt-6-astra")).toBe(true);
     expect(isModelPriced("gpt-6-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6.2-sol-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-sol-pro")).toBe(false);
     expect(isModelPriced("gpt-6-1-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-terra-pro")).toBe(false);
@@ -809,7 +889,6 @@ describe("estimateCost", () => {
     expect(cost("gemini-4-argon-medium")).toBeCloseTo(2 + 10 + 0.1, 5);
     expect(cost("gemini-4-hydrogen-high")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
     expect(cost("gemini-4-hydrogen-xhigh")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
-    // Cursor's post-intro Carbon rate, not the bare row's $2 / $10 intro rate.
     expect(cost("gemini-4-carbon-medium")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("muse-wonder-1.0-minimal")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("kimi-k3-max")).toBeCloseTo(3 + 15 + 0.3, 5);
@@ -1026,6 +1105,45 @@ describe("estimateCost", () => {
       "gpt-6.1-sol-v1:0",
       "claude-sonnet-5-v1:0",
       "us.anthropic.gpt-6.1-sol-v1:0",
+    ]) {
+      expect(isModelPriced(model), model).toBe(false);
+    }
+  });
+
+  it("prices MiniMax models at the rates pricing.go uses", () => {
+    const tokens = {
+      input_tokens: 1_000_000,
+      output_tokens: 1_000_000,
+      cache_read_tokens: 1_000_000,
+      cache_write_tokens: 1_000_000,
+    };
+    const m3 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.30 };
+    const m31Flash = { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 };
+    const m27 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.375 };
+    const m27Highspeed = { input: 0.60, output: 2.40, cacheRead: 0.06, cacheWrite: 0.375 };
+    for (const [model, want] of [
+      ["minimax-m3", m3],
+      ["MiniMax-M3", m3],
+      ["codebuddy/minimax-m3", m3],
+      ["minimax/MiniMax-M3[1m]", m3],
+      ["minimax-m3.1-flash", m31Flash],
+      ["MiniMax-M3.1-Flash", m31Flash],
+      ["codebuddy/minimax-m3.1-flash", m31Flash],
+      ["minimax-m2.7", m27],
+      ["MiniMax-M2.7", m27],
+      ["minimax-m2.7-highspeed", m27Highspeed],
+      ["MiniMax-M2.7-highspeed", m27Highspeed],
+    ] as const) {
+      const usage = { ...zeroUsage, model, ...tokens };
+      expect(estimateCostBreakdown(usage), model).toEqual(want);
+      expect(collectUnmappedModels([usage]), model).toEqual([]);
+    }
+  });
+
+  it("leaves unknown MiniMax variants unpriced", () => {
+    for (const model of [
+      "minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview",
+      "minimax-m3.1", "MiniMax-M3.1-Flash-Preview",
     ]) {
       expect(isModelPriced(model), model).toBe(false);
     }
@@ -1443,6 +1561,7 @@ describe("isModelPriced", () => {
     expect(isModelPriced("claude-sonnet-5")).toBe(true);
     expect(isModelPriced("claude-fable-5")).toBe(true);
     expect(isModelPriced("claude-fable-5-1")).toBe(true);
+    expect(isModelPriced("claude-fable-5-2")).toBe(true);
     expect(isModelPriced("claude-sonnet-4-6")).toBe(true);
     expect(isModelPriced("gpt-5-codex")).toBe(true);
     expect(isModelPriced("gpt-5-mini")).toBe(true);

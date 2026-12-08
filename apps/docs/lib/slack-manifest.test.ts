@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("default Slack installation manifest", () => {
-  it.each(["", ".zh", ".zh-Hant", ".ja", ".ko", ".fr"])(
+  it.each(["", ".zh", ".zh-Hant", ".ja", ".ko", ".fr", ".pt-BR"])(
     "keeps help available through mentions without registering /help (%s)",
     (locale) => {
       const source = readFileSync(

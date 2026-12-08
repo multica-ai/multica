@@ -40,6 +40,15 @@ const (
 // nil UUID, which no project id can be.
 var NoProject = pgtype.UUID{Valid: true}
 
+// Unresolved stands in for a project that could not be looked up, such as that
+// of a run read from a lagging replica whose issue the primary has already
+// deleted. Only a viewer who sees every project may see it. It is the max
+// UUID, which no project id can be.
+var Unresolved = pgtype.UUID{
+	Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+	Valid: true,
+}
+
 // IsGuestRole reports whether a workspace role is the project-scoped guest.
 func IsGuestRole(role string) bool {
 	return role == RoleGuest
@@ -91,10 +100,13 @@ func (h Hidden) Empty() bool { return len(h.ids) == 0 }
 
 // CanSeeProject reports whether an object in projectID is visible. Objects
 // outside any project (invalid projectID) are visible unless the set hides
-// NoProject.
+// NoProject. Unresolved is visible only when nothing is hidden.
 func (h Hidden) CanSeeProject(projectID pgtype.UUID) bool {
 	if len(h.set) == 0 {
 		return true
+	}
+	if projectID == Unresolved {
+		return false
 	}
 	if !projectID.Valid {
 		projectID = NoProject

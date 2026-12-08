@@ -1,0 +1,126 @@
+---
+title: Integrações de chat
+description: Conecte agentes do Multica ao Feishu, Lark, Slack, DingTalk, WeCom, Telegram ou WeChat e use-os nas ferramentas de chat que sua equipe já utiliza.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
+
+As integrações de chat permitem que a equipe faça perguntas a um agente em uma DM, mencione o bot com `@` em um chat em grupo ou crie tarefas direto da janela de chat, sem abrir o Multica.
+
+Feishu/Lark, Slack, DingTalk, WeCom, Telegram e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
+
+## Escolha uma plataforma
+
+| | Feishu / Lark | Slack | DingTalk | WeCom | Telegram | WeChat |
+|---|---|---|---|---|---|---|
+| Instalação | Gere um QR code no Multica e autorize escaneando-o com o Feishu | Crie um app no Slack e cole dois tokens no Multica | Crie um app interno e um robô em modo Stream e cole o AppKey e o AppSecret no Multica | Crie um bot inteligente com a conexão longa ativada no console administrativo do WeCom e cole o Bot ID e o Secret no Multica | Crie um bot com o @BotFather e cole o token dele no Multica | Escaneie um QR code com sua própria conta do WeChat |
+| Enviar DM ao agente | Suportado | Suportado | Suportado | Suportado | Suportado | Apenas a conta que escaneou o QR code |
+| Grupos ou canais | Acionado ao mencionar o bot com `@` | Acionado ao mencionar o bot com `@` | Acionado ao mencionar o bot com `@` | Acionado ao mencionar o bot com `@` | Acionado ao mencionar com `@` ou responder ao bot | Não suportado |
+| Criar tarefas | Comando de mensagem `/issue`; cria a tarefa exatamente a partir do texto enviado | Comando de barra `/issue`; o agente redige a descrição antes de criar | Comando de mensagem `/issue`; cria a tarefa exatamente a partir do texto enviado | Comando de mensagem `/issue`; cria a tarefa exatamente a partir do texto enviado | Comando de mensagem `/issue`; cria a tarefa exatamente a partir do texto enviado | Comando de mensagem `/issue`; cria a tarefa exatamente a partir do texto enviado |
+| Listar comandos | `/help` | `@Multica /help` | `/help` | `/help` | `/help` | `/help` |
+| Iniciar um novo Chat | `/new [message]` | DM: `/new [message]`; canal/thread: `@Multica /new [message]` | `/new [message]` | `/new [message]` | `/new [message]` | `/new [message]` |
+| Limpar o contexto do Chat atual | `/clear [message]` | DM: `/clear [message]`; canal/thread: `@Multica /clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` |
+| Conexão | Conexão longa da plataforma | Socket Mode | Modo Stream | Conexão longa da plataforma | Long polling via `getUpdates` | Long polling via iLink |
+
+No momento, novas conexões estão abertas apenas para o Feishu da China continental; conexões internacionais existentes do Lark continuam funcionando e ainda podem ser gerenciadas.
+
+Cada bot é vinculado a um agente do Multica. Para usar vários agentes na mesma plataforma de chat, conecte um bot separado para cada um.
+
+DingTalk, WeCom, Telegram e WeChat são [mantidos pela comunidade](/community-maintained): eles acompanham todas as versões, mas não possuem SLA oficial de suporte. Relate problemas no [GitHub Issues](https://github.com/multica-ai/multica/issues).
+
+Atualmente, o WeCom processa mensagens de texto. Mensagens de voz, imagem e arquivo recebem uma resposta curta explicando isso e não são encaminhadas ao agente.
+
+O Telegram envia fotos, arquivos, vídeos e áudios ao agente como anexos e devolve no chat os arquivos produzidos pelo agente quando o servidor tem armazenamento de objetos configurado; sem isso, mídias recebem a mesma resposta curta de conteúdo não suportado de antes. Figurinhas e outras mensagens que não são arquivos recebem essa resposta e não são encaminhadas ao agente.
+
+Guias passo a passo:
+
+- [Integração com Feishu / Lark Bot](/lark-bot-integration)
+- [Integração com Slack Bot](/slack-bot-integration)
+- [Integração com DingTalk Bot](/dingtalk-bot-integration)
+- [Integração com Telegram Bot](/telegram-bot-integration)
+- [Integração com WeChat Bot](/weixin-bot-integration)
+
+## Como uma mensagem é processada
+
+1. O Multica resolve o bot para seu espaço de trabalho e agente correspondentes.
+2. Em um grupo ou canal, apenas mensagens que mencionam o bot explicitamente com `@` prosseguem; DMs não precisam de menção.
+3. O Multica verifica o vínculo da conta do remetente e sua participação no espaço de trabalho.
+4. A mensagem entra em uma sessão de [chat de agente](/chat) e uma execução é criada.
+5. A resposta do agente volta para a DM ou thread original.
+
+Mensagens de canal que não mencionam o bot com `@` nunca acionam o agente nem se tornam um turno próprio. Feishu/Lark e Telegram anexam as mensagens recentes do grupo como contexto somente leitura antes do turno quando alguém se dirige ao bot; a página de cada plataforma traz os detalhes.
+
+`/issue` é um comando, não um turno de chat: o Multica cria a tarefa a partir da mensagem, atribui essa tarefa ao agente vinculado ao bot e publica o resultado de volta no chat original. O comando em si nunca aparece no Chat do Multica. O comando de barra nativo do Slack passa por um fluxo assíncrono separado de criação de tarefas.
+
+<ChannelChatDemo />
+
+## Controles de conversa
+
+Envie `/help` em uma DM (no Slack, use `@Multica /help`), ou mencione o bot com `@` seguido de `/help` em um grupo ou canal, para listar os comandos disponíveis: `/help`, `/new [message]`, `/clear [message]` e `/issue <title>` (as linhas seguintes viram a descrição). Isso inclui WeCom e WeChat (apenas DMs). O Multica responde diretamente sem criar um Chat ou uma execução nem alterar o Chat ativo. No Slack, `@Multica /help` lista os comandos de mensagem. O comando nativo `/issue <description>` inicia um fluxo separado no qual o agente cria uma tarefa a partir da sua descrição.
+
+`/new` cria um novo Chat no Multica e direciona as mensagens seguintes daquela conversa externa para ele. `/new <message>` cria o Chat e usa a mensagem como seu primeiro turno. O Chat anterior continua salvo e utilizável no Multica.
+
+`/clear` mantém o Chat atual do Multica, mas inicia um novo contexto visível para o agente. O histórico completo do Chat continua disponível no Multica, enquanto o agente não consegue recuperar mensagens anteriores ao limite. `/clear <message>` usa a mensagem como o primeiro turno no novo contexto; um `/clear` sozinho se aplica à próxima mensagem real.
+
+No Slack, `/new` e `/clear` são comandos de barra nativos em uma DM. O payload de um comando de barra nativo não identifica uma thread de canal, portanto use `@Multica /new [message]` ou `@Multica /clear [message]` dentro da thread desejada.
+
+## Isolamento de sessões
+
+- O Feishu/Lark separa as sessões por chat; mensagens seguintes no mesmo chat continuam a mesma sessão.
+- O Slack separa DMs por canal; em um canal, cada thread mantém sua própria sessão.
+- O DingTalk separa as sessões por conversa; cada DM ou grupo continua sua própria sessão.
+- O WeCom separa as sessões por chat; cada DM ou chat em grupo continua sua própria sessão.
+- O Telegram separa as sessões por chat; tópicos de fórum são isolados por tópico.
+- O WeChat mantém uma sessão para o bot conectado e a conta que escaneou seu QR code.
+
+Mensagens de acompanhamento em um canal ainda exigem uma nova menção com `@`. Além do contexto recente descrito acima, o agente nunca lê o histórico do canal automaticamente.
+
+## Vínculo de conta
+
+No WeChat, escanear o QR code vincula aquela conta do WeChat ao usuário do Multica que iniciou a conexão. As mensagens usam as permissões desse usuário no espaço de trabalho. Escaneie com sua própria conta e não compartilhe o QR code; outras contas e mensagens em grupo não são aceitas.
+
+No Feishu/Lark, Slack, DingTalk, WeCom e Telegram, na primeira vez que um membro envia mensagem ao bot, ele recebe um link de vínculo de conta. Após entrar no Multica, a conta da plataforma é vinculada à sua participação no espaço de trabalho atual.
+
+O Multica só executa o agente depois que o vínculo for concluído. Cada mensagem verifica novamente o vínculo da conta e a participação no espaço de trabalho; após sair de um espaço de trabalho, o bot não pode mais ser usado para acessá-lo.
+
+<Callout type="info">
+O vínculo de conta apenas confirma quem é o remetente. Outros membros na plataforma de chat não são adicionados automaticamente ao espaço de trabalho do Multica.
+</Callout>
+
+## Gerenciar conexões
+
+Proprietários e administradores do espaço de trabalho podem conectar ou desconectar bots; no Feishu/Lark, DingTalk e WeChat, o proprietário do agente também pode conectar e desconectar seus bots. Membros comuns podem visualizar as integrações conectadas e usar os agentes aos quais têm acesso.
+
+Após a desconexão, o bot deixa de receber novas mensagens. As conversas e os registros de execução existentes no Multica são mantidos.
+
+## Auto-hospedagem
+
+Uma implantação auto-hospedada precisa configurar uma chave de criptografia de 32 bytes para cada plataforma antes que o Multica libere o ponto de entrada de conexão correspondente:
+
+```dotenv
+MULTICA_LARK_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_SLACK_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_WECOM_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
+
+O WeCom só pode enviar respostas pelo WebSocket mantido por um único processo. O que acontece com uma resposta produzida em outra réplica depende do modo de relay em tempo real:
+
+- **Modo de relay fragmentado (sharded) ou dual** (`REDIS_URL` definida — padrão com Redis): a resposta é encaminhada para a réplica que mantém a conexão e entregue, permitindo que o WeCom execute em várias réplicas.
+- **Modo de relay legado ou sem Redis**: a resposta é descartada. Execute o backend com WeCom ativado como uma única réplica nessa configuração.
+
+Em todos os modos, uma resposta produzida enquanto nenhuma réplica mantém uma conexão ativa (todas reconectando) não é entregue. A réplica que a roteou verifica depois se alguma réplica assumiu a entrega e, se nenhuma assumiu, incrementa `multica_wecom_outbound_dropped_total{reason="no_live_connection"}`, de modo que a métrica mostra com que frequência isso ocorre. Se essa perda for inaceitável, uma única réplica continua sendo a implantação mais conservadora.
+
+## Próximos passos
+
+- [Integração com Feishu / Lark Bot](/lark-bot-integration) — conecte um agente escaneando um QR code.
+- [Integração com Slack Bot](/slack-bot-integration) — crie um app do Slack e cole seus tokens no Multica.
+- [Integração com DingTalk Bot](/dingtalk-bot-integration) — crie um robô em modo Stream e cole suas credenciais no Multica.
+- [Integração com Telegram Bot](/telegram-bot-integration) — crie um bot com o @BotFather e cole seu token no Multica.
+- [Integração com WeChat Bot](/weixin-bot-integration) — escaneie um QR code com sua própria conta do WeChat.
+- [Chat](/chat) — o modelo de conversa e execução por trás de cada bot.

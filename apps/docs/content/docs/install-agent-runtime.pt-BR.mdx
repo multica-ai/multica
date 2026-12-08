@@ -1,0 +1,262 @@
+---
+title: Instalar ferramentas de código com IA
+description: Instale e faça login em uma ferramenta de código com IA compatível para que o Multica possa realizar execuções na sua máquina.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+
+Um runtime local tem duas partes: o daemon do Multica e uma ferramenta de código com IA que ele consegue invocar. Instale apenas a ferramenta que você pretende usar — não é necessário instalar todas.
+
+<Steps>
+<Step>
+
+## Escolha uma ferramenta [#1-choose-a-tool]
+
+Uma ferramenta que já está instalada e autenticada não precisa de configuração extra. As ferramentas diferem em modelos, MCP, retomada de sessão e suporte a skills; os detalhes estão em [Comparativo de ferramentas de código com IA](/providers).
+
+Atualmente o Multica detecta estes comandos:
+
+| Ferramenta | Comando detectado | Guia oficial de instalação |
+| --- | --- | --- |
+| Antigravity CLI | `agy` | [Instalação e login do Antigravity](https://antigravity.google/docs/cli-install) |
+| Claude Code | `claude` | [Guia rápido do Claude Code](https://code.claude.com/docs/en/quickstart) |
+| CodeBuddy Code | `codebuddy` | [Guia rápido do CodeBuddy](https://www.codebuddy.ai/docs/cli/quickstart) |
+| CodeArts | `codearts` | [Guia rápido do CodeArts CLI](https://support.huaweicloud.com/qs-codeartssnap/codeartsagent_qs_0004.html) |
+| Codex CLI | `codex` | [Codex CLI](https://developers.openai.com/codex/cli/) |
+| GitHub Copilot CLI | `copilot` | [Instalar Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) |
+| Cursor Agent | `cursor-agent` | [Instalar Cursor CLI](https://docs.cursor.com/en/cli/installation) |
+| DeepSeek Harness | `dsh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) |
+| DevEco Code | `deveco` | [DevEco Code](https://gitcode.com/openharmony-sig/deveco-code) |
+| Grok Build | `grok` | [Guia rápido do Grok Build](https://docs.x.ai/build/overview) |
+| Hermes Agent | `hermes` | [Guia rápido do Hermes](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
+| Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
+| Kiro CLI | `kiro-cli` | [Instalar Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| MiniMax Code | `mcode` | [Instalar MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
+| Muse Code | `muse` | [Instalar Muse Code](https://dev.meta.ai/docs/muse-code) |
+| ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
+| OpenClaw | `openclaw` | [Instalar OpenClaw](https://docs.openclaw.ai/install) |
+| OpenCode | `opencode` | [Guia rápido do OpenCode](https://opencode.ai/en/docs) |
+| Pi coding agent | `pi` | [Pi coding agent](https://github.com/earendil-works/pi) |
+| Oh-My-Pi | `omp` | [Instalar Oh-My-Pi](https://omp.sh) |
+| Qoder CLI | `qodercli` | [Guia rápido do Qoder CLI](https://docs.qoder.com/en/cli/quick-start) |
+| Qoder CN CLI | `qoderclicn` | [Guia rápido do Qoder CN CLI](https://help.aliyun.com/en/lingma/qodercli-cn/user-guide/qoder-cli-cn-get-started-quickly) |
+| Qwen Code | `qwen` | [Qwen Code](https://github.com/QwenLM/qwen-code) |
+| QwenPaw | `qwenpaw` | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) |
+| Amp | `amp` | [Amp CLI](https://ampcode.com/docs/cli) |
+| Factory Droid | `droid` | [Factory Droid](https://docs.factory.com/droid-exec/overview) |
+| Reasonix | `reasonix` | [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) |
+| TRAE CLI | `traecli` | [Site oficial do TRAE](https://www.trae.cn/) |
+| Dim | `dim` | [DimCode](https://dimagent.cn/en/docs/cli) |
+| Devin CLI | `devin` | [Instalar Devin CLI](https://docs.devin.ai/cli/quickstart) |
+| ZeroClaw | `zeroclaw` | [Guia rápido do ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) |
+
+"Compatível" significa que o Multica consegue invocar essa CLI. Não significa que o Multica fornece a conta, a assinatura ou a cota de modelos da ferramenta para você.
+
+</Step>
+<Step>
+
+## Faça login na sua máquina [#2-sign-in-on-your-machine]
+
+Depois de instalar, abra a ferramenta uma vez sozinha no terminal e conclua o login ou a configuração do provedor de modelos. Se a ferramenta não conseguir atender solicitações no terminal, as invocações do daemon falharão da mesma maneira.
+
+Essas credenciais de login são armazenadas localmente pela própria ferramenta. O Multica nunca recebe tokens de login do Claude, Codex, Cursor ou de qualquer outra CLI.
+
+Abaixo da versão mínima, o daemon não registra o runtime correspondente:
+
+| Ferramenta | Versão mínima |
+| --- | --- |
+| Antigravity | 1.1.10 |
+| Claude Code | 2.0.0 |
+| Codex | 0.100.0 |
+| Copilot | 1.0.0 |
+| Grok | 0.2.89 |
+| Qwen Code | 0.20.0 |
+| Factory Droid | 1.8.0 |
+| MiniMax Code | 0.1.2 |
+| Muse Code | 1.4.10 |
+| OpenCode | 1.1.54 |
+| Dim | 0.3.10 |
+| Devin CLI | 3000.3.22 |
+| ZeroClaw | 0.8.0 |
+| ZCode | 0.16.0 |
+
+Algumas ferramentas precisam de configuração adicional além do login:
+
+<Accordions type="multiple">
+<Accordion title="Amp" id="amp">
+
+Instale a versão mais recente da [Amp CLI](https://ampcode.com/docs/cli) na máquina do daemon. O Amp oferece suporte a macOS, Linux e Windows via WSL; execute o daemon dentro do WSL ao usar Windows. Defina um token de acesso do Amp em `AMP_API_KEY` no ambiente do daemon ou do agente, seguindo a configuração oficial não interativa. Login interativo e sessões de login salvas por si só não são suportados por este adaptador. Não coloque credenciais em prompts ou argumentos personalizados.
+
+Após a descoberta, selecione o runtime Amp ao criar um agente e atribua uma tarefa. `MULTICA_AMP_PATH` sobrescreve o executável. Deixe o campo de modelo vazio para o padrão do Amp ou informe um **modo** do Amp como `high`; `MULTICA_AMP_MODEL` define o padrão do daemon. O Amp gerencia os modelos subjacentes. `MULTICA_AMP_ARGS` e os argumentos personalizados do agente aceitam `--settings-file`, `--features`, `--fast`, `--plugin-ready-timeout <seconds>`, `--timings`, `--visibility`, `--label` e `--no-archive-after-execute`.
+
+O Multica executa `amp --execute --stream-json --executor local`, envia o prompt via stdin e retoma apenas o ID de thread salvo. O Amp lê `AGENTS.md` e skills do projeto em `.agents/skills/`. Configure MCP no próprio Amp. MCP gerenciado, mensagens complementares ao vivo, `max_turns`, orbs e runners remotos não são suportados. Use o tempo limite da execução para limitar a duração. Sobrescritas de transporte, modo e executor são filtradas; prompts extras, subcomandos e opções não verificadas falham antes da inicialização.
+
+Instalações ausentes e erros de inicialização aparecem como falhas. A ausência de `AMP_API_KEY` falha antes de iniciar. Para erros de autenticação, substitua o token de acesso no ambiente de execução. Apenas um evento terminal `result` bem-sucedido pode publicar uma resposta final; uma saída limpa ou `end_turn` do assistente por si só não pode. O Amp tem até dez segundos para concluir a limpeza após seu resultado terminal. Se o Multica precisar encerrar o processo depois disso, ele mantém a resposta final e registra um aviso; uma saída nativa com código diferente de zero observada durante o período de carência ainda conta como falha. Negações de permissão reportadas pelo Amp aparecem como avisos na transcrição. Verifique `amp.permissions` nas configurações do Amp da máquina de execução se comandos aprovados forem negados em execuções não assistidas. Cancelamento e timeout encerram a árvore de processos local controlada pelo daemon e retêm o ID da thread observado. [Subagentes em segundo plano do Amp](https://ampcode.com/docs/cli/streaming-json) podem sobreviver à saída da CLI no serviço do Amp; o cancelamento remoto deles não está disponível por este adaptador. Evite subagentes assíncronos quando cancelamento estrito for necessário e inspecione eventual trabalho restante na thread salva do Amp.
+
+</Accordion>
+<Accordion title="Factory Droid" id="droid">
+
+Instale a Droid CLI nativa usando as [instruções oficiais](https://docs.factory.com/droid-exec/overview). O Multica oferece suporte ao Droid 1.8.0 ou posterior no macOS, Windows e Linux baseado em glibc; Alpine não é suportado. Faça login com `droid` ou defina `FACTORY_API_KEY` no ambiente do daemon ou no ambiente personalizado do agente. Mantenha credenciais fora de prompts e argumentos personalizados.
+
+Depois que o daemon descobrir `droid`, selecione o runtime Droid ao criar um agente e atribua a ele uma tarefa. A execução transmite mensagens do assistente e de ferramentas em streaming e depois publica a resposta final. Os modelos usam o padrão do Droid, a menos que você informe um ID de modelo no Multica. As substituições opcionais do daemon são `MULTICA_DROID_PATH`, `MULTICA_DROID_MODEL` e `MULTICA_DROID_ARGS`. O esforço de raciocínio pode ser definido por argumentos personalizados, como `--reasoning-effort high`.
+
+As execuções usam `droid exec --output-format stream-json --auto high`, leem `AGENTS.md` e descobrem skills em `.factory/skills/`. O Multica encaminha um ID de sessão salvo para continuação no mesmo diretório de trabalho. Se a continuação falhar antes de o Droid confirmar uma sessão ou usar uma ferramenta, o Multica pode tentar novamente uma vez com uma sessão nova; falhas de autenticação e de rede mantêm a sessão existente sem nova tentativa.
+
+Argumentos personalizados também aceitam os filtros de ferramentas do Droid, configurações de spec-mode, `--settings`, tags de sessão e `--disable-builtin-skills`. Configure MCP, hooks, plugins, Droids personalizados e modelos BYOK no próprio Droid. O Multica não gerencia essa configuração nem implementa orquestração Mission, mensagens complementares ao vivo ou `max_turns`; use o tempo limite da execução para limitar a duração. Sobrescritas de transporte, diretório de trabalho, modelo, sessão e Mission são filtradas dos argumentos personalizados. Opções desconhecidas e prompts posicionais extras são rejeitados antes da inicialização. A saída nativa `stream-json` é suportada; o modo obsoleto de entrada `stream-json` não é utilizado.
+
+A política de comandos do Droid ainda pode rejeitar uma execução sob `--auto high`; edições já concluídas permanecem na árvore de trabalho após uma falha. Use os [comandos oficiais de regras de permissão](https://docs.factory.com/autonomy-and-safety/permission-rules) para verificar a política da sua máquina de execução antes de atribuir tarefas não assistidas.
+
+Se o Droid estiver ausente, instale-o na máquina do daemon ou defina `MULTICA_DROID_PATH` para o executável nativo dele. Se a autenticação falhar, faça login ou substitua a chave de API no ambiente de execução. Falhas de permissão, provedor e protocolo aparecem como execuções com falha; cancelamento e timeout encerram a árvore de processos controlada e reportam seus respectivos estados finais. Uma saída limpa sem evento de conclusão é considerada falha, e narrações intermediárias nunca são publicadas como resultado final.
+
+</Accordion>
+<Accordion title="CodeArts" id="codearts">
+
+Verifique o caminho não interativo com `codearts run --model provider/model "Reply OK"`, e não apenas a TUI. A versão atual do CodeArts CLI pode permitir que um provedor personalizado funcione na TUI enquanto `run`, `models` e `serve` ainda exigem [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). O Multica consegue descobrir modelos personalizados em `~/.codeartsdoer/codearts_cli.json` ou `.jsonc`, mas as execuções de agentes usam `codearts run` e, portanto, seguem seus requisitos de autorização.
+
+</Accordion>
+<Accordion title="DeepSeek Harness" id="deepseek-harness">
+
+Instale o Node.js 20+ e execute `npm install -g @deepseek-ai/dsh`, depois forneça a ele o perfil de runtime do Multica — o bundle que implementa o protocolo `--stdio` acionado pelo Multica, motivo pelo qual um `dsh` puro não pode ser usado sozinho. Defina `DEEPSEEK_API_KEY` (ou armazene-a nas configurações próprias do dsh) antes de iniciar o daemon.
+
+**Instalando o perfil.** Defina `MULTICA_DSH_PROFILE_BUNDLE` com o bundle a ser instalado e o daemon o adiciona para você, ou adicione você mesmo com `dsh plugin --profile multica add <bundle>`. `<bundle>` é qualquer coisa aceita por `dsh plugin` — um nome de pacote npm, um diretório ou um tarball empacotado — e a ponte do próprio Multica fica em [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime). Ela ainda não está em um registro npm público ([multica#6936](https://github.com/multica-ai/multica/issues/6936)), então hoje uma equipe auto-hospedada compila a partir daquele repositório e aponta a variável para o diretório de build, ou para o tarball gerado por `npm pack` — este último caso a máquina que executa o daemon não seja a máquina que fez o build. Um nome de pacote passará a ser a opção mais simples assim que a ponte for publicada.
+
+**Migrando um perfil existente.** Faça backup do perfil e siga o README do repositório da ponte para gerar um bundle compatível com a sua versão do DSH. Instale esse diretório ou tarball manualmente e garanta que `dsh.profile.bundles` carregue `@multica-ai/dsh-runtime`: substitua `dsh-profile-multica` se estiver presente, ou remova-o se ambas as pontes estiverem listadas. Uma entrada apenas de dependência não carrega o runtime. `MULTICA_DSH_PROFILE_BUNDLE` não migra uma configuração de ponte existente. Verifique o resultado com `dsh --profile multica --probe`.
+
+<Callout type="warning">
+Prefira um bundle publicado ou compilado pela sua própria equipe: esse valor é instalado no home do DSH de todo host de daemon sem confirmação adicional, portanto um pacote de terceiros não auditado é uma decisão de cadeia de suprimentos, não uma conveniência.
+</Callout>
+
+**DSH Desktop.** Se você instalou o DeepSeek Harness Desktop em vez do pacote npm, o daemon também procura os shims de CLI que esse aplicativo gera no diretório de dados por usuário — `~/Library/Application Support/DSH Desktop` no macOS e `%APPDATA%\DSH Desktop` no Windows. No Windows trata-se de dados de aplicativo em roaming, não do diretório de instalação: o app é instalado em Program Files ou `%LOCALAPPDATA%\Programs`, mas a CLI que ele usa fica ao lado dos demais dados por usuário. O segmento de versão nesses caminhos é um ID gerado, então o daemon enumera todos e prefere o mais recente. Nada mais precisa estar no `PATH` — um shim gerado executa o próprio runtime do app Desktop por caminho absoluto. Se o DSH Desktop estiver instalado em um local fora do padrão, aponte `MULTICA_DSH_PATH` para o shim.
+
+**Após atualizar o DSH.** Se a sondagem reportar pacotes centrais incompatíveis locais do perfil, faça backup do manifesto indicado no diagnóstico do daemon. Revise as substituições de `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-tools` e `@deepseek-ai/dsh-llm`: use os pacotes centrais fornecidos pela aplicação sempre que possível ou alinhe as substituições à versão instalada do DSH. Mantenha plugins e hooks independentes necessários; não exclua todas as dependências. Execute `dsh --profile multica --probe` novamente após reparar o perfil. O Multica reporta essa recusa de compatibilidade confirmada como exigindo reparo manual do perfil e não sobrescreve o perfil existente.
+
+Se a sondagem disser que o DSH pulou `@multica-ai/dsh-runtime` porque seus requisitos não correspondem ao DSH instalado, faça backup do manifesto e atualize a ponte do Multica para um build compatível. Execute `dsh --profile multica --probe` novamente após atualizar a ponte.
+
+O daemon registra o DeepSeek Harness somente depois que `dsh --profile multica --probe` for bem-sucedido. Seu diagnóstico `/health` distingue perfil ausente, reparo manual de perfil confirmado, incompatibilidade de protocolo e sondagem indisponível. Falhas de inicialização incluem a versão da CLI detectada, a localização do manifesto e saída de diagnóstico sanitizada quando disponível.
+
+</Accordion>
+<Accordion title="Devin CLI" id="devin-cli">
+
+O Devin executa localmente por meio de `devin acp`, não em VMs do Devin na nuvem. Execute `devin auth login` primeiro. O Multica verifica a versão do binário, não `agentInfo.version` do ACP (que pode ser `0.0.0-dev`).
+
+</Accordion>
+<Accordion title="MiniMax Code" id="minimax-code">
+
+Instale uma versão suportada do Node.js (`>=22.19 <23` ou `>=24 <27`) e execute `npm install --global @minimax-ai/code@latest`. Uma instalação global do npm coloca `mcode` no caminho global de binários do npm; se `command -v mcode` ou `Get-Command mcode` não o encontrar, adicione esse caminho ao `PATH`. Em seguida, execute `mcode login`. O seletor de modelos lista os modelos e os níveis de esforço de raciocínio que a CLI local do MCode informa, e o Multica aplica a escolha à sessão. Esse seletor foi verificado na 0.7.4; uma CLI que não informa nenhum deixa a lista vazia, e o registro do runtime continua exigindo apenas a 0.1.2.
+
+</Accordion>
+<Accordion title="Muse Code" id="muse-code">
+
+O Muse Code exige a versão 1.4.10 ou posterior. Siga o [guia oficial de instalação e login](https://dev.meta.ai/docs/muse-code) e confirme se `muse` está no `PATH`. O Multica descobre seus modelos via MSP e oferece suporte à continuação de sessões.
+
+</Accordion>
+<Accordion title="QwenPaw" id="qwenpaw">
+
+Escolha o provedor e o modelo na configuração própria do QwenPaw. O Multica não pode sobrescrever um modelo do QwenPaw em tempo de execução.
+
+</Accordion>
+<Accordion title="Reasonix" id="reasonix">
+
+Execute `reasonix setup` e configure um provedor e modelo padrão antes de iniciar o daemon.
+
+</Accordion>
+<Accordion title="Qoder CLI / Qoder CN CLI" id="qoder">
+
+Se o aplicativo desktop do Qoder funcionar mas uma execução local do Multica reportar erro de autenticação, teste o mesmo modelo com a Qoder CLI no host do daemon, usando o usuário do sistema operacional que executa o daemon. Encontrar o executável confirma apenas que o daemon consegue localizá-lo. A CLI inicia com o ambiente do daemon e quaisquer variáveis de ambiente configuradas para o agente. Credenciais disponíveis apenas para o aplicativo desktop do Qoder podem estar ausentes. Se a CLI também falhar, conclua o login da CLI ou a configuração do provedor antes de tentar novamente a execução no Multica.
+
+Um teste bem-sucedido no terminal pode estar usando credenciais carregadas pelo seu shell que o daemon nunca recebe. Se o seu provedor exigir uma chave ou token em uma variável de ambiente, defina-a no ambiente de inicialização do daemon e reinicie o daemon. Para credenciais de privilégio limitado, você também pode usar a aba **Ambiente** do agente. O Multica armazena os valores adicionados ali [no banco de dados do servidor](/agents-create#environment-variables-and-credentials) (criptografados em repouso quando a criptografia KMS está configurada; em texto simples por padrão em instâncias self-hosted).
+
+</Accordion>
+</Accordions>
+
+</Step>
+<Step>
+
+## Confirme que o daemon encontra o comando [#3-confirm-the-daemon-can-find-the-command]
+
+Substitua `<command>` por um comando da tabela, como `claude`, `codex` ou `cursor-agent`. O primeiro comando imprime o caminho do executável.
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+No macOS, Linux ou WSL:
+
+```bash
+command -v <command>
+<command> --version
+```
+
+</Tab>
+<Tab value="Windows">
+
+No Windows PowerShell:
+
+```powershell
+Get-Command <command>
+<command> --version
+```
+
+</Tab>
+</Tabs>
+
+Se o terminal encontra a ferramenta mas o Desktop ou o daemon em segundo plano não, geralmente os dois estão usando valores diferentes de `PATH`. Reinicie o aplicativo ou defina um caminho absoluto usando a variável de ambiente `MULTICA_<PROVIDER>_PATH` correspondente; a configuração completa está em [Variáveis de ambiente](/environment-variables#daemon-configuration).
+
+</Step>
+<Step>
+
+## Detecte novamente e confirme que o runtime está online [#4-re-detect-and-confirm-the-runtime-is-online]
+
+<Tabs items={["CLI", "Desktop"]}>
+<Tab value="CLI">
+
+Inicie o daemon:
+
+```bash
+multica daemon start
+```
+
+Se o daemon já estiver em execução, reinicie-o após instalar uma nova ferramenta:
+
+```bash
+multica daemon restart
+```
+
+</Tab>
+<Tab value="Desktop">
+
+Feche e reabra o Multica Desktop.
+
+</Tab>
+</Tabs>
+
+Em seguida, abra a página **Runtimes** do Multica. A ferramenta aparece sob o computador de destino e mostra o status online. Agora você já pode selecionar esse runtime ao criar ou editar um agente.
+
+<Callout type="warning">
+O daemon precisa detectar pelo menos uma CLI nativa compatível antes de iniciar. Perfis de runtime personalizados sincronizam depois que o daemon sobe, portanto não podem ser a única condição de inicialização em uma máquina vazia. Há uma exceção: quando o daemon acabou de iniciar a instalação do próprio perfil de runtime DSH (`MULTICA_DSH_PROFILE_BUNDLE`), ele inicia sem runtimes e registra o DeepSeek Harness assim que a instalação termina. Sem isso, um host cuja única ferramenta seja um DSH precisando do perfil nunca conseguiria concluir a instalação — o daemon encerraria antes de terminar e derrubaria o processo junto.
+</Callout>
+
+</Step>
+</Steps>
+
+## Nenhuma ferramenta detectada
+
+Verifique nesta ordem:
+
+1. Execute a própria ferramenta em um terminal para confirmar que a instalação e o login foram concluídos.
+2. Verifique o nome real do comando e o caminho com `command -v` ou `Get-Command`.
+3. Execute `multica daemon logs -f` e procure erros de versão, caminho ou autenticação.
+4. Reinicie o daemon para que ele leia novamente o ambiente atual.
+5. Volte à página **Runtimes** e confirme que o computador e a ferramenta estão online.
+
+Se a ferramenta aparecer como online mas as execuções ainda falharem, abra o registro de execução da tarefa para ver o erro exato retornado pela CLI ou continue em [Solução de problemas](/troubleshooting).
+
+## Próximos passos
+
+- [Criar e configurar um agente](/agents-create) — selecione o runtime que você acabou de conectar.
+- [Daemon e runtimes](/daemon-runtimes) — status online, concorrência e runtimes personalizados.
+- [Comparativo de ferramentas de código com IA](/providers) — compare o que cada ferramenta consegue fazer no Multica.
+
+O ZCode Desktop no macOS é descoberto a partir do bundle do aplicativo e requer Node.js. No Linux, o daemon descobre o ZCode Desktop via `zcode` no PATH ou `/opt/ZCode/zcode` e executa a CLI integrada dele sem abrir uma janela desktop. Nenhuma instalação separada de Node.js nem configuração manual de ambiente é necessária no Linux. Habilite uma conexão de API funcional no aplicativo desktop. As escolhas de modelo e raciocínio são fornecidas pelo próprio ZCode; veja [o comparativo de runtimes](/providers#zcode).

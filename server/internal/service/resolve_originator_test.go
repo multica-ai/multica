@@ -72,9 +72,12 @@ func TestBuildRuntimeMCPOverlaySkipsBuilderWhenComposioFlagDisabled(t *testing.T
 	userBytes[15] = 1
 	var agentBytes [16]byte
 	agentBytes[15] = 2
-	got := svc.buildRuntimeMCPOverlay(context.Background(), pgtype.UUID{Bytes: userBytes, Valid: true}, db.Agent{
+	got, err := svc.buildRuntimeMCPOverlay(context.Background(), pgtype.UUID{Bytes: userBytes, Valid: true}, db.Agent{
 		ID: pgtype.UUID{Bytes: agentBytes, Valid: true},
 	})
+	if err != nil {
+		t.Fatalf("buildRuntimeMCPOverlay: %v", err)
+	}
 	if builder.calls != 0 {
 		t.Fatalf("BuildTaskOverlay calls = %d, want 0", builder.calls)
 	}
