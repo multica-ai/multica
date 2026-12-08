@@ -15,7 +15,7 @@ import (
 
 var chatCmd = &cobra.Command{
 	Use:   "chat",
-	Short: "Work with the current chat conversation",
+	Short: "Manage chat sessions and messages or search the current conversation",
 }
 
 var chatHistoryCmd = &cobra.Command{
@@ -83,6 +83,7 @@ func init() {
 	chatSearchCmd.Flags().Bool("exclude-checkins", false, "Exclude automated check-in briefs from search results")
 	chatSearchCmd.Flags().String("output", "json", "Output format: table or json")
 
+	chatCmd.AddCommand(newChatSessionCommand(), newChatMessageCommand())
 	chatCmd.AddCommand(chatHistoryCmd)
 	chatCmd.AddCommand(chatSearchCmd)
 	chatCmd.AddCommand(chatThreadCmd)

@@ -275,9 +275,31 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 在終端裡以成員身份建立時需要 `--agent-id`；AI 代理在自己的執行中建立時預設喚醒它自己。
 
+## 管理聊天會話 [#chat-sessions]
+
+使用 `multica chat session` 和 `multica chat message` 管理目前工作區內自己與 AI 代理的聊天，結果以 JSON 傳回。讀取更早的訊息時，將上一頁的 `next_cursor` 物件以 JSON 格式傳給 `--before`。重試傳送時，請使用相同的訊息內容及相同的 `--idempotency-key` UUID。伺服器會檢查會話擁有權和 AI 代理存取權限。
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+歸檔後會話會變為唯讀。使用 `session list --archived` 尋找，再用 `session unarchive` 還原。歸檔會結束聊天喚醒並中斷外部頻道綁定。若要永久刪除已歸檔的會話，先用 `session delete <session-id> --dry-run` 預覽，移除 `--dry-run` 後執行並確認。可用 `--yes` 跳過確認。刪除會移除聊天訊息並取消尚未結束的執行。
+
+傳入多個 ID 時，命令會先檢查整批會話，跳過已置頂、有待處理或執行中任務、目前或曾經綁定頻道、存在有效喚醒的會話。無法確認保護資訊時，整批不寫入。`--dry-run` 僅在本機預覽 ID。
+
+結果為依輸入順序去除重複 ID 的 JSON 陣列，每項包含 `session`、`error` 或 `skipped` 和 `reason`。單項出錯後會繼續處理。出錯或跳過受保護的會話時，結束代碼為非零。`already_archived` 視為成功。只傳一個 ID 時仍直接歸檔。
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
+
 ## 搜尋目前的對話 [#chat-history]
 
-AI 代理只能在聊天執行期間讀取目前的對話，包括 Multica 內的私人聊天。`chat history` 列出最近的訊息。在 Slack 中，它會列出頂層訊息，用 `chat thread [id]` 即可展開一個討論串。
+在聊天執行期間，AI 代理可用這些命令讀取目前的對話，包括 Multica 內的私人聊天。`chat history` 列出最近的訊息。在 Slack 中，它會列出頂層訊息，用 `chat thread [id]` 即可展開一個討論串。
 
 ```bash
 multica chat search "release checklist" --limit 5
@@ -491,7 +513,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 讀取儲存的檢視，列出檢視裡的任務 |
 | `doc` | 搜尋、讀取和編輯知識庫中的文件和資料夾；在文件討論裡回覆；查看和還原歷史版本 |
 | `agent`、`skill`、`squad` | 管理 AI 代理、skill 和小隊 |
-| `chat` | [搜尋目前的對話](#chat-history) |
+| `chat` | [管理聊天會話](#chat-sessions) · [搜尋目前的對話](#chat-history) |
 | `autopilot` | 管理自動化、觸發器和執行歷史 |
 | `workspace` | 建立、檢視、切換工作區和邀請成員 |
 | `repo` | 管理工作區倉庫，並把倉庫檢出到本機 |
@@ -650,6 +672,9 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `chat` | `history` | 讀取目前對話的最新訊息 | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 讀取目前 Slack 頻道中的討論串 | `--limit`、`--before` |
 | | `search <query>` | [搜尋目前對話中已儲存的訊息](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `session list/get/create` | 列出、檢視或建立自己的聊天會話 | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | 歸檔、還原或永久刪除會話 | `--dry-run`, `--yes` |
+| | `message list/send` | 分頁讀取或傳送訊息 | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |
