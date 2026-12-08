@@ -44,7 +44,12 @@
     "image_copied": "Image copiée",
     "copy_image_failed": "Impossible de copier l'image",
     "canvas_label": "Zone d'image. Faites glisser pour déplacer, faites défiler pour zoomer, double-cliquez pour basculer en taille réelle.",
-    "unavailable": "Cette image n'est plus disponible et a été ignorée."
+    "unavailable": "Cette image n'est plus disponible et a été ignorée.",
+    "resize_left": "Redimensionner l’image depuis le bord gauche",
+    "resize_right": "Redimensionner l’image depuis le bord droit",
+    "caption_placeholder": "Ajouter une légende...",
+    "caption_label": "Légende de l’image",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Zoom avant",
@@ -133,7 +138,12 @@
     "html_preview": "Aperçu HTML",
     "close_preview": "Fermer",
     "copy_code": "Copier le code",
-    "fullscreen": "Plein écran"
+    "fullscreen": "Plein écran",
+    "plain_text": "Texte brut",
+    "select_language": "Choisir le langage",
+    "search_language": "Rechercher un langage...",
+    "no_matching_language": "Aucun langage trouvé",
+    "live_preview": "Aperçu"
   },
   "dynamic_block": {
     "preview": "Aperçu",
@@ -261,7 +271,9 @@
       "table": "Tableau",
       "divider": "Séparateur",
       "image": "Image",
-      "file": "Fichier"
+      "file": "Fichier",
+      "callout": "Encadré",
+      "toggle": "Section dépliable"
     }
   },
   "block_handle": {
@@ -274,5 +286,19 @@
   "plain_text": {
     "notice": "Trop long pour être mis en forme, affiché en texte brut.",
     "download": "Télécharger en .txt"
+  },
+  "callout": {
+    "change_tone": "Changer le style de l’encadré",
+    "tones": {
+      "note": "Note",
+      "important": "Important",
+      "tip": "Astuce",
+      "warning": "Attention",
+      "caution": "Avertissement"
+    }
+  },
+  "toggle": {
+    "expand": "Déplier la section",
+    "collapse": "Replier la section"
   }
 }
