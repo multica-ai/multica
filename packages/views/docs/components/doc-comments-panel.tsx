@@ -241,9 +241,9 @@ function ReplySummary({ replies }: { replies: DocComment[] }) {
   ].slice(0, 3);
   return (
     <div className="mt-2 flex items-center gap-1.5 pl-7 text-caption text-muted-foreground">
-      <span className="flex -space-x-1">
+      <span className="flex shrink-0 items-center -space-x-1">
         {authors.map((c) => (
-          <span key={`${c.authorType}:${c.authorId}`} className="rounded-full ring-2 ring-card">
+          <span key={`${c.authorType}:${c.authorId}`} className="inline-flex rounded-full ring-2 ring-card">
             <ActorAvatar actorType={c.authorType} actorId={c.authorId} size="xs" />
           </span>
         ))}
