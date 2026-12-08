@@ -74,6 +74,8 @@ import type {
   UpdateAgentRequest,
   AgentEnvResponse,
   UpdateAgentEnvRequest,
+  BatchUpdateAgentEnvRequest,
+  BatchUpdateAgentEnvResponse,
   AgentTask,
   ReassignTaskResponse,
   AgentActivityBucket,
@@ -475,6 +477,8 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  BatchUpdateAgentEnvResponseSchema,
+  UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
   CreateWorkspaceAutopilotAddonCheckoutResponseSchema,
   WorkspaceAutopilotAddonCheckoutSchema,
@@ -2604,6 +2608,21 @@ export class ApiClient {
     return this.fetch(`/api/agents/${id}/env`, {
       method: "PUT",
       body: JSON.stringify(data),
+    });
+  }
+
+  /**
+   * Sets or removes the same env keys on many agents (MUL-7653). The server
+   * merges per agent, skips agents the caller cannot manage, and never
+   * returns values; `dry_run` reports the outcome without writing.
+   */
+  async batchUpdateAgentEnv(data: BatchUpdateAgentEnvRequest): Promise<BatchUpdateAgentEnvResponse> {
+    const raw = await this.fetch<unknown>("/api/agents/env/batch", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, BatchUpdateAgentEnvResponseSchema, UNCONFIRMED_BATCH_AGENT_ENV, {
+      endpoint: "POST /api/agents/env/batch",
     });
   }
 
