@@ -24,8 +24,7 @@
       "title": "Sin resultados",
       "with_query": "Ninguna skill coincide con \"{{query}}\"{{filterSuffix}}.",
       "with_query_filter_suffix": " en este filtro",
-      "filter_only": "Ninguna skill coincide con este filtro.",
-      "try_different": " Prueba con otra búsqueda."
+      "filter_only": "Ninguna skill coincide con este filtro."
     },
     "list_error": {
       "title": "No se han podido cargar las skills",

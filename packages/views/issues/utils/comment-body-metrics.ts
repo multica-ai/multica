@@ -1,13 +1,20 @@
 /**
  * Thresholds and pure text metrics for long comment auto-folding & reader mode.
  *
- * The 200px hysteresis band between trigger (640px) and clamp (440px) ensures
- * a medium comment (~500px) is never truncated just to hide two trailing lines.
+ * Auto-folding uses a wide hysteresis band (trigger 1200px → clamp 600px on
+ * desktop; 880px → 480px on mobile) so ordinary multi-paragraph replies and
+ * single-screenshot comments are never cut short, while genuinely long reports
+ * still leave roughly a full viewport of readable opening context when folded.
+ *
+ * Reading mode stays available at a lower threshold (`COMMENT_READER_TRIGGER_*`)
+ * regardless of whether auto-folding is enabled.
  */
-export const COMMENT_FOLD_TRIGGER_PX = 640;
-export const COMMENT_FOLD_HEIGHT_PX = 440;
-export const COMMENT_FOLD_TRIGGER_MOBILE_PX = 560;
-export const COMMENT_FOLD_HEIGHT_MOBILE_PX = 380;
+export const COMMENT_READER_TRIGGER_PX = 640;
+export const COMMENT_READER_TRIGGER_MOBILE_PX = 560;
+export const COMMENT_FOLD_TRIGGER_PX = 1200;
+export const COMMENT_FOLD_HEIGHT_PX = 600;
+export const COMMENT_FOLD_TRIGGER_MOBILE_PX = 880;
+export const COMMENT_FOLD_HEIGHT_MOBILE_PX = 480;
 
 /** Minimum estimated unit count before showing an approximate length hint. */
 export const MIN_DISPLAY_COUNT = 200;
@@ -35,12 +42,12 @@ const WORD_RE = /[A-Za-z0-9]+(?:['’_-][A-Za-z0-9]+)*/g;
 export function looksLikeLongComment(markdown: string): boolean {
   const trimmed = markdown.trim();
   if (!trimmed) return false;
-  if (trimmed.length > 1200) return true;
+  if (trimmed.length > 2400) return true;
   let newlines = 0;
   for (let i = 0; i < trimmed.length; i++) {
     if (trimmed.charCodeAt(i) === 10) {
       newlines++;
-      if (newlines > 22) return true;
+      if (newlines > 42) return true;
     }
   }
   return false;

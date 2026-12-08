@@ -1881,6 +1881,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [timelineView.groups],
   );
 
+  // Latest visible comment across the issue — exempt from auto-folding so
+  // opening an issue always shows the newest reply without an extra click.
+  const latestCommentId = useMemo(() => {
+    let latest: TimelineEntry | null = null;
+    for (const e of displayTimeline) {
+      if (e.type !== "comment" || isDeletedComment(e)) continue;
+      if (!latest || e.created_at >= latest.created_at) {
+        latest = e;
+      }
+    }
+    return latest?.id ?? null;
+  }, [displayTimeline]);
+
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
   // back to scrolling the root thread into view. Without this, an inbox
@@ -3621,16 +3634,20 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The wrapper `id="comment-..."` is the deep-link target — equivalent to
   // a native `<a href="#comment-...">` anchor. A run that left no comment is
   // addressed by its task id, which the sidebar's unread link lands on.
+  const threadContainsComment = (rootId: string, replies: readonly TimelineEntry[], targetId: string | null | undefined) =>
+    !!targetId && (targetId === rootId || replies.some((r) => r.id === targetId));
+
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
     if (item.kind === "run") {
       const reply = item.entry;
+      const runReplies = reply ? (timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES) : EMPTY_REPLIES;
       return <div className="pb-3" id={`comment-${item.id}`}>
         {reply?.resolved_at && !expandedResolved.has(reply.id) ? <ResolvedThreadBar
-          entry={reply} replies={timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES}
+          entry={reply} replies={runReplies}
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
           highlightedId={highlightedId}
           commentProps={reply ? {
-            issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES,
+            issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3640,6 +3657,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
             highlightedCommentId: highlightedId,
+            latestCommentId: threadContainsComment(reply.id, runReplies, latestCommentId) ? latestCommentId ?? undefined : undefined,
+            deepLinkTargetId: threadContainsComment(reply.id, runReplies, highlightTargetId) ? highlightTargetId : undefined,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
@@ -3658,6 +3677,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     if (item.kind === "comment") {
       const isResolved = !!item.entry.resolved_at;
+      const cardReplies = timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES;
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
           <CommentCard
@@ -3666,7 +3686,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
-            replies={timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES}
+            replies={cardReplies}
             currentUserId={user?.id}
             canModerate={canModerateComments}
             onReply={submitReply}
@@ -3684,6 +3704,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             expandedResolvedIds={expandedResolved}
             onResolvedExpandChange={toggleResolvedExpand}
             highlightedCommentId={highlightedId}
+            latestCommentId={threadContainsComment(item.id, cardReplies, latestCommentId) ? latestCommentId ?? undefined : undefined}
+            deepLinkTargetId={threadContainsComment(item.id, cardReplies, highlightTargetId) ? highlightTargetId : undefined}
           />
         </ResolvedToggleReveal>
       );

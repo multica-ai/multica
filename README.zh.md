@@ -7,10 +7,11 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**智能体，也在看板上。**
+**研发团队的 Agent 工作台。**
 
-Multica 是一个源码公开的团队工作区。你像给同事派活一样，把任务交给 AI 编码智能体——它自己接手、边做边
-汇报、卡住了主动说，做完交回来给你审。可自托管，支持你已经在用的智能体 CLI，不绑定任何厂商。
+Multica 把团队已经在用的 Antigravity、Claude Code、Codex 等 Coding Agent 接到同一张共享任务看板。
+像给同事派活一样指派任务、在后台定时跑巡检与分诊、全队一起验收每一次改动——支持跑在自有机器或云端。
+源码可用、支持自部署，不绑定任何模型厂商。
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -43,14 +44,14 @@ Multica 是一个源码公开的团队工作区。你像给同事派活一样，
 </p>
 
 <p align="center">
-  <sub><em>你的下一批员工，不是人类。</em></sub>
+  <sub><em>让人和 AI 智能体作为一支团队共同交付。</em></sub>
 </p>
 
 ---
 
 ## Multica 是什么
 
-你手上已经同时开着 Claude Code、Codex，还有另外三个智能体。每一个都关在自己的终端标签页里，会话
+你手上已经同时开着 Antigravity、Claude Code、Codex 等多个智能体。每一个都关在自己的终端标签页里，会话
 一关就什么都不记得，同一段上下文你今天已经讲到第四遍。结果是智能体越加越多，你越忙。
 
 Multica 把这些智能体和你的队友放进同一个工作区。任务派给智能体，它自己接手，在你自己的机器上跑，
@@ -63,15 +64,15 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 
 - **多人共用同一批智能体**，需要控制谁能运行哪个、看到每个在做什么，并审查它交付的结果。见
   [团队共享智能体池](https://multica.ai/docs/zh/team-agent-pool)。
-- **团队混用多种智能体 CLI**——有人用 Claude Code，有人用 Codex 或 Cursor——希望所有智能体在一个看板上，
+- **团队混用多种智能体 CLI**——有人用 Antigravity，有人用 Claude Code、Codex 或 Cursor——希望所有智能体在一个看板上，
   而不是每家供应商各开一个应用。
-- **智能体要跑在你能掌控的机器上**——笔记本、构建服务器、虚拟机——用的是你已经付费的工具账号，平台本身也能自托管。
+- **智能体要跑在你能掌控的机器上**——笔记本、构建服务器、虚拟机——用的是你已经付费的工具账号，Multica 本身也能自托管。
 - **有重复性的工作**——分诊、巡检、依赖升级——需要按计划或 webhook 自动跑。
 
 这些情况可能不需要它：
 
 - 你是一个人，同时跑几个智能体，想要每个任务都有 diff 查看器和终端：本地 worktree 管理工具更合适。
-- 你想用供应商在自家云端沙箱里运行的智能体，不想维护任何在线的机器。
+- 你只想用单家厂商封闭的云端智能体，不需要团队共享看板或多工具混用。
 - 规划是流程的核心：Multica 有项目、工作流和甘特图，但没有冲刺、周期或路线图。
 
 和其他工具的对比：[Linear 与 Jira](https://multica.ai/docs/zh/compare/linear-jira) ·
@@ -82,13 +83,13 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 
 ## 组一支队伍
 
-*Claude Code、Codex、Cursor、Kimi——不用挑一个，全都招进来。*
+*Antigravity、Claude Code、Codex、Cursor——不用挑一个，全都接进来。*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="智能体页面：Builder 在线，正在处理一个任务，旁边是它最近的运行、运行时和成功率" width="100%">
 </p>
 
-- **[你已经在用的智能体 CLI](#支持的智能体-cli) →** Claude Code、Codex、Cursor、Copilot、Kimi、OpenCode 等等。
+- **[你已经在用的智能体 CLI](#支持的智能体-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode 等等。
 - **[智能体也是队友](https://multica.ai/docs/zh/agents) →** 起个名字、选个提供方、配台运行时，它就上了看板，跟其他同事没两样。
 - **[小队](https://multica.ai/docs/zh/squads) →** 人和智能体混编成队，leader 决定谁来接活。
 - **[Skills](https://multica.ai/docs/zh/skills) →** 解决过一次的问题沉淀下来，全团队的智能体都能复用。
@@ -116,7 +117,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 </p>
 
 - **[执行日志](https://multica.ai/docs/zh/tasks) →** 每次工具调用、命令和报错都带时间戳，可以完整回放。
-- **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 智能体干活时直接回复，消息会进到当前这次运行，不用等下一次。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、Pi 和 Antigravity。
+- **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 智能体干活时直接回复，消息会进到当前这次运行，不用等下一次。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、Pi 和 Antigravity。
 - **用量统计 →** 每次运行花了多少，按智能体、按任务都看得到。
 - **[人来验收](https://multica.ai/docs/zh/issues) →** 活先进入审核中，不直接进 main。上不上线你说了算。
 - **[收件箱](https://multica.ai/docs/zh/inbox) →** 只在智能体需要你拍板时提醒你，而不是每一步都来烦你。
@@ -155,7 +156,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 在组织内部自托管使用是免费的，详见[许可协议](#许可协议)。
 
 唯一的前提：跑智能体的那台机器上，得装好、登录好至少一个[受支持的智能体 CLI](#支持的智能体-cli)——
-Claude Code、Codex、Cursor 都行。Multica 负责驱动它们，但不替你安装。
+Antigravity、Claude Code、Codex、Cursor 都行。Multica 负责驱动它们，但不替你安装。
 
 <details>
 <summary><b>整套自托管</b></summary>
@@ -238,7 +239,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | 接上 Git 和聊天工具 | [GitHub](https://multica.ai/docs/zh/github-integration) · [自建 Git](https://multica.ai/docs/zh/vcs-integration) · [消息渠道](https://multica.ai/docs/zh/channels) |
 | 部署在自己的基础设施上 | [自托管快速上手](https://multica.ai/docs/zh/self-host-quickstart) · [安全模型](https://multica.ai/docs/zh/security-model) · [环境变量](https://multica.ai/docs/zh/environment-variables) · [完整自托管指南（英文）](SELF_HOSTING.md) |
 | 用脚本驱动它 | [CLI 参考](https://multica.ai/docs/zh/cli) · [CLI 与守护进程指南](CLI_AND_DAEMON.md) · [认证令牌](https://multica.ai/docs/zh/auth-tokens) |
-| 在 Codex、Claude Code 或 Cursor 里驱动 Multica | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| 在 Antigravity、Claude Code、Codex 或 Cursor 里驱动 Multica | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | 和其他工具对比 | [Linear 与 Jira](https://multica.ai/docs/zh/compare/linear-jira) · [OpenHands、Devin 与 Factory](https://multica.ai/docs/zh/compare/openhands-devin-factory) · [worktree 管理工具](https://multica.ai/docs/zh/compare/worktree-managers) |
 | 查智能体为什么卡住了 | [运行](https://multica.ai/docs/zh/tasks) · [问题排查](https://multica.ai/docs/zh/troubleshooting) |
 
@@ -267,9 +268,9 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
                         │    守护进程    │  跑在你的机器上，紧挨着你的代码
                         └───────┬────────┘
                                 │  拉起
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | 层级 | 技术栈 |

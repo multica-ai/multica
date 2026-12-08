@@ -76,19 +76,6 @@ export function dropSessionFromList(
   });
 }
 
-export function flipSessionUnread(
-  qc: QueryClient,
-  wsId: string | null,
-  sessionId: string,
-  hasUnread: boolean,
-) {
-  qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
-    old?.map((s) =>
-      s.id === sessionId ? { ...s, has_unread: hasUnread } : s,
-    ),
-  );
-}
-
 // Messages cache (ChatMessage[] keyed by sessionId)
 
 /**

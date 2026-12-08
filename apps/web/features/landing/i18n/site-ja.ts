@@ -5,18 +5,18 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   demo: jaDemoCopy,
   meta: {
     home: {
-      title: "Multica — 人とエージェントのチームのためのプロジェクト管理",
+      title: "Multica — コーディングエージェントのためのチームワークスペース",
       description:
-        "コーディングエージェントを本当のチームメイトにする、ソース公開のプラットフォーム。仕事を割り当て、進み具合を追い、スキルを積み上げる。",
-      ogTitle: "Multica — 人とエージェントのチームのためのプロジェクト管理",
-      ogDescription: "人とエージェントのチームを、ひとつの場所で管理。",
+        "コーディングエージェントのためのチームワークスペース。Antigravity、Claude Code、Codex などを 1 つの共有ボードにつなぎ、定期的な開発作業とレビューをチームで進めます。",
+      ogTitle: "Multica — コーディングエージェントのためのチームワークスペース",
+      ogDescription: "チームと使い慣れたコーディングエージェントのための共有ボード。クラウドでもセルフホストでも。",
     },
     about: {
       title: "会社概要",
       description:
-        "Multica（Multiplexed Information and Computing Agent）について。人とエージェントのチームのための、ソース公開のプロジェクト管理プラットフォームです。",
+        "Multica（Multiplexed Information and Computing Agent）について。ソース公開の、コーディングエージェントのためのチームワークスペースです。",
       ogTitle: "Multica について",
-      ogDescription: "Multica が生まれた経緯と、人とエージェントのチームのためのプロジェクト管理をつくる理由。",
+      ogDescription: "Multica が生まれた経緯と、コーディングエージェントのためのチームワークスペースをつくる理由。",
     },
     changelog: {
       title: "変更履歴",
@@ -26,7 +26,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     contactSales: {
       title: "営業に問い合わせる",
-      description: "人とエージェントが協働するワークフローを社内に導入する方法を、Multica チームにご相談ください。",
+      description: "開発チームとコーディングエージェントをひとつのワークスペースにまとめる導入について、Multica チームにご相談ください。",
       ogTitle: "営業に問い合わせる — Multica",
       ogDescription: "チームについて教えてください。3 営業日以内にご返信します。",
     },
@@ -79,7 +79,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       dashboard: "ダッシュボード",
     },
     footer: {
-      tagline: "人とエージェントのチームのためのワークスペース。",
+      tagline: "コーディングエージェントのためのチームワークスペース。",
       navigation: "フッター",
       language: "言語",
       copyright: "© {year} Multica. All rights reserved.",
@@ -99,9 +99,8 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
   },
   home: {
     hero: {
-      headlinePrefix: "",
-      headlineSuffix: " を、チームの一員に。",
-      lead: "チームとエージェントがひとつのワークスペースで働きます。仕事を割り当て、進み具合を追い、結果をレビュー。主導権はいつもあなたにあります。",
+      headline: "コーディングエージェントのためのチームワークスペース。",
+      lead: "Antigravity、Claude Code、Codex などを 1 つの共有ボードに接続。バグ修正、PR レビュー、定期チェックをバックグラウンドで実行し、すべての結果をチームでレビューします。",
       download: "ダウンロード",
       downloadFor: "{os} 版をダウンロード",
       alsoFor: "ほかのバージョン: {platforms}",
@@ -114,27 +113,27 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           description:
             "ワークフローで動く Multica のプロジェクトボード。タスクが仕様、実装、コードレビュー、承認、リリース済みと進み、計画エージェント、コーディングエージェント、レビューエージェント、チームメンバーへ順に引き継がれます",
         },
-        launch: {
-          label: "コンテンツを公開",
-          short: "公開",
-          description:
-            "ワークフローで動くマーケティングチームのプロジェクトボード。告知記事が企画、リサーチ、下書き、編集、公開済みと進み、リサーチエージェント、ライティングエージェント、編集者へ順に引き継がれます",
-        },
         triage: {
-          label: "フィードバックを仕分け",
-          short: "仕分け",
+          label: "バグの仕分けと修正",
+          short: "バグ修正",
           description:
-            "ワークフローで動くサポートチームのプロジェクトボード。オートパイロットがユーザーの報告を受付に登録し、タスクが再現、修正、返信、解決済みと進み、トリアージエージェント、QA エージェント、コーディングエージェントへ順に引き継がれます",
+            "ワークフローで動くバグ対応ボード。オートパイロットが報告を受付に登録し、タスクが再現、修正、返信、解決済みと進み、トリアージエージェント、QA エージェント、コーディングエージェントへ順に引き継がれます",
+        },
+        checks: {
+          label: "夜間チェック",
+          short: "定期チェック",
+          description:
+            "オートパイロットで動く定期チェックボード。夜間に検出された不具合が調査、修正、レビュー、マージ済みへと進み、朝にチームメンバーが PR を承認します",
         },
       },
     },
     logoWall: { title: "これらの企業や大学の人たちが Multica を利用中" },
     features: {
-      title: "人とエージェントのチームのために",
+      title: "コーディングエージェントで開発するチームのために",
       items: {
         runtimes: {
           title: "自分のマシンでも、クラウドでも",
-          body: "コマンドひとつでノート PC やサーバーをつなぐと、Multica がインストール済みのコーディングエージェントを見つけます。マネージドなクラウドサンドボックスで動かすこともできます。",
+          body: "コマンドひとつでノート PC やサーバーをつなぐと、Antigravity、Claude Code、Codex などのツールを自動検出。マネージドなクラウドサンドボックスでも動かせます。",
           alt: "ランタイムのページ。2 台のマシンと Multica Cloud、それぞれで見つかったコーディングツールが並んでいる",
         },
         workflows: {
@@ -148,8 +147,8 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
           alt: "チームのチャットチャンネル。Mia がエクスポートの失敗について Backend Agent にメンションし、エージェントが作成して対応中の Multica タスクへのリンク付きで返信している",
         },
         autopilots: {
-          title: "オートパイロットがスケジュールどおりに実行",
-          body: "アップグレード、トリアージ、レポートが自動でタスクになり、エージェントに届きます。毎時でも、毎週月曜でも。",
+          title: "オートパイロットがバックグラウンドで定期チェック",
+          body: "エラーの仕分け、不安定なテスト、依存関係の更新をスケジュールどおりに実行。ノート PC を閉じている間も進み、朝にチームでレビューできます。",
           alt: "オートパイロットの一覧。5 つの定期ジョブと、それぞれのエージェントと次回の実行時刻",
         },
         skills: {

@@ -1,47 +1,82 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18n";
 import { CollapsibleCommentBody } from "./collapsible-comment-body";
-import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentComposerStore } from "@multica/core/issues/stores";
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => false,
 }));
 
-const LONG_CJK_CONTENT = "## 结论\n\n" + "这是一段用于测试长评论自动折叠的中文报告正文。".repeat(80);
+const LONG_CJK_CONTENT = "## 结论\n\n" + "这是一段用于测试长评论自动折叠的中文报告正文。".repeat(140);
 const SHORT_CONTENT = "Short reply with no fold.";
 
 function mockScrollHeight(height: number) {
   return vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(height);
 }
 
+beforeEach(() => {
+  useCommentComposerStore.setState({ autoFoldLongComments: false });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   useCommentBodyFoldStore.getState().reset();
+  useCommentComposerStore.setState({ autoFoldLongComments: false });
 });
 
 describe("CollapsibleCommentBody", () => {
-  it("does not collapse comments at or below the 640px trigger", () => {
-    mockScrollHeight(520);
+  it("stays expanded by default when auto-fold preference is off, while keeping reading mode eligible", () => {
+    mockScrollHeight(1600);
     const onOverflowChange = vi.fn();
+    const onReaderEligibleChange = vi.fn();
+
     const { container } = renderWithI18n(
       <CollapsibleCommentBody
-        commentId="c-short"
+        commentId="c-pref-off"
+        content={LONG_CJK_CONTENT}
+        onOpenReader={vi.fn()}
+        onOverflowChange={onOverflowChange}
+        onReaderEligibleChange={onReaderEligibleChange}
+      >
+        <div>Long content</div>
+      </CollapsibleCommentBody>,
+    );
+
+    expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show all/i })).toBeNull();
+    expect(onOverflowChange).toHaveBeenLastCalledWith(true);
+    expect(onReaderEligibleChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("does not collapse comments at or below the 1200px trigger even when auto-fold is enabled", () => {
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(960);
+    const onOverflowChange = vi.fn();
+    const onReaderEligibleChange = vi.fn();
+
+    const { container } = renderWithI18n(
+      <CollapsibleCommentBody
+        commentId="c-medium"
         content={SHORT_CONTENT}
         onOpenReader={vi.fn()}
         onOverflowChange={onOverflowChange}
+        onReaderEligibleChange={onReaderEligibleChange}
       >
-        <div>{SHORT_CONTENT}</div>
+        <div>Medium content</div>
       </CollapsibleCommentBody>,
     );
 
     expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: /Show all/i })).toBeNull();
     expect(onOverflowChange).toHaveBeenLastCalledWith(false);
+    // Still tall enough (> 640px) to offer Reading mode in the header
+    expect(onReaderEligibleChange).toHaveBeenLastCalledWith(true);
   });
 
-  it("folds comments taller than 640px, expands on click, and collapses back", () => {
-    mockScrollHeight(1200);
+  it("folds comments taller than 1200px down to 600px when enabled, expands on click, and collapses back", () => {
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(1600);
     const onOpenReader = vi.fn();
     const onOverflowChange = vi.fn();
 
@@ -57,7 +92,9 @@ describe("CollapsibleCommentBody", () => {
     );
 
     expect(onOverflowChange).toHaveBeenLastCalledWith(true);
-    expect(container.querySelector('[data-comment-body-collapsed="c-long"]')).not.toBeNull();
+    const clamped = container.querySelector<HTMLElement>('[data-comment-body-collapsed="c-long"]');
+    expect(clamped).not.toBeNull();
+    expect(clamped?.style.maxHeight).toBe("600px");
 
     // Reading mode button in fold pill works directly
     fireEvent.click(screen.getByRole("button", { name: "Reading mode" }));
@@ -73,8 +110,39 @@ describe("CollapsibleCommentBody", () => {
     expect(useCommentBodyFoldStore.getState().manuallyCollapsedIds.has("c-long")).toBe(true);
   });
 
+  it("exempts focus comments (latest, deep-link, pinned) unless manually collapsed", () => {
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(1800);
+
+    const { container, rerender } = renderWithI18n(
+      <CollapsibleCommentBody
+        commentId="c-latest"
+        content={LONG_CJK_CONTENT}
+        exemptFromAutoFold
+      >
+        <div>Latest long comment</div>
+      </CollapsibleCommentBody>,
+    );
+
+    expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
+
+    // User can still manually fold it back via sticky header
+    useCommentBodyFoldStore.getState().collapse("c-latest");
+    rerender(
+      <CollapsibleCommentBody
+        commentId="c-latest"
+        content={LONG_CJK_CONTENT}
+        exemptFromAutoFold
+      >
+        <div>Latest long comment</div>
+      </CollapsibleCommentBody>,
+    );
+    expect(container.querySelector('[data-comment-body-collapsed="c-latest"]')).not.toBeNull();
+  });
+
   it("exempts comments with active draft annotations unless manually collapsed, and honors store expand()", () => {
-    mockScrollHeight(1200);
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(1600);
 
     const { container, rerender } = renderWithI18n(
       <CollapsibleCommentBody
@@ -110,7 +178,8 @@ describe("CollapsibleCommentBody", () => {
   });
 
   it("clears maxHeight immediately when expanded with { instant: true } so scroll targets are never clipped", () => {
-    mockScrollHeight(1400);
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(1800);
 
     const { container, rerender } = renderWithI18n(
       <CollapsibleCommentBody commentId="c-instant" content={LONG_CJK_CONTENT}>
@@ -119,7 +188,7 @@ describe("CollapsibleCommentBody", () => {
     );
 
     const clamped = container.querySelector<HTMLElement>('[data-comment-body-collapsed="c-instant"]');
-    expect(clamped?.style.maxHeight).toBe("440px");
+    expect(clamped?.style.maxHeight).toBe("600px");
 
     useCommentBodyFoldStore.getState().expand("c-instant", { instant: true });
     rerender(
