@@ -1289,15 +1289,20 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
 		}
 		defer vResp.Body.Close()
-		if vResp.StatusCode != http.StatusOK {
+		// A configured registry that cannot list a version's files is read
+		// from its ZIP archive below; only ClawHub itself treats a failed
+		// listing as an upstream failure.
+		if vResp.StatusCode == http.StatusOK {
+			var vDetail clawhubVersionDetailResponse
+			if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err == nil {
+				for _, f := range vDetail.Version.Files {
+					filePaths = append(filePaths, f.Path)
+				}
+			} else if !customRegistry {
+				return nil, fmt.Errorf("failed to parse ClawHub version response")
+			}
+		} else if !customRegistry {
 			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
-		}
-		var vDetail clawhubVersionDetailResponse
-		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
-			return nil, fmt.Errorf("failed to parse ClawHub version response")
-		}
-		for _, f := range vDetail.Version.Files {
-			filePaths = append(filePaths, f.Path)
 		}
 	}
 

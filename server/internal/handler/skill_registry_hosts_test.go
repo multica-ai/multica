@@ -28,6 +28,11 @@ func registryFixture(t *testing.T, zipMode string) (*httptest.Server, *int) {
 				http.Error(w, "unsupported", http.StatusUnauthorized)
 				return
 			}
+			if zipMode == "badlisting" {
+				// Decodes the first entry, then fails on the second.
+				w.Write([]byte(`{"version":{"files":[{"path":"SKILL.md"},"notes.txt"]}}`))
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]any{"version": map[string]any{"files": []map[string]string{{"path": "SKILL.md"}, {"path": "notes.txt"}}}})
 		case r.URL.Path == "/custom/api/skills/example--skill/file":
 			if zipMode == "file" {
@@ -88,7 +93,7 @@ func TestRegistryWebURLSlug(t *testing.T) {
 }
 
 func TestRegistryHostImportAndRefresh(t *testing.T) {
-	for _, mode := range []string{"files", "listing", "file", "file501"} {
+	for _, mode := range []string{"files", "listing", "badlisting", "file", "file501"} {
 		t.Run(mode, func(t *testing.T) {
 			srv, calls := registryFixture(t, mode)
 			defer srv.Close()
