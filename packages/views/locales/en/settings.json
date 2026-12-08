@@ -958,7 +958,7 @@
         "to_delete_title": "Deleted with your account",
         "to_delete_hint": "You're the only member of these workspaces.",
         "to_leave_title": "Workspaces you'll leave",
-        "to_leave_hint": "What you wrote there stays, shown as \"Deleted user\".",
+        "to_leave_hint": "What you wrote there stays, but no longer shows your name as the author.",
         "private_data": "Your private chats, personal authorizations and tokens are deleted.",
         "sign_out": "You're signed out on every device.",
         "continue": "Continue",

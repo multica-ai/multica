@@ -958,7 +958,7 @@
         "to_delete_title": "Se eliminan con tu cuenta",
         "to_delete_hint": "Eres el único miembro de estos espacios de trabajo.",
         "to_leave_title": "Espacios de trabajo que abandonarás",
-        "to_leave_hint": "Lo que escribiste en ellos se conserva y aparece como \"Usuario eliminado\".",
+        "to_leave_hint": "Lo que escribiste en ellos se conserva, pero tu nombre ya no aparece como autor.",
         "private_data": "Se eliminan tus chats privados, autorizaciones personales y tokens.",
         "sign_out": "Se cerrará tu sesión en todos los dispositivos.",
         "continue": "Continuar",

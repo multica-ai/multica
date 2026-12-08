@@ -958,7 +958,7 @@
         "to_delete_title": "Supprimés avec votre compte",
         "to_delete_hint": "Vous êtes le seul membre de ces espaces de travail.",
         "to_leave_title": "Espaces de travail que vous quittez",
-        "to_leave_hint": "Ce que vous y avez écrit reste, attribué à \"Utilisateur supprimé\".",
+        "to_leave_hint": "Ce que vous y avez écrit reste, mais votre nom n'apparaît plus comme auteur.",
         "private_data": "Vos discussions privées, autorisations personnelles et jetons sont supprimés.",
         "sign_out": "Vous êtes déconnecté sur tous vos appareils.",
         "continue": "Continuer",
