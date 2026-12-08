@@ -125,6 +125,26 @@ const copy = {
       { label: "05 Retour", detail: "Journaux en direct, commentaires, statut et PR reviennent sur la tâche." },
     ],
   },
+  "pt-BR": {
+    kicker: "FRONTEIRA DE EXECUÇÃO",
+    title: "Como uma execução trafega entre o Multica e seu computador",
+    leftZone: "MULTICA · REGISTRA E COORDENA",
+    rightZone: "SEU COMPUTADOR · EXECUTA LOCALMENTE",
+    nodes: {
+      issue: { tag: "01", title: "Tarefa e config. do agente", sub: "Descrição, conversa, skills, modelo" },
+      queue: { tag: "02", title: "Execução na fila", sub: "Aguardando o runtime vinculado" },
+      daemon: { tag: "03", title: "Daemon assume a execução", sub: "Prepara o diretório e sincroniza skills" },
+      tool: { tag: "04", title: "Ferramenta de código com IA", sub: "Lê arquivos e executa comandos locais" },
+      writeback: "05 · Progresso, comentários e PRs retornam",
+    },
+    steps: [
+      { label: "01 Contexto", detail: "A tarefa guarda o prompt e a discussão; o Multica combina tudo com as instruções, skills e o modelo do agente." },
+      { label: "02 Fila", detail: "O acionamento cria uma execução na fila do Multica, vinculada ao runtime configurado para o agente." },
+      { label: "03 Coleta", detail: "O daemon online no seu computador assume a execução e prepara o ambiente de trabalho local." },
+      { label: "04 Execução", detail: "Sua ferramenta de código com IA local (Claude Code, Codex etc.) edita arquivos e roda testes usando suas credenciais locais." },
+      { label: "05 Retorno", detail: "Logs ao vivo, comentários, atualizações de status e PRs vinculados retornam para a tarefa original." },
+    ],
+  },
 };
 
 export function RunPathDemo() {

@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Issue } from "../types";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { issueKeys } from "./queries";
 import {
   onIssueLabelsChanged,
@@ -264,14 +265,9 @@ describe("auxiliary revision — sibling caches under a shared key prefix", () =
       issueKeys.tableFacets("ws-1", { query, facets: [{ kind: "status" }] }),
       { query_fingerprint: "sha256:facets", total: 1, facets: [] },
     );
-    // The assignee-grouped caches share the `my` prefix with the bucketed
-    // ones but carry no `byStatus`.
-    qc.setQueryData(issueKeys.myAssigneeGroups("ws-1", "assigned", {}), {
-      groups: [],
-    });
   }
 
-  it("skips them instead of throwing, and still invalidates stale row pages", () => {
+  it("skips them instead of throwing, and still invalidates stale row pages", async () => {
     const qc = new QueryClient();
     seedSiblingCaches(qc);
     qc.setQueryData(rowPageKey, {
@@ -287,16 +283,12 @@ describe("auxiliary revision — sibling caches under a shared key prefix", () =
     expect(() =>
       onIssueAuxiliaryRevision(qc, "ws-1", "issue-1", 3),
     ).not.toThrow();
+    await flushCoalescedRefresh(qc, "ws-1");
 
     expect(qc.getQueryState(rowPageKey)?.isInvalidated).toBe(true);
     expect(
       qc.getQueryState(
         issueKeys.tableGroups("ws-1", query, { kind: "status" }),
-      )?.isInvalidated,
-    ).toBe(false);
-    expect(
-      qc.getQueryState(
-        issueKeys.myAssigneeGroups("ws-1", "assigned", {}),
       )?.isInvalidated,
     ).toBe(false);
   });

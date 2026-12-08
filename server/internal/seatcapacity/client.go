@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 )
 
 const (
@@ -30,8 +32,10 @@ const (
 var ErrInvalidConfig = errors.New("seat capacity: invalid configuration")
 
 type Config struct {
-	BaseURL    string
-	HTTPClient *http.Client
+	BaseURL string
+	// ServiceToken authenticates every capacity request to Cloud.
+	ServiceToken string
+	HTTPClient   *http.Client
 }
 
 type Capacity struct {
@@ -112,8 +116,9 @@ func (u *unavailableExecutor) GetOperation(context.Context, uuid.UUID, uuid.UUID
 }
 
 type Client struct {
-	baseURL    *url.URL
-	httpClient *http.Client
+	baseURL      *url.URL
+	serviceToken string
+	httpClient   *http.Client
 }
 
 var _ Executor = (*Client)(nil)
@@ -138,8 +143,9 @@ func New(cfg Config) (Executor, error) {
 	// Internal Cloud calls must not follow a redirect to another origin.
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		baseURL:    baseURL,
-		httpClient: httpClient,
+		baseURL:      baseURL,
+		serviceToken: strings.TrimSpace(cfg.ServiceToken),
+		httpClient:   httpClient,
 	}, nil
 }
 
@@ -204,6 +210,7 @@ func (c *Client) do(ctx context.Context, method string, workspaceID uuid.UUID, s
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	cloudclient.SetServiceAuth(req.Header, c.serviceToken)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return Decision{}, fmt.Errorf("seat capacity request failed: %w", err)

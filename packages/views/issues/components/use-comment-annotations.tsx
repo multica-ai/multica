@@ -18,7 +18,7 @@ import type { ContentEditorRef } from "../../editor/content-editor";
 type CapturedSelection = NonNullable<ReturnType<typeof captureCommentSelection>>;
 type SourceAnchor = { id: string; range: Range; root: HTMLElement };
 
-export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, editable = false, markerZIndex }: {
+export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, onRevealCollapsed, editable = false, markerZIndex }: {
   issueId?: string;
   draftKey: CommentDraftKey;
   sources: { id: string; name: string; revision?: number }[];
@@ -27,6 +27,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   /** Editable descriptions use their existing toolbar to call addSelection. */
   editable?: boolean;
   onOpen?: () => void;
+  /** Called before scrolling to an annotation inside a folded comment body. */
+  onRevealCollapsed?: (sourceCommentId: string) => void;
   /** Markers must stack above a floating host such as the chat window. */
   markerZIndex?: number;
 }) {
@@ -81,6 +83,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   sourcesRef.current = sources;
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
+  const onRevealCollapsedRef = useRef(onRevealCollapsed);
+  onRevealCollapsedRef.current = onRevealCollapsed;
   const onAddedRef = useRef(onAdded);
   onAddedRef.current = onAdded;
   const anchorKey = annotations.map((a) => a.id).join(",");
@@ -260,15 +264,26 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const root = cardRef.current && annotation && findAnnotationSource(cardRef.current, annotation.sourceCommentId);
     const range = root && annotation && annotationRange(root, annotation, editable);
     if (!root || !range || !annotation) return false;
-    if (scrollToSource) {
-      const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-      element?.scrollIntoView({ block: "center", behavior: "instant" });
+    const openTarget = () => {
+      if (scrollToSource) {
+        const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+        element?.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+      onOpenRef.current?.();
+      dismissedRef.current = false;
+      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+      pendingFocusId.current = id;
+      setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    };
+    // If the quote lives inside a folded long comment body, expand that body
+    // first so we never scroll into an overflow-hidden clipped region.
+    const collapsedBody = root.closest<HTMLElement>("[data-comment-body-collapsed]");
+    if (collapsedBody && onRevealCollapsedRef.current) {
+      onRevealCollapsedRef.current(annotation.sourceCommentId);
+      requestAnimationFrame(openTarget);
+      return true;
     }
-    onOpenRef.current?.();
-    dismissedRef.current = false;
-    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-    pendingFocusId.current = id;
-    setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    openTarget();
     return true;
   };
 
@@ -376,6 +391,7 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     editAnnotation,
     addSelection,
     activeSourceCommentId: editing?.sourceCommentId ?? pendingSourceCommentId,
+    hasActiveOverlay: !!selection || !!editing,
     composer: editing ? { pending: editing, render: renderComposer } : undefined,
     captureProps: {
       "data-annotation-thread": draftKey,

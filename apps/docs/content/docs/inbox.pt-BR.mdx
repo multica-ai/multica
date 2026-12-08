@@ -1,0 +1,183 @@
+---
+title: Caixa de entrada e assinaturas
+description: Um único lugar para atribuições, menções, comentários e falhas de agentes que precisam do seu acompanhamento.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { InboxDemo } from "@/components/demos/inbox-demo";
+
+A caixa de entrada reúne a atividade de trabalho que diz respeito a você e sinaliza onde houve alguma mudança que exige sua atenção. Ela não é um histórico completo de atividades; a história completa continua na tarefa correspondente.
+
+## Onde encontrar
+
+A caixa de entrada é uma seção do painel **Trabalho**, abaixo de Fixados e acima de Visualizações e Projetos; sem itens fixados, ela é a primeira seção. Seu cabeçalho traz três abas: **Caixa de entrada**, **Adiadas** e **Arquivadas**. Somente a aba aberta exibe o nome; as outras duas aparecem como ícones, com o nome exibido ao passar o mouse. Clique novamente na aba aberta para recolher a seção. A contagem de não lidas aparece ao lado de **Caixa de entrada** e como um selo em **Trabalho** na barra lateral de navegação; clique com o botão direito em **Trabalho** para acessar **Marcar tudo como lido**.
+
+A aba **Caixa de entrada** lista uma linha por tarefa, da mais recente para a mais antiga, tanto lidas quanto não lidas. Cada linha mostra o status, o título e o horário da tarefa; um ponto indica que não foi lida. Desative **Linhas compactas** nas configurações de exibição para adicionar quem fez o quê em uma segunda linha. Passe o mouse sobre uma linha para ver um cartão com o título completo, o comentário e as ações **Abrir**, **Marcar como lida** (ou **Marcar como não lida** quando já estiver lida), **Adiar** e **Arquivar**. Clique com o botão direito em uma linha para acessar **Abrir em nova aba**, **Marcar como lida** / **Marcar como não lida**, **Arquivar** (ou **Desarquivar** na aba Arquivadas), **Cancelar assinatura e arquivar** e **Excluir**.
+
+No celular, o painel Trabalho fica na gaveta lateral. A seção Caixa de entrada termina com **Todas as notificações**, que abre a página Caixa de entrada com sua própria lista, as mesmas três abas e filtros.
+
+## O que chega à caixa de entrada
+
+Entre as notificações mais comuns estão:
+
+- uma tarefa é atribuída a você ou deixa de ser atribuída a você;
+- uma tarefa que você acompanha recebe um novo comentário ou tem responsável, prioridade ou datas alterados (em tarefas de outras pessoas, apenas atualizações importantes por padrão; veja abaixo);
+- uma tarefa que você acompanha muda de status, caso você tenha ativado **Mudanças de status**, que vem desativada por padrão;
+- alguém faz uma @-menção a você na descrição ou em um comentário de tarefa;
+- uma tarefa ou comentário criado por você recebe uma reação;
+- a execução de um agente falha em uma tarefa que você acompanha;
+- uma tarefa é criada em um projeto que você acompanha;
+- todos os [bloqueios](/issues#relations) de uma tarefa atribuída a você terminam (**Tarefas aguardadas concluídas**);
+- [criar uma tarefa com agente](/issues#create-with-agent) é concluído ou falha;
+- uma automação que você acompanha cria uma nova tarefa ou é pausada após falhas consecutivas.
+
+Suas próprias ações não notificam você. Várias notificações na mesma tarefa são agrupadas em uma única linha; abra a linha para ver as mudanças recentes da tarefa.
+
+## Origens de assinatura automática
+
+Estes participantes passam a acompanhar uma tarefa automaticamente:
+
+- quem criou a tarefa;
+- um novo responsável;
+- qualquer pessoa que comentar;
+- qualquer pessoa recém-@-mencionada na descrição da tarefa;
+- assinantes pré-configurados em uma automação.
+
+Alterar o responsável não remove assinaturas existentes. Você pode acompanhar ou deixar de acompanhar a qualquer momento na página da tarefa; depois de deixar de acompanhar, atualizações comuns param de chegar à sua caixa de entrada, mas @-menções diretas continuam notificando você individualmente.
+
+<Callout type="info">
+Com **Mudanças de status** ativado, a mudança de status de uma subtarefa também notifica quem acompanha a tarefa pai. Comentários, alterações de prioridade e mudanças de data de subtarefas não sobem para a tarefa pai.
+</Callout>
+
+## Tarefas de outras pessoas
+
+Em uma tarefa atribuída a outra pessoa ou ao agente dela, uma assinatura adquirida ao criar, comentar ou ser mencionado traz apenas atualizações importantes por padrão: @-menções, respostas em tópicos dos quais você participou e, com **Mudanças de status** ativado, status que pedem ação humana, como `in_review` (Em revisão), `blocked` (Bloqueado) ou `done` (Concluído). Comentários rotineiros e outras mudanças ficam apenas na tarefa. Tarefas que você passou a acompanhar manualmente, tarefas acompanhadas via projeto e tarefas atribuídas a você ou aos seus agentes continuam entregando todos os tipos de notificação que você tiver ativado.
+
+A página da tarefa identifica esse tipo de assinatura como **Apenas atualizações importantes**. O menu dela oferece **Receber toda a atividade**, o que transforma a assinatura em explícita para aquela tarefa; depois disso não há como voltar para apenas atualizações importantes naquela tarefa, apenas cancelar a assinatura. **Alterar o padrão** abre **Configurações → Notificações**, onde **Tarefas de outras pessoas**, no topo de **Tarefas que você acompanha**, muda todas essas tarefas para **Toda a atividade**.
+
+## Agentes e a caixa de entrada
+
+As notificações da caixa de entrada pertencem aos membros do espaço de trabalho. Um agente só pode ler e alterar as notificações do proprietário do runtime quando o servidor verifica que esse proprietário é a pessoa na origem que disparou a execução. Essa identidade acompanha cadeias de delegação entre agentes. A regra vale para todas as ações da caixa de entrada: listas ativa, arquivada e adiada, contagens de não lidas e qualquer alteração. Execuções disparadas por outra pessoa ou sem um humano verificável são recusadas. A contagem de não lidas vista por um agente cobre apenas o espaço de trabalho ao qual a execução pertence, nunca outros espaços de trabalho do proprietário. Apenas pessoas podem excluir notificações. O servidor registra cada mudança feita por um agente, informando o agente, a execução e a pessoa em nome de quem agiu.
+
+@-mencionar um agente em um comentário, atribuir uma tarefa a ele ou disparar uma automação cria uma execução diretamente; nenhuma notificação é deixada para o agente. `@all` notifica apenas membros.
+
+## Gerenciar pela CLI
+
+Use seu login existente da CLI para ler e lidar com suas notificações. Listar nunca marca nada como lido:
+
+```sh
+multica inbox count
+multica inbox list --unread --since 1d --output json
+multica inbox list --issue MUL-123
+multica inbox list --archived     # ou --snoozed
+```
+
+Cada linha mostra o ID da notificação, a chave da tarefa, o tipo, quem a originou, o título e um resumo curto do comentário ou alteração. `--unread`, `--issue` (chave da tarefa ou UUID), `--since` (horário RFC 3339 ou duração como `2h`, `1d`, `1w`), `--project` e `--type` filtram a lista. `--archived` percorre todo o arquivo página por página, para que uma tarefa arquivada há muito tempo ainda possa ser encontrada e restaurada. `--project` aceita um UUID completo ou um prefixo único de ID, incluindo o ID curto de `multica project list`; se não houver correspondência ou o prefixo for ambíguo, ocorre erro. A tabela também exibe os IDs de tarefa, comentário e projeto e trunca o resumo; `--output json` traz o resumo completo.
+
+Trate as notificações pelos IDs exibidos na lista:
+
+```sh
+multica inbox read <id>...                      # unread <id>... desfaz
+multica inbox read --issue MUL-123              # todas as notificações de uma tarefa
+multica inbox archive <id>...                   # unarchive <id>... restaura
+multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... encerra
+```
+
+Assim como no app, marcar como lida, arquivar ou adiar uma notificação de uma tarefa se aplica à tarefa inteira, enquanto marcar como não lida altera apenas aquela notificação. Uma falha em um ID não interrompe os demais; o comando informa quais falharam e sai com código diferente de zero.
+
+As ações em lote correspondem ao menu da caixa de entrada: `multica inbox read --all` e `multica inbox archive` com `--all`, `--read` (tarefas cuja notificação mais recente já foi lida) ou `--completed` (tarefas em status `done` ou `closed`). Elas exigem `--yes` ou confirmação digitada quando executadas manualmente, e deixam tarefas adiadas intactas — exceto `--completed`: assim como no app, ele também arquiva uma tarefa concluída ou fechada mesmo adiada, encerrando o adiamento. Cada alteração informa quantas notificações realmente mudaram, incluindo tarefas inteiras; uma já naquele estado conta como 0. `--output json` retorna a mesma contagem com o resultado para cada ID. Não é possível excluir notificações pela CLI.
+
+Uma execução autorizada de agente usa a credencial da tarefa para tudo isso; ela nunca recorre ao login de uma pessoa.
+
+## Lidar com notificações [#handle-notifications]
+
+Clique em uma linha para abrir a notificação na página Caixa de entrada, diretamente no comentário a que ela se refere. Toda notificação abre lá, incluindo aquelas sem tarefa associada, como pausas de automação e resultados de criação rápida. A linha permanece destacada enquanto está aberta, e clicar nela novamente leva você de volta àquele ponto. Abri-la marca a notificação como lida, e a linha continua na lista. No cabeçalho da tarefa, **Abrir página da tarefa** (↗) abre a tarefa em sua própria página, sem as ações da caixa de entrada; no celular, o botão à esquerda do cabeçalho abre a gaveta para passar a outra notificação, e voltar retorna à lista de onde você a abriu.
+
+<InboxDemo />
+
+Um grupo de ações flutua acima da caixa de comentários, centralizado na tarefa. Ele oferece o que normalmente resolve a notificação — primeiro as ações da própria tarefa, depois as da notificação, cada uma com seu atalho ao lado:
+
+- **Status**, **Responsável** e **Ações rápidas** alteram a tarefa em si, da mesma forma que suas propriedades. **Ações rápidas** aparece quando o espaço de trabalho tiver alguma configurada.
+- **Adiar** (`H`) tira a tarefa da sua caixa de entrada até um horário escolhido por você e abre a próxima. Consulte [Adiar uma tarefa](#snooze-an-issue) abaixo.
+- **Arquivar** (`E`), o botão preenchido, arquiva a notificação e abre a próxima. Arquivar não modifica nem exclui a tarefa. Para concluir a tarefa, altere o status dela; por padrão isso também arquiva a notificação (veja [Quando uma notificação sai da caixa de entrada](#when-a-notification-leaves-the-inbox)).
+- **⋯**, sempre por último, guarda as ações menos frequentes:
+  - **Marcar como não lida / Marcar como lida** (`U`) alterna o estado de leitura da notificação aberta sem fechá-la.
+  - **Cancelar assinatura e arquivar** (`⇧E`) aparece em tarefas que não são suas: não atribuídas a você nem a um agente seu. Ela cancela sua assinatura da tarefa, arquiva a notificação e abre a próxima. Atualizações comuns param de chegar à sua caixa de entrada, mas @-menções continuam chegando. Em uma tarefa com subtarefas, o menu exibe duas escolhas — apenas esta tarefa ou esta tarefa e todas as subtarefas — e `⇧E` abre esse menu. Para apenas esta tarefa, a confirmação oferece **Desfazer**, que restaura a assinatura como estava. Sair também das subtarefas não pode ser desfeito ali; volte a acompanhar na página da tarefa. A mesma ação está disponível no cartão ao passar o mouse e no menu de clique com o botão direito da linha.
+
+Quando a janela fica estreita, os atalhos cedem espaço primeiro e depois os nomes; passe o mouse sobre um botão para ver ambos.
+
+A próxima notificação é a linha seguinte que a seção lista com os filtros atuais, permitindo avançar pela caixa de entrada sem voltar à lista. Pressione `J` e `K` para passar para a notificação seguinte ou anterior na aba atual sem arquivar.
+
+Para ocultar essa barra flutuante neste dispositivo, desative **Barra de ações** em **Configurações → Preferências → Caixa de entrada** (ativada por padrão). Quando desativada, o status e o responsável da tarefa vão para o cabeçalho e os atalhos da caixa de entrada (`E`, `H`, `⇧E`, `U`, `Z`) continuam funcionando.
+
+**Filtrar**, no menu ⋯ da seção nas abas **Caixa de entrada** e **Arquivadas**, filtra a lista por tipo de notificação, data de recebimento e remetente, ou por status e prioridade da tarefa. Enquanto houver filtros ativos, um botão de filtro com a contagem aparece no cabeçalho da seção e permite reabri-los; **Limpar filtros** limpa tudo.
+
+Na aba **Caixa de entrada**, o menu ⋯ da seção concentra as ações em lote:
+
+- **Marcar tudo como lido**;
+- **Arquivar todas as lidas**;
+- **Arquivar concluídas**, para tarefas na categoria `done` (Concluído) ou `closed` (Fechado);
+- **Arquivar tudo** (pede confirmação antes de arquivar todas as notificações ativas; tarefas adiadas permanecem intactas).
+
+A aba **Arquivadas** lista as notificações arquivadas. Mais registros são carregados conforme você rola, e os filtros se aplicam ao arquivo inteiro, incluindo registros ainda não carregados. Notificações arquivadas preservam seu estado de leitura, portanto **Mover de volta para a Caixa de entrada**, na linha ou na barra sobre uma notificação aberta (ou `E`), traz o item de volta exatamente como você o deixou.
+
+## Adiar uma tarefa [#snooze-an-issue]
+
+Adiar remove uma tarefa da sua caixa de entrada até um horário escolhido por você e a traz de volta ao topo, como não lida. Adie pelo botão **Adiar** na barra sobre a tarefa (ou pressione `H`), pelo botão ao lado de Arquivar ao passar o mouse sobre uma linha ou pelo cartão de pré-visualização da linha. Escolha **1 hora**, **3 horas**, **1 dia**, **3 dias** ou **1 semana**, ou **Escolher data e hora…** para qualquer momento em até um ano. Períodos de um dia ou mais mantêm o horário atual, exceto quando escolhidos entre 22:00 e 6:00, caso em que retornam às 9:00. A confirmação permite desfazer (`Z`); desfazer uma mudança de horário restaura o anterior.
+
+Enquanto uma tarefa estiver adiada:
+
+- novas notificações sobre ela aguardam junto com ela e não entram na contagem de não lidas. Quando ela volta, a linha mostra **Adiamento encerrado** e quantas atualizações chegaram nesse intervalo;
+- ela volta antes do prazo se alguém mencionar você pelo nome, se a tarefa for atribuída a você, se uma execução falhar, se todas as subtarefas terminarem ou se todos os bloqueios terminarem. Menções `@all` não a despertam;
+- **Marcar tudo como lido** e as ações de arquivar tudo a deixam intacta. Arquivá-la encerra o adiamento, assim como concluir a tarefa por conta própria enquanto **Arquivar tarefas que você tratar** considerar conclusão (o que é o padrão);
+- abrir a página própria da tarefa não a marca como lida nem encerra o adiamento. Abra-a pela aba **Adiadas** e a barra sobre ela mostra quando ela volta. Clique nesse horário para trazê-la de volta agora (`H`) ou escolher outro horário.
+
+O adiamento é pessoal: ele afeta apenas a sua própria caixa de entrada. Tudo o que você adiou fica na aba **Adiadas**, onde o botão de cada linha permite trazê-la de volta imediatamente.
+
+Se a aba **Adiadas** não carregar, escolha **Tentar novamente**. Os itens já carregados continuam visíveis se uma atualização falhar.
+
+## Quando uma notificação sai da caixa de entrada [#when-a-notification-leaves-the-inbox]
+
+Ler uma notificação não a remove. Uma linha só sai da caixa de entrada quando:
+
+- você a arquiva, pela linha, pelo cartão ao passar o mouse, pela barra sobre a tarefa ou por uma ação em lote;
+- você adia a tarefa. Nesse caso a saída é temporária: a tarefa volta no horário escolhido ou antes, quando algo precisar de você. Consulte [Adiar uma tarefa](#snooze-an-issue);
+- você trata a própria tarefa, conforme definido em **Arquivar tarefas que você tratar** em **Configurações → Notificações**. O padrão, **Ao concluir ou acionar um agente**, considera mover a tarefa para um status `done` ou `closed` e qualquer ação que efetivamente entregue trabalho a um agente: comentar, executar uma ação rápida ou direcionar uma execução ativa; atribuir um agente ou squad a uma tarefa fora de `backlog`; promover uma tarefa atribuída a agente ou squad para fora de `backlog` (inclusive para `todo`); mover para uma etapa de fluxo de trabalho com agente responsável; reexecutar uma tarefa; ou disparar um despertar manualmente. Organizar uma tarefa sem despertar um agente — como mover uma tarefa sem responsável de `backlog` para `todo`, estacionar uma atribuição de agente em `backlog`, remover o responsável, publicar um comentário `/note`, suprimir gatilhos ou esbarrar em um runtime bloqueado — mantém a notificação na caixa de entrada. **Ao concluir** considera apenas `done` e `closed`, **Nunca** desativa o recurso e **Personalizado** permite escolher ações uma a uma, incluindo responder, avançar status, reatribuir ou alterar prioridade, projeto, datas ou etiquetas (todas desativadas por padrão). Apenas as suas próprias notificações sobre aquela tarefa são arquivadas, lidas ou não. Quando outra pessoa ou um agente faz o mesmo, as notificações continuam na sua caixa de entrada para que você ainda veja a novidade;
+- trata-se de uma notificação **Falha na execução** e a tarefa passa para um status que devolve o trabalho a uma pessoa: `in_review` (Em revisão), um status personalizado na categoria `started`, ou qualquer status na categoria `done` ou `closed`. Isso arquiva as notificações de Falha na execução de todos naquela tarefa, quem quer que a tenha movido, independentemente da configuração acima. `blocked` (Bloqueado) é a exceção: também devolve a tarefa, mas o trabalho continua travado, então ainda vale ler as falhas anteriores.
+- sua caixa de entrada no espaço de trabalho ultrapassa 2.000 notificações. Ela mantém as 2.000 mais recentes e, pouco depois, arquiva as mais antigas, lidas ou não. Uma notificação que volta de um adiamento ou é restaurada do arquivo passa a contar a partir do momento em que voltou. Notificações de tarefas adiadas não entram nessa conta e não são tocadas.
+
+Janelas abertas removem imediatamente uma linha arquivada, exceto a que você está visualizando no momento. Quando a notificação dela sai da caixa de entrada automaticamente (você colocou a tarefa em `done`, acionou um agente nela, outra janela a arquivou ou uma edição a tirou dos filtros da seção), a linha permanece destacada onde estava e a barra sobre a tarefa oferece **Desfazer arquivamento** (`Z`), que traz a notificação de volta. Passe o mouse sobre ela para ver o motivo do arquivamento e o que acontece depois, como *Alterado para Em andamento · Volta à Caixa de entrada em novas atividades*. Quando você aciona um agente, o cabeçalho da tarefa mostra que ele está trabalhando, enquanto a linha lateral atualiza no local até você avançar. Quando uma alteração feita pela barra arquiva a notificação, a barra mantém **Status**, **Responsável** e **Ações rápidas** para o próximo ajuste. **Próxima** (`E`), agora o botão preenchido, abre a linha seguinte. Em uma tarefa que não é sua, **⋯** no final oferece **Cancelar assinatura desta tarefa**, mantendo a notificação onde está; a barra sobre uma tarefa adiada ou aberta pela aba **Arquivadas** também oferece essa opção. A linha sai assim que você avança, e qualquer tarefa em execução continua visível em **Visualizações → Trabalhando**. Quando era a última notificação da caixa de entrada, não há **Próxima**; `E` abre a tela de caixa de entrada zerada.
+
+Quando você mesmo remove a linha aberta — pela barra sobre a tarefa, pela linha, pelo cartão ao passar o mouse ou por uma ação em lote que a inclua — a linha seguinte abre automaticamente. Não restando nada para abrir, a página mostra **Caixa de entrada zerada**. Ela informa o que você acabou de fazer, oferece **Desfazer** (ou `Z`) para reverter e mostra quantas tarefas estão adiadas e quando a próxima retorna. Quando filtros ocultaram o restante da caixa de entrada, ela informa quantas notificações ainda restam e oferece **Limpar filtros e continuar**. Voltar retorna à tarefa. Arquivar e ações em lote confirmam com **Desfazer**, que traz as notificações de volta sem alterar o status da tarefa. Confirmações que oferecem **Desfazer** — para arquivar, adiar e cancelar assinatura — ficam visíveis por 10 segundos e, enquanto uma estiver na tela, `Z` desfaz a última ação.
+
+Uma notificação posterior na tarefa faz com que ela volte a aparecer na caixa de entrada.
+
+**Configurações → Notificações → Saída da caixa de entrada** reúne **Arquivar tarefas que você tratar** (**Nunca**, **Ao concluir**, **Ao concluir ou acionar um agente** ou **Personalizado**) e um link para as notificações arquivadas.
+
+## Exibição e tipos de notificação
+
+O botão de controles deslizantes no cabeçalho da seção Caixa de entrada abre suas configurações de exibição, salvas neste dispositivo:
+
+- **Linhas exibidas**: 5, 10 ou 20; uma linha **Mostrar mais** lista o restante.
+- **Linhas compactas**: uma linha por item, ativada por padrão; desativada, adiciona quem fez o quê em uma segunda linha.
+- **Contagem de não lidas**: o número ao lado do título da seção.
+- **Selo de não lidas em Trabalho**: o indicador em Trabalho na barra lateral de navegação.
+
+Abaixo delas, **Notificar-me sobre** liga ou desliga cada tipo de notificação. São os mesmos interruptores de **Configurações → Notificações**, que os agrupa pela forma como chegam até você:
+
+| Grupo | Tipos |
+|---|---|
+| **Sobre você** | Atribuições, Menções, Reações |
+| **Tarefas que você acompanha** | Mudanças de status, Comentários, Prioridade e Data de vencimento |
+| **Projetos que você acompanha** | Novas tarefas |
+| **Agentes** | Atividade de agentes (execuções com falha) |
+
+**Mudanças de status** começa desativada; todos os outros tipos começam ativados. Um tipo desativado não cria notificações, e reativá-lo não traz o que você perdeu; as mudanças continuam registradas na tarefa. Alguns tipos, como resultados de criação rápida e pausas de automação, ficam fora desses grupos e são sempre entregues. Notificações do sistema e do navegador controlam apenas banners na área de trabalho e não alteram a caixa de entrada.
+
+Em **Comentários**, **Incluir repasses de squad** abrange os comentários usados pelo líder e pelos agentes de um squad para passar trabalho entre si em uma tarefa atribuída ao squad ou em que o squad foi @-mencionado: o líder @-mencionando um agente ou squad, e os agentes reportando de volta. Ela começa ativada; desative-a para manter apenas comentários destinados a pessoas. Comentários que @-mencionam você ou outra pessoa, respostas de agentes a comentários de pessoas e execuções com falha continuam chegando. O relatório final de um squad também chega: quando a execução do líder após o relatório de um agente termina sem repassar o trabalho nem escrever um comentário, esse relatório é entregue naquele momento. Mudanças de status seguem o interruptor **Mudanças de status**.
+
+## Próximos passos
+
+- [Comentários](/comments) — respostas, menções e tópicos de discussão.
+- [@-mencionar agentes em comentários](/mentioning-agents) — notificações de membros vs. execuções de agentes.
+- [Automações](/autopilots) — configure a criação automática de trabalho e assinantes padrão.

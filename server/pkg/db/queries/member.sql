@@ -59,8 +59,19 @@ JOIN (
 WHERE m.role IN ('owner', 'admin', 'member');
 
 -- name: CreateMember :one
+-- Every way into a workspace ends here. A workspace an account deletion is
+-- about to delete (deletion_pending_at, set under its row lock) takes nobody:
+-- the key-share lock waits for that lock and re-reads the row, so a join
+-- either lands before the deletion counts the members or adds nobody. No row
+-- comes back then.
+WITH target AS (
+    SELECT w.id FROM workspace AS w
+    WHERE w.id = sqlc.arg(workspace_id)
+      AND w.deletion_pending_at IS NULL
+    FOR KEY SHARE
+)
 INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, $3)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role) FROM target
 RETURNING *;
 
 -- name: UpdateMemberRole :one

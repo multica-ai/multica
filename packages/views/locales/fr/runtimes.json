@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtimes",
-    "connect_remote": "Ajouter une machine",
     "scope_mine": "Les miens",
     "scope_all": "Tous",
     "live": "En direct",
-    "live_tooltip": "Mises à jour en temps réel · détection de déconnexion jusqu'à 75 s",
     "filter_all": "Tous",
-    "filter_all_description": "Tous les runtimes de cette vue",
     "empty": {
       "title": "Aucun runtime pour l'instant",
       "hint": "Desktop détecte cet ordinateur automatiquement. Ajoutez d’autres machines ici."
@@ -15,9 +12,7 @@
     "no_matches": {
       "title": "Aucune correspondance",
       "with_query": "Aucun runtime ne correspond à « {{query}} »{{filterSuffix}}.",
-      "with_query_filter_suffix": " dans ce filtre",
-      "no_query": "Aucun runtime ne correspond à ce filtre.",
-      "try_widening": " Essayez d'élargir la portée ou d'effacer les filtres."
+      "with_query_filter_suffix": " dans ce filtre"
     },
     "bootstrapping": {
       "title": "Démarrage du runtime local…",
@@ -32,8 +27,7 @@
       "other_machine": "Autre machine ou serveur",
       "other_machine_hint": "Exécutez deux commandes sur cette machine",
       "cloud_services": "Services cloud",
-      "qoder_manage_hint": "Connecté · gérer la connexion",
-      "cloud_runtime_hint": "Créer un nœud cloud hébergé par Multica"
+      "qoder_manage_hint": "Connecté · gérer la connexion"
     },
     "columns": {
       "name": "Nom",
@@ -60,6 +54,7 @@
       "view_commands": "Voir les commandes",
       "owner_you": "Vous",
       "connect": "Connecter",
+      "runtime_settings": "Paramètres du runtime",
       "not_connected": "Non connecté",
       "provided_by": "Par {{vendor}}",
       "no_matches": "Aucune machine ni aucun service cloud ne correspond"
@@ -85,33 +80,16 @@
       "online": "En ligne",
       "issues": "Anomalies"
     },
-    "section_local": "Local",
-    "section_remote": "Distant",
-    "section_cloud": "Cloud",
     "this_machine": "Cette machine",
-    "local_badge": "Local · cette machine",
-    "pending_custom_runtimes": "Runtimes personnalisés en attente",
     "daemon_title": "Daemon",
-    "busy_count_one": "{{count}} occupé",
-    "busy_count_other": "{{count}} occupés",
-    "no_matches_title": "Aucune machine",
-    "no_matches_hint": "Aucune machine ne correspond à la recherche ou au filtre actuel.",
-    "select_machine": "Sélectionnez une machine pour inspecter ses runtimes.",
-    "select_runtime": "Les runtimes intégrés apparaissent automatiquement. Sélectionnez-en un pour ses paramètres, ou ajoutez une commande personnalisée.",
     "no_runtimes_title": "Aucun runtime enregistré",
     "no_runtimes_hint": "Démarrez ou reconnectez le daemon de cette machine. Ses runtimes CLI installés apparaîtront ici automatiquement.",
     "not_found_title": "Machine introuvable",
     "not_found_hint": "Elle est peut-être hors ligne, supprimée, ou n'est plus accessible.",
     "metrics": {
       "runtimes": "Runtimes",
-      "runtimes_hint_one": "{{count}} en ligne",
-      "runtimes_hint_other": "{{count}} en ligne",
       "health": "Santé",
-      "health_clear": "Aucune anomalie",
-      "health_issues_one": "{{count}} anomalie",
-      "health_issues_other": "{{count}} anomalies",
       "workload": "Charge",
-      "workload_value_idle": "Au repos",
       "workload_idle": "Tous au repos",
       "workload_hint": "{{running}} en cours · {{queued}} en attente",
       "cli": "CLI",
@@ -291,45 +269,6 @@
     "view_runtime": "Voir le runtime",
     "create_agent": "Créer un agent"
   },
-  "cloud_runtime": {
-    "action": "Cloud Runtime",
-    "title": "Cloud Runtime",
-    "description": "Créez un runtime cloud.",
-    "create_title": "Nouveau nœud",
-    "nodes_title": "Nœuds cloud",
-    "refresh": "Actualiser",
-    "nodes_empty": "Aucun nœud cloud",
-    "nodes_failed": "Cloud Runtime indisponible",
-    "nodes_failed_hint": "Impossible de charger les nœuds cloud. Réessayez.",
-    "node_fallback_name": "Nœud cloud",
-    "create": "Créer le nœud",
-    "creating": "Création...",
-    "cancel": "Annuler",
-    "toast_created": "Nœud Cloud Runtime créé",
-    "toast_create_failed": "Échec de la création du nœud Cloud Runtime",
-    "delete": "Supprimer le nœud",
-    "delete_confirm": "Voulez-vous vraiment supprimer ce nœud cloud ? Cette action est irréversible.",
-    "toast_deleted": "Nœud cloud supprimé",
-    "toast_delete_failed": "Échec de la suppression du nœud cloud",
-    "fields": {
-      "name": "Nom",
-      "instance_type": "Type d'instance",
-      "region": "Région",
-      "disk_size": "Taille du disque (Gio)",
-      "image_id": "ID d'image (AMI)",
-      "subnet_id": "ID de sous-réseau",
-      "key_name": "Paire de clés SSH",
-      "bootstrap_pat": "Jeton d'amorçage (PAT)"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "Le type d'instance est obligatoire",
-      "disk_size_invalid": "La taille du disque doit être un entier positif"
-    }
-  },
   "update": {
     "cli_version_label": "Version du CLI :",
     "version_unknown": "inconnue",
@@ -382,13 +321,11 @@
     "col_cost": "Coût · 7 j",
     "col_cli": "CLI",
     "cost_delta_flat": "stable",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Actions de la ligne",
     "edit_action": "Modifier le runtime personnalisé",
     "delete_action": "Supprimer",
     "delete_profile_action": "Supprimer de l'espace de travail",
     "delete_permission_hint": "Seuls le propriétaire du runtime et les administrateurs de l'espace de travail peuvent supprimer ce runtime",
-    "delete_admin_hint": "Seuls le propriétaire du runtime et les administrateurs de l'espace de travail peuvent supprimer un runtime.",
     "badge_builtin": "Intégré",
     "badge_custom": "Personnalisé",
     "badge_registering": "Enregistrement",
@@ -695,10 +632,6 @@
       "remote": {
         "title": "Une autre machine, deux commandes",
         "description": "Installez la CLI sur un serveur ou un autre ordinateur, puis lancez multica setup pour le connecter."
-      },
-      "cloud": {
-        "title": "Ou un nœud cloud",
-        "description": "Pas envie de gérer des machines ? Créez un nœud cloud hébergé par Multica."
       }
     },
     "art": {

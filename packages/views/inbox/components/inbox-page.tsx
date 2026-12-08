@@ -47,6 +47,7 @@ import {
   useInboxFilterStore,
   type InboxAgentFilter,
 } from "@multica/core/inbox/filter-store";
+import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 
 import { IssueDetail, issueHighlightMementoKey, type IssueDetailInboxHost } from "../../issues/components/issue-detail";
 import { IssueInboxBar } from "../../issues/actions/issue-inbox-actions";
@@ -99,7 +100,7 @@ import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
-import { InboxArchivedBar } from "./inbox-bar";
+import { InboxArchivedBar, InboxBarVisibility } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
 import { useTypeLabels } from "./inbox-detail-label";
@@ -486,6 +487,7 @@ export function InboxPage() {
   const archiveBatchWithUndo = useArchiveInboxBatchWithUndo();
   const restoreInbox = useRestoreInbox();
   const keptText = useKeptInboxRowText(wsId);
+  const barVisible = useInboxBarStore((s) => s.visible);
   const { categoryOf } = useIssueStatuses(wsId);
   const markAllReadMutation = useMarkAllInboxRead();
   const archiveAllMutation = useArchiveAllInbox();
@@ -1082,14 +1084,16 @@ export function InboxPage() {
   const keptNotice =
     settledNotice && keptStatus && detailItem && inboxRowKey(detailItem) === settledNotice.key ? (
       <div className="@container/inbox-bar pointer-events-none absolute inset-x-0 bottom-6 z-10 flex justify-center px-6 max-md:above-chat-launcher">
-        <InboxKeptActions
-          label={keptStatus.label}
-          hint={keptStatus.hint}
-          undoLabel={keptStatus.undo}
-          onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
-          next={nextInboxRow(listedItems, settledNotice.key)}
-          onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
-        />
+        <InboxBarVisibility hidden={!barVisible}>
+          <InboxKeptActions
+            label={keptStatus.label}
+            hint={keptStatus.hint}
+            undoLabel={keptStatus.undo}
+            onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
+            next={nextInboxRow(listedItems, settledNotice.key)}
+            onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
+          />
+        </InboxBarVisibility>
       </div>
     ) : null;
 
@@ -1098,15 +1102,19 @@ export function InboxPage() {
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
-    bar: (issueActions) =>
-      isArchivedView && detailItem ? (
-        <InboxArchivedBar
-          onRestore={() => handleUnarchive(detailItem.id)}
-          more={<InboxSettledMoreMenu issueId={issueId} />}
-        />
-      ) : (
-        <IssueInboxBar issueId={issueId} issueActions={issueActions} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
-      ),
+    barHidden: !barVisible,
+    bar: (issueActions) => (
+      <InboxBarVisibility hidden={!barVisible}>
+        {isArchivedView && detailItem ? (
+          <InboxArchivedBar
+            onRestore={() => handleUnarchive(detailItem.id)}
+            more={<InboxSettledMoreMenu issueId={issueId} />}
+          />
+        ) : (
+          <IssueInboxBar issueId={issueId} issueActions={issueActions} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
+        )}
+      </InboxBarVisibility>
+    ),
   });
 
   const detailContent = detailIssueId ? (

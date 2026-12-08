@@ -19,6 +19,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { Virtuoso } from "react-virtuoso";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
@@ -610,21 +611,19 @@ function StatusAccordionItem({
             : ""
         }`}
       >
-        <div className="pl-3 flex items-center">
-          <input
-            type="checkbox"
+        <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
+          <Checkbox
             checked={allSelected}
-            ref={(el) => {
-              if (el) el.indeterminate = someSelected && !allSelected;
-            }}
-            onChange={() => {
+            indeterminate={someSelected && !allSelected}
+            aria-label={t(($) => $.table.select_all)}
+            onCheckedChange={() => {
               if (allSelected) {
                 deselect(issueIds);
               } else {
                 select(issueIds);
               }
             }}
-            className="cursor-pointer accent-primary"
+            className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
           />
         </div>
         <Accordion.Trigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">

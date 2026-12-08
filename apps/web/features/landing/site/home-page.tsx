@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import type { ComponentType, CSSProperties } from "react";
 import Link from "@/features/landing/components/landing-link";
 import { ArrowRight, ArrowUpRight, ChevronRight } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { BorderBeam } from "@multica/ui/components/common/border-beam";
 import { FAQSection } from "../components/faq-section";
 import { anchorId } from "../components/changelog-page-client";
 import {
@@ -28,7 +27,6 @@ import type { HomeDownload } from "../utils/home-download";
 import { CUSTOMER_LOGOS, type CustomerLogo } from "./customer-logos";
 import { AutopilotsVisual, ChatVisual, RuntimesVisual, SkillsVisual, WorkflowVisual } from "./demo/feature-visuals";
 import { HeroDemo } from "./demo/hero-demo";
-import { PROVIDER_MARKS, useStoryLoop } from "./demo/mock-kit";
 import { CtaBand, SitePage } from "./site-page";
 import { SITE_PREVIEW } from "./sitemap";
 
@@ -75,7 +73,7 @@ function Hero({ download }: { download: HomeDownload }) {
             <ArrowRight className="size-3.5 text-site-muted" aria-hidden />
           </Link>
         ) : null}
-        <HeroHeadline />
+        <h1 className="font-site-display text-site-heading text-site-ink text-balance">{copy.headline}</h1>
         <p className="mt-3 max-w-[38rem] text-site-body text-site-muted text-pretty">{copy.lead}</p>
         <div className="mt-6 flex flex-wrap gap-2.5">
           {primary && os ? (
@@ -101,84 +99,6 @@ function Hero({ download }: { download: HomeDownload }) {
       </Container>
     </section>
   );
-}
-
-// Each name must fit the headline's line count on a 375px phone, or the page
-// below jumps as the rotation reaches it — which rules out "DeepSeek Harness".
-const HERO_AGENTS = [
-  "Claude Code",
-  "Codex",
-  "Cursor",
-  "Hermes",
-  "OpenCode",
-  "GitHub Copilot",
-  "Antigravity",
-  "Qwen Code",
-  "Kimi CLI",
-  "Pi",
-] as const;
-const HERO_AGENT_HOLDS = HERO_AGENTS.map(() => 3600);
-
-function HeroHeadline() {
-  const { t, locale } = useLocale();
-  const { headlinePrefix, headlineSuffix } = t.home.hero;
-  const { ref, step } = useStoryLoop(HERO_AGENT_HOLDS, 0);
-  const measures = useRef<(HTMLSpanElement | null)[]>([]);
-  const [widths, setWidths] = useState<number[] | null>(null);
-
-  useEffect(() => {
-    const items = measures.current.filter((el): el is HTMLSpanElement => el !== null);
-    const measure = () => setWidths(items.map((el) => el.getBoundingClientRect().width));
-    const resize = new ResizeObserver(measure);
-    items.forEach((el) => resize.observe(el));
-    return () => resize.disconnect();
-  }, []);
-
-  return (
-    <div ref={ref}>
-      <h1 className="font-site-display text-site-heading text-site-ink">
-        <span className="sr-only">
-          {headlinePrefix}
-          {new Intl.ListFormat(locale, { type: "disjunction" }).format(HERO_AGENTS)}
-          {headlineSuffix}
-        </span>
-        <span aria-hidden className="block text-balance">
-          {headlinePrefix}
-          <span className="relative inline-flex rounded-full bg-brand/5 px-[0.36em] [--border-beam-width:1.5px]">
-            <span
-              className="relative inline-grid overflow-hidden transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{ width: widths?.[step] }}
-            >
-              {HERO_AGENTS.map((name, index) => (
-                <span
-                  key={name}
-                  ref={(el) => {
-                    measures.current[index] = el;
-                  }}
-                  className={cn(
-                    "col-start-1 row-start-1 inline-flex w-max items-center gap-[0.2em] whitespace-nowrap transition-[opacity,filter] ease-out motion-reduce:transition-none",
-                    index === step ? "opacity-100 blur-none delay-150 duration-300" : "opacity-0 blur-[3px] duration-150",
-                    // Until the names are measured the pill sizes to the first one, not the widest.
-                    !widths && index !== step && "absolute top-0 left-0",
-                  )}
-                >
-                  <ProviderMark name={name} />
-                  {name}
-                </span>
-              ))}
-            </span>
-            <BorderBeam />
-          </span>
-          {headlineSuffix}
-        </span>
-      </h1>
-    </div>
-  );
-}
-
-function ProviderMark({ name }: { name: string }) {
-  const Mark = PROVIDER_MARKS.get(name);
-  return Mark ? <Mark className="size-[0.72em] shrink-0" /> : null;
 }
 
 /** Logos share one visual area, so wide wordmarks and square seals read at the same weight. */
@@ -237,9 +157,9 @@ type FeatureId = keyof HomeDict["features"]["items"];
 
 const FEATURES: { id: FeatureId; visual: ComponentType }[] = [
   { id: "runtimes", visual: RuntimesVisual },
-  { id: "workflows", visual: WorkflowVisual },
-  { id: "chat", visual: ChatVisual },
   { id: "autopilots", visual: AutopilotsVisual },
+  { id: "chat", visual: ChatVisual },
+  { id: "workflows", visual: WorkflowVisual },
   { id: "skills", visual: SkillsVisual },
 ];
 
@@ -264,7 +184,7 @@ function Features() {
   );
 }
 
-const POPULAR_AGENTS = ["Claude Code", "Codex", "Cursor", "GitHub Copilot", "OpenCode", "Hermes", "Antigravity", "Qwen Code"];
+const POPULAR_AGENTS = ["Antigravity", "Claude Code", "Codex", "Cursor", "GitHub Copilot", "OpenCode", "Hermes", "Qwen Code"];
 
 function Agents() {
   const agents = POPULAR_AGENTS.map((name) => HERO_PROVIDERS.find((provider) => provider.name === name)!);

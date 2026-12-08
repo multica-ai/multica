@@ -51,6 +51,15 @@ export function InboxBar({ settled = false, children }: { settled?: boolean; chi
 }
 
 /**
+ * A group turned off in Settings stays mounted but unseen and unreachable by
+ * pointer or screen reader: its shortcuts (E, H, ⇧E, Z) still answer, and the
+ * menus they open still rise from where it would be.
+ */
+export function InboxBarVisibility({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  return hidden ? <div className="invisible">{children}</div> : children;
+}
+
+/**
  * The open notification's group: the issue's actions, then the notification's
  * own (`children`), its filled action followed only by `…`.
  */

@@ -35,7 +35,8 @@ import {
   useIsIssuePeeked,
   useIssuePeekLinkProps,
 } from "../surface/peek-context";
-import { useLocale } from "../../i18n";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
+import { useLocale, useT } from "../../i18n";
 
 export interface ChildProgress {
   done: number;
@@ -75,6 +76,7 @@ function ListRowContent({
   checkboxProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "onPointerDown">;
 }) {
   const locale = useLocale();
+  const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
   const peeked = useIsIssuePeeked(issue.id);
   const cursor = useIsIssueCursor(issue.id);
@@ -136,11 +138,11 @@ function ListRowContent({
               }`}
             />
           )}
-          <input
-            type="checkbox"
+          <Checkbox
             checked={selected}
-            onChange={() => toggle(issue.id)}
-            className={`absolute inset-0 cursor-pointer accent-primary transition-opacity duration-100 motion-reduce:transition-none ${
+            onCheckedChange={() => toggle(issue.id)}
+            aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
+            className={`absolute inset-0 cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
               selected
                 ? "opacity-100"
                 : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
@@ -153,7 +155,7 @@ function ListRowContent({
           className={`flex flex-1 items-center gap-2 min-w-0 ${isDragging ? "pointer-events-none" : ""}`}
           {...peekLinkProps}
         >
-          <span className="min-w-16 shrink-0 text-caption text-issue-row-identifier">
+          <span className="min-w-[10ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier">
             {issue.identifier}
           </span>
           <IssueAgentActivityIndicator issueId={issue.id} />

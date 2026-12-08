@@ -22,10 +22,6 @@ SELECT * FROM (
 ) AS recent
 ORDER BY created_at ASC, id ASC;
 
--- name: GetActivity :one
-SELECT * FROM activity_log
-WHERE id = $1;
-
 -- name: CreateActivity :one
 INSERT INTO activity_log (
     workspace_id, issue_id, actor_type, actor_id, action, details, id

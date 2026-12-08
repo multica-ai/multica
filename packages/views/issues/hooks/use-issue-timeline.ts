@@ -4,7 +4,6 @@ import { useEffect, useRef, useCallback, useMemo } from "react";
 import {
   useQuery,
   useQueryClient,
-  useMutationState,
 } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
@@ -32,8 +31,8 @@ import {
   useUpdateComment,
   useDeleteComment,
   useResolveComment,
+  usePinComment,
   useToggleCommentReaction,
-  type ToggleCommentReactionVars,
 } from "@multica/core/issues/mutations";
 import { commentToTimelineEntry, mergeCommentThread } from "@multica/core/issues/comment-thread";
 import { sortTimelineEntriesAsc } from "@multica/core/issues/timeline-sort";
@@ -43,8 +42,11 @@ import {
 } from "@multica/core/issues/comment-trigger-outcomes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
+import { MAX_PINNED_COMMENTS } from "@multica/core/issues/pinned-comments";
+import { errorCode } from "@multica/core/api";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
 
 type TLCache = TimelineEntry[];
@@ -90,6 +92,41 @@ function applyCommentSnapshot(
   }
 }
 
+function appendTimelineEntry(
+  qc: QueryClient,
+  issueId: string,
+  entry: TimelineEntry,
+) {
+  const queryKey = issueKeys.timeline(issueId);
+  const fetching =
+    typeof qc.isFetching === "function" &&
+    qc.isFetching({ queryKey, exact: true }) > 0;
+  let missingCache = false;
+  qc.setQueryData<TLCache>(queryKey, (old) => {
+    if (!old) {
+      missingCache = true;
+      return old;
+    }
+    if (old.some((e) => e.id === entry.id)) return old;
+    return sortTimelineEntriesAsc([...old, entry]);
+  });
+  if (missingCache) {
+    // Do not seed a 1-entry stub when the full timeline has not loaded yet:
+    // cancel any in-flight initial load (which may predate this event) and
+    // refetch the authoritative timeline instead.
+    void Promise.resolve(qc.cancelQueries({ queryKey, exact: true })).then(() =>
+      qc.invalidateQueries({ queryKey, exact: true }),
+    );
+    return;
+  }
+  if (fetching) {
+    // An HTTP listTimeline fetch that started before this event committed is
+    // still in flight; its older response would overwrite this entry when it
+    // resolves. Invalidate so TanStack cancels it and fetches post-event state.
+    qc.invalidateQueries({ queryKey, exact: true });
+  }
+}
+
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
   const qc = useQueryClient();
@@ -119,6 +156,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const { mutateAsync: updateComment } = useUpdateComment(issueId);
   const { mutateAsync: deleteCommentAsync } = useDeleteComment(issueId);
   const { mutateAsync: resolveCommentAsync } = useResolveComment(issueId);
+  const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
   // Reconnect recovery: invalidate so the next render refetches the full
@@ -137,12 +175,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentCreatedPayload;
         if (comment.issue_id !== issueId) return;
-        qc.setQueryData<TLCache>(issueKeys.timeline(issueId), (old) => {
-          const entry = commentToTimelineEntry(comment);
-          if (!old) return [entry];
-          if (old.some((e) => e.id === comment.id)) return old;
-          return sortTimelineEntriesAsc([...old, entry]);
-        });
+        appendTimelineEntry(qc, issueId, commentToTimelineEntry(comment));
       },
       [qc, issueId],
     ),
@@ -215,11 +248,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         if (p.issue_id !== issueId) return;
         const entry = p.entry;
         if (!entry || !entry.id) return;
-        qc.setQueryData<TLCache>(issueKeys.timeline(issueId), (old) => {
-          if (!old) return [entry];
-          if (old.some((e) => e.id === entry.id)) return old;
-          return sortTimelineEntriesAsc([...old, entry]);
-        });
+        appendTimelineEntry(qc, issueId, entry);
       },
       [qc, issueId],
     ),
@@ -246,10 +275,20 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
             ) return e;
             const existing = e.reactions ?? [];
             if (existing.some((r) => r.id === reaction.id)) return e;
+            const sameActorIdx = existing.findIndex(
+              (r) =>
+                r.emoji === reaction.emoji &&
+                r.actor_type === reaction.actor_type &&
+                r.actor_id === reaction.actor_id,
+            );
+            const nextReactions =
+              sameActorIdx !== -1
+                ? existing.map((r, i) => (i === sameActorIdx ? reaction : r))
+                : [...existing, reaction];
             return {
               ...e,
               revision: comment_revision ?? e.revision,
-              reactions: [...existing, reaction],
+              reactions: nextReactions,
             };
           }),
         );
@@ -349,11 +388,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
         return false;
       }
     },
@@ -375,11 +410,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(
-          err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.comment.send_reply_failed),
-        );
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
         return false;
       }
     },
@@ -432,85 +463,74 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     [resolveCommentAsync, t],
   );
 
-  // --- Optimistic UI for comment reactions ---
-  // Derive at render time from pending mutation variables instead of writing
-  // temp data into the cache (which would race with WS events).
-
-  const pendingReactionVars = useMutationState({
-    filters: {
-      mutationKey: ["toggleCommentReaction", issueId],
-      status: "pending",
-    },
-    select: (m) =>
-      m.state.variables as ToggleCommentReactionVars | undefined,
-  });
-
-  const optimisticTimeline = useMemo(() => {
-    if (pendingReactionVars.length === 0) return timeline;
-
-    return timeline.map((entry) => {
-      const pendingForEntry = pendingReactionVars.filter(
-        (v) => v && v.commentId === entry.id,
-      );
-      if (pendingForEntry.length === 0) return entry;
-
-      let reactions = entry.reactions ?? [];
-      for (const vars of pendingForEntry) {
-        if (!vars) continue;
-        if (vars.existing) {
-          reactions = reactions.filter((r) => r.id !== vars.existing!.id);
-        } else {
-          const alreadyExists = reactions.some(
-            (r) =>
-              r.emoji === vars.emoji &&
-              r.actor_type === "member" &&
-              r.actor_id === userId,
-          );
-          if (!alreadyExists) {
-            reactions = [
-              ...reactions,
-              {
-                id: `optimistic-${vars.emoji}`,
-                comment_id: vars.commentId,
-                actor_type: "member",
-                actor_id: userId ?? "",
-                emoji: vars.emoji,
-                created_at: "",
-              },
-            ];
-          }
-        }
+  const togglePinComment = useCallback(
+    async (commentId: string, pinned: boolean) => {
+      try {
+        await pinCommentAsync({ commentId, pinned });
+      } catch (err) {
+        toast.error(
+          errorCode(err) === "pinned_comment_limit"
+            ? t(($) => $.comment.pin.limit_reached, { max: MAX_PINNED_COMMENTS })
+            : err instanceof Error && err.message
+              ? err.message
+              : pinned
+                ? t(($) => $.comment.pin.pin_failed)
+                : t(($) => $.comment.pin.unpin_failed),
+        );
       }
-      return { ...entry, reactions };
-    });
-  }, [timeline, pendingReactionVars, userId]);
+    },
+    [pinCommentAsync, t],
+  );
 
-  // toggleReaction reads from a ref so its identity does not change with
+  // toggleReaction reads from refs/cache so its identity does not change with
   // every WS event. Without this every memoized CommentCard down-tree would
   // re-render on each timeline mutation, defeating the React.memo cost
-  // savings on long timelines (#1968).
+  // savings on long timelines (#1968). Optimistic toggles are written
+  // synchronously into the timeline cache by useToggleCommentReaction.
   const timelineRef = useRef(timeline);
+  const qcRef = useRef(qc);
   useEffect(() => {
     timelineRef.current = timeline;
   }, [timeline]);
+  useEffect(() => {
+    qcRef.current = qc;
+  }, [qc]);
 
   const toggleReaction = useCallback(
     async (commentId: string, emoji: string) => {
       if (!userId) return;
-      const entry = timelineRef.current.find((e) => e.id === commentId);
+      const client = qcRef.current;
+      let entry: { reactions?: Reaction[] } | undefined = client
+        .getQueryData<TLCache>(issueKeys.timeline(issueId))
+        ?.find((e) => e.id === commentId);
+      if (!entry && typeof client.getQueriesData === "function") {
+        const threadCaches = client.getQueriesData<Comment[]>({
+          queryKey: [...issueKeys.timeline(issueId), "thread"],
+        });
+        for (const [, comments] of threadCaches) {
+          const match = comments?.find((c) => c.id === commentId);
+          if (match) {
+            entry = match;
+            break;
+          }
+        }
+      }
+      if (!entry) {
+        entry = timelineRef.current.find((e) => e.id === commentId);
+      }
       const existing: Reaction | undefined = (entry?.reactions ?? []).find(
         (r) =>
           r.emoji === emoji &&
           r.actor_type === "member" &&
           r.actor_id === userId,
       );
-      toggleCommentReaction({ commentId, emoji, existing });
+      toggleCommentReaction({ commentId, emoji, existing, actorId: userId });
     },
-    [userId, toggleCommentReaction],
+    [userId, issueId, toggleCommentReaction],
   );
 
   return {
-    timeline: optimisticTimeline,
+    timeline,
     loading: loading || (needsThread && threadQuery.isPending),
     error: query.error,
     refetch: query.refetch,
@@ -526,6 +546,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     editComment,
     deleteComment,
     toggleResolveComment,
+    togglePinComment,
     toggleReaction,
   };
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -68,6 +68,7 @@ vi.mock("@multica/views/platform", () => ({
 vi.mock("@multica/views/layout", () => ({
   AppBottomBar: () => null,
   AppRail: () => null,
+  RAIL_ICON_BUTTON_CLASS: "",
   AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
@@ -116,12 +117,13 @@ vi.mock("./tab-content", () => ({
 
 const { DesktopShell } = await import("./desktop-layout");
 
-function renderShell() {
+function renderShell(desktopOverrides: Record<string, unknown> = {}) {
   (
     window as unknown as { desktopAPI: Record<string, unknown> }
   ).desktopAPI = {
     onNavigationGesture: () => () => {},
     onInboxOpen: () => () => {},
+    ...desktopOverrides,
   };
 
   const qc = new QueryClient({
@@ -206,5 +208,36 @@ describe("DesktopShell sidebar trigger", () => {
       "expanded",
     );
     expect(mainTopBar).toHaveStyle({ paddingLeft: "200px" });
+  });
+
+  it("reclaims top-bar clearance in macOS fullscreen and marks Windows titleBarOverlay", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    const { container, unmount } = renderShell({
+      appInfo: { version: "0.14.1", os: "macos" },
+      isFullScreen: () => false,
+      onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+        onFullScreen = cb;
+        return () => {
+          onFullScreen = null;
+        };
+      },
+    });
+
+    const mainTopBar = container.querySelector('[data-slot="main-top-bar"]');
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "144px" });
+    expect(mainTopBar).not.toHaveAttribute("data-titlebar-overlay");
+
+    act(() => onFullScreen?.(true));
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "68px" });
+    unmount();
+
+    const winRender = renderShell({
+      appInfo: { version: "0.14.1", os: "windows" },
+      isFullScreen: () => false,
+      onFullScreenChanged: () => () => {},
+    });
+    const winTopBar = winRender.container.querySelector('[data-slot="main-top-bar"]');
+    expect(winTopBar).toHaveStyle({ paddingLeft: "68px" });
+    expect(winTopBar).toHaveAttribute("data-titlebar-overlay", "true");
   });
 });

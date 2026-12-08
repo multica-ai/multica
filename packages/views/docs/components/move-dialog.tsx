@@ -16,6 +16,7 @@ import { cn } from "@multica/ui/lib/utils";
 import {
   canMoveFolder,
   docTreeOptions,
+  sortDocNodes,
   useMoveDoc,
   useMoveDocFolder,
 } from "@multica/core/docs";
@@ -40,12 +41,7 @@ function flattenFolders(
   const out: { folder: DocFolder; depth: number }[] = [];
   const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
-    const kids = [...(byParent.get(parent) ?? [])].sort((a, b) =>
-      a.title.localeCompare(b.title, undefined, {
-        sensitivity: "base",
-        numeric: true,
-      }),
-    );
+    const kids = sortDocNodes(byParent.get(parent) ?? [], "manual");
     for (const f of kids) {
       if (seen.has(f.id)) continue;
       seen.add(f.id);
