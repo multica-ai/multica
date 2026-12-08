@@ -47,6 +47,12 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "隐私政策 — Multica",
       ogDescription: "Multica 如何收集、使用和保护个人信息。",
     },
+    terms: {
+      title: "服务条款",
+      description: "使用 multica.ai 上托管的 Multica 服务所适用的条款。",
+      ogTitle: "服务条款 — Multica",
+      ogDescription: "使用托管的 Multica 服务所适用的条款。",
+    },
   },
   site: {
     nav: {
@@ -69,6 +75,7 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "安全",
       licensing: "许可协议",
       privacy: "隐私政策",
+      terms: "服务条款",
     },
     header: {
       home: "Multica 首页",
