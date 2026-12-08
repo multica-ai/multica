@@ -38,6 +38,7 @@ import (
 const (
 	wakeupOutcomeMerged       = "merged"
 	wakeupOutcomeAcknowledged = "acknowledged"
+	wakeupOutcomeDuplicate    = "duplicate"
 	maxJoinedWakeupNote       = 12000
 )
 
@@ -133,6 +134,43 @@ func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs p
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// factAlreadyAnswered reports whether a run of this agent on this card was
+// already started from one of the facts of this firing. Two rules that watch
+// the same fact each receive it, so a firing whose facts are already answered
+// is a replay of a run that exists, not a new reason to run.
+func factAlreadyAnswered(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts []db.IssueWakeupReceipt) (bool, error) {
+	keys := make([]string, 0, len(receipts))
+	for _, r := range receipts {
+		keys = append(keys, r.EventKey)
+	}
+	if len(keys) == 0 {
+		return false, nil
+	}
+	runs, err := q.CountRunsOfAgentCoveringWakeupFacts(ctx, db.CountRunsOfAgentCoveringWakeupFactsParams{IssueID: w.IssueID, AgentID: w.AgentID, EventKeys: keys})
+	if err != nil {
+		return false, err
+	}
+	return runs > 0, nil
+}
+
+// armedByItsOwnRun reports whether a rule was created by a run of the agent it
+// wakes. That is the self-re-arming shape: each generation mints a rule the
+// loop detector has never seen, so it needs the same protection as an event
+// rule even though its input is a time rather than a fact.
+func armedByItsOwnRun(ctx context.Context, q *db.Queries, w db.IssueWakeup) (bool, error) {
+	if !w.SourceTaskID.Valid {
+		return false, nil
+	}
+	source, err := q.GetAgentTask(ctx, w.SourceTaskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return source.AgentID == w.AgentID, nil
 }
 
 // childDoneRunAs is who a child_done run for this agent runs as: whoever

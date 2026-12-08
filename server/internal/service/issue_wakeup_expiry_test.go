@@ -19,14 +19,13 @@ func TestIssueWakeupExpiryValidation(t *testing.T) {
 	past, far := now.Add(-time.Minute), now.Add(400*24*time.Hour)
 	soon := now.Add(time.Hour)
 	for name, in := range map[string]WakeupInput{
-		"single time takes no deadline": {Kind: "at", ExpiresInSeconds: 3600},
-		"both forms":                    {Kind: "event", ExpiresAt: &soon, ExpiresInSeconds: 3600},
-		"timeout without deadline":      {Kind: "event", OnTimeout: "wake"},
-		"time rule cannot wake":         {Kind: "every", ExpiresInSeconds: 3600, OnTimeout: "wake"},
-		"unknown timeout":               {Kind: "event", ExpiresInSeconds: 3600, OnTimeout: "retry"},
-		"too short":                     {Kind: "event", ExpiresInSeconds: 30},
-		"past deadline":                 {Kind: "cron", ExpiresAt: &past},
-		"beyond a year":                 {Kind: "cron", ExpiresAt: &far},
+		"both forms":               {Kind: "event", ExpiresAt: &soon, ExpiresInSeconds: 3600},
+		"timeout without deadline": {Kind: "event", OnTimeout: "wake"},
+		"time rule cannot wake":    {Kind: "every", ExpiresInSeconds: 3600, OnTimeout: "wake"},
+		"unknown timeout":          {Kind: "event", ExpiresInSeconds: 3600, OnTimeout: "retry"},
+		"too short":                {Kind: "event", ExpiresInSeconds: 30},
+		"past deadline":            {Kind: "cron", ExpiresAt: &past},
+		"beyond a year":            {Kind: "cron", ExpiresAt: &far},
 	} {
 		in := in
 		if _, _, err := s.Expiry(&in, now); !errors.Is(err, ErrWakeupInput) {
@@ -37,6 +36,13 @@ func TestIssueWakeupExpiryValidation(t *testing.T) {
 	at, seconds, err := s.Expiry(&in, now)
 	if err != nil || !at.Time.Equal(now.Add(time.Hour)) || seconds.Int64 != 3600 || in.OnTimeout != "end" {
 		t.Fatalf("relative wait: %v %v %v %q", at, seconds, err, in.OnTimeout)
+	}
+	// A single-time rule takes a deadline. That is what bounds a chain that
+	// re-arms itself at each run: each generation is a new rule, so the
+	// per-rule repeat count alone never sees the pile.
+	in = WakeupInput{Kind: "at", ExpiresInSeconds: 3600}
+	if at, seconds, err = s.Expiry(&in, now); err != nil || !at.Time.Equal(now.Add(time.Hour)) || seconds.Int64 != 3600 {
+		t.Fatalf("single-time rule with a deadline: %v %v %v", at, seconds, err)
 	}
 	in = WakeupInput{Kind: "every"}
 	if at, seconds, err = s.Expiry(&in, now); err != nil || at.Valid || seconds.Valid {

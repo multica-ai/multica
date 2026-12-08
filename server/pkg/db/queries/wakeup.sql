@@ -261,7 +261,27 @@ UPDATE issue_wakeup SET enabled=false,next_fire_at=NULL,paused_reason= @paused_r
 UPDATE issue_wakeup SET fire_count=fire_count+1 WHERE id= @id;
 
 -- name: CountRecentWakeupTasks :one
-SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'= @wakeup_id::text AND issue_id= @issue_id AND created_at> @since;
+-- The hourly ceiling is one allowance per card per agent, not per rule. A run
+-- that arms a fresh rule for the same card gets no new allowance, or a pile of
+-- one-shot rules gives the pair one ceiling each.
+SELECT count(*) FROM agent_task_queue WHERE issue_id= @issue_id AND agent_id= @agent_id
+ AND trigger_evidence_kind='issue_wakeup' AND created_at> @since;
+
+-- name: ListWakeupChainRuleAgents :many
+-- Which agent each rule of a trigger chain belongs to. A chain that reaches a
+-- firing through several distinct rules waking the same agent on the same card
+-- is a self-re-arming pile rather than a round between two agents: each
+-- generation mints a rule the loop detector has never seen.
+SELECT id, agent_id FROM issue_wakeup WHERE id= ANY(@ids::uuid[]);
+
+-- name: CountRunsOfAgentCoveringWakeupFacts :one
+-- Runs this agent already started on this card from these exact facts. A fact
+-- the agent already answered starts no second run, whichever rule holds it.
+SELECT count(*) FROM issue_wakeup_receipt r
+JOIN agent_task_queue t ON t.id= r.task_id
+JOIN issue_wakeup w ON w.id= r.wakeup_id
+WHERE t.issue_id= @issue_id AND w.agent_id= @agent_id AND r.event_key= ANY(@event_keys::text[])
+ AND t.status<> 'cancelled';
 
 -- name: ListWakeupChains :many
 -- Rules whose runs produced the source events, including rules further up

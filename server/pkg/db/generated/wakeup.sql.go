@@ -256,17 +256,44 @@ func (q *Queries) CountActiveIssueRunsOfAgent(ctx context.Context, arg CountActi
 }
 
 const countRecentWakeupTasks = `-- name: CountRecentWakeupTasks :one
-SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'= $1::text AND issue_id= $2 AND created_at> $3
+SELECT count(*) FROM agent_task_queue WHERE issue_id= $1 AND agent_id= $2
+ AND trigger_evidence_kind='issue_wakeup' AND created_at> $3
 `
 
 type CountRecentWakeupTasksParams struct {
-	WakeupID string             `json:"wakeup_id"`
-	IssueID  pgtype.UUID        `json:"issue_id"`
-	Since    pgtype.Timestamptz `json:"since"`
+	IssueID pgtype.UUID        `json:"issue_id"`
+	AgentID pgtype.UUID        `json:"agent_id"`
+	Since   pgtype.Timestamptz `json:"since"`
 }
 
+// The hourly ceiling is one allowance per card per agent, not per rule. A run
+// that arms a fresh rule for the same card gets no new allowance, or a pile of
+// one-shot rules gives the pair one ceiling each.
 func (q *Queries) CountRecentWakeupTasks(ctx context.Context, arg CountRecentWakeupTasksParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countRecentWakeupTasks, arg.WakeupID, arg.IssueID, arg.Since)
+	row := q.db.QueryRow(ctx, countRecentWakeupTasks, arg.IssueID, arg.AgentID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countRunsOfAgentCoveringWakeupFacts = `-- name: CountRunsOfAgentCoveringWakeupFacts :one
+SELECT count(*) FROM issue_wakeup_receipt r
+JOIN agent_task_queue t ON t.id= r.task_id
+JOIN issue_wakeup w ON w.id= r.wakeup_id
+WHERE t.issue_id= $1 AND w.agent_id= $2 AND r.event_key= ANY($3::text[])
+ AND t.status<> 'cancelled'
+`
+
+type CountRunsOfAgentCoveringWakeupFactsParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	EventKeys []string    `json:"event_keys"`
+}
+
+// Runs this agent already started on this card from these exact facts. A fact
+// the agent already answered starts no second run, whichever rule holds it.
+func (q *Queries) CountRunsOfAgentCoveringWakeupFacts(ctx context.Context, arg CountRunsOfAgentCoveringWakeupFactsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunsOfAgentCoveringWakeupFacts, arg.IssueID, arg.AgentID, arg.EventKeys)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1343,6 +1370,39 @@ func (q *Queries) ListWaitingWakeups(ctx context.Context, arg ListWaitingWakeups
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWakeupChainRuleAgents = `-- name: ListWakeupChainRuleAgents :many
+SELECT id, agent_id FROM issue_wakeup WHERE id= ANY($1::uuid[])
+`
+
+type ListWakeupChainRuleAgentsRow struct {
+	ID      pgtype.UUID `json:"id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// Which agent each rule of a trigger chain belongs to. A chain that reaches a
+// firing through several distinct rules waking the same agent on the same card
+// is a self-re-arming pile rather than a round between two agents: each
+// generation mints a rule the loop detector has never seen.
+func (q *Queries) ListWakeupChainRuleAgents(ctx context.Context, ids []pgtype.UUID) ([]ListWakeupChainRuleAgentsRow, error) {
+	rows, err := q.db.Query(ctx, listWakeupChainRuleAgents, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWakeupChainRuleAgentsRow{}
+	for rows.Next() {
+		var i ListWakeupChainRuleAgentsRow
+		if err := rows.Scan(&i.ID, &i.AgentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
