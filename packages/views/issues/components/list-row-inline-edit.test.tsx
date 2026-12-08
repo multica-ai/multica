@@ -31,7 +31,7 @@ vi.mock("@multica/core/issues/stores/view-store-context", () => ({
         assignee: true,
         childProgress: true,
         labels: false,
-        pullRequests: false,
+        pullRequests: true,
       },
       cardPropertyIds: [],
     }),
@@ -93,8 +93,57 @@ vi.mock("../actions", () => ({
 }));
 
 vi.mock("./issue-agent-activity-indicator", () => ({
-  IssueAgentActivityIndicator: () => null,
+  IssueAgentActivityIndicator: ({ className }: { className?: string }) => (
+    <span data-testid="agent-activity" className={className} />
+  ),
 }));
+
+vi.mock("./issue-blockers", () => ({
+  IssueBlockedMarker: ({ className }: { className?: string }) => (
+    <span data-testid="blocked-marker" className={className} />
+  ),
+}));
+
+vi.mock("./issue-duplicates", () => ({
+  IssueDuplicateOfMarker: ({ className }: { className?: string }) => (
+    <span data-testid="duplicate-marker" className={className} />
+  ),
+}));
+
+vi.mock("./pull-request-chips", () => ({
+  useIssuePullRequestSummaries: () => [
+    {
+      id: "pr-1",
+      number: 42,
+      state: "open",
+      url: "https://github.com/org/repo/pull/42",
+      repo_owner: "org",
+      repo_name: "repo",
+      title: "Fix PR",
+    },
+  ],
+  IssuePullRequestChips: ({ className }: { className?: string }) => (
+    <span data-testid="pr-chips" className={className} />
+  ),
+}));
+
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: ({ actorId }: { actorId: string }) => (
+    <span data-testid={`actor-avatar-${actorId}`}>Avatar</span>
+  ),
+}));
+
+const assigneePickerTooltips: Array<unknown> = [];
+vi.mock("./pickers/assignee-picker", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./pickers/assignee-picker")>();
+  return {
+    ...actual,
+    AssigneePicker: (props: React.ComponentProps<typeof actual.AssigneePicker>) => {
+      assigneePickerTooltips.push(props.tooltip);
+      return <actual.AssigneePicker {...props} />;
+    },
+  };
+});
 
 vi.mock("./custom-status-chip", () => ({
   CustomStatusChip: () => null,
@@ -167,6 +216,7 @@ function renderRow(options?: {
 describe("ListRow fixed slots and inline quick editing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    assigneePickerTooltips.length = 0;
   });
 
   it("reserves fixed trailing slots even when project, due date, and assignee are empty", () => {
@@ -224,12 +274,44 @@ describe("ListRow fixed slots and inline quick editing", () => {
     expect(navigation.push).not.toHaveBeenCalled();
   });
 
-  it("keeps aligned slots read-only when surface actions are unavailable", () => {
-    const { container } = renderRow({ actions: null });
+  it("keeps aligned slots read-only when surface actions are unavailable and lifts read-only avatar above row link", () => {
+    const assignedIssue = {
+      ...emptyIssue,
+      assignee_type: "member",
+      assignee_id: "user-1",
+    } as unknown as Issue;
+    const { container } = renderRow({ issue: assignedIssue, actions: null });
     expect(container.querySelector('[data-slot="issue-row-project"]')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="issue-row-due-date"]')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="issue-row-assignee"]')).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "High" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Todo" })).toBeNull();
+    const avatarWrapper = screen.getByTestId("actor-avatar-user-1").parentElement;
+    expect(avatarWrapper).toHaveClass("relative", "z-10");
+  });
+
+  it("layers interactive and hover row badges above the stretched row link pseudo-element", () => {
+    const actions = makeActions();
+    renderRow({ actions });
+
+    expect(screen.getByTestId("agent-activity")).toHaveClass("relative", "z-10");
+    expect(screen.getByTestId("blocked-marker")).toHaveClass("relative", "z-10");
+    expect(screen.getByTestId("duplicate-marker")).toHaveClass("relative", "z-10");
+    expect(screen.getByTestId("pr-chips")).toHaveClass("relative", "z-10");
+  });
+
+  it("omits AssigneePicker tooltip when assigned so it does not collide with ActorAvatar HoverCard", () => {
+    const actions = makeActions();
+    const assignedIssue = {
+      ...emptyIssue,
+      assignee_type: "member",
+      assignee_id: "user-1",
+    } as unknown as Issue;
+
+    renderRow({ issue: emptyIssue, actions });
+    expect(assigneePickerTooltips.at(-1)).toBe("Unassigned");
+
+    renderRow({ issue: assignedIssue, actions });
+    expect(assigneePickerTooltips.at(-1)).toBeUndefined();
   });
 });

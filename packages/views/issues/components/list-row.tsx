@@ -319,7 +319,7 @@ function ListRowContent({
           )}
         </div>
 
-        <IssueAgentActivityIndicator issueId={issue.id} />
+        <IssueAgentActivityIndicator issueId={issue.id} className="relative z-10" />
 
         {/* Stretched row link: covers row whitespace & identifier while sibling z-10 controls stay independently interactive. */}
         <AppLink
@@ -331,8 +331,8 @@ function ListRowContent({
           <span className="truncate">{issue.title}</span>
           {/* Keep custom names visible when this row appears outside a status section. */}
           <CustomStatusChip status={issue.status} className="shrink-0" />
-          <IssueBlockedMarker issue={issue} />
-          <IssueDuplicateOfMarker issue={issue} insideLink />
+          <IssueBlockedMarker issue={issue} className="relative z-10" />
+          <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
           {showChildProgress && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
               <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
@@ -347,11 +347,11 @@ function ListRowContent({
               pullRequests={pullRequests}
               max={2}
               insideLink
-              className="max-w-[40%]"
+              className="relative z-10 max-w-[40%]"
             />
           )}
           {showLabels && (
-            <span className="ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
+            <span className="relative z-10 ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
               {labels.slice(0, 3).map((label) => (
                 <LabelChip key={label.id} label={label} />
               ))}
@@ -517,7 +517,7 @@ function ListRowContent({
                     assigneeId={issue.assignee_id}
                     onUpdate={handleUpdate}
                     align="end"
-                    tooltip={assigneeLabel}
+                    tooltip={hasAssignee ? undefined : assigneeLabel}
                     triggerRender={
                       <button
                         type="button"
@@ -543,12 +543,14 @@ function ListRowContent({
                     }
                   />
                 ) : hasAssignee ? (
-                  <ActorAvatar
-                    actorType={issue.assignee_type!}
-                    actorId={issue.assignee_id!}
-                    size="sm"
-                    enableHoverCard
-                  />
+                  <span className="relative z-10 inline-flex shrink-0">
+                    <ActorAvatar
+                      actorType={issue.assignee_type!}
+                      actorId={issue.assignee_id!}
+                      size="sm"
+                      enableHoverCard
+                    />
+                  </span>
                 ) : (
                   <span
                     aria-hidden
