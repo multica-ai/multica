@@ -1288,9 +1288,12 @@ function TimelineView({
   // agent's latest narration is lifted out of the fold and rendered below it
   // as prose — that is the line the user needs to act on. Earlier narration
   // stays inside the single fold as history, and once trailing text starts
-  // streaming it is already `final` and shows as the answer.
+  // streaming it is already `final` and shows as the answer. Whitespace-only
+  // trailing text (or text a hidden protocol was stripped from) is not an
+  // answer yet, so it neither ends the lift nor renders an empty answer block.
+  const hasFinalText = final.some((t) => (t.content ?? "").trim().length > 0);
   const { fold, narration } =
-    isStreaming && final.length === 0
+    isStreaming && !hasFinalText
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
 
@@ -1325,7 +1328,7 @@ function TimelineView({
           className="leading-relaxed"
         />
       )}
-      {final.length > 0 && (
+      {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
         <div key="answer">
           <RichContent

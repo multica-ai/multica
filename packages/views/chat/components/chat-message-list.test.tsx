@@ -286,6 +286,33 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the lifted narration below the fold when only whitespace streams after a tool", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(0, "tool_use", { tool: "Read", input: { path: "/tmp/x" } }),
+      taskMsg(1, "text", { content: "Please approve the sample request, then I can continue." }),
+      taskMsg(2, "tool_use", { tool: "Bash", input: { command: "pnpm run synthetic-check" } }),
+    ]);
+    render(sessionView(qc)([], { task_id: TASK_ID, status: "running" }));
+
+    await screen.findByText("2 steps");
+    await screen.findByText("Please approve the sample request, then I can continue.");
+
+    // Whitespace after the last tool lands in `final`, but it is not an
+    // answer yet: the narration must stay lifted and no empty answer block
+    // may appear.
+    pushTaskMessage(qc, taskMsg(3, "text", { content: "\n\n" }));
+    // Let the query cache notify the row before asserting on it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const fold = screen.getByText("2 steps").closest("button")!;
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    const narration = screen.getByText("Please approve the sample request, then I can continue.");
+    expect(fold.compareDocumentPosition(narration) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(narration.closest("[data-slot='collapsible-content']")).toBeNull();
+  });
+
   it("applies an embedded surface content transform to streamed text", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
