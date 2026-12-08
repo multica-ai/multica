@@ -594,6 +594,54 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 	}
 }
 
+func TestTaskMulticaEnvironmentProjectID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sets trimmed MULTICA_PROJECT_ID when task has a project", func(t *testing.T) {
+		t.Parallel()
+		env := taskMulticaEnvironment(
+			Task{ID: "task-1", AgentID: "agent-1", WorkspaceID: "ws-1", ProjectID: "  proj-123  "},
+			"codex", "agent-name", "mat_fixture", "/task/cfg", "/task/workspaces", "https://task.example", 19514, 1, "/task/tmp",
+		)
+		if got, ok := env["MULTICA_PROJECT_ID"]; !ok || got != "proj-123" {
+			t.Fatalf("MULTICA_PROJECT_ID = (%q, %v), want (\"proj-123\", true)", got, ok)
+		}
+
+		layerCustomEnvAndHermesHome(env, map[string]string{
+			"MULTICA_PROJECT_ID": "proj-spoofed",
+		}, "", nil)
+		if got := env["MULTICA_PROJECT_ID"]; got != "proj-123" {
+			t.Fatalf("custom env replaced MULTICA_PROJECT_ID: got %q, want proj-123", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		projectID string
+	}{
+		{name: "omits MULTICA_PROJECT_ID when empty", projectID: ""},
+		{name: "omits MULTICA_PROJECT_ID when whitespace", projectID: "   \t\n  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := taskMulticaEnvironment(
+				Task{ID: "task-1", AgentID: "agent-1", WorkspaceID: "ws-1", ProjectID: tc.projectID},
+				"codex", "agent-name", "mat_fixture", "/task/cfg", "/task/workspaces", "https://task.example", 19514, 1, "/task/tmp",
+			)
+			if val, exists := env["MULTICA_PROJECT_ID"]; exists {
+				t.Fatalf("MULTICA_PROJECT_ID present with %q, want key omitted", val)
+			}
+
+			layerCustomEnvAndHermesHome(env, map[string]string{
+				"MULTICA_PROJECT_ID": "proj-spoofed",
+			}, "", nil)
+			if val, exists := env["MULTICA_PROJECT_ID"]; exists {
+				t.Fatalf("custom env injected MULTICA_PROJECT_ID=%q", val)
+			}
+		})
+	}
+}
+
 func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 	t.Parallel()
 	names := execenv.HermesTaskEnvPassthroughNames()
@@ -604,7 +652,7 @@ func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 		}
 		seen[name] = true
 	}
-	env := taskMulticaEnvironment(Task{ID: "task-test", AgentID: "agent-test", WorkspaceID: "workspace-test", QuickCreatePrompt: "create work"},
+	env := taskMulticaEnvironment(Task{ID: "task-test", AgentID: "agent-test", WorkspaceID: "workspace-test", ProjectID: "project-test", QuickCreatePrompt: "create work"},
 		"hermes", "agent-name", "mat_fixture", "/task/config", "/task/workspaces", "https://task.example", 19514, 3, "/task/tmp")
 	for name := range env {
 		if strings.HasPrefix(name, "MULTICA_") && !seen[name] {

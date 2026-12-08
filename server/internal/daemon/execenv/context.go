@@ -27,6 +27,7 @@ type taskContextMarkerFile struct {
 	ManagedBy       string `json:"managed_by"`
 	AgentID         string `json:"agent_id,omitempty"`
 	IssueID         string `json:"issue_id,omitempty"`
+	ProjectID       string `json:"project_id,omitempty"`
 	CommentThreadID string `json:"comment_thread_id,omitempty"`
 	ChatSessionID   string `json:"chat_session_id,omitempty"`
 	DocID           string `json:"doc_id,omitempty"`
@@ -216,6 +217,7 @@ func writeTaskContextMarker(workDir string, ctx TaskContextForEnv, manifest *sid
 		ManagedBy:       TaskContextMarkerManagedBy,
 		AgentID:         ctx.AgentID,
 		IssueID:         ctx.IssueID,
+		ProjectID:       strings.TrimSpace(ctx.ProjectID),
 		CommentThreadID: ctx.CommentThreadID,
 		ChatSessionID:   ctx.ChatSessionID,
 		DocID:           ctx.DocID,

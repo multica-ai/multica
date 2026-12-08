@@ -207,6 +207,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
 		env[httptransport.CABundleEnv] = bundle
 	}
+	if projectID := strings.TrimSpace(task.ProjectID); projectID != "" {
+		env["MULTICA_PROJECT_ID"] = projectID
+	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID
 		if task.SquadID != "" {
