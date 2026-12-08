@@ -203,6 +203,8 @@ backend:
       registryUrl: ""
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
+    # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
+    # service token) to existingSecret: Cloud rejects calls without it.
     cloud:
       url: ""
     googleClientId: ""
