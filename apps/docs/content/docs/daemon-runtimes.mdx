@@ -280,6 +280,8 @@ The table lists the variables that custom runtimes can use today. It is intentio
 | `MULTICA_REPO_CHECKOUT_MODE` | Set to `isolated` only in Codex runs on Linux and Windows, so `multica repo checkout` creates a standalone clone with `.git` inside the work directory; unset in other runs | Informational |
 | `TMPDIR` | Private temporary directory for the active task; also supplied as `TMP` and `TEMP` except on Windows, where tasks inherit the user's temp paths for Git Bash's shared `/tmp`; Windows Claude Code defaults `CLAUDE_CODE_TMPDIR` to the task temp directory | Informational |
 
+A sandboxed runtime that cannot access the shared repository cache can request task-local Git metadata with `multica repo checkout <url> --isolated`. This public CLI option works independently of the provider and platform; the active-task credential and repository access checks still apply. It does not turn the internal `MULTICA_REPO_CHECKOUT_MODE` hint into a stable integration variable.
+
 The server determines authorship for requests made with `MULTICA_TOKEN`; writes such as issue comments are attributed to the assigned agent and active task. For the token's complete binding, permissions, attribution, 24-hour maximum lifetime, and cleanup behavior, see [Temporary tokens for agent runs](/auth-tokens#temporary-tokens-for-agent-runs).
 
 <Callout type="info">

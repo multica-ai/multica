@@ -40,6 +40,8 @@ A resource's `ref` sets the branch, tag, or commit that later checkouts use by d
 
 For a managed repository, the agent starts in the task working directory. `multica repo checkout` normally creates a subdirectory for the repository and prints its path. Run commands that need the repository root from that path. If the agent process itself must start at the root and you control the runtime computer, attach an existing checkout as a local directory. Both `in_place` and `worktree` start the agent at a repository root; prefer `worktree` for git repositories to keep runs isolated and parallel. See [How runs share the directory](#how-runs-share-the-directory).
 
+For a sandbox that cannot access the daemon's shared repository cache, use `multica repo checkout <url> --isolated`. Git metadata stays in the checkout's `.git` directory, so the runtime does not need to mount the cache. This does not imply `--fresh`. An existing linked checkout protected by the normal preservation rules can remain linked; if necessary, use another directory inside the task working directory.
+
 If the repository's target subdirectory already contains another repository or leftover files and checkout reports a path conflict, run `multica repo checkout` from a different directory inside the same task working directory. Keep the original directory until you've checked whether it contains work you need.
 
 ## Add a local directory
