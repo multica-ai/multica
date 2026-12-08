@@ -681,4 +681,52 @@ describe("useIssueTimeline", () => {
     expect((cacheUpdates.last as Array<{ id: string }>).map((e) => e.id)).toEqual(["act-race"]);
     expect(cacheUpdates.invalidations).toBe(2);
   });
+
+  it("replaces an optimistic comment reaction in place when WS reaction:added arrives", () => {
+    queryState.data = [
+      {
+        type: "comment",
+        id: "c-1",
+        author_type: "member",
+        author_id: "user-1",
+        content: "hello",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        revision: 1,
+        reactions: [
+          {
+            id: "optimistic-comment-reaction-1-👍",
+            comment_id: "c-1",
+            actor_type: "member",
+            actor_id: "user-1",
+            emoji: "👍",
+            created_at: "2026-05-06T05:00:01Z",
+          },
+        ],
+        attachments: [],
+      },
+    ];
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+
+    const serverReaction = {
+      id: "rx-real-1",
+      comment_id: "c-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-05-06T05:00:02Z",
+    };
+
+    act(() => {
+      wsHandlers.get("reaction:added")!({
+        issue_id: "issue-1",
+        comment_revision: 2,
+        reaction: serverReaction,
+      });
+    });
+
+    const updated = cacheUpdates.last as Array<{ id: string; reactions: unknown[] }>;
+    expect(updated[0]?.reactions).toEqual([serverReaction]);
+  });
 });
