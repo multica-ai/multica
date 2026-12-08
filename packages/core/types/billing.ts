@@ -259,11 +259,6 @@ export interface WorkspaceSubscriptionSummary {
      * that predates add-ons.
      */
     purchaseAutopilotRuns: boolean;
-    /**
-     * Start the Business trial of a workspace created before automatic trials
-     * launched: once, never after paying. False on a cloud that predates it.
-     */
-    startTrial: boolean;
   };
   /**
    * This month's autopilot add-ons. Null on Free, without a subscription, and
@@ -293,10 +288,22 @@ export interface WorkspaceTrial {
   state: WorkspaceTrialState;
   startedAt: string;
   endsAt: string;
+  /**
+   * Absent on a cloud that predates it, and when Cloud sends a value this
+   * client does not know.
+   */
+  source?: WorkspaceTrialSource;
 }
 
 /** `converted`: the trial ended because the workspace subscribed. */
 export type WorkspaceTrialState = "active" | "expired" | "converted";
+
+/**
+ * `new_workspace`: the automatic trial of a workspace, dated from its
+ * creation. `existing_workspace`: the trial Cloud gave a workspace created
+ * before automatic trials launched.
+ */
+export type WorkspaceTrialSource = "new_workspace" | "existing_workspace";
 
 export interface WorkspacePlanChangeHold {
   targetPlan: string;

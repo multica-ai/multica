@@ -26,12 +26,14 @@ export function trialNoticeKey(wsId: string, endsAt: number, notice: TrialNotice
 }
 
 /**
- * The launch offer of a workspace that predates automatic trials. It is about
- * starting a trial, so there is no trial end to key it on; once is per
- * workspace.
+ * The launch announcement of a workspace that predates automatic trials. It
+ * is shown once per workspace, not per trial, so it is not keyed on the
+ * trial's end.
  */
 export function launchOfferNoticeKey(wsId: string): string {
-  return `${wsId}:launch-offer`;
+  // Not `launch-offer`: closing the old claim offer must not hide the
+  // announcement of the trial that is now already running.
+  return `${wsId}:launch-trial`;
 }
 
 interface TrialNoticeState {

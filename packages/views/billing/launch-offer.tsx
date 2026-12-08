@@ -2,17 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { ApiError, errorCode } from "@multica/core/api";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   launchOfferNoticeKey,
   memberLimitOptions,
   storageUsageOptions,
-  useStartWorkspaceTrial,
   useTrialNoticeStore,
   workspaceSubscriptionPricesOptions,
-  workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
@@ -23,12 +19,6 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
-
-/**
- * Cloud's default trial length. The summary carries a trial's real dates once
- * it has started; before that the offer can only name the default.
- */
-export const LAUNCH_TRIAL_DAYS = 14;
 
 /** Once or for twelve months on a yearly plan both mean the first year. */
 export function isFirstYearDiscount(discount: WorkspaceLaunchDiscount): boolean {
@@ -59,43 +49,17 @@ export function resolveLimitsMode(
 }
 
 /**
- * Starts the trial and reports the outcome. Resolves true once the trial
- * started, and also when Cloud refused because the offer was out of date
- * (another manager started it, the workspace paid): either way there is
- * nothing left to offer.
- */
-export function useStartTrialAction(wsId: string) {
-  const { t } = useT("billing");
-  const mutation = useStartWorkspaceTrial(wsId);
-  const start = async (): Promise<boolean> => {
-    try {
-      await mutation.mutateAsync();
-      toast.success(t(($) => $.launch.started, { count: LAUNCH_TRIAL_DAYS }));
-      return true;
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && errorCode(error) === "trial_unavailable") {
-        toast(t(($) => $.launch.unavailable_title), {
-          description: t(($) => $.launch.unavailable_body),
-        });
-        return true;
-      }
-      toast.error(t(($) => $.launch.failed));
-      return false;
-    }
-  };
-  return { start, isPending: mutation.isPending };
-}
-
-/**
  * The launch announcement (MUL-9416 §6) for an owner or admin of a workspace
- * created before automatic trials: the plans, the Business trial it can start,
- * whether Free's limits block yet, and the launch discount while it lasts.
+ * created before automatic trials: the plans, the Business trial Cloud has
+ * already given it and until when, whether Free's limits block yet, and the
+ * launch discount while it lasts. There is nothing to claim, so it only
+ * informs.
  *
- * It appears once per workspace on this device, only while Cloud says the
- * workspace may start a trial, and never on top of another prompt this
- * session: a later session shows it instead.
+ * The host mounts it while that trial is active. It appears once per
+ * workspace on this device, and never on top of another prompt this session:
+ * a later session shows it instead.
  */
-export function LaunchOfferDialog({ wsId }: { wsId: string }) {
+export function LaunchOfferDialog({ wsId, trialEndsAt }: { wsId: string; trialEndsAt: number }) {
   const { t } = useT("billing");
   const locale = useLocale();
   const navigation = useNavigation();
@@ -105,24 +69,21 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
   const markSeen = () => markSeenKey(key);
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
-  const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
-  const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
-  const { start, isPending } = useStartTrialAction(wsId);
 
   useEffect(() => {
-    if (open || seen || !eligible || surveyPending) return;
+    if (open || seen || surveyPending) return;
     const session = useSessionPromptStore.getState();
     if (session.prompted) return;
     session.markPrompted();
     setOpen(true);
-  }, [eligible, open, seen, surveyPending]);
+  }, [open, seen, surveyPending]);
 
   const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: open && !seen });
   // Whether Free's limits block yet decides what the dialog promises about
-  // them (MUL-10573): the rollout starts with every limit observed. Read from
-  // eligibility on, so the row is usually there when the dialog opens.
-  const readLimits = eligible && !seen;
+  // them (MUL-10573). Read from mount on, so the row is usually there when
+  // the dialog opens.
+  const readLimits = !seen;
   const limitReads = [
     useQuery({ ...memberLimitOptions(wsId), enabled: readLimits }),
     useQuery({ ...storageUsageOptions(wsId), enabled: readLimits }),
@@ -136,7 +97,9 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
       icon: Sparkles,
-      title: t(($) => $.launch.trial_title, { count: LAUNCH_TRIAL_DAYS }),
+      title: t(($) => $.launch.trial_title, {
+        date: new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(trialEndsAt)),
+      }),
       body: t(($) => $.launch.trial_body),
     },
   ];
@@ -164,7 +127,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   }
 
   return (
-    <Dialog open onOpenChange={(next) => (next || isPending ? undefined : markSeen())}>
+    <Dialog open onOpenChange={(next) => (next ? undefined : markSeen())}>
       <DialogContent
         data-slot="launch-offer"
         showCloseButton={false}
@@ -197,7 +160,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
                 </span>
                 <div className="min-w-0">
                   <p className="text-body font-medium">{title}</p>
-                  {/* The trial is what the dialog offers, so its terms describe it. */}
+                  {/* The trial is what the dialog announces, so its terms describe it. */}
                   {index === 0 ? (
                     <DialogDescription className="text-label">{body}</DialogDescription>
                   ) : (
@@ -211,7 +174,6 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border bg-muted/40 px-4 py-3">
           <Button
             variant="ghost"
-            disabled={isPending}
             onClick={() => {
               markSeen();
               navigation.push(`${paths.settings()}?tab=billing`);
@@ -219,19 +181,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
           >
             {t(($) => $.launch.view_plans)}
           </Button>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" disabled={isPending} onClick={markSeen}>
-              {t(($) => $.launch.later)}
-            </Button>
-            <Button
-              disabled={isPending}
-              onClick={async () => {
-                if (await start()) markSeen();
-              }}
-            >
-              {t(($) => $.launch.start)}
-            </Button>
-          </div>
+          <Button onClick={markSeen}>{t(($) => $.launch.got_it)}</Button>
         </div>
       </DialogContent>
     </Dialog>

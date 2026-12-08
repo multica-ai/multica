@@ -455,6 +455,7 @@ export type {
   WorkspacePlanChangeHold,
   WorkspaceTrial,
   WorkspaceTrialState,
+  WorkspaceTrialSource,
   CreateWorkspaceSubscriptionCheckoutRequest,
   CreateWorkspaceSubscriptionCheckoutResponse,
   PreviewWorkspaceSeatPurchaseRequest,

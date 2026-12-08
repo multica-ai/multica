@@ -367,8 +367,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "Pague por membro. Agentes e runtimes ilimitados.",
-    "trial_title_one": "Teste o Business grátis por {{count}} dia",
-    "trial_title_other": "Teste o Business grátis por {{count}} dias",
+    "trial_title": "Este espaço de trabalho tem o Business grátis até {{date}}",
     "trial_body": "Sem cartão. Inclui projetos privados e acesso por membro.",
     "unchanged_title": "Nenhum limite aplicado ainda",
     "unchanged_body": "Este espaço de trabalho funciona como antes.",
@@ -378,16 +377,7 @@
     "discount_title_yearly": "{{percent}}% de desconto",
     "discount_body": "Nos planos anuais, antes de {{date}}.",
     "view_plans": "Ver planos",
-    "later": "Mais tarde",
-    "start": "Testar o Business",
-    "started_one": "Seu teste de {{count}} dia do Business começou",
-    "started_other": "Seu teste de {{count}} dias do Business começou",
-    "unavailable_title": "Este espaço de trabalho não pode iniciar um teste",
-    "unavailable_body": "Ele já teve um teste ou tem um plano pago.",
-    "failed": "Não foi possível iniciar o teste. Tente de novo.",
-    "card_title": "Teste o Business grátis",
-    "card_description_one": "{{count}} dia de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina.",
-    "card_description_other": "{{count}} dias de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina."
+    "got_it": "Entendi"
   },
   "storage_limit": {
     "title": "{{filename}} não foi enviado",

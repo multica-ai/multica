@@ -30,7 +30,6 @@ const mocks = vi.hoisted(() => ({
   previewPlanChange: vi.fn(),
   changePlan: vi.fn(),
   checkPlanChange: vi.fn(),
-  startTrial: vi.fn(),
   changePlanPending: false,
   refetch: vi.fn(),
   refetchSummary: vi.fn(),
@@ -99,7 +98,6 @@ const mocks = vi.hoisted(() => ({
       changePlan: false,
       checkPlanChange: false,
       purchaseAutopilotRuns: false,
-      startTrial: false,
     },
     autopilotAddon: null,
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
@@ -159,10 +157,6 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
   useReconcileWorkspaceSubscriptionSeats: () => ({
     mutateAsync: mocks.checkPlanChange,
-    isPending: false,
-  }),
-  useStartWorkspaceTrial: () => ({
-    mutateAsync: mocks.startTrial,
     isPending: false,
   }),
 }));
@@ -340,7 +334,6 @@ describe("BillingTab", () => {
         changePlan: false,
         checkPlanChange: false,
         purchaseAutopilotRuns: false,
-        startTrial: false,
       },
       autopilotAddon: null,
       planChange: null,
@@ -478,9 +471,7 @@ describe("BillingTab", () => {
 
   it("renders nothing and issues no query when the feature flag is absent", () => {
     configStore.getState().setFeatureFlags({});
-    // Nothing that rides on the subscription read either: no trial offer, no
-    // discount.
-    mocks.summary.availableActions.startTrial = true;
+    // Nothing that rides on the subscription read either: no discount.
     mocks.prices = {
       ...mocks.prices!,
       launchDiscount: {
@@ -576,17 +567,6 @@ describe("BillingTab", () => {
     };
     renderWithI18n(<BillingTab />);
     expect(screen.getByRole("button", { name: "Yearly" })).not.toHaveTextContent("off");
-  });
-
-  it("offers a workspace that predates trials to start one", async () => {
-    const user = userEvent.setup();
-    mocks.summary.availableActions.startTrial = true;
-    mocks.startTrial.mockResolvedValue({});
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText("Try Business free")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Start Business trial" }));
-    expect(mocks.startTrial).toHaveBeenCalledTimes(1);
   });
 
   it("formats Stripe minor units for decimal, zero-decimal, and special currencies", () => {
@@ -1997,7 +1977,6 @@ describe("BillingTab", () => {
     Object.assign(mocks.summary.availableActions, {
       checkout: false,
       purchaseAutopilotRuns: false,
-      startTrial: false,
     });
 
     renderWithI18n(<BillingTab />);

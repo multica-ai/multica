@@ -61,7 +61,6 @@ function summary(purchased: number, available: number): WorkspaceSubscriptionSum
       changePlan: false,
       checkPlanChange: false,
       purchaseAutopilotRuns: false,
-      startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,

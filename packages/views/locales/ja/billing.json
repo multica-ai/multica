@@ -355,7 +355,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "メンバー単位の料金で、エージェントとランタイムは無制限",
-    "trial_title_other": "Business を {{count}} 日間無料でお試し",
+    "trial_title": "{{date}}まで Business を無料で利用できます",
     "trial_body": "カード登録は不要です。プライベートプロジェクトとメンバー単位のアクセスを利用できます。",
     "unchanged_title": "上限はまだ適用されていません",
     "unchanged_body": "このワークスペースはこれまでどおり使えます。",
@@ -365,14 +365,7 @@
     "discount_title_yearly": "{{percent}}% オフ",
     "discount_body": "年払いプラン、{{date}}より前のお申し込みが対象です。",
     "view_plans": "プランを見る",
-    "later": "あとで",
-    "start": "Business を試す",
-    "started_other": "{{count}} 日間の Business トライアルを開始しました",
-    "unavailable_title": "このワークスペースはトライアルを開始できません",
-    "unavailable_body": "すでにトライアルを利用したか、有料プランを利用しています。",
-    "failed": "トライアルを開始できませんでした。もう一度お試しください。",
-    "card_title": "Business を無料で試す",
-    "card_description_other": "カード登録なしで {{count}} 日間 Business を利用できます。トライアル終了後は Free に戻ります。"
+    "got_it": "わかりました"
   },
   "storage_limit": {
     "title": "{{filename}} はアップロードされませんでした",
