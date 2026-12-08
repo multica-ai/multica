@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -14,6 +15,7 @@ import (
 const (
 	issueNotifySweepInterval = 2 * time.Minute
 	issueNotifySweepBatch    = 100
+	issueNotifySweepMaxRows  = 1000
 )
 
 // runIssueNotifySweeper periodically settles pending agent comments whose
@@ -41,24 +43,47 @@ func runIssueNotifySweeper(ctx context.Context, pool *pgxpool.Pool, queries *db.
 }
 
 func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, now time.Time) (int, error) {
-	rows, err := queries.ListPendingIssueNotifyCursors(ctx, issueNotifySweepBatch)
-	if err != nil {
-		return 0, err
-	}
 	cutoff := now.Add(-turnSilenceMaxAge)
 	settledCount := 0
-	for _, row := range rows {
-		wsID := util.UUIDToString(row.WorkspaceID)
-		overdue := row.PendingSince.Valid && !row.PendingSince.Time.After(cutoff)
-		comment, _, err := trySettleIssueTurn(ctx, pool, queries, bus, wsID, row.IssueID, nil, overdue)
+	scanned := 0
+	var afterPendingSince pgtype.Timestamptz
+	var afterIssueID pgtype.UUID
+
+	for scanned < issueNotifySweepMaxRows && ctx.Err() == nil {
+		rows, err := queries.ListPendingIssueNotifyCursors(ctx, db.ListPendingIssueNotifyCursorsParams{
+			AfterPendingSince: afterPendingSince,
+			AfterIssueID:      afterIssueID,
+			RowLimit:          issueNotifySweepBatch,
+		})
 		if err != nil {
-			slog.Warn("issue notify sweep: settle issue failed",
-				"issue_id", util.UUIDToString(row.IssueID), "error", err)
-			continue
+			return settledCount, err
 		}
-		if comment != nil {
-			settledCount++
-			markIssueUnreadForComment(ctx, bus, queries, row.IssueID, *comment)
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			scanned++
+			afterPendingSince = row.PendingSince
+			afterIssueID = row.IssueID
+
+			wsID := util.UUIDToString(row.WorkspaceID)
+			overdue := row.PendingSince.Valid && !row.PendingSince.Time.After(cutoff)
+			comment, _, err := trySettleIssueTurn(ctx, pool, queries, bus, wsID, row.IssueID, nil, overdue)
+			if err != nil {
+				slog.Warn("issue notify sweep: settle issue failed",
+					"issue_id", util.UUIDToString(row.IssueID), "error", err)
+				continue
+			}
+			if comment != nil {
+				settledCount++
+				markIssueUnreadForComment(ctx, bus, queries, row.IssueID, *comment)
+			}
+			if scanned >= issueNotifySweepMaxRows || ctx.Err() != nil {
+				break
+			}
+		}
+		if len(rows) < issueNotifySweepBatch {
+			break
 		}
 	}
 	return settledCount, nil

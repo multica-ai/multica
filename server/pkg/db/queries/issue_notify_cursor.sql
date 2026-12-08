@@ -50,12 +50,17 @@ SET pending_since = NULL,
 WHERE issue_id = @issue_id;
 
 -- name: ListPendingIssueNotifyCursors :many
--- Lists issues holding an unsettled agent comment, oldest first, for the
--- max-silence and stale-wakeup sweeper. Uses idx_issue_notify_cursor_pending_since.
+-- Keyset-paged scan of issues holding an unsettled agent comment, oldest
+-- first, for the max-silence and stale-wakeup sweeper. Uses
+-- idx_issue_notify_cursor_pending_since.
 SELECT issue_id, workspace_id, pending_comment_id, pending_since
 FROM issue_notify_cursor
 WHERE pending_since IS NOT NULL
-ORDER BY pending_since ASC
+  AND (
+      sqlc.narg('after_pending_since')::timestamptz IS NULL
+      OR (pending_since, issue_id) > (sqlc.narg('after_pending_since')::timestamptz, sqlc.narg('after_issue_id')::uuid)
+  )
+ORDER BY pending_since ASC, issue_id ASC
 LIMIT @row_limit;
 
 -- name: IssueHasActiveWork :one

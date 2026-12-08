@@ -202,7 +202,7 @@ describe("SidebarIssueList", () => {
           id: "w-1",
           issue_id: "issue-1",
           agent_id: "a1",
-          agent_name: "Xeon",
+          agent_name: "Agent A",
           kind: "event",
           mode: "once",
           event_types: [],
@@ -215,7 +215,7 @@ describe("SidebarIssueList", () => {
           id: "w-3",
           issue_id: "issue-3",
           agent_id: "a1",
-          agent_name: "Xeon",
+          agent_name: "Agent A",
           kind: "event",
           mode: "continuous",
           event_types: ["comment.created"],
@@ -235,6 +235,43 @@ describe("SidebarIssueList", () => {
     // issue-3 only has a continuous listener wakeup: keeps normal unread dot.
     const unreadRow = screen.getByRole("link", { name: /Issue 3/ });
     expect(unreadRow.querySelector(".bg-brand")).not.toBeNull();
+  });
+
+  it("clears the waiting badge automatically when its wakeup expires", () => {
+    vi.useFakeTimers();
+    try {
+      const expiresSoon = new Date(Date.now() + 5_000).toISOString();
+      const past = new Date(Date.now() - 60 * 1000).toISOString();
+      renderList({
+        total: 1,
+        unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+        wakeups: [
+          {
+            id: "w-exp",
+            issue_id: "issue-1",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "event",
+            mode: "once",
+            event_types: [],
+            expires_at: expiresSoon,
+            condition: { type: "pull_request", event: "checks_finished" },
+            active_count: 1,
+            event_count: 1,
+          },
+        ],
+      });
+
+      const row = screen.getByRole("link", { name: /Issue 1/ });
+      expect(row.querySelector(".bg-brand")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(5_100);
+      });
+      expect(row.querySelector(".bg-brand")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("collapses the row from the keyboard", () => {

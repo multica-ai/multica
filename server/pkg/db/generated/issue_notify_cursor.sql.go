@@ -219,9 +219,19 @@ const listPendingIssueNotifyCursors = `-- name: ListPendingIssueNotifyCursors :m
 SELECT issue_id, workspace_id, pending_comment_id, pending_since
 FROM issue_notify_cursor
 WHERE pending_since IS NOT NULL
-ORDER BY pending_since ASC
-LIMIT $1
+  AND (
+      $1::timestamptz IS NULL
+      OR (pending_since, issue_id) > ($1::timestamptz, $2::uuid)
+  )
+ORDER BY pending_since ASC, issue_id ASC
+LIMIT $3
 `
+
+type ListPendingIssueNotifyCursorsParams struct {
+	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
+	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
+	RowLimit          int32              `json:"row_limit"`
+}
 
 type ListPendingIssueNotifyCursorsRow struct {
 	IssueID          pgtype.UUID        `json:"issue_id"`
@@ -230,10 +240,11 @@ type ListPendingIssueNotifyCursorsRow struct {
 	PendingSince     pgtype.Timestamptz `json:"pending_since"`
 }
 
-// Lists issues holding an unsettled agent comment, oldest first, for the
-// max-silence and stale-wakeup sweeper. Uses idx_issue_notify_cursor_pending_since.
-func (q *Queries) ListPendingIssueNotifyCursors(ctx context.Context, rowLimit int32) ([]ListPendingIssueNotifyCursorsRow, error) {
-	rows, err := q.db.Query(ctx, listPendingIssueNotifyCursors, rowLimit)
+// Keyset-paged scan of issues holding an unsettled agent comment, oldest
+// first, for the max-silence and stale-wakeup sweeper. Uses
+// idx_issue_notify_cursor_pending_since.
+func (q *Queries) ListPendingIssueNotifyCursors(ctx context.Context, arg ListPendingIssueNotifyCursorsParams) ([]ListPendingIssueNotifyCursorsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingIssueNotifyCursors, arg.AfterPendingSince, arg.AfterIssueID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

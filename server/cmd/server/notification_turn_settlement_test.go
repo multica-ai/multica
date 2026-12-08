@@ -271,7 +271,7 @@ func TestTurnSettlement_ExplicitMentionAndNullSourceTaskDeliverImmediately(t *te
 		t.Fatalf("explicit mention must not duplicate as new_comment on settlement, got %d", got)
 	}
 
-	// Case 2: source_task_id IS NULL agent comment delivers immediately (DB-Boy Must-fix #4).
+	// Case 2: source_task_id IS NULL agent comment delivers immediately (MUL-10815).
 	issue2 := fx.f.Issue(t, "null source task")
 	t.Cleanup(func() { cleanupInboxForIssue(t, issue2) })
 	addTestSubscriber(t, issue2, "member", userID, "manual")
@@ -286,7 +286,8 @@ func TestTurnSettlement_ExplicitMentionAndNullSourceTaskDeliverImmediately(t *te
 	}
 }
 
-// TestTurnSettlement_ActiveWorkGating verifies DB-Boy Must-fix #1 and #2:
+// TestTurnSettlement_ActiveWorkGating verifies active-work gating rules
+// (MUL-10815):
 //   - unexpired one-shot wakeup with expires_at blocks settlement & unread;
 //   - wakeup without expires_at or continuous wakeup does NOT block;
 //   - queued task on offline runtime does NOT block;
@@ -334,9 +335,8 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 
 		// Once the wakeup expires (without firing a task), the sweeper self-heals.
 		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET expires_at = now() - interval '1 minute' WHERE id = $1`, wakeupID)
-		n, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now())
-		if err != nil || n != 1 {
-			t.Fatalf("sweeper settled %d (err=%v), want 1", n, err)
+		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now()); err != nil {
+			t.Fatalf("sweeper failed: %v", err)
 		}
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
 			t.Fatalf("expected 1 settled row after wakeup expiry, got %d", got)
@@ -410,9 +410,8 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `
 			UPDATE issue_notify_cursor SET pending_since = now() - interval '61 minutes' WHERE issue_id = $1
 		`, issueID)
-		n, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now())
-		if err != nil || n != 1 {
-			t.Fatalf("max-silence sweep settled %d (err=%v), want 1", n, err)
+		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now()); err != nil {
+			t.Fatalf("max-silence sweep failed: %v", err)
 		}
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
 			t.Fatalf("expected 1 force-settled row after 60m, got %d", got)
@@ -465,8 +464,8 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 	})
 }
 
-// TestTurnSettlement_ConcurrentCompletionsIdempotent verifies DB-Boy Must-fix #4:
-// two tasks completing concurrently on the same issue settle the cursor once.
+// TestTurnSettlement_ConcurrentCompletionsIdempotent verifies that two tasks
+// completing concurrently on the same issue settle the cursor once (MUL-10815).
 func TestTurnSettlement_ConcurrentCompletionsIdempotent(t *testing.T) {
 	bus := newTurnTestBus(t)
 	fx := newTurnSettlementFixture(t)
@@ -589,4 +588,116 @@ func TestTurnSettlement_FailureBoundaries(t *testing.T) {
 	if row := issueUnreadRows(t, issueID)[quietID]; row != [2]string{"failed", taskTerminal} {
 		t.Fatalf("terminal failure unread = %v, want [failed %s]", row, taskTerminal)
 	}
+}
+
+// TestTurnSettlement_CursorDoesNotFallBackOrRegress verifies that:
+//  1. When a squad leader replies to a worker handoff (C1) with an explicit
+//     @member report (C2), completing the leader task does NOT fall through to
+//     TriggerCommentID (C1) or regress last_settled_comment_id back to C1.
+//  2. When concurrent task T1 wrote an older comment (C1) and T2 settled a
+//     newer explicit @member comment (C2), T1 completing afterward does NOT
+//     re-deliver C1.
+func TestTurnSettlement_CursorDoesNotFallBackOrRegress(t *testing.T) {
+	bus := newTurnTestBus(t)
+	fx := newTurnSettlementFixture(t)
+
+	userEmail := "turn-settle-cursor-monotonic@multica.ai"
+	userID := createNotificationMember(t, userEmail)
+	t.Cleanup(func() { cleanupTestUser(t, userEmail) })
+
+	t.Run("leader @member report after worker handoff does not resend worker comment", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "leader mention after handoff", testutil.Cols{
+			"assignee_type": "squad", "assignee_id": fx.squadID,
+		})
+		t.Cleanup(func() {
+			cleanupInboxForIssue(t, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+		})
+		addTestSubscriber(t, issueID, "member", userID, "creator")
+
+		// Worker posts C1 (queued leader keeps active work > 0).
+		taskWorker := fx.f.Task(t, fx.workerA, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
+		})
+		c1 := fx.f.Comment(t, issueID, "worker handoff details", testutil.Cols{
+			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskWorker,
+		})
+		taskLeader := fx.f.Task(t, fx.leaderID, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+			"is_leader_task": true, "squad_id": fx.squadID, "trigger_comment_id": c1,
+		})
+		publishAgentCommentEvent(bus, issueID, c1, fx.workerA, "worker handoff details", "comment", &taskWorker)
+		publishTaskCompletedEvent(bus, issueID, fx.workerA, taskWorker)
+
+		// Leader posts explicit @member report C2 -> delivers mentioned & settles cursor at C2.
+		c2Body := memberMention(userID) + " ready for your decision"
+		c2 := fx.f.Comment(t, issueID, c2Body, testutil.Cols{
+			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": taskLeader,
+		})
+		publishAgentCommentEvent(bus, issueID, c2, fx.leaderID, c2Body, "comment", &taskLeader)
+
+		// Leader completes.
+		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, taskLeader)
+		publishTaskCompletedEvent(bus, issueID, fx.leaderID, taskLeader)
+
+		if got := countInboxRowsByType(t, userID, issueID, "mentioned"); got != 1 {
+			t.Fatalf("expected 1 mentioned row for C2, got %d", got)
+		}
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+			t.Fatalf("leader completion must not resend worker C1 as new_comment, got %d", got)
+		}
+		var settledID string
+		if err := testPool.QueryRow(context.Background(),
+			`SELECT last_settled_comment_id::text FROM issue_notify_cursor WHERE issue_id = $1`, issueID,
+		).Scan(&settledID); err != nil {
+			t.Fatalf("read cursor: %v", err)
+		}
+		if settledID != c2 {
+			t.Fatalf("last_settled_comment_id = %s, want %s (must not regress to C1)", settledID, c2)
+		}
+	})
+
+	t.Run("older concurrent task completing after newer settled mention does not deliver stale comment", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "concurrent monotonic cursor")
+		t.Cleanup(func() {
+			cleanupInboxForIssue(t, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+		})
+		addTestSubscriber(t, issueID, "member", userID, "manual")
+
+		task1 := fx.f.Task(t, fx.workerA, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+		})
+		task2 := fx.f.Task(t, fx.workerB, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+		})
+
+		// T1 posts older C1.
+		c1 := fx.f.Comment(t, issueID, "earlier partial note", testutil.Cols{
+			"author_type": "agent", "author_id": fx.workerA, "source_task_id": task1,
+		})
+		publishAgentCommentEvent(bus, issueID, c1, fx.workerA, "earlier partial note", "comment", &task1)
+
+		// T2 posts newer explicit @member C2 and finishes first.
+		c2Body := memberMention(userID) + " complete summary"
+		c2 := fx.f.Comment(t, issueID, c2Body, testutil.Cols{
+			"author_type": "agent", "author_id": fx.workerB, "source_task_id": task2,
+		})
+		publishAgentCommentEvent(bus, issueID, c2, fx.workerB, c2Body, "comment", &task2)
+		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, task2)
+		publishTaskCompletedEvent(bus, issueID, fx.workerB, task2)
+
+		// T1 finishes afterward; C1 predates settled C2 and must not fire.
+		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, task1)
+		publishTaskCompletedEvent(bus, issueID, fx.workerA, task1)
+
+		if got := countInboxRowsByType(t, userID, issueID, "mentioned"); got != 1 {
+			t.Fatalf("expected 1 mentioned row for C2, got %d", got)
+		}
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+			t.Fatalf("stale C1 must not be delivered after newer C2 settled, got %d", got)
+		}
+	})
 }

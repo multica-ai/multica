@@ -1329,3 +1329,34 @@ describe("deliverable inventory freshness", () => {
     qc.clear();
   });
 });
+
+describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
+  it("invalidates issue-wakeup-summaries on wakeup activity, issue_unread:changed, and terminal issue task events", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const isStale = () => qc.getQueryState(key)?.isInvalidated;
+
+    qc.setQueryData(key, []);
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(isStale()).toBe(false);
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.clear();
+  });
+});

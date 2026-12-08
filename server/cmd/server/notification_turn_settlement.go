@@ -196,6 +196,16 @@ func trySettleIssueTurn(
 			return cursorErr
 		}
 
+		var settledRow *db.Comment
+		if hasCursor && cursor.LastSettledCommentID.Valid {
+			if row, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+				ID:          cursor.LastSettledCommentID,
+				WorkspaceID: wsUUID,
+			}); err == nil {
+				settledRow = &row
+			}
+		}
+
 		candidateID := selectSettlementCandidate(ctx, q, wsUUID, issueID, cursor, hasCursor, completedTask)
 		if !candidateID.Valid {
 			if hasCursor && cursor.PendingSince.Valid {
@@ -215,7 +225,8 @@ func trySettleIssueTurn(
 			return commentErr
 		}
 
-		if comment.DeletedAt.Valid ||
+		if commentCoveredByCursor(comment, cursor, hasCursor, settledRow) ||
+			comment.DeletedAt.Valid ||
 			comment.IssueID != issueID ||
 			comment.AuthorType != "agent" ||
 			comment.Type == "system" ||
@@ -265,6 +276,29 @@ func trySettleIssueTurn(
 	return settled, false, nil
 }
 
+// commentCoveredByCursor reports whether candidate has already been settled or
+// superseded by a newer settled comment (for example, a leader posting an
+// explicit @member report after a worker handoff, or a concurrent task
+// settling a newer comment before an older task finishes).
+func commentCoveredByCursor(candidate db.Comment, cursor db.IssueNotifyCursor, hasCursor bool, settledRow *db.Comment) bool {
+	if !hasCursor || !cursor.LastSettledCommentID.Valid {
+		return false
+	}
+	if candidate.ID == cursor.LastSettledCommentID {
+		return true
+	}
+	if settledRow != nil {
+		if candidate.CreatedAt.Time.Before(settledRow.CreatedAt.Time) {
+			return true
+		}
+		if candidate.CreatedAt.Time.Equal(settledRow.CreatedAt.Time) &&
+			util.UUIDToString(candidate.ID) <= util.UUIDToString(settledRow.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 func selectSettlementCandidate(
 	ctx context.Context,
 	q *db.Queries,
@@ -274,11 +308,7 @@ func selectSettlementCandidate(
 	hasCursor bool,
 	completedTask *db.AgentTaskQueue,
 ) pgtype.UUID {
-	alreadySettled := func(id pgtype.UUID) bool {
-		return hasCursor && cursor.LastSettledCommentID.Valid && cursor.LastSettledCommentID == id
-	}
-
-	if hasCursor && cursor.PendingCommentID.Valid && !alreadySettled(cursor.PendingCommentID) {
+	if hasCursor && cursor.PendingCommentID.Valid {
 		return cursor.PendingCommentID
 	}
 
@@ -288,16 +318,22 @@ func selectSettlementCandidate(
 
 	// Fallback when no pending cursor row was written (for example a comment
 	// created prior to this migration or a test fixture that inserted comments
-	// directly without publishing comment:created).
-	if latest, err := q.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
+	// directly without publishing comment:created). If the completing task
+	// posted its own comment, stop here even if that comment is already
+	// settled — never fall through to an earlier TriggerCommentID.
+	latest, err := q.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
 		IssueID:     issueID,
 		WorkspaceID: workspaceID,
 		TaskID:      completedTask.ID,
-	}); err == nil && !alreadySettled(latest.ID) {
+	})
+	if err == nil {
 		return latest.ID
 	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.UUID{}
+	}
 
-	if completedTask.IsLeaderTask && completedTask.TriggerCommentID.Valid && !alreadySettled(completedTask.TriggerCommentID) {
+	if completedTask.IsLeaderTask && completedTask.TriggerCommentID.Valid {
 		if trigger, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 			ID:          completedTask.TriggerCommentID,
 			WorkspaceID: workspaceID,
