@@ -37,6 +37,8 @@ import {
   type ProjectTab,
 } from "@multica/core/projects/tab-store";
 import { AppLink, currentPath, useNavigation } from "../../navigation";
+import { linkListOptions, findHomeLink } from "@multica/core/links";
+import { EmbeddedLinkFrame } from "../../links/embedded-link-page";
 import { usePaidFeatureErrorMessage } from "../../billing";
 import { ProjectWorkflowMenuItem, ProjectWorkflowSheet } from "../../workflows/project-workflow-sheet";
 import { IssueSurface } from "../../issues/surface/issue-surface";
@@ -230,6 +232,11 @@ export function ProjectDetailSkeleton({
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
+  const { t: tLinks } = useT("settings");
+  const { data: projectLinks = [], isLoading: linksLoading } = useQuery(linkListOptions(wsId, projectId));
+  const homeLink = findHomeLink(projectLinks);
+  const [issuesProject, setIssuesProject] = useState<string | null>(null);
+  const showHome = !!homeLink && issuesProject !== projectId;
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
@@ -435,7 +442,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     });
   }, [project, deleteProject, router, wsPaths, t]);
 
-  if (isLoading || deleted) {
+  if (isLoading || linksLoading || deleted) {
     return <ProjectDetailSkeleton sidebar={!isMobile && desktopSidebarOpen} />;
   }
 
@@ -593,6 +600,30 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   return (
     <>
+    {homeLink && (
+      <PageHeader>
+        <h1 className="min-w-0 flex-1 truncate text-body font-medium">{project.title}</h1>
+        <div role="group" aria-label={tLinks(($) => $.links.home_page)} className="flex gap-1">
+          <Button
+            size="sm"
+            variant={showHome ? "secondary" : "ghost"}
+            aria-pressed={showHome}
+            onClick={() => setIssuesProject(null)}
+          >
+            {tLinks(($) => $.links.home)}
+          </Button>
+          <Button
+            size="sm"
+            variant={!showHome ? "secondary" : "ghost"}
+            aria-pressed={!showHome}
+            onClick={() => setIssuesProject(projectId)}
+          >
+            {tLinks(($) => $.links.issues)}
+          </Button>
+        </div>
+      </PageHeader>
+    )}
+    {showHome ? <EmbeddedLinkFrame link={homeLink} header={false} /> : (
     <ResizablePanelGroup
       data-mc="object-page"
       data-type="project"
@@ -677,6 +708,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           </Sheet>
         )}
       </ResizablePanelGroup>
+    )}
 
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}

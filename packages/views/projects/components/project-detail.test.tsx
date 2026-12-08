@@ -5,6 +5,7 @@ import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { projectKeys } from "@multica/core/projects/queries";
+import { linkKeys } from "@multica/core/links";
 import { useModalStore } from "@multica/core/modals";
 import userEvent from "@testing-library/user-event";
 import type { Project } from "@multica/core/types";
@@ -31,6 +32,12 @@ const mocks = vi.hoisted(() => ({
   recordVisit: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+}));
+
+vi.mock("../../links/components/links-section", () => ({
+  LinksSection: ({ projectId }: { projectId?: string }) => (
+    <div data-testid="project-links" data-project-id={projectId} />
+  ),
 }));
 
 vi.mock("@multica/ui/lib/clipboard", () => ({
@@ -74,6 +81,7 @@ vi.mock("@multica/core/chat", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "workspace-1", slug: "test-workspace" }),
   useWorkspacePaths: () => ({
     projects: () => "/test-workspace/projects",
   }),
@@ -309,6 +317,7 @@ beforeEach(() => {
   mocks.defaultLayout = undefined;
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), PROJECT);
+  qc.setQueryData(linkKeys.list("workspace-1", PROJECT.id), []);
   qc.setQueryData(["agents"], []);
   qc.setQueryData(["pins"], []);
   pending = deferred();
@@ -477,6 +486,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByText("Ship the launch.")).toBeInTheDocument();
     expect(screen.queryByText("Agent context")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "true");
+    expect(screen.queryByTestId("project-links")).not.toBeInTheDocument();
   });
 
   it("locks the properties and passes read-only to the insights", () => {
@@ -518,11 +528,35 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByRole("button", { name: "Rename project" })).toBeInTheDocument();
     expect(screen.getByText("Agent context")).toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "false");
+    expect(screen.getByTestId("project-links")).toHaveAttribute("data-project-id", PROJECT.id);
     expect(within(screen.getByTestId("project-properties")).getByRole("button", { name: "No lead" }).closest("[inert]")).toBeNull();
   });
 });
 
 describe("ProjectDetail sharing", () => {
+  it("defaults to embedded Home and switches back to the existing Issues view", async () => {
+    qc.setQueryData(linkKeys.list("workspace-1", PROJECT.id), [{
+      id: "home",
+      workspaceId: "workspace-1",
+      projectId: PROJECT.id,
+      name: "Project home",
+      icon: "",
+      urlTemplate: "https://example.com/{project_id}",
+      openMode: "embed",
+      isHome: true,
+      allowSameOrigin: false,
+      position: 0,
+    }]);
+    const user = userEvent.setup();
+    renderProjectDetail();
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTitle("Project home")).toHaveAttribute("src", "https://example.com/project-1");
+    await user.click(screen.getByRole("button", { name: "Issues" }));
+    expect(screen.queryByTitle("Project home")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy link" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Home" }));
+    expect(screen.getByTitle("Project home")).toBeInTheDocument();
+  });
   it("copies the platform shareable URL instead of the renderer URL", async () => {
     const user = userEvent.setup();
     renderProjectDetail();
