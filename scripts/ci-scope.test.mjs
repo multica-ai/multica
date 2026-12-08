@@ -20,6 +20,7 @@ for (const [name, files, selected] of [
   ["translated readme", ["README.ja.md"], ["docs"]],
   ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
   ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],
+  ["candidate release", [".github/workflows/candidate-release.yml"], ["scripts"]],
   ["release creation", [".goreleaser.yml"], ["scripts"]],
   ["docs only", ["apps/docs/content/docs/guide.mdx"], ["quality", "docs"]],
   ["docs test", ["apps/docs/lib/unrendered-bold.test.ts"], ["quality", "docs"]],
