@@ -35,7 +35,7 @@ import { Clock, Eye, EyeOff, Loader2, Plus, Trash2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useDebouncedValue } from "../../common/use-debounced-value";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import type { AgentListRow } from "./agents-page";
 import { KEY_PATTERN, isEnvFilePaste, parseEnvFile } from "./tabs/env-file";
 
@@ -83,7 +83,12 @@ export function AgentBulkEnvDialog({
   const editing = mode === "set" ? setRows : unsetRows;
   const setEditing = mode === "set" ? setSetRows : setUnsetRows;
 
+  const locale = useLocale();
   const agentIds = useMemo(() => rows.map((row) => row.agent.id), [rows]);
+  const agentNames = useMemo(
+    () => new Intl.ListFormat(locale, { type: "conjunction" }).format(rows.map((row) => row.agent.name)),
+    [locale, rows],
+  );
   const keys = useMemo(
     () => editing.map((row) => row.key.trim()).filter((key) => key !== ""),
     [editing],
@@ -243,9 +248,7 @@ export function AgentBulkEnvDialog({
               ? t(($) => $.bulk_env.title_set, { count: rows.length })
               : t(($) => $.bulk_env.title_unset, { count: rows.length })}
           </DialogTitle>
-          <DialogDescription className="truncate">
-            {rows.map((row) => row.agent.name).join(", ")}
-          </DialogDescription>
+          <DialogDescription className="truncate">{agentNames}</DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
