@@ -598,6 +598,22 @@ func writeInstructionPrecedence(b *strings.Builder) {
 	b.WriteString("The workflow never widens what your Agent Identity allows: when it forbids changing issue status, investigating, implementing, creating issues, updating issues, delegating, or any other action, skip that action.\n\n")
 }
 
+// writeReuseBeforeRewriting covers the review loop that never converges: a
+// request phrased as "make it look like X" answered with a new implementation
+// that imitates X, reviewed by re-reading that new implementation.
+//
+// The user names X because X already works. So the answer is X's component,
+// rendered; and the check is the two surfaces next to each other, which is what
+// `multica look --ref` produces in one call. Written after a run spent nine
+// rounds re-implementing a header a sibling screen already had, each round
+// failing on the one detail the reference was cited for.
+func writeReuseBeforeRewriting(b *strings.Builder) {
+	b.WriteString("## Reuse Before Rewriting\n\n")
+	b.WriteString("When a request names an existing surface or behaviour as the reference — \"make it like X\", \"look at how X does it\" — the deliverable is X's own implementation, reused: find the component that renders X and render that same component. A new implementation that imitates X's look is a rewrite, and it fails review in exactly the detail the reference was cited for.\n\n")
+	b.WriteString("Check it the way a reviewer will, not by re-reading your own code. `multica look` captures the booted simulator, crops one region of it (`--rect` takes fractions of the screen, `--region` takes capture pixels), and with `--ref <screenshot of X>` puts the reference on the left and your capture on the right; `--appearance`, `--launch` and `--url` drive the screen first, so \"dark mode, sheet open, header only\" is one command. ")
+	b.WriteString("If the two halves still differ in the way the user complained about, the change is not done — say what differs instead of describing the code path you share.\n\n")
+}
+
 // SessionContinuityNotice variants describe missing provider working memory.
 // Issue discussion remains in issue comments; chat transcripts are recoverable
 // through history commands when SurfacePersistsTranscript says they are stored.
@@ -1217,6 +1233,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	mark(briefSegmentRules)
 	if taskKind == kindIssue {
 		writeInstructionPrecedence(&b)
+		writeReuseBeforeRewriting(&b)
 	}
 
 	writeWorkflowHeader(&b)

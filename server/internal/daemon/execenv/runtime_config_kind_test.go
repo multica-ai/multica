@@ -469,3 +469,22 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 		t.Errorf("slim Background Task Safety must not reintroduce the ambiguous \"The rules above\" scoping sentence\n---\n%s", out)
 	}
 }
+
+// TestBriefReuseBeforeRewriting pins the section that turns "make it like X"
+// into "render X's component" and names `multica look` as the way to compare
+// the result. It is issue-scoped: a chat turn can ask for UI work too, but the
+// brief is byte-sensitive and this rule earns its place where the review loop
+// actually repeated (nine rounds on one header).
+func TestBriefReuseBeforeRewriting(t *testing.T) {
+	issue := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1"})
+	if !strings.Contains(issue, "## Reuse Before Rewriting") {
+		t.Fatal("issue brief is missing the reuse-before-rewriting section")
+	}
+	if !strings.Contains(issue, "multica look") {
+		t.Fatal("the section must name the command that does the comparison")
+	}
+	chat := buildMetaSkillContent("claude", TaskContextForEnv{ChatSessionID: "chat-1"})
+	if strings.Contains(chat, "## Reuse Before Rewriting") {
+		t.Fatal("chat brief must not carry the issue-scoped section")
+	}
+}

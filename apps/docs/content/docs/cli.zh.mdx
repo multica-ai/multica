@@ -432,6 +432,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `daemon`、`runtime` | 启停本机守护进程，查看和管理运行时 |
 | `env` | 启动、停止和列出仓库声明的环境（只能在智能体的运行中使用） |
 | `attachment` | 上传或下载附件 |
+| `look` | 截图模拟器画面、裁出指定区域，并可把参考图并排放在旁边对比 |
 | `user profile` | 查看或更新当前用户资料 |
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
 | `config` | 查看或修改当前 CLI profile 的本地配置 |
@@ -599,6 +600,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入） |
 | `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载或上传附件 | `download`：`--output-dir`；`upload`：`--task` |
+| `look` | （无子命令） | 截取已启动的模拟器、裁出一个区域（`--rect` 用屏幕比例，`--region` 用像素），可把参考图裁成同样区域放在左边对比；可先用 `--appearance`、`--launch`、`--url` 把界面开到目标状态。仅限装有 Xcode 命令行工具的 macOS | `--simulator`、`--appearance`、`--launch`、`--url`、`--settle`、`--rect`、`--region`、`--ref`、`--width`、`--out`、`--json` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 查看版本信息 | `--output`（`text` 或 `json`） |
