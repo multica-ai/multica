@@ -515,6 +515,17 @@ func TestBriefVerificationRules(t *testing.T) {
 		if !strings.Contains(out, "Read a range with the read tool") {
 			t.Errorf("%s brief does not steer file reads to the read tool", name)
 		}
+		// Independent lookups in one turn are what keep a run's cost linear in
+		// round-trips: one measured run issued a single tool call in 90% of its
+		// 270 turns.
+		if !strings.Contains(out, "Gather in parallel") {
+			t.Errorf("%s brief does not ask for independent lookups in one turn", name)
+		}
+		// The other half of the same cost: re-deriving state the resumed
+		// conversation already holds.
+		if !strings.Contains(out, "Do not pay twice for what the conversation already holds") {
+			t.Errorf("%s brief does not say resumed context already holds prior reads", name)
+		}
 	}
 
 	// A quick-create run only calls `issue create`: it edits no files and runs

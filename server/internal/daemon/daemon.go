@@ -10993,6 +10993,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	defer drainCancel()
 
 	var toolCount atomic.Int32
+	// batchSize counts the tool calls one assistant turn issued. The drain loop
+	// is the only writer: a batch's calls all arrive before any of its results,
+	// so the size is known by the time the last in-flight tool settles. Logged
+	// once per batch because "how many independent calls does a turn issue" is
+	// the number that decides how many model round-trips a run costs, and it
+	// cannot be recovered from the transcript afterwards.
+	batchSize := 0
 	// budget bounds a run that is busy but not converging (see task_budget.go).
 	// budgetStopFired records that the budget, not the user or the watchdog,
 	// ended the run, so the terminal path can say why.
@@ -11257,6 +11264,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				case agent.MessageToolUse:
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
+					batchSize++
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
 					applyBudget(budget.Call(msg.CallID, msg.Tool, msg.Input))
 					mu.Lock()
@@ -11298,6 +11306,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						if inFlightTools.CompareAndSwap(cur, cur-1) {
 							break
 						}
+					}
+					if inFlightTools.Load() == 0 {
+						taskLog.Info("tool batch", "size", batchSize)
+						batchSize = 0
 					}
 					output, outputTruncated := toolOutputPreview(msg.Output)
 					applyBudget(budget.Result(msg.CallID, msg.Tool, msg.Output))
