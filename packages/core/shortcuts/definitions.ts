@@ -28,6 +28,8 @@ export type ShortcutActionId =
   | "moveIssueToProject"
   | "runIssueQuickAction"
   | "replyToIssue"
+  | "copyIssueLink"
+  | "copyIssueId"
   | "showShortcuts"
   | "send"
   | "voiceInput"
@@ -199,6 +201,20 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   },
   { id: "runIssueQuickAction", category: "issue", defaultShortcut: createShortcutChord("Q"), allowInEditable: false },
   { id: "replyToIssue", category: "issue", defaultShortcut: createShortcutChord("R"), allowInEditable: false },
+  // ⇧L pairs with L (labels) just like ⇧P pairs with P (priority); ⌘. follows
+  // Linear's Copy Issue ID binding and stays free across browsers and desktop.
+  {
+    id: "copyIssueLink",
+    category: "issue",
+    defaultShortcut: createShortcutChord("L", { shift: true }),
+    allowInEditable: false,
+  },
+  {
+    id: "copyIssueId",
+    category: "issue",
+    defaultShortcut: createShortcutChord(".", { primary: true }),
+    allowInEditable: false,
+  },
   // `?` is Shift+/ on most layouts, and arrives as "?" with Shift held.
   {
     id: "showShortcuts",
@@ -242,6 +258,40 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(
   SHORTCUT_ACTIONS.map((action) => [action.id, action]),
 ) as Record<ShortcutActionId, ShortcutActionDefinition>;
+
+export type FixedShortcutConflictId =
+  | "listMoveDown"
+  | "listMoveUp"
+  | "listSelect"
+  | "listPeek"
+  | "collectionSearch";
+
+export type ShortcutConflictId = ShortcutActionId | FixedShortcutConflictId;
+
+export interface FixedShortcutDefinition {
+  id: FixedShortcutConflictId;
+  shortcut: ShortcutChord;
+  /** Actions that share this key on a non-overlapping surface (Inbox J/K). */
+  exemptActions?: readonly ShortcutActionId[];
+}
+
+/**
+ * Fixed list/cursor and collection-search shortcuts that cannot be shadowed by
+ * a user-rebound action in Settings › Shortcuts.
+ */
+export const FIXED_CONFLICT_SHORTCUTS: readonly FixedShortcutDefinition[] = [
+  { id: "listMoveDown", shortcut: createShortcutChord("J"), exemptActions: ["nextInboxItem"] },
+  { id: "listMoveUp", shortcut: createShortcutChord("K"), exemptActions: ["prevInboxItem"] },
+  { id: "listSelect", shortcut: createShortcutChord("X") },
+  { id: "listPeek", shortcut: createShortcutChord("Space") },
+  { id: "collectionSearch", shortcut: createShortcutChord("/") },
+] as const;
+
+const FIXED_CONFLICT_IDS = new Set<string>(FIXED_CONFLICT_SHORTCUTS.map((entry) => entry.id));
+
+export function isFixedShortcutConflictId(id: ShortcutConflictId): id is FixedShortcutConflictId {
+  return FIXED_CONFLICT_IDS.has(id);
+}
 
 const MODIFIER_KEYS = new Set([
   "Alt", "AltGraph", "CapsLock", "Control", "Fn", "FnLock", "Hyper",

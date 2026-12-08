@@ -10,7 +10,7 @@ Keys below are written for macOS. On Windows and Linux, `⌘` becomes `Ctrl`; th
 
 ## Search
 
-Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the search box offers **New Issue** and the issues you opened recently. Once you type, results are grouped:
+Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the search box offers **New Issue** and the items you opened recently (issues, projects, agents, autopilots, docs, chats, and saved views). Once you type — including short abbreviations such as `chg st` — results are grouped:
 
 | Group | What it finds |
 |---|---|
@@ -24,7 +24,7 @@ Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the se
 | **Cancelled** | Cancelled projects and issues are grouped at the end instead of mixing in with the rest. |
 | **Hand to agent** | Always the last row while you type. It opens **Create with agent** with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
 
-Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. `Esc` closes the search box.
+Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. In a submenu, `Esc` clears the filter input first, then returns to the root list, and closes the search box from the root.
 
 ## Keyboard shortcuts
 
@@ -69,7 +69,7 @@ Press `G`, then a second key, within a second and a half:
 
 The **Navigation** group in Settings also has Go to Autopilot, Squads, Usage, Runtimes, Skills, and Settings, with no key by default; bind the ones you use. Go to Inbox opens the Inbox page; the notification list itself is a section of the Work panel, right below Pinned. Go to My Issues opens the My Issues page, which is not the same as the **My work** view in the Work panel.
 
-While `G` waits for its second key, that key belongs to the sequence: `G` then `P` opens Projects instead of setting a priority. Any other key ends the wait and does what it normally does.
+While `G` waits for its second key, a small `G …` indicator appears in the bottom-right corner and the next key belongs to the sequence: `G` then `P` opens Projects instead of setting a priority. Any other key ends the wait and does what it normally does.
 
 ### Act on an issue
 
@@ -85,8 +85,10 @@ These work on the issue in front of you: the open issue page, the issue in a sid
 | Move to project | `⇧P` | `Shift+P` on Windows and Linux. |
 | Run quick action | `Q` | On a single issue, when the workspace has active quick actions. |
 | Reply | `R` | Puts the cursor in the open issue's comment box. |
+| Copy issue link | `⇧L` | `Shift+L` on Windows and Linux. Copies the shareable link on a single issue. |
+| Copy issue ID | `⌘.` | `Ctrl+.` on Windows and Linux. Copies the identifier (e.g. `MUL-123`) on a single issue. |
 
-Guests can only use `R`.
+Guests can use `R`, `⇧L`, and `⌘.`.
 
 ### Move through lists and boards
 
@@ -152,7 +154,7 @@ Shortcuts are saved on the current device only. On another computer, or when you
 
 Recording rejects a few kinds of combinations and says why under the keys:
 
-- A combination already assigned to another action. A single key also clashes with any sequence that starts with it: while Go to Inbox is `G` then `I`, no other action can be `G` on its own.
+- A combination already assigned to another action, or reserved by fixed list and filter keys (`J`, `K`, `X`, `Space`, `/`). A single key also clashes with any sequence that starts with it: while Go to Inbox is `G` then `I`, no other action can be `G` on its own.
 - A sequence on anything but a **Navigation** action, or one whose first key isn't a plain letter, digit, or symbol.
 - Combinations the browser, the desktop window, or the operating system owns, such as `⌘W`, `⌘R`, `⌘Q`, `⌘,`, editing keys like copy and paste, `⌘0`–`⌘9`, and the zoom keys. In a browser, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D`, and `⌘U` are off-limits too; the desktop app allows them. On Windows and Linux, any combination with the Win / Super key is rejected.
 - Actions that also work inside an input, such as Open search, Toggle chat window, and Find in issue, need `⌘`, `Ctrl`, or `Control`, so they never fire while you type. Voice input also accepts `Option` / `Alt` with a non-printing key, such as `Space`, unless the combination is reserved.

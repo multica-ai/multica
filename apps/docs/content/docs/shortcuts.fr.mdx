@@ -10,7 +10,7 @@ Les touches ci-dessous sont notées pour macOS. Sous Windows et Linux, `⌘` dev
 
 ## Recherche
 
-Appuyez sur `⌘K`, ou cliquez sur **Rechercher...** dans la barre d'applications. Sans saisie, la fenêtre propose **Nouvelle tâche** et les tâches ouvertes récemment. Dès que vous tapez, les résultats sont regroupés :
+Appuyez sur `⌘K`, ou cliquez sur **Rechercher...** dans la barre d'applications. Sans saisie, la fenêtre propose **Nouvelle tâche** et les éléments ouverts récemment (tâches, projets, agents, automatisations, documents, discussions et vues enregistrées). Dès que vous tapez — y compris des abréviations courtes comme `chg st` — les résultats sont regroupés :
 
 | Groupe | Ce qu'il trouve |
 |---|---|
@@ -24,7 +24,7 @@ Appuyez sur `⌘K`, ou cliquez sur **Rechercher...** dans la barre d'application
 | **Annulés** | Les projets et tâches annulés sont regroupés à la fin au lieu de se mêler au reste. |
 | **Confier à un agent** | Toujours la dernière ligne pendant la saisie. Elle ouvre **Créer avec un agent** avec ce que vous avez tapé, le projet courant et la tâche ouverte comme parente ; rien n'est créé avant votre confirmation. |
 
-Choisir un résultat l'ouvre. Maintenez `⌘` (`Ctrl` sous Windows et Linux) en cliquant ou en appuyant sur Entrée pour l'ouvrir dans un nouvel onglet. `Échap` ferme la recherche.
+Choisir un résultat l'ouvre. Maintenez `⌘` (`Ctrl` sous Windows et Linux) en cliquant ou en appuyant sur Entrée pour l'ouvrir dans un nouvel onglet. Dans un sous-menu, `Échap` efface d'abord le filtre, puis revient à la liste racine, puis ferme la recherche.
 
 ## Raccourcis clavier
 
@@ -69,7 +69,7 @@ Appuyez sur `G`, puis sur une deuxième touche dans la seconde et demie :
 
 Le groupe **Navigation** des paramètres propose aussi d'aller aux automatisations, aux squads, aux statistiques, aux runtimes, aux skills et aux paramètres, sans touche par défaut : attribuez-en à celles que vous utilisez. Aller à la boîte de réception ouvre la page Boîte de réception ; la liste des notifications elle-même est une section du panneau Travail, juste sous les épingles. Aller à Mes tâches ouvre la page Mes tâches, qui n'est pas la vue **Mon travail** du panneau Travail.
 
-Tant que `G` attend sa deuxième touche, celle-ci appartient à la séquence : `G` puis `P` ouvre les projets au lieu de définir une priorité. Toute autre touche met fin à l'attente et garde son effet habituel.
+Tant que `G` attend sa deuxième touche, un discret indicateur `G …` s'affiche en bas à droite et la touche suivante appartient à la séquence : `G` puis `P` ouvre les projets au lieu de définir une priorité. Toute autre touche met fin à l'attente et garde son effet habituel.
 
 ### Agir sur une tâche
 
@@ -85,8 +85,10 @@ Ces touches agissent sur la tâche devant vous : la page de tâche ouverte, la t
 | Déplacer vers un projet | `⇧P` | `Shift+P` sous Windows et Linux. |
 | Lancer une action rapide | `Q` | Sur une seule tâche, quand l'espace de travail a des actions rapides actives. |
 | Répondre | `R` | Place le curseur dans la zone de commentaire de la tâche ouverte. |
+| Copier le lien de la tâche | `⇧L` | `Shift+L` sous Windows et Linux. Copie le lien partageable d'une tâche. |
+| Copier l'identifiant de la tâche | `⌘.` | `Ctrl+.` sous Windows et Linux. Copie l'identifiant (ex. `MUL-123`) d'une tâche. |
 
-Les invités ne peuvent utiliser que `R`.
+Les invités ne peuvent utiliser que `R`, `⇧L` et `⌘.`.
 
 ### Parcourir les listes et les tableaux
 
@@ -152,7 +154,7 @@ Les raccourcis ne sont enregistrés que sur l'appareil utilisé. Sur un autre or
 
 L'enregistrement refuse certaines combinaisons et en indique la raison sous les touches :
 
-- une combinaison déjà attribuée à une autre action. Une touche seule entre aussi en conflit avec toute séquence qui commence par elle : tant qu'Aller à la boîte de réception vaut `G` puis `I`, aucune autre action ne peut être `G` seul ;
+- une combinaison déjà attribuée à une autre action, ou réservée aux touches fixes de liste et de filtre (`J`, `K`, `X`, `Space`, `/`). Une touche seule entre aussi en conflit avec toute séquence qui commence par elle : tant qu'Aller à la boîte de réception vaut `G` puis `I`, aucune autre action ne peut être `G` seul ;
 - une séquence sur une action hors **Navigation**, ou dont la première touche n'est pas une simple lettre, un chiffre ou un symbole ;
 - les combinaisons réservées au navigateur, à la fenêtre de bureau ou au système, comme `⌘W`, `⌘R`, `⌘Q`, `⌘,`, les touches d'édition (copier, coller…), `⌘0`–`⌘9` et les touches de zoom. Dans un navigateur, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D` et `⌘U` sont aussi exclus ; l'application de bureau les accepte. Sous Windows et Linux, toute combinaison avec la touche Windows / Super est refusée ;
 - les actions qui fonctionnent aussi dans un champ de saisie, comme Ouvrir la recherche, la fenêtre de discussion ou Rechercher dans la tâche, exigent `⌘`, `Ctrl` ou `Control`, pour ne jamais se déclencher pendant la frappe ; La saisie vocale accepte aussi `Option` / `Alt` avec une touche non imprimable, comme `Space`, sauf si la combinaison est réservée.

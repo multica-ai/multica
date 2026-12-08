@@ -496,6 +496,14 @@
         "label": "返信",
         "description": "開いているタスクのコメント欄にフォーカスします。"
       },
+      "copyIssueLink": {
+        "label": "タスクのリンクをコピー",
+        "description": "タスクの共有リンクをコピーします。"
+      },
+      "copyIssueId": {
+        "label": "タスク ID をコピー",
+        "description": "タスクの識別子（例: MUL-123）をコピーします。"
+      },
       "showShortcuts": {
         "label": "キーボードショートカットを表示",
         "description": "ショートカットの一覧を開きます。今のページのものが先頭です。"
@@ -602,6 +610,13 @@
         "list_clear": "選択を解除",
         "editor_leave": "入力欄から出る"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "下へ移動（リスト）",
+      "listMoveUp": "上へ移動（リスト）",
+      "listSelect": "選択（リスト）",
+      "listPeek": "プレビュー（リスト）",
+      "collectionSearch": "リストを絞り込む"
     }
   },
   "chat": {
