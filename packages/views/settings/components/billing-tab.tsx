@@ -1330,8 +1330,9 @@ function BillingTabContent() {
           <AlertDescription>
             <p>{t(($) => $.workspace.load_failed.description)}</p>
             <Button
-              className="mt-3 h-11"
+              className="mt-3"
               variant="outline"
+              size="sm"
               onClick={() => void summaryQuery.refetch()}
             >
               <RefreshCw />
@@ -1807,7 +1808,7 @@ function BillingTabContent() {
               }
             >
               <Button
-                className="h-11 w-full sm:w-auto"
+                size="sm"
                 variant={
                   availablePlanChange === "business" ? "default" : "outline"
                 }
@@ -1847,7 +1848,7 @@ function BillingTabContent() {
               {planChangeHold.state === "confirming" &&
               summaryQuery.data?.availableActions.checkPlanChange === true ? (
                 <Button
-                  className="h-11 w-full sm:w-auto"
+                  size="sm"
                   variant="outline"
                   aria-busy={checkPlanChangeMutation.isPending}
                   disabled={checkPlanChangeMutation.isPending || isMutating}
@@ -1886,7 +1887,7 @@ function BillingTabContent() {
           <SettingsCard>
             <div className="space-y-5 p-4 sm:p-5">
               <div
-                className="inline-flex w-full rounded-lg border border-surface-border p-1 sm:w-auto"
+                className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
                 role="group"
                 aria-label={t(($) => $.workspace.upgrade.interval_label)}
               >
@@ -1895,7 +1896,7 @@ function BillingTabContent() {
                     key={value}
                     type="button"
                     aria-pressed={interval === value}
-                    className="min-h-11 flex-1 rounded-md px-4 text-body font-medium text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-surface-selected aria-pressed:text-surface-selected-foreground aria-pressed:shadow-sm sm:min-w-32"
+                    className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-input/60 sm:flex-none"
                     onClick={() => {
                       setInterval(value);
                       checkoutIntentRef.current = null;
@@ -1904,7 +1905,7 @@ function BillingTabContent() {
                     {value === "month" ? (
                       t(($) => $.workspace.upgrade.monthly)
                     ) : (
-                      <span className="inline-flex items-center justify-center gap-2">
+                      <span className="inline-flex items-center justify-center gap-1.5">
                         {t(($) => $.workspace.upgrade.yearly)}
                         {launchDiscount ? (
                           <Badge variant="secondary" className="bg-brand/10 text-brand tabular-nums">
@@ -1973,7 +1974,7 @@ function BillingTabContent() {
                         ))}
                       </ul>
                       <Button
-                        className="h-11 w-full"
+                        className="w-full"
                         variant={recommended ? "default" : "outline"}
                         disabled={isMutating}
                         onClick={() => openPlainCheckoutConfirm(plan)}
@@ -2052,7 +2053,8 @@ function BillingTabContent() {
             >
               {!portalUnavailable ? (
                 <Button
-                  className="h-11 w-full sm:w-auto"
+                  size="sm"
+                  variant="outline"
                   disabled={isMutating}
                   onClick={() => void handlePortal()}
                 >
@@ -2419,7 +2421,7 @@ function BillingTabContent() {
                   {t(($) => $.workspace.seats.not_subscribed)}
                 </span>
               ) : (
-                <div className="flex flex-col gap-2 sm:items-end">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
                   <span className="tabular-nums">
                     {t(($) => $.workspace.seats.seat_count, {
                       count: billedSeats,
@@ -2427,8 +2429,9 @@ function BillingTabContent() {
                   </span>
                   {canAddSeats ? (
                     <Button
-                      className="h-11 w-full sm:w-auto"
                       type="button"
+                      variant="outline"
+                      size="sm"
                       disabled={isMutating}
                       onClick={() => handleSeatPurchaseOpenChange(true)}
                     >
@@ -2563,7 +2566,6 @@ function BillingTabContent() {
               </label>
               <Input
                 id="workspace-additional-seats"
-                className="h-11"
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -2644,7 +2646,6 @@ function BillingTabContent() {
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={purchaseSeatsMutation.isPending}
               onClick={() => handleSeatPurchaseOpenChange(false)}
             >
@@ -2652,7 +2653,6 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !seatPreview ||
                 formattedSeatProration === null ||
@@ -2807,7 +2807,6 @@ function BillingTabContent() {
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={changePlanMutation.isPending}
               onClick={() => handlePlanChangeOpenChange(false)}
             >
@@ -2815,7 +2814,6 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !planChangePreview ||
                 formattedPlanChangeProration === null ||
@@ -2888,13 +2886,11 @@ function BillingTabContent() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
-              className="h-11"
               disabled={checkoutMutation.isPending}
             >
               {t(($) => $.workspace.actions.cancel)}
             </AlertDialogCancel>
             <AlertDialogAction
-              className="h-11"
               disabled={checkoutMutation.isPending}
               onClick={() => void handleCheckout()}
             >
