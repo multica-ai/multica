@@ -9,14 +9,15 @@ and updates by ID. People edit them live in the app while you work on them, and
 ## When to create a doc
 
 Do not use Docs as a default destination for task output. Research reports,
-one-off analyses, in-progress drafts, post copy, and checklists belong on the
-issue, in your comment.
+one-off analyses, in-progress drafts, post copy, and checklists belong where
+your task delivers its result: your issue comment, chat reply, doc
+discussion reply, or final output.
 
-- **Create a new doc (`doc create`)** only when the user or task instructions
-  (issue, comment, or autopilot prompt) explicitly ask to create a workspace
-  doc. Run `doc list` or `doc search` first so you do not duplicate an existing
-  doc, and place it in an appropriate folder when one exists rather than dumping
-  it at the top level.
+- **Create a new doc or folder (`doc create`, `doc folder create`)** only when
+  the user or task instructions (issue, comment, or autopilot prompt)
+  explicitly ask for one. Run `doc list` or `doc search` first so you do not
+  duplicate an existing doc or folder, and place a new doc in an appropriate
+  folder when one exists rather than dumping it at the top level.
 - **Read and maintain existing docs (`doc get`, `doc edit`, `doc update`)**
   whenever a task, comment, or autopilot points to an existing doc.
 

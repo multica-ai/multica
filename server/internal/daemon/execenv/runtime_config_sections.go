@@ -294,7 +294,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if ctx.DocsEnabled {
-		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Create a new doc or folder (`doc create`, `doc folder create`; see `multica doc create --help` and the multica-platform docs reference) only when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one — never as a default home for task-scoped reports, research, drafts, or checklists.\n")
+		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
@@ -1033,7 +1033,9 @@ func writeInlineBlocksPolicy(b *strings.Builder) {
 // it, agents obeying "Keep comments concise" treated `multica doc create` as
 // the default overflow bucket for research reports, drafts, and checklists.
 // Emitted inside writeOutput (briefSegmentRules) so on-demand command-reference
-// runtimes like Antigravity still see it before writing the final reply.
+// runtimes like Antigravity still see it before writing the final reply; the
+// `multica doc` command line only points here, so every kind that lists that
+// command (all but quick-create) must emit it.
 func writeDocsBoundary(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	if !ctx.DocsEnabled {
 		return
@@ -1044,8 +1046,10 @@ func writeDocsBoundary(b *strings.Builder, kind taskKind, ctx TaskContextForEnv)
 		surfaceHint = "deliver those in your comment on the issue instead"
 	case kindChat:
 		surfaceHint = "deliver those in your reply in this chat instead"
+	case kindDocComment:
+		surfaceHint = "deliver those in your reply in this discussion instead"
 	}
-	b.WriteString("\n**Workspace Docs are the shared knowledge base (SSOT), not a dropbox for task output:** Docs hold enduring references the team comes back to (runbooks, policies, templates, or living docs a workflow reads by ID). Never create a new doc just to keep a reply short or to park a one-off research report, analysis, draft, or checklist — " + surfaceHint + ". Only run `multica doc create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask to create a doc; reading and updating existing docs (`doc get` / `doc edit` / `doc update`) remain fine whenever the task references them.\n")
+	b.WriteString("\n**Workspace Docs are the shared knowledge base (SSOT), not a dropbox for task output:** Docs hold enduring references the team comes back to (runbooks, policies, templates, or living docs a workflow reads by ID). Never create a new doc just to keep a reply short or to park a one-off research report, analysis, draft, or checklist — " + surfaceHint + ". Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one; reading and updating existing docs (`doc get` / `doc edit` / `doc update`) remain fine whenever the task references them.\n")
 }
 
 // writeOutput emits the kind-specific Output section: the always-on delivery
@@ -1064,6 +1068,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		b.WriteString("⚠️ **Your result MUST be delivered as one reply in the doc discussion, with the `multica doc comment add` command the per-turn user message gives you.** The user does NOT see your terminal output or run logs — only the discussion.\n\n")
 		b.WriteString("Keep the reply concise and natural — state the outcome, not the process. Do NOT post progress updates.\n\n")
 		b.WriteString("**Delivering files here:** a doc reply carries no attachments. Describe what you produced in words; do not link its path.\n")
+		writeDocsBoundary(b, kind, ctx)
 	case kindChat:
 		b.WriteString("This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n")
 		// Two-layer channel policy (MUL-4899). This is the DELIVERY layer, and
