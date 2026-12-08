@@ -20,6 +20,7 @@ import {
   canStartShortcutSequence,
   findShortcutConflict,
   createShortcutChord,
+  isFixedShortcutConflictId,
   isReservedShortcut,
   isShortcutAllowedForAction,
   isShortcutModifierKey,
@@ -33,6 +34,7 @@ import {
   type ShortcutActionId,
   type ShortcutCategory,
   type ShortcutChord,
+  type ShortcutConflictId,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
@@ -45,7 +47,7 @@ import {
 } from "./settings-layout";
 
 type CaptureError =
-  | { kind: "conflict"; actionId: ShortcutActionId }
+  | { kind: "conflict"; conflictId: ShortcutConflictId }
   | { kind: "reserved" }
   | { kind: "send" }
   | { kind: "unsafe" }
@@ -148,7 +150,7 @@ export function KeyboardShortcutsTab() {
     }
     const conflict = findShortcutConflict(actionId, shortcut, event);
     if (conflict) {
-      setCaptureError({ kind: "conflict", actionId: conflict });
+      setCaptureError({ kind: "conflict", conflictId: conflict });
       return;
     }
 
@@ -336,9 +338,13 @@ function ShortcutRow({
     : error?.kind === "unrecognized"
       ? t(($) => $.shortcuts.unrecognized_error)
     : error?.kind === "conflict"
-      ? t(($) => $.shortcuts.conflict_error, {
-          action: t(($) => $.shortcuts.actions[error.actionId].label),
-        })
+      ? (() => {
+          const { conflictId } = error;
+          const actionLabel = isFixedShortcutConflictId(conflictId)
+            ? t(($) => $.shortcuts.fixed_conflicts[conflictId])
+            : t(($) => $.shortcuts.actions[conflictId].label);
+          return t(($) => $.shortcuts.conflict_error, { action: actionLabel });
+        })()
       : null;
 
   return (

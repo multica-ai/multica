@@ -552,6 +552,7 @@ function StatusAccordionItem({
             ? projectMap?.get(issue.project_id)
             : undefined
         }
+        hideProjectSlot={!!projectId}
         disableSorting={disableSorting}
       />
     ) : (
@@ -564,6 +565,7 @@ function StatusAccordionItem({
             ? projectMap?.get(issue.project_id)
             : undefined
         }
+        hideProjectSlot={!!projectId}
       />
     );
 

@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import {
   useNavigationInputBindings,
   useTabHistory,
@@ -17,6 +16,7 @@ import { ModalRegistry } from "@multica/views/modals/registry";
 import {
   AppBottomBar,
   AppRail,
+  AppShellCanvasSkeleton,
   AppShellProvider,
   CompactNavSheet,
   GlobalShortcuts,
@@ -141,14 +141,12 @@ function WorkspaceLoadingCurtain({
         transition: { duration: reduceMotion ? 0 : CURTAIN_EXIT_DURATION, ease: UI_EASE_OUT },
       }}
       className={cn(
-        "absolute inset-0 z-20 flex items-center justify-center bg-page-canvas",
+        "absolute inset-0 z-20 flex bg-page-canvas",
         !isPresent && "pointer-events-none",
       )}
     >
-      <div className="flex flex-col items-center gap-4">
-        <MulticaIcon mode="think" size={40} />
-        <p className="text-body text-muted-foreground">{label}</p>
-      </div>
+      <AppShellCanvasSkeleton />
+      <span className="sr-only">{label}</span>
     </motion.div>
   );
 }

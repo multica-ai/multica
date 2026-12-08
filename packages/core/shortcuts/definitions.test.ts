@@ -117,6 +117,25 @@ describe("keyboard shortcut definitions", () => {
     expect(shortcutMatchesEvent(chord, keyEvent("j", { metaKey: true }), "macos")).toBe(false);
   });
 
+  it("ships defaults for Copy issue link (⇧L) and Copy issue ID (⌘.) on every platform/runtime", () => {
+    expect(SHORTCUT_ACTION_BY_ID.copyIssueLink.defaultShortcut).toEqual(
+      createShortcutChord("L", { shift: true }),
+    );
+    expect(SHORTCUT_ACTION_BY_ID.copyIssueId.defaultShortcut).toEqual(
+      createShortcutChord(".", { primary: true }),
+    );
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        expect(
+          isShortcutAllowedForAction("copyIssueLink", SHORTCUT_ACTION_BY_ID.copyIssueLink.defaultShortcut!, platform, runtime),
+        ).toBe(true);
+        expect(
+          isShortcutAllowedForAction("copyIssueId", SHORTCUT_ACTION_BY_ID.copyIssueId.defaultShortcut!, platform, runtime),
+        ).toBe(true);
+      }
+    }
+  });
+
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
   });

@@ -1,19 +1,28 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { useAuthStore } from "@multica/core/auth";
 import { ChevronRight, SearchIcon } from "@multica/ui/icons";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { Command as CommandPrimitive } from "cmdk";
+import { useChatStore } from "@multica/core/chat";
 import {
   selectCommandBarContexts,
   useCommandBarContextStore,
   useSearchStore,
 } from "@multica/core/command-bar";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { prefetchIssuePage } from "@multica/core/issues/queries";
+import { useModalStore } from "@multica/core/modals";
+import { useIsGuest } from "@multica/core/permissions";
+import { useOptionalWS } from "@multica/core/realtime";
 import { createShortcutChord } from "@multica/core/shortcuts";
 import { useWorkspaceSlug } from "@multica/core/paths";
+import { isImeComposing } from "@multica/core/utils";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +31,8 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
+import { prefetchDocData } from "../docs/components/use-prefetch-doc";
 import { resolveClickIntent, useIntentNavigate, type LinkClickIntent } from "../navigation";
 import { useT } from "../i18n";
 import { PaletteContext, type PaletteApi } from "./palette-context";
@@ -48,9 +59,31 @@ export function SearchCommand() {
   const setOpen = useSearchStore((s) => s.setOpen);
   const launchPage = usePendingPalettePage();
   const [hostDialog, setHostDialog] = useState<PaletteHostDialog | null>(null);
+  const hostDialogRef = useRef<PaletteHostDialog | null>(null);
+  hostDialogRef.current = hostDialog;
+  const suppressReturnFocusRef = useRef(false);
+  const prevOpenRef = useRef(false);
+  const wasChatOpenRef = useRef(false);
+  if (open && !prevOpenRef.current) {
+    suppressReturnFocusRef.current = false;
+    wasChatOpenRef.current = useChatStore.getState?.().isOpen ?? false;
+  }
+  prevOpenRef.current = open;
+
+  const suppressReturnFocus = useCallback(() => {
+    suppressReturnFocusRef.current = true;
+  }, []);
+  const finalFocus = useDialogReturnFocus(open, {
+    suppress: () =>
+      suppressReturnFocusRef.current ||
+      hostDialogRef.current !== null ||
+      useModalStore.getState().modal != null ||
+      ((useChatStore.getState?.().isOpen ?? false) && !wasChatOpenRef.current),
+  });
   const close = useCallback(() => setOpen(false), [setOpen]);
   const openHostDialog = useCallback(
     (dialog: PaletteHostDialog) => {
+      suppressReturnFocusRef.current = true;
       setOpen(false);
       setHostDialog(dialog);
     },
@@ -61,7 +94,7 @@ export function SearchCommand() {
     <>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          finalFocus={false}
+          finalFocus={finalFocus}
           className="top-[20%] translate-y-0 overflow-hidden rounded-xl! p-0 sm:max-w-[640px]!"
           showCloseButton={false}
         >
@@ -79,6 +112,7 @@ export function SearchCommand() {
             launchPage={launchPage}
             close={close}
             openHostDialog={openHostDialog}
+            onNavigateInPlace={suppressReturnFocus}
           />
         </DialogContent>
       </Dialog>
@@ -93,16 +127,29 @@ function PaletteBody({
   launchPage,
   close,
   openHostDialog,
+  onNavigateInPlace,
 }: {
   active: boolean;
   /** The page an issue shortcut opened the palette on (`openPalettePage`). */
   launchPage: PaletteStackEntry | null;
   close: () => void;
   openHostDialog: (dialog: PaletteHostDialog) => void;
+  onNavigateInPlace: () => void;
 }) {
   const intentNavigate = useIntentNavigate();
   const [pageQuery, setPageQuery] = useState("");
   const [stack, setStack] = useState<PaletteStackEntry[]>(() => (launchPage ? [launchPage] : []));
+  const stackRef = useRef(stack);
+  stackRef.current = stack;
+  const pageQueryRef = useRef(pageQuery);
+  pageQueryRef.current = pageQuery;
+  // Tracks whether the current single-page stack was opened directly via an
+  // issue shortcut (`openPalettePage`) rather than drilled into from the root
+  // palette. Returning to the root (e.g. via Backspace) clears this flag.
+  const launchedDirectRef = useRef(Boolean(launchPage));
+  if (stack.length === 0) {
+    launchedDirectRef.current = false;
+  }
 
   // The body mounts as the palette opens, so the launch page is its first
   // page; one that arrives while it is still mounted (reopened mid-exit)
@@ -110,6 +157,7 @@ function PaletteBody({
   useEffect(() => {
     if (!launchPage) return;
     clearPendingPalettePage();
+    launchedDirectRef.current = true;
     setStack((prev) => (prev.length === 1 && prev[0] === launchPage ? prev : [launchPage]));
     setPageQuery("");
   }, [launchPage]);
@@ -140,26 +188,41 @@ function PaletteBody({
     () => ({
       close,
       push,
-      navigate: (href, onNavigateInPlace) => {
-        close();
+      navigate: (href, onNavigate) => {
         const intent = consumeIntent();
-        if (intent === "push") onNavigateInPlace?.();
+        if (intent === "push") onNavigateInPlace();
+        close();
+        if (intent === "push") onNavigate?.();
         intentNavigate(href, intent);
       },
       openHostDialog,
     }),
-    [close, consumeIntent, intentNavigate, openHostDialog, push],
+    [close, consumeIntent, intentNavigate, onNavigateInPlace, openHostDialog, push],
   );
 
-  // Close on single ESC — capture phase fires before base-ui Dialog's handlers
+  // Layered Escape — capture phase fires before base-ui Dialog's handlers:
+  // in a subpage with filter text, clear the input first; with empty input,
+  // close immediately when launched directly via an issue shortcut, otherwise
+  // pop back one layer; at the root, close the palette.
   useEffect(() => {
     if (!active) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
+      if (e.key !== "Escape" || isImeComposing(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (stackRef.current.length > 0) {
+        if (pageQueryRef.current !== "") {
+          setPageQuery("");
+          return;
+        }
+        if (stackRef.current.length === 1 && launchedDirectRef.current) {
+          close();
+          return;
+        }
+        setStack((prev) => prev.slice(0, -1));
+        return;
       }
+      close();
     };
     document.addEventListener("keydown", handleEsc, true);
     return () => document.removeEventListener("keydown", handleEsc, true);
@@ -180,6 +243,7 @@ function PaletteBody({
 }
 
 const PALETTE_NAV_DURATION = 0.14;
+const PALETTE_PREFETCH_DEBOUNCE_MS = 80;
 const ENABLED_ITEM = '[cmdk-item=""]:not([aria-disabled="true"])';
 
 /** Keys cmdk moves the selection on: arrows, and ⌃N/⌃J/⌃P/⌃K. */
@@ -206,6 +270,11 @@ function PaletteFrame({
 }) {
   const { t } = useT("search");
   const reduceMotion = useReducedMotion();
+  const queryClient = useQueryClient();
+  const wsId = useWorkspaceId();
+  const guest = useIsGuest(wsId);
+  const ws = useOptionalWS();
+  const userId = useAuthStore((s) => s.user?.id ?? "");
   const entries = useCommandBarContextStore(selectCommandBarContexts);
   const contexts = useMemo(() => entries.map((entry) => entry.context), [entries]);
   const [rawQuery, setRawQuery] = useState("");
@@ -317,6 +386,30 @@ function PaletteFrame({
     list.scrollTop = 0;
     first.scrollIntoView({ block: "nearest" });
   }, [active, selected, model, current, pageQuery]);
+
+  // Warm the highlighted issue or doc once the selection settles so Enter opens
+  // it immediately without firing a request for every row scrolled past.
+  useEffect(() => {
+    if (!active || !selected || !wsId || current) return;
+    const list = listRef.current;
+    if (!list) return;
+    const row = list.querySelector(
+      `[cmdk-item=""][data-value="${CSS.escape(selected)}"]:not([aria-disabled="true"])`,
+    );
+    if (!row) return;
+    const issueId = row.getAttribute("data-prefetch-issue-id");
+    const issueIdentifier = row.getAttribute("data-prefetch-issue-identifier");
+    const docId = row.getAttribute("data-prefetch-doc-id");
+    if (!issueId && !docId) return;
+    const timer = setTimeout(() => {
+      if (issueId) {
+        void prefetchIssuePage(queryClient, wsId, issueId, issueIdentifier, { runs: !guest });
+      } else if (docId && !guest) {
+        prefetchDocData(queryClient, wsId, docId, { collabUrl: ws?.collabUrl, userId });
+      }
+    }, PALETTE_PREFETCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [active, current, guest, queryClient, selected, userId, ws?.collabUrl, wsId]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // cmdk's root handler intercepts Home/End for list navigation; stop
