@@ -72,20 +72,12 @@ html[lang="zh-TW"] {
 }
 
 /* Windows titleBarOverlay places native minimize/maximize/close controls in
-   the top-right corner. Reserve their exact width from the Chromium
-   Window Controls Overlay env() variables (falling back to the standard 138px
-   caption-button cluster) so tabs and issue-window header actions stay clear. */
+   the top-right corner of the 40px tab bar. Reserve their exact width from
+   the Chromium Window Controls Overlay env() variables (falling back to the
+   standard 138px caption-button cluster) so tabs and the + button stay clear. */
 [data-slot="main-top-bar"][data-titlebar-overlay="true"] {
   padding-right: max(
     0px,
-    calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px))
-  );
-}
-
-[data-dedicated-issue-window="true"][data-titlebar-overlay="true"] [data-mc="page-header"] {
-  padding-left: var(--page-padding-x, var(--space-md, 1rem)) !important;
-  padding-right: max(
-    var(--page-padding-x, var(--space-md, 1rem)),
     calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px))
   );
 }

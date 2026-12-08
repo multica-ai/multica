@@ -12,7 +12,6 @@ export const NO_TRAFFIC_LIGHT_CLEARANCE = 12;
 export const WINDOW_TOOLBAR_CONTROLS_WIDTH = 112;
 export const WINDOW_TOOLBAR_CLEARANCE =
   TRAFFIC_LIGHT_CLEARANCE + WINDOW_TOOLBAR_CONTROLS_WIDTH;
-export const ISSUE_HEADER_DEFAULT_GUTTER = 16;
 
 export interface WindowChromeGeometry {
   /** Leading padding before WindowToolbar controls (88px with macOS traffic lights, 12px otherwise). */
@@ -27,8 +26,10 @@ export interface WindowChromeGeometry {
   rendererOwnsTitleBar: boolean;
   /**
    * Leading inset passed to `WindowTitleBarProvider` for a dedicated issue
-   * window's `PageHeader`, or `null` when the header should render as a normal
-   * page header (native OS title bar or fullscreen).
+   * window's `PageHeader` (macOS windowed only), or `null` when the header
+   * renders as a normal page header (Windows uses a full-width top drag strip
+   * so `titleBarOverlay` controls never cover the right sidebar's actions;
+   * Linux and fullscreen have no inset).
    */
   issueTitleBarLeadingInset: number | null;
 }
@@ -49,9 +50,7 @@ export function resolveWindowChromeGeometry(
   const toolbarWidth = toolbarLeadingInset + WINDOW_TOOLBAR_CONTROLS_WIDTH;
   const issueTitleBarLeadingInset = hasTrafficLights
     ? TRAFFIC_LIGHT_CLEARANCE
-    : hasTitleBarOverlay
-      ? ISSUE_HEADER_DEFAULT_GUTTER
-      : null;
+    : null;
 
   return {
     toolbarLeadingInset,
@@ -71,8 +70,12 @@ export function useWindowChrome(): WindowChromeGeometry {
 
   useEffect(() => {
     const subscribe = window.desktopAPI?.onFullScreenChanged;
-    if (!subscribe) return;
-    return subscribe((next) => setIsFullScreen(next));
+    const unsubscribe = subscribe?.((next) => setIsFullScreen(next));
+    // Re-read after subscribing so a fullscreen transition between initial
+    // render and effect mount (e.g. ready-to-show -> setFullScreen(true)) is
+    // not missed.
+    setIsFullScreen(window.desktopAPI?.isFullScreen?.() ?? false);
+    return unsubscribe;
   }, []);
 
   return resolveWindowChromeGeometry(os, isFullScreen);

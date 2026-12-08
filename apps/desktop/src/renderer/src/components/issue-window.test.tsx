@@ -216,13 +216,19 @@ describe("IssueWindow", () => {
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
   });
 
-  it("enables titleBarOverlay without an 88px leading hole on Windows", async () => {
+  it("keeps a full-width drag strip on Windows so titleBarOverlay never overlaps the right sidebar header", async () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
     Object.defineProperty(window, "desktopAPI", {
       configurable: true,
       value: {
         appInfo: { version: "0.14.1", os: "windows" },
         isFullScreen: () => false,
-        onFullScreenChanged: () => () => {},
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
       },
     });
     state.ready = true;
@@ -233,6 +239,13 @@ describe("IssueWindow", () => {
     expect(
       document.querySelector('[data-dedicated-issue-window="true"]'),
     ).toHaveAttribute("data-titlebar-overlay", "true");
-    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "16");
+    expect(screen.getByTestId("drag-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+
+    act(() => onFullScreen?.(true));
+    expect(
+      document.querySelector('[data-dedicated-issue-window="true"]'),
+    ).not.toHaveAttribute("data-titlebar-overlay");
+    expect(screen.queryByTestId("drag-strip")).toBeNull();
   });
 });

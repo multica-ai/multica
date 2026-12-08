@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ISSUE_HEADER_DEFAULT_GUTTER,
   NO_TRAFFIC_LIGHT_CLEARANCE,
   TRAFFIC_LIGHT_CLEARANCE,
   WINDOW_TOOLBAR_CLEARANCE,
   resolveWindowChromeGeometry,
+  useWindowChrome,
 } from "./use-window-chrome";
 
 describe("resolveWindowChromeGeometry", () => {
@@ -32,14 +33,14 @@ describe("resolveWindowChromeGeometry", () => {
     });
   });
 
-  it("removes left traffic-light hole and enables titleBarOverlay on Windows when windowed", () => {
+  it("removes left traffic-light hole, keeps issue PageHeader normal, and enables titleBarOverlay on Windows when windowed", () => {
     expect(resolveWindowChromeGeometry("windows", false)).toEqual({
       toolbarLeadingInset: NO_TRAFFIC_LIGHT_CLEARANCE,
       toolbarWidth: 124,
       hasTrafficLights: false,
       hasTitleBarOverlay: true,
       rendererOwnsTitleBar: true,
-      issueTitleBarLeadingInset: ISSUE_HEADER_DEFAULT_GUTTER,
+      issueTitleBarLeadingInset: null,
     });
   });
 
@@ -63,6 +64,42 @@ describe("resolveWindowChromeGeometry", () => {
       rendererOwnsTitleBar: false,
       issueTitleBarLeadingInset: null,
     });
+  });
+});
+
+describe("useWindowChrome", () => {
+  afterEach(() => {
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
+  });
+
+  function ChromeProbe() {
+    const chrome = useWindowChrome();
+    return (
+      <div
+        data-testid="chrome-probe"
+        data-leading={chrome.toolbarLeadingInset}
+        data-width={chrome.toolbarWidth}
+      />
+    );
+  }
+
+  it("re-syncs fullscreen state after subscribing in case it changed before mount", () => {
+    let calls = 0;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "macos" },
+        isFullScreen: () => {
+          calls += 1;
+          return calls > 1;
+        },
+        onFullScreenChanged: () => () => {},
+      },
+    });
+
+    render(<ChromeProbe />);
+    expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-leading", "12");
+    expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-width", "124");
   });
 });
 

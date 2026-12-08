@@ -96,11 +96,14 @@ function IssueWindowRoute() {
   );
 }
 
-// On macOS (windowed) and Windows (titleBarOverlay), the issue page's 48px
-// header doubles as the window's title bar so stacking a separate drag strip
-// above it would waste a row. In native fullscreen or on Linux (native OS
-// window frame), the header renders as a normal page header with no forced
-// traffic-light inset and no extra drag strip.
+// On macOS (windowed), the issue page's 48px header doubles as the window's
+// title bar so traffic lights sit cleanly inside the left column's header.
+// On Windows (windowed), `titleBarOverlay` places native caption buttons at
+// the window's top-right corner — directly over the Properties sidebar's
+// settings button if there were no dedicated top band — so keep a full-width
+// 48px `<DragStrip />` matching `titleBarOverlay.height` and let `PageHeader`
+// stay a normal header. In native fullscreen or on Linux (native OS frame),
+// render neither an inset nor an extra drag strip.
 function IssueWindowFrame({
   children,
   pageOwnsTitleBar = false,
@@ -109,8 +112,8 @@ function IssueWindowFrame({
   pageOwnsTitleBar?: boolean;
 }) {
   const {
+    hasTrafficLights,
     hasTitleBarOverlay,
-    rendererOwnsTitleBar,
     issueTitleBarLeadingInset,
   } = useWindowChrome();
   const titleBarValue = useMemo(
@@ -120,6 +123,8 @@ function IssueWindowFrame({
         : null,
     [pageOwnsTitleBar, issueTitleBarLeadingInset],
   );
+  const showDragStrip =
+    hasTitleBarOverlay || (!pageOwnsTitleBar && hasTrafficLights);
 
   return (
     <div
@@ -127,7 +132,7 @@ function IssueWindowFrame({
       data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
-      {!pageOwnsTitleBar && rendererOwnsTitleBar && <DragStrip />}
+      {showDragStrip && <DragStrip />}
       <WindowTitleBarProvider value={titleBarValue}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
