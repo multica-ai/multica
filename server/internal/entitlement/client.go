@@ -275,8 +275,15 @@ func (c *Client) refreshShared(
 		if err != nil {
 			c.cache.markFailure(workspaceID, c.now().Add(defaultFailureRetry))
 			c.recordRefresh(refreshOutcome(err), time.Since(started))
-			c.logger.DebugContext(refreshCtx, "entitlement policy refresh failed",
-				"workspace_id", workspaceID.String(), "outcome", refreshOutcome(err))
+			outcome := refreshOutcome(err)
+			level := slog.LevelDebug
+			if outcome == "unauthorized" {
+				// Cloud rejected this server's service token: every workspace's
+				// policy fails the same way until the configuration is fixed.
+				level = slog.LevelWarn
+			}
+			c.logger.Log(refreshCtx, level, "entitlement policy refresh failed",
+				"workspace_id", workspaceID.String(), "outcome", outcome)
 			return nil, err
 		}
 		receivedAt := c.now()
