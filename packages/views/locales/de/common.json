@@ -58,18 +58,6 @@
     "hours_ago": "vor {{count}} Std.",
     "days_ago": "vor {{count}} T."
   },
-  "expandable_description": {
-    "expand": "Mehr anzeigen",
-    "collapse": "Weniger anzeigen"
-  },
-  "not_found": {
-    "title": "Seite nicht gefunden",
-    "description": "Die gesuchte Seite existiert nicht oder wurde verschoben.",
-    "back_to_multica": "Zurück zu Multica"
-  },
-  "navigation": {
-    "open_in_new_tab": "In neuem Tab öffnen"
-  },
   "lark_bind": {
     "page_title": "Dein Feishu / Lark-Konto verknüpfen",
     "redeeming": "Dein Konto wird verknüpft...",
@@ -130,6 +118,10 @@
     "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
     "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
   },
+  "expandable_description": {
+    "expand": "Mehr anzeigen",
+    "collapse": "Weniger anzeigen"
+  },
   "wecom_bind": {
     "page_title": "Dein WeCom-Konto verknüpfen",
     "redeeming": "Dein Konto wird verknüpft...",
@@ -144,5 +136,13 @@
     "error_already_bound": "Dieses WeCom-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
     "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
     "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "not_found": {
+    "title": "Seite nicht gefunden",
+    "description": "Die gesuchte Seite existiert nicht oder wurde verschoben.",
+    "back_to_multica": "Zurück zu Multica"
+  },
+  "navigation": {
+    "open_in_new_tab": "In neuem Tab öffnen"
   }
 }

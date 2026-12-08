@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "Keine Treffer",
       "with_query": "Keine Laufzeitumgebungen passen zu „{{query}}“{{filterSuffix}}.",
-      "with_query_filter_suffix": " in diesem Filter",
-      "no_query": "Keine Laufzeitumgebungen entsprechen diesem Filter.",
-      "try_widening": " Erweitere den Suchbereich oder entferne Filter."
+      "with_query_filter_suffix": " in diesem Filter"
     },
     "bootstrapping": {
       "title": "Lokale Laufzeitumgebung wird gestartet...",

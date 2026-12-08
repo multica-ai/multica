@@ -12,7 +12,8 @@
     "cancel": "Abbrechen",
     "history": "Verlauf",
     "more": "Mehr",
-    "copy_link": "Link kopieren"
+    "copy_link": "Link kopieren",
+    "open_folder": "Ordner öffnen"
   },
   "errors": {
     "move": "Element konnte nicht verschoben werden",
@@ -37,7 +38,17 @@
     "more": "Weitere Aktionen für {{title}}",
     "empty": "Noch keine Dokumente",
     "new_doc_in": "Neues Dokument in {{title}}",
-    "empty_folder": "Leerer Ordner"
+    "empty_folder": "Leerer Ordner",
+    "settings": "Anzeigeeinstellungen",
+    "sort_label": "Reihenfolge",
+    "sort_manual": "Teamreihenfolge (manuell)",
+    "sort_name": "Name (A–Z)",
+    "sort_updated": "Zuletzt aktualisiert",
+    "sort_created": "Erstellungsdatum",
+    "show_count": "Anzahl der Dokumente anzeigen",
+    "collapse_all": "Alle einklappen",
+    "expand_all": "Alle ausklappen",
+    "folder_name_placeholder": "Ordnername..."
   },
   "editor": {
     "placeholder": "Schreibe etwas oder gib / für Befehle ein...",

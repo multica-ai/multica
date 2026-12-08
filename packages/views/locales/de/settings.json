@@ -151,8 +151,8 @@
       "spanish": "Español",
       "russian": "Русский",
       "portuguese_brazil": "Português (Brasil)",
-      "sync_failed": "Die Sprache wurde auf diesem Gerät gespeichert, konnte aber nicht mit deinem Konto synchronisiert werden. Auf anderen Geräten wird möglicherweise noch die bisherige Sprache angezeigt.",
-      "german": "Deutsch"
+      "german": "Deutsch",
+      "sync_failed": "Die Sprache wurde auf diesem Gerät gespeichert, konnte aber nicht mit deinem Konto synchronisiert werden. Auf anderen Geräten wird möglicherweise noch die bisherige Sprache angezeigt."
     },
     "timezone": {
       "title": "Zeitzone",
@@ -176,6 +176,10 @@
       "thumbnails": "Vorschaubilder",
       "full": "Volle Größe",
       "hint": "Vorschaubilder halten lange Diskussionen kompakt. Klicke auf ein Bild, um es in voller Größe zu sehen."
+    },
+    "auto_fold_comments": {
+      "title": "Lange Kommentare automatisch einklappen",
+      "hint": "Ältere lange Kommentare werden eingeklappt, damit der Verlauf übersichtlich bleibt. Der neueste Kommentar sowie angeheftete und verlinkte Kommentare bleiben ausgeklappt."
     },
     "comments_title": "Kommentare und Chat",
     "inbox_title": "Posteingang",
@@ -955,7 +959,7 @@
         "to_delete_title": "Wird mit deinem Konto gelöscht",
         "to_delete_hint": "Du bist das einzige Mitglied dieser Arbeitsbereiche.",
         "to_leave_title": "Arbeitsbereiche, die du verlässt",
-        "to_leave_hint": "Deine Beiträge bleiben erhalten und werden unter „Gelöschter Nutzer“ angezeigt.",
+        "to_leave_hint": "Deine Beiträge bleiben erhalten, werden aber nicht mehr mit deinem Namen angezeigt.",
         "private_data": "Deine privaten Chats, persönlichen Autorisierungen und Tokens werden gelöscht.",
         "sign_out": "Du wirst auf allen Geräten abgemeldet.",
         "continue": "Weiter",
@@ -1357,7 +1361,6 @@
     "deleted_agent": "Gelöschter Agent",
     "loading": "Wird geladen...",
     "empty_title": "Noch keine Bots verbunden",
-    "identity_label": "Verknüpfte Mitarbeiter-ID: {{identity}}",
     "disconnect": "Trennen",
     "disconnecting": "Wird getrennt...",
     "disconnect_confirm_title": "Diesen DingTalk-Bot trennen?",

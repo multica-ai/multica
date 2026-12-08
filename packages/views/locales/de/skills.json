@@ -25,8 +25,7 @@
       "title": "Keine Treffer",
       "with_query": "Keine Skills für „{{query}}“{{filterSuffix}} gefunden.",
       "with_query_filter_suffix": " mit diesem Filter",
-      "filter_only": "Keine Skills entsprechen diesem Filter.",
-      "try_different": " Versuche einen anderen Suchbegriff."
+      "filter_only": "Keine Skills entsprechen diesem Filter."
     },
     "list_error": {
       "title": "Skills konnten nicht geladen werden",
