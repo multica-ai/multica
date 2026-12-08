@@ -6,16 +6,19 @@ test("preferences reorder by keyboard and pointer follows the workspace switcher
   const secondOwner = new TestApiClient();
   const thirdOwner = new TestApiClient();
   const run = `${Date.now()}-${process.pid}`;
-  await client.login(`workspace-order-${run}@localhost`, "Workspace order demo");
-  const first = await client.ensureWorkspace("Atlas", `order-atlas-${run}`);
-  await secondOwner.login(`workspace-order-second-${run}@localhost`, "Second demo owner");
-  await thirdOwner.login(`workspace-order-third-${run}@localhost`, "Third demo owner");
-  const second = await secondOwner.ensureWorkspace("Beacon", `order-beacon-${run}`);
-  const third = await thirdOwner.ensureWorkspace("Cedar", `order-cedar-${run}`);
-  await secondOwner.addMemberByEmail(`workspace-order-${run}@localhost`);
-  await thirdOwner.addMemberByEmail(`workspace-order-${run}@localhost`);
-  await client.markUserOnboarded();
+  // deleteWorkspace() is a no-op for a client that never got a workspace, so
+  // cleanup can cover a setup step that fails part way.
   try {
+    await client.login(`workspace-order-${run}@localhost`, "Workspace order demo");
+    const first = await client.ensureWorkspace("Atlas", `order-atlas-${run}`);
+    await secondOwner.login(`workspace-order-second-${run}@localhost`, "Second demo owner");
+    await thirdOwner.login(`workspace-order-third-${run}@localhost`, "Third demo owner");
+    const second = await secondOwner.ensureWorkspace("Beacon", `order-beacon-${run}`);
+    const third = await thirdOwner.ensureWorkspace("Cedar", `order-cedar-${run}`);
+    await secondOwner.addMemberByEmail(`workspace-order-${run}@localhost`);
+    await thirdOwner.addMemberByEmail(`workspace-order-${run}@localhost`);
+    await client.markUserOnboarded();
+
     await page.addInitScript((token) => {
       localStorage.setItem("multica_token", token!);
       localStorage.setItem("multica:chat:isOpen", "false");
@@ -33,7 +36,14 @@ test("preferences reorder by keyboard and pointer follows the workspace switcher
     const handle = page.getByRole("button", { name: "Reorder Beacon", exact: true });
     await handle.focus();
     await page.keyboard.press("Space");
-    await page.keyboard.press("ArrowUp");
+    await expect(handle).toHaveAttribute("aria-pressed", "true");
+    // dnd-kit ignores arrow keys until it has measured the rows after pickup,
+    // so repeat ArrowUp until it reports Atlas as the target, then drop.
+    const announcement = page.locator('[id^="DndLiveRegion"]').last();
+    await expect(async () => {
+      await page.keyboard.press("ArrowUp");
+      await expect(announcement).toContainText(`droppable area ${first.id}.`, { timeout: 500 });
+    }).toPass({ timeout: 10000 });
     await page.keyboard.press("Space");
     expect((await keyboardSave).status()).toBe(204);
     await expect(rows.nth(0)).toContainText("Beacon");
