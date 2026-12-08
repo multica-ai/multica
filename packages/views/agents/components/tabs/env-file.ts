@@ -130,7 +130,7 @@ export type EnvFormatResult =
   | { ok: true; text: string }
   | { ok: false; reason: "invalid_key" | "unrepresentable" | "duplicate"; key: string };
 
-const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
  * Pick an encoding by round-tripping each candidate through the very parser

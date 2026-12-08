@@ -89,10 +89,18 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 			"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
 			"mention://doc/<doc-id>",
 			"Workspace Docs are the shared knowledge base (SSOT)",
-			"Only run `multica doc create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask to create a doc",
+			"Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one",
+			"Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.",
 		} {
 			if got := strings.Contains(out, line); got != enabled {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
+			}
+		}
+		// The creation rule lives once, under ## Output; the command line only
+		// points at it, so a second copy is drift waiting to happen.
+		if enabled {
+			if n := strings.Count(out, "Only run `multica doc create`"); n != 1 {
+				t.Errorf("Docs creation rule appears %d times, want 1\n---\n%s", n, out)
 			}
 		}
 		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
@@ -113,6 +121,23 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 	}
 	if strings.Contains(apOut, "on the issue instead") {
 		t.Errorf("run-only autopilot brief must not suggest issue delivery\n---\n%s", apOut)
+	}
+
+	// The `multica doc` command line points at the Output rule, so every kind
+	// that lists the command must carry the rule, pointing at its own surface.
+	for name, tc := range map[string]struct {
+		ctx  TaskContextForEnv
+		hint string
+	}{
+		"chat":        {TaskContextForEnv{ChatSessionID: "c-1", DocsEnabled: true}, "deliver those in your reply in this chat instead"},
+		"doc-comment": {TaskContextForEnv{DocID: "doc-1", DocsEnabled: true}, "deliver those in your reply in this discussion instead"},
+	} {
+		out := buildMetaSkillContent("claude", tc.ctx)
+		for _, want := range []string{"Workspace Docs are the shared knowledge base (SSOT)", tc.hint} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s brief missing %q\n---\n%s", name, want, out)
+			}
+		}
 	}
 }
 

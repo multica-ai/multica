@@ -27,7 +27,7 @@ export function createEnDict(): LandingDict {
       {
         question: "Can I use Multica commercially?",
         answer:
-          "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
+          "Yes. Using Multica inside your own organization is free, including self-hosting the official Docker images for your whole team. For now, that covers every feature in the images. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
       },
       {
         question: "Can agents work on long-running tasks in the background?",
@@ -169,6 +169,13 @@ export function createEnDict(): LandingDict {
         ],
       },
       {
+        heading: "Features in the official images",
+        paragraphs: [
+          "The official Docker images and the desktop app include some features whose code lives in the server/ee and packages/ee directories, such as project folders. These files have [their own license](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE). For now they are free to use and modify with no license key, on the same terms as the rest of Multica: self-hosting the official images inside your organization, these features included, is free, and offering them to others needs a commercial license.",
+          "A later release may require a license key for these features. That will apply only from that release on; a release you already run keeps the terms it shipped with.",
+        ],
+      },
+      {
         heading: "Getting a commercial license",
         paragraphs: [
           "Tell us about your use case through [Contact Sales](/contact-sales) and we\u2019ll get back to you within three business days. Not sure whether your setup needs a license? Ask us on [Discord](" + discordUrl + ") or through the same form.",
@@ -299,6 +306,53 @@ export function createEnDict(): LandingDict {
       fixes: "Bug Fixes",
     },
     entries: [
+      {
+        version: "0.14.2",
+        date: "2026-12-08",
+        title: "Pin comments, preview Issues beside chat, nested project folders, and environment variables across agents",
+        changes: [],
+        features: [
+          "Pin up to three comments to the top of an Issue, where teammates and agents see them first.",
+          "In Chat, open a mentioned Issue beside the conversation: choose Preview on its hover card, or Shift+Click it.",
+          "Project folders can hold subfolders to any depth; add one from a folder's + menu.",
+          "Select agents in the Agents list to set or remove the same environment variables on all of them.",
+          "Switch a queued run to another agent with the Switch button on the run.",
+          "Filter an Issue's timeline to just comments or activity; older activity and runs without comments fold into one summary.",
+          "Read a long comment in Reading mode, or turn on Auto-fold long comments in Settings → Preferences.",
+          "Drag to reorder folders and docs in Docs for the whole team, and the sidebar remembers which folders are open.",
+          "Insert or delete table rows and columns right from the table in Issue descriptions, docs, and comments.",
+          "DingTalk bots pass files, voice messages and transcripts, videos, forwarded chats, and shared doc cards to agents.",
+          "MiniMax Code agents can use a chosen model and thinking level, and accept extra instructions mid-run.",
+          "Antigravity and Cursor accept extra instructions mid-run when they work in an isolated worktree of a local directory.",
+          "New in the CLI: set a custom runtime's fixed launch arguments, and see the server version in auth status.",
+        ],
+        improvements: [
+          "Docs hold up to 65,536 characters; longer existing docs are edited without live co-editing and can be shortened.",
+          "Agents create workspace docs only when asked and keep task results, even long reports, in their comments.",
+          "On an agent's page, opening a current or recent run jumps to the comment that started it.",
+          "Agent working status, wakeups, and PR check tracking are lighter on the server.",
+          "In the CLI, issue list leaves out cancelled and other closed Issues by default.",
+          "Code under ee/, such as project folders, is licensed for free use, on the same terms as Multica.",
+          "The official backend image moves to a supported Alpine release.",
+        ],
+        fixes: [
+          "After a run finishes, an open Issue page shows the agent's final comment, even if the live connection silently dropped.",
+          "Wakeups waiting on PR checks fire when more checks finish on the same commit.",
+          "When a woken agent replies in a member's thread, later replies there no longer start it as well.",
+          "If a squad member's handoff mentions only refused agents or squads, the Issue goes back to the squad leader.",
+          "Sub-Issues a squad created and later assigned to one agent no longer show the squad as working.",
+          "The CLI warns when a comment's @name is plain text or a refused mention that won't reach anyone.",
+          "The CLI and daemon trust CAs from MULTICA_CA_BUNDLE or SSL_CERT_FILE, so they work under Antigravity and behind TLS-inspecting proxies.",
+          "Content from an Autopilot webhook is marked as untrusted data, so agents don't take it as instructions.",
+          "Claude replies that come with redacted thinking no longer vanish when the run ends.",
+          "Antigravity starts a fresh conversation when a later run gets a new worktree, so its commands no longer fail.",
+          "Remote MCP servers no longer fail to list tools without an input schema, and tool calls no longer time out.",
+          "The daemon no longer starts mise installs when checking agent CLI versions.",
+          "Agents in Lark see the text of quoted or forwarded cards, and images in the bot's own cards.",
+          "A Lark bot @mentioned in a group tells you when it sends your binding card to a private chat.",
+          "Smaller fixes to mobile chat with the keyboard open, Blueprint dark menus, non-GitHub repository names, and account deletion wording.",
+        ],
+      },
       {
         version: "0.14.1",
         date: "2026-12-04",

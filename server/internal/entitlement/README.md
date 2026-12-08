@@ -6,7 +6,8 @@ not contain plan names, subscription-state mapping, limit values, or policy
 switches.
 
 Production wiring has one boundary: setting `MULTICA_CLOUD_URL` connects this
-consumer as well as the other managed Cloud clients. An empty URL performs no
+consumer as well as the other managed Cloud clients. Every request carries
+`MULTICA_CLOUD_SERVICE_TOKEN` as a Bearer token, which Cloud requires. An empty URL performs no
 HTTP request and the autopilot consumer does not access its quota tables. Self-hosted deployments therefore retain the
 unlimited paths. Request timeout and stale grace use bounded code defaults
 instead of deployment configuration.

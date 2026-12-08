@@ -948,7 +948,7 @@
         "to_delete_title": "随账号一起删除",
         "to_delete_hint": "这些工作区只有你一个成员。",
         "to_leave_title": "你将退出的工作区",
-        "to_leave_hint": "你在其中留下的内容会保留，显示为\"已注销用户\"。",
+        "to_leave_hint": "你在其中留下的内容会保留，但作者处不再显示你的名字。",
         "private_data": "你的私人对话、个人授权和 token 会被删除。",
         "sign_out": "所有设备都会退出登录。",
         "continue": "继续",

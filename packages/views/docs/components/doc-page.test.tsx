@@ -15,12 +15,13 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live } = vi.hoisted(() => ({
+const { apiMock, live, collabState } = vi.hoisted(() => ({
   apiMock: {
     getDoc: vi.fn(), listDocTree: vi.fn(),
     listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
   },
   live: { answer: undefined as unknown },
+  collabState: { value: { mode: "checking" } as Record<string, unknown> },
 }));
 vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError: class extends Error {} }));
 vi.mock("@multica/core/hooks", async (original) => ({
@@ -55,8 +56,8 @@ vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
-// The live session is still connecting: no editor yet.
-vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "checking" }) }));
+// The live session is still connecting by default: no editor yet.
+vi.mock("./use-doc-collab", () => ({ useDocCollab: () => collabState.value }));
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
 vi.mock("./doc-live-session", () => ({
   liveEditingOff: new Set(),
@@ -90,6 +91,7 @@ beforeEach(() => {
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
+  collabState.value = { mode: "checking" };
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
   apiMock.listDocComments.mockResolvedValue([]);
   apiMock.listMembers.mockResolvedValue([]);
@@ -161,4 +163,45 @@ it("leaves document scrolling alone without an opt-in", async () => {
   await screen.findByTestId("readonly");
   expect(container.querySelector('[data-tab-scroll-root="doc-body"]')).toBeNull();
   expect(get).not.toHaveBeenCalled();
+});
+
+it("renders collaborator avatar rings as circular inline-flex wrappers without stretching", async () => {
+  collabState.value = {
+    mode: "live",
+    ready: false,
+    synced: true,
+    connected: true,
+    slow: false,
+    generation: 1,
+    collaboration: {},
+    locate: () => null,
+    watchCarets: () => () => {},
+    collaborators: Array.from({ length: 6 }, (_, i) => ({
+      key: i + 1,
+      id: `user-${i + 1}`,
+      kind: "member",
+      name: `Member ${i + 1}`,
+      color: "#059669",
+      editing: true,
+    })),
+  };
+
+  const { container } = mount(doc.content);
+  const stack = await screen.findByLabelText("Editing now");
+  expect(stack.className).toContain("items-center");
+
+  const rings = container.querySelectorAll<HTMLElement>("[data-collaborator]");
+  expect(rings).toHaveLength(5);
+  for (const ring of rings) {
+    expect(ring.className).toContain("inline-flex");
+    expect(ring.className).toContain("rounded-full");
+    expect(ring.className).toContain("ring-2");
+  }
+
+  const overflow = container.querySelector<HTMLElement>("[data-collaborators-more]");
+  expect(overflow).not.toBeNull();
+  expect(overflow?.className).toContain("inline-flex");
+  expect(overflow?.className).toContain("h-4");
+  expect(overflow?.className).toContain("min-w-4");
+  expect(overflow?.textContent).toBe("+1");
 });

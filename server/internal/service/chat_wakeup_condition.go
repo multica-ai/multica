@@ -318,10 +318,12 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 	case "pull_request":
 		owner, name, _ := strings.Cut(c.Repo, "/")
 		var state, head, snapshotHead, checks, url, title string
-		err := tx.QueryRow(ctx, `SELECT state, head_sha, snapshot_head_sha, COALESCE(checks_rollup_state,''), html_url, title
-			FROM github_pull_request
+		var checkCount int64
+		err := tx.QueryRow(ctx, `SELECT state, head_sha, snapshot_head_sha, COALESCE(checks_rollup_state,''), html_url, title,
+				(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha)
+			FROM github_pull_request pr
 			WHERE workspace_id=$1 AND lower(repo_owner)=lower($2) AND lower(repo_name)=lower($3) AND pr_number=$4
-			ORDER BY updated_at DESC LIMIT 1`, w.WorkspaceID, owner, name, c.Number).Scan(&state, &head, &snapshotHead, &checks, &url, &title)
+			ORDER BY updated_at DESC LIMIT 1`, w.WorkspaceID, owner, name, c.Number).Scan(&state, &head, &snapshotHead, &checks, &url, &title, &checkCount)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, "", nil, errChatConditionPending{"The pull request is no longer mirrored in this workspace; check the GitHub integration"}
 		}
@@ -340,7 +342,7 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 			}
 			observed["head_sha"], observed["checks"] = head, strings.ToLower(checks)
 			finished := slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks)
-			return finished, "checks:" + head + ":" + checks, observed, nil
+			return finished, "checks:" + head + ":" + finishedChecksKey(checks, checkCount), observed, nil
 		}
 	case "run":
 		var status string

@@ -128,7 +128,10 @@ type Config struct {
 	// CloudURL enables the SaaS-only multica-cloud connection when set. Empty
 	// keeps self-hosted deployments explicit: Cloud endpoints return 403 instead
 	// of attempting to dial a hard-coded private service.
-	CloudURL                 string
+	CloudURL string
+	// CloudServiceToken is the shared secret Cloud requires on every request
+	// from Multica. Every Cloud client sends it as a Bearer token.
+	CloudServiceToken        string
 	CloudTimeout             time.Duration
 	AttachmentDownloadMode   string
 	AttachmentDownloadURLTTL time.Duration
@@ -586,8 +589,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		WebhookAbsoluteIPRateLimiter: NewMemoryWebhookAbsoluteIPRateLimiter(DefaultWebhookAbsoluteIPRateLimit()),
 		InvitationRateLimiters:       NewMemoryInvitationRateLimiters(DefaultInvitationRateLimits()),
 		CloudClient: cloudclient.NewClient(cloudclient.Config{
-			BaseURL: cfg.CloudURL,
-			Timeout: cfg.CloudTimeout,
+			BaseURL:      cfg.CloudURL,
+			ServiceToken: cfg.CloudServiceToken,
+			Timeout:      cfg.CloudTimeout,
 		}),
 		LLM: llmClient,
 		cfg: cfg,
