@@ -91,7 +91,8 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-vi.mock("@multica/core/paths", () => ({
+vi.mock("@multica/core/paths", async (original) => ({
+  ...await original<typeof import("@multica/core/paths")>(),
   useHasOnboarded: () => true,
 }));
 
