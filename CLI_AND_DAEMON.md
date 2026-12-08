@@ -516,6 +516,9 @@ Two consequences are worth knowing before debugging a missing MCP tool:
 
 If a configured server produces no tools, check the daemon log for those warnings first, then confirm the runtime itself exposes the server's tools to the model — some ACP adapters apply their own tool-profile filtering after connecting.
 
+Antigravity switches to `agy acp --stdio --process-per-session` when the task carries a managed MCP configuration. The daemon merges user-level servers from `~/.gemini/config/mcp_config.json` locally. Agent entries take precedence over workspace bindings, which take precedence over user-level entries. The daemon sends stdio and Streamable HTTP servers in `session/new` and `session/load` even though agy 1.5.25 omits `mcpCapabilities`. Legacy SSE servers are skipped with a warning. Without managed MCP, the daemon launches `agy -p` as usual.
+
+With managed MCP, agent-level `--mode` and `--settings`'s `agentMode` are applied through the ACP session's mode selector. Other settings keys, except `$schema`, cause a startup error.
 
 The daemon launches QwenPaw as `qwenpaw acp --workspace <per-task dir>`. It writes the task brief to `AGENTS.md`, and materialises the run's bound skills into `<per-task dir>/skills/` plus a `skill.json` manifest, so QwenPaw discovers them through its own workspace skill discovery. `acp` and `--workspace` are reserved: `custom_args` cannot override them. QwenPaw is the one runtime with no `MULTICA_QWENPAW_MODEL`: its `session/set_model` writes to a shared, persistent agent config rather than the session, so Multica never sends it a model and leaves that choice to QwenPaw's own configuration.
 

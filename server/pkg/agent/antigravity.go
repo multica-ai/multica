@@ -18,8 +18,9 @@ import (
 	"time"
 )
 
-// antigravityBackend implements Backend by spawning Google's Antigravity CLI
-// with a one-shot prompt (`agy -p <prompt>`). Despite the upstream flag name,
+// antigravityBackend runs managed MCP sessions through agy ACP. Runs with
+// native MCP inheritance use a one-shot prompt (`agy -p <prompt>`).
+// Despite the upstream flag name,
 // current agy print mode is still capable of running Antigravity tools; it is
 // the daemon-compatible mode because `agy -i` requires an attached TTY. Unlike
 // Claude / Codex / Cursor / Gemini, older Antigravity CLI releases exposed only
@@ -403,6 +404,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	}
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("agy executable not found at %q: %w", execPath, err)
+	}
+	if raw := bytes.TrimSpace(opts.McpConfig); len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
+		return b.executeACP(ctx, execPath, prompt, opts)
 	}
 
 	// Guard against agy's silent no-op on an unrecognised --model: it exits 0

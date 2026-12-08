@@ -91,3 +91,45 @@ func TestAntigravitySessionSettingsDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityACPSettingsFileSizeBoundary(t *testing.T) {
+	const maxBytes = 1 << 20
+	const settings = `{"agentMode":"plan"}`
+	for _, tc := range []struct {
+		name    string
+		size    int
+		wantErr bool
+	}{
+		{name: "at limit", size: maxBytes},
+		{name: "one byte over", size: maxBytes + 1, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			const relative = "agent settings.json"
+			// A complete JSON document followed by whitespace is valid at
+			// either size, so decoding a truncated prefix cannot pass this.
+			data := settings + strings.Repeat(" ", tc.size-len(settings))
+			if err := os.WriteFile(filepath.Join(cwd, relative), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mode, err := antigravityACPSettingsMode(cwd, relative)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "exceeds 1048576 bytes") {
+					t.Fatalf("oversized settings returned mode %q, error %v", mode, err)
+				}
+			} else if err != nil || mode != "plan" {
+				t.Fatalf("settings at the limit returned mode %q, error %v", mode, err)
+			}
+		})
+	}
+}
+
+func TestAntigravityACPSettingsRejectsDirectory(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := antigravityACPSettingsMode(cwd, "settings.json"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("directory returned error %v, want regular-file rejection", err)
+	}
+}
