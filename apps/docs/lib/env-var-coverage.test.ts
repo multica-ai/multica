@@ -122,14 +122,14 @@ describe("extractors", () => {
   it("treats only flags whose IsEnabled default is false as default-off", () => {
     const go = [
       "const (",
-      '\tTriageV1 = "triage_v1"',
+      '\tPluginsV1 = "plugins_v1"',
       '\tLocalSearchIndex = "local_search_index"',
       '\tagentBuilderCompat = "agents_agent_builder"',
       ")",
-      "return flags.IsEnabled(ctx, TriageV1, false)",
+      "return flags.IsEnabled(ctx, PluginsV1, false)",
       "return flags.IsEnabled(ctx, LocalSearchIndex, true)",
     ].join("\n");
-    expect([...defaultOffFlags(go)]).toEqual(["triage_v1"]);
+    expect([...defaultOffFlags(go)]).toEqual(["plugins_v1"]);
   });
 
   it("matches prefixes and variables as whole tokens", () => {
