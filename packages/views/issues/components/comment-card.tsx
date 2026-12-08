@@ -1405,6 +1405,41 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
   );
 }
 
+/** Shares one `InlineCommentRunState` between a nested reply's header pill and inline Work Digest. */
+function ReplyRowWithRuns({
+  replyRuns,
+  noticeRun,
+  ...rowProps
+}: Omit<Parameters<typeof CommentRow>[0], "runHeader" | "runMetadata"> & {
+  replyRuns: readonly CommentRun[];
+  noticeRun?: CommentRun;
+}) {
+  const viewState = useInlineCommentRunState();
+  return (
+    <CommentRow
+      {...rowProps}
+      runHeader={replyRuns.map((run) => (
+        <PlacedInlineCommentRun
+          key={run.task.id}
+          run={run}
+          presentation="header"
+          viewState={viewState}
+          replacesFailureNotice={run === noticeRun}
+        />
+      ))}
+      runMetadata={replyRuns.map((run) => (
+        <PlacedInlineCommentRun
+          key={run.task.id}
+          run={run}
+          presentation="inline"
+          viewState={viewState}
+          replacesFailureNotice={run === noticeRun}
+        />
+      ))}
+    />
+  );
+}
+
 // CommentCard — One Card per thread (parent + all replies flat inside)
 
 // A quick action posts an ordinary comment and is rendered as one (MUL-5465).
@@ -1585,10 +1620,18 @@ function CommentCardImpl({
   // A failure notice heading a thread keeps the thread's header; its run line
   // below says how the run ended, so the raw body and its button are dropped.
   const noticeRun = runs.find((run) => run.hasReply && run.commentId === entry.id && isRunFailureNotice(entry, run.task));
-  const renderRuns = (commentId: string, presentation: "inline" | "header" = "inline") => runs.filter((run) => run.commentId === commentId && run.hasReply
-    && (!run.anchorCommentId || run.anchorCommentId === commentId || replyFolded))
-    .map((run) => <PlacedInlineCommentRun key={run.task.id} run={run} presentation={presentation}
-      viewState={run.commentId === entry.id ? runViewState : undefined} replacesFailureNotice={run === noticeRun} />);
+  const matchingRuns = (commentId: string) => runs.filter((run) => run.commentId === commentId && run.hasReply
+    && (!run.anchorCommentId || run.anchorCommentId === commentId || replyFolded));
+  const renderRuns = (commentId: string, presentation: "inline" | "header" = "inline", state?: InlineCommentRunState) =>
+    matchingRuns(commentId).map((run) => (
+      <PlacedInlineCommentRun
+        key={run.task.id}
+        run={run}
+        presentation={presentation}
+        viewState={state ?? (run.commentId === entry.id ? runViewState : undefined)}
+        replacesFailureNotice={run === noticeRun}
+      />
+    ));
 
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
@@ -1619,11 +1662,11 @@ function CommentCardImpl({
             highlightedCommentId === reply.id && highlightedCommentBackgroundClass,
           )}
         >
-          <CommentRow
+          <ReplyRowWithRuns
+            replyRuns={matchingRuns(reply.id)}
+            noticeRun={noticeRun}
             issueId={issueId}
             entry={reply}
-            runHeader={renderRuns(reply.id, "header")}
-            runMetadata={renderRuns(reply.id)}
             currentUserId={currentUserId}
             canModerate={canModerate}
             isResolution={reply.id === replyResolutionId}
@@ -2187,11 +2230,20 @@ function CommentCardImpl({
   );
 }
 
+function CommentCardWithRunState(props: CommentCardProps) {
+  const runViewState = useInlineCommentRunState();
+  return <CommentCardImpl {...props} runViewState={runViewState} />;
+}
+
 // Memoized so a long timeline (e.g. Inbox-embedded IssueDetail with thousands
 // of comments) does not re-render every card on each parent state update or
 // WS-driven cache refresh. Default shallow comparison is sufficient: the
 // timeline grouping is useMemo'd in issue-detail.tsx (stable Map ref), and
 // every callback is stabilized via useCallback in use-issue-timeline.ts.
-const CommentCard = memo(CommentCardImpl);
+const CommentCard = memo(function CommentCard(props: CommentCardProps) {
+  return props.runViewState
+    ? <CommentCardImpl {...props} />
+    : <CommentCardWithRunState {...props} />;
+});
 
 export { CommentCard, type CommentCardProps };

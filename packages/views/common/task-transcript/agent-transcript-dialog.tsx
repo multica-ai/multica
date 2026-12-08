@@ -9,8 +9,6 @@ import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
   Bot,
-  Brain,
-  CircleAlert,
   CheckCircle2,
   XCircle,
   X,
@@ -18,10 +16,8 @@ import {
   ChevronRight,
   Filter,
   FilePen,
-  FileText,
   Search,
   Terminal,
-  Wrench,
   MoreHorizontal,
   ArrowDownNarrowWide,
   ArrowUpNarrowWide,
@@ -85,7 +81,10 @@ import {
   FOLLOW_EDGE_THRESHOLD,
   LINE_SCROLL_PX,
 } from "./transcript-follow";
-import { isOutputTruncated, type TimelineItem } from "./build-timeline";
+import { type TimelineItem } from "./build-timeline";
+import { StepIcon } from "./step-icon";
+import { StepBody } from "./step-body";
+export { StepBody } from "./step-body";
 import {
   buildLanes,
   buildSteps,
@@ -104,23 +103,14 @@ import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { ContextReceiptButton } from "./context-receipt";
 import {
-  base64ByteLength,
   readImageResult,
   traceEventCopyText,
-  traceEventDetail,
   traceEventLabel,
   traceEventSummary,
   traceToolArgSummary,
 } from "./trace-event-presenter";
 import type { TraceSummaryLabels } from "./trace-event-presenter";
-import {
-  CommandDetailSurface,
-  DiffDetailSurface,
-  FileWriteSurface,
-  PatchDetailSurface,
-  ToolDetailSurface,
-} from "./detail-surfaces";
-import { languageForPath } from "./diff-highlight";
+import { ToolDetailSurface } from "./detail-surfaces";
 import { useLocale, useT } from "../../i18n";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
@@ -128,7 +118,6 @@ import {
   hasTokenFigure,
   summarizeTaskUsage,
 } from "../../runtimes/utils";
-import { formatBytes } from "../format-bytes";
 import "../../editor/styles/code.css";
 import "./task-transcript.css";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -237,26 +226,7 @@ function stepHaystack(step: TraceStep): string {
   return `${step.tool} ${input} ${(step.result?.output ?? "").slice(0, 4000)}`.toLowerCase();
 }
 
-function StepIcon({ step, className }: { step: TraceStep; className?: string }) {
-  if (!isCallStep(step)) {
-    if (step.kind === "thinking") return <Brain className={className} />;
-    if (step.kind === "error") return <CircleAlert className={className} />;
-    return <Bot className={className} />;
-  }
-
-  // Tool names differ per provider, so the input's shape picks the glyph.
-  const input = step.call?.input;
-  if (input) {
-    if (typeof input.command === "string") return <Terminal className={className} />;
-    if (typeof input.old_string === "string" || typeof input.content === "string" || input.changes)
-      return <FilePen className={className} />;
-    if (typeof input.query === "string" || typeof input.pattern === "string")
-      return <Search className={className} />;
-    if (typeof input.file_path === "string" || typeof input.path === "string")
-      return <FileText className={className} />;
-  }
-  return <Wrench className={className} />;
-}
+// StepIcon now lives in ./step-icon.tsx so Chat, Inline Run, and Transcript share one icon classifier.
 
 // ─── Run detail row (ⓘ popover) ─────────────────────────────────────────────
 // One labeled fact in the diagnostic popover. When `onCopy` is given the whole
@@ -2090,79 +2060,5 @@ function InspectorSection({ label, children }: { label: string; children: React.
       <div className="px-1 pb-2">{children}</div>
     </section>
   );
-}
-
-/** One payload, rendered as what it is. */
-/** Pre-existing render ceiling for a body with no server-side budget. */
-const DISPLAY_CLIP_CHARS = 8000;
-
-export function StepBody({ item }: { item: TimelineItem }) {
-  const { t } = useT("agents");
-  const detail = useMemo(() => traceEventDetail(item), [item]);
-  const image = useMemo(() => readImageResult(item.output), [item.output]);
-  // Stated where the output actually ends, for a reader who has just reached
-  // the bottom and is wondering whether that was all of it. A header badge said
-  // the same thing louder, before anyone had asked the question.
-  const note = isOutputTruncated(item) ? t(($) => $.transcript.output_truncated_note) : undefined;
-
-  // A screenshot is a picture, not a 200KB base64 string in a <pre>.
-  if (image) {
-    return (
-      <figure className="px-2 py-1">
-        <img
-          src={`data:${image.mediaType};base64,${image.base64}`}
-          alt={t(($) => $.transcript.image_result)}
-          className="max-h-80 w-full rounded-md border object-contain"
-        />
-        <figcaption className="pt-1 text-micro text-faint-foreground">
-          {t(($) => $.transcript.image_result)} · {formatBytes(base64ByteLength(image.base64))}
-        </figcaption>
-        {note && <span className="block pt-1 text-micro text-faint-foreground">{note}</span>}
-      </figure>
-    );
-  }
-
-  // Tool input has no server-side budget, so it is clipped for display.
-  const clipForDisplay = (text: string) =>
-    text.length > DISPLAY_CLIP_CHARS
-      ? `${redactSecrets(text.slice(0, DISPLAY_CLIP_CHARS))}\n${t(($) => $.transcript.display_clipped)}`
-      : redactSecrets(text);
-
-  switch (detail.kind) {
-    case "diff":
-      return <DiffDetailSurface lines={detail.lines} path={detail.path} />;
-    case "patch":
-      return <PatchDetailSurface files={detail.files} truncated={detail.truncated} />;
-    case "file":
-      return <FileWriteSurface text={detail.text} lineCount={detail.lineCount} path={detail.path} />;
-    case "command":
-      return (
-        <CommandDetailSurface
-          command={clipForDisplay(detail.command)}
-          params={detail.params && clipForDisplay(detail.params)}
-        />
-      );
-    default: {
-      // A stored tool result is already capped at 8192 bytes by the daemon, so
-      // clipping it again could only shave a couple of hundred more characters
-      // — under a note that already reports the same loss.
-      const clipped =
-        item.type === "tool_result" ? redactSecrets(detail.text) : clipForDisplay(detail.text);
-      const path = item.type === "tool_use" ? readPathFromInput(item.input) : undefined;
-      return (
-        <ToolDetailSurface
-          text={clipped}
-          language={path ? languageForPath(path) : undefined}
-          note={note}
-        />
-      );
-    }
-  }
-}
-
-function readPathFromInput(input: Record<string, unknown> | undefined): string | undefined {
-  if (!input) return undefined;
-  const path = input.file_path ?? input.path;
-  return typeof path === "string" ? path : undefined;
 }
 

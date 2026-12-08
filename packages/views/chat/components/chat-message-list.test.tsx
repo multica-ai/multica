@@ -7,6 +7,7 @@ import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { Attachment, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
+import enAgents from "../../locales/en/agents.json";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
@@ -52,7 +53,7 @@ vi.mock("react-virtuoso", () => ({
 
 import { ChatMessageList } from "./chat-message-list";
 
-const TEST_RESOURCES = { en: { chat: enChat } };
+const TEST_RESOURCES = { en: { chat: enChat, agents: enAgents } };
 const TASK_ID = "6af44cbe-80ab-4dfe-b07d-bd3cfd588f4d";
 
 function taskMsg(
@@ -166,7 +167,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const qc = new QueryClient();
     renderList(qc);
 
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     const footerBefore = foldTrigger.closest("div");
 
     pushTaskMessage(
@@ -175,7 +176,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // The fold re-renders in place: same DOM node, updated count.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("div")).toBe(footerBefore);
     expect(document.contains(foldTrigger)).toBe(true);
   });
@@ -185,12 +186,12 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     renderList(qc);
 
     // Streaming defaults the fold open; the user closes it.
-    const foldTrigger = await screen.findByText("2 steps");
-    expect(screen.getByText("Bash")).toBeInTheDocument();
+    const foldTrigger = await screen.findByText("1 step");
+    expect(screen.getByText("go test ./...")).toBeInTheDocument();
     act(() => {
       foldTrigger.click();
     });
-    expect(screen.queryByText("Bash")).not.toBeInTheDocument();
+    expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
 
     pushTaskMessage(
       qc,
@@ -199,8 +200,8 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
 
     // Before the fix the footer remounted, useState re-seeded defaultOpen and
     // the fold sprang back open on every streamed message.
-    await screen.findByText("3 steps");
-    expect(screen.queryByText("Bash")).not.toBeInTheDocument();
+    await screen.findByText("2 steps");
+    expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
   });
 
   it("applies an embedded surface content transform to streamed text", async () => {
@@ -488,9 +489,11 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("3 steps"));
+    fireEvent.click(await screen.findByText("2 steps"));
 
-    expect(screen.getByText("mcp__treg__call")).toBeInTheDocument();
+    // Paired tool_use + tool_result renders as one semantic step with humanized MCP label
+    // rather than exposing raw `mcp__treg__call` or a separate ToolResultRow.
+    expect(screen.getByText("Treg · Call")).toBeInTheDocument();
     expect(screen.getByText("zerobounce.people.email.verify")).toBeInTheDocument();
     expect(screen.getByText("Read")).toBeInTheDocument();
   });
@@ -544,20 +547,21 @@ describe("ChatMessageList command tool rows", () => {
         </I18nProvider>
       </TooltipProvider>,
     );
-    const label = await screen.findByText(tool);
+    const label = await screen.findByText("release checklist");
     label.style.overflowX = "hidden";
     Object.defineProperties(label, {
       scrollWidth: { value: 360 },
       clientWidth: { value: 120 },
     });
 
-    const trigger = screen.getByRole("button", { name: /mcp__company-knowledge-base__search_documents_with_filters/ });
+    const trigger = label.closest("button")!;
     await act(async () => { trigger.focus(); });
     expect(trigger).toHaveFocus();
     expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · release checklist`);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(`Tool: ${tool}`)).toBeInTheDocument();
   });
 
   it("shows a command line by line, not as escaped JSON", async () => {
@@ -581,18 +585,62 @@ describe("ChatMessageList command tool rows", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("Bash"));
+    fireEvent.click(await screen.findByText("Run"));
 
-    // Match the raw text: the default matcher collapses the newline that this
-    // test is about.
-    const command = Array.from(document.querySelectorAll("pre > div")).find(
-      (line) => line.textContent === "pnpm test\npnpm lint",
-    );
-    expect(command).toHaveClass("text-foreground");
-    // Same capped, scrolling box as the panel's other inputs and results.
-    expect(command?.parentElement).toHaveClass("max-h-32", "overflow-auto");
+    const pres = Array.from(document.querySelectorAll("pre"));
+    const commandPre = pres.find((el) => el.textContent === "pnpm test\npnpm lint");
+    expect(commandPre).toHaveClass("text-foreground");
     expect(screen.queryByText(/"command":/)).not.toBeInTheDocument();
-    expect(command?.nextElementSibling?.textContent).toContain('"description": "Run checks"');
+    expect(pres.some((el) => el.textContent?.includes('"description": "Run checks"'))).toBe(true);
+  });
+
+  it("renders file edit diffs with syntax surface and thinking in calm typography", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(0, "thinking", {
+        content: "Comparing the diff rendering paths before patching.",
+      }),
+      taskMsg(1, "tool_use", {
+        tool: "multi_edit",
+        input: {
+          file_path: "packages/views/button.tsx",
+          old_string: "const a = 1;",
+          new_string: "const a = 2;",
+        },
+      }),
+      taskMsg(2, "tool_result", {
+        tool: "multi_edit",
+        output: "Updated packages/views/button.tsx",
+      }),
+    ]);
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    // Paired into 2 steps (thinking + edit), not 3 raw items.
+    expect(await screen.findByText("2 steps")).toBeInTheDocument();
+    expect(screen.queryByText("multi_edit")).not.toBeInTheDocument();
+
+    // Thinking expands as calm prose (not <pre>).
+    fireEvent.click(screen.getByText("Thought"));
+    const thinkingProse = document.querySelector("[data-slot='thinking-prose']");
+    expect(thinkingProse).toHaveTextContent("Comparing the diff rendering paths before patching.");
+    expect(thinkingProse?.tagName).toBe("DIV");
+
+    // Edit step shows diff stats and renders DiffDetailSurface on expand.
+    expect(screen.getByText("+1")).toBeInTheDocument();
+    expect(screen.getByText("−1")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Edit"));
+    expect(document.querySelector(".transcript-code")).toHaveTextContent("const a = 2;");
   });
 });
 

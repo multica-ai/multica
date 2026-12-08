@@ -25,8 +25,6 @@ import {
 } from "@multica/ui/components/ui/hover-card";
 import {
   ChevronRight,
-  Brain,
-  AlertCircle,
   AlertTriangle,
   ArrowUp,
   ArrowUpRight,
@@ -34,7 +32,6 @@ import {
   RotateCw,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
@@ -53,8 +50,9 @@ import type {
   TaskMessagePayload,
 } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
-import { buildTimeline } from "../../common/task-transcript";
-import { readCommandInput, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
+import { buildTimeline, SemanticStepRow } from "../../common/task-transcript";
+import { buildSteps, groupSteps, isCallStep, isGroupRow } from "../../common/task-transcript/build-steps";
+import { buildRunOutcome } from "../../common/task-transcript/run-outcome";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
 import { TaskStatusPill } from "./task-status-pill";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
@@ -1324,6 +1322,7 @@ function TimelineView({
   if (phase === "settled" && settledContent !== undefined) {
     const { preface, middle } = splitTimeline(items);
     const processItems = [...preface, ...middle];
+    const middleStepCount = buildSteps(middle).length;
     return (
       <>
         {processItems.length > 0 && (
@@ -1333,7 +1332,7 @@ function TimelineView({
             isStreaming={false}
             attachments={attachments}
             phase="settled"
-            stepCount={middle.length}
+            stepCount={middleStepCount}
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
@@ -1402,6 +1401,7 @@ function OuterProcessFold({
   stepCount?: number;
 }) {
   const { t } = useT("chat");
+  const { t: tAgents } = useT("agents");
   // Open while the task streams (so the user watches progress), collapsed once
   // it settles. This used to fall out of a remount: the live TimelineView was
   // torn down and the persisted one mounted closed. The row is now stable
@@ -1413,11 +1413,27 @@ function OuterProcessFold({
     if (wasStreaming.current && !isStreaming) setOpen(false);
     wasStreaming.current = !!isStreaming;
   }, [isStreaming]);
-  const displayedStepCount = stepCount ?? items.length;
+
+  const steps = useMemo(() => buildSteps(items), [items]);
+  const rows = useMemo(() => groupSteps(steps), [steps]);
+  const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
+  const displayedStepCount = stepCount ?? steps.length;
+
+  const outcomeParts = useMemo(() => {
+    if (!outcome) return [];
+    const parts: string[] = [];
+    if (outcome.files.length > 0) {
+      parts.push(tAgents(($) => $.transcript.outcome_files, { count: outcome.files.length }));
+    }
+    if (outcome.commandCount > 0) {
+      parts.push(tAgents(($) => $.transcript.outcome_commands, { count: outcome.commandCount }));
+    }
+    return parts;
+  }, [outcome, tAgents]);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
+      <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring rounded-xs">
         <ChevronRight
           className={cn(
             "size-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
@@ -1425,19 +1441,27 @@ function OuterProcessFold({
           )}
         />
         <span>{t(($) => $.message_list.process_steps, { count: displayedStepCount })}</span>
+        {outcomeParts.length > 0 && (
+          <span className="text-faint-foreground">· {outcomeParts.join(" · ")}</span>
+        )}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="mt-1 rounded-lg border bg-muted/20 p-2 space-y-0.5">
-          {items.map((item) =>
-            item.type === "text" ? (
+        <div className="mt-1.5 rounded-lg border border-surface-border bg-surface p-2 space-y-0.5 shadow-[var(--surface-shadow)]">
+          {rows.map((row) =>
+            !isGroupRow(row) && !isCallStep(row) && row.kind === "text" ? (
               <MiddleTextRow
-                key={item.seq}
-                item={item}
+                key={row.seq}
+                item={row.item}
                 attachments={attachments}
                 phase={phase}
               />
             ) : (
-              <ItemRow key={item.seq} item={item} />
+              <SemanticStepRow
+                key={row.seq}
+                row={row}
+                live={!!isStreaming}
+                compact
+              />
             ),
           )}
         </div>
@@ -1467,136 +1491,6 @@ function MiddleTextRow({
         density="compact"
         phase={phase}
       />
-    </div>
-  );
-}
-
-// ─── Individual item rows ────────────────────────────────────────────────
-
-function ItemRow({ item }: { item: ChatTimelineItem }) {
-  switch (item.type) {
-    case "tool_use":
-      return <ToolCallRow item={item} />;
-    case "tool_result":
-      return <ToolResultRow item={item} />;
-    case "thinking":
-      return <ThinkingRow item={item} />;
-    case "error":
-      return <ErrorRow item={item} />;
-    default:
-      return null;
-  }
-}
-
-function ToolCallRow({ item }: { item: ChatTimelineItem }) {
-  const { t } = useT("agents");
-  const [open, setOpen] = useState(false);
-  // Tool input is arbitrary JSON: an MCP tool can pass `query` or `path` as an
-  // object (#8835), so the summary must come from the type-checked presenter.
-  const summary = traceToolArgSummary(item.input, {
-    morePaths: (path, extraCount) =>
-      t(($) => $.transcript.patch_summary_more, { path, extra: extraCount }),
-  });
-  const hasInput = item.input && Object.keys(item.input).length > 0;
-  const command = useMemo(() => readCommandInput(item.input), [item.input]);
-  const tooltip = [item.tool, summary].filter(Boolean).join(" · ");
-
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <TruncatedTooltip content={tooltip}>
-        <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-              open && "rotate-90",
-              !hasInput && "invisible",
-            )}
-          />
-          <span className="max-w-[60%] shrink-0 truncate font-medium text-foreground">{item.tool}</span>
-          {summary && <span className="truncate text-muted-foreground">{summary}</span>}
-        </CollapsibleTrigger>
-      </TruncatedTooltip>
-      {hasInput && (
-        <CollapsibleContent>
-          {command ? (
-            // Same capped box as every other input and result in the panel, so a
-            // long script scrolls in place instead of stretching the chat. The
-            // command reads in the foreground colour, its arguments stay muted.
-            <pre className="ml-[18px] mt-0.5 max-h-32 overflow-auto rounded-xs bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap wrap-anywhere">
-              <div className="text-foreground">{command.command}</div>
-              {command.params && <div className="mt-1.5">{command.params}</div>}
-            </pre>
-          ) : (
-            <pre className="ml-[18px] mt-0.5 max-h-32 overflow-auto rounded-xs bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-all">
-              {JSON.stringify(item.input, null, 2)}
-            </pre>
-          )}
-        </CollapsibleContent>
-      )}
-    </Collapsible>
-  );
-}
-
-function ToolResultRow({ item }: { item: ChatTimelineItem }) {
-  const { t } = useT("chat");
-  const [open, setOpen] = useState(false);
-  const output = item.output ?? "";
-  if (!output) return null;
-
-  const preview = output.length > 120 ? output.slice(0, 120) + "..." : output;
-  const labelPrefix = item.tool
-    ? t(($) => $.message_list.tool_result_named, { tool: item.tool })
-    : t(($) => $.message_list.tool_result_unnamed);
-
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full items-start gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
-        <ChevronRight
-          className={cn(
-            "h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none mt-0.5",
-            open && "rotate-90",
-          )}
-        />
-        <span className="text-muted-foreground truncate">
-          {labelPrefix}{preview}
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="ml-[18px] mt-0.5 max-h-40 overflow-auto rounded-xs bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-all">
-          {output.length > 4000 ? output.slice(0, 4000) + "\n... (truncated)" : output}
-        </pre>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-function ThinkingRow({ item }: { item: ChatTimelineItem }) {
-  const [open, setOpen] = useState(false);
-  const text = item.content ?? "";
-  if (!text) return null;
-
-  const preview = text.length > 150 ? text.slice(0, 150) + "..." : text;
-
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full items-start gap-1.5 rounded-xs px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
-        <Brain className="h-3 w-3 shrink-0 text-faint-foreground mt-0.5" />
-        <span className="text-muted-foreground italic truncate">{preview}</span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="ml-[18px] mt-0.5 max-h-40 overflow-auto rounded-xs bg-muted/30 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-words">
-          {text}
-        </pre>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-function ErrorRow({ item }: { item: ChatTimelineItem }) {
-  return (
-    <div className="flex items-start gap-1.5 px-1 -mx-1 py-0.5 text-caption">
-      <AlertCircle className="h-3 w-3 shrink-0 text-destructive mt-0.5" />
-      <span className="text-destructive">{item.content}</span>
     </div>
   );
 }

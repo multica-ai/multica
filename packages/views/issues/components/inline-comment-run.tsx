@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, RotateCcw, ScrollText, Square } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -18,14 +18,17 @@ import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Button } from "@multica/ui/components/ui/button";
+import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
-import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
+import { buildRunOutcome } from "../../common/task-transcript/run-outcome";
+import { RunWorkDigest, WorkDigestTriggerPill } from "../../common/task-transcript/run-work-digest";
+import { SemanticStepRow } from "../../common/task-transcript/semantic-step-list";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { runOutputKey } from "../utils/timeline-row-content";
@@ -49,7 +52,10 @@ function thinkingPreview(content: string | undefined, formatText: (text: string)
 
 export function useInlineCommentRunState() {
   const [expanded, setExpanded] = useState(false);
+  const [digestOpen, setDigestOpen] = useState(false);
+  const [digestStepsOpen, setDigestStepsOpen] = useState(false);
   const [fullLogOpen, setFullLogOpen] = useState(false);
+  const digestRegionId = useId();
   // A click carrying no detail count came from Enter/Space. Only that reader
   // needs focus handed back when the log closes; giving it back after a
   // pointer open is what leaves this trigger ringed and tooltipped on Esc.
@@ -59,19 +65,128 @@ export function useInlineCommentRunState() {
     setLogFromKeyboard(event.detail === 0);
     setFullLogOpen(true);
   };
-  return { expanded, setExpanded, fullLogOpen, setFullLogOpen, openFullLog, logFromKeyboard, disclosure };
+  return {
+    expanded,
+    setExpanded,
+    digestOpen,
+    setDigestOpen,
+    digestStepsOpen,
+    setDigestStepsOpen,
+    digestRegionId,
+    fullLogOpen,
+    setFullLogOpen,
+    openFullLog,
+    logFromKeyboard,
+    disclosure,
+  };
 }
 
 export type InlineCommentRunState = ReturnType<typeof useInlineCommentRunState>;
 
 export function PlacedInlineCommentRun({ presentation = "inline", ...props }: Parameters<typeof InlineCommentRun>[0]) {
-  // A live reply compacts its run into the comment header.
+  // A live or settled reply compacts its run controls into the comment header
+  // and expands its Work Digest inline below the comment body on demand.
   const inHeader = showCommentRunInHeader(props.run);
-  if (presentation === "inline" && inHeader && props.run.task.status === "running") {
-    return <ReplyRunPendingCall task={props.run.task} />;
+  if (presentation === "inline" && inHeader) {
+    return (
+      <>
+        {props.run.task.status === "running" && <ReplyRunPendingCall task={props.run.task} />}
+        {props.viewState && (
+          <ReplyRunDigestPanel run={props.run} viewState={props.viewState} />
+        )}
+      </>
+    );
   }
   if ((presentation === "header") !== inHeader) return null;
   return <InlineCommentRun {...props} presentation={presentation} />;
+}
+
+/**
+ * Inline Work Digest drawer rendered under a published agent reply when the
+ * reader toggles the compact pill in the comment header. Closed by default
+ * (zero vertical bloat, zero extra transcript fetches on initial page load).
+ */
+function ReplyRunDigestPanel({
+  run,
+  viewState,
+}: {
+  run: CommentRun;
+  viewState: InlineCommentRunState;
+}) {
+  const { task } = run;
+  const { t } = useT("issues");
+  const active = isActiveCommentRun(task);
+  const [visibleCount, setVisibleCount] = useState(12);
+  const { digestOpen, setDigestOpen, digestStepsOpen, setDigestStepsOpen, digestRegionId, openFullLog } = viewState;
+  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, digestOpen);
+  const items = useMemo(() => buildTimeline(data ?? []), [data]);
+  const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, digestOpen);
+  const steps = useMemo(() => buildSteps(items), [items]);
+  const rows = useMemo(() => groupSteps(steps), [steps]);
+  const outcome = useMemo(() => buildRunOutcome(steps, { formatText }), [steps, formatText]);
+
+  const showStepList = !outcome || digestStepsOpen;
+
+  return (
+    <Collapsible open={digestOpen} onOpenChange={setDigestOpen}>
+      <CollapsibleContent>
+        <div id={digestRegionId} className="mt-2 min-w-0 space-y-2 pb-1">
+          {isPending && (
+            <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
+          )}
+          {isError && (
+            <div role="alert" className="text-caption text-destructive">
+              {t(($) => $.inline_run.load_failed)}
+              <button className="ml-2 underline" type="button" onClick={() => void refetch()}>
+                {t(($) => $.inline_run.try_again)}
+              </button>
+            </div>
+          )}
+          {!isPending && !isError && outcome && (
+            <RunWorkDigest
+              outcome={outcome}
+              branch={task.branch_name}
+              stepCount={steps.length}
+              stepsOpen={digestStepsOpen}
+              onToggleSteps={() => setDigestStepsOpen(!digestStepsOpen)}
+              onOpenFullLog={openFullLog}
+            />
+          )}
+          {!isPending && !isError && (
+            <Collapsible open={showStepList} onOpenChange={setDigestStepsOpen}>
+              <CollapsibleContent>
+                {rows.length === 0 ? (
+                  <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>
+                ) : (
+                  <div className="min-w-0 space-y-0.5 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5">
+                    {rows.length > visibleCount && (
+                      <button
+                        type="button"
+                        className="py-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
+                        onClick={() => setVisibleCount((count) => count + 12)}
+                      >
+                        {t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}
+                      </button>
+                    )}
+                    {rows.slice(-visibleCount).map((row) => (
+                      <SemanticStepRow
+                        key={row.seq}
+                        row={row}
+                        live={active}
+                        formatText={formatText}
+                        compact
+                        renderStepBody={(item) => <StepBody item={item} />}
+                      />
+                    ))}
+                  </div>
+                )}
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 /**
@@ -180,12 +295,14 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   // Historical, collapsed runs still don't fetch transcripts.
   const loadTranscript = task.status === "running"
     || ((presentation === "inline" || presentation === "quiet-row") && expanded)
+    || state.digestOpen
     || fullLogOpen;
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
   const steps = useMemo(() => buildSteps(items), [items]);
   const rows = useMemo(() => groupSteps(steps), [steps]);
+  const outcome = useMemo(() => buildRunOutcome(steps, { formatText }), [steps, formatText]);
   // Messages that steered this turn, placed in its step list where it read them.
   const { data: steers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
@@ -240,23 +357,51 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
   if (presentation === "header" && showCommentRunInHeader(run)) {
-    return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
-      {fullLogButton}
+    return <span className="inline-flex shrink-0 items-center gap-1" data-run-id={task.id}>
+      {hasTranscript && viewState && (
+        <WorkDigestTriggerPill
+          outcome={outcome}
+          open={state.digestOpen}
+          controlsId={state.digestRegionId}
+          onClick={() => state.setDigestOpen(!state.digestOpen)}
+        />
+      )}
+      <span className="inline-flex shrink-0" data-comment-actions>
+        {fullLogButton}
+      </span>
       {transcript}
     </span>;
   }
-  const expandedSteps = expanded && (
-    <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
-      {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
-      {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
-        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
-      {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
-      {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
-        onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
-      {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
-        ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
-        : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
-    </div>
+  const expandedSteps = (
+    <Collapsible open={expanded} onOpenChange={setExpanded}>
+      <CollapsibleContent>
+        <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
+          {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
+          {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
+            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
+          {!isPending && !isError && outcome && (
+            <RunWorkDigest
+              outcome={outcome}
+              branch={task.branch_name}
+              onOpenFullLog={hasTranscript ? openFullLog : undefined}
+              className="mb-1.5"
+            />
+          )}
+          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
+          {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
+            onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
+          {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
+            ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
+            : <SemanticStepRow
+                key={item.row.seq}
+                row={item.row}
+                live={active}
+                formatText={formatText}
+                renderStepBody={(stepItem) => <StepBody item={stepItem} />}
+              />)}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
   if (presentation === "quiet-row") {
     const completedAt = task.completed_at ?? task.created_at;
@@ -499,57 +644,6 @@ function InlineSteer({ steer }: { steer: DeliveredSteer }) {
       <Check aria-hidden className="size-3" />{t(($) => $.inline_run.steer_step_read)}
     </span>
   </div>;
-}
-
-function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; formatText: (text: string) => string }) {
-  const { t } = useT("issues");
-  const [open, setOpen] = useState(false);
-  const disclosure = useRunDisclosureMotion(open);
-  const [limit, setLimit] = useState(12);
-  const onToggle = (event: React.SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open);
-  const grouped = isGroupRow(row);
-  const call = isCallStep(row);
-  const pending = call && live && !row.result;
-  const detailsHidden = call && callDetailsHidden(row);
-  const error = !grouped && !call && row.kind === "error";
-  const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
-  const previewCall = grouped ? row.steps[0] : call ? row : undefined;
-  const toolSummary = previewCall
-    ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
-    : "";
-  const summary = call
-    ? toolSummary || row.tool
-    : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
-    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
-    : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
-    : t(($) => $.inline_run.error);
-  const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
-  return <details className="min-w-0 text-caption" onToggle={onToggle}>
-    <TruncatedTooltip content={tooltip}>
-      <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        {pending ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-info motion-reduce:animate-none" />
-          : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
-        <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
-        {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
-        </span>}
-        <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
-      </summary>
-    </TruncatedTooltip>
-    {open && <div ref={disclosure.contentRef} className="min-w-0 space-y-2 overflow-hidden pl-5.5">
-      {grouped ? <>
-        {row.steps.length > limit && <button type="button" className="py-1 text-muted-foreground" onClick={() => setLimit((value) => value + 12)}>
-          {t(($) => $.inline_run.show_earlier, { count: row.steps.length - limit })}</button>}
-        {row.steps.slice(-limit).map((step) => <InlineStep key={step.seq} row={step} live={live} formatText={formatText} />)}
-      </> : call ? <>
-        {detailsHidden ? <HiddenDetailsNotice className="space-y-0.5 py-1" /> : <>
-          {row.call && <StepBody item={row.call} />}
-          {row.result && <StepBody item={row.result} />}
-        </>}
-        {pending && <p className="text-muted-foreground">{t(($) => $.inline_run.waiting_result)}</p>}
-      </> : <StepBody item={row.item} />}
-    </div>}
-  </details>;
 }
 
 function RunActivityIndicator({ status, animate }: { status: AgentTask["status"]; animate: boolean }) {

@@ -10,7 +10,7 @@ import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
-import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
+import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS, useInlineCommentRunState } from "./inline-comment-run";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -61,14 +61,15 @@ describe("InlineCommentRun", () => {
     ]);
     setup(task());
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const label = await screen.findByText(tool);
+    const labels = await screen.findAllByText("release checklist");
+    const label = labels.find((el) => el.closest("[data-slot='semantic-step-row']"))!;
     label.style.overflowX = "hidden";
     Object.defineProperties(label, {
       scrollWidth: { value: 360 },
       clientWidth: { value: 120 },
     });
 
-    const step = label.closest("summary");
+    const step = label.closest("button");
     expect(step).not.toBeNull();
     await act(async () => { step?.focus(); });
     expect(step).toHaveFocus();
@@ -93,8 +94,8 @@ describe("InlineCommentRun", () => {
     const steer = await screen.findByText("Message added by Reviewer");
     const row = steer.closest("[data-steer-comment]")!;
     expect(row).toHaveTextContent("Leave desktop alone.");
-    const before = screen.getAllByText("cat login.tsx").find((node) => node.closest("summary"))!;
-    const after = screen.getAllByText("Only touching web now.").find((node) => node.closest("summary"))!;
+    const before = screen.getAllByText("cat login.tsx").find((node) => node.closest("[data-slot='semantic-step-row']"))!;
+    const after = screen.getAllByText("Only touching web now.").find((node) => node.closest("[data-slot='semantic-step-row']"))!;
     expect(before.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -115,14 +116,14 @@ describe("InlineCommentRun", () => {
     const { client } = setup(task());
     await screen.findByText("Checking the PR");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const preview = screen.getAllByText("Checking the PR").find((node) => node.closest("summary"))!;
+    const preview = screen.getAllByText("Checking the PR").find((node) => node.closest("[data-slot='semantic-step-row']"))!;
     expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
     act(() => client.setQueryData(chatKeys.taskMessages(id), [
       message,
       { ...message, seq: 2, content: " changes.\nReviewing migration safety." },
     ]));
     await waitFor(() => expect(preview).toHaveTextContent("Checking the PR changes."));
-    fireEvent.click(preview.closest("summary")!, { detail: 0 });
+    fireEvent.click(preview.closest("button")!, { detail: 0 });
     expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the PR changes. Reviewing migration safety.");
   });
 
@@ -134,9 +135,9 @@ describe("InlineCommentRun", () => {
     setup(task());
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
     const hidden = await screen.findByText("Hidden");
-    const summary = hidden.closest("summary")!;
-    expect(summary).toHaveTextContent("Bash");
-    fireEvent.click(summary, { detail: 0 });
+    const trigger = hidden.closest("button")!;
+    expect(trigger).toHaveTextContent("Run");
+    fireEvent.click(trigger, { detail: 0 });
     expect(await screen.findByText("Tool input and output are hidden")).toBeInTheDocument();
     expect(screen.getByText("Only this agent's owner and workspace admins can see them.")).toBeInTheDocument();
     expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
@@ -154,10 +155,11 @@ describe("InlineCommentRun", () => {
     setup(task());
     await screen.findByText(".../db/migrations.go");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const preview = screen.getByText("read_file · .../db/queries.sql");
-    const summary = preview.closest("summary")!;
-    expect(summary).toHaveTextContent("4 steps");
-    fireEvent.click(summary, { detail: 0 });
+    const preview = screen.getByText("4 steps · .../db/queries.sql");
+    const trigger = preview.closest("button")!;
+    expect(trigger).toHaveTextContent("Read");
+    expect(trigger).not.toHaveTextContent("read_file");
+    fireEvent.click(trigger, { detail: 0 });
     expect(await screen.findByText(".../db/queries.sql")).toBeInTheDocument();
     expect(screen.getByText(".../db/models.go")).toBeInTheDocument();
     expect(screen.getByText(".../db/schema.sql")).toBeInTheDocument();
@@ -173,8 +175,8 @@ describe("InlineCommentRun", () => {
     setup(task());
     await screen.findByText("Checking logs");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    expect(screen.getByText("Checking [REDACTED GITHUB TOKEN]").closest("summary")).not.toBeNull();
-    expect(screen.getByText("Agent message").closest("summary")).not.toBeNull();
+    expect(screen.getByText("Checking [REDACTED GITHUB TOKEN]").closest("[data-slot='semantic-step-row']")).not.toBeNull();
+    expect(screen.getByText("Agent message").closest("[data-slot='semantic-step-row']")).not.toBeNull();
     expect(document.body.innerHTML).not.toContain(secret);
   });
 
@@ -193,12 +195,14 @@ describe("InlineCommentRun", () => {
     await waitFor(() => expect(header).toHaveTextContent("Checking the runtime logs."));
     expect(header.firstChild).toBe(textNode);
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const preview = screen.getAllByText("Checking the runtime logs.").find((node) => node.closest("summary"))!;
-    const details = preview.closest("details")!;
-    expect(details).not.toHaveAttribute("open");
-    expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
-    fireEvent.click(preview.closest("summary")!, { detail: 0 });
-    expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the runtime logs. The reasoning is present.");
+    const preview = screen.getAllByText("Checking the runtime logs.").find((node) => node.closest("[data-slot='semantic-step-row']"))!;
+    const trigger = preview.closest("button")!;
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector("[data-slot='thinking-prose']")).toBeNull();
+    fireEvent.click(trigger, { detail: 0 });
+    expect(await waitFor(() => document.querySelector("[data-slot='thinking-prose']")!)).toHaveTextContent(
+      "Checking the runtime logs. The reasoning is present.",
+    );
   });
 
   it("redacts thinking before clipping its preview and tooltip", async () => {
@@ -210,20 +214,20 @@ describe("InlineCommentRun", () => {
     setup(task());
     await screen.findByText(/REDACTED/);
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const preview = screen.getAllByText(/REDACTED/).find((node) => node.closest("summary"))!;
+    const preview = screen.getAllByText(/REDACTED/).find((node) => node.closest("[data-slot='semantic-step-row']"))!;
     expect(preview.textContent).toContain("REDACTED");
     expect(document.body.innerHTML).not.toContain("ghp_");
     expect(preview.textContent!.length).toBeLessThanOrEqual(201);
   });
 
-  it("keeps a Thinking label when the runtime supplies no preview text", async () => {
+  it("keeps a Thought label when the runtime supplies no preview text", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       { task_id: id, issue_id: "issue", seq: 1, type: "thinking", content: " \n " },
     ]);
     setup(task());
     await screen.findByText("Thinking");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    expect(screen.getAllByText("Thinking").some((node) => node.closest("summary"))).toBe(true);
+    expect(screen.getByText("Thought").closest("[data-slot='semantic-step-row']")).not.toBeNull();
   });
 
   it("opens completed reply logs from a compact header button and loads only on demand", async () => {
@@ -275,6 +279,67 @@ describe("InlineCommentRun", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("expands Work Digest inline on demand for a completed reply without upfront transcript fetch", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      {
+        task_id: id,
+        issue_id: "issue",
+        seq: 1,
+        type: "tool_use",
+        tool: "multi_edit",
+        input: {
+          file_path: "packages/views/button.tsx",
+          old_string: "const a = 1;",
+          new_string: "const a = 2;",
+        },
+      },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "multi_edit", output: "ok" },
+      {
+        task_id: id,
+        issue_id: "issue",
+        seq: 3,
+        type: "tool_use",
+        tool: "run_command",
+        input: { command: "pnpm test" },
+      },
+      {
+        task_id: id,
+        issue_id: "issue",
+        seq: 4,
+        type: "tool_result",
+        tool: "run_command",
+        output: "Command exited with code 0.\nhttps://github.com/multica-ai/multica/pull/12299",
+      },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const completed = task({ status: "completed", completed_at: "2026-09-07T00:01:23Z", branch_name: "agent/lambda/mul-10798" });
+    function Host() {
+      const viewState = useInlineCommentRunState();
+      return (
+        <TooltipProvider>
+          <QueryClientProvider client={client}>
+            <PlacedInlineCommentRun run={{ task: completed, commentId: "comment", hasReply: true }} presentation="header" viewState={viewState} />
+            <PlacedInlineCommentRun run={{ task: completed, commentId: "comment", hasReply: true }} presentation="inline" viewState={viewState} />
+          </QueryClientProvider>
+        </TooltipProvider>
+      );
+    }
+    renderWithI18n(<Host />);
+    // Closed by default: zero network fetch on initial mount.
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+    const pill = screen.getByRole("button", { name: /Work summary/ });
+    expect(pill).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(pill);
+    expect(pill).toHaveAttribute("aria-expanded", "true");
+    // Work Digest loads and renders file, diff stat, command, PR link, and branch.
+    expect(await screen.findByText("button.tsx")).toBeInTheDocument();
+    expect(screen.getByText("PR #12299")).toBeInTheDocument();
+    expect(screen.getByText("agent/lambda/mul-10798")).toBeInTheDocument();
+    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+  });
+
   it("uses a readable issue identifier in live progress and expanded activity", async () => {
     const issueId = "01a07eca-8e82-775e-be06-e4a97ccfa299";
     vi.mocked(api.getIssue).mockResolvedValue({ id: issueId, identifier: "DEV-17" } as Awaited<ReturnType<typeof api.getIssue>>);
@@ -284,7 +349,8 @@ describe("InlineCommentRun", () => {
     setup(task({ issue_id: issueId }));
     await screen.findByText("multica issue get DEV-17 --output json");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    expect(screen.getAllByText("multica issue get DEV-17 --output json")).toHaveLength(2);
+    // Shown in live progress header, Work Digest command strip, and semantic step row.
+    expect(screen.getAllByText("multica issue get DEV-17 --output json")).toHaveLength(3);
     expect(api.getIssue).toHaveBeenCalledTimes(1);
   });
 
@@ -298,7 +364,7 @@ describe("InlineCommentRun", () => {
     expect(expanded).toBe(before);
     expect(expanded).toHaveFocus();
     expect(expanded).toHaveAttribute("aria-expanded", "true");
-    await screen.findByText("pnpm test");
+    await screen.findAllByText("pnpm test");
     fireEvent.click(expanded, { detail: 0 });
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");

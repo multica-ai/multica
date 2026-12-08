@@ -1,5 +1,5 @@
 /*
- * RichContent density modifier.
+ * RichContent density modifier & streaming reveal rhythm.
  *
  * `density` is CSS-only (MUL-4922): compact and document render the SAME
  * semantic DOM through the same components map, and differ only in spacing.
@@ -34,4 +34,27 @@
 .rich-content-compact .code-block-wrapper {
   margin-top: 0.5rem;
   margin-bottom: 0.5rem;
+}
+
+/* Streaming prose reveal (MUL-10798):
+ * Newly mounted blocks fade in over 120ms with zero layout displacement so
+ * scroll anchoring (`useStickToBottom`) and active text selection remain
+ * completely intact. Already-mounted blocks stay at opacity 1 as tokens append. */
+@keyframes rich-content-stream-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.rich-text-editor[data-phase="streaming"] > :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, .code-block-wrapper) {
+  animation: rich-content-stream-reveal 120ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rich-text-editor[data-phase="streaming"] > :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, .code-block-wrapper) {
+    animation: none;
+  }
 }
