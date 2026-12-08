@@ -238,6 +238,8 @@ Multica 每次執行都會重新整理其中的 skill 和派生配置。模型�
 
 啟動 Hermes 執行前，守護程序會在本次執行的環境根目錄中以原子方式寫入權限為 `0600` 的 `.multica_resident_task.json`，包含執行、AI 代理、工作區、可選的聊天會話識別碼，以及本次執行專用的 `mat_` 令牌；執行結束時刪除。常駐 Gateway 呼叫的 Multica CLI 工具會從目前目錄向上尋找最近的上下文檔案，僅在自身環境中沒有明確執行身分時使用檔案中的憑證和身分。明確傳入的 `MULTICA_TASK_ID` 或 `mat_` 令牌優先。
 
+常駐 Gateway 程序還需要設定 `MULTICA_SERVER_URL` 和 `MULTICA_DAEMON_PORT`（守護程序的健康檢查連接埠，預設 `19514`）。在執行內，CLI 不會從擁有者的 CLI 設定讀取伺服器位址，呼叫守護程序的命令也需要這個連接埠。設定 `MULTICA_RESIDENT_OWNER=1` 後，CLI 不會退回到擁有者的成員令牌：如果命令在目前目錄及其上層都找不到上下文檔案，會直接報錯，而不是以擁有者身分執行。
+
 已知限制：
 
 - 常駐 Gateway 不會讀取本次執行專用 Hermes 目錄中準備的綁定 skill。

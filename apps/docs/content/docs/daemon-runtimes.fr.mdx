@@ -237,6 +237,8 @@ Le répertoire isolé reprend, par liens symboliques, les enregistrements de Gat
 
 Avant de lancer une exécution Hermes, le daemon écrit de façon atomique `.multica_resident_task.json` à la racine de l'environnement de l'exécution, avec le mode `0600`. Ce fichier contient l'exécution, l'agent, l'espace de travail, la session de chat éventuelle et le jeton `mat_` propre à l'exécution ; il est supprimé à la fin de l'exécution. Les outils de la CLI Multica lancés par la Gateway résidente remontent depuis leur répertoire courant jusqu'au fichier de contexte le plus proche, et n'utilisent son jeton et son identité que si leur environnement ne fournit aucune identité d'exécution explicite. Un `MULTICA_TASK_ID` ou un jeton `mat_` explicite reste prioritaire.
 
+Définissez aussi `MULTICA_SERVER_URL` et `MULTICA_DAEMON_PORT` (le port de santé du daemon, `19514` par défaut) dans l'environnement du processus de la Gateway. Pendant une exécution, la CLI ne lit pas l'URL du serveur dans le profil CLI du propriétaire, et les commandes qui appellent le daemon ont besoin de son port. Avec `MULTICA_RESIDENT_OWNER=1`, la CLI ne se rabat jamais sur le jeton de membre du propriétaire : une commande qui ne trouve aucun fichier de contexte au-dessus de son répertoire échoue au lieu d'agir en tant que propriétaire.
+
 Limites connues :
 
 - La Gateway résidente ne lit pas les skills liés préparés dans le répertoire Hermes propre à l'exécution.

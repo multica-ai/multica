@@ -237,6 +237,8 @@ The overlay mirrors the resident owner's gateway records, logs, sessions, and cr
 
 Before launching a Hermes run, the daemon atomically writes `.multica_resident_task.json` in the run's environment root with mode `0600`, containing its task, agent, workspace, optional chat session, and task-scoped `mat_` token. It removes the file when the run finishes. Multica CLI tools under the resident owner walk up from their current directory to the nearest context file and use its task credential and identity only when no explicit task identity is present in their environment. Explicit `MULTICA_TASK_ID` or a `mat_` token takes precedence.
 
+Also set `MULTICA_SERVER_URL` and `MULTICA_DAEMON_PORT` (the daemon's health port, `19514` by default) on the gateway process. Inside a run, the CLI does not read the server URL from the owner's CLI profile, and commands that call the daemon need its port. With `MULTICA_RESIDENT_OWNER=1`, the CLI never falls back to the owner's member token: a command that finds no context file above its directory fails instead of acting as the owner.
+
 Known limits:
 
 - Bound skills prepared in the run's task home are not read by the resident owner.

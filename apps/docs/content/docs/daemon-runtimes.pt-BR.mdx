@@ -229,6 +229,22 @@ Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa 
 
 O Multica atualiza as skills e a configuração derivada do home a cada execução. A autenticação do provedor é preservada; adaptadores de mensageria e entrada HTTP são desativados para execuções gerenciadas. Estado do gateway do host, logs, sessões e tarefas cron ficam isolados. Qualquer gateway criado para a execução é encerrado ao final dela para que execuções futuras recebam seu próprio ambiente de execução.
 
+### Gateway residente do Hermes (opcional)
+
+Runtimes auto-hospedados podem manter um único `hermes gateway run` de longa duração por contêiner, para preservar sessões, memória e skills aprendidas pelo Hermes entre execuções; os processos `hermes acp` de cada execução passam a servir apenas como visualizadores. Defina `MULTICA_HERMES_RESIDENT_GATEWAY=1` no ambiente do daemon e `MULTICA_RESIDENT_OWNER=1` no processo do gateway residente. Inicie e gerencie esse gateway você mesmo; neste modo, o daemon não inicia nem encerra um gateway por execução.
+
+O diretório isolado espelha os registros de gateway, logs, sessões e estado de cron do gateway residente em vez de isolá-los. O armazenamento de sessão da conversa não é usado como `HERMES_HOME`, e um armazenamento vazio não impede a retomada. Se o gateway residente não tiver mais a sessão, o backend ainda tenta de novo com uma sessão nova.
+
+Antes de iniciar uma execução do Hermes, o daemon grava de forma atômica `.multica_resident_task.json` na raiz do ambiente da execução, com modo `0600`, contendo a execução, o agente, o espaço de trabalho, a sessão de chat opcional e o token `mat_` da execução. O arquivo é removido quando a execução termina. As ferramentas da CLI do Multica sob o gateway residente sobem a partir do diretório atual até o arquivo de contexto mais próximo e só usam a credencial e a identidade dele quando o próprio ambiente não traz uma identidade de execução explícita. Um `MULTICA_TASK_ID` ou um token `mat_` explícito tem prioridade.
+
+Defina também `MULTICA_SERVER_URL` e `MULTICA_DAEMON_PORT` (a porta de saúde do daemon, `19514` por padrão) no processo do gateway. Dentro de uma execução, a CLI não lê a URL do servidor no perfil da CLI do dono, e comandos que chamam o daemon precisam da porta dele. Com `MULTICA_RESIDENT_OWNER=1`, a CLI nunca recorre ao token de membro do dono: um comando que não encontra arquivo de contexto acima do seu diretório falha em vez de agir como o dono.
+
+Limitações conhecidas:
+
+- O gateway residente não lê as skills vinculadas preparadas no diretório do Hermes da execução.
+- O `custom_env` de cada execução não chega às ferramentas do gateway residente.
+- As ferramentas de um mesmo gateway compartilham um único usuário do sistema. Um processo com o mesmo UID pode ler o arquivo de contexto de outra execução em andamento apesar do modo `0600`. Use este modo apenas quando todos os agentes do runtime confiarem uns nos outros.
+
 ### Memória nativa e subagentes do Codex [#codex-memory]
 
 Execuções do Codex gerenciadas pelo daemon têm a memória nativa do Codex desativada por padrão, para que memórias desta máquina ou de uma execução anterior não vazem para outro espaço de trabalho. A configuração é gravada apenas no `CODEX_HOME/config.toml` da própria execução (`features.memories`, `memories.generate_memories` e `memories.use_memories` todos como `false`); seu `~/.codex/config.toml` não é alterado. Para manter a memória nativa, defina `MULTICA_CODEX_MEMORY=1` no ambiente do daemon.
