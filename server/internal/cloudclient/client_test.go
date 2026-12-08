@@ -121,3 +121,23 @@ func TestClientDoOmitsAuthorizationWithoutServiceToken(t *testing.T) {
 		t.Fatalf("Do: %v", err)
 	}
 }
+
+func TestClientDoDoesNotFollowRedirects(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		t.Fatal("redirect target must not be called")
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer source.Close()
+
+	client := NewClient(Config{BaseURL: source.URL, ServiceToken: "cloud-secret"})
+	resp, err := client.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/v1/billing/balance"})
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want the redirect response itself", resp.StatusCode)
+	}
+}

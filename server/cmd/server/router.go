@@ -529,8 +529,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
 	if signupConfig.CloudURL != "" && signupConfig.CloudServiceToken == "" {
-		// Cloud rejects unauthenticated calls once its service auth is on, so
-		// Billing, entitlement policy and seat capacity would all fail.
+		// Cloud rejects unauthenticated calls, so Billing, entitlement policy
+		// and seat capacity would all fail.
 		slog.Warn("MULTICA_CLOUD_URL is set but MULTICA_CLOUD_SERVICE_TOKEN is empty; Cloud will reject these requests")
 	}
 	entitlementClient, entitlementErr := entitlement.New(entitlement.Config{

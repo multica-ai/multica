@@ -87,10 +87,14 @@ func NewClient(cfg Config) *Client {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: timeout}
+	httpClient := &http.Client{Timeout: timeout}
+	if cfg.HTTPClient != nil {
+		clone := *cfg.HTTPClient
+		httpClient = &clone
 	}
+	// Requests carry the service token, so they must not follow a redirect
+	// to another URL.
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
 		baseURL:      strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
 		serviceToken: strings.TrimSpace(cfg.ServiceToken),
