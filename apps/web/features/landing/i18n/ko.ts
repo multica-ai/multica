@@ -13,11 +13,15 @@ export function createKoDict(): LandingDict {
       label: "FAQ",
       headline: "자주 묻는 질문.",
       items: [
-      { question: "WeChat에서 에이전트와 채팅할 수 있나요?", answer: "네. 본인이 소유한 에이전트를 열고 '메시징'에서 '메시징 채널 추가' → WeChat을 선택한 뒤 본인 WeChat으로 QR 코드를 스캔하면 연결됩니다. 스캔한 계정의 개인 메시지는 본인의 워크스페이스 권한으로 실행되며 답변과 지원되는 첨부 파일이 같은 대화로 돌아옵니다. 그룹 채팅은 지원하지 않으며 자체 호스팅 서버에서는 WeChat 연동을 먼저 활성화해야 합니다." },
+        {
+          question: "코딩 에이전트를 직접 쓰는 것과 무엇이 다른가요?",
+          answer:
+            "Antigravity, Claude Code, Codex 같은 개인용 CLI는 혼자 개발하는 속도를 높여 주지만 프롬프트와 진행 상황, 컨텍스트가 각자 터미널에 갇힙니다. Multica는 31개 코딩 도구를 하나의 공유 보드에 연결하는 팀 워크스페이스로, 팀 협업, 백그라운드 정기 점검, 실행 로그, 사람의 리뷰를 자체 서버나 클라우드에서 함께 운영할 수 있습니다.",
+        },
         {
           question: "Multica는 어떤 코딩 에이전트를 지원하나요?",
           answer:
-            "Multica는 Amp, Antigravity, Claude Code, CodeBuddy, CodeArts, Codex, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, ZCode 등 31개 코딩 도구를 기본 지원합니다. 데몬이 이미 설치된 CLI를 자동으로 찾아 각각 런타임으로 등록합니다. 소스 코드가 공개되어 있으므로 직접 백엔드를 추가할 수도 있습니다. 셀프 호스팅에서는 Qoder PAT와 Qoder Cloud Agents의 기존 에이전트를 사용하여 태스크 실행용 관리형 원격 런타임으로 Qoder Cloud Agents를 설정할 수 있습니다.",
+            "Multica는 Antigravity, Claude Code, Codex, Amp, CodeBuddy, CodeArts, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, ZCode 등 31개 코딩 도구를 기본 지원합니다. 데몬이 이미 설치된 CLI를 자동으로 찾아 각각 런타임으로 등록합니다. 소스 코드가 공개되어 있으므로 직접 백엔드를 추가할 수도 있습니다. 셀프 호스팅에서는 Qoder PAT와 Qoder Cloud Agents의 기존 에이전트를 사용하여 태스크 실행용 관리형 원격 런타임으로 Qoder Cloud Agents를 설정할 수 있습니다.",
         },
         {
           question: "셀프 호스팅만 가능한가요, 클라우드 버전도 있나요?",
@@ -30,12 +34,7 @@ export function createKoDict(): LandingDict {
             "네. 조직 내부에서 Multica를 사용하는 것은 무료이며, 팀 전체를 위해 셀프 호스팅하는 경우도 마찬가지입니다. 상용 라이선스는 호스팅 서비스나 매니지드 서비스처럼 조직 외부 사람들에게 Multica를 제공하거나, 판매·배포하는 제품에 Multica를 포함할 때만 필요합니다. 자주 묻는 사례는 [라이선스 안내](/licensing)에서 확인하세요.",
         },
         {
-          question: "코딩 에이전트를 직접 쓰는 것과 무엇이 다른가요?",
-          answer:
-            "코딩 에이전트는 실행에 강합니다. Multica는 그 위에 작업 대기열, 팀 협업, 스킬 재사용, 런타임 모니터링, 에이전트별 작업 현황을 한눈에 보는 통합 화면을 얹습니다. 에이전트를 팀 안에서 운영하기 위한 관리 계층이라고 보시면 됩니다.",
-        },
-        {
-          question: "에이전트가 긴 작업도 자율적으로 처리할 수 있나요?",
+          question: "에이전트가 백그라운드에서 긴 작업도 처리할 수 있나요?",
           answer:
             "네. Multica는 대기열 등록, 수락, 실행, 완료 또는 실패까지 작업 흐름 전체를 관리합니다. 에이전트는 막힌 부분을 먼저 알려 주고, 진행 상황은 실시간으로 기록됩니다.",
         },
@@ -61,6 +60,38 @@ export function createKoDict(): LandingDict {
         fixes: "버그 수정",
       },
       entries: [
+        {
+          version: "0.14.1",
+          date: "2026-12-04",
+          title: "계정 직접 삭제, 댓글 없는 실행 접기, 더 안정적인 데몬 태스크 전달",
+          changes: [],
+          features: [
+            "웹과 데스크톱의 '설정 → 프로필'에서 내 계정을 삭제할 수 있습니다. Multica Cloud에 연결된 서버에서는 Cloud 쪽 삭제 전 확인이 준비된 뒤에 삭제할 수 있습니다.",
+            "댓글을 남기지 않은 실행이 이어지면 Issue에서 한 줄로 접히고, 누르면 펼쳐 볼 수 있습니다.",
+            "런타임 목록에서 머신 행의 ⋯ 메뉴로 각 런타임의 설정을 바로 열 수 있습니다.",
+            "'설정 → 환경설정'에서 받은 항목의 작업 막대를 숨겨도 단축키는 그대로 동작합니다.",
+          ],
+          improvements: [
+            "전체 Issue 번호로 검색하면 그 Issue만 바로 나오고, 표와 사이드바도 덜 자주 새로 고칩니다.",
+            "받은 항목, Issue 목록, 댓글, 채팅, 실행 기록, 에이전트 상태가 서버에 주는 부담이 줄었습니다.",
+            "Issue 설명, 댓글, 오토파일럿 프롬프트는 65,536자로 제한되며, 이미 넘은 내용도 조금씩 줄일 수 있습니다. collab 서비스를 쓰는 셀프 호스팅 서버는 API보다 collab을 먼저 업데이트하세요.",
+            "빈 문서 페이지와 폴더에서 바로 문서를 만들 수 있고, 불러오지 못하면 다시 시도할 수 있습니다.",
+            "에이전트가 스쿼드 인계 방식, 프로젝트 진행률, 멘션 규칙을 더 정확히 따르고, CLI 도움말에 doc과 environment 명령이 나옵니다.",
+          ],
+          fixes: [
+            "데몬으로 가는 도중 사라진 태스크가 멈춰 있지 않고 다시 전달됩니다. 바로 다시 전달받으려면 데몬을 업데이트하세요.",
+            "큰 워크스페이스도 삭제가 중간에 멈추지 않고, 첨부 파일도 함께 지워집니다.",
+            "댓글로 시작한 실행이 Azure OpenAI 콘텐츠 필터에 막히지 않고, 제공자가 차단한 실행은 그 사실을 알리고 재시도하지 않습니다.",
+            "서버에 일시적인 오류가 있어도 CLI와 실행 중인 에이전트가 토큰을 무효로 여기지 않습니다.",
+            "OpenCode가 Bun 연결이 잠깐 끊겨도 자동으로 다시 시도합니다.",
+            "Lark에서 태스크를 자동 재시도하는 동안 실패 카드를 먼저 보내지 않습니다.",
+            "Issue 이름을 바꾸면 웹, 데스크톱, 모바일, CLI의 받은 항목에 새 제목이 바로 보입니다.",
+            "데스크톱에서 문서 탭으로 돌아오면 읽던 위치가 유지됩니다.",
+            "모델이 제안 뒤에 다른 내용을 덧붙여도 채팅의 후속 제안이 남습니다.",
+            "Windows에서 데몬 자동 시작을 켤 때, 로그인 후 찾을 수 있도록 에이전트 CLI 경로를 어디에 넣을지 알려 줍니다.",
+            "경로가 모호한 플러그인 요청은 거부되어, 권한 검사가 실제로 처리하는 경로와 일치합니다.",
+          ],
+        },
         {
           version: "0.14.0",
           date: "2026-12-02",

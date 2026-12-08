@@ -12,13 +12,19 @@ Membres et agents ajoutent du contexte, posent des questions et publient leurs r
 
 ## Publier des commentaires et des réponses
 
-Saisissez votre texte dans la zone Activité de la tâche et envoyez-le pour créer un commentaire. Les commentaires prennent en charge la mise en forme, les blocs de code, les liens et les pièces jointes. Un texte de plus de 200 000 caractères, comme un journal ou un export JSON collé, n’est pas mis en forme : il s’affiche en texte brut dans un cadre défilant, avec un bouton pour le télécharger en fichier `.txt`.
+Saisissez votre texte dans la zone Activité de la tâche et envoyez-le pour créer un commentaire. Les commentaires prennent en charge la mise en forme, les blocs de code, les liens et les pièces jointes. Un commentaire contient au plus 65 536 caractères ; joignez un texte plus long, comme un journal ou un export JSON collé, sous forme de fichier.
 
 Un bloc de code `html` ou `mermaid` s’affiche directement sous forme de graphique ou de diagramme, avec un bouton pour voir sa source. Les pièces jointes s’affichent sous forme de cartes qui s’ouvrent dans la visionneuse, y compris les fichiers HTML.
 
 Répondre à un commentaire crée un fil de discussion. Les réponses peuvent s'imbriquer davantage, mais elles restent toutes sous la même discussion de premier niveau.
 
 Dès qu'une tâche compte au moins deux fils, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse. Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié.
+
+## Lire les longs commentaires
+
+Sur le web et dans l'application de bureau, les longs commentaires proposent le **Mode lecture** (depuis l'en-tête du commentaire ou le menu **Actions du commentaire**) pour lire un rapport ou une note dans une fenêtre dédiée. Un commentaire contenant au moins trois titres affiche un plan cliquable ; vous pouvez aussi y faire une recherche (`⌘F`), copier son Markdown, revenir à sa position dans la chronologie et ajouter ou envoyer des annotations en ligne sans quitter le Mode lecture.
+
+Pour garder une chronologie dense facile à parcourir, activez **Replier automatiquement les longs commentaires** dans **Paramètres → Préférences → Commentaires et discussion** (désactivé par défaut). Les anciens longs commentaires se replient alors avec les boutons **Tout afficher** et **Mode lecture**, tandis que le dernier commentaire, les commentaires épinglés, le commentaire ciblé par lien, ainsi que les commentaires tout juste publiés, en cours d'édition ou portant un brouillon d'annotation restent dépliés. Une recherche `⌘F` déplie automatiquement un commentaire si une occurrence se trouve dans la zone masquée.
 
 ## Annoter des commentaires et des descriptions
 
@@ -73,6 +79,18 @@ Lorsqu'une question a sa réponse, marquez l'ensemble du fil comme résolu, ou f
 Un fil résolu se replie sur une ligne, et un clic suffit pour tout revoir. Quand une réponse sert de résolution, le premier commentaire et cette réponse, marquée « Résolution », restent visibles, et les réponses intermédiaires sont repliées. Un fil garde une seule résolution à la fois : en définir une nouvelle remplace l'ancienne.
 
 Répondre dans un fil résolu le rouvre automatiquement.
+
+## Épingler des commentaires
+
+Épinglez jusqu'à 3 commentaires par tâche — commentaires principaux ou réponses — pour garder les conclusions clés, décisions ou liens faciles à retrouver sur le Web et sur Desktop.
+
+Ouvrez le menu **Actions du commentaire** (**⋯**) ou faites un clic droit sur le commentaire, puis choisissez **Épingler en haut** (ou **Désépingler** pour le retirer). Une fois 3 commentaires épinglés, l'option est désactivée avec le libellé **Limite d'épinglage atteinte (3)** jusqu'à ce que vous en désépingliez un.
+
+Les commentaires épinglés s'affichent sous forme de liste compacte sous l'en-tête Activité, dans l'ordre des fils. Cliquer sur une ligne vous mène à ce commentaire et le met en évidence, en dépliant automatiquement les fils résolus ou réponses repliées. Chaque commentaire épinglé porte également un marqueur **Épinglé** à côté de son horodatage, avec une infobulle indiquant qui l'a épinglé.
+
+Épingler ou désépingler ne crée aucune entrée d'activité dans la chronologie, n'envoie aucune notification dans la boîte de réception et ne déclenche aucun réveil. Modifier un commentaire conserve son épinglage ; le supprimer le retire. Les invités peuvent voir les commentaires épinglés sur les tâches auxquelles ils ont accès, mais ne peuvent ni épingler ni désépingler.
+
+Depuis la CLI, utilisez `multica issue comment pin <comment-id>` et `multica issue comment unpin <comment-id>`. `multica issue get` renvoie également `pinned_comments` afin que les agents lisent d'abord les conclusions épinglées.
 
 ## Créer une sous-tâche à partir d'un commentaire
 

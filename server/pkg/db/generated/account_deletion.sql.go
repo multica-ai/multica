@@ -62,7 +62,6 @@ WHERE id = (
     SELECT d.id FROM account_deletion AS d
     WHERE d.status = 'running'
       AND d.next_attempt_at <= now()
-      AND ($2::uuid IS NULL OR d.id = $2::uuid)
     ORDER BY d.next_attempt_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -70,16 +69,55 @@ WHERE id = (
 RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
 `
 
-type ClaimAccountDeletionParams struct {
-	LeaseSeconds float64     `json:"lease_seconds"`
-	OnlyID       pgtype.UUID `json:"only_id"`
+// Claims the longest-due running deletion by pushing next_attempt_at past the
+// lease, so no other runner picks it up while this one works on it. A runner
+// that dies loses the claim when the lease runs out.
+func (q *Queries) ClaimAccountDeletion(ctx context.Context, leaseSeconds float64) (AccountDeletion, error) {
+	row := q.db.QueryRow(ctx, claimAccountDeletion, leaseSeconds)
+	var i AccountDeletion
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Status,
+		&i.Step,
+		&i.Report,
+		&i.PendingObjectKeys,
+		&i.RequestedVia,
+		&i.Attempts,
+		&i.LastError,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
 }
 
-// Claims one running deletion by pushing next_attempt_at past the lease, so
-// no other runner picks it up while this one works on it. A runner that dies
-// loses the claim when the lease runs out.
-func (q *Queries) ClaimAccountDeletion(ctx context.Context, arg ClaimAccountDeletionParams) (AccountDeletion, error) {
-	row := q.db.QueryRow(ctx, claimAccountDeletion, arg.LeaseSeconds, arg.OnlyID)
+const claimAccountDeletionByID = `-- name: ClaimAccountDeletionByID :one
+UPDATE account_deletion SET
+    attempts = attempts + 1,
+    next_attempt_at = now() + make_interval(secs => $1::double precision),
+    updated_at = now()
+WHERE id = (
+    SELECT d.id FROM account_deletion AS d
+    WHERE d.id = $2
+      AND d.status = 'running'
+      AND d.next_attempt_at <= now()
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
+`
+
+type ClaimAccountDeletionByIDParams struct {
+	LeaseSeconds float64     `json:"lease_seconds"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+// ClaimAccountDeletion for one deletion, found by its primary key. A separate
+// query because an optional id filter cannot use the key under a generic plan
+// and walks the whole due queue instead.
+func (q *Queries) ClaimAccountDeletionByID(ctx context.Context, arg ClaimAccountDeletionByIDParams) (AccountDeletion, error) {
+	row := q.db.QueryRow(ctx, claimAccountDeletionByID, arg.LeaseSeconds, arg.ID)
 	var i AccountDeletion
 	err := row.Scan(
 		&i.ID,
@@ -345,11 +383,9 @@ WHERE cancelled_by_id = $1
 
 // Rows that only ever belonged to the account, in every workspace it ever
 // joined: leaving a workspace keeps pins, unread markers and preferences, so
-// the current memberships do not find them all. Pins, unread markers,
-// notification preferences, search markers and plugin storage are matched by
-// user alone (their indexes lead with the workspace); this runs once per
-// deleted account, in the background. cancelled_by_name is matched through
-// idx_agent_task_queue_cancelled_by.
+// the current memberships do not find them all, so every table is matched by
+// user alone, each through an index that leads with the user (MUL-10631).
+// cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
 func (q *Queries) DeletePersonalDataByUser(ctx context.Context, cancelledByID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deletePersonalDataByUser, cancelledByID)
 	return err

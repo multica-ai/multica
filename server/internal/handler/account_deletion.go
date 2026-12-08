@@ -66,7 +66,8 @@ type AccountDeletionWorkspaceResponse struct {
 
 type AccountDeletionBlockerResponse struct {
 	// sole_owner: the account is the only owner of a workspace that has other
-	// members. billing_payer: the account pays for a workspace subscription.
+	// members. billing_payer: the account pays for a workspace subscription
+	// that still renews (Multica Cloud decides; one set to cancel does not).
 	// subscription_active: a workspace deleted with the account has a
 	// subscription that renews. billing_check_failed: a billing check could
 	// not run; retry later.

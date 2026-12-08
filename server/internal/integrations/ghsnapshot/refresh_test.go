@@ -80,6 +80,19 @@ func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
 	}
 }
 
+func TestChecksWatchSweepUsesConfiguredReplica(t *testing.T) {
+	primaryDB := &queryCountingDB{}
+	replicaDB := &queryCountingDB{}
+	primaryQueries := db.New(primaryDB)
+	m := NewManager(nil, primaryQueries, nil, nil)
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
+
+	m.sweepChecksWatched(context.Background())
+	if primaryDB.queries != 0 || replicaDB.queries != 1 {
+		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
+	}
+}
+
 // TestManagerDisabledNoOps is the clean-degradation guarantee (acceptance
 // criterion 4): with no App key the manager touches nothing.
 func TestManagerDisabledNoOps(t *testing.T) {

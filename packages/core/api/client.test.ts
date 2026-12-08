@@ -1969,6 +1969,40 @@ describe("ApiClient", () => {
       });
     });
 
+    it("reassignTask posts agent_id and rejects malformed payloads", async () => {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          cancelled_task: {
+            ...taskResponse,
+            status: "cancelled",
+            reassigned_to_task_id: "task-2",
+            reassigned_to_agent_id: "agent-2",
+          },
+          task: { ...taskResponse, id: "task-2", agent_id: "agent-2", status: "queued" },
+          coalesced: false,
+          assignee_updated: true,
+        }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      ).mockResolvedValueOnce(
+        new Response(JSON.stringify({ unexpected: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      const ok = await client.reassignTask("task-1", "agent-2");
+      expect(fetchMock.mock.calls[0]).toMatchObject([
+        "https://api.example.test/api/tasks/task-1/reassign",
+        { method: "POST", body: JSON.stringify({ agent_id: "agent-2" }) },
+      ]);
+      expect(ok.assignee_updated).toBe(true);
+      expect(ok.task.id).toBe("task-2");
+      expect(ok.cancelled_task.reassigned_to_agent_id).toBe("agent-2");
+
+      await expect(client.reassignTask("task-1", "agent-2")).rejects.toThrow("Invalid task reassignment response");
+    });
+
     it("parses task attribution when the backend enriches it", async () => {
       vi.stubGlobal(
         "fetch",

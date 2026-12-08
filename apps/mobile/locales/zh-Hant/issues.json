@@ -42,9 +42,7 @@
     "assignee": "負責人",
     "project": "專案",
     "label": "標籤",
-    "clear": "清除篩選",
-    "apply": "應用",
-    "due_date": "截止日期"
+    "clear": "清除篩選"
   },
   "list": {
     "empty": "沒有符合篩選條件的任務",
@@ -73,7 +71,6 @@
     "title": "新建任務",
     "title_placeholder": "任務標題",
     "create": "建立任務",
-    "creating": "建立中…",
     "description_placeholder": "描述…（輸入 @ 提及）"
   },
   "edit": {
@@ -116,8 +113,7 @@
     "squad_handoff_round": "第 {{round}} 輪",
     "squad_handoff_reason_round_limit": "已來回 {{limit}} 輪",
     "squad_handoff_reason_daily_limit": "今日交接已達上限",
-    "squad_handoff_reason_run_failed": "執行失敗",
-    "commented": "發表了評論"
+    "squad_handoff_reason_run_failed": "執行失敗"
   },
   "errors": {
     "create_failed": "建立任務失敗",

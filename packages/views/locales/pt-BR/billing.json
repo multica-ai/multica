@@ -207,6 +207,7 @@
       "seats_after": "Assentos após a compra",
       "charge_today": "Cobrança estimada hoje",
       "next_invoice": "Próxima renovação estimada",
+      "renewal_note": "A renovação cobra apenas os assentos ocupados por membros e convites pendentes naquele momento; assentos sem uso não são renovados.",
       "tax_notice": "O Stripe determina os impostos, os créditos e os detalhes finais da fatura. Os assentos ficam disponíveis depois que o Stripe confirma a atualização da assinatura.",
       "confirm_one": "Adicionar {{count}} assento",
       "confirm_other": "Adicionar {{count}} assentos",

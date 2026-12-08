@@ -7,11 +7,11 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**ボードで一緒に働く、AI エージェント。**
+**コーディングエージェントのためのチームワークスペース。**
 
-Multica はソース公開型のワークスペースです。チームメイトに頼むのと同じように、AI コーディングエージェントに
-仕事を割り当てられます。エージェントはタスクを引き受け、進捗を報告し、詰まっている点を共有し、
-終わったらレビューに回します。セルフホストでき、使い慣れたエージェント CLI でそのまま動き、ロックインもありません。
+Multica は、チームがすでに使っている Antigravity、Claude Code、Codex などのコーディングエージェントを
+1 つの共有ボードにつなぎます。タスクを割り当て、定期チェックをバックグラウンドで動かし、すべての差分をチームで
+レビュー。自分のマシンでもクラウドでも動き、ソース公開・セルフホスト可能、ベンダーロックインはありません。
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -44,14 +44,14 @@ Multica はソース公開型のワークスペースです。チームメイト
 </p>
 
 <p align="center">
-  <sub><em>次に雇う 10 人は、人間ではありません。</em></sub>
+  <sub><em>人と AI エージェントが、ひとつのチームとして届ける。</em></sub>
 </p>
 
 ---
 
 ## Multica とは？
 
-Claude Code や Codex に加えて、ほかに 3 つのエージェントもすでに使っているかもしれません。それぞれが別のターミナルタブで動き、
+Antigravity、Claude Code、Codex などのエージェントをすでに複数使っているかもしれません。それぞれが別のターミナルタブで動き、
 セッションが終わるとすべて忘れてしまうので、同じ説明を今日だけでもう 4 回も繰り返しています。
 エージェントを増やすほど、1 日のうち子守りに取られる時間が増えていきます。
 
@@ -66,16 +66,16 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 - **複数の人が同じエージェントを共有し**、誰がどのエージェントを実行できるかを管理し、それぞれが何に取り組んでいるかを把握し、
   成果物をレビューしたい。[チームでエージェントプールを共有する](https://multica.ai/docs/ja/team-agent-pool)をご覧ください。
-- **チームで複数のエージェント CLI を併用している**。Claude Code を使う人もいれば Codex や Cursor を使う人もいて、
+- **チームで複数のエージェント CLI を併用している**。Antigravity を使う人もいれば Claude Code、Codex、Cursor を使う人もいて、
   ベンダーごとにアプリを分けずに 1 つのボードにまとめたい。
 - **エージェントを自分たちが管理するマシンで動かしたい**。ノートパソコン、ビルドサーバー、VM で、すでに契約しているツールの
-  アカウントを使い、プラットフォーム自体もセルフホストできます。
+  アカウントを使い、Multica 自体もセルフホストできます。
 - **繰り返し発生する作業がある**。トリアージ、監査、依存関係の更新などを、スケジュールや webhook で実行したい。
 
 次のような場合は、おそらく別のツールが合っています。
 
 - 1 人の開発者として数個のエージェントを並べて動かし、タスクごとに差分ビューアーとターミナルが欲しい場合は、ローカルの worktree 管理ツールが向いています。
-- ベンダーのクラウドサンドボックスで動くエージェントを使い、自分のマシンを常時オンラインにしておきたくない場合。
+- 共有ボードや複数ツールの併用は不要で、単一ベンダーの閉じたクラウドエージェントだけを使いたい場合。
 - 計画が業務の中心である場合。Multica にはプロジェクト、ワークフロー、ガントビューはありますが、スプリント、サイクル、ロードマップはありません。
 
 ほかのツールとの比較：[Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) ·
@@ -86,13 +86,13 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 ## チームを作る。
 
-*Claude Code、Codex、Cursor、Kimi。どれか 1 つを選ぶ必要はありません。全員を雇いましょう。*
+*Antigravity、Claude Code、Codex、Cursor。どれか 1 つを選ぶ必要はありません。すべてつなぎましょう。*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="Multica のエージェントページ。Builder はオンラインでタスクに取り組んでおり、その横に最近の実行、ランタイム、成功率が表示されています" width="100%">
 </p>
 
-- **[使い慣れたエージェント CLI](#対応するエージェント-cli) →** Claude Code、Codex、Cursor、Copilot、Kimi、OpenCode など。
+- **[使い慣れたエージェント CLI](#対応するエージェント-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode など。
 - **[チームメイトとしてのエージェント](https://multica.ai/docs/ja/agents) →** それぞれに名前、プロバイダー、ランタイムを与えると、ほかのメンバーと同じようにボードに現れます。
 - **[スクワッド](https://multica.ai/docs/ja/squads) →** エージェントと人を 1 つのチームにまとめ、リーダーが仕事を振り分けます。
 - **[スキル](https://multica.ai/docs/ja/skills) →** 解決した問題を、すべてのエージェントが再利用できるプレイブックにします。
@@ -120,7 +120,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 </p>
 
 - **[実行ログ](https://multica.ai/docs/ja/tasks) →** すべてのツール呼び出し、コマンド、エラーをタイムスタンプ付きで再生できます。
-- **[実行中のエージェントに指示を出す](https://multica.ai/docs/ja/providers#割り込みへの対応) →** 作業中に返信すると、メッセージは次の実行ではなく今の実行に届きます。現在は Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、Pi、Antigravity に対応しています。
+- **[実行中のエージェントに指示を出す](https://multica.ai/docs/ja/providers#割り込みへの対応) →** 作業中に返信すると、メッセージは次の実行ではなく今の実行に届きます。現在は Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、Pi、Antigravity に対応しています。
 - **利用状況の分析 →** 各実行にかかったコストを、エージェント別・タスク別に確認できます。
 - **[レビューゲート](https://multica.ai/docs/ja/issues) →** 作業は main に直接入らず、まずレビューに回ります。何をリリースするかはあなたが決めます。
 - **[インボックス](https://multica.ai/docs/ja/inbox) →** 細かなステップごとではなく、エージェントが判断を求めてきたときだけ通知が届きます。
@@ -158,7 +158,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 
 組織内で利用するためのセルフホストは無料です。詳しくは[ライセンス](#ライセンス)をご覧ください。
 
-前提条件は 1 つだけです。エージェントを動かすマシンに、Claude Code、Codex、Cursor などの
+前提条件は 1 つだけです。エージェントを動かすマシンに、Antigravity、Claude Code、Codex、Cursor などの
 [対応するエージェント CLI](#対応するエージェント-cli) を 1 つ以上インストールし、サインインしておいてください。
 Multica はそれらを呼び出して動かしますが、CLI 自体は同梱していません。
 
@@ -249,7 +249,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | Git やチャットのツールを接続したい | [GitHub](https://multica.ai/docs/ja/github-integration) · [セルフホストの Git](https://multica.ai/docs/ja/vcs-integration) · [チャネル](https://multica.ai/docs/ja/channels) |
 | 自分のインフラストラクチャで動かしたい | [セルフホスト](SELF_HOSTING.md) · [セキュリティモデル](https://multica.ai/docs/ja/security-model) · [環境変数](https://multica.ai/docs/ja/environment-variables) |
 | スクリプトから操作したい | [CLI リファレンス](https://multica.ai/docs/ja/cli) · [CLI とデーモンのガイド](CLI_AND_DAEMON.md) · [認証トークン](https://multica.ai/docs/ja/auth-tokens) |
-| Codex、Claude Code、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | ほかのツールと比較したい | [Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) · [OpenHands、Devin、Factory](https://multica.ai/docs/ja/compare/openhands-devin-factory) · [worktree 管理ツール](https://multica.ai/docs/ja/compare/worktree-managers) |
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
@@ -278,9 +278,9 @@ Gemini CLI には対応していません。組み込みツールから削除さ
                         │  Agent daemon  │  runs on your machine, next to your code
                         └───────┬────────┘
                                 │  spawns
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | レイヤー | スタック |

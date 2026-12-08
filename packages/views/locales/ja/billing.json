@@ -204,6 +204,7 @@
       "seats_after": "購入後の席数",
       "charge_today": "本日の見積請求額",
       "next_invoice": "次回更新時の見積額",
+      "renewal_note": "更新時には、その時点でメンバーと保留中の招待が使っている席のみ請求されます。使われていない席は更新されません。",
       "tax_notice": "税金、クレジット、最終請求内容は Stripe が決定します。Stripe がサブスクリプション更新を確認後、新しい席を利用できます。",
       "confirm_other": "{{count}}席を追加",
       "pending_title": "席購入を処理中",

@@ -35,7 +35,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | 單個 API 程序的最大資料庫連線數 |
 | `DATABASE_MIN_CONNS` | `5` | 單個 API 程序保留的最小連線數 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 每個搜尋計劃運算元的 PostgreSQL `work_mem` 上限（MB）；設為 `1`–`64` 可調低，設為 `0` 則沿用資料庫/會話預設值 |
-| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，業務仍需在程式碼中顯式選擇最終一致讀取 |
+| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，已啟用最終一致讀取的查詢路徑（任務列表/搜尋/評論/阻塞關係、收件匣讀取、AI 代理/執行紀錄與工作狀態、聊天會話列表及部分背景掃描）會路由到從庫，其餘讀取保持走主庫 |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | 單個 API 程序的最大從庫連線數 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | 單個 API 程序保留的最小從庫連線數 |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 容器啟動過程中，migration 與 API 共享的暫時性資料庫故障重試時長；設為 `0` 時每個階段只嘗試一次 |
@@ -382,7 +382,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 </Accordion>
 </Accordions>
 
-QwenPaw 和 MiniMax Code 沒有模型變數，因為 Multica 不會向它們傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
+QwenPaw 沒有模型變數，因為 Multica 不會向它傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
 
 全機預設引數 `MULTICA_<字首>_ARGS` 目前支援 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid 和 QwenPaw 七款工具，對應變數是 `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS` 和 `MULTICA_QWENPAW_ARGS`。例如：
 
@@ -458,8 +458,6 @@ multica config show
 | `ANALYTICS_DISABLED` | `false` | 設為 `true` 關閉 PostHog 上報 |
 | `POSTHOG_API_KEY` | 空 | 不設定時統計上報關閉；接入自己的 PostHog 專案時填寫 |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog 地址 |
-| `POSTHOG_PERSONAL_API_KEY` | 空 | 具 `person:write` 權限的 PostHog 個人 API key。與 `POSTHOG_PROJECT_ID` 一起設定後，刪除帳號時也會刪除該使用者在 PostHog 中的使用者記錄和事件 |
-| `POSTHOG_PROJECT_ID` | 空 | 上述刪除所在的 PostHog 專案 ID |
 | `METRICS_ADDR` | 空 | Prometheus metrics 監聽地址；空表示不啟動 |
 | `REALTIME_METRICS_TOKEN` | 空 | 保護 `/health/realtime` 的 bearer token |
 

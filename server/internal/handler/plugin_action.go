@@ -714,7 +714,12 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req publicapiv1.CreateCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, commentBodyMaxBytes)).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			publicapiv1.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "invalid_request", "request body too large; put long content in an attachment")
+			return
+		}
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
@@ -723,8 +728,8 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is required")
 		return
 	}
-	if len(content) > maxCommentContentBytes {
-		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is too long")
+	if err := fieldlimit.CheckCommentContent(content, ""); err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 

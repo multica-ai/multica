@@ -207,6 +207,7 @@
       "seats_after": "Seats after purchase",
       "charge_today": "Estimated charge today",
       "next_invoice": "Estimated next renewal",
+      "renewal_note": "The renewal bills only the seats members and pending invitations hold then; seats nobody holds are not renewed.",
       "tax_notice": "Stripe determines taxes, credits, and final invoice details. Seats become available after Stripe confirms the subscription update.",
       "confirm_one": "Add {{count}} seat",
       "confirm_other": "Add {{count}} seats",

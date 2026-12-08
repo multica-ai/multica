@@ -22,6 +22,24 @@ const IssueDescriptionMaxBytes = 4 * IssueDescriptionMaxChars
 // that limit.
 const AutopilotPromptMaxChars = IssueDescriptionMaxChars
 
+// CommentContentMaxChars caps a comment body. It is the description limit and
+// also GitHub's comment limit, counted the same way.
+const CommentContentMaxChars = IssueDescriptionMaxChars
+
+// CommentContentMaxBytes is the most storage a comment within
+// CommentContentMaxChars can take: four bytes per code point.
+const CommentContentMaxBytes = 4 * CommentContentMaxChars
+
+// DocContentMaxChars caps a workspace doc's Markdown. It is the description
+// limit, counted the same way. Every change to a live doc is computed in the
+// collaboration service, which works through one change at a time, so this
+// also bounds how long one change can hold up every other live doc.
+const DocContentMaxChars = IssueDescriptionMaxChars
+
+// commentTruncatedMarker ends a system-written comment that was cut down to
+// CommentContentMaxChars.
+const commentTruncatedMarker = "\n\n… (truncated)"
+
 // TooLongError reports a field over its limit. Actual is 0 when the size of
 // the rejected value is not known, e.g. when an edit was refused before it
 // was applied.
@@ -51,6 +69,54 @@ func CheckIssueDescription(next, current string) error {
 // whose API field is also named description.
 func CheckAutopilotPrompt(next, current string) error {
 	return checkGrandfathered("description", AutopilotPromptMaxChars, next, current)
+}
+
+// CheckCommentContent is CheckIssueDescription for a comment body. Pass "" as
+// current for a new comment.
+func CheckCommentContent(next, current string) error {
+	return checkGrandfathered("content", CommentContentMaxChars, next, current)
+}
+
+// CheckDocContent is CheckIssueDescription for a doc's content. Pass "" as
+// current for a new doc.
+func CheckDocContent(next, current string) error {
+	return checkGrandfathered("content", DocContentMaxChars, next, current)
+}
+
+// DocContentOverLimit reports whether stored doc content is longer than
+// DocContentMaxChars, which only a doc saved before the limit can be. Such a
+// doc is edited without the collaboration service: its writes go straight to
+// the database.
+func DocContentOverLimit(content string) bool {
+	return len(content) > DocContentMaxChars && utf8.RuneCountInString(content) > DocContentMaxChars
+}
+
+// DocEditMaxBytes bounds the text find-and-replace edits may build from a
+// doc's current content before the result is measured: the most UTF-8 any
+// content that could still be saved over it takes, four bytes for each
+// character allowed. A doc from before the limit may be longer than
+// DocContentMaxChars and keep its length in wider characters.
+func DocEditMaxBytes(current string) int {
+	return 4 * max(DocContentMaxChars, utf8.RuneCountInString(current))
+}
+
+// TruncateCommentContent cuts a comment the system writes on its own, such as
+// an agent's reported error, down to CommentContentMaxChars and marks the cut.
+// Those comments are notices nobody can resubmit, so they are shortened rather
+// than refused.
+func TruncateCommentContent(content string) string {
+	if len(content) <= CommentContentMaxChars || utf8.RuneCountInString(content) <= CommentContentMaxChars {
+		return content
+	}
+	keep := CommentContentMaxChars - utf8.RuneCountInString(commentTruncatedMarker)
+	n := 0
+	for i := range content {
+		if n == keep {
+			return content[:i] + commentTruncatedMarker
+		}
+		n++
+	}
+	return content
 }
 
 func checkGrandfathered(field string, max int, next, current string) error {

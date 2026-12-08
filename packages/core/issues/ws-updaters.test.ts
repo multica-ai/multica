@@ -20,6 +20,7 @@ import {
   patchIssueReactions,
   removeReactionFromList,
 } from "./ws-updaters";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { issueKeys } from "./queries";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
 import { labelKeys } from "../labels/queries";
@@ -1305,20 +1306,22 @@ describe("sidebar issue lists", () => {
 
   const invalidated = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
 
-  it("refetches the issue's own lists and views, leaving other projects alone", () => {
+  it("refetches the issue's own lists and views, leaving other projects alone", async () => {
     onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, title: "Renamed", revision: 2 });
+    await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(ownKey)).toBe(true);
     expect(invalidated(viewKey)).toBe(true);
     expect(invalidated(builtinKey)).toBe(true);
     expect(invalidated(otherKey)).toBe(false);
   });
 
-  it("refetches the project an issue moves into", () => {
+  it("refetches the project an issue moves into", async () => {
     onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, project_id: "project-9", revision: 2 }, { projectChanged: true });
+    await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(otherKey)).toBe(true);
   });
 
-  it("refetches No project when an issue leaves its project", () => {
+  it("refetches No project when an issue leaves its project", async () => {
     const noProjectKey = issueKeys.sidebar(
       WS_ID,
       NO_PROJECT_SIDEBAR_SOURCE,
@@ -1327,15 +1330,18 @@ describe("sidebar issue lists", () => {
     );
     qc.setQueryData(noProjectKey, { issues: [], total: 0 });
     onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, project_id: null, revision: 2 }, { projectChanged: true });
+    await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(noProjectKey)).toBe(true);
   });
 
-  it("refetches every list when an issue is created or deleted", () => {
+  it("refetches every list when an issue is created or deleted", async () => {
     onIssueCreated(qc, WS_ID, otherIssue);
+    await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(otherKey)).toBe(true);
 
     qc.setQueryData(otherKey, { issues: [], total: 0 });
     onIssueDeleted(qc, WS_ID, ISSUE_ID);
+    await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(otherKey)).toBe(true);
   });
 });

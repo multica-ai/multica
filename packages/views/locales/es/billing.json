@@ -207,6 +207,7 @@
       "seats_after": "Puestos tras la compra",
       "charge_today": "Cobro estimado hoy",
       "next_invoice": "Próxima renovación estimada",
+      "renewal_note": "La renovación factura solo los puestos que ocupen entonces los miembros y las invitaciones pendientes; los puestos sin ocupar no se renuevan.",
       "tax_notice": "Stripe determina los impuestos, créditos y detalles finales de la factura. Los puestos quedan disponibles después de que Stripe confirme la actualización de la suscripción.",
       "confirm_one": "Añadir {{count}} puesto",
       "confirm_other": "Añadir {{count}} puestos",
