@@ -903,6 +903,60 @@ func TestNotification_TaskFailed(t *testing.T) {
 	}
 }
 
+// TestNotification_TaskFailed_RetryPendingSkipped verifies that an intermediate
+// failed attempt with retry_pending=true does not create a task_failed inbox
+// notification while the platform is automatically retrying the run.
+func TestNotification_TaskFailed_RetryPendingSkipped(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, issueID)
+		cleanupTestIssue(t, issueID)
+	})
+
+	agentID := "00000000-0000-0000-0000-aaaaaaaaaaaa"
+	addTestSubscriber(t, issueID, "member", testUserID, "creator")
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventTaskFailed,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "system",
+		ActorID:     "",
+		Payload: map[string]any{
+			"task_id":       "00000000-0000-0000-0000-bbbbbbbbbbbb",
+			"agent_id":      agentID,
+			"issue_id":      issueID,
+			"status":        "failed",
+			"retry_pending": true,
+		},
+	})
+
+	if items := inboxItemsForRecipient(t, queries, testUserID); len(items) != 0 {
+		t.Fatalf("expected 0 inbox items while retry_pending=true, got %d", len(items))
+	}
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventTaskFailed,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "system",
+		ActorID:     "",
+		Payload: map[string]any{
+			"task_id":       "00000000-0000-0000-0000-bbbbbbbbbbbc",
+			"agent_id":      agentID,
+			"issue_id":      issueID,
+			"status":        "failed",
+			"retry_pending": false,
+		},
+	})
+
+	items := inboxItemsForRecipient(t, queries, testUserID)
+	if len(items) != 1 || items[0].Type != "task_failed" {
+		t.Fatalf("expected 1 task_failed inbox item once terminal, got %d", len(items))
+	}
+}
+
 // TestNotification_PriorityChanged verifies that all subscribers except the actor
 // receive a "priority_changed" notification when an issue priority changes.
 func TestNotification_PriorityChanged(t *testing.T) {

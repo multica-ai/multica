@@ -1289,10 +1289,16 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		deliverSquadResult(ctx, queries, bus, e)
 	})
 
-	// task:failed — notify all subscribers except the agent
+	// task:failed — notify all subscribers except the agent.
+	// A failed attempt with an automatic retry pending is not terminal: the
+	// retry child will report the eventual outcome (matching issue_unread and
+	// external channel outbounds).
 	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
 		if !ok {
+			return
+		}
+		if retryPending, _ := payload["retry_pending"].(bool); retryPending {
 			return
 		}
 		agentID, _ := payload["agent_id"].(string)
