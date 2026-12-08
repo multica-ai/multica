@@ -499,10 +499,25 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const toggleReaction = useCallback(
     async (commentId: string, emoji: string) => {
       if (!userId) return;
-      const latestTimeline =
-        qcRef.current.getQueryData<TLCache>(issueKeys.timeline(issueId)) ??
-        timelineRef.current;
-      const entry = latestTimeline.find((e) => e.id === commentId);
+      const client = qcRef.current;
+      let entry: { reactions?: Reaction[] } | undefined = client
+        .getQueryData<TLCache>(issueKeys.timeline(issueId))
+        ?.find((e) => e.id === commentId);
+      if (!entry && typeof client.getQueriesData === "function") {
+        const threadCaches = client.getQueriesData<Comment[]>({
+          queryKey: [...issueKeys.timeline(issueId), "thread"],
+        });
+        for (const [, comments] of threadCaches) {
+          const match = comments?.find((c) => c.id === commentId);
+          if (match) {
+            entry = match;
+            break;
+          }
+        }
+      }
+      if (!entry) {
+        entry = timelineRef.current.find((e) => e.id === commentId);
+      }
       const existing: Reaction | undefined = (entry?.reactions ?? []).find(
         (r) =>
           r.emoji === emoji &&
