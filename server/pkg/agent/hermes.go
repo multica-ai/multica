@@ -622,11 +622,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}
 	supplements.client = c
 
-	request := func(ctx context.Context, method string, params any) (json.RawMessage, error) {
-		return requestHermesTurn(ctx, transportCtx, c, method, params, func() {
+	requestAndNotifySent := func(ctx context.Context, method string, params any, afterWrite func()) (json.RawMessage, error) {
+		return requestHermesTurn(ctx, transportCtx, c, method, params, afterWrite, func() {
 			_ = stdin.Close()
 			stopProcess()
 		})
+	}
+	request := func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		return requestAndNotifySent(ctx, method, params, nil)
 	}
 
 	// Start reading stdout in background.
@@ -929,7 +932,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		streamingCurrentTurn.Store(true)
 		// Steering opens only once the prompt is on the wire and closes as soon
 		// as it answers; see hermesSupplementSession.
-		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
+		_, err = requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice)},

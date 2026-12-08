@@ -11,9 +11,11 @@ const hermesPromptCancelGrace = 2 * time.Second
 // requestHermesTurn keeps the viewer transport alive long enough to cancel an
 // admitted prompt. Killing a Hermes viewer alone does not stop its persistent
 // owner. Other ACP backends keep their existing request/cancellation semantics.
+// afterWrite has the requestAndNotifySent contract: it runs once the complete
+// request frame is written, and may be nil.
 // stopTransport must close stdin (unblocking writers) and cancel the owned
 // process context; the caller still owns reaping and joining the pipe readers.
-func requestHermesTurn(ctx, transportCtx context.Context, c *hermesClient, method string, params any, stopTransport func()) (json.RawMessage, error) {
+func requestHermesTurn(ctx, transportCtx context.Context, c *hermesClient, method string, params any, afterWrite, stopTransport func()) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -24,7 +26,12 @@ func requestHermesTurn(ctx, transportCtx context.Context, c *hermesClient, metho
 	done := make(chan response, 1)
 	sent := make(chan struct{})
 	go func() {
-		result, err := c.requestAndNotifySent(transportCtx, method, params, func() { close(sent) })
+		result, err := c.requestAndNotifySent(transportCtx, method, params, func() {
+			if afterWrite != nil {
+				afterWrite()
+			}
+			close(sent)
+		})
 		done <- response{result, err}
 	}()
 	select {
@@ -76,7 +83,10 @@ func requestHermesTurn(ctx, transportCtx context.Context, c *hermesClient, metho
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		for _, pending := range c.pending {
-			if pending.method == "session/prompt" {
+			// A pending `/steer` command is not the primary turn: once the
+			// primary prompt has answered, the supplement session cancels a
+			// stray command itself.
+			if pending.method == "session/prompt" && !pending.command {
 				_, err := c.stdin.Write(append(data, '\n'))
 				written <- cancelWrite{err: err, active: true}
 				return
