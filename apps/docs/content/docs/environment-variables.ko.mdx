@@ -289,6 +289,8 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 출력과 도구 실행이 모두 없을 때의 무응답 상한. `0`이면 watchdog 전체가 비활성화됩니다 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG`와 동일 | 단일 도구 호출이 계속 무응답인 시간 상한. 모델보다 도구에 더 여유를 주고 싶을 때만 따로 설정하며, `0`이면 도구 실행 중에는 강제 종료하지 않습니다. Cursor의 백그라운드 셸은 실행한 프로세스가 종료될 때까지 실행 중으로 간주됩니다. 이 상한에 도달하면 데몬이 해당 프로세스를 정리하고, Cursor가 최종 결과를 내도록 새 watchdog 예산을 부여합니다. 프로세스 소유권이나 정리를 검증할 수 없으면 일반적인 실행 취소 정책이 적용됩니다 |
+| `MULTICA_AGENT_TASK_STEP_BUDGET` | `150` | 실행 1회의 도구 호출 상한. 4분의 3 지점에서 한 번만 마무리와 보고를 요청하고, 상한에 도달하면 실행을 중지하고 이슈에 하던 작업을 게시한 뒤 blocked로 종료합니다. `0`이면 비활성화 |
+| `MULTICA_AGENT_TASK_STALL_LIMIT` | `3` | 최근 8회 도구 호출 안에서 같은 호출이 같은 결과를 반환한 횟수가 이 값에 도달하면 맴돌기로 보고 중지합니다. `0`이면 이 검사를 끕니다 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 전용 무응답 기준값 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle과 tool 예산 중 큰 값. 데몬 watchdog이 꺼져 있으면 `10m` | Codex 의미 활동 없음 기준값. Codex 타이머는 도구가 실행 중인지 알 수 없습니다. `MULTICA_AGENT_IDLE_WATCHDOG`가 `0`이고 이 변수를 설정하지 않으면 Codex는 자체 기본값인 `10m`을 사용합니다. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |
