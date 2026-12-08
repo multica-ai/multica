@@ -125,6 +125,7 @@ export function BulkMemberProvisionDialog({
                 onChange={(event) => setInput(event.target.value)}
                 placeholder={t(($) => $.members.provision.email_placeholder)}
                 rows={8}
+                disabled={submitting}
               />
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span>{t(($) => $.members.provision.valid_count, { count: parsed.emails.length })}</span>
@@ -145,7 +146,9 @@ export function BulkMemberProvisionDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">{t(($) => $.members.provision.role_label)}</label>
+              <label htmlFor="bulk-member-role" className="text-sm font-medium">
+                {t(($) => $.members.provision.role_label)}
+              </label>
               <Select
                 items={(["member", "admin"] as const).map((value) => ({
                   value,
@@ -153,8 +156,9 @@ export function BulkMemberProvisionDialog({
                 }))}
                 value={role}
                 onValueChange={(value) => setRole(value as ProvisionableRole)}
+                disabled={submitting}
               >
-                <SelectTrigger>
+                <SelectTrigger id="bulk-member-role">
                   <SelectValue>{() => t(($) => $.members.roles[role].label)}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>

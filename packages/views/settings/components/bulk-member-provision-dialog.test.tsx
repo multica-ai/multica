@@ -76,6 +76,38 @@ describe("BulkMemberProvisionDialog", () => {
     expect(onCompleted).toHaveBeenCalledTimes(1);
   });
 
+  it("uses singular copy for a count of one", async () => {
+    mockProvisionMembers.mockResolvedValue({
+      summary: { total: 1, created: 1, added: 0, already_member: 0, duplicate: 0, invalid: 0, failed: 0 },
+      results: [{ email: "seed@example.test", role: "member", status: "created" }],
+    });
+    renderDialog();
+    await userEvent.type(screen.getByRole("textbox", { name: /email addresses/i }), "seed@example.test");
+    expect(screen.getByText("1 valid email")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /provision members/i }));
+    expect(await screen.findByText("1 member provisioned")).toBeInTheDocument();
+  });
+
+  it("locks the draft while a request is pending", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    mockProvisionMembers.mockReturnValue(new Promise((r) => { resolve = r; }));
+    renderDialog();
+    const textbox = screen.getByRole("textbox", { name: /email addresses/i });
+    await userEvent.type(textbox, "seed@example.test");
+    await userEvent.click(screen.getByRole("button", { name: /provision members/i }));
+
+    expect(textbox).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /role for this batch/i })).toBeDisabled();
+    resolve({ summary: { total: 0 }, results: [] });
+    await waitFor(() => expect(textbox).toBeEnabled());
+  });
+
+  it("labels the role selector", () => {
+    renderDialog();
+    expect(screen.getByRole("combobox", { name: /role for this batch/i })).toBeInTheDocument();
+  });
+
   it("blocks submission when the list contains invalid emails", async () => {
     renderDialog();
     await userEvent.type(
