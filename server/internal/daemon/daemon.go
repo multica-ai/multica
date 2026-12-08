@@ -5400,6 +5400,12 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 // auto-update poller (autoUpdateLoop) share the exact same execution body.
 func (d *Daemon) runUpdate(targetVersion string) (string, error) {
 	if cli.IsBrewInstall() {
+		if cli.IsPrereleaseVersion(targetVersion) {
+			// Homebrew only serves published releases, so a candidate build
+			// would silently install the tap's stable build instead of the
+			// requested one.
+			return "", fmt.Errorf("this CLI is managed by Homebrew and cannot install the candidate build %s; install it with the direct-download installer", targetVersion)
+		}
 		d.logger.Info("updating CLI via Homebrew...")
 		out, err := cli.UpdateViaBrew()
 		if err != nil {

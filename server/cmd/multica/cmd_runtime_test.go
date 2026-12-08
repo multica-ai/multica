@@ -431,3 +431,123 @@ func TestRuntimeUpdateWaitFailedJSONStillPrintsBody(t *testing.T) {
 		t.Fatalf("stdout = %#v, want the failed update object", got)
 	}
 }
+
+// newRuntimeUpdateChannelTestCmd builds the update command with a channel
+// flag, so a test can drive the channel resolution path.
+func newRuntimeUpdateChannelTestCmd(serverURL, channel, targetVersion string) *cobra.Command {
+	cmd := &cobra.Command{Use: "update"}
+	cmd.Flags().String("server-url", "", "")
+	cmd.Flags().String("workspace-id", "", "")
+	cmd.Flags().String("profile", "", "")
+	cmd.Flags().String("target-version", "", "")
+	cmd.Flags().String("channel", "", "")
+	cmd.Flags().String("output", "table", "")
+	cmd.Flags().Bool("wait", false, "")
+	_ = cmd.Flags().Set("server-url", serverURL)
+	_ = cmd.Flags().Set("workspace-id", "ws-1")
+	_ = cmd.Flags().Set("output", "table")
+	if channel != "" {
+		_ = cmd.Flags().Set("channel", channel)
+	}
+	if targetVersion != "" {
+		_ = cmd.Flags().Set("target-version", targetVersion)
+	}
+	return cmd
+}
+
+// candidateReleaseStub serves the release list the candidate channel reads.
+func candidateReleaseStub(t *testing.T, tag string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/multica-ai/multica/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"tag_name": "v1.3.0"},
+			{"tag_name": tag, "prerelease": true},
+		})
+	}))
+}
+
+func TestRuntimeUpdateChannelCandidateSendsResolvedCandidateVersion(t *testing.T) {
+	isolateRuntimeUpdateTest(t)
+	releases := candidateReleaseStub(t, "v1.2.4-candidate.2")
+	defer releases.Close()
+	t.Setenv("MULTICA_RELEASE_API_BASE_URL", releases.URL)
+
+	var body map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/runtimes/rt-1/update" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "upd-1", "status": "pending"})
+	}))
+	defer api.Close()
+
+	out, err := captureRuntimeStdout(t, func() error {
+		return runRuntimeUpdate(newRuntimeUpdateChannelTestCmd(api.URL, "candidate", ""), []string{"rt-1"})
+	})
+	if err != nil {
+		t.Fatalf("runtime update: %v", err)
+	}
+	if body["target_version"] != "v1.2.4-candidate.2" {
+		t.Fatalf("target_version = %#v, want the resolved candidate tag", body["target_version"])
+	}
+	if !strings.Contains(out, "Update initiated") {
+		t.Fatalf("stdout = %q, want the existing initiation line", out)
+	}
+}
+
+func TestRuntimeUpdateExplicitVersionWinsOverChannel(t *testing.T) {
+	isolateRuntimeUpdateTest(t)
+	releases := candidateReleaseStub(t, "v1.2.4-candidate.2")
+	defer releases.Close()
+	t.Setenv("MULTICA_RELEASE_API_BASE_URL", releases.URL)
+
+	var body map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "upd-1", "status": "pending"})
+	}))
+	defer api.Close()
+
+	_, err := captureRuntimeStdout(t, func() error {
+		return runRuntimeUpdate(newRuntimeUpdateChannelTestCmd(api.URL, "candidate", "9.9.9"), []string{"rt-1"})
+	})
+	if err != nil {
+		t.Fatalf("runtime update: %v", err)
+	}
+	if body["target_version"] != "9.9.9" {
+		t.Fatalf("target_version = %#v, want the requested version", body["target_version"])
+	}
+}
+
+func TestRuntimeUpdateRequiresTargetVersionOrChannel(t *testing.T) {
+	isolateRuntimeUpdateTest(t)
+
+	err := runRuntimeUpdate(newRuntimeUpdateChannelTestCmd("http://127.0.0.1:1", "", ""), []string{"rt-1"})
+	if err == nil {
+		t.Fatal("update without a version or channel returned no error")
+	}
+	if !strings.Contains(err.Error(), "--target-version is required") {
+		t.Fatalf("error = %q, want the missing-target refusal", err.Error())
+	}
+}
+
+func TestRuntimeUpdateRejectsUnknownChannel(t *testing.T) {
+	isolateRuntimeUpdateTest(t)
+
+	err := runRuntimeUpdate(newRuntimeUpdateChannelTestCmd("http://127.0.0.1:1", "nightly", ""), []string{"rt-1"})
+	if err == nil {
+		t.Fatal("update with an unknown channel returned no error")
+	}
+	if !strings.Contains(err.Error(), "unknown release channel") {
+		t.Fatalf("error = %q, want the unknown-channel refusal", err.Error())
+	}
+}
