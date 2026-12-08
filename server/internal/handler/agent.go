@@ -1248,6 +1248,14 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := requestUserID(r)
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "agents:" + workspaceID + ":" + userID + ":" + r.URL.RawQuery
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 
 	var agents []db.Agent
 	var err error
@@ -1305,7 +1313,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	// the same exposure rules as custom_env used to. custom_env itself is
 	// never serialized on agent resources anymore (MUL-2600); see the
 	// AgentResponse comment.
-	ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(workspaceID))
+	ws, err := h.getWorkspaceCached(r.Context(), parseUUID(workspaceID))
 	if err != nil {
 		slog.Warn("GetWorkspace failed for redact check", "workspace_id", workspaceID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -1368,7 +1376,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, resp)
 	}
 
-	writeJSON(w, http.StatusOK, visible)
+	h.writeJSONAndCache(w, cacheKey, visible)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -3657,6 +3665,14 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "snapshot:" + workspaceID + ":" + requestUserID(r)
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 
 	// Stays on primary: the rows carry each agent's latest run output, which a
 	// lagging replica could still return after an admin purged that run's log,
@@ -3695,5 +3711,5 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 
-	writeJSON(w, http.StatusOK, resp)
+	h.writeJSONAndCache(w, cacheKey, resp)
 }

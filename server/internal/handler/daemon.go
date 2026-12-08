@@ -2315,7 +2315,33 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// route to this handler and the WebSocket claim RPC replays through it, so
 	// an unattributed read here would make the busiest reader in the system
 	// look idle next to once-per-shutdown deregisters.
-	foundByID, err := h.getAgentRuntimes(r.Context(), obsmetrics.RuntimeLookupSourceDaemonAPI, ids)
+	var foundByID map[string]db.AgentRuntime
+	var err error
+	if h.HotCaches != nil {
+		foundByID = make(map[string]db.AgentRuntime, len(ids))
+		missing := make([]pgtype.UUID, 0)
+		for _, id := range ids {
+			idStr := uuidToString(id)
+			if rt, ok := h.HotCaches.RuntimeByID.Get(idStr); ok {
+				foundByID[idStr] = rt
+			} else {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			fetched, fetchErr := h.getAgentRuntimes(r.Context(), obsmetrics.RuntimeLookupSourceDaemonAPI, missing)
+			if fetchErr != nil {
+				err = fetchErr
+			} else {
+				for k, v := range fetched {
+					foundByID[k] = v
+					h.HotCaches.RuntimeByID.Set(k, v)
+				}
+			}
+		}
+	} else {
+		foundByID, err = h.getAgentRuntimes(r.Context(), obsmetrics.RuntimeLookupSourceDaemonAPI, ids)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load runtimes")
 		return
@@ -2374,6 +2400,27 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		forceRecheck = append(forceRecheck, ruid)
+	}
+
+	// Fast-path: when all authorized runtimes are cached as having no queued or
+	// due deferred tasks (invalidated immediately on any task:* event), answer
+	// empty with zero PostgreSQL queries instead of running 4 unconditional queries.
+	if len(forceRecheck) == 0 && req.HeldTaskIDs == nil && h.HotCaches != nil {
+		allIdle := true
+		for _, id := range authorized {
+			if _, ok := h.HotCaches.NoDeferredForRuntime.Get(uuidToString(id)); !ok {
+				allIdle = false
+				break
+			}
+		}
+		if allIdle {
+			resp := map[string]any{"tasks": []any{}}
+			if requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
+				resp["claim_poll_hint_supported"] = true
+			}
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
 	}
 
 	var recovery *service.UndeliveredClaimRecovery
@@ -2507,7 +2554,15 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			response["claim_poll_hint_supported"] = true
 			if nextDeferred.Valid {
 				response["next_deferred_task_after_ms"] = claimPollHintDelay(time.Now(), nextDeferred.Time).Milliseconds()
+			} else if len(out) == 0 && h.HotCaches != nil {
+				for _, id := range authorized {
+					h.HotCaches.NoDeferredForRuntime.Set(uuidToString(id), true)
+				}
 			}
+		}
+	} else if len(out) == 0 && h.HotCaches != nil {
+		for _, id := range authorized {
+			h.HotCaches.NoDeferredForRuntime.Set(uuidToString(id), true)
 		}
 	}
 	if len(out) != len(claimed) {
@@ -5408,6 +5463,8 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
+	h.flushTaskTranscript(r.Context(), taskID)
+
 	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
@@ -6043,6 +6100,15 @@ func (h *Handler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Fast-path: serve non-terminal live task status from memory without hitting PG
+	// on every 5s in-flight poll (invalidated immediately on cancel/fail/complete).
+	if h.Transcripts != nil {
+		if status, hit := h.Transcripts.GetTaskStatus(taskID); hit && (status == "running" || status == "dispatched") {
+			writeJSON(w, http.StatusOK, map[string]string{"status": status})
+			return
+		}
+	}
+
 	// This endpoint is polled by every in-flight daemon task. Load only the
 	// status and the owning agent's workspace instead of the full task plus its
 	// optional issue / chat / autopilot source chain.
@@ -6078,6 +6144,9 @@ func (h *Handler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.Transcripts != nil && (task.Status == "running" || task.Status == "dispatched") {
+		h.Transcripts.SetTaskStatus(taskID, task.Status, 15*time.Second)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": task.Status})
 }
 
@@ -6182,6 +6251,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Messages) == 0 {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
+	if h.Transcripts != nil {
+		h.reportTaskMessagesOffloaded(w, r, taskID, req)
 		return
 	}
 
@@ -7124,19 +7198,41 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	taskID := chi.URLParam(r, "taskId")
 	taskUUID := task.ID
 
-	var (
-		messages []db.TaskMessage
-		queryErr error
-	)
+	var sinceSeq int32
 	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
-		sinceSeq, parseErr := strconv.Atoi(sinceStr)
+		parsed, parseErr := strconv.Atoi(sinceStr)
 		if parseErr != nil {
 			writeError(w, http.StatusBadRequest, "invalid since parameter")
 			return
 		}
+		sinceSeq = int32(parsed)
+	}
+
+	if offloaded, hit, offErr := h.listTaskMessagesOffloaded(r.Context(), task, taskID, sinceSeq); hit && offErr == nil {
+		audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+		if err != nil && !isNotFound(err) {
+			writeError(w, http.StatusInternalServerError, "failed to list task messages")
+			return
+		}
+		reader := ""
+		if audience.restricted {
+			reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+		}
+		for i := range offloaded {
+			offloaded[i] = audience.payloadFor(reader, offloaded[i])
+		}
+		writeJSON(w, http.StatusOK, offloaded)
+		return
+	}
+
+	var (
+		messages []db.TaskMessage
+		queryErr error
+	)
+	if r.URL.Query().Get("since") != "" {
 		messages, queryErr = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
 			TaskID: taskUUID,
-			Seq:    int32(sinceSeq),
+			Seq:    sinceSeq,
 		})
 	} else {
 		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)

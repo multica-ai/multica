@@ -47,10 +47,10 @@ describe("agentListOptions", () => {
 
     expect(
       queryState([{ runtime_availability: "online" } as Agent]),
-    ).toBe(30_000);
+    ).toBe(120_000);
     expect(
       queryState([{ runtime_availability: "unstable" } as Agent]),
-    ).toBe(30_000);
+    ).toBe(120_000);
     expect(
       queryState([{ runtime_availability: "offline" } as Agent]),
     ).toBe(false);

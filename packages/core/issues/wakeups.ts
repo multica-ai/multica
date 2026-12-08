@@ -176,7 +176,7 @@ export function workspaceWakeupsOptions(
     queryKey: ["workspace-wakeups", workspaceId, filters],
     queryFn: () => api.listWorkspaceWakeups(filters),
     enabled: !!workspaceId,
-    refetchInterval: 10_000,
+    refetchInterval: 60_000,
   });
 }
 
@@ -194,7 +194,7 @@ export function workspaceWakeupsInfiniteOptions(
       return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined;
     },
     enabled: !!workspaceId,
-    refetchInterval: 10_000,
+    refetchInterval: 60_000,
   });
 }
 

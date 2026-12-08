@@ -106,19 +106,46 @@ func (h *Handler) ListIssueStatuses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Self-heal: a workspace created by a pod that predates this feature has no
-	// catalog rows. Seeding on read keeps the endpoint correct during a rolling
-	// deploy without a second backfill pass. Idempotent, so this is a no-op
-	// once the rows exist.
-	if err := issuestatus.Ensure(r.Context(), h.Queries, wsUUID); err != nil {
-		slog.Warn("failed to ensure issue status catalog", append(logger.RequestAttrs(r), "error", err)...)
-	}
-
 	includeArchived := strings.EqualFold(r.URL.Query().Get("include_archived"), "true")
-	entries, err := h.Queries.ListIssueStatusEntries(r.Context(), db.ListIssueStatusEntriesParams{
-		WorkspaceID:     wsUUID,
-		IncludeArchived: includeArchived,
-	})
+	cacheKey := workspaceID + ":0"
+	if includeArchived {
+		cacheKey = workspaceID + ":1"
+	}
+	var entries []db.IssueStatus
+	var err error
+	if h.HotCaches != nil {
+		if cached, ok := h.HotCaches.IssueStatuses.Get(cacheKey); ok {
+			entries = cached
+		}
+	}
+	if entries == nil {
+		entries, err = h.Queries.ListIssueStatusEntries(r.Context(), db.ListIssueStatusEntriesParams{
+			WorkspaceID:     wsUUID,
+			IncludeArchived: includeArchived,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list issue statuses")
+			return
+		}
+		// Only run the 7-row INSERT ... ON CONFLICT DO NOTHING self-heal when the
+		// catalog is actually empty, avoiding a primary DB write on every read.
+		if len(entries) == 0 {
+			if ensureErr := issuestatus.Ensure(r.Context(), h.Queries, wsUUID); ensureErr != nil {
+				slog.Warn("failed to ensure issue status catalog", append(logger.RequestAttrs(r), "error", ensureErr)...)
+			}
+			entries, err = h.Queries.ListIssueStatusEntries(r.Context(), db.ListIssueStatusEntriesParams{
+				WorkspaceID:     wsUUID,
+				IncludeArchived: includeArchived,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to list issue statuses")
+				return
+			}
+		}
+		if h.HotCaches != nil && len(entries) > 0 {
+			h.HotCaches.IssueStatuses.Set(cacheKey, entries)
+		}
+	}
 	if err != nil {
 		slog.Warn("ListIssueStatuses failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list issue statuses")

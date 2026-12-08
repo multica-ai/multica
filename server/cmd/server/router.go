@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attachmentpreview"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/cache"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -51,12 +52,14 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	composiosdk "github.com/multica-ai/multica/server/pkg/composio"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
@@ -1594,10 +1597,35 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// constructors return nil when rdb is nil — every consumer handles that
 	// as "no cache, always hit DB".
 	patCache := auth.NewPATCache(rdb)
+	if patCache == nil {
+		patCache = auth.NewLocalPATCache()
+	}
 	daemonTokenCache := auth.NewDaemonTokenCache(rdb)
+	if daemonTokenCache == nil {
+		daemonTokenCache = auth.NewLocalDaemonTokenCache()
+	}
 	h.PATCache = patCache
 	h.DaemonTokenCache = daemonTokenCache
 	h.MembershipCache = auth.NewMembershipCache(rdb)
+
+	// Event-invalidated L1 metadata & response caches + offloaded live transcript store.
+	hotCaches := cache.NewHotCaches()
+	h.HotCaches = hotCaches
+	middleware.SetHotCaches(hotCaches)
+	h.Transcripts = transcript.NewStore()
+	bus.SubscribeAll(func(e events.Event) {
+		hotCaches.InvalidateForEvent(e.Type, e.WorkspaceID)
+		if e.TaskID != "" && (e.Type == protocol.EventTaskCompleted || e.Type == protocol.EventTaskFailed || e.Type == protocol.EventTaskCancelled) {
+			h.Transcripts.InvalidateTask(e.TaskID)
+		}
+		if e.Type == protocol.EventMemberRemoved && e.WorkspaceID != "" {
+			if m, ok := e.Payload.(map[string]any); ok {
+				if uid, ok := m["user_id"].(string); ok && uid != "" {
+					hub.EvictMembership(e.WorkspaceID, uid)
+				}
+			}
+		}
+	})
 
 	// Empty-claim cache: lets the daemon poll path skip a Postgres
 	// scan when a recent check confirmed the runtime had no queued
@@ -1627,6 +1655,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(opts.HTTPMetrics.Middleware)
 	}
 	r.Use(chimw.Recoverer)
+	r.Use(middleware.Compress)
 	r.Use(h.PluginSurfaceHostBoundary)
 	r.Use(middleware.ContentSecurityPolicy)
 
@@ -1662,6 +1691,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// env var is unset the handler only serves loopback callers so local
 	// dev keeps working without exposing the metrics on a public listener.
 	r.Get("/health/realtime", realtimeMetricsHandler(os.Getenv("REALTIME_METRICS_TOKEN")))
+	r.Get("/health/db-stats", dbStatsHandler(os.Getenv("REALTIME_METRICS_TOKEN")))
 
 	// WebSocket
 	mc := &membershipChecker{queries: queries}
@@ -1914,6 +1944,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/me", h.GetMe)
+		r.Get("/api/bootstrap", h.GetBootstrap)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
@@ -2343,6 +2374,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
+			r.Get("/api/sync/delta", h.GetSyncDelta)
 
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.

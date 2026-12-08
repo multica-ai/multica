@@ -28,6 +28,9 @@ func (r membershipWriteRequest) finish(member bool) {
 }
 
 func (h *Hub) authorizeWrites(identity MembershipIdentity) bool {
+	if h.isMembershipCached(identity) {
+		return true
+	}
 	h.writeMembershipOnce.Do(func() { go h.runMembershipChecks() })
 	ctx, cancel := context.WithTimeout(context.Background(), membershipLookupTimeout+time.Second)
 	defer cancel()
@@ -145,6 +148,12 @@ func (h *Hub) checkWriteMembership(requests []membershipWriteRequest) {
 		slog.Warn("ws batch membership lookup failed", "identities", len(identities), "error", err)
 	}
 	for _, request := range live {
-		request.finish(err == nil && members[request.identity])
+		ok := err == nil && members[request.identity]
+		if ok {
+			h.cacheMembership(request.identity)
+		} else if err == nil {
+			h.EvictMembership(request.identity.WorkspaceID, request.identity.UserID)
+		}
+		request.finish(ok)
 	}
 }

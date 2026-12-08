@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -1486,6 +1487,15 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" && r.URL.Query().Get("open_only") != "true" {
+		cacheKey = "issues:" + workspaceID + ":" + requestUserID(r) + ":" + r.URL.RawQuery
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
+
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
@@ -1942,14 +1952,18 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+	descCol := "NULL::text AS description"
+	if strings.EqualFold(r.URL.Query().Get("include_description"), "true") {
+		descCol = "i.description"
+	}
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, descCol, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -1989,7 +2003,7 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	h.writeJSONAndCache(w, cacheKey, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
 		"issues":             resp,
 		"total":              total,
@@ -2674,6 +2688,15 @@ ORDER BY
 func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	id := chi.URLParam(r, "id")
+	wsID := h.resolveWorkspaceID(r)
+	cacheKey := ""
+	if h.HotCaches != nil && wsID != "" && r.Header.Get("X-Actor-Source") == "" && r.URL.Query().Get("flush") != "true" {
+		cacheKey = "issues:" + wsID + ":" + requestUserID(r) + ":detail:" + strings.ToLower(id)
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 	issue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
 		return
@@ -2687,45 +2710,79 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
-	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := h.labelsByIssue(r.Context(), issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
+
+	// Fetch independent issue detail enrichments in parallel.
+	var (
+		wg               sync.WaitGroup
+		detailLabels     []LabelResponse
+		blocking         []IssueBlockerResponse
+		blockingErr      error
+		reactions        []db.IssueReaction
+		reactionsErr     error
+		attachments      []db.Attachment
+		attachmentsErr   error
+		sourceContext    *sourceContextDetailResponse
+		sourceContextErr error
+	)
+	ctx := r.Context()
+	wg.Add(6)
+	go func() {
+		defer wg.Done()
+		h.fillStatusCategory(ctx, issue.WorkspaceID, hidden, &resp)
+	}()
+	go func() {
+		defer wg.Done()
+		detailLabels = h.labelsByIssue(ctx, issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
+	}()
+	go func() {
+		defer wg.Done()
+		blocking, blockingErr = h.issueDependents(ctx, issue, prefix, hidden)
+	}()
+	go func() {
+		defer wg.Done()
+		reactions, reactionsErr = h.Queries.ListIssueReactions(ctx, issue.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		attachments, attachmentsErr = h.Queries.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{
+			IssueID:     issue.ID,
+			WorkspaceID: issue.WorkspaceID,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		sourceContext, sourceContextErr = h.issueSourceContextDetail(ctx, issue, hidden)
+	}()
+	wg.Wait()
+
 	if detailLabels == nil {
 		detailLabels = []LabelResponse{}
 	}
 	resp.Labels = &detailLabels
 
-	blocking, err := h.issueDependents(r.Context(), issue, prefix, hidden)
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, blockingErr) {
 		return
 	}
-	if err != nil {
-		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+	if blockingErr != nil {
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", blockingErr)...)
 	} else {
 		resp.Blocking = &blocking
 	}
 
-	// Fetch issue reactions.
-	reactions, err := h.Queries.ListIssueReactions(r.Context(), issue.ID)
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, reactionsErr) {
 		return
 	}
-	if err == nil && len(reactions) > 0 {
+	if reactionsErr == nil && len(reactions) > 0 {
 		resp.Reactions = make([]IssueReactionResponse, len(reactions))
 		for i, rx := range reactions {
 			resp.Reactions[i] = issueReactionToResponse(rx)
 		}
 	}
 
-	// Fetch issue-level attachments.
-	attachments, err := h.Queries.ListAttachmentsByIssue(r.Context(), db.ListAttachmentsByIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, attachmentsErr) {
 		return
 	}
-	if err == nil && len(attachments) > 0 {
+	if attachmentsErr == nil && len(attachments) > 0 {
 		mode := attachmentURLModeFromRequest(r)
 		resp.Attachments = make([]AttachmentResponse, len(attachments))
 		for i, a := range attachments {
@@ -2733,16 +2790,13 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if sourceContext, err := h.issueSourceContextDetail(r.Context(), issue, hidden); err == nil {
+	if sourceContextErr == nil {
 		resp.SourceContext = sourceContext
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		if writeQueryCancellation(w, r, err) {
+	} else if !errors.Is(sourceContextErr, pgx.ErrNoRows) {
+		if writeQueryCancellation(w, r, sourceContextErr) {
 			return
 		}
-		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-		// The frozen context is part of the issue's execution contract, not an
-		// optional decoration. Returning a successful detail response without it
-		// would let agents run with silently incomplete instructions.
+		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", sourceContextErr)...)
 		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
 		return
 	}
@@ -2750,7 +2804,7 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	h.writeJSONAndCache(w, cacheKey, resp)
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {

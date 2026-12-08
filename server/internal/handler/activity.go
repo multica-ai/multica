@@ -158,6 +158,15 @@ type timelinePaginatedResponse struct {
 // budget; a thread that cannot be completed is omitted as one unit (MUL-5492).
 func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	wsID := h.resolveWorkspaceID(r)
+	cacheKey := ""
+	if h.HotCaches != nil && wsID != "" && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "timeline:" + wsID + ":" + requestUserID(r) + ":" + id + ":" + r.URL.RawQuery
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 	issue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
 		return
@@ -269,11 +278,11 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		writeJSON(w, http.StatusOK, resp)
+		h.writeJSONAndCache(w, cacheKey, resp)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, entries)
+	h.writeJSONAndCache(w, cacheKey, entries)
 }
 
 // mergeTimeline merges comments and activities and returns them sorted by

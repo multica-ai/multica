@@ -9,9 +9,18 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/cache"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+var globalHotCaches *cache.HotCaches
+
+// SetHotCaches attaches the shared event-invalidated metadata cache to
+// workspace/membership middleware. Nil keeps uncached DB lookups (default for tests).
+func SetHotCaches(c *cache.HotCaches) {
+	globalHotCaches = c
+}
 
 // Context keys for workspace-scoped request data.
 type contextKey int
@@ -130,18 +139,36 @@ func resolveWorkspaceUUID(queries *db.Queries) workspaceResolver {
 		}
 		// Slug path (preferred — frontend sends this after the URL refactor)
 		if slug := r.URL.Query().Get("workspace_slug"); slug != "" {
+			if globalHotCaches != nil {
+				if ws, ok := globalHotCaches.WorkspaceBySlug.Get(slug); ok {
+					return util.UUIDToString(ws.ID), nil
+				}
+			}
 			ws, err := queries.GetWorkspaceBySlug(r.Context(), slug)
 			if err != nil {
 				return "", errWorkspaceNotFound
 			}
-			return util.UUIDToString(ws.ID), nil
+			idStr := util.UUIDToString(ws.ID)
+			if globalHotCaches != nil {
+				globalHotCaches.CacheWorkspace(ws, idStr)
+			}
+			return idStr, nil
 		}
 		if slug := r.Header.Get("X-Workspace-Slug"); slug != "" {
+			if globalHotCaches != nil {
+				if ws, ok := globalHotCaches.WorkspaceBySlug.Get(slug); ok {
+					return util.UUIDToString(ws.ID), nil
+				}
+			}
 			ws, err := queries.GetWorkspaceBySlug(r.Context(), slug)
 			if err != nil {
 				return "", errWorkspaceNotFound
 			}
-			return util.UUIDToString(ws.ID), nil
+			idStr := util.UUIDToString(ws.ID)
+			if globalHotCaches != nil {
+				globalHotCaches.CacheWorkspace(ws, idStr)
+			}
+			return idStr, nil
 		}
 		// UUID fallback (CLI, daemon, legacy clients)
 		if id := r.URL.Query().Get("workspace_id"); id != "" {
@@ -240,13 +267,25 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusBadRequest, "invalid workspace_id")
 				return
 			}
-			member, err := queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-				UserID:      userUUID,
-				WorkspaceID: wsUUID,
-			})
-			if err != nil {
-				writeError(w, http.StatusNotFound, "workspace not found")
-				return
+			var member db.Member
+			cacheKey := cache.WorkspaceUserKey{WorkspaceID: workspaceID, UserID: userID}
+			if globalHotCaches != nil {
+				if cached, ok := globalHotCaches.Member.Get(cacheKey); ok {
+					member = cached
+				}
+			}
+			if !member.ID.Valid {
+				member, err = queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+					UserID:      userUUID,
+					WorkspaceID: wsUUID,
+				})
+				if err != nil {
+					writeError(w, http.StatusNotFound, "workspace not found")
+					return
+				}
+				if globalHotCaches != nil {
+					globalHotCaches.Member.Set(cacheKey, member)
+				}
 			}
 			ownRole := member.Role
 			member, err = CapMachineRole(r.Context(), queries, member)

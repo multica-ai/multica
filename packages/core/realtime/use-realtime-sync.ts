@@ -9,6 +9,8 @@ import { useEffect, useRef } from "react";
 import { forgetLocalSearchIndex } from "../search-index/instance";
 import { focusManager, useQueryClient, type InfiniteData, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
+import { getApi } from "../api";
+import { getWorkspaceSyncCursor, reconcileWorkspaceDelta } from "../sync-engine/idb-cache";
 import {
   holdSyncCauses,
   registerRealtimeSyncTarget,
@@ -1138,15 +1140,10 @@ export function useRealtimeSync(
       task: () => {
         const wsId = getCurrentWsId();
         if (!wsId) return;
-        // 30d activity series shares the same lifecycle signal — any task
-        // completion / failure shifts the histogram. (Dispatch alone
-        // doesn't change a completed_at-anchored series, but invalidating
-        // here keeps the WS-handler shape uniform; the resulting refetch
-        // is cheap.) Both the list (trailing 7d slice) and the detail
-        // panel read off this single cache.
-        qc.invalidateQueries({ queryKey: agentActivityKeys.last30d(wsId) });
-        // 30-day run count likewise increments per task lifecycle event.
-        qc.invalidateQueries({ queryKey: agentRunCountsKeys.last30d(wsId) });
+        // Mark 30d analytics stale without forcing background refetches across
+        // every open tab; mounted analytics views reconcile on next focus/mount.
+        qc.invalidateQueries({ queryKey: agentActivityKeys.last30d(wsId), refetchType: "none" });
+        qc.invalidateQueries({ queryKey: agentRunCountsKeys.last30d(wsId), refetchType: "none" });
         // Per-agent task list (Activity tab "Recent work"). Prefix match
         // catches every agent's list — the per-agent detail key sits
         // under agentTasks/<wsId>/<agentId>.
@@ -2254,13 +2251,26 @@ export function useRealtimeSync(
     };
   }, [client, qc, authStore, onToast]);
 
-  // Reconnect -> refetch all data to recover missed events
+  // Reconnect -> reconcile via 1 lightweight delta call when cursor exists,
+  // falling back to full invalidation synchronously when no cursor is stored.
   useEffect(() => {
     if (!client) return;
 
     const unsub = client.onReconnect(async () => {
-      logger.info("reconnected, refetching all data");
+      const wsId = getCurrentWsId();
       try {
+        if (wsId && getWorkspaceSyncCursor(wsId)) {
+          const ok = await reconcileWorkspaceDelta(
+            qc,
+            (cursor) => getApi().getSyncDelta(cursor),
+            wsId,
+          );
+          if (ok) {
+            logger.info("reconnected, reconciled via delta sync");
+            return;
+          }
+        }
+        logger.info("reconnected, refetching all data");
         invalidateWorkspaceScopedQueries(qc);
       } catch (e) {
         logger.error("reconnect refetch failed", e);
@@ -2270,9 +2280,8 @@ export function useRealtimeSync(
     return unsub;
   }, [client, qc]);
 
-  // New WSClient instance (workspace switch) -> invalidate workspace-scoped
-  // queries to recover events missed while the previous instance was torn down.
-  // Skips the initial assignment to avoid a redundant refetch on first mount.
+  // New WSClient instance (workspace switch) -> reconcile via delta sync when
+  // returning to a warm workspace, instead of blowing away 38 query families.
   const wsInstanceRef = useRef<WSClient | null>(null);
   useEffect(() => {
     if (!client) return;
@@ -2284,6 +2293,20 @@ export function useRealtimeSync(
     if (wsInstanceRef.current === client) return;
     wsInstanceRef.current = client;
 
+    const wsId = getCurrentWsId();
+    if (wsId && getWorkspaceSyncCursor(wsId)) {
+      void reconcileWorkspaceDelta(
+        qc,
+        (cursor) => getApi().getSyncDelta(cursor),
+        wsId,
+      ).then((ok) => {
+        if (!ok) {
+          logger.info("new WSClient instance detected, invalidating workspace queries");
+          invalidateWorkspaceScopedQueries(qc);
+        }
+      });
+      return;
+    }
     logger.info("new WSClient instance detected, invalidating workspace queries");
     invalidateWorkspaceScopedQueries(qc);
   }, [client, qc]);

@@ -432,6 +432,7 @@ func main() {
 
 	bus := events.New()
 	hub := realtime.NewHub()
+	hub.SetMembershipCacheTTL(60 * time.Second)
 	go hub.Run()
 	daemonHub := daemonws.NewHub()
 	var daemonWakeup interface {

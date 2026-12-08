@@ -291,6 +291,14 @@ func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	cacheKey := ""
+	if h.HotCaches != nil && r.Header.Get("X-Actor-Source") == "" {
+		cacheKey = "projects:" + workspaceID + ":" + requestUserID(r) + ":" + r.URL.RawQuery
+		if cached, ok := h.HotCaches.ResponseJSON.Get(cacheKey); ok {
+			writeRawJSON(w, cached)
+			return
+		}
+	}
 	// Archived projects are opt-in so agents resolving a project by name only
 	// see the ones that still accept work.
 	projects, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{
@@ -343,7 +351,7 @@ func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 	sortProjectResponses(resp, query.sort, query.desc)
 	total := len(resp)
 	page := query.page(resp)
-	writeJSON(w, http.StatusOK, map[string]any{
+	h.writeJSONAndCache(w, cacheKey, map[string]any{
 		"projects": page,
 		"total":    total,
 		"has_more": query.offset+len(page) < total,
