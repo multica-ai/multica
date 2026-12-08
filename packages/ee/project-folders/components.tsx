@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Folder, FolderMinus, FolderPlus, Pencil, Plus, Trash2 } from "@multica/ui/icons";
+import { Check, Folder, FolderInput, FolderMinus, FolderPlus, Pencil, Plus, Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -27,30 +27,99 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
+import { folderDepths, folderSubtree, type SidebarFolder } from "@multica/core/projects/folder-tree";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import type { Project, WSEventType } from "@multica/core/types";
 import { PillButton } from "@multica/views/common/pill-button";
 import type { ProjectFoldersExtension } from "@multica/views/extensions";
 import { CollectionRowMenu } from "@multica/views/layout/collection-list";
-import { folderKeys, useCreateFolder, useDeleteFolder, useFileProject, useRenameFolder, type ProjectFolder } from "./data";
+import {
+  folderKeys,
+  useCreateFolder,
+  useDeleteFolder,
+  useFileProject,
+  useMoveFolder,
+  useRenameFolder,
+  type ProjectFolder,
+} from "./data";
 import { useFoldersT } from "./i18n";
 import { useFolderDialogStore, useProjectFoldersState } from "./state";
 
 const openDialog = useFolderDialogStore.getState().open;
 
-function AddMenuItems() {
+/** "New folder", or "New subfolder" in a folder's add menu. */
+function AddMenuItems({ parent }: { parent?: SidebarFolder }) {
   const t = useFoldersT();
   return (
-    <DropdownMenuItem onClick={() => openDialog({ kind: "create" })}>
+    <DropdownMenuItem onClick={() => openDialog({ kind: "create", parent })}>
       <FolderPlus className="size-3.5" />
-      {t("new_folder")}
+      {parent ? t("new_subfolder") : t("new_folder")}
     </DropdownMenuItem>
   );
 }
 
-function FolderMenu({ folder }: { folder: ProjectFolder }) {
+/** Indents a folder in a picker as deep as it sits in the sidebar. */
+function FolderOption({ folder, depth, checked }: { folder: SidebarFolder; depth: number; checked: boolean }) {
+  return (
+    <>
+      {depth > 0 && <span aria-hidden="true" className="shrink-0" style={{ width: depth * 12 }} />}
+      <Folder className="size-3.5" />
+      <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+      {checked && <Check className="size-3.5 shrink-0" />}
+    </>
+  );
+}
+
+function useFolderDepths(folders: readonly SidebarFolder[]) {
+  return useMemo(() => folderDepths(folders), [folders]);
+}
+
+/** "Move to folder" in a folder's menu: every folder outside it, the parent checked. */
+function MoveFolderItems({ folder }: { folder: SidebarFolder }) {
   const t = useFoldersT();
-  const { canFile } = useProjectFoldersState(useWorkspaceId());
+  const wsId = useWorkspaceId();
+  const { folders } = useProjectFoldersState(wsId);
+  const { mutate: moveFolder } = useMoveFolder(wsId);
+  const depths = useFolderDepths(folders);
+  const inside = useMemo(() => folderSubtree(folder.id, folders), [folder.id, folders]);
+  const targets = folders.filter((target) => !inside.has(target.id));
+  const current = depths.has(folder.parent_id ?? "") ? folder.parent_id : null;
+
+  const move = (parentId: string | null) => {
+    if (parentId !== current) moveFolder({ id: folder.id, parentId });
+  };
+
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <FolderInput className="size-3.5" />
+        <span className="flex-1">{t("move_to_folder")}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-72 w-auto min-w-48 max-w-64 overflow-y-auto">
+        {targets.map((target) => (
+          <DropdownMenuItem key={target.id} onClick={() => move(target.id)}>
+            <FolderOption folder={target} depth={depths.get(target.id) ?? 0} checked={target.id === current} />
+          </DropdownMenuItem>
+        ))}
+        {current && (
+          <>
+            {targets.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onClick={() => move(null)}>
+              <FolderMinus className="size-3.5" />
+              {t("move_to_top_level")}
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+function FolderMenu({ folder }: { folder: SidebarFolder }) {
+  const t = useFoldersT();
+  const { folders, canFile } = useProjectFoldersState(useWorkspaceId());
+  // Another folder to move into, or a parent to move out of.
+  const canMove = folders.length > 1 || folder.parent_id !== null;
   return (
     <CollectionRowMenu
       label={t("folder_actions", { name: folder.name })}
@@ -58,18 +127,18 @@ function FolderMenu({ folder }: { folder: ProjectFolder }) {
       triggerHidden
     >
       {canFile && (
-        <>
-          <DropdownMenuItem onClick={() => useModalStore.getState().open("create-project", { folderId: folder.id })}>
-            <Plus className="size-3.5" />
-            {t("new_project")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-        </>
+        <DropdownMenuItem onClick={() => useModalStore.getState().open("create-project", { folderId: folder.id })}>
+          <Plus className="size-3.5" />
+          {t("new_project")}
+        </DropdownMenuItem>
       )}
+      <AddMenuItems parent={folder} />
+      <DropdownMenuSeparator />
       <DropdownMenuItem onClick={() => openDialog({ kind: "rename", folder })}>
         <Pencil className="size-3.5" />
         {t("rename")}
       </DropdownMenuItem>
+      {canMove && <MoveFolderItems folder={folder} />}
       <DropdownMenuItem variant="destructive" onClick={() => openDialog({ kind: "delete", folder })}>
         <Trash2 className="size-3.5" />
         {t("delete")}
@@ -84,6 +153,7 @@ function ProjectMenuItems({ project }: { project: Project }) {
   const wsId = useWorkspaceId();
   const { folders, folderOf } = useProjectFoldersState(wsId);
   const { mutate: file } = useFileProject(wsId);
+  const depths = useFolderDepths(folders);
   const current = folderOf.get(project.id) ?? null;
 
   const move = (folder: ProjectFolder | null) => {
@@ -96,9 +166,7 @@ function ProjectMenuItems({ project }: { project: Project }) {
 
   let items: ReactNode = folders.map((folder) => (
     <DropdownMenuItem key={folder.id} onClick={() => move(folder)}>
-      <Folder className="size-3.5" />
-      <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-      {folder.id === current && <Check className="size-3.5 shrink-0" />}
+      <FolderOption folder={folder} depth={depths.get(folder.id) ?? 0} checked={folder.id === current} />
     </DropdownMenuItem>
   ));
   if (current) {
@@ -142,6 +210,7 @@ function CreateProjectField({
 }) {
   const t = useFoldersT();
   const { folders, canFile } = useProjectFoldersState(useWorkspaceId());
+  const depths = useFolderDepths(folders);
   if (folders.length === 0 || !canFile) return null;
   const current = folders.find((folder) => folder.id === value);
   return (
@@ -163,9 +232,7 @@ function CreateProjectField({
         <DropdownMenuSeparator />
         {folders.map((folder) => (
           <DropdownMenuItem key={folder.id} onClick={() => onChange(folder.id)}>
-            <Folder className="size-3.5" />
-            <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-            {folder.id === current?.id && <Check className="size-3.5 shrink-0" />}
+            <FolderOption folder={folder} depth={depths.get(folder.id) ?? 0} checked={folder.id === current?.id} />
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -174,15 +241,17 @@ function CreateProjectField({
 }
 
 /**
- * Creates a folder, or renames one. A create from a project's "Move to
- * folder" menu also files that project in the new folder.
+ * Creates a folder, in `parent` when given, or renames one. A create from a
+ * project's "Move to folder" menu also files that project in the new folder.
  */
 function FolderNameDialog({
   folder,
+  parent,
   fileProjectId,
   onClose,
 }: {
   folder?: ProjectFolder;
+  parent?: SidebarFolder;
   fileProjectId?: string;
   onClose: () => void;
 }) {
@@ -215,7 +284,7 @@ function FolderNameDialog({
       if (folder) {
         await renameFolder.mutateAsync({ id: folder.id, name: trimmed });
       } else {
-        const created = await createFolder.mutateAsync(trimmed);
+        const created = await createFolder.mutateAsync({ name: trimmed, parentId: parent?.id ?? null });
         if (fileProjectId) file({ projectId: fileProjectId, folderId: created.id });
         toast.success(t("toast_created"));
       }
@@ -240,7 +309,13 @@ function FolderNameDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{folder ? t("rename_title") : t("create_title")}</DialogTitle>
+          <DialogTitle>
+            {folder
+              ? t("rename_title")
+              : parent
+                ? t("create_subfolder_title", { name: parent.name })
+                : t("create_title")}
+          </DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(event) => {
@@ -356,7 +431,9 @@ function Host() {
       {REFRESH_EVENTS.map((event) => (
         <RefreshOn key={event} event={event} refresh={refresh} />
       ))}
-      {dialog?.kind === "create" && <FolderNameDialog fileProjectId={dialog.fileProjectId} onClose={close} />}
+      {dialog?.kind === "create" && (
+        <FolderNameDialog parent={dialog.parent} fileProjectId={dialog.fileProjectId} onClose={close} />
+      )}
       {dialog?.kind === "rename" && <FolderNameDialog folder={dialog.folder} onClose={close} />}
       {dialog?.kind === "delete" && <DeleteFolderDialog folder={dialog.folder} onClose={close} />}
     </>
