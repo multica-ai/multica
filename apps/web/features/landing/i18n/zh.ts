@@ -27,7 +27,7 @@ export function createZhDict(): LandingDict {
       {
         question: "可以商用吗？",
         answer:
-          "可以。在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
+          "可以。在你自己的组织内部使用 Multica 是免费的，包括用官方 Docker 镜像为整个团队自托管，目前镜像里的全部功能都包括在内。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
       },
       {
         question: "智能体能在后台持续处理长时间任务吗？",
@@ -150,6 +150,13 @@ export function createZhDict(): LandingDict {
           "署名：如果你只基于 Multica 的后端、守护进程或 CLI 构建产品、不使用 Multica 界面，需要保留版权和 NOTICE 信息，并在面向用户的文档中注明产品基于 Multica 构建，附上 [GitHub 仓库](https://github.com/multica-ai/multica)链接。",
           "Fork：公开发布 fork 的源代码不算托管服务，不需要商业授权。但任何用这个 fork 运营托管服务的人，都需要各自获得商业授权。",
           "商业授权和品牌豁免是两项独立的授权，获得其中一项不代表获得另一项。",
+        ],
+      },
+      {
+        heading: "官方镜像中的功能",
+        paragraphs: [
+          "官方 Docker 镜像和桌面端里有一部分功能（例如项目文件夹）的代码在 server/ee 和 packages/ee 目录下，这些文件有[单独的许可证](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE)。目前可以免费使用和修改，不需要 license key，条件和 Multica 其他部分一样：在组织内部自托管官方镜像（包括这些功能）免费，提供给组织外部使用需要商业授权。",
+          "以后的版本可能会要求这些功能使用 license key，只从那个版本开始生效；你已经在用的版本继续按它发布时附带的条款执行。",
         ],
       },
       {
