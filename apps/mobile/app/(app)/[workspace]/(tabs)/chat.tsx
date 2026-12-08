@@ -94,36 +94,16 @@ import { ChatTitleButton } from "@/components/chat/chat-title-button";
 import { ChatSessionActions } from "@/components/chat/chat-session-actions";
 import { ChatMessageList } from "@/components/chat/chat-message-list";
 import { ChatComposer } from "@/components/chat/chat-composer";
+import {
+  COMPOSER_FADE_HEIGHT,
+  ComposerFade,
+} from "@/components/composer/composer-fade";
 import { AgentPickerSheet } from "@/components/chat/agent-picker-sheet";
 import { NoAgentBanner } from "@/components/chat/no-agent-banner";
 import { OfflineBanner } from "@/components/chat/offline-banner";
 import { RuntimeRequiredBanner } from "@/components/chat/runtime-required-banner";
 import { useChatSelectStore } from "@/data/chat-select-store";
 import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
-
-/**
- * Height of the wash directly above the floating composer. Transcript rows
- * pass under it and dissolve into the page colour instead of ending on a hard
- * edge where the composer starts.
- */
-const COMPOSER_FADE_HEIGHT = 40;
-
-/**
- * Bottom wash behind the floating composer. Theme-token bands stacked from
- * almost clear at the top to solid `background` at the bottom, so transcript
- * rows dissolve before they reach the composer's gutters. Bands rather than a
- * gradient keep this free of a new native dependency.
- */
-function ComposerFade() {
-  const bands = [0.1, 0.24, 0.4, 0.58, 0.78, 1];
-  return (
-    <View pointerEvents="none" className="flex-1 justify-end">
-      {bands.map((opacity, index) => (
-        <View key={index} className="flex-1 bg-background" style={{ opacity }} />
-      ))}
-    </View>
-  );
-}
 
 export default function ChatTab() {
   const qc = useQueryClient();

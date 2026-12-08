@@ -131,9 +131,12 @@ top edge.
   pads its last row by that height plus the wash, which keeps the newest
   message fully scrollable above the glass.
 - `MessageComposer` takes `surface="floating"`, which drops the page-coloured
-  band behind the pill and the expanded card. Their own translucent token
-  surface, border and shadow are what make the composer read as a floating
-  layer; chat is the only caller that opts in.
+  band behind the pill and the expanded card. On iOS 26+ the pill and the
+  expanded card are the glass itself (`GlassView` fills the rounded shape
+  behind the content, with a white hairline rim); elsewhere they keep the
+  translucent `bg-card/95` token surface, border and shadow. Chat and the
+  issue detail composer share it, so a comment and a chat message look like
+  the same surface.
 - `ComposerFade` stacks `bg-background` bands (almost clear at the top to
   solid at the bottom) over the composer's height plus 40pt. It fades the
   transcript out before the composer's gutters without pulling in a gradient
@@ -141,7 +144,11 @@ top edge.
   through.
 - Keyboard: `KeyboardAvoidingView` keeps `behavior="padding"`, so the
   overlay rides up with the keyboard while the list shrinks with the same
-  container.
+  container. The issue detail also drops the home-indicator inset while the
+  keyboard is up, so the composer does not float above a gap.
+- Issue detail uses the same overlay: `TimelineList` owns the content box and
+  pads its last row by the measured composer height plus the wash, and both
+  `ChatMessageList` and `TimelineList` take a `bottomInset` prop for it.
 
 ## Localization
 

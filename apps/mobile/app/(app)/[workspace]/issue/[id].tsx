@@ -10,12 +10,16 @@
  * Stack.Screen with title "Issue". We override that here once the data
  * lands so the navigation bar shows `MUL-123` (Linear-style).
  */
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
+  Keyboard,
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   View,
 } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -28,6 +32,10 @@ import { IconButton } from "@/components/ui/icon-button";
 import { TimelineList } from "@/components/issue/timeline-list";
 import { AgentHeaderBadge } from "@/components/issue/agent-header-badge";
 import { InlineCommentComposer } from "@/components/issue/inline-comment-composer";
+import {
+  COMPOSER_FADE_HEIGHT,
+  ComposerFade,
+} from "@/components/composer/composer-fade";
 import {
   issueDetailOptions,
   issueKeys,
@@ -100,6 +108,25 @@ export default function IssueDetail() {
 
   const issue = detail.data;
   const deleteIssue = useDeleteIssue();
+  /** Measured height of the floating composer; the timeline pads by it. */
+  const [composerHeight, setComposerHeight] = useState(0);
+  // This screen has no tab bar under it, so the composer needs the home
+  // indicator inset — except while the keyboard is up, where KeyboardAvoidingView
+  // already lifts it by the keyboard height and an inset would leave a gap.
+  const insets = useSafeAreaInsets();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardWillShow", () =>
+      setKeyboardVisible(true),
+    );
+    const hide = Keyboard.addListener("keyboardWillHide", () =>
+      setKeyboardVisible(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const { data: pins } = useQuery(pinListOptions(wsId, userId));
   const isPinned =
@@ -222,18 +249,44 @@ export default function IssueDetail() {
           </Button>
         </View>
       ) : (
-        <View className="flex-1">
-          <TimelineList
-            issue={issue}
-            entries={timeline.data}
-            timelineLoading={timeline.isLoading}
-            refreshing={detail.isRefetching || timeline.isRefetching}
-            onRefresh={onRefresh}
-            highlightCommentId={highlight}
-            highlightNonce={h}
-          />
-          <InlineCommentComposer issueId={id} />
-        </View>
+        /* The composer floats over the timeline: the list owns the whole
+           content box (including the area under the composer) and pads its
+           last row by the measured composer height, so the timeline scrolls
+           behind the glass instead of stopping on a bottom bar. */
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          className="flex-1"
+        >
+          <View className="flex-1">
+            <TimelineList
+              issue={issue}
+              entries={timeline.data}
+              timelineLoading={timeline.isLoading}
+              refreshing={detail.isRefetching || timeline.isRefetching}
+              onRefresh={onRefresh}
+              highlightCommentId={highlight}
+              highlightNonce={h}
+              bottomInset={composerHeight + COMPOSER_FADE_HEIGHT}
+            />
+            <View
+              pointerEvents="none"
+              className="absolute inset-x-0 bottom-0"
+              style={{ height: composerHeight + COMPOSER_FADE_HEIGHT }}
+            >
+              <ComposerFade />
+            </View>
+            <View
+              className="absolute inset-x-0 bottom-0"
+              style={{ paddingBottom: keyboardVisible ? 0 : insets.bottom }}
+              onLayout={(event) => {
+                const next = Math.round(event.nativeEvent.layout.height);
+                if (next !== composerHeight) setComposerHeight(next);
+              }}
+            >
+              <InlineCommentComposer issueId={id} />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       )}
     </View>
   );

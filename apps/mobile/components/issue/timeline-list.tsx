@@ -56,6 +56,9 @@ interface Props {
    *  `highlightCommentId` but a fresh nonce, which re-triggers the
    *  scroll-and-flash effect (without this, identical props short-circuit). */
   highlightNonce?: string;
+  /** Extra bottom padding so the last timeline row can scroll clear of the
+   *  floating composer (issue detail measures it in `issue/[id].tsx`). */
+  bottomInset?: number;
 }
 
 /** How long the flash stays "claimed" before we let a new highlight take
@@ -83,6 +86,7 @@ export function TimelineList({
   onRefresh,
   highlightCommentId,
   highlightNonce,
+  bottomInset = 0,
 }: Props) {
   const { t } = useT("issues");
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
@@ -418,7 +422,7 @@ export function TimelineList({
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
-        contentContainerStyle={{ paddingBottom: 16 }}
+        contentContainerStyle={{ paddingBottom: 16 + bottomInset }}
       />
       </Pressable>
       {newCount > 0 ? (
