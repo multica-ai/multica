@@ -1,4 +1,4 @@
--- Validate the check migration 783 left behind.
+-- Validate the check migration 786 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -13,8 +13,9 @@
 -- 763_issue_origin_sharecrm_chat,
 -- 764_issue_origin_sharecrm_chat,
 -- 779_issue_origin_sharecrm_chat,
--- 781_issue_origin_sharecrm_chat, or
--- 782_issue_origin_sharecrm_chat)
+-- 781_issue_origin_sharecrm_chat,
+-- 782_issue_origin_sharecrm_chat, or
+-- 783_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -26,13 +27,14 @@
 -- 764_issue_origin_sharecrm_chat_validate,
 -- 765_issue_origin_sharecrm_chat_validate,
 -- 780_issue_origin_sharecrm_chat_validate,
--- 782_issue_origin_sharecrm_chat_validate, or
--- 783_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 783 did not invalidate it and this statement
+-- 782_issue_origin_sharecrm_chat_validate,
+-- 783_issue_origin_sharecrm_chat_validate, or
+-- 784_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 786 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 783 still NOT VALID (upstream 667/668 never
+-- A database that reaches 786 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 783's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 786's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -48,8 +50,9 @@
 -- 768_workspace_deletion_pending, 769_agent_task_first_dispatched_at,
 -- 770_task_token_user_idx through 778_chat_pinned_agent_user_idx,
 -- 779_comment_pinned_at, 780_comment_issue_pinned_idx,
--- 781_comment_pinned_at_validate, and 782_doc_position are
--- unrelated upstream files.
+-- 781_comment_pinned_at_validate, 782_doc_position,
+-- 783_project_folder_parent, 784_project_folder_parent_name_idx, and
+-- 785_project_folder_drop_workspace_name_idx are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;
