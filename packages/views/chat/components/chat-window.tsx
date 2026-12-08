@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
@@ -36,6 +37,7 @@ import { NoAgentBanner } from "./no-agent-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
+import { CollapsibleSlot } from "./collapsible-slot";
 import {
   pendingChatTasksOptions,
   chatKeys,
@@ -179,13 +181,15 @@ export function ChatWindow() {
   // instead. While the keyboard is up, pin the panel to the visual
   // viewport: bottom glued to its bottom edge (occludedBottom tracks any
   // pan), height/maxHeight bounded by the visible strip, so the composer
-  // rides the keyboard's top edge.
+  // rides the keyboard's top edge. Both are measured against the content
+  // card the panel is positioned in, which the app shell keeps inside the
+  // safe area.
   //
   // Every branch writes the SAME style keys with explicit values: motion.div
   // applies styles imperatively and never unsets a key that merely
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = useVisualViewportKeyboard(windowRef);
   const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",
@@ -234,6 +238,26 @@ export function ChatWindow() {
   const closeLabel = t(($) => $.window.close_tooltip);
   const sizeTransition =
     isDragging || reduceMotion ? { duration: 0 } : { type: "spring" as const, duration: 0.3, bounce: 0 };
+  const visibilityTransition = reduceMotion
+    ? { duration: 0 }
+    : isVisible
+      ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
+      : { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN };
+  const hiddenScale = isMobile || reduceMotion ? 1 : 0.96;
+  const hiddenY = reduceMotion ? 0 : 8;
+
+  const statusBanner = c.noAgent ? (
+    <NoAgentBanner />
+  ) : c.isAgentAccessRevoked ? (
+    <AgentAccessRevokedBanner agentName={activeAgent?.name} />
+  ) : c.isAgentArchived ? (
+    <ArchivedAgentBanner agentName={activeAgent?.name} />
+  ) : !c.isAgentRuntimeBound && activeAgent ? (
+    <RuntimeRequiredBanner agentId={activeAgent.id} agentName={activeAgent.name} />
+  ) : c.availability === "offline" || c.availability === "unstable" ? (
+    <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
+  ) : null;
+  const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
 
   return (
     <motion.div
@@ -243,15 +267,19 @@ export function ChatWindow() {
       aria-hidden={!isOpen}
       className={containerClass}
       style={containerStyle}
-      initial={{ opacity: 0, ...motionSize }}
+      initial={{ opacity: 0, scale: hiddenScale, y: hiddenY, ...motionSize }}
       animate={{
         opacity: isVisible ? 1 : 0,
+        scale: isVisible ? 1 : hiddenScale,
+        y: isVisible ? 0 : hiddenY,
         ...motionSize,
       }}
       transition={{
         width: sizeTransition,
         height: sizeTransition,
-        opacity: { duration: 0.15 },
+        opacity: visibilityTransition,
+        scale: visibilityTransition,
+        y: visibilityTransition,
       }}
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
@@ -352,6 +380,7 @@ export function ChatWindow() {
             pendingTaskLoading={c.pendingTaskLoading}
             availability={c.availability}
             onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
             quickActionsDisabled={
               !!pendingTaskId ||
               c.isSessionArchived ||
@@ -382,26 +411,17 @@ export function ChatWindow() {
        *  We key off `noAgent` (the resolved-empty state) rather than
        *  `!activeAgent`, so the loading window between mount and the
        *  first agent-list response stays banner-free. */}
-      {c.noAgent ? (
-        <NoAgentBanner />
-      ) : c.isAgentAccessRevoked ? (
-        <AgentAccessRevokedBanner agentName={activeAgent?.name} />
-      ) : c.isAgentArchived ? (
-        <ArchivedAgentBanner agentName={activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && activeAgent ? (
-        <RuntimeRequiredBanner
-          agentId={activeAgent.id}
-          agentName={activeAgent.name}
-        />
-      ) : (
-        <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
-      )}
+      <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
+        {statusBanner}
+      </CollapsibleSlot>
 
       <div className="px-4">
         <ChatAppRequests sessionId={activeSessionId} />
       </div>
 
-      <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+        <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
+      </CollapsibleSlot>
 
       <ChatQueue
         tasks={queuedTasks}
@@ -423,6 +443,8 @@ export function ChatWindow() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}

@@ -8,7 +8,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('workspace_id')::uuid::te
 -- name: ListDocFolders :many
 SELECT * FROM doc_folder
 WHERE workspace_id = $1
-ORDER BY lower(title), created_at;
+ORDER BY position ASC NULLS LAST, lower(title), created_at;
 
 -- name: GetDocFolder :one
 SELECT * FROM doc_folder
@@ -25,9 +25,28 @@ WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
 -- name: MoveDocFolder :one
-UPDATE doc_folder SET parent_id = sqlc.narg('parent_id'), updated_at = now()
+UPDATE doc_folder SET parent_id = sqlc.narg('parent_id'), position = NULL, updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
+
+-- name: BumpUnlistedDocFolderPositions :exec
+UPDATE doc_folder
+SET position = GREATEST(position, 0) + @pos_offset::double precision
+WHERE workspace_id = @workspace_id
+  AND parent_id IS NOT DISTINCT FROM sqlc.narg('parent_id')
+  AND position IS NOT NULL
+  AND NOT (id = ANY(@ids::uuid[]));
+
+-- name: ReorderDocFolders :execrows
+UPDATE doc_folder f
+SET parent_id = sqlc.narg('parent_id'),
+    position = u.pos,
+    updated_at = now()
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest(@ids::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE f.id = u.id AND f.workspace_id = @workspace_id;
 
 -- name: CountDocFolderChildren :one
 SELECT (
@@ -39,9 +58,9 @@ SELECT (
 DELETE FROM doc_folder WHERE id = $1 AND workspace_id = $2;
 
 -- name: ListDocs :many
-SELECT id, workspace_id, folder_id, title, revision, version_count,
+SELECT id, workspace_id, folder_id, title, position, revision, version_count,
 created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
-FROM doc WHERE workspace_id = $1 ORDER BY lower(title), created_at;
+FROM doc WHERE workspace_id = $1 ORDER BY position ASC NULLS LAST, lower(title), created_at;
 
 -- name: GetDoc :one
 SELECT * FROM doc
@@ -77,9 +96,28 @@ RETURNING *;
 -- name: MoveDoc :one
 -- A move is not an edit: revision and updated_at stay put so an open editor
 -- does not see a conflict and the doc does not jump in "recently edited".
-UPDATE doc SET folder_id = sqlc.narg('folder_id')
+UPDATE doc SET folder_id = sqlc.narg('folder_id'), position = NULL
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
+
+-- name: BumpUnlistedDocPositions :exec
+UPDATE doc
+SET position = GREATEST(position, 0) + @pos_offset::double precision
+WHERE workspace_id = @workspace_id
+  AND folder_id IS NOT DISTINCT FROM sqlc.narg('folder_id')
+  AND position IS NOT NULL
+  AND NOT (id = ANY(@ids::uuid[]));
+
+-- name: ReorderDocs :execrows
+-- Reordering or moving a doc is not a content edit: revision and updated_at stay put.
+UPDATE doc d
+SET folder_id = sqlc.narg('folder_id'),
+    position = u.pos
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest(@ids::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE d.id = u.id AND d.workspace_id = @workspace_id;
 
 -- name: DeleteDoc :exec
 WITH v AS (DELETE FROM doc_version WHERE doc_version.doc_id = @id AND doc_version.workspace_id = @workspace_id),
@@ -93,12 +131,17 @@ SELECT * FROM doc_version
 WHERE doc_id = $1 AND number = $2;
 
 -- name: ListDocVersions :many
+-- An edit an agent made while answering a discussion names that discussion
+-- (through the run that made it), so history can link back to it.
 SELECT
-    doc_id, workspace_id, number, title, author_type, author_id, message, action,
-    action_ref, task_id, issue_id, contributors, created_at, updated_at
-FROM doc_version
-WHERE doc_id = $1
-ORDER BY number DESC
+    v.doc_id, v.workspace_id, v.number, v.title, v.author_type, v.author_id, v.message, v.action,
+    v.action_ref, v.task_id, v.issue_id, v.contributors, v.created_at, v.updated_at,
+    c.id AS doc_thread_id, COALESCE(c.anchor_quote, '')::text AS doc_thread_quote
+FROM doc_version v
+LEFT JOIN agent_task_queue t ON t.id = v.task_id
+LEFT JOIN doc_comment c ON c.id = t.doc_thread_id AND c.doc_id = v.doc_id AND c.parent_id IS NULL
+WHERE v.doc_id = $1
+ORDER BY v.number DESC
 LIMIT $2;
 
 -- name: MergeDocEditIntoVersion :execrows
@@ -149,10 +192,10 @@ WHERE id = @id AND doc_id = @doc_id AND workspace_id = @workspace_id;
 -- name: CreateDocComment :one
 INSERT INTO doc_comment (
     id, workspace_id, doc_id, parent_id, author_type, author_id, content,
-    anchor_quote, anchor_prefix, anchor_suffix
+    anchor_quote, anchor_prefix, anchor_suffix, source_task_id
 ) VALUES (
     @id, @workspace_id, @doc_id, sqlc.narg('parent_id'), @author_type, @author_id, @content,
-    @anchor_quote, @anchor_prefix, @anchor_suffix
+    @anchor_quote, @anchor_prefix, @anchor_suffix, sqlc.narg('source_task_id')
 )
 RETURNING *;
 

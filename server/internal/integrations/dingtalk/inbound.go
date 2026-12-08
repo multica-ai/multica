@@ -32,11 +32,30 @@ type botCallbackData struct {
 	OriginalMsgId     string              `json:"originalMsgId"`
 	Msgtype           string              `json:"msgtype"`
 	IsInAtList        bool                `json:"isInAtList"`
-	Text              botCallbackText     `json:"text"`
+	// IsForwardMsg is set on a message the sender forwarded instead of wrote.
+	IsForwardMsg dingTalkFlag    `json:"isForwardMsg"`
+	Text         botCallbackText `json:"text"`
 	// Content is the msgtype-discriminated payload of non-text messages
-	// (picture / richText). Decoded lazily per msgtype; absent on over-quota
-	// callbacks (errorCode 20001 strips text/content entirely).
+	// (picture, richText, file, audio, video, chatRecord, interactiveCard).
+	// Decoded lazily per msgtype; absent on over-quota callbacks (errorCode
+	// 20001 strips text/content entirely).
 	Content json.RawMessage `json:"content"`
+}
+
+// dingTalkFlag decodes DingTalk's string flags. "1", "true", 1 and true are
+// set; anything else, including a value of another JSON type, is unset.
+type dingTalkFlag bool
+
+// UnmarshalJSON never returns an error: an unexpected value in an optional
+// flag must not reject the whole callback.
+func (f *dingTalkFlag) UnmarshalJSON(data []byte) error {
+	switch strings.TrimSpace(string(data)) {
+	case `"1"`, `"true"`, `1`, `true`:
+		*f = true
+	default:
+		*f = false
+	}
+	return nil
 }
 
 type botCallbackAtUser struct {
@@ -93,24 +112,27 @@ func (m *botCallbackRepliedMessage) UnmarshalJSON(data []byte) error {
 }
 
 type botCallbackRepliedContent struct {
-	Text                string          `json:"text"`
-	RichText            richTextItems   `json:"richText"`
-	CardContent         json.RawMessage `json:"cardContent"`
-	DownloadCode        string          `json:"downloadCode"`
-	PictureDownloadCode string          `json:"pictureDownloadCode"`
-	FileName            string          `json:"fileName"`
-	Recognition         string          `json:"recognition"`
+	Text         string          `json:"text"`
+	RichText     richTextItems   `json:"richText"`
+	CardContent  json.RawMessage `json:"cardContent"`
+	DownloadCode string          `json:"downloadCode"`
+	FileName     string          `json:"fileName"`
+	Recognition  string          `json:"recognition"`
+	// Title and Summary describe a quoted merged chat history.
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
 }
 
 func (content *botCallbackRepliedContent) UnmarshalJSON(data []byte) error {
 	type wireContent struct {
-		Text                json.RawMessage `json:"text"`
-		RichText            json.RawMessage `json:"richText"`
-		CardContent         json.RawMessage `json:"cardContent"`
-		DownloadCode        string          `json:"downloadCode"`
-		PictureDownloadCode string          `json:"pictureDownloadCode"`
-		FileName            string          `json:"fileName"`
-		Recognition         string          `json:"recognition"`
+		Text         json.RawMessage `json:"text"`
+		RichText     json.RawMessage `json:"richText"`
+		CardContent  json.RawMessage `json:"cardContent"`
+		DownloadCode string          `json:"downloadCode"`
+		FileName     string          `json:"fileName"`
+		Recognition  string          `json:"recognition"`
+		Title        json.RawMessage `json:"title"`
+		Summary      json.RawMessage `json:"summary"`
 	}
 	var wire wireContent
 	if err := json.Unmarshal(data, &wire); err != nil {
@@ -132,17 +154,19 @@ func (content *botCallbackRepliedContent) UnmarshalJSON(data []byte) error {
 		}
 	}
 	content.DownloadCode = wire.DownloadCode
-	content.PictureDownloadCode = wire.PictureDownloadCode
 	content.FileName = wire.FileName
 	content.Recognition = wire.Recognition
+	content.Title, content.Summary = "", ""
+	_ = json.Unmarshal(wire.Title, &content.Title)
+	_ = json.Unmarshal(wire.Summary, &content.Summary)
 	return nil
 }
 
-// pictureContent is the content shape of msgtype=picture. Real callbacks may
-// carry either download code; both resolve through messageFiles/download.
+// pictureContent is the content shape of msgtype=picture. Callbacks also carry
+// a pictureDownloadCode, which the messageFiles/download API does not accept;
+// only downloadCode is read.
 type pictureContent struct {
-	DownloadCode        string `json:"downloadCode"`
-	PictureDownloadCode string `json:"pictureDownloadCode"`
+	DownloadCode string `json:"downloadCode"`
 }
 
 // richTextContent is the content shape of msgtype=richText: an ORDERED array
@@ -156,10 +180,9 @@ type richTextContent struct {
 type richTextItems []richTextItem
 
 type richTextItem struct {
-	Text                string `json:"text"`
-	Type                string `json:"type"`
-	DownloadCode        string `json:"downloadCode"`
-	PictureDownloadCode string `json:"pictureDownloadCode"`
+	Text         string `json:"text"`
+	Type         string `json:"type"`
+	DownloadCode string `json:"downloadCode"`
 }
 
 // Only the string text and picture fields documented by DingTalk are read.
@@ -196,9 +219,13 @@ func (item *richTextItem) unmarshalJSON(data []byte, quoted bool) error {
 	}
 	item.Type = wire.Type
 	item.DownloadCode = wire.DownloadCode
-	item.PictureDownloadCode = wire.PictureDownloadCode
-	if quoted && (item.Type == "" || item.Type == "text") {
-		if (len(wire.Text) == 0 || string(wire.Text) == "null") && item.Type == "text" {
+	if item.Type == "" && wire.PictureDownloadCode != "" {
+		// pictureDownloadCode cannot be downloaded. It is read only to
+		// recognise the node as a picture, which then renders as unavailable.
+		item.Type = "picture"
+	}
+	if quoted && (wire.Type == "" || wire.Type == "text") {
+		if (len(wire.Text) == 0 || string(wire.Text) == "null") && wire.Type == "text" {
 			wire.Text = wire.Content
 		}
 		wire.Text = dingTalkQuotedRichTextScalar(wire.Text)
@@ -207,7 +234,7 @@ func (item *richTextItem) unmarshalJSON(data []byte, quoted bool) error {
 		if err := json.Unmarshal(wire.Text, &item.Text); err != nil {
 			item.Text = "[rich-text content unavailable]"
 		}
-	} else if item.Type != "picture" && item.DownloadCode == "" && item.PictureDownloadCode == "" {
+	} else if item.Type != "picture" && item.DownloadCode == "" {
 		item.Text = "[rich-text content unavailable]"
 	}
 	return nil
@@ -228,15 +255,6 @@ func dingTalkQuotedRichTextScalar(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-// refAlt orders a picture item's two download codes into (primary, fallback),
-// promoting the secondary code when the primary is missing.
-func refAlt(downloadCode, pictureDownloadCode string) (ref, alt string) {
-	if downloadCode != "" {
-		return downloadCode, pictureDownloadCode
-	}
-	return pictureDownloadCode, ""
-}
-
 // dingtalkRawEvent carries the DingTalk-specific fields the cross-platform
 // envelope does not. AppID is stamped by the receiving connection (it is the
 // installation's routing key) and read back only inside the resolvers.
@@ -252,30 +270,74 @@ type dingtalkRawEvent struct {
 
 type dingtalkMediaResource struct {
 	Ref string `json:"ref"`
-	Alt string `json:"alt,omitempty"`
-	// InlineIndex is the occurrence of the adapter-generated marker in the
-	// visible body, including identical user-authored text.
+	// InlineIndex is the occurrence of the resource's marker in the visible
+	// body, including identical user-authored text.
 	InlineIndex int `json:"inline_index,omitempty"`
+	// Kind is empty for images, which is also what events written before
+	// this field existed decode to.
+	Kind channel.MsgType `json:"kind,omitempty"`
+	// Name is the cleaned original file name. Files only.
+	Name string `json:"name,omitempty"`
 }
 
-func dingtalkMediaResourceAt(ref, alt string, inlineIndex int) dingtalkMediaResource {
-	return dingtalkMediaResource{Ref: ref, Alt: alt, InlineIndex: inlineIndex}
+func (r dingtalkMediaResource) kind() channel.MsgType {
+	switch r.Kind {
+	case channel.MsgTypeFile, channel.MsgTypeAudio, channel.MsgTypeVideo:
+		return r.Kind
+	default:
+		return channel.MsgTypeImage
+	}
+}
+
+func (r dingtalkMediaResource) placeholder() string {
+	switch r.kind() {
+	case channel.MsgTypeFile:
+		return dingtalkFilePlaceholder
+	case channel.MsgTypeAudio:
+		return dingtalkAudioPlaceholder
+	case channel.MsgTypeVideo:
+		return dingtalkVideoPlaceholder
+	default:
+		return dingtalkImagePlaceholder
+	}
 }
 
 // conversation type discriminators DingTalk sends in conversationType.
 const (
-	convTypeP2P              = "1"
-	convTypeGroup            = "2"
+	convTypeP2P   = "1"
+	convTypeGroup = "2"
+)
+
+// Attachable markers. These are the exact lines the engine's chat-title
+// derivation skips, so a media-only first message is titled from its file.
+const (
 	dingtalkImagePlaceholder = "[Image]"
+	dingtalkFilePlaceholder  = "[File]"
+	dingtalkAudioPlaceholder = "[Audio]"
+	dingtalkVideoPlaceholder = "[Video]"
+)
+
+const (
+	dingtalkNotProvided       = "[Message not provided by DingTalk]"
+	dingtalkCardNotProvided   = "[Card content not provided by DingTalk]"
+	dingtalkRecordUnavailable = "[Forwarded chat history unavailable]"
+	dingtalkTranscriptPrefix  = "Voice transcript: "
+
+	labelForwardedMessage = "Forwarded message"
+	labelForwardedHistory = "Forwarded chat history"
+	labelForwardedCard    = "Forwarded card"
+	labelSharedCard       = "Shared card"
 )
 
 // inboundFromCallback normalizes a DingTalk bot callback. It returns ok=false
 // only for events that must not reach the core at all: messages with no sender
-// staff id (system / bot-authored). Text, picture and richText become
-// ingestable messages; a malformed/over-quota media payload (the 20001 shape
-// strips content) still reaches the core as an explicit unavailable-image
-// placeholder rather than the adapter dropping it silently;
-// audio/video/file/unknown kinds likewise pass through as text placeholders.
+// staff id (system / bot-authored). Text, picture, richText, file, audio and
+// video become ingestable messages whose media the resolver attaches. Forwarded
+// messages, merged chat histories and cards become labelled context that is
+// never read as a command. A payload without a usable download reference (the
+// over-quota 20001 shape strips content) still reaches the core as an explicit
+// unavailable marker rather than the adapter dropping it silently; unknown
+// kinds pass through as a text placeholder.
 // A direct (1:1) message is always addressed to the bot; a group
 // message reaches the bot only when it carries an @-mention of it, which
 // DingTalk reports via isInAtList.
@@ -312,98 +374,94 @@ func inboundFromCallbackWithBotName(data *botCallbackData, appID, botName string
 		},
 	}
 
+	selectedLabel := dingTalkSelectedLabel(data)
+	richTextLayout := false
 	switch data.Msgtype {
 	case "text":
 		msg.Type = channel.MsgTypeText
 		msg.Text = strings.TrimSpace(normalizeDingTalkBotMention(data, data.Text.Content, botName))
-		msg.CommandText = msg.Text
-		rawEvent.CurrentText = dingtalkCurrentVisibleText(msg)
-		applyDingTalkReplyContext(data, &msg, &rawEvent)
-		return withDingTalkRaw(msg, rawEvent), true
 
 	case "picture":
 		var pc pictureContent
-		if len(data.Content) == 0 || json.Unmarshal(data.Content, &pc) != nil {
+		if len(data.Content) == 0 || json.Unmarshal(data.Content, &pc) != nil || pc.DownloadCode == "" {
 			// Over-quota (errorCode 20001 strips content) or malformed payload:
 			// the sender is a real user who sent an image the bot cannot read.
 			// Route it into the engine so it gets identity-gated feedback.
-			return mediaUnreadableMsg(data, msg, rawEvent), true
-		}
-		ref, alt := refAlt(pc.DownloadCode, pc.PictureDownloadCode)
-		if ref == "" {
-			return mediaUnreadableMsg(data, msg, rawEvent), true
+			setDingTalkUnreadableMedia(data, &msg)
+			break
 		}
 		msg.Type = channel.MsgTypeImage
 		msg.Text = dingtalkImagePlaceholder
-		msg.CommandText = msg.Text
-		rawEvent.Media = []dingtalkMediaResource{dingtalkMediaResourceAt(ref, alt, 0)}
-		rawEvent.CurrentText = dingtalkCurrentVisibleText(msg)
-		applyDingTalkReplyContext(data, &msg, &rawEvent)
-		return withDingTalkRaw(msg, rawEvent), true
+		rawEvent.Media = []dingtalkMediaResource{{Ref: pc.DownloadCode}}
 
 	case "richText":
 		var rc richTextContent
 		if len(data.Content) == 0 || json.Unmarshal(data.Content, &rc) != nil || len(rc.RichText) == 0 {
 			// Over-quota / malformed richText: surface it to the engine for
 			// identity-gated feedback rather than a silent adapter drop.
-			return mediaUnreadableMsg(data, msg, rawEvent), true
+			setDingTalkUnreadableMedia(data, &msg)
+			break
 		}
 		normalizeDingTalkRichTextBotMention(data, rc.RichText, botName)
-		var (
-			text                   strings.Builder
-			commandText            strings.Builder
-			inlinePlaceholderCount int
-		)
+		var commandText strings.Builder
 		for _, item := range rc.RichText {
-			// A single item may in principle carry BOTH a text run and a picture
-			// code; handle each independently (not a switch) so neither is
-			// silently dropped. Text first, then image, matching send order.
-			// Unsupported nodes carry an explicit placeholder from decoding.
-			if item.Text != "" {
-				text.WriteString(item.Text)
-				commandText.WriteString(item.Text)
-				inlinePlaceholderCount += strings.Count(item.Text, dingtalkImagePlaceholder)
-			}
-			if item.Type == "picture" || item.DownloadCode != "" || item.PictureDownloadCode != "" {
-				ref, alt := refAlt(item.DownloadCode, item.PictureDownloadCode)
-				if ref == "" {
-					continue // a picture item with no usable code
-				}
-				appendImagePlaceholder(&text)
-				rawEvent.Media = append(rawEvent.Media, dingtalkMediaResourceAt(ref, alt, inlinePlaceholderCount))
-				inlinePlaceholderCount++
-			}
+			commandText.WriteString(item.Text)
 		}
+		msg.Text, rawEvent.Media = renderDingTalkRichText(rc.RichText)
 		if len(rawEvent.Media) == 0 {
 			msg.Type = channel.MsgTypeText
 		} else {
 			msg.Type = channel.MsgTypeImage
 		}
-		msg.Text = strings.TrimSpace(text.String())
 		msg.CommandText = strings.TrimSpace(commandText.String())
 		// Freeze what the sender actually posted before the adapter consumes a
 		// /clear or /new directive for engine routing. Outbound command notices
 		// quote this immutable display snapshot, not Router-mutated Text fields.
 		rawEvent.CurrentText = msg.Text
-		normalizeDingTalkRichTextControlLayout(&msg, rc.RichText, len(rawEvent.Media) > 0)
-		applyDingTalkReplyContext(data, &msg, &rawEvent)
-		return withDingTalkRaw(msg, rawEvent), true
+		richTextLayout = true
+		if selectedLabel == "" {
+			normalizeDingTalkRichTextControlLayout(&msg, rc.RichText, len(rawEvent.Media) > 0)
+		}
+
+	case "file":
+		fields := dingTalkContentStrings(data.Content, "downloadCode", "fileName")
+		msg.Type = channel.MsgTypeFile
+		msg.Text, rawEvent.Media = renderDingTalkFile(fields[0], fields[1])
 
 	case "audio":
+		fields := dingTalkContentStrings(data.Content, "downloadCode", "recognition")
 		msg.Type = channel.MsgTypeAudio
-		msg.Text = "[Audio message]"
+		msg.Text, rawEvent.Media = renderDingTalkAudio(fields[0], fields[1])
+
 	case "video":
+		fields := dingTalkContentStrings(data.Content, "downloadCode")
 		msg.Type = channel.MsgTypeVideo
-		msg.Text = "[Video message]"
-	case "file":
-		msg.Type = channel.MsgTypeFile
-		msg.Text = "[File]"
+		msg.Text, rawEvent.Media = renderDingTalkVideo(fields[0])
+
+	case "chatRecord":
+		msg.Type = channel.MsgTypeText
+		msg.Text, rawEvent.Media = renderDingTalkChatRecord(data.Content)
+		if len(rawEvent.Media) > 0 {
+			msg.Type = channel.MsgTypeImage
+		}
+
+	case "interactiveCard":
+		msg.Type = channel.MsgTypeText
+		msg.Text = renderDingTalkCard(data.Content)
+
 	default:
 		msg.Type = channel.MsgTypeUnknown
 		msg.Text = "[Unsupported DingTalk message]"
 	}
-	msg.CommandText = msg.Text
-	rawEvent.CurrentText = dingtalkCurrentVisibleText(msg)
+	if !richTextLayout {
+		// Every kind but a readable richText has one body that is both what
+		// the sender posted and the command source.
+		msg.CommandText = msg.Text
+		rawEvent.CurrentText = dingtalkCurrentVisibleText(msg)
+	}
+	if selectedLabel != "" {
+		applyDingTalkSelectedContext(&msg, &rawEvent, selectedLabel)
+	}
 	applyDingTalkReplyContext(data, &msg, &rawEvent)
 	return withDingTalkRaw(msg, rawEvent), true
 }
@@ -451,7 +509,7 @@ func applyDingTalkReplyContext(data *botCallbackData, msg *channel.InboundMessag
 	// RichText has already reconstructed its visible layout above. Only an
 	// untouched current body may consume a directive here; reparsing the
 	// reconstructed remainder would give one turn two control meanings.
-	if instruction == msg.CommandText {
+	if !msg.HasSelectedContext && instruction == msg.CommandText {
 		if control, ok := engine.ParseControlCommand(instruction); ok {
 			visibleInstruction = control.Body
 			if control.Kind == engine.ControlCommandFreshSession {
@@ -462,25 +520,22 @@ func applyDingTalkReplyContext(data *botCallbackData, msg *channel.InboundMessag
 
 	block, quotedMedia := renderDingTalkQuotedMessage(replied)
 	// The quoted block is prepended to the current body, so its media must also
-	// lead the resource list. Shift each current resource by every placeholder
-	// occurrence introduced by that block, including user-authored literals,
-	// preserving InlineIndex's occurrence-based contract.
+	// lead the resource list. Shift each current resource by every occurrence
+	// of its own marker introduced by that block, including user-authored
+	// literals, preserving InlineIndex's occurrence-based contract.
 	currentMedia := rawEvent.Media
-	placeholderOffset := strings.Count(block, dingtalkImagePlaceholder)
-	for i := range currentMedia {
-		currentMedia[i].InlineIndex += placeholderOffset
-	}
+	shiftDingTalkMedia(currentMedia, block)
 	rawEvent.Media = make([]dingtalkMediaResource, 0, len(quotedMedia)+len(currentMedia))
 	rawEvent.Media = append(rawEvent.Media, quotedMedia...)
 	rawEvent.Media = append(rawEvent.Media, currentMedia...)
 
 	msg.Text = block
-	msg.HasSelectedContext = block != ""
+	msg.HasSelectedContext = msg.HasSelectedContext || block != ""
 	if visibleInstruction != "" {
 		msg.Text += "\n\n" + visibleInstruction
 	}
-	if len(rawEvent.Media) > 0 {
-		msg.Type = channel.MsgTypeImage
+	if msg.Type == channel.MsgTypeText && len(rawEvent.Media) > 0 {
+		msg.Type = rawEvent.Media[0].kind()
 	}
 }
 
@@ -516,88 +571,66 @@ func renderDingTalkQuotedMessage(replied *botCallbackRepliedMessage) (string, []
 	// SenderId is an opaque platform identity, not a display name. A partial
 	// snapshot without SenderNick keeps its quote without an invented author.
 	sender := strings.TrimSpace(replied.SenderNick)
-	msgType := strings.TrimSpace(replied.MsgType)
-	if msgType == "" {
-		msgType = "unknown"
-	}
-	var body strings.Builder
-	placeholderCount := 0
-	media := make([]dingtalkMediaResource, 0)
-	appendText := func(value string) {
-		body.WriteString(value)
-		placeholderCount += strings.Count(value, dingtalkImagePlaceholder)
-	}
-	appendPicture := func(downloadCode, pictureDownloadCode string) {
-		ref, alt := refAlt(downloadCode, pictureDownloadCode)
-		if ref == "" {
-			appendText("[Image unavailable]")
-			return
-		}
-		appendImagePlaceholder(&body)
-		media = append(media, dingtalkMediaResourceAt(ref, alt, placeholderCount))
-		placeholderCount++
-	}
-
-	switch msgType {
+	content := replied.Content
+	var (
+		quotedBody string
+		media      []dingtalkMediaResource
+	)
+	switch strings.TrimSpace(replied.MsgType) {
 	case "text":
-		appendText(dingTalkReadableQuotedText(replied.Content.Text))
+		quotedBody = dingTalkReadableQuotedText(content.Text)
 	case "interactiveCard":
-		quotedBody := renderDingTalkQuotedCard(replied.Content.CardContent)
-		appendText(quotedBody)
+		quotedBody = renderDingTalkQuotedCard(content.CardContent)
 	case "picture", "image":
-		appendPicture(replied.Content.DownloadCode, replied.Content.PictureDownloadCode)
+		var body dingtalkBody
+		if content.DownloadCode == "" {
+			body.writeText("[Image unavailable]")
+		} else {
+			body.writeMarker(channel.MsgTypeImage, content.DownloadCode, "")
+		}
 		// The snapshot's text field has no documented caption meaning.
 		// Keep the image while explicitly withholding supplementary text.
-		if replied.Content.Text != "" {
-			appendText("\n[quoted content unavailable]")
+		if content.Text != "" {
+			body.writeText("\n[quoted content unavailable]")
 		}
+		quotedBody, media = body.result()
 	case "richText":
-		quotedBody, quotedMedia := renderDingTalkQuotedRichText(replied.Content, placeholderCount)
-		appendText(quotedBody)
-		media = append(media, quotedMedia...)
+		quotedBody, media = renderDingTalkQuotedRichText(content)
 	case "file":
-		if name := strings.TrimSpace(replied.Content.FileName); name != "" {
-			appendText("[File: " + name + "]")
-		} else {
-			appendText("[File]")
-		}
+		quotedBody, media = renderDingTalkFile(content.DownloadCode, content.FileName)
 	case "audio":
-		if recognition := strings.TrimSpace(replied.Content.Recognition); recognition != "" {
-			appendText(dingTalkReadableQuotedText(recognition))
-		} else {
-			appendText("[Audio message]")
+		recognition := content.Recognition
+		if strings.TrimSpace(recognition) != "" {
+			recognition = dingTalkReadableQuotedText(recognition)
 		}
+		quotedBody, media = renderDingTalkAudio(content.DownloadCode, recognition)
 	case "video":
-		appendText("[Video message]")
+		quotedBody, media = renderDingTalkVideo(content.DownloadCode)
+	case "chatRecord":
+		quotedBody = renderDingTalkQuotedChatRecord(content)
 	default:
-		appendText("[quoted content unavailable]")
+		quotedBody = "[quoted content unavailable]"
 	}
 
-	quotedBody := strings.TrimSpace(body.String())
+	quotedBody = strings.TrimSpace(quotedBody)
 	if quotedBody == "" {
 		quotedBody = "[quoted content unavailable]"
 	}
-	block := channel.FormatQuotedMessage(sender, quotedBody)
 	// The final Markdown is the media-position authority. Formatting only adds
-	// an author prefix and blockquote markers, so account for any placeholders
-	// introduced by that prefix before joining it to the current message.
-	prefixMarkers := strings.Count(block, dingtalkImagePlaceholder) - strings.Count(quotedBody, dingtalkImagePlaceholder)
-	for i := range media {
-		media[i].InlineIndex += prefixMarkers
-	}
-	return block, media
+	// an author prefix and blockquote markers, so account for any markers that
+	// prefix introduces before joining it to the current message.
+	return formatDingTalkQuote(sender, quotedBody, media), media
 }
 
 // renderDingTalkQuotedRichText reuses only the ordered text/picture schema:
 // https://open.dingtalk.com/document/orgapp/receive-message
 // The public schema does not define repliedMsg or a relationship between a
 // quote's text summary and richText. Never pair summary markers with resources.
-func renderDingTalkQuotedRichText(content botCallbackRepliedContent, placeholderOffset int) (string, []dingtalkMediaResource) {
-	var body strings.Builder
-	var media []dingtalkMediaResource
+func renderDingTalkQuotedRichText(content botCallbackRepliedContent) (string, []dingtalkMediaResource) {
 	if len(content.RichText) == 0 {
 		return "[quoted content unavailable]", nil
 	}
+	var body dingtalkBody
 	hasText := false
 	for _, item := range content.RichText {
 		hasText = hasText || strings.TrimSpace(item.Text) != ""
@@ -605,29 +638,20 @@ func renderDingTalkQuotedRichText(content botCallbackRepliedContent, placeholder
 	if !hasText && strings.TrimSpace(content.Text) != "" {
 		// A media-only snapshot may have omitted prose. Signal that loss
 		// without guessing where the preview belongs among its pictures.
-		body.WriteString("[quoted content unavailable]\n")
+		body.writeText("[quoted content unavailable]\n")
 	}
-	markerCount := placeholderOffset
 	for _, item := range content.RichText {
-		text := dingTalkReadableQuotedText(item.Text)
-		body.WriteString(text)
-		markerCount += strings.Count(text, dingtalkImagePlaceholder)
-		if item.Type != "picture" && item.DownloadCode == "" && item.PictureDownloadCode == "" {
+		body.writeText(dingTalkReadableQuotedText(item.Text))
+		if item.Type != "picture" && item.DownloadCode == "" {
 			continue
 		}
-		ref, alt := refAlt(item.DownloadCode, item.PictureDownloadCode)
-		if ref == "" {
-			if body.Len() > 0 && !strings.HasSuffix(body.String(), "\n") {
-				body.WriteByte('\n')
-			}
-			body.WriteString("[Image unavailable]")
+		if item.DownloadCode == "" {
+			body.writeUnavailable("[Image unavailable]")
 			continue
 		}
-		appendImagePlaceholder(&body)
-		media = append(media, dingtalkMediaResourceAt(ref, alt, markerCount))
-		markerCount++
+		body.writeMarker(channel.MsgTypeImage, item.DownloadCode, "")
 	}
-	return strings.TrimSpace(body.String()), media
+	return body.result()
 }
 
 // normalizeDingTalkRichTextControlLayout strips either session-control
@@ -660,17 +684,7 @@ func normalizeDingTalkRichTextControlLayout(msg *channel.InboundMessage, items [
 		msg.ForceFresh = true
 	}
 	items[firstText].Text = firstControl.Body
-	var visible strings.Builder
-	for _, item := range items {
-		visible.WriteString(item.Text)
-		if item.Type == "picture" || item.DownloadCode != "" || item.PictureDownloadCode != "" {
-			ref, _ := refAlt(item.DownloadCode, item.PictureDownloadCode)
-			if ref != "" {
-				appendImagePlaceholder(&visible)
-			}
-		}
-	}
-	msg.Text = strings.TrimSpace(visible.String())
+	msg.Text, _ = renderDingTalkRichText(items)
 }
 
 // dingTalkReadableQuotedText defines a conservative projection policy, not an
@@ -793,10 +807,11 @@ func withDingTalkRaw(msg channel.InboundMessage, rawEvent dingtalkRawEvent) chan
 	return msg
 }
 
-// mediaUnreadableMsg turns media the adapter cannot resolve into an explicit
-// placeholder. With no downloadable reference, the shared media resolver stays
-// out of the path and the normal channel turn carries the degradation signal.
-func mediaUnreadableMsg(data *botCallbackData, msg channel.InboundMessage, rawEvent dingtalkRawEvent) channel.InboundMessage {
+// setDingTalkUnreadableMedia turns a picture or richText payload the adapter
+// cannot read into an explicit placeholder. With no downloadable reference,
+// the shared media resolver stays out of the path and the normal channel turn
+// carries the degradation signal.
+func setDingTalkUnreadableMedia(data *botCallbackData, msg *channel.InboundMessage) {
 	msg.Type = channel.MsgTypeImage
 	msg.Text = "[Image unavailable]"
 	if data.Msgtype == "richText" {
@@ -804,16 +819,6 @@ func mediaUnreadableMsg(data *botCallbackData, msg channel.InboundMessage, rawEv
 		msg.Text = "[rich-text content unavailable]"
 	}
 	msg.CommandText = msg.Text
-	rawEvent.CurrentText = msg.Text
-	applyDingTalkReplyContext(data, &msg, &rawEvent)
-	return withDingTalkRaw(msg, rawEvent)
-}
-
-func appendImagePlaceholder(b *strings.Builder) {
-	if b.Len() > 0 {
-		b.WriteByte('\n')
-	}
-	b.WriteString(dingtalkImagePlaceholder + "\n")
 }
 
 // dingtalkChatType maps DingTalk's conversationType to the normalized ChatType.

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -452,4 +455,53 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}()
 
 	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+}
+
+// QoderConfigDir resolves the native Qoder config directory the way the CLI
+// will see it: QODER_CONFIG_DIR from the inherited environment plus task
+// overrides, then a --config-dir in custom_args (shell-quoted values are
+// normalized like filterCustomArgs does), then ~/.qoder. A relative directory
+// resolves against cwd. The daemon uses it to find the session transcripts
+// Qoder keeps under <config dir>/projects/.
+func QoderConfigDir(extraEnv map[string]string, args []string, cwd string) (string, error) {
+	env := buildEnv(extraEnv)
+	dir, _ := lastAgentEnvValue(env, "QODER_CONFIG_DIR")
+	for i := 0; i < len(args); i++ {
+		arg := unshellQuoteArg(args[i])
+		if arg == "--" {
+			break
+		}
+		if value, ok := strings.CutPrefix(arg, "--config-dir="); ok {
+			dir = value
+		} else if arg == "--config-dir" {
+			i++
+			if i == len(args) || strings.HasPrefix(unshellQuoteArg(args[i]), "-") {
+				return "", fmt.Errorf("missing Qoder config directory")
+			}
+			dir = unshellQuoteArg(args[i])
+		}
+	}
+	if dir == "" {
+		homeKey := "HOME"
+		if runtime.GOOS == "windows" {
+			homeKey = "USERPROFILE"
+		}
+		home, _ := lastAgentEnvValue(env, homeKey)
+		if home == "" {
+			var err error
+			home, err = os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("resolve home directory for Qoder config: %w", err)
+			}
+		}
+		dir = filepath.Join(home, ".qoder")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	absoluteDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve Qoder config directory: %w", err)
+	}
+	return absoluteDir, nil
 }

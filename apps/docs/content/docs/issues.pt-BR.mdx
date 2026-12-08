@@ -1,0 +1,240 @@
+---
+title: Tarefas
+description: Uma tarefa reúne o contexto, o responsável, o status e o histórico de execuções de uma unidade de trabalho.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { IssueStatusDemo } from "@/components/demos/issue-status-demo";
+import { IssueDraftDemo } from "@/components/demos/issue-draft-demo";
+import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
+
+Uma tarefa é a unidade básica do Multica para organizar trabalho: um recurso, um bug, uma investigação — qualquer coisa que um membro ou um agente precise assumir e levar adiante. A discussão, as mudanças de status e cada execução ficam registradas na tarefa, para que ninguém precise garimpar históricos de chat ou saídas de terminal em busca de contexto.
+
+## Partes de uma tarefa
+
+| Parte | Finalidade |
+|---|---|
+| **Título e descrição** | Objetivo, contexto, requisitos e critérios de aceitação. Uma descrição comporta no máximo 65.536 caracteres (contados da mesma forma em qualquer idioma); anexe textos mais longos como arquivo. |
+| **Status e prioridade** | Em que ponto o trabalho está e o que tratar primeiro. |
+| **Responsável** | Um membro do espaço de trabalho, um agente ou um squad. |
+| **Datas, etiquetas e propriedades personalizadas** | Planejamento, categorização e campos próprios da sua equipe. |
+| **Projeto e relações pai-filho** | Encaixe em uma frente maior de trabalho ou divisão em subtarefas. |
+| **Atividade e log de execução** | Comentários, mudanças de status, execuções e resultados retornados por agentes. |
+| **Entregáveis** | Arquivos enviados em comentários, mantendo novos envios do mesmo arquivo como versões. |
+
+![Detalhes da tarefa: descrição, discussão, propriedades à direita e log de execução](/images/docs/quickstart-run-result.webp)
+
+## Criar uma tarefa
+
+Crie uma tarefa na página **Tarefas** ou dentro de um projeto. **Nova tarefa** na barra lateral, ou a tecla `C`, abre a caixa de criação no modo usado por último: em **Criar manualmente**, você preenche o título e as propriedades por conta própria (um título basta; o restante pode vir depois), enquanto **Criar com agente** precisa apenas de uma descrição do pedido. Alterne entre os modos na parte inferior da caixa; o que você já preencheu é mantido.
+
+Cada tarefa tem um número, como `MUL-123`. Os dígitos aumentam em sequência dentro do espaço de trabalho; depois que um administrador altera o prefixo de tarefas do espaço de trabalho, os números passam a exibir o novo prefixo. Consulte [Espaços de trabalho](/workspaces#create-a-workspace).
+
+### Criar com agente [#create-with-agent]
+
+Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **Criar**. A caixa fecha imediatamente. O agente trabalha em segundo plano, transforma o pedido em título e descrição e cria a tarefa; o sucesso ou a falha aparece na sua caixa de entrada. Uma notificação de falha traz o botão **Editar no formulário avançado**, que leva seu pedido original para o formulário manual.
+
+<IssueDraftDemo />
+
+- O agente reformula seu pedido com fidelidade e não adiciona requisitos ou critérios de aceitação que você não informou.
+- Se o pedido citar um responsável ("passe isso para Lei Li"), o agente atribui a tarefa a essa pessoa. Caso contrário, o responsável será quem você escolheu em **Criado por**: o próprio agente, ou o squad caso tenha escolhido um. Novas tarefas começam em `todo` (A fazer), então, quando o responsável é um agente, ele começa a trabalhar na tarefa assim que ela existe.
+- O projeto, a prioridade e a data de vencimento definidos na caixa são usados exatamente como informados; o agente não infere valores diferentes a partir do texto. Projeto aparece por padrão, e prioridade e data de vencimento ficam no menu **⋯**. Escolha quais campos sempre aparecem em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
+- Com **Criar outra** ativado, a caixa permanece aberta após cada envio para que você escreva a próxima tarefa.
+- Até três agentes ou squads aparecem como chips de troca rápida ao lado de **Criado por**, ordenados pela frequência com que você cria tarefas com eles; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para alternar.
+- **Criado por** lista apenas os agentes e squads que você tem permissão para atribuir. Se o runtime do agente estiver com uma CLI do Multica antiga demais, a caixa pede para atualizar o daemon ou alternar para a criação manual.
+
+## Escolher um responsável
+
+| Responsável | Efeito |
+|---|---|
+| **Membro** | Esse membro assume o acompanhamento; nenhuma execução é criada. |
+| **Agente** | Uma execução é criada para esse agente. |
+| **Squad** | O líder do squad recebe a tarefa e decide quem vai executá-la. |
+
+Quando atribuída a um agente ou squad, a tarefa entra na fila imediatamente, a menos que esteja em `backlog` (Backlog); se o runtime estiver offline, a execução aguarda na fila. Agentes e squads arquivados não podem ser atribuídos.
+
+A atribuição não contorna o controle de Acesso de um agente; ao atribuir a um squad, o Acesso verificado é o do líder. Consulte [Atribuir tarefas a agentes](/assigning-issues).
+
+## Status
+
+Todo espaço de trabalho começa com sete status integrados, agrupados em quatro categorias de ciclo de vida.
+
+<Tabs items={["Por categoria", "Por status"]}>
+<Tab value="Por categoria" id="status-categories">
+
+| Categoria | Status integrados | Significado |
+|---|---|---|
+| `unstarted` (Não iniciado) | `backlog`, `todo` | Trabalho que ainda não começou, planejado ou adiado. |
+| `started` (Iniciado) | `in_progress`, `in_review`, `blocked` | Trabalho iniciado, aguardando revisão ou impedido de continuar por enquanto. |
+| `done` (Concluído) | `done` | Finalizado com sucesso; estado terminal. |
+| `closed` (Fechado) | `cancelled` | Não será mais perseguido; estado terminal, sem conclusão bem-sucedida. |
+
+As categorias indicam apenas em qual etapa do ciclo de vida a tarefa está. Quadros, listas, filtros e ordenações funcionam com base no status individual, e os comportamentos especiais dos quais agentes e automações dependem também ficam vinculados a status individuais.
+
+</Tab>
+<Tab value="Por status" id="built-in-statuses">
+
+| Status | Significado |
+|---|---|
+| `backlog` (Backlog) | Ainda não vai começar. Uma tarefa atribuída a um agente só cria uma execução depois de sair de `backlog`. |
+| `todo` (A fazer) | Definida e aguardando início. |
+| `in_progress` (Em andamento) | Em execução no momento. |
+| `in_review` (Em revisão) | Tem um resultado aguardando revisão. |
+| `done` (Concluído) | Finalizada. |
+| `blocked` (Bloqueado) | Não pode continuar por enquanto. |
+| `cancelled` (Cancelado) | Não será mais perseguida; o registro permanece. |
+
+</Tab>
+</Tabs>
+
+A demonstração abaixo parte de uma tarefa já atribuída a um agente e estacionada em `backlog`:
+
+<IssueStatusDemo />
+
+Membros e agentes podem alterar status diretamente. Em um projeto com um [fluxo de trabalho](/workflows), escolha entre as etapas desse fluxo. Mover a tarefa para uma etapa com repasse também pode alterar o responsável e acionar um agente para iniciar o trabalho.
+
+Os agentes atualizam o status da tarefa conforme o trabalho avança: por padrão, definem `in_progress` (Em andamento) ao começar e `in_review` (Em revisão) ao entregar. Quando um projeto tem um fluxo de trabalho, eles seguem suas etapas e instruções de repasse.
+
+<Callout type="info">
+Duas mudanças são feitas pelo próprio sistema:
+
+- Quando uma execução falha, a tarefa não tem outras execuções e nenhuma nova tentativa é disparada, `in_progress` volta para `todo`.
+- Quando todos os PRs vinculados à tarefa são mesclados, a tarefa passa para o status escolhido pelo espaço de trabalho (`done` por padrão) — a menos que o espaço de trabalho não altere o status ou que a opção esteja desativada na tarefa. Consulte [Integração com GitHub](/github-integration#when-merged-prs-move-an-issue).
+</Callout>
+
+### Status personalizados [#custom-statuses]
+
+Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho pode adicionar status como **Revisão de código**, **QA** ou **Retrabalho** na biblioteca de status em **Configurações → Fluxos de trabalho**.
+
+Ao criar um status, escolha sua categoria — **Não iniciado**, **Iniciado**, **Concluído** ou **Fechado**. A categoria não pode ser alterada depois. Um status personalizado não herda automaticamente o comportamento especial de um status integrado: por exemplo, chamar um status de "Aguardando" não pausa um agente.
+
+- Status integrados não podem ser renomeados, ter a cor alterada nem ser arquivados.
+- Nomes de status personalizados aparecem exatamente como você digitou. Alterar nome ou cor atualiza todos os lugares em que esse status é usado.
+- Antes de arquivar um status, mova todas as tarefas que o utilizam para outro status adequado, incluindo tarefas concluídas ou canceladas. Remova-o também de todos os fluxos de trabalho personalizados. Só então o arquivamento o retira das opções futuras.
+
+A biblioteca de status guarda os status disponíveis. O fluxo de trabalho de um projeto define quais deles suas tarefas usam e em qual ordem.
+
+## Propriedades personalizadas [#custom-properties]
+
+Campos específicos da sua equipe, como severidade, cliente ou orçamento, são propriedades personalizadas. Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho as gerencia em **Configurações → Propriedades**; cada espaço de trabalho pode ter até 20 propriedades ativas.
+
+Os tipos disponíveis são texto, número, seleção, seleção múltipla, data, caixa de seleção, URL, membro, membros, lista de texto e lista de URLs. O tipo não pode ser alterado após a criação. Propriedades podem ser usadas em filtros; quadros também podem ser agrupados por uma propriedade de seleção, e propriedades de número e data podem ser usadas na ordenação.
+
+Arquive uma propriedade que não usa mais: ela desaparece de seletores e filtros, os valores já preenchidos nas tarefas são preservados e você pode restaurá-la depois.
+
+## Tarefas e execuções
+
+Uma tarefa é o registro persistente de uma unidade de trabalho; uma [execução](/tasks) é uma rodada concreta realizada por um agente. Uma mesma tarefa pode gerar várias execuções ao longo do tempo — uma primeira implementação, ajustes posteriores, mais uma verificação. Uma execução concluída significa apenas que aquela rodada terminou, e um agente responder a uma pergunta não significa que o trabalho da tarefa foi entregue; o que determina se a tarefa terminou é o status dela.
+
+Entradas de atividade e execuções de nível superior concluídas sem comentário (e sem saída em `result.comment`) compartilham uma trilha de processo unificada na linha do tempo da tarefa. Um ou dois eventos consecutivos permanecem visíveis diretamente (com uma execução silenciosa isolada exibida como uma linha compacta em vez de um cartão completo). Três ou mais eventos mais antigos são recolhidos em uma única linha de resumo com os participantes, a alteração de maior sinal, a contagem de execuções silenciosas e o intervalo de tempo; duas ou mais execuções silenciosas consecutivas também são recolhidas no final da linha do tempo, enquanto um bloco final de atividades exibe os 4 eventos mais recentes com um botão para revelar os anteriores. Clique em uma linha recolhida para expandir os itens no local; links diretos ou o indicador de execução no cabeçalho também a abrem automaticamente. Execuções com falha, canceladas, ativas, com saída ou dentro de threads de comentários permanecem visíveis fora do recolhimento. Quando a tarefa tem comentários e atividades, use o filtro **Tudo** / **Comentários** / **Atividade** no cabeçalho para focar a linha do tempo. Na visualização **Atividade**, os eventos de processo são achatados em um fluxo contínuo único (mantendo o agrupamento de duas ou mais execuções silenciosas consecutivas) e exibem por padrão as 20 linhas mais recentes com um único botão no topo para revelar as anteriores.
+
+## Entregáveis
+
+Arquivos enviados por membros e agentes em comentários são reunidos na seção **Entregáveis** da barra lateral da tarefa. Ela lista as 3 imagens mais recentes e 4 outros arquivos; **Ver todos** abre todos os entregáveis agrupados pelo comentário que os enviou, com filtros para imagens, documentos, vídeos e outros arquivos. Pressionar `G` no visualizador de arquivos abre a mesma página. Anexos na descrição da tarefa são entradas de contexto, portanto não entram nessa conta.
+
+Enviar novamente um arquivo com o mesmo nome e tipo adiciona uma nova versão do mesmo entregável. A seção o lista uma única vez com sua versão (por exemplo, `v2`), e cada cartão de arquivo nos comentários indica qual versão ele representa. No visualizador, clique no número da versão para alternar para uma anterior e em **Mostrar nos comentários** para ir direto ao comentário que fez o envio.
+
+<DeliverablesDemo />
+
+## Projetos e subtarefas [#projects-and-sub-issues]
+
+Uma tarefa pertence a no máximo um [projeto](/projects); o projeto fornece instruções e recursos compartilhados para as execuções dentro dele. Mover uma tarefa para outro projeto não cria uma cópia.
+
+Trabalhos maiores podem ser divididos em subtarefas: a tarefa pai mantém o objetivo geral enquanto as subtarefas avançam de forma independente. Os status da tarefa pai e das filhas não afetam uns aos outros.
+
+As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descrição, com o progresso contabilizando todas as filhas. Abra uma filha diretamente dali.
+
+Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. Na criação manual, **Copiar campos da tarefa pai** permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status. Etiquetas, data de início e propriedades personalizadas continuam no rascunho manual ao alternar para Criar com agente.
+
+Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas criadas em `todo` (A fazer) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas estacionadas em `backlog` (Backlog) permanecem estacionadas e despertam o responsável da tarefa pai para revisá-las e promovê-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
+
+## Visualizações e configurações de exibição [#switch-views]
+
+A página Tarefas oferece cinco layouts — lista, quadro, tabela, Gantt e raias — filtráveis por status, responsável, projeto e outras propriedades. Todos exibem as mesmas tarefas.
+
+O menu **Exibição** ajusta o layout atual. Quadros podem ser agrupados por status, responsável, projeto ou propriedade de seleção, e raias por tarefa pai, projeto ou responsável. Você também pode definir a ordenação, se subtarefas aparecem, quais propriedades são exibidas nos cartões e quais colunas do quadro ficam visíveis (as colunas ficam travadas enquanto um filtro de status estiver ativo).
+
+### Salvar uma visualização
+
+Salve uma combinação de filtros e configurações de exibição usada com frequência em **Salvar como visualização** e dê um nome a ela. Novas visualizações começam privadas. Para compartilhar uma, abra o menu dela na barra lateral, em **Todas as visualizações** ou pelo título da página, e escolha **Visível para → Membros do espaço de trabalho**. Qualquer membro pode compartilhar uma visualização criada por si; visualizações de projeto continuam limitadas aos membros com acesso àquele projeto.
+
+Um filtro de **Data** por criação ou atualização também é salvo. **Hoje**, **Últimos 3 dias** e **Últimos 7 dias** acompanham o calendário: uma visualização salva com **Hoje** mostra as tarefas criadas ou atualizadas no dia em que você a abre, no seu fuso horário. Uma data ou intervalo personalizado mantém as datas escolhidas.
+
+| Visibilidade | Quem vê | Quem pode editar e excluir |
+|---|---|---|
+| **Somente eu** | Apenas você | Você |
+| **Membros do espaço de trabalho** | Membros com função `owner`, `admin` ou `member` que também tenham acesso ao projeto, se houver | Você, além de `owner` e `admin` do espaço de trabalho |
+
+As configurações de exibição salvas em uma visualização formam sua **Exibição padrão**: os membros veem a visualização desse jeito na primeira vez em que a abrem e depois podem ajustá-la para si sem afetar ninguém. Uma visualização vive na página em que foi criada: uma criada em um projeto pertence àquele projeto, e visualizações criadas na página **Minhas tarefas** são sempre privadas.
+
+Outros membros podem encontrar visualizações compartilhadas em **Todas as visualizações** e adicioná-las à própria barra lateral usando o botão de estrela. Marcar com estrela e reordenar visualizações na barra lateral afeta apenas você; compartilhar uma visualização não a adiciona à barra lateral de todo mundo.
+
+A seção Visualizações também oferece quatro visualizações integradas: **Todas as tarefas**; **Meu trabalho**, tarefas atribuídas a você ou aos seus agentes; **Trabalhando**, tarefas em que um agente está em execução; e **Acompanhando**, todas as tarefas que você acompanha. Tarefas que você [adiou na caixa de entrada](/inbox#snooze-an-issue) ficam na aba **Adiadas** dela. Meu trabalho, Trabalhando e Acompanhando são a visualização Todas as tarefas sob uma condição fixa: outros filtros podem restringi-las, mas essa condição não pode ser removida nem ampliada. O botão de controles deslizantes no cabeçalho da seção Visualizações ativa ou desativa cada visualização integrada.
+
+### Pré-visualização lateral
+
+Clicar em um cartão ou linha de tarefa abre a página completa por padrão. Mude para **Pré-visualização lateral** em **Configurações → Preferências → Ao abrir tarefas** e as tarefas passam a abrir em um painel à direita da página, mantendo o cabeçalho e a barra de ferramentas utilizáveis. De qualquer forma, Shift+Clique abre no outro modo. Essa configuração vale apenas para o dispositivo atual.
+
+Uma menção de tarefa funciona do mesmo jeito: use Shift+Clique nela, ou passe o mouse sobre ela e escolha **Pré-visualizar** no cartão, na página da tarefa, na Caixa de entrada e na página **Chat**. Na página Chat, a tarefa abre ao lado da conversa, que se estreita para dar espaço; arraste o divisor entre as duas para redimensionar a pré-visualização, e `J` / `K` percorrem as tarefas mencionadas na conversa.
+
+Com a pré-visualização aberta, `J` / `K` navegam para a próxima tarefa ou para a anterior, `H` / `L` movem entre colunas adjacentes do quadro e `Esc` fecha o painel. **Abrir página completa** leva você à página da tarefa.
+
+## Edições em lote
+
+Selecione várias tarefas em uma lista, tabela ou lista de subtarefas para exibir a barra de ações em lote. Em uma tabela, Shift+Clique seleciona um intervalo. A barra edita status, prioridade, responsável, etiquetas, projeto e data de vencimento. **Mais ações** acrescenta data de início, tarefa pai, etapa para subtarefas, propriedades personalizadas, cópia de links e exclusão. O menu de clique com o botão direito sobre a seleção oferece as mesmas ações.
+
+As etiquetas mostram se estão presentes em todas, algumas ou nenhuma das tarefas selecionadas. Adicione ou remova uma sem alterar as demais, ou limpe todas as etiquetas. Propriedades personalizadas podem ser definidas ou limpas; propriedades de múltiplos valores substituem todo o valor atual.
+
+Se algumas tarefas não puderem receber uma alteração, as demais ainda são atualizadas. O resultado lista as tarefas ignoradas e seus motivos, com uma ação para selecionar apenas essas tarefas para correção e nova tentativa.
+
+- Quando a seleção abrange vários projetos, o menu de status oferece apenas status permitidos pelo fluxo de trabalho de todas as tarefas selecionadas. Uma tarefa que não suporta uma mudança mantém seu valor, e as demais são atualizadas.
+- Mudanças de status em lote são aplicadas diretamente. Tarefas atribuídas a agentes que saem de `backlog` começam a rodar normalmente.
+- Atribuir em lote a um agente ou squad pede confirmação antes das execuções que serão iniciadas; se todas as tarefas selecionadas estiverem em `backlog`, a atribuição é aplicada diretamente.
+
+## Relações [#relations]
+
+A seção **Relações** na barra lateral da tarefa agrupa bloqueios não concluídos (**Bloqueada por**), tarefas não concluídas aguardando esta (**Bloqueando**) e **Duplicadas**. A seção fica oculta quando vazia; adicione uma relação pelo botão **+** dela, pela linha de adição da barra lateral ou em **Relações** no menu de ações da tarefa.
+
+### Bloqueios e trabalho em espera
+
+Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa terminar antes de esta tarefa começar, ou **Bloquear outra tarefa** para fazer outra tarefa aguardar esta. Subtarefas em uma etapa posterior também listam irmãs não concluídas de etapas anteriores. Bloqueios de etapa acompanham as etapas da tarefa pai, então não têm botão de remover: a linha oferece **Alterar etapa**, que mostra a etapa da outra tarefa e muda a etapa desta. Em telas sensíveis ao toque, esses botões da linha ficam sempre visíveis. Criar um ciclo ou bloquear uma tarefa em si mesma é recusado.
+
+- Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
+- Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de `backlog`) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
+- Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em `backlog`, nada começa até que ela saia de `backlog`.
+- Tarefas não concluídas com bloqueios abertos mostram uma bandeira vermelha e a contagem em listas, quadros e tabelas; passe o mouse sobre a bandeira para ver os bloqueios e se o responsável começará automaticamente ou será notificado. Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
+
+### Marcar como duplicada
+
+Quando o mesmo assunto foi registrado duas vezes, abra a tarefa excedente e escolha **Marcar como duplicada** no menu de status, em **Relações** no menu de ações da tarefa ou no menu **Relações** da barra lateral e, em seguida, selecione a original. O seletor sugere tarefas com título semelhante e tarefas visualizadas recentemente.
+
+A tarefa muda para `cancelled` (Cancelado) e guarda a referência à original:
+
+- Um banner **Duplicada de** acima do título aponta para a original e mostra o status atual dela. Em listas, quadros e tabelas, uma seta com o número da original aparece ao lado da tarefa.
+- A barra lateral da original lista as tarefas marcadas como duplicadas em **Relações → Duplicadas**.
+- Para desfazer um engano, clique em **Não é duplicada** no banner; a tarefa volta para `todo` (A fazer). Mudar o status para qualquer valor diferente de `cancelled` também remove a marcação.
+
+A relação tem apenas um nível de profundidade: uma tarefa que já é duplicada não pode ser original, e uma tarefa que já possui duplicadas não pode ser marcada como duplicada. Se o fluxo de trabalho de um projeto não tiver `cancelled`, o menu não oferece essa opção.
+
+## Excluir uma tarefa
+
+Quem pode excluir uma tarefa:
+
+- Proprietários e administradores do espaço de trabalho podem excluir qualquer tarefa.
+- Membros podem excluir tarefas que eles mesmos criaram ou que agentes atualmente sob sua titularidade criaram.
+- Agentes podem excluir apenas tarefas criadas por eles mesmos; eles não herdam os direitos de exclusão do proprietário.
+
+Essa regra considera quem criou a tarefa, e não o responsável atual. Para um agente compartilhado, o proprietário atual gerencia as tarefas criadas por ele, independentemente de quem o acionou. Se o agente criador não existir mais, um proprietário ou administrador do espaço de trabalho pode excluir a tarefa. Quando um lote inclui uma tarefa que você não pode excluir, o lote inteiro é recusado e nada é excluído.
+
+<Callout type="warning">
+A exclusão não pode ser desfeita: a tarefa, junto com seus comentários, anexos e registros vinculados, é removida permanentemente, e execuções não concluídas são canceladas. Quando o trabalho simplesmente não for mais realizado, altere o status para `cancelled` (Cancelado) — assim, a discussão e os resultados continuam disponíveis.
+</Callout>
+
+## Próximos passos
+
+- [Projetos](/projects) — organize trabalhos que exigem várias tarefas para serem concluídos.
+- [Comentários](/comments) — discuta, responda e faça @-menções em torno de uma tarefa.
+- [Atribuir tarefas a agentes](/assigning-issues) — entregue trabalho a um agente e inicie a primeira execução.
+- [Execuções](/tasks) — entenda fila, execução, novas tentativas e cancelamento.
+- [Compartilhar um pool de agentes na equipe](/team-agent-pool) — veja como pessoas e agentes repassam tarefas entre si e revisam o trabalho.

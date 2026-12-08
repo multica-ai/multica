@@ -582,3 +582,156 @@ func TestChatWakeupFinishedCheckWhoseReportFailedCanRetry(t *testing.T) {
 		t.Fatalf("retry of a finished check must ask for the report, not another check:\n%s", input.Content)
 	}
 }
+
+func TestChatWakeupRescheduleCheckKeepsWhatItDoesNotChange(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	ctx := t.Context()
+	w := f.create(t, ChatWakeupInput{IntervalSeconds: 1800, ExpiresInSeconds: 6 * 3600})
+	f.fx.Exec(t, "UPDATE chat_wakeup SET check_count = 6, last_check_note = 'Still building' WHERE id = $1", w.ID)
+	// Postgres keeps microseconds; Linux clocks carry nanoseconds.
+	f.at(f.clock.Add(321 * time.Nanosecond))
+	near := func(got, want time.Time) bool { return got.Sub(want).Abs() < time.Millisecond }
+
+	// Interval only: the deadline stays, the next check restarts from now.
+	f.at(f.clock.Add(5 * time.Minute))
+	updated, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{IntervalSeconds: 600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.IntervalSeconds.Int64 != 600 || !near(updated.ExpiresAt.Time, w.ExpiresAt.Time) ||
+		!near(updated.NextEvalAt.Time, f.clock.Add(10*time.Minute)) ||
+		updated.CheckCount != 6 || updated.LastCheckNote.String != "Still building" || updated.Title != w.Title {
+		t.Fatalf("interval change: %+v", updated)
+	}
+
+	// Deadline only: the next check stays where it was.
+	deadline := f.clock.Add(2 * time.Hour)
+	updated, err = f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{ExpiresAt: &deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.IntervalSeconds.Int64 != 600 || !near(updated.ExpiresAt.Time, deadline) || !near(updated.NextEvalAt.Time, f.clock.Add(10*time.Minute)) {
+		t.Fatalf("deadline change: %+v", updated)
+	}
+
+	// The agent's limits apply: 10-minute checks for a day is 144 checks.
+	far := f.clock.Add(24 * time.Hour)
+	if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{ExpiresAt: &far}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("schedule over the check limit: %v", err)
+	}
+	if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{IntervalSeconds: 60}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("interval under the minimum: %v", err)
+	}
+	reminder := f.clock.Add(time.Hour)
+	if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{At: &reminder}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("reminder time on a check: %v", err)
+	}
+	if len(f.events) == 0 || f.events[len(f.events)-1].WakeupID != util.UUIDToString(w.ID) {
+		t.Fatalf("reschedule was not published: %+v", f.events)
+	}
+}
+
+func TestChatWakeupRescheduleReminderAndCondition(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	ctx := t.Context()
+	// Postgres keeps microseconds; Linux clocks carry nanoseconds.
+	f.at(f.clock.Add(321 * time.Nanosecond))
+	near := func(got, want time.Time) bool { return got.Sub(want).Abs() < time.Millisecond }
+
+	at := f.clock.Add(2 * time.Hour)
+	reminder := f.create(t, ChatWakeupInput{At: &at})
+	later := f.clock.Add(20 * time.Hour)
+	updated, err := f.svc.Reschedule(ctx, reminder.ChatSessionID, reminder.ID, ChatWakeupTiming{At: &later})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(updated.FireAt.Time, later) || !near(updated.NextEvalAt.Time, later) || !near(updated.ExpiresAt.Time, later) {
+		t.Fatalf("moved reminder: %+v", updated)
+	}
+	past := f.clock.Add(-time.Minute)
+	if _, err := f.svc.Reschedule(ctx, reminder.ChatSessionID, reminder.ID, ChatWakeupTiming{At: &past}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("reminder in the past: %v", err)
+	}
+
+	issue := f.fx.Issue(t, "Watch the release")
+	cond, _ := json.Marshal(map[string]any{"type": "issue", "issue_id": issue, "state": "done"})
+	watch := f.create(t, ChatWakeupInput{Condition: cond})
+	f.fx.Exec(t, "UPDATE chat_wakeup SET condition_state = 'baseline' WHERE id = $1", watch.ID)
+	deadline := f.clock.Add(3 * 24 * time.Hour)
+	updated, err = f.svc.Reschedule(ctx, watch.ChatSessionID, watch.ID, ChatWakeupTiming{ExpiresAt: &deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(updated.Condition) != string(watch.Condition) || updated.ConditionState != "baseline" ||
+		!updated.NextEvalAt.Time.Equal(watch.NextEvalAt.Time) || !near(updated.ExpiresAt.Time, deadline) {
+		t.Fatalf("condition deadline change: %+v", updated)
+	}
+	tooFar := f.clock.Add(8 * 24 * time.Hour)
+	if _, err := f.svc.Reschedule(ctx, watch.ChatSessionID, watch.ID, ChatWakeupTiming{ExpiresAt: &tooFar}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("wait past 7 days: %v", err)
+	}
+	if _, err := f.svc.Reschedule(ctx, watch.ChatSessionID, watch.ID, ChatWakeupTiming{IntervalSeconds: 900}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("interval on a condition: %v", err)
+	}
+}
+
+// Checks that another GitHub App adds to the head after the wakeup was created
+// are a new result even when the rollup read SUCCESS before and after (#12213).
+func TestChatWakeupPRChecksFireWhenTheSuiteGrows(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	f.svc.Tasks.PRSnapshotsEnabled = true
+	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.fx.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "growing-suite", "pr_number": 12,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/12",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "SUCCESS",
+	})
+	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	checks := func(n int) {
+		f.fx.Exec(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+		for i := range n {
+			f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+				VALUES($1,'head',$2,$3,'completed','success')`, pr, i, fmt.Sprintf("check-%d", i))
+		}
+	}
+	checks(1)
+	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/growing-suite", "number": 12, "event": "checks_finished"})
+	w := f.create(t, ChatWakeupInput{Condition: cond})
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("the result from before creation fired: %+v", got)
+	}
+
+	checks(3)
+	f.dueNow(t, w.ID)
+	got := f.process(t, w.ID)
+	if got.Status != "fired" || got.EndReason.String != ChatWakeupReasonCondition {
+		t.Fatalf("checks that finished after creation = %+v, want fired", got)
+	}
+}
+
+// A check that joins a failed head is still running, not a new result.
+func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	f.svc.Tasks.PRSnapshotsEnabled = true
+	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.fx.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "failed-suite", "pr_number": 13,
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/13",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+		"head_sha": "head", "snapshot_head_sha": "head", "checks_rollup_state": "FAILURE",
+	})
+	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
+	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',0,'lint','completed','failure')`, pr)
+	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/failed-suite", "number": 13, "event": "checks_finished"})
+	w := f.create(t, ChatWakeupInput{Condition: cond})
+
+	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
+		VALUES($1,'head',1,'e2e','queued',NULL)`, pr)
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
+	}
+}

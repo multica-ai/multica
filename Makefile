@@ -1,4 +1,4 @@
-.PHONY: help makehelp dev server daemon cli multica build test migrate-up migrate-down sqlc seed clean setup start stop check worktree-env setup-main start-main stop-main check-main setup-worktree start-worktree stop-worktree check-worktree remove-worktree db-up db-down db-drop db-reset selfhost selfhost-start selfhost-build selfhost-build-start selfhost-stop up down status list destroy gc env-exec api-dev web-dev collab-dev desktop-dev
+.PHONY: help makehelp dev server daemon cli multica build test migrate-up migrate-down sqlc seed clean setup start stop check worktree-env setup-main start-main stop-main check-main setup-worktree start-worktree stop-worktree check-worktree remove-worktree db-up db-down db-drop db-reset selfhost selfhost-start selfhost-build selfhost-build-start selfhost-stop up down status list destroy gc env-exec web-prod api-dev web-dev collab-dev desktop-dev
 
 MAIN_ENV_FILE ?= .env
 WORKTREE_ENV_FILE ?= .env.worktree
@@ -24,7 +24,15 @@ NEXT_PUBLIC_API_URL ?= http://localhost:$(PORT)
 NEXT_PUBLIC_WS_URL ?= ws://localhost:$(PORT)/ws
 GOOGLE_REDIRECT_URI ?= $(FRONTEND_ORIGIN)/auth/callback
 MULTICA_SERVER_URL ?= ws://localhost:$(PORT)/ws
+# Local dev defaults only. Compose passes LOCAL_UPLOAD_BASE_URL and APP_ENV to
+# the self-host backend (where APP_ENV defaults to production); matching on the
+# goal (not the variable's origin) also covers nested selfhost-*start.
+ifeq ($(filter selfhost%,$(MAKECMDGOALS)),)
 LOCAL_UPLOAD_BASE_URL ?= http://localhost:$(PORT)
+ifeq ($(strip $(APP_ENV)),)
+APP_ENV := development
+endif
+endif
 
 export
 
@@ -188,6 +196,9 @@ gc: ## Collect environments whose directory is gone or whose TTL expired
 env-exec: ## Run a command with this environment's variables (ARGS="-- pnpm dev:desktop")
 	@bash scripts/dev-env.sh exec $(ARGS)
 
+web-prod: ## Serve this environment's web port from a production build, then restore dev (ARGS="-- <command>")
+	@bash scripts/dev-env.sh exec -- node scripts/web-prod.mjs $(ARGS)
+
 # Single-component entry points. No database preflight: `up` has already proven
 # the database is reachable before it launches anything, and repeating the
 # check here would make each component slower to restart on its own.
@@ -199,7 +210,7 @@ api-dev: ## Run only the Go backend for the current env file
 web-dev: ## Run only the Next.js dev server for the current env file
 	pnpm dev:web
 
-collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL)
+collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL = the api's COLLAB_CALLBACK_ADDR)
 	pnpm dev:collab
 
 desktop-dev: ## Run only the Electron desktop app for the current env file

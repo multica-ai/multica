@@ -111,6 +111,15 @@ multica --debug login
 如果這樣能成功，請為執行 CLI 和守護程序的使用者永久設定 `GODEBUG=tlsmlkem=0`（Windows 上執行 `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` 後重新開啟終端），然後重啟守護程序或桌面應用。調高 `MULTICA_HTTP_TIMEOUT` 無效，它不控制握手。根本的解決辦法在網路側：升級或重新配置丟棄分包 TLS 握手的裝置或軟體。
 
 </Accordion>
+<Accordion title={<>CLI 報告 <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+`multica` 命令（包括 AI 代理在執行中呼叫的命令）報 `tls: failed to verify certificate: x509: certificate signed by unknown authority`，而同一臺電腦上的 curl、git 或瀏覽器都能正常連線。這表示電腦和 Multica API 之間有代理（例如公司代理，或某些 AI 程式設計工具給自己的命令加上的本機代理）用自己的憑證授權單位（CA）重新簽發了 HTTPS 流量，而 Multica CLI 不信任這個 CA。
+
+在 Windows 和 macOS 上，CLI 和守護程序還會信任 `SSL_CERT_FILE` 指向的 CA 檔案，所以把代理 CA 寫在這裡的工具（例如 Antigravity CLI）不需要額外設定。其他情況下，請為執行 CLI 和守護程序的使用者永久設定 `MULTICA_CA_BUNDLE`，指向該 CA 的 PEM 檔案（Windows 上執行 `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` 後重新開啟終端），然後重啟守護程序或桌面應用。
+
+這個檔案是在系統憑證庫之外額外信任的，憑證驗證仍然完整開啟。守護程序會把 `MULTICA_CA_BUNDLE` 傳進執行，所以 AI 代理呼叫的 CLI 也信任同一個 CA。如果檔案不存在或不含 PEM 憑證，CLI 會印出警告，只使用系統憑證庫。
+
+</Accordion>
 </Accordions>
 
 ## 執行與 AI 程式設計工具
@@ -164,6 +173,15 @@ multica issue runs <issue-id>
 - AI 代理的自定義引數或環境變數是否有效。
 
 先在執行電腦的終端中直接執行同一款工具。工具自身也無法開始時，先修復工具登入或配置，再從執行日誌重試執行。
+
+</Accordion>
+<Accordion title="AI 程式設計工具在 macOS 代理環境中逾時" id="ai-coding-tool-times-out-behind-a-macos-proxy" value="ai-coding-tool-times-out-behind-a-macos-proxy">
+
+如果 Grok 等 AI 程式設計工具在終端機中執行正常，但在 Multica 桌面版中逾時，請檢查終端機是否匯出了代理環境變數。在 macOS 上，本機守護程序和它啟動的工具會繼承啟動它們的程序的環境變數。從 Dock 啟動桌面版時，應用程式不會讀取 shell 匯出的變數，也不會將 macOS「網路」中的代理設定轉換為環境變數。
+
+如果只有一名 AI 代理需要透過網路代理連線，請在該 AI 代理的[環境變數](/agents-create#環境變數與憑據)中加入其工具所需的代理變數。例如，本機 HTTP 代理可使用 `HTTPS_PROXY=http://127.0.0.1:7897`，請換成實際的代理位址。如果 Multica 部署在本機，請將需要直接連線的主機加入 `NO_PROXY`，例如 `localhost,127.0.0.1,::1`。啟動一次新的執行以套用變更。
+
+這些設定只適用於該 AI 代理的工具程序，不適用於守護程序。如果守護程序需要透過網路代理連線 Multica 伺服器，或需要取得最新的模型清單（守護程序以自身的環境取得模型清單），請另外設定其啟動環境。開機自啟的守護程序請見[開機自啟](/daemon-runtimes#autostart)。
 
 </Accordion>
 <Accordion title="升級 CLI 後 macOS 上的執行卡住" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">

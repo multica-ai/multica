@@ -14,7 +14,6 @@ import type {
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
-  ListGroupedIssuesParams,
   ListIssuesParams,
   ListIssuesCache,
   ListIssuesResponse,
@@ -93,10 +92,6 @@ export const issueKeys = {
     groupKey,
     { hierarchy, parentId },
   ] as const,
-  assigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.all(wsId), "assignee-groups"] as const,
-  assigneeGroups: (wsId: string, filter: AssigneeGroupedIssuesFilter) =>
-    [...issueKeys.assigneeGroupsAll(wsId), filter] as const,
   /** All "my issues" queries — use for bulk invalidation. */
   myAll: (wsId: string) => [...issueKeys.all(wsId), "my"] as const,
   /** PREFIX for per-scope invalidation — no sort. */
@@ -105,13 +100,6 @@ export const issueKeys = {
   /** FULL KEY for queryOptions — includes sort. */
   myListSorted: (wsId: string, scope: string, filter: MyIssuesFilter, sort?: IssueSortParam) =>
     [...issueKeys.myList(wsId, scope, filter), sort ?? {}] as const,
-  myAssigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.myAll(wsId), "assignee-groups"] as const,
-  myAssigneeGroups: (
-    wsId: string,
-    scope: string,
-    filter: AssigneeGroupedIssuesFilter,
-  ) => [...issueKeys.myAssigneeGroupsAll(wsId), scope, filter] as const,
   /** All Project Gantt queries — prefix-match key for cross-project invalidation. */
   projectGanttAll: (wsId: string) =>
     [...issueKeys.all(wsId), "project-gantt"] as const,
@@ -193,9 +181,6 @@ export const issueKeys = {
   /** PREFIX — the picker hook appends a signature of the prospective write. */
   issueTriggerPreview: (signature: string) =>
     [...issueKeys.issueTriggerPreviewAll(), signature] as const,
-  reactionsAll: () => ["issues", "reactions"] as const,
-  reactions: (issueId: string) =>
-    [...issueKeys.reactionsAll(), issueId] as const,
   subscribersAll: () => ["issues", "subscribers"] as const,
   subscribers: (issueId: string) =>
     [...issueKeys.subscribersAll(), issueId] as const,
@@ -257,11 +242,6 @@ export type IssueFlatFilter = MyIssuesFilter &
     | "top_level_only"
     | "ids"
   >;
-
-export type AssigneeGroupedIssuesFilter = Omit<
-  ListGroupedIssuesParams,
-  "group_by" | "limit" | "offset" | "group_assignee_type" | "group_assignee_id"
->;
 
 /** Size of the issue list's first page, all categories together. */
 export const ISSUE_PAGE_SIZE = 50;
@@ -671,33 +651,52 @@ export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
     queryFn: () => api.listTimeline(issueId),
+    // Keep focus freshness aligned with issueTasksOptions so returning to a
+    // window after sleep or a missed WS event never shows a newly completed
+    // task card without its conclusion comment and activities.
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
+}
+
+/**
+ * The issue a link names by UUID or identifier, also cached under its UUID,
+ * the key the issue page reads it by once an identifier URL has resolved
+ * through the identifier-keyed entry (`useCanonicalIssue`).
+ */
+export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string): Promise<Issue> {
+  const issue = await qc.fetchQuery(issueDetailOptions(wsId, ref));
+  if (issue.id !== ref) {
+    qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
+  }
+  return issue;
 }
 
 /**
  * Warm what the issue page holds its first paint and a comment landing on: the
  * issue, its timeline, its runs and its sub-issues, so opening it renders from
- * cache instead of waiting on a request chain. All four are keyed by UUID and
- * fetched in parallel; `identifier` mirrors the issue under the key an
- * identifier URL resolves through (`useCanonicalIssue`), so that hop is cached
- * too. prefetchQuery honours each query's staleTime: a warm entry costs nothing.
+ * cache instead of waiting on a request chain. All four are fetched in
+ * parallel. With an `identifier`, the issue is fetched under the key an
+ * identifier URL resolves through and mirrored to its UUID, so a link to that
+ * URL warming the same issue shares the request. prefetchQuery honours each
+ * query's staleTime: a warm entry costs nothing. `runs: false` leaves out the
+ * runs, for a viewer whose issue page shows none (a guest).
  */
 export async function prefetchIssuePage(
   qc: QueryClient,
   wsId: string,
   issueId: string,
   identifier?: string | null,
+  { runs = true }: { runs?: boolean } = {},
 ): Promise<void> {
   await Promise.all([
-    qc.prefetchQuery(issueDetailOptions(wsId, issueId)),
+    identifier
+      ? fetchIssueByRef(qc, wsId, identifier).catch(() => undefined)
+      : qc.prefetchQuery(issueDetailOptions(wsId, issueId)),
     qc.prefetchQuery(issueTimelineOptions(issueId)),
-    qc.prefetchQuery(issueTasksOptions(issueId)),
+    runs && qc.prefetchQuery(issueTasksOptions(issueId)),
     qc.prefetchQuery(childIssuesOptions(wsId, issueId)),
   ]);
-  const issue = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
-  if (identifier && issue) {
-    qc.setQueryData<Issue>(issueKeys.detail(wsId, identifier), (old) => old ?? issue);
-  }
 }
 
 export function issueCommentThreadOptions(issueId: string, commentId: string) {
@@ -709,16 +708,6 @@ export function issueCommentThreadOptions(issueId: string, commentId: string) {
         throw new Error("Comment not found in thread");
       }
       return comments;
-    },
-  });
-}
-
-export function issueReactionsOptions(issueId: string) {
-  return queryOptions({
-    queryKey: issueKeys.reactions(issueId),
-    queryFn: async () => {
-      const issue = await api.getIssue(issueId);
-      return issue.reactions ?? [];
     },
   });
 }
