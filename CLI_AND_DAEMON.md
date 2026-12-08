@@ -97,7 +97,7 @@ Authenticate using a personal access token directly. Useful for headless environ
 multica auth status
 ```
 
-Shows your current server and user when the token can be verified. If verification fails, check the reported error before signing in again.
+Shows your current server and user when the token can be verified. On self-hosted servers that report a build version (`server_version` in `/api/config`), the `Server:` line appends that version and prints a warning to stderr when the CLI is a newer release than the server (commands that require newer server features also name both versions in their update-the-server errors). If verification fails, check the reported error before signing in again.
 
 ### Logout
 
@@ -300,7 +300,7 @@ The daemon auto-detects these AI CLIs on your PATH:
 | [Amp](https://ampcode.com/docs/cli) | `amp` | Local `amp --execute --stream-json`; requires an access token in `AMP_API_KEY` for unattended execution. Model configuration selects an Amp mode. Managed MCP and live supplements are unsupported. |
 | [Factory Droid](https://docs.factory.com/droid-exec/overview) | `droid` | Native CLI 1.8.0+, `droid exec` with stream-json; sign in or set `FACTORY_API_KEY`. Uses `--auto high`; Multica-managed MCP and live supplements are unsupported. |
 | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) | `qwenpaw` | QwenPaw ACP coding agent (ACP via `qwenpaw acp`; model is fixed by its own configuration) |
-| [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `mcode` | MiniMax Code ACP coding agent (ACP via `mcode acp`; model is managed by MCode) |
+| [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `mcode` | MiniMax Code ACP coding agent (ACP via `mcode acp`; supports model/thinking-effort selection and run steering on 0.7.4+) |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | `dsh` | DeepSeek Harness (`dsh --profile multica --stdio`; requires the Multica runtime profile to be installed; reads AGENTS.md and .dsh/skills/) |
 
 You need at least one installed. The daemon registers each detected CLI as an available runtime.
@@ -519,7 +519,7 @@ If a configured server produces no tools, check the daemon log for those warning
 
 The daemon launches QwenPaw as `qwenpaw acp --workspace <per-task dir>`. It writes the task brief to `AGENTS.md`, and materialises the run's bound skills into `<per-task dir>/skills/` plus a `skill.json` manifest, so QwenPaw discovers them through its own workspace skill discovery. `acp` and `--workspace` are reserved: `custom_args` cannot override them. QwenPaw is the one runtime with no `MULTICA_QWENPAW_MODEL`: its `session/set_model` writes to a shared, persistent agent config rather than the session, so Multica never sends it a model and leaves that choice to QwenPaw's own configuration.
 
-The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. MCode owns model selection and currently advertises `loadSession: false`; Multica therefore starts a fresh MCode session when a later run cannot load the saved session.
+The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. The model picker lists the models and `thinkingEffort` levels reported by `mcode acp` (verified on 0.7.4; an older CLI that advertises neither leaves the picker empty) and applies the selected model and thinking level to the session. Run steering uses `mcode/session/steer` on MCode 0.7.4+. MCode still advertises `loadSession: false`, so a later run falls back to a fresh session.
 
 #### Hermes agent memory
 
@@ -546,7 +546,7 @@ Consequences worth knowing:
 - **Concurrent tasks of one agent are last-writer-wins.** Hermes rewrites its memory files whole, so two tasks writing memory at the same time can overwrite each other.
 - **Every Hermes agent gets the overlay in practice**, so every one of them gets a persistent memory store. The daemon builds the overlay only when a task carries skills, but the server appends Multica's built-in skills to every agent's skill set (`LoadAgentSkillBundles`), so that list is never empty — leaving an agent's own skill list empty does not opt out of the overlay, and is not a way to keep using the host's `~/.hermes/memories`.
 
-`MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
+`MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
 
 ### Self-Hosted Server
 
@@ -871,7 +871,7 @@ multica issue comment unpin <comment-id>
 multica issue comment delete <comment-id>
 ```
 
-Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic.
+Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
 **`--before` / `--before-id` semantics depend on the paging mode**, by
 design — same flag, different scope:
