@@ -101,6 +101,9 @@ func TestResidentOwnerRefusesConfigPAT(t *testing.T) {
 	t.Setenv("MULTICA_DAEMON_PORT", "")
 	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:8080")
 	t.Chdir(t.TempDir())
+	if token := resolveToken(testCmd()); token != "" {
+		t.Fatalf("resolveToken read the owner's configured token (prefix %q)", token[:4])
+	}
 	client, err := newAPIClient(testCmd())
 	if err == nil {
 		t.Fatalf("resident owner fell back to the member PAT (token prefix %q)", client.Token[:4])
