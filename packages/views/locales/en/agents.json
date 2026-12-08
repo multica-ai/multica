@@ -274,7 +274,8 @@
     "discard_dialog_title": "Discard unsaved changes?",
     "discard_dialog_description": "You have unsaved changes in this tab. Leaving now will discard them.",
     "discard_keep": "Keep editing",
-    "discard_confirm": "Discard changes"
+    "discard_confirm": "Discard changes",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "Create an agent",
@@ -786,6 +787,11 @@
       "account_for": "Account for {{app}}",
       "connect_hint": "Connect another account in Settings if you don’t see the app you need.",
       "available_personal": "Your account"
+    },
+    "opencode_mode": {
+      "label": "Mode",
+      "placeholder": "Keep the current session mode",
+      "hint": "Use build, plan, or a custom mode ID. An unavailable mode stops the run."
     }
   },
   "char_counter": {

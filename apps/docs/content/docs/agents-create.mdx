@@ -140,6 +140,20 @@ Critical runtime variables such as `PATH`, `HOME`, and `MULTICA_*` cannot be ove
 
 To change several agents at once, such as rotating an API key they share, select them in the agent list and choose **Environment variables**. You can set or remove the same variables on all of them; variables you don't list stay as they are. Before you apply, a preview shows for each agent which variables will be added, overwritten, or removed, and which agents will be skipped because you can't edit them. Values are never displayed, and each agent's change is audited like a single edit. Runs already in progress keep the old values.
 
+## OpenCode mode
+
+For an OpenCode agent, open **Settings → OpenCode** and set **Mode** to `build`, `plan`, or a custom mode ID defined on its runtime. The next run applies the selection over ACP, including when loading an existing session, and retains its MCP configuration. When Mode is empty, ACP keeps the current session mode; a new session uses OpenCode's default.
+
+If the runtime does not advertise the mode or refuses it, the run fails before sending a prompt. A selected mode requires the built-in ACP transport: remove Custom Args that force `opencode run` and do not force `MULTICA_OPENCODE_TRANSPORT=run`. Runs already in progress are unchanged.
+
+The CLI and API use `runtime_config.mode`:
+
+```bash
+multica agent update <agent-id> --runtime-config '{"mode":"plan"}'
+```
+
+This flag replaces the runtime configuration. Include any other keys you want to keep.
+
 ## Custom arguments and MCP
 
 Custom arguments are passed to the AI coding tool as an array, item by item, without shell expansion. Whether an argument is valid is up to the tool; model configuration that already has a dedicated field doesn't need to be repeated here.

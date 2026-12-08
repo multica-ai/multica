@@ -8796,6 +8796,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// override throughout preparation and execution.
 		openclawModelOverride = strings.TrimSpace(task.ModelOverride)
 	}
+	var opencodeMode string
+	if task.Agent != nil && provider == "opencode" {
+		var err error
+		opencodeMode, err = decodeOpencodeRuntimeConfig(task.Agent.RuntimeConfig)
+		if err != nil {
+			return TaskResult{}, err
+		}
+	}
 	var agentEnvOverrides map[string]string
 	var agentCustomArgs []string
 	if task.Agent != nil {
@@ -9751,6 +9759,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
 		ThinkingLevel:          thinkingLevel,
+		OpenCodeMode:           opencodeMode,
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,
 		OpenclawModelOverride:  openclawModelOverride,

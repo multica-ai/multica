@@ -249,7 +249,8 @@
     "discard_dialog_description": "Hay cambios sin guardar en esta pestaña. Si sales ahora, se descartarán.",
     "discard_keep": "Seguir editando",
     "discard_confirm": "Descartar cambios",
-    "qoder_agent": "Qoder Cloud Agents"
+    "qoder_agent": "Qoder Cloud Agents",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "Crear un agente",
@@ -761,6 +762,11 @@
       "account_for": "Cuenta de {{app}}",
       "connect_hint": "¿No encuentras la app que necesitas? Conecta una cuenta en Ajustes.",
       "available_personal": "Tu cuenta"
+    },
+    "opencode_mode": {
+      "label": "Modo",
+      "placeholder": "Mantener el modo actual de la sesión",
+      "hint": "Usa build, plan o el ID de un modo personalizado. Si el modo no está disponible, la ejecución se detiene."
     }
   },
   "char_counter": {

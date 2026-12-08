@@ -140,6 +140,20 @@ Les variables d'exécution critiques comme `PATH`, `HOME` et `MULTICA_*` ne peuv
 
 Pour modifier plusieurs agents à la fois, par exemple pour renouveler une clé d'API qu'ils partagent, sélectionnez-les dans la liste des agents et choisissez **Variables d'environnement**. Vous pouvez définir ou retirer les mêmes variables sur tous ; celles que vous ne listez pas restent inchangées. Avant d'appliquer, un aperçu indique pour chaque agent quelles variables seront ajoutées, remplacées ou retirées, et quels agents seront ignorés faute de droits de modification. Les valeurs ne sont jamais affichées, et la modification de chaque agent est auditée comme une modification individuelle. Les exécutions déjà en cours gardent les anciennes valeurs.
 
+## Mode OpenCode
+
+Pour un agent OpenCode, ouvrez **Paramètres → OpenCode** et définissez **Mode** sur `build`, `plan` ou l’identifiant d’un mode personnalisé défini sur son runtime. L’exécution suivante applique ce choix via ACP, même lors du chargement d’une session existante, et conserve sa configuration MCP. Si Mode est vide, ACP garde le mode actuel ; une nouvelle session utilise le mode par défaut d’OpenCode.
+
+Si le runtime ne propose pas ce mode ou refuse de l’activer, l’exécution échoue avant l’envoi du prompt. Un mode explicite nécessite le transport ACP intégré : retirez les arguments personnalisés qui imposent `opencode run` et ne forcez pas `MULTICA_OPENCODE_TRANSPORT=run`. Les exécutions déjà en cours restent inchangées.
+
+La CLI et l’API utilisent `runtime_config.mode` :
+
+```bash
+multica agent update <agent-id> --runtime-config '{"mode":"plan"}'
+```
+
+Ce paramètre remplace toute la configuration du runtime. Incluez les autres clés à conserver.
+
 ## Arguments personnalisés et MCP
 
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.

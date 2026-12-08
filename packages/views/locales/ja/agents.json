@@ -261,7 +261,8 @@
     "discard_dialog_title": "保存していない変更を破棄しますか？",
     "discard_dialog_description": "このタブに保存していない変更があります。今移動すると変更は破棄されます。",
     "discard_keep": "編集を続ける",
-    "discard_confirm": "変更を破棄"
+    "discard_confirm": "変更を破棄",
+    "opencode_mode": "OpenCode"
   },
   "create_dialog": {
     "name_label": "名前",
@@ -622,6 +623,11 @@
       "account_for": "{{app}} のアカウント",
       "connect_hint": "必要なアプリがない場合は、設定からアカウントを接続してください。",
       "available_personal": "自分のアカウント"
+    },
+    "opencode_mode": {
+      "label": "モード",
+      "placeholder": "現在のセッションのモードを維持",
+      "hint": "build、plan、またはカスタムモードの ID を指定します。利用できないモードを指定すると実行が停止します。"
     }
   },
   "char_counter": {

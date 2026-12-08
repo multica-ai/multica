@@ -274,7 +274,8 @@
     "discard_dialog_title": "Abandonner les modifications non enregistrées ?",
     "discard_dialog_description": "Cet onglet contient des modifications non enregistrées. Les quitter maintenant les abandonnera.",
     "discard_keep": "Continuer à modifier",
-    "discard_confirm": "Abandonner les modifications"
+    "discard_confirm": "Abandonner les modifications",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "Créer un agent",
@@ -786,6 +787,11 @@
       "account_for": "Compte pour {{app}}",
       "connect_hint": "Vous ne trouvez pas l’app souhaitée ? Connectez un compte dans les paramètres.",
       "available_personal": "Votre compte"
+    },
+    "opencode_mode": {
+      "label": "Mode",
+      "placeholder": "Conserver le mode actuel de la session",
+      "hint": "Utilisez build, plan ou un identifiant de mode personnalisé. Un mode indisponible arrête l’exécution."
     }
   },
   "char_counter": {
