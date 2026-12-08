@@ -29,16 +29,10 @@ export const PASTE_AS_FILE_THRESHOLD = 4000;
  *
  * Far above chat's value on purpose. A comment is prose a human reads in the
  * thread, so a long write-up, a stack trace or a sizeable snippet stays
- * inline. What this catches is the machine-sized paste — a log dump, a JSON
- * export, a minified bundle — that no one reads in place and that the comment
- * renderer has to lay out in full for everyone who opens the issue. Nothing
- * else bounds a comment a member writes: there is no client length limit and
- * the server does not cap it, so without this a single paste of a
- * megabyte-sized line goes straight into the body.
- *
- * The value matches `LARGE_PASTE_TEXT_THRESHOLD` in
- * `extensions/markdown-paste.ts`: that is where the editor already stops
- * treating a paste as markdown prose and inserts it as literal text, so above
- * it the paste is not something a person wrote for the thread.
+ * inline. The value is the server's comment limit
+ * (`fieldlimit.CommentContentMaxChars` in `server/internal/fieldlimit`): a
+ * comment over it is refused with `field_too_long`, so anything the server
+ * would still accept stays text and only a paste it would refuse becomes the
+ * attachment the comments docs already ask for. Keep the two in step.
  */
-export const COMMENT_PASTE_AS_FILE_THRESHOLD = 50_000;
+export const COMMENT_PASTE_AS_FILE_THRESHOLD = 65_536;

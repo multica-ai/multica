@@ -531,6 +531,36 @@ describe("paste-as-file", () => {
       expect(handler).not.toHaveBeenCalled();
     });
 
+    // The server refuses a comment over 65,536 characters
+    // (`fieldlimit.CommentContentMaxChars`), so a paste the server would still
+    // accept stays text and the first one it would refuse becomes the file.
+    it("keeps a paste at the server's comment limit inline", () => {
+      const handler = vi.fn(async (_file: File) => null);
+      const editor = makeCommentEditor(handler);
+
+      const atLimit = "x".repeat(65_536);
+
+      paste(editor, { text: atLimit });
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(editor.getMarkdown()).toContain(atLimit);
+    });
+
+    it("converts a paste over the server's comment limit into pasted-text.txt", async () => {
+      const upload = deferred<UploadResult | null>();
+      const handler = vi.fn((_file: File) => upload.promise);
+      const editor = makeCommentEditor(handler);
+      const overLimit = "x".repeat(65_537);
+
+      expect(paste(editor, { text: overLimit })).toBe(true);
+
+      await vi.waitFor(() => expect(handler).toHaveBeenCalled());
+      expect(handler.mock.calls[0]![0].name).toBe(PASTED_TEXT_FILENAME);
+      expect(editor.getMarkdown()).not.toContain(overLimit);
+
+      upload.resolve(null);
+    });
+
     it("converts a machine-sized paste into pasted-text.txt", async () => {
       const upload = deferred<UploadResult | null>();
       const handler = vi.fn((_file: File) => upload.promise);

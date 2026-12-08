@@ -180,9 +180,9 @@ interface ContentEditorBaseProps {
    * agent for one turn, and reads better as an attachment than as a body
    * nobody scrolls. Issue comments convert only far later: a comment is prose
    * a human reader is expected to see in the thread, so it stays inline until
-   * the paste is machine-sized (a log or JSON dump) and would otherwise be
-   * laid out in full for everyone who opens the issue. Issue and project
-   * descriptions never pass it — there a long paste IS the content.
+   * the paste is longer than the server accepts for a comment, where it
+   * would otherwise fail to send. Issue and project descriptions never pass
+   * it — there a long paste IS the content.
    */
   pasteAsFileThreshold?: number;
   /**
