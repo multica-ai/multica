@@ -10,10 +10,9 @@
  * (`bg-background`, `text-foreground`, `border-border`) so dark mode flips
  * via NativeWind without any logic here.
  *
- * Tab roots use the large-title treatment: one control row (workspace /
- * actions) above a 28pt title, like the iOS large-title navigation bar.
- * Screens with a custom `center` (chat's session picker) fall back to a
- * compact 56pt bar so the switch control stays vertically centred.
+ * Tab roots use a single 56pt control row: title left, actions right.
+ * Screens with a custom `center` (chat's session picker) keep the same row
+ * height and centre the switch control between the leading and trailing slots.
  *
  * For push screens (issue/[id], more/issues, etc.) keep using the native
  * Stack header — that's where the iOS back button + swipe-to-dismiss come
@@ -40,37 +39,31 @@ interface Props {
 export function Header({ title, subtitle, center, left, right }: Props) {
   if (center) {
     return (
-      <SafeAreaView
-        edges={["top"]}
-        className="border-b border-border/70 bg-background"
-      >
-        <View className="h-14 flex-row items-center px-2">
-          {left ? <View className="flex-row items-center">{left}</View> : null}
-          <View className="flex-1 justify-center px-2">{center}</View>
-          {right ? (
-            <View className="flex-row items-center gap-1">{right}</View>
-          ) : null}
+      <SafeAreaView edges={["top"]} className="bg-background">
+        <View className="h-14 justify-center px-3">
+          <View
+            pointerEvents="box-none"
+            className="absolute left-0 right-0 items-center"
+          >
+            <View className="max-w-[48%]">{center}</View>
+          </View>
+          <View className="flex-row items-center justify-between">
+            <View className="flex-row items-center gap-1">{left}</View>
+            <View className="ml-auto flex-row items-center gap-1">{right}</View>
+          </View>
         </View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView
-      edges={["top"]}
-      className="border-b border-border/70 bg-background"
-    >
-      <View className="px-4 pb-3 pt-1">
-        {left || right ? (
-          <View className="min-h-10 flex-row items-center justify-between">
-            <View className="flex-row items-center">{left}</View>
-            <View className="flex-row items-center gap-0.5">{right}</View>
-          </View>
-        ) : null}
+    <SafeAreaView edges={["top"]} className="bg-background">
+      <View className="h-14 flex-row items-center gap-2 px-4">
+        <View className="flex-row items-center gap-1">{left}</View>
         {title ? (
-          <View className="mt-1 gap-0.5">
+          <View className="min-w-0 flex-1 gap-0.5">
             <Text
-              className="text-display font-semibold tracking-[-0.02em] text-foreground"
+              className="text-title font-semibold tracking-[-0.02em] text-foreground"
               numberOfLines={1}
             >
               {title}
@@ -85,6 +78,7 @@ export function Header({ title, subtitle, center, left, right }: Props) {
             ) : null}
           </View>
         ) : null}
+        <View className="flex-row items-center gap-1">{right}</View>
       </View>
     </SafeAreaView>
   );

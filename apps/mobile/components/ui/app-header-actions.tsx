@@ -10,7 +10,7 @@
  * mix scope levels with global actions and would clutter the strip.
  */
 import { router } from "expo-router";
-import { IconButton } from "@/components/ui/icon-button";
+import { HeaderIconButton } from "@/components/ui/header-icon-button";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useT } from "@/lib/i18n";
 import { useIsGuest } from "@/lib/use-is-guest";
@@ -29,13 +29,13 @@ export function HeaderActions() {
 
   return (
     <>
-      <IconButton
+      <HeaderIconButton
         name="search"
         onPress={onSearch}
         accessibilityLabel={t("common:actions.search")}
       />
       {!guest && (
-        <IconButton
+        <HeaderIconButton
           name="add"
           iconSize={24}
           onPress={onCreate}

@@ -9,25 +9,29 @@
  * — that pattern hardcodes a light-mode hex and reinvents button chrome RNR
  * already ships.
  */
-import { type ComponentProps } from "react";
+import { type ComponentProps, type ReactNode } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "expo-router";
 import { Button, type ButtonProps } from "@/components/ui/button";
 
-interface Props extends Omit<ButtonProps, "children" | "size"> {
-  name: ComponentProps<typeof Ionicons>["name"];
+export interface IconButtonProps extends Omit<ButtonProps, "children" | "size"> {
+  /** Ionicon to render. Optional when `children` supplies the content. */
+  name?: ComponentProps<typeof Ionicons>["name"];
   /** Glyph size in points. Default 20 matches iOS toolbar icons. */
   iconSize?: number;
   /** Override the icon color. Defaults to NAV_THEME[scheme].text. */
   color?: string;
+  /** Custom content (e.g. a spinner) rendered instead of the glyph. */
+  children?: ReactNode;
 }
 
 export function IconButton({
   name,
   iconSize = 20,
   color,
+  children,
   ...buttonProps
-}: Props) {
+}: IconButtonProps) {
   const { colors } = useTheme();
   return (
     <Button
@@ -36,7 +40,10 @@ export function IconButton({
       hitSlop={buttonProps.hitSlop ?? 2}
       {...buttonProps}
     >
-      <Ionicons name={name} size={iconSize} color={color ?? colors.text} />
+      {children ??
+        (name ? (
+          <Ionicons name={name} size={iconSize} color={color ?? colors.text} />
+        ) : null)}
     </Button>
   );
 }

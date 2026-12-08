@@ -48,7 +48,7 @@ export function TextField({
         onBlur?.(e);
       }}
       className={cn(
-        "h-11 rounded-lg px-3.5 text-foreground border",
+        "h-12 rounded-2xl border px-4 text-body text-foreground",
         invalid
           ? "bg-destructive/10 border-destructive/60"
           : focused

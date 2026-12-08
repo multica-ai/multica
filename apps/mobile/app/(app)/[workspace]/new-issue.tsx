@@ -108,10 +108,33 @@ export default function NewIssueModal() {
     ),
     [canSubmit, isSubmitting, onSubmit],
   );
+  const headerRightItems = useCallback(
+    () => [
+      {
+        type: "custom" as const,
+        element: (
+          <SubmitIssueButton
+            disabled={!canSubmit}
+            loading={isSubmitting}
+            onPress={onSubmit}
+          />
+        ),
+        hidesSharedBackground: true,
+      },
+    ],
+    [canSubmit, isSubmitting, onSubmit],
+  );
 
   return (
     <>
-      <Stack.Screen options={{ headerRight }} />
+      <Stack.Screen
+        options={{
+          headerRight,
+          ...(Platform.OS === "ios"
+            ? { unstable_headerRightItems: headerRightItems }
+            : {}),
+        }}
+      />
       <KeyboardAvoidingView
         className="flex-1 bg-background"
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -126,7 +149,7 @@ export default function NewIssueModal() {
             onChangeText={setTitle}
             placeholder={t("new.title_placeholder")}
             placeholderTextColor={THEME[colorScheme].textPlaceholder}
-            className="border-b border-border py-2 pb-3 text-headline font-semibold text-foreground"
+            className="rounded-2xl border border-border/60 bg-card px-4 py-3 text-title font-semibold text-foreground"
             autoFocus
             returnKeyType="next"
             editable={!isSubmitting}

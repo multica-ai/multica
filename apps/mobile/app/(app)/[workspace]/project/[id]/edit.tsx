@@ -152,7 +152,7 @@ export default function EditProject() {
                   }}
                   placeholder="📦"
                   placeholderTextColor={THEME[colorScheme].textPlaceholder}
-                  className="text-2xl text-foreground bg-secondary/50 rounded-md px-3 py-2 self-start min-w-[60px] text-center"
+                  className="min-w-[60px] self-start rounded-2xl border border-border/60 bg-card px-3 py-2 text-center text-2xl text-foreground"
                   maxLength={4}
                 />
               </Field>
@@ -163,7 +163,7 @@ export default function EditProject() {
                   onChangeText={setTitle}
                   placeholder={t("form.title_placeholder")}
                   placeholderTextColor={THEME[colorScheme].textPlaceholder}
-                  className="text-base text-foreground bg-secondary/50 rounded-md px-3 py-2"
+                  className="rounded-2xl border border-border/60 bg-card px-4 py-3 text-body text-foreground"
                   autoFocus={!detail.data?.title}
                   returnKeyType="next"
                 />
@@ -174,7 +174,7 @@ export default function EditProject() {
                   value={description}
                   onChangeText={setDescription}
                   placeholder={t("form.description_placeholder")}
-                  className="bg-secondary/50 rounded-md px-3 py-2"
+                  className="rounded-3xl border border-border/60 bg-card px-4 py-3"
                   minHeight={MIN_BODY_INPUT_HEIGHT_PX}
                 />
               </Field>
@@ -195,7 +195,7 @@ function Field({
 }) {
   return (
     <View className="gap-1.5">
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground">
+      <Text className="text-micro font-semibold uppercase tracking-[0.08em] text-tertiary">
         {label}
       </Text>
       {children}

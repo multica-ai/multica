@@ -33,20 +33,23 @@ export function ChatTitleButton({
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={4}
-      className="flex-row items-center gap-2.5 rounded-full px-2 py-1 active:bg-secondary/60"
+      hitSlop={6}
+      className="max-w-full flex-row items-center gap-2.5 rounded-full px-2 py-1.5 active:bg-secondary/60"
       accessibilityRole="button"
       accessibilityLabel={t("a11y.sessions_agent_picker")}
     >
       <ActorAvatar
         type={currentAgent ? "agent" : null}
         id={currentAgent?.id ?? null}
-        size={30}
+        size={32}
         showPresence
       />
-      <View>
+      <View className="min-w-0">
         <View className="flex-row items-center gap-1">
-          <Text className="text-body font-semibold text-foreground" numberOfLines={1}>
+          <Text
+            className="max-w-[150px] text-body font-semibold text-foreground"
+            numberOfLines={1}
+          >
             {agentName}
           </Text>
           <Ionicons
@@ -55,7 +58,10 @@ export function ChatTitleButton({
             color={THEME[colorScheme].textTertiary}
           />
         </View>
-        <Text className="text-caption text-tertiary" numberOfLines={1}>
+        <Text
+          className="max-w-[170px] text-caption text-tertiary"
+          numberOfLines={1}
+        >
           {subtitle}
         </Text>
       </View>

@@ -40,9 +40,9 @@ not yet a designed mobile system.
 | Text hierarchy | Five ordered tiers, lighter tiers never bold | Foreground / muted-foreground only | `foreground` → `muted-foreground` → `text-tertiary` → `text-placeholder` |
 | Type scale | Role-named scale, every style paired with a line height | Tailwind defaults mixed with arbitrary sizes | Added `text-micro` … `text-display` role pairs |
 | Radius | Four roles: micro, control, container, pill | Eight values, cards at 16 | Use 4 for micro marks, 8 for controls, 12 for containers, pill for actions |
-| Headers | Large-title roots, compact bars on conversation screens | 48pt title row everywhere | Large-title tab roots; compact 56pt bar when a screen supplies its own centre control |
+| Headers | Compact native bars with a centred title and circular trailing actions | 48pt title row everywhere; large-title tab roots put actions above the title | One 56pt row on every tab root: title left, 40pt circular actions right; the chat title stays centred but is capped at 48% so trailing actions never overlap it |
 | Lists | Quiet rows, section eyebrows, inset hairlines | Outline scope buttons, full-width rules, dense one-line rows | Segmented scope control, eyebrow section headers, two-line issue rows, inset separators |
-| Composer | Card-coloured input on a flat page, 44pt controls | Chip-coloured input, 32pt toolbar targets | Card-coloured composer shell, 36pt visual / 40pt hit targets, theme-aware placeholder |
+| Composer | Floating card/pill input with 44pt controls | Flat chip-coloured input, 32pt toolbar targets | Collapsed pill and 24pt-radius floating card; 40pt circular tools, 44pt send/stop, keyboard-sticky |
 | States | One empty-state composition with a quiet glyph disc | Per-screen text-only empty states and centred spinners | Shared `EmptyState`, `ErrorState`, `ListSkeleton` |
 
 ## Principles adopted
@@ -81,20 +81,23 @@ not yet a designed mobile system.
 
 ## Covered surfaces
 
-- Navigation shell: bottom tab bar, large-title tab headers, More menu,
+- Navigation shell: bottom tab bar, single-row tab headers, More menu,
   workspace switcher and workspace surface.
-- Inbox: large title, unread/read rows, swipe-to-archive, empty, loading,
+- Inbox: single-row header, unread/read rows, swipe-to-archive, empty, loading,
   error, pull-to-refresh.
 - My Issues and workspace Issues: segmented scopes, active-filter chips,
   status sections, rows, empty, loading, error.
-- Chat: compact session header, session list sheet, message bubbles,
-  empty conversation starters, composer, attachment/mention chips, offline
-  and runtime banners.
+- Chat: compact centred session title bar, session list sheet, agent picker,
+  message bubbles, empty conversation starters, floating composer,
+  attachment/mention chips, offline and runtime banners.
 - Issue detail: identifier/title header, attribute chips, agent activity
   row, description, timeline activity label, comment cards, resolved
   threads, inline composer.
 - Project detail: header/progress, grouped properties, resources, related
   issues, empty/error states.
+- Overlays and modals: shared sheet header (title, optional action, explicit
+  close), chat sessions, issue filters, workspace switch, agent picker,
+  new-issue modal, issue/project edit forms, search fields.
 - Shared states and primitives: `Header`, `SectionHeader`, `EmptyState`,
   `ErrorState`, `ListSkeleton`, `IssueScopeTabs`, `Button`, `IconButton`,
   `TextField`, `AutosizeTextArea`, `Skeleton`.
@@ -103,12 +106,18 @@ not yet a designed mobile system.
 
 ## Sheet layout constraint
 
-`chat-sessions` and `switch-workspace` are `formSheet` routes. Their root
-must stay a plain `flex-1` `View`: do not add a page background class, and
-keep the sheet's own header outside the `ScrollView`. Putting the header
-inside the scroller produced a blank or overlapping sheet in the native
-iOS 26 `formSheet`; the current structure renders correctly in light and
-dark and should be rechecked in the simulator before either is moved.
+`chat-sessions`, `issues-filter`, and `switch-workspace` are `formSheet`
+routes. Render exactly two direct children: `<SheetHeader />` and one
+`ScrollView` (or the sheet's single content view). Do not wrap them in a
+page `View`, and do not put the header inside the scroller.
+
+iOS 26 `RNSScreenContentWrapper` finds the scroll view as the second native
+subview and sizes it from the first subview's height. A page wrapper adds a
+third subview, so the scroller starts at y=0 and paints rows over the
+header. `SheetHeader` sets `collapsable={false}` so Fabric keeps it as the
+first subview. Metro logs `FormSheet with ScrollView expects at most 2
+subviews` when this regresses; recheck a formSheet in the simulator before
+moving the structure.
 
 ## Localization
 
@@ -121,20 +130,27 @@ resource test still checks that every locale exposes the same keys.
 - Code checks: mobile `typecheck`, `lint`, and `test` pass. The test run
   covers 53 files / 440 tests and keeps the `scripts/ios-run.test.sh`
   assertions. The radius/token guard and `pnpm test:scripts` also pass.
-- Widths: iPhone SE (3rd generation) at 375pt, iPhone 16e at 390pt, and
-  iPhone 16 Plus at 430pt. The installed iOS 26 runtime rejects the
-  320pt iPhone SE (1st generation) device type, so 320pt was reviewed from
-  the layout rules rather than exercised in the simulator.
-- Themes: the same Inbox, My Issues, Chat, chat-sessions, workspace
-  switch, issue filter, issue detail, and project detail surfaces were
-  captured in system light and system dark at 390pt. Inbox, My Issues, issue
-  detail, and project detail were also checked at 375pt and 430pt.
+- Widths: 375pt, 390pt, and 430pt simulators. Inbox was checked at all
+  three widths; the chat title with a long agent name and session subtitle
+  was checked at 375pt and 390pt; the expanded composer was checked at
+  375pt and 390pt. The installed iOS 26 runtime rejects the 320pt iPhone SE
+  (1st generation) device type, so 320pt was reviewed from the layout rules
+  rather than exercised in the simulator.
+- Themes: Inbox, My Issues, Chat, chat-sessions, workspace switch, issue
+  filter, issue detail, the expanded composer, agent picker, and new-issue
+  modal were captured in system light and system dark at 390pt.
+- Keyboard: the expanded composer was checked with the software keyboard
+  open at 375pt and 390pt. The tool row stays inside the card with no
+  clipped or overflowing controls.
+- Sheets: chat-sessions, issue filter, workspace switch, and the agent
+  picker were exercised after the two-subview fix; their headers stay
+  fixed above the list and Metro reports no formSheet layout warning.
 - States: the shared empty/loading/error compositions are exercised by the
   existing component tests; the runtime sweep above covers populated lists,
   long bilingual titles, sheet presentation, and both colour schemes.
-- Not re-captured in this final sweep: software-keyboard open state and the
-  OS reduced-motion switch. Those paths are unchanged in structure; the
-  segmented thumb reads `useReducedMotion` and snaps instead of animating.
+- Not re-captured in this final sweep: the OS reduced-motion switch. That
+  path is unchanged in structure; the segmented thumb reads
+  `useReducedMotion` and snaps instead of animating.
 
 ## Screenshots
 
@@ -150,3 +166,12 @@ Captured on iPhone 16e (390pt, iOS 26.0), system light and dark.
 | Chat sessions sheet | ![Chat sessions light](redesign/chat-sessions-light.png) | ![Chat sessions dark](redesign/chat-sessions-dark.png) |
 | Issue filter sheet | ![Issue filter light](redesign/filter-light.png) | ![Issue filter dark](redesign/filter-dark.png) |
 | Workspace switch sheet | ![Workspace switch light](redesign/switch-workspace-light.png) | ![Workspace switch dark](redesign/switch-workspace-dark.png) |
+
+Interaction chrome:
+
+| Surface | Light | Dark |
+| --- | --- | --- |
+| Composer collapsed | ![Composer collapsed light](redesign/composer-collapsed-light.png) | ![Composer collapsed dark](redesign/composer-collapsed-dark.png) |
+| Composer expanded | ![Composer expanded light](redesign/composer-expanded-light.png) | ![Composer expanded dark](redesign/composer-expanded-dark.png) |
+| Agent picker | ![Agent picker light](redesign/agent-picker-light.png) | ![Agent picker dark](redesign/agent-picker-dark.png) |
+| New issue modal | ![New issue light](redesign/new-issue-modal-light.png) | ![New issue dark](redesign/new-issue-modal-dark.png) |
