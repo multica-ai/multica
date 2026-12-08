@@ -112,13 +112,18 @@
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
+        "pro_guests": "Jusqu'à 5 invités par membre",
         "pro_autopilots": "1 000 exécutions d'automatisation par membre et par mois",
+        "pro_app_calls": "500 appels d'apps par membre et par mois",
         "pro_storage": "10 Go de stockage de pièces jointes par membre",
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
         "business_apps": "Comptes d'applications d'équipe",
-        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois"
+        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
+        "business_app_calls": "1 500 appels d'apps par membre et par mois",
+        "business_storage": "100 Go de stockage de pièces jointes par membre",
+        "business_dashboard": "365 jours d'historique d'analyses"
       }
     },
     "management": {
