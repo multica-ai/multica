@@ -10108,6 +10108,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				Usage:     usageEntries,
 			}, nil
 		}
+		truncatedChatReply := task.ChatSessionID != "" && result.OutputTruncated
 		// Detect "poisoned" terminal output: the agent didn't reach a real
 		// conclusion but emitted a known fallback marker (iteration limit,
 		// fallback meta message). Route through the blocked path with a
@@ -10115,7 +10116,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// from the (agent_id, issue_id) resume lookup — otherwise a manual
 		// rerun would inherit the same poisoned session and reproduce the
 		// same bad output.
-		if reason, ok := classifyPoisonedOutput(result.Output); ok {
+		if reason, ok := classifyPoisonedOutput(result.Output); ok && !truncatedChatReply {
 			taskLog.Warn("agent finished with poisoned fallback output, classifying as blocked",
 				"failure_reason", reason,
 			)
@@ -10129,9 +10130,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				FailureReason: reason,
 			}, nil
 		}
+		output := result.Output
+		if truncatedChatReply {
+			// Put the notice before the reply so a cut-off Markdown block
+			// cannot absorb it. Decode the reply before adding newlines.
+			output = "The agent reached the output limit. This reply may be incomplete.\n\n" + util.DecodeEscapedAgentOutput(output)
+		}
 		taskResult = TaskResult{
 			Status:    "completed",
-			Comment:   result.Output,
+			Comment:   output,
 			SessionID: result.SessionID,
 			WorkDir:   env.WorkDir,
 			EnvRoot:   env.RootDir,
