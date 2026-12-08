@@ -22,6 +22,7 @@ import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@mu
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import {
@@ -2052,7 +2053,7 @@ describe("SearchCommand", () => {
       );
     });
 
-    it("copies issue link on ⇧L and issue ID on ⌘., including for guests", async () => {
+    it("copies issue link on ⇧L and issue ID on ⌘./Ctrl+., including for guests", async () => {
       seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
       const issue = makeIssue({ id: "issue-9", identifier: "MUL-99", title: "Copyable" });
       registerContext({ kind: "issue", issue });
@@ -2060,27 +2061,44 @@ describe("SearchCommand", () => {
       const writeSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
       renderSearch();
 
-      const linkEvent = new KeyboardEvent("keydown", {
-        key: "L",
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      act(() => void document.body.dispatchEvent(linkEvent));
-      expect(linkEvent.defaultPrevented).toBe(true);
-      await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("https://app.multica//ws-test/issues/MUL-99"));
+      try {
+        const linkEvent = new KeyboardEvent("keydown", {
+          key: "L",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linkEvent));
+        expect(linkEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("https://app.multica//ws-test/issues/MUL-99"));
 
-      const idEvent = new KeyboardEvent("keydown", {
-        key: ".",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      act(() => void document.body.dispatchEvent(idEvent));
-      expect(idEvent.defaultPrevented).toBe(true);
-      await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
-      expect(mockToast.success).toHaveBeenCalledWith("Copied MUL-99");
-      writeSpy.mockRestore();
+        configureShortcutPlatform("macos");
+        const macIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(macIdEvent));
+        expect(macIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+        expect(mockToast.success).toHaveBeenCalledWith("Copied MUL-99");
+
+        writeSpy.mockClear();
+        configureShortcutPlatform("linux");
+        const linuxIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linuxIdEvent));
+        expect(linuxIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+      } finally {
+        configureShortcutPlatform(null);
+        writeSpy.mockRestore();
+      }
     });
   });
 });
