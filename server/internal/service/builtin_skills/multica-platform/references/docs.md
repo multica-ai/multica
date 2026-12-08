@@ -10,8 +10,8 @@ and updates by ID. People edit them live in the app while you work on them, and
 
 Do not use Docs as a default destination for task output. Research reports,
 one-off analyses, in-progress drafts, post copy, and checklists belong where
-your task delivers its result: your issue comment, chat reply, or doc
-discussion reply.
+your task delivers its result: your issue comment, chat reply, doc
+discussion reply, or final output.
 
 - **Create a new doc or folder (`doc create`, `doc folder create`)** only when
   the user or task instructions (issue, comment, or autopilot prompt)

@@ -96,6 +96,13 @@ func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
 				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
 			}
 		}
+		// The creation rule lives once, under ## Output; the command line only
+		// points at it, so a second copy is drift waiting to happen.
+		if enabled {
+			if n := strings.Count(out, "Only run `multica doc create`"); n != 1 {
+				t.Errorf("Docs creation rule appears %d times, want 1\n---\n%s", n, out)
+			}
+		}
 		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
 			t.Errorf("DocsEnabled=%v: issue Docs boundary points at the comment = %v\n---\n%s", enabled, got, out)
 		}

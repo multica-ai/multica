@@ -70,7 +70,7 @@ var docCreateCmd = &cobra.Command{
 		"Workspace docs hold enduring team references people come back to — runbooks, policies, " +
 		"templates, or living docs a workflow reads by ID. Do not create a doc as a default home for " +
 		"task-scoped research reports, analyses, drafts, or checklists; deliver those where your " +
-		"task delivers its result (your issue comment, chat reply, or doc discussion reply) instead.\n\n" +
+		"task delivers its result (your issue comment, chat reply, doc discussion reply, or final output) instead.\n\n" +
 		"Only create a doc when the user or task instructions (issue, comment, or autopilot prompt) " +
 		"explicitly ask for one. Check `multica doc list` or `multica doc search` " +
 		"first so you do not duplicate an existing doc, and pass --folder when an appropriate folder " +
