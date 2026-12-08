@@ -24,6 +24,7 @@ import {
   Laptop,
   MessageSquare,
   Paperclip,
+  Pin,
   Plus,
   Quote,
   RotateCw,
@@ -892,6 +893,67 @@ function DocsArt() {
   );
 }
 
+/* ── Pinned comments: the pinned list atop Activity, and Pin to top ── */
+
+function CommentAvatarArt({ agent, name }: { agent?: boolean; name: string }) {
+  return agent ? (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
+      <Bot className="size-3" />
+    </span>
+  ) : (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-micro font-medium text-muted-foreground">
+      {name.charAt(0)}
+    </span>
+  );
+}
+
+function PinnedRowArt({ agent, name, preview }: { agent?: boolean; name: string; preview: number[] }) {
+  return (
+    <div className="flex h-7 items-center gap-2 px-2.5">
+      <Pin className="size-3 shrink-0 text-muted-foreground" />
+      <CommentAvatarArt agent={agent} name={name} />
+      <span className="shrink-0 text-label font-medium">{name}</span>
+      <div className="min-w-0 overflow-hidden">
+        <TextLine words={preview} />
+      </div>
+    </div>
+  );
+}
+
+function PinnedCommentsArt() {
+  const { t } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[24rem]">
+        <div className="flex h-7 items-center px-3.5 pt-1 text-label font-medium">
+          {t(($) => $.detail.activity_section)}
+        </div>
+        <div className="mx-3 mt-1 overflow-hidden rounded-lg ring-1 ring-border">
+          <PinnedRowArt agent name={SAMPLE.agent} preview={[56, 38, 64, 30]} />
+          <div className="border-t border-border/50">
+            <PinnedRowArt name={SAMPLE.author} preview={[44, 60, 30, 48]} />
+          </div>
+        </div>
+        <div className="px-3.5 pt-3 pb-8">
+          <div className="flex items-center gap-2">
+            <CommentAvatarArt agent name={SAMPLE.agent} />
+            <span className="text-label font-medium">{SAMPLE.agent}</span>
+          </div>
+          <div className="mt-1 pl-7">
+            <TextLine words={[40, 56, 30, 48, 36]} />
+            <TextLine words={[52, 34, 60]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[8.5rem] left-[9rem] flex items-center py-0.5">
+        <MenuItem icon={<Pin />} active>
+          {t(($) => $.comment.pin.pin_action)}
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -907,3 +969,4 @@ export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTri
 export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
 export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
 export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
+export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: PinnedCommentsArt };
