@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -38,18 +38,24 @@ const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
 export function WorkspaceOrderSection() {
   const { t } = useT("settings");
   const { data = EMPTY_WORKSPACES, isPending, isError } = useQuery(workspaceListOptions());
-  const workspaces = useMemo(() => sortWorkspaces(data), [data]);
+  const sorted = useMemo(() => sortWorkspaces(data), [data]);
+  // Local order so a dropped row stays where it landed while the save is in
+  // flight; cleared whenever the server list changes.
+  const [moved, setMoved] = useState<Workspace[] | null>(null);
+  useEffect(() => setMoved(null), [sorted]);
+  const workspaces = moved ?? sorted;
   const order = useSetWorkspaceOrder();
   const pin = useSetWorkspacePinned();
   const saving = useRef(false);
   const busy = order.isPending || pin.isPending;
 
-  const save = async (action: () => Promise<unknown>) => {
+  const save = async (action: () => Promise<unknown>, rollback?: () => void) => {
     if (saving.current) return;
     saving.current = true;
     try {
       await action();
     } catch {
+      rollback?.();
       toast.error(t(($) => $.preferences.workspaces.save_failed));
     } finally {
       saving.current = false;
@@ -57,11 +63,13 @@ export function WorkspaceOrderSection() {
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || active.id === over.id || busy) return;
+    if (!over || active.id === over.id || busy || saving.current) return;
     const from = workspaces.findIndex((ws) => ws.id === active.id);
     const to = workspaces.findIndex((ws) => ws.id === over.id);
     if (from < 0 || to < 0 || !!workspaces[from]!.pinned_at !== !!workspaces[to]!.pinned_at) return;
-    void save(() => order.mutateAsync(arrayMove(workspaces, from, to).map((ws) => ws.id)));
+    const next = arrayMove(workspaces, from, to);
+    setMoved(next);
+    void save(() => order.mutateAsync(next.map((ws) => ws.id)), () => setMoved(null));
   };
 
   const groups = [
@@ -143,7 +151,7 @@ function WorkspaceRow({ workspace, disabled, onPin }: {
       data-workspace-order-id={workspace.id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "flex items-center gap-2 rounded-md px-2 py-2 text-body",
+        "flex items-center gap-2 rounded-md px-2 py-2 text-body motion-reduce:transition-none!",
         isDragging ? "relative z-10 bg-popover shadow-[var(--menu-shadow)]" : "hover:bg-accent/50",
       )}
     >
