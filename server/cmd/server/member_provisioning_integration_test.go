@@ -37,6 +37,7 @@ func TestMemberProvisionRouteAndCLI(t *testing.T) {
 	t.Setenv("ALLOW_SIGNUP", "false")
 	t.Setenv("ALLOWED_EMAIL_DOMAINS", "example.test")
 	t.Setenv("ALLOWED_EMAILS", "")
+	t.Setenv("APP_ENV", "test")
 	t.Setenv("MULTICA_DEV_VERIFICATION_CODE", "888888")
 	smtp, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
